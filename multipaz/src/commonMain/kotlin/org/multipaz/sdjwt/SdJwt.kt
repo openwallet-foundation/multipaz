@@ -131,6 +131,13 @@ class SdJwt private constructor(
         jwtBody["status"]?.let { RevocationStatus.fromJson(it) }
     }
 
+    /** The compact serialization of the issuer-signed JWT without disclosures. */
+    internal val issuerJwt: String
+        get() = "$header.$body.$signature"
+
+    /** Returns the raw disclosure string for [digest], if present. */
+    internal fun disclosureStringForDigest(digest: String): String? = hashToDisclosureString[digest]
+
     /**
      * The disclosures in the SD-JWT.
      *
@@ -703,6 +710,63 @@ class SdJwt private constructor(
         return SdJwtKb.fromCompactSerialization(compactSerialization + kbJwt)
     }
 
+    /**
+     * Delegates this SD-JWT by creating a Key Binding SD-JWT (`KB-SD-JWT`) signed by the key in
+     * this SD-JWT's `cnf` claim (or in `delegate_payload[0].cnf` for a Trusted Agent Provider root
+     * SD-JWT), returning a [DelegatedSdJwt].
+     *
+     * @param signingKey private key matching the `cnf` key of this SD-JWT.
+     * @param nonce the nonce, obtained from the verifier or next delegate.
+     * @param audience the audience, obtained from the verifier or next delegate.
+     * @param delegatePayloads one or more delegated payload entries to bind into `delegate_payload`.
+     * @param digestAlgorithm digest algorithm to use for `_sd_alg` and `delegate_payload`
+     *   disclosure digests; defaults to [Algorithm.SHA256].
+     * @param useIssuerJwtHash if `true`, binds using `issuer_jwt_hash` over the issuer-signed JWT
+     *   only so subsequent delegates may redact root disclosures; if `false` (default), binds using
+     *   `sd_hash` over this SD-JWT and its disclosures.
+     * @param type optional `typ` header override (`"kb+sd-jwt"`, `"kb-sd-jwt+kb"`, or
+     *   `"kb+sd-jwt+kb"`). When `null` (default), automatically selects `"kb-sd-jwt+kb"` if any
+     *   payload in [delegatePayloads] contains a `cnf` claim, or `"kb+sd-jwt"` otherwise.
+     * @param creationTime timestamp (`iat`) for the KB-SD-JWT.
+     * @param random [Random] source used for generating salts for clear payloads.
+     * @param saltSizeNumBits salt size in bits (at least 128 and a multiple of 8).
+     * @param additionalClaimBuilderAction optional builder to add extra claims (such as OpenID4VP
+     *   `transaction_data_hashes` or ISO 18013-5 transaction response claims) to the KB-SD-JWT
+     *   body.
+     * @return the resulting [DelegatedSdJwt].
+     * @throws IllegalArgumentException if [delegatePayloads] is empty, [signingKey] does not match
+     *   the `cnf` key, [type] is incompatible with `cnf` presence, extra claims collide with
+     *   reserved KB-SD-JWT claims, or any payload/disclosure is malformed.
+     * @throws CancellationException if the coroutine is cancelled.
+     */
+    @Throws(IllegalArgumentException::class, CancellationException::class)
+    suspend fun delegate(
+        signingKey: AsymmetricKey,
+        nonce: String,
+        audience: String,
+        delegatePayloads: List<DelegatePayload>,
+        digestAlgorithm: Algorithm = Algorithm.SHA256,
+        useIssuerJwtHash: Boolean = false,
+        type: String? = null,
+        creationTime: Instant = Clock.System.now(),
+        random: Random = Crypto.secureRandom,
+        saltSizeNumBits: Int = 128,
+        additionalClaimBuilderAction: JsonObjectBuilder.() -> Unit = {},
+    ): DelegatedSdJwt = DelegatedSdJwt.createFirstHop(
+        rootSdJwt = this,
+        signingKey = signingKey,
+        nonce = nonce,
+        audience = audience,
+        delegatePayloads = delegatePayloads,
+        digestAlgorithm = digestAlgorithm,
+        useIssuerJwtHash = useIssuerJwtHash,
+        type = type,
+        creationTime = creationTime,
+        random = random,
+        saltSizeNumBits = saltSizeNumBits,
+        additionalClaimBuilderAction = additionalClaimBuilderAction,
+    )
+
     companion object {
         /**
          * Creates a [SdJwt] from compact serialization.
@@ -844,6 +908,92 @@ class SdJwt private constructor(
         }
 
         /**
+         * Resolves RFC 9901 selective disclosures inside [jsonObject].
+         *
+         * Each disclosure string in [disclosures] is hashed with [digestAlgorithm] and matched
+         * against `_sd` and `{"...": digest}` placeholders inside [jsonObject] recursively. Every
+         * disclosure in [disclosures] must be referenced exactly once, and when
+         * [allowUnresolvedDigests] is `false` (the default), every digest inside [jsonObject] must
+         * resolve to a disclosure in [disclosures].
+         *
+         * @param jsonObject the JSON object containing `_sd` or `{"...": digest}` placeholders.
+         * @param disclosures base64url-encoded RFC 9901 disclosure strings.
+         * @param digestAlgorithm the digest algorithm used to hash [disclosures].
+         * @param allowUnresolvedDigests whether digests without a matching disclosure are
+         *   permitted as decoy or undisclosed entries; defaults to `false`.
+         * @return the resolved [JsonObject] with disclosures expanded and `_sd` / `_sd_alg`
+         *   removed.
+         * @throws IllegalArgumentException if any disclosure is empty, contains `~`, duplicated,
+         *   malformed, unreferenced, or referenced more than once, or if [allowUnresolvedDigests]
+         *   is `false` and a digest in [jsonObject] has no matching disclosure.
+         * @throws CancellationException if the coroutine is cancelled.
+         */
+        @Throws(IllegalArgumentException::class, CancellationException::class)
+        suspend fun resolveDisclosures(
+            jsonObject: JsonObject,
+            disclosures: List<String>,
+            digestAlgorithm: Algorithm = Algorithm.SHA256,
+            allowUnresolvedDigests: Boolean = false,
+        ): JsonObject {
+            val htds = mutableMapOf<String, String>()
+            for (disclosureString in disclosures) {
+                require(disclosureString.isNotEmpty() && '~' !in disclosureString) {
+                    "Disclosure cannot be empty or contain '~'"
+                }
+                val hash = Crypto.digest(digestAlgorithm, disclosureString.encodeToByteArray()).toBase64Url()
+                require(htds.put(hash, disclosureString) == null) {
+                    "Duplicate disclosure in disclosure list"
+                }
+            }
+            val referencedDisclosureStrings = mutableSetOf<String>()
+            val seenDigests = mutableSetOf<String>()
+            val resolved = processObject(
+                obj = jsonObject,
+                hashToDisclosureString = htds,
+                path = mutableListOf(),
+                seenDigests = seenDigests,
+                allowUnresolvedDigests = allowUnresolvedDigests,
+                enforceTopLevelClaimRestrictions = false,
+                visitor = { _, _, disclosure ->
+                    if (disclosure != null && !referencedDisclosureStrings.add(disclosure)) {
+                        throw IllegalArgumentException("Disclosure referenced more than once")
+                    }
+                }
+            )
+            require(referencedDisclosureStrings.size == htds.size) {
+                "Contains unreferenced disclosures (referenced ${referencedDisclosureStrings.size} of ${htds.size})"
+            }
+            return resolved
+        }
+
+        internal suspend fun applyDisclosureMetadata(
+            claims: JsonObject,
+            disclosureMetadata: DisclosureMetadata,
+            digestAlgorithm: Algorithm,
+            random: Random,
+            saltSizeNumBits: Int,
+            disclosures: MutableList<JsonArray>,
+        ): JsonObject {
+            require("_sd" !in claims) {
+                "Cannot include '_sd' claim when supplying explicit DisclosureMetadata"
+            }
+            require("cnf" !in disclosureMetadata.claimNames) {
+                "Claim 'cnf' cannot be selectively disclosed"
+            }
+            return buildJsonObject {
+                mergeAndDiscloseJsonObject(
+                    disclosures = disclosures,
+                    claims = claims,
+                    digestAlgorithm = digestAlgorithm,
+                    random = random,
+                    saltSizeNumBits = saltSizeNumBits,
+                    explicitMetadata = disclosureMetadata,
+                    keepCnfClear = true,
+                )
+            }
+        }
+
+        /**
          * Creates a SD-JWT.
          *
          * This implementation uses [DisclosureMetadata] in the "_sd" claim of each nested
@@ -944,15 +1094,22 @@ class SdJwt private constructor(
             claims: JsonObject,
             digestAlgorithm: Algorithm,
             random: Random,
-            saltSizeNumBits: Int
+            saltSizeNumBits: Int,
+            explicitMetadata: DisclosureMetadata? = null,
+            keepCnfClear: Boolean = false,
         ): JsonObjectBuilder {
 
-            val disclosureMetadata = claims["_sd"]?.jsonObject?.toDisclosureMetadata()
+            val disclosureMetadata = explicitMetadata ?: claims["_sd"]?.jsonObject?.toDisclosureMetadata()
 
             val claimDisclosures = mutableListOf<JsonArray>()
 
             for (claim in claims) {
-                if(claim.key == "_sd") continue
+                if (claim.key == "_sd") continue
+
+                if (keepCnfClear && claim.key == "cnf") {
+                    put(claim.key, claim.value)
+                    continue
+                }
 
                 val updatedClaimValue = claim.value.extractDisclosures(
                     claim.key,
@@ -1234,7 +1391,7 @@ private suspend fun insertClaim(
     }
 }
 
-private fun Random.getRandomSalt(
+internal fun Random.getRandomSalt(
     saltSizeNumBits: Int,
 ): String {
     val bytes = ByteArray(saltSizeNumBits/8)
@@ -1243,19 +1400,37 @@ private fun Random.getRandomSalt(
 }
 
 // From SD-JWT spec 9.7.  Selectively-Disclosable Validity Claims
-private val CLAIMS_THAT_CANNOT_BE_DISCLOSED = setOf("iss", "exp", "nbf", "cnf", "aud")
+internal val CLAIMS_THAT_CANNOT_BE_DISCLOSED = setOf("iss", "exp", "nbf", "cnf", "aud")
 
 private fun process(
     elem: JsonElement,
     hashToDisclosureString: Map<String, String>,
     path: List<JsonElement>,
     seenDigests: MutableSet<String>? = null,
+    allowUnresolvedDigests: Boolean = true,
+    enforceTopLevelClaimRestrictions: Boolean = true,
     visitor: (path: JsonArray, value: JsonElement, disclosureString: String?) -> Unit,
 ): JsonElement {
     val processedElem = if (elem is JsonObject) {
-        processObject(elem, hashToDisclosureString, path, seenDigests, visitor)
+        processObject(
+            obj = elem,
+            hashToDisclosureString = hashToDisclosureString,
+            path = path,
+            seenDigests = seenDigests,
+            allowUnresolvedDigests = allowUnresolvedDigests,
+            enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+            visitor = visitor,
+        )
     } else if (elem is JsonArray) {
-        processArray(elem, hashToDisclosureString, path, seenDigests, visitor)
+        processArray(
+            array = elem,
+            hashToDisclosureString = hashToDisclosureString,
+            path = path,
+            seenDigests = seenDigests,
+            allowUnresolvedDigests = allowUnresolvedDigests,
+            enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+            visitor = visitor,
+        )
     } else {
         elem
     }
@@ -1267,6 +1442,8 @@ private fun processObject(
     hashToDisclosureString: Map<String, String>,
     path: List<JsonElement>,
     seenDigests: MutableSet<String>? = null,
+    allowUnresolvedDigests: Boolean = true,
+    enforceTopLevelClaimRestrictions: Boolean = true,
     visitor: (path: JsonArray, value: JsonElement, disclosureString: String?) -> Unit,
 ): JsonObject {
     return buildJsonObject {
@@ -1281,7 +1458,18 @@ private fun processObject(
                 val claimValue = obj[claimName]!!
                 val subPath = path + JsonPrimitive(claimName)
                 visitor(JsonArray(subPath), claimValue, null)
-                put(claimName, process(claimValue, hashToDisclosureString, subPath, seenDigests, visitor))
+                put(
+                    claimName,
+                    process(
+                        elem = claimValue,
+                        hashToDisclosureString = hashToDisclosureString,
+                        path = subPath,
+                        seenDigests = seenDigests,
+                        allowUnresolvedDigests = allowUnresolvedDigests,
+                        enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+                        visitor = visitor,
+                    )
+                )
             }
         }
 
@@ -1304,7 +1492,11 @@ private fun processObject(
         }
         for (ed in embeddedDigests) {
             val disclosureString = hashToDisclosureString[ed]
-            if (disclosureString != null) {
+            if (disclosureString == null) {
+                if (!allowUnresolvedDigests) {
+                    throw IllegalArgumentException("Digest '$ed' has no matching disclosure")
+                }
+            } else {
                 val disclosure = Json.decodeFromString(
                     JsonArray.serializer(),
                     disclosureString.fromBase64Url().decodeToString()
@@ -1327,7 +1519,10 @@ private fun processObject(
                 if (claimName == "_sd" || claimName == "..." || claimName == "_sd_alg") {
                     throw IllegalArgumentException("Illegal disclosure claim name")
                 }
-                if (path.isEmpty() && claimName in CLAIMS_THAT_CANNOT_BE_DISCLOSED) {
+                if (enforceTopLevelClaimRestrictions &&
+                    path.isEmpty() &&
+                    claimName in CLAIMS_THAT_CANNOT_BE_DISCLOSED
+                ) {
                     throw IllegalArgumentException("Claim '$claimName' cannot be selectively disclosed")
                 }
                 if (!presentClaimNames.add(claimName)) {
@@ -1335,7 +1530,18 @@ private fun processObject(
                 }
                 val subPath = path + JsonPrimitive(claimName)
                 visitor(JsonArray(subPath), claimValue, disclosureString)
-                put(claimName, process(claimValue, hashToDisclosureString, subPath, seenDigests, visitor))
+                put(
+                    claimName,
+                    process(
+                        elem = claimValue,
+                        hashToDisclosureString = hashToDisclosureString,
+                        path = subPath,
+                        seenDigests = seenDigests,
+                        allowUnresolvedDigests = allowUnresolvedDigests,
+                        enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+                        visitor = visitor,
+                    )
+                )
             }
         }
     }
@@ -1346,6 +1552,8 @@ private fun processArray(
     hashToDisclosureString: Map<String, String>,
     path: List<JsonElement>,
     seenDigests: MutableSet<String>? = null,
+    allowUnresolvedDigests: Boolean = true,
+    enforceTopLevelClaimRestrictions: Boolean = true,
     visitor: (path: JsonArray, value: JsonElement, disclosureString: String?) -> Unit,
 ): JsonArray {
     return buildJsonArray {
@@ -1361,7 +1569,11 @@ private fun processArray(
                     throw IllegalArgumentException("Duplicate digest '$digest' in SD-JWT")
                 }
                 val disclosureString = hashToDisclosureString[digest]
-                if (disclosureString != null) {
+                if (disclosureString == null) {
+                    if (!allowUnresolvedDigests) {
+                        throw IllegalArgumentException("Digest '$digest' has no matching disclosure")
+                    }
+                } else {
                     val disclosure = Json.decodeFromString(
                         JsonArray.serializer(),
                         disclosureString.fromBase64Url().decodeToString()
@@ -1378,12 +1590,32 @@ private fun processArray(
                     claimValue = disclosure[1]
                     val subPath = path + JsonPrimitive(n)
                     visitor(JsonArray(subPath), claimValue, disclosureString)
-                    add(process(claimValue, hashToDisclosureString, subPath, seenDigests, visitor))
+                    add(
+                        process(
+                            elem = claimValue,
+                            hashToDisclosureString = hashToDisclosureString,
+                            path = subPath,
+                            seenDigests = seenDigests,
+                            allowUnresolvedDigests = allowUnresolvedDigests,
+                            enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+                            visitor = visitor,
+                        )
+                    )
                 }
             } else {
                 val subPath = path + JsonPrimitive(n)
                 visitor(JsonArray(subPath), claimValue, null)
-                add(process(claimValue, hashToDisclosureString, subPath, seenDigests, visitor))
+                add(
+                    process(
+                        elem = claimValue,
+                        hashToDisclosureString = hashToDisclosureString,
+                        path = subPath,
+                        seenDigests = seenDigests,
+                        allowUnresolvedDigests = allowUnresolvedDigests,
+                        enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+                        visitor = visitor,
+                    )
+                )
             }
         }
     }
