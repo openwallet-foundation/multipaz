@@ -2,6 +2,7 @@ package org.multipaz.compose.document
 
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.update
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
@@ -112,9 +114,17 @@ class DocumentModel private constructor(
             updateDocumentInfo(documentId, DocumentAdded(documentId))
         }
 
+        val subscribed = CompletableDeferred<Unit>()
         documentStore.eventFlow
+            .onSubscription { subscribed.complete(Unit) }
             .onEach { event -> updateDocumentInfo(event = event) }
             .launchIn(scope)
+        try {
+            subscribed.await()
+        } catch (e: Throwable) {
+            scope.cancel()
+            throw e
+        }
     }
 
     private suspend fun updateDocumentInfo(

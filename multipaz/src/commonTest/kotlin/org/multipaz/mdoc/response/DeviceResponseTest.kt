@@ -4273,12 +4273,15 @@ class DeviceResponseTest {
         val eReaderKey = eReaderPrivateKey.publicKey
         val eReaderAsymmetricKey = AsymmetricKey.anonymous(eReaderPrivateKey)
 
+        fun isSupported(alg: Algorithm): Boolean =
+            !alg.isMlDsa || alg in Crypto.supportedMlDsaAlgorithms
+
         for ((rootAlg, leafAlg, deviceAlg) in listOf(
             Triple(Algorithm.ML_DSA_65, Algorithm.ML_DSA_44, Algorithm.ML_DSA_44),
             Triple(Algorithm.ML_DSA_87, Algorithm.ML_DSA_65, Algorithm.ML_DSA_65),
             Triple(Algorithm.RS256_2048, Algorithm.RS256_2048, Algorithm.RS256_2048),
             Triple(Algorithm.RS256_2048, Algorithm.PS256_2048, Algorithm.PS256_2048),
-        )) {
+        ).filter { (r, l, d) -> isSupported(r) && isSupported(l) && isSupported(d) }) {
             val iacaEphemeral = AsymmetricKey.ephemeral(rootAlg) as AsymmetricKey.AnonymousExplicit
             val iacaCert = MdocUtil.generateIacaCertificate(
                 iacaKey = iacaEphemeral,
@@ -4534,8 +4537,10 @@ class DeviceResponseTest {
         val validUntil = now + 30.days
         val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(4, 5, 6)) }
 
-        for ((certAlg, signingAlg) in listOf(
-            Pair(Algorithm.ML_DSA_44, Algorithm.ML_DSA_44),
+        val mlDsaAlg = listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87)
+            .firstOrNull { it in Crypto.supportedMlDsaAlgorithms }
+        for ((certAlg, signingAlg) in listOfNotNull(
+            mlDsaAlg?.let { Pair(it, it) },
             Pair(Algorithm.RS256_2048, Algorithm.RS256_2048),
             Pair(Algorithm.RS256_2048, Algorithm.PS256_2048),
         )) {

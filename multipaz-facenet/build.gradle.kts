@@ -100,7 +100,7 @@ kotlin {
 
     tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
         standalone.set(false)
-        device.set("booted")
+        device.set(providers.gradleProperty("ios.simulator.device").orElse("booted"))
     }
 
     applyDefaultHierarchyTemplate()
