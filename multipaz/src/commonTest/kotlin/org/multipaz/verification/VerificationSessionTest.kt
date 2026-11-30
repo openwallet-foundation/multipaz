@@ -1597,7 +1597,9 @@ class VerificationSessionTest {
     fun testNonEcKeysAcrossProtocols() = runTest {
         setup()
 
-        for (alg in listOf(Algorithm.ML_DSA_44, Algorithm.RS256_2048)) {
+        val mlDsaAlg = listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87)
+            .firstOrNull { it in Crypto.supportedMlDsaAlgorithms }
+        for (alg in listOfNotNull(mlDsaAlg, Algorithm.RS256_2048)) {
             val iacaRoot = AsymmetricKey.ephemeral(alg) as AsymmetricKey.AnonymousExplicit
             val iacaCert = MdocUtil.generateIacaCertificate(
                 iacaKey = iacaRoot,

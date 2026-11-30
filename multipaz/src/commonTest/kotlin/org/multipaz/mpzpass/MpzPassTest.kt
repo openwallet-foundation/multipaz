@@ -1306,7 +1306,9 @@ class MpzPassTest {
         harness.initialize()
         val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(9, 9, 9)) }
 
-        for (alg in listOf(Algorithm.ML_DSA_44, Algorithm.RS256_2048)) {
+        val mlDsaAlg = listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87)
+            .firstOrNull { it in Crypto.supportedMlDsaAlgorithms }
+        for (alg in listOfNotNull(mlDsaAlg, Algorithm.RS256_2048)) {
             // 1. Key-bound ISO mdoc export + CBOR round-trip + import + presentation
             val mdocDoc = harness.documentStore.createDocument(
                 displayName = "Driving license ($alg)",

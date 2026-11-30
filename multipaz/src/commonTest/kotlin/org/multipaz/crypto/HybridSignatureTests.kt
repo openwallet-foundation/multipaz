@@ -348,12 +348,18 @@ class HybridSignatureTests {
 
     @Test
     fun testX509CertificateAndChain() = runTest {
-        if (Algorithm.ML_DSA_65_ES256 !in Crypto.supportedHybridSigningAlgorithms) {
+        val supported = Crypto.supportedHybridSigningAlgorithms
+        if (Algorithm.ML_DSA_65_ES256 !in supported) {
             return@runTest
+        }
+        val leafAlg = when {
+            Algorithm.ML_DSA_44_ES256 in supported -> Algorithm.ML_DSA_44_ES256
+            Algorithm.ML_DSA_87_ES384 in supported -> Algorithm.ML_DSA_87_ES384
+            else -> Algorithm.ML_DSA_65_ES256
         }
         val now = Clock.System.now()
         Crypto.createHybridPrivateKey(Algorithm.ML_DSA_65_ES256).use { rootPriv ->
-            Crypto.createHybridPrivateKey(Algorithm.ML_DSA_44_ES256).use { leafPriv ->
+            Crypto.createHybridPrivateKey(leafAlg).use { leafPriv ->
                 val rootKey = AsymmetricKey.anonymous(rootPriv, Algorithm.ML_DSA_65_ES256)
                 val rootCert = X509Cert.Builder(
                     publicKey = rootPriv.publicKey,
@@ -391,7 +397,7 @@ class HybridSignatureTests {
                     .setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
                     .build()
                 assertEquals(Algorithm.ML_DSA_65_ES256, leafCert.signatureAlgorithm)
-                assertEquals(Algorithm.ML_DSA_44_ES256, (leafCert.publicKey as HybridPublicKey).algorithm)
+                assertEquals(leafAlg, (leafCert.publicKey as HybridPublicKey).algorithm)
                 leafCert.verify(rootPriv.publicKey)
 
                 val chain = X509CertChain(listOf(leafCert, rootCert))

@@ -216,3 +216,13 @@ subprojects {
         }
     }
 }
+
+val iosSimulatorDevice = providers.gradleProperty("ios.simulator.device").orNull
+if (!iosSimulatorDevice.isNullOrBlank()) {
+    subprojects {
+        tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
+            standalone.set(false)
+            device.set(iosSimulatorDevice)
+        }
+    }
+}

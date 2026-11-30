@@ -64,6 +64,9 @@ kotlin {
         iosArm64(),
         iosSimulatorArm64()
     ).forEach { iosTarget ->
+        iosTarget.binaries.all {
+            linkerOpts("-Wl,-rpath,/usr/lib/swift", "-lsqlite3")
+        }
         iosTarget.binaries.framework {
             freeCompilerArgs += listOf(
                 // This is how we specify the minimum iOS version as 26.0
@@ -75,7 +78,6 @@ kotlin {
                 //
                 // "-Xruntime-logs=gc=info"
             )
-            linkerOpts("-lsqlite3")
             baseName = "Multipaz"
             isStatic = true
             export(project(":multipaz"))
