@@ -67,14 +67,11 @@ sealed class X509Signed() {
                 val ecSignature = when (signatureAlgorithm) {
                     Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256,
                     Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB384, Algorithm.ESB320,
-                    Algorithm.ES512 -> {
+                    Algorithm.ES512, Algorithm.ESP512, Algorithm.ESB512 -> {
                         EcSignature.fromDerEncoded(publicKey.curve.bitSize, signature)
                     }
                     Algorithm.EDDSA, Algorithm.ED25519, Algorithm.ED448 -> {
-                        val len = signature.size
-                        val r = signature.sliceArray(IntRange(0, len/2 - 1))
-                        val s = signature.sliceArray(IntRange(len/2, len - 1))
-                        EcSignature(r, s)
+                        EcSignature.fromCoseEncoded(signature)
                     }
                     else -> throw IllegalArgumentException("Unsupported algorithm $signatureAlgorithm")
                 }

@@ -15,6 +15,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import org.multipaz.securearea.KeyLockedException
+import org.multipaz.securearea.software.SoftwareCreateKeySettings
+import org.multipaz.securearea.software.SoftwareSecureArea
+import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.appendInt32
 import org.multipaz.util.fromBase64Url
@@ -414,6 +418,99 @@ class JsonWebEncryptionTests {
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.decrypt(jwe, recipientAsymmetricKey)
             }
+        }
+    }
+
+    @Test
+    fun malformedIvTagEncryptedKeyAndEpkRejection() = runTest {
+        val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val recipientAsymmetricKey = AsymmetricKey.anonymous(
+            privateKey = recipientKey,
+            algorithm = recipientKey.curve.defaultKeyAgreementAlgorithm
+        )
+        val claims = buildJsonObject { put("sub", "synthetic") }
+        val validJwe = JsonWebEncryption.encrypt(
+            claimsSet = claims,
+            recipientPublicKey = recipientKey.publicKey,
+            encAlg = Algorithm.A128GCM,
+            apu = null,
+            apv = null,
+        )
+
+        // Positive control
+        assertEquals(claims, JsonWebEncryption.decrypt(validJwe, recipientAsymmetricKey))
+
+        val splits = validJwe.split(".")
+        fun replacePart(index: Int, value: ByteArray): String =
+            splits.toMutableList().also { it[index] = value.toBase64Url() }.joinToString(".")
+
+        // Locked key whose keyAgreement() throws KeyLockedException if reached, proving
+        // structural and point validation runs before key agreement.
+        val sa = SoftwareSecureArea.create(EphemeralStorage())
+        val lockedKeyInfo = sa.createKey(
+            alias = "locked-ecdh",
+            createKeySettings = SoftwareCreateKeySettings.Builder()
+                .setAlgorithm(Algorithm.ECDH_P256)
+                .setPassphraseRequired(true, "passphrase", null)
+                .build()
+        )
+        val lockedRecipientKey = AsymmetricKey.anonymous(
+            secureArea = sa,
+            alias = lockedKeyInfo.alias,
+            algorithm = Algorithm.ECDH_P256
+        )
+        assertFailsWith<KeyLockedException> {
+            JsonWebEncryption.decrypt(validJwe, lockedRecipientKey)
+        }
+
+        // Malformed IV lengths (0, 8, 11, 13, 16)
+        for (badIvLen in listOf(0, 8, 11, 13, 16)) {
+            val badIvJwe = replacePart(2, ByteArray(badIvLen))
+            assertFailsWith<IllegalArgumentException> {
+                JsonWebEncryption.decrypt(badIvJwe, recipientAsymmetricKey)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                JsonWebEncryption.decrypt(badIvJwe, lockedRecipientKey)
+            }
+        }
+
+        // Malformed authentication tag lengths (0, 8, 15, 17)
+        for (badTagLen in listOf(0, 8, 15, 17)) {
+            val badTagJwe = replacePart(4, ByteArray(badTagLen))
+            assertFailsWith<IllegalArgumentException> {
+                JsonWebEncryption.decrypt(badTagJwe, recipientAsymmetricKey)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                JsonWebEncryption.decrypt(badTagJwe, lockedRecipientKey)
+            }
+        }
+
+        // Non-empty encrypted key for alg=ECDH-ES
+        val nonEmptyEncryptedKeyJwe = replacePart(1, byteArrayOf(1, 2, 3))
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(nonEmptyEncryptedKeyJwe, recipientAsymmetricKey)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(nonEmptyEncryptedKeyJwe, lockedRecipientKey)
+        }
+
+        // Off-curve epk (0, 0) in protected header
+        val offCurveHeader = buildJsonObject {
+            put("alg", "ECDH-ES")
+            put("enc", "A128GCM")
+            put("epk", buildJsonObject {
+                put("kty", "EC")
+                put("crv", "P-256")
+                put("x", ByteArray(32).toBase64Url())
+                put("y", ByteArray(32).toBase64Url())
+            })
+        }.toString().encodeToByteArray().toBase64Url()
+        val offCurveJwe = "$offCurveHeader.${splits[1]}.${splits[2]}.${splits[3]}.${splits[4]}"
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(offCurveJwe, recipientAsymmetricKey)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(offCurveJwe, lockedRecipientKey)
         }
     }
 }

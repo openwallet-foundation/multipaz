@@ -48,6 +48,9 @@ data class EcSignature(
     }
 
     override fun toDerEncoded(): ByteArray {
+        require(r.isNotEmpty() && s.isNotEmpty()) {
+            "EC signature components must not be empty"
+        }
         // r and s are both encoded without a sign but ASN1Integer uses a sign. So we need
         // to insert zeroes as needed...
         val rS = stripLeadingZeroes(r)
@@ -78,21 +81,37 @@ data class EcSignature(
             keySizeBits: Int,
             derEncodedSignature: ByteArray
         ): EcSignature {
-            val derSignature = ASN1.decode(derEncodedSignature) as ASN1Sequence
-            val r = (derSignature.elements[0] as ASN1Integer).value
-            val s = (derSignature.elements[1] as ASN1Integer).value
+            val derSignature = ASN1.decode(derEncodedSignature) as? ASN1Sequence
+                ?: throw IllegalArgumentException("Expected ASN.1 SEQUENCE for DER ECDSA signature")
+            require(derSignature.elements.size == 2) {
+                "Expected 2 elements in DER ECDSA signature, got ${derSignature.elements.size}"
+            }
+            val rInt = derSignature.elements[0] as? ASN1Integer
+                ?: throw IllegalArgumentException("Expected ASN.1 INTEGER for r in DER ECDSA signature")
+            val sInt = derSignature.elements[1] as? ASN1Integer
+                ?: throw IllegalArgumentException("Expected ASN.1 INTEGER for s in DER ECDSA signature")
+            val r = rInt.value
+            val s = sInt.value
+            require(r.isNotEmpty() && s.isNotEmpty()) {
+                "ECDSA signature components must not be empty"
+            }
+            require((r[0].toInt() and 0x80) == 0 && (s[0].toInt() and 0x80) == 0) {
+                "ECDSA signature components must be non-negative"
+            }
             // Need to make sure that each component is exactly as big as the key size.
             val rS = stripLeadingZeroes(r)
             val sS = stripLeadingZeroes(s)
-            val keySize = (keySizeBits + 7)/8
+            val keySize = (keySizeBits + 7) / 8
+            require(rS.size <= keySize && sS.size <= keySize) {
+                "ECDSA signature component size exceeds $keySize bytes (r=${rS.size}, s=${sS.size})"
+            }
             val rPadded = ByteArray(keySize)
             val sPadded = ByteArray(keySize)
             rS.copyInto(rPadded, keySize - rS.size)
             sS.copyInto(sPadded, keySize - sS.size)
             check(rPadded.size == keySize)
             check(sPadded.size == keySize)
-            val sig = EcSignature(rPadded, sPadded)
-            return sig
+            return EcSignature(rPadded, sPadded)
         }
     }
 }

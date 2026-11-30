@@ -259,16 +259,7 @@ actual object Crypto {
     ): ByteArray {
         key.checkNotDestroyed()
         val rawKey = key.data
-        when (algorithm) {
-            Algorithm.A128GCM, Algorithm.A128CBC -> require(rawKey.size == 16) { "Key size must be 16 bytes" }
-            Algorithm.A192GCM, Algorithm.A192CBC -> require(rawKey.size == 24) { "Key size must be 24 bytes" }
-            Algorithm.A256GCM, Algorithm.A256CBC -> require(rawKey.size == 32) { "Key size must be 32 bytes" }
-            Algorithm.CHACHA20_POLY1305 -> {
-                require(rawKey.size == 32) { "Key size must be 32 bytes" }
-                require(nonce.size == 12) { "Nonce size must be 12 bytes" }
-            }
-            else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
-        }
+        validateSymmetricParams(algorithm, rawKey, nonce)
         return when (algorithm) {
             Algorithm.A128GCM, Algorithm.A192GCM, Algorithm.A256GCM -> {
                 Cipher.getInstance("AES/GCM/NoPadding").run {
@@ -318,6 +309,7 @@ actual object Crypto {
     ): ByteArray {
         key.checkNotDestroyed()
         val rawKey = key.data
+        validateSymmetricParams(algorithm, rawKey, nonce)
         when (algorithm) {
             Algorithm.A128GCM, Algorithm.A192GCM, Algorithm.A256GCM -> {
                 return try {
@@ -347,8 +339,6 @@ actual object Crypto {
                 }
             }
             Algorithm.CHACHA20_POLY1305 -> {
-                require(rawKey.size == 32) { "Key size must be 32 bytes" }
-                require(nonce.size == 12) { "Nonce size must be 12 bytes" }
                 val transformation = resolveChaCha20Poly1305Transformation()
                     ?: throw UnsupportedOperationException("ChaCha20-Poly1305 is not supported in the current environment")
                 return try {
@@ -380,24 +370,19 @@ actual object Crypto {
         algorithm: Algorithm,
         signature: EcSignature
     ) {
-        val signatureAlgorithm = when (algorithm) {
-            Algorithm.UNSET -> throw IllegalArgumentException("Algorithm not set")
-            Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256 -> "SHA256withECDSA"
-            Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB320, Algorithm.ESB384 -> "SHA384withECDSA"
-            Algorithm.ES512, Algorithm.ESP512, Algorithm.ESB512 -> "SHA512withECDSA"
-            Algorithm.EDDSA -> {
-                when (publicKey.curve) {
-                    EcCurve.ED25519 -> "Ed25519"
-                    EcCurve.ED448 -> "Ed448"
-                    else -> throw IllegalArgumentException(
-                        "Algorithm $algorithm incompatible with curve ${publicKey.curve}"
-                    )
-                }
+        val digestAlgorithm = validateEcSignatureCheck(publicKey, algorithm, signature)
+        val signatureAlgorithm = when (digestAlgorithm) {
+            Algorithm.SHA256 -> "SHA256withECDSA"
+            Algorithm.SHA384 -> "SHA384withECDSA"
+            Algorithm.SHA512 -> "SHA512withECDSA"
+            null -> when (publicKey.curve) {
+                EcCurve.ED25519 -> "Ed25519"
+                EcCurve.ED448 -> "Ed448"
+                else -> throw IllegalArgumentException(
+                    "Algorithm $algorithm incompatible with curve ${publicKey.curve}"
+                )
             }
-            Algorithm.ED25519 -> "Ed25519"
-            Algorithm.ED448 -> "Ed448"
-
-            else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
+            else -> throw IllegalArgumentException("Unsupported digest algorithm $digestAlgorithm")
         }
 
         val verified = try {
@@ -645,74 +630,78 @@ actual object Crypto {
         key: EcPrivateKey,
         signatureAlgorithm: Algorithm,
         message: ByteArray
-    ): EcSignature = when (key.curve) {
-        EcCurve.P256,
-        EcCurve.P384,
-        EcCurve.P521,
-        EcCurve.BRAINPOOLP256R1,
-        EcCurve.BRAINPOOLP320R1,
-        EcCurve.BRAINPOOLP384R1,
-        EcCurve.BRAINPOOLP512R1 -> {
-            val signatureAlgorithmName = when (signatureAlgorithm) {
-                Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256 -> "SHA256withECDSA"
-                Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB320, Algorithm.ESB384 -> "SHA384withECDSA"
-                Algorithm.ES512, Algorithm.ESP512, Algorithm.ESB512 -> "SHA512withECDSA"
-                else -> throw IllegalArgumentException(
-                    "Unsupported signing algorithm $signatureAlgorithm for curve ${key.curve}"
-                )
-            }
-            try {
-                val derEncodedSignature = Signature.getInstance(signatureAlgorithmName).run {
-                    initSign(key.javaPrivateKey)
-                    update(message)
-                    sign()
-                }
-                EcSignature.fromDerEncoded(key.curve.bitSize, derEncodedSignature)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                throw IllegalStateException("Unexpected Exception", e)
-            }
-        }
-
-        EcCurve.ED25519 -> {
-            require(signatureAlgorithm in setOf(Algorithm.EDDSA, Algorithm.ED25519))
-            try {
-                val rawSignature = Signature.getInstance("Ed25519").run {
-                    initSign(key.javaPrivateKey)
-                    update(message)
-                    sign()
-                }
-                EcSignature(
-                    rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
-                    rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
-                )
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                throw IllegalStateException("Unexpected Exception", e)
-            }
-        }
-
-        EcCurve.ED448 -> {
-            require(signatureAlgorithm in setOf(Algorithm.EDDSA, Algorithm.ED448))
-            try {
-                val rawSignature = Signature.getInstance("Ed448").run {
-                    initSign(key.javaPrivateKey)
-                    update(message)
-                    sign()
-                }
-                EcSignature(
-                    rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
-                    rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
-                )
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                throw IllegalStateException("Unexpected Exception", e)
-            }
-        }
-
-        EcCurve.X25519,
-        EcCurve.X448 -> {
+    ): EcSignature {
+        if (key.curve == EcCurve.X25519 || key.curve == EcCurve.X448) {
             throw IllegalStateException("Key with curve ${key.curve} does not support signing")
+        }
+        val digestAlgorithm = resolveEcSigningDigest(key.curve, signatureAlgorithm)
+        return when (key.curve) {
+            EcCurve.P256,
+            EcCurve.P384,
+            EcCurve.P521,
+            EcCurve.BRAINPOOLP256R1,
+            EcCurve.BRAINPOOLP320R1,
+            EcCurve.BRAINPOOLP384R1,
+            EcCurve.BRAINPOOLP512R1 -> {
+                val signatureAlgorithmName = when (digestAlgorithm) {
+                    Algorithm.SHA256 -> "SHA256withECDSA"
+                    Algorithm.SHA384 -> "SHA384withECDSA"
+                    Algorithm.SHA512 -> "SHA512withECDSA"
+                    else -> throw IllegalArgumentException(
+                        "Unsupported signing algorithm $signatureAlgorithm for curve ${key.curve}"
+                    )
+                }
+                try {
+                    val derEncodedSignature = Signature.getInstance(signatureAlgorithmName).run {
+                        initSign(key.javaPrivateKey)
+                        update(message)
+                        sign()
+                    }
+                    EcSignature.fromDerEncoded(key.curve.bitSize, derEncodedSignature)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    throw IllegalStateException("Unexpected Exception", e)
+                }
+            }
+
+            EcCurve.ED25519 -> {
+                try {
+                    val rawSignature = Signature.getInstance("Ed25519").run {
+                        initSign(key.javaPrivateKey)
+                        update(message)
+                        sign()
+                    }
+                    EcSignature(
+                        rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
+                        rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
+                    )
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    throw IllegalStateException("Unexpected Exception", e)
+                }
+            }
+
+            EcCurve.ED448 -> {
+                try {
+                    val rawSignature = Signature.getInstance("Ed448").run {
+                        initSign(key.javaPrivateKey)
+                        update(message)
+                        sign()
+                    }
+                    EcSignature(
+                        rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
+                        rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
+                    )
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    throw IllegalStateException("Unexpected Exception", e)
+                }
+            }
+
+            EcCurve.X25519,
+            EcCurve.X448 -> {
+                throw IllegalStateException("Key with curve ${key.curve} does not support signing")
+            }
         }
     }
 
@@ -864,6 +853,7 @@ actual object Crypto {
             EcCurve.BRAINPOOLP384R1,
             EcCurve.BRAINPOOLP512R1 -> {
                 require(otherKey.curve == key.curve) { "Other key for ECDH is not ${key.curve.name}" }
+                validateEcPublicKey(otherKey)
                 try {
                     val ka = KeyAgreement.getInstance("ECDH")
                     ka.init(key.javaPrivateKey)
@@ -882,6 +872,7 @@ actual object Crypto {
 
             EcCurve.X25519 -> {
                 require(otherKey.curve == EcCurve.X25519) { "Other key for ECDH is not Curve X25519" }
+                validateEcPublicKey(otherKey)
                 try {
                     val ka = KeyAgreement.getInstance("X25519")
                     ka.init(key.javaPrivateKey)
@@ -902,6 +893,7 @@ actual object Crypto {
 
             EcCurve.X448 -> {
                 require(otherKey.curve == EcCurve.X448) { "Other key for ECDH is not Curve X448" }
+                validateEcPublicKey(otherKey)
                 try {
                     val ka = KeyAgreement.getInstance("X448")
                     ka.init(key.javaPrivateKey)

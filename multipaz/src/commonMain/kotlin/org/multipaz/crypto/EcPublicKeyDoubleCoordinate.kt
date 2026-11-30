@@ -71,15 +71,14 @@ data class EcPublicKeyDoubleCoordinate(
     }
 
     init {
-        when (curve) {
-            EcCurve.ED25519,
-            EcCurve.X25519,
-            EcCurve.X448,
-            EcCurve.ED448 -> throw IllegalArgumentException("Unsupported curve $curve")
-            else -> {}
+        requireDoubleCoordinateCurve(curve)
+        val expectedSize = (curve.bitSize + 7) / 8
+        require(x.size == expectedSize) {
+            "Expected $expectedSize-byte x coordinate for $curve, got ${x.size}"
         }
-        check(x.size == (curve.bitSize + 7)/8)
-        check(y.size == (curve.bitSize + 7)/8)
+        require(y.size == expectedSize) {
+            "Expected $expectedSize-byte y coordinate for $curve, got ${y.size}"
+        }
     }
 
     /**
@@ -110,18 +109,24 @@ data class EcPublicKeyDoubleCoordinate(
          *
          * @param curve the curve.
          * @param encoded the encoded bytes.
+         * @return the decoded [EcPublicKeyDoubleCoordinate].
+         * @throws IllegalArgumentException if [encoded] has an invalid length, prefix, or does not represent a point on [curve].
          */
         fun fromUncompressedPointEncoding(
             curve: EcCurve,
-            encoded: ByteArray): EcPublicKeyDoubleCoordinate {
-            val coordinateSize = (curve.bitSize + 7)/8
-            check(encoded.size == 1 + 2*coordinateSize)
-            require(encoded[0].toInt() == 0x04)
-            return EcPublicKeyDoubleCoordinate(
-                curve,
-                encoded.sliceArray(IntRange(1, 1 + coordinateSize - 1)),
-                encoded.sliceArray(IntRange(1 + coordinateSize, encoded.size - 1))
-            )
+            encoded: ByteArray
+        ): EcPublicKeyDoubleCoordinate {
+            val coordinateSize = (curve.bitSize + 7) / 8
+            require(encoded.size == 1 + 2 * coordinateSize) {
+                "Expected ${1 + 2 * coordinateSize}-byte uncompressed point for $curve, got ${encoded.size}"
+            }
+            require(encoded[0].toInt() == 0x04) {
+                "Expected uncompressed point prefix 0x04, got ${encoded[0]}"
+            }
+            val x = encoded.sliceArray(IntRange(1, 1 + coordinateSize - 1))
+            val y = encoded.sliceArray(IntRange(1 + coordinateSize, encoded.size - 1))
+            EcPointDecompression.checkPointOnCurve(curve, x, y)
+            return EcPublicKeyDoubleCoordinate(curve, x, y)
         }
     }
 

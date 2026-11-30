@@ -327,16 +327,7 @@ actual object Crypto {
     ): ByteArray {
         key.checkNotDestroyed()
         val rawKey = key.data
-        when (algorithm) {
-            Algorithm.A128GCM, Algorithm.A128CBC -> require(rawKey.size == 16) { "Key size must be 16 bytes" }
-            Algorithm.A192GCM, Algorithm.A192CBC -> require(rawKey.size == 24) { "Key size must be 24 bytes" }
-            Algorithm.A256GCM, Algorithm.A256CBC -> require(rawKey.size == 32) { "Key size must be 32 bytes" }
-            Algorithm.CHACHA20_POLY1305 -> {
-                require(rawKey.size == 32) { "Key size must be 32 bytes" }
-                require(nonce.size == 12) { "Nonce size must be 12 bytes" }
-            }
-            else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
-        }
+        validateSymmetricParams(algorithm, rawKey, nonce)
         val (webAlgorithm, webImportAlgorithm) = when (algorithm) {
             Algorithm.A128GCM, Algorithm.A192GCM, Algorithm.A256GCM -> {
                 val params = unsafeJso<AesGcmParams> {
@@ -391,6 +382,7 @@ actual object Crypto {
     ): ByteArray {
         key.checkNotDestroyed()
         val rawKey = key.data
+        validateSymmetricParams(algorithm, rawKey, nonce)
         val (webAlgorithm, webImportAlgorithm) = when (algorithm) {
             Algorithm.A128GCM, Algorithm.A192GCM, Algorithm.A256GCM -> {
                 val params = unsafeJso<AesGcmParams> {
@@ -409,8 +401,6 @@ actual object Crypto {
                 Pair(params, params)
             }
             Algorithm.CHACHA20_POLY1305 -> {
-                require(rawKey.size == 32) { "Key size must be 32 bytes" }
-                require(nonce.size == 12) { "Nonce size must be 12 bytes" }
                 val params = unsafeJso<ChaCha20Poly1305Params> {
                     name = "ChaCha20-Poly1305"
                     additionalData = (aad ?: byteArrayOf()).toBufferSource()
@@ -451,6 +441,7 @@ actual object Crypto {
         algorithm: Algorithm,
         signature: EcSignature
     ) {
+        val digestAlgorithm = validateEcSignatureCheck(publicKey, algorithm, signature)
         when (publicKey.curve) {
             EcCurve.P256,
             EcCurve.P384,
@@ -459,10 +450,10 @@ actual object Crypto {
             EcCurve.BRAINPOOLP320R1,
             EcCurve.BRAINPOOLP384R1,
             EcCurve.BRAINPOOLP512R1 -> {
-                val hashAlgorithmName = when (algorithm) {
-                    Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256 -> "SHA-256"
-                    Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB384 -> "SHA-384"
-                    Algorithm.ES512, Algorithm.ESP512, Algorithm.ESB512 -> "SHA-512"
+                val hashAlgorithmName = when (digestAlgorithm) {
+                    Algorithm.SHA256 -> "SHA-256"
+                    Algorithm.SHA384 -> "SHA-384"
+                    Algorithm.SHA512 -> "SHA-512"
                     else -> throw IllegalArgumentException("Unsupported signature algorithm $algorithm")
                 }
                 val importedKey = crypto.subtle.importKey(
@@ -873,6 +864,10 @@ actual object Crypto {
         signatureAlgorithm: Algorithm,
         message: ByteArray
     ): EcSignature {
+        if (key.curve == EcCurve.X25519 || key.curve == EcCurve.X448) {
+            throw IllegalStateException("Key with curve ${key.curve} does not support signing")
+        }
+        val digestAlgorithm = resolveEcSigningDigest(key.curve, signatureAlgorithm)
         val signature = when (key.curve) {
             EcCurve.P256,
             EcCurve.P384,
@@ -881,10 +876,10 @@ actual object Crypto {
             EcCurve.BRAINPOOLP320R1,
             EcCurve.BRAINPOOLP384R1,
             EcCurve.BRAINPOOLP512R1 -> {
-                val hashAlgorithmName = when (signatureAlgorithm) {
-                    Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256 -> "SHA-256"
-                    Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB384 -> "SHA-384"
-                    Algorithm.ES512, Algorithm.ESP512, Algorithm.ESB512 -> "SHA-512"
+                val hashAlgorithmName = when (digestAlgorithm) {
+                    Algorithm.SHA256 -> "SHA-256"
+                    Algorithm.SHA384 -> "SHA-384"
+                    Algorithm.SHA512 -> "SHA-512"
                     else -> throw IllegalArgumentException("Unsupported signature algorithm $signatureAlgorithm")
                 }
                 val importedKey = crypto.subtle.importKey(
@@ -1226,6 +1221,7 @@ actual object Crypto {
             EcCurve.BRAINPOOLP320R1,
             EcCurve.BRAINPOOLP384R1,
             EcCurve.BRAINPOOLP512R1 -> {
+                validateEcPublicKey(otherKey)
                 try {
                     val importedKey = crypto.subtle.importKey(
                         format = KeyFormat.Companion.jwk,
@@ -1260,6 +1256,7 @@ actual object Crypto {
             }
             EcCurve.X448,
             EcCurve.X25519 -> {
+                validateEcPublicKey(otherKey)
                 val foo = try {
                     val importedKey = crypto.subtle.importKey(
                         format = KeyFormat.Companion.jwk,

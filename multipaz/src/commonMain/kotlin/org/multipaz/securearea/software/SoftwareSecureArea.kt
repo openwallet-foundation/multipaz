@@ -252,7 +252,7 @@ class SoftwareSecureArea private constructor(
             val iv = keyMetadata.encryptedPrivateKeyIv!!.toByteArray()
             val secretKey = derivePrivateKeyEncryptionKey(encodedPublicKey, passphrase)
             val encodedPrivateKey = try {
-                Crypto.decrypt(Algorithm.A128GCM, secretKey, iv, encryptedPrivateKey)
+                Crypto.decrypt(Algorithm.A256GCM, secretKey, iv, encryptedPrivateKey)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 throw KeyLockedException("Error decrypting private key - wrong passphrase?", e)

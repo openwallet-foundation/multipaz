@@ -131,8 +131,9 @@ object JsonWebEncryption {
      *   [DEFAULT_MAX_DECOMPRESSED_SIZE]. Passing `0` rejects compressed JWE payloads.
      * @return the decrypted claims set.
      * @throws IllegalArgumentException if [maxDecompressedSize] is negative, if the JWE format,
-     *   critical (`crit`) header parameters, compression (`zip`), or algorithm is invalid or
-     *   unsupported, or if the decompressed payload exceeds [maxDecompressedSize] bytes.
+     *   encrypted key, IV length, authentication tag length, `epk`, critical (`crit`) header
+     *   parameters, compression (`zip`), or algorithm is invalid or unsupported, or if the
+     *   decompressed payload exceeds [maxDecompressedSize] bytes.
      * @throws IllegalStateException if decryption fails.
      * @throws KeyLockedException if the key needs unlocking.
      * @throws KeyInvalidatedException if the key is no longer usable.
@@ -153,17 +154,30 @@ object JsonWebEncryption {
             "maxDecompressedSize must be non-negative, was $maxDecompressedSize"
         }
         val splits = encryptedJwt.split(".")
-        require(splits.size == 5)
+        require(splits.size == 5) { "Malformed JWE" }
         val (protectedHeaderB64, encryptedKeyB64, ivB64, cipherTextB64, authenticationTagB64) = splits
-        val protectedHeader = Json.decodeFromString(JsonObject.serializer(), protectedHeaderB64.fromBase64Url().decodeToString())
+        require(encryptedKeyB64.isEmpty()) {
+            "JWE encrypted key must be empty for ECDH-ES"
+        }
+        val protectedHeader = Json.decodeFromString(
+            JsonObject.serializer(),
+            protectedHeaderB64.fromBase64Url().decodeToString()
+        )
         JsonWebSignature.validateCriticalHeaders(
             header = protectedHeader,
             standardParameters = JsonWebSignature.STANDARD_JWE_HEADER_PARAMETERS
         )
 
-        require(protectedHeader["alg"]!!.jsonPrimitive.content == "ECDH-ES")
+        val algElement = protectedHeader["alg"] as? JsonPrimitive
+        require(algElement != null && algElement.isString && algElement.content == "ECDH-ES") {
+            "Unsupported JWE 'alg': ${protectedHeader["alg"]}"
+        }
 
-        val encAlg = Algorithm.fromJoseAlgorithmIdentifier(protectedHeader["enc"]!!.jsonPrimitive.content)
+        val encElement = protectedHeader["enc"] as? JsonPrimitive
+        require(encElement != null && encElement.isString) {
+            "JWE 'enc' header parameter must be a string"
+        }
+        val encAlg = Algorithm.fromJoseAlgorithmIdentifier(encElement.content)
         val keyDataLenBits = when (encAlg) {
             Algorithm.A128GCM -> 128
             Algorithm.A192GCM -> 192
@@ -186,7 +200,19 @@ object JsonWebEncryption {
             }
         }
 
-        val senderEphemeralKey = EcPublicKey.fromJwk(protectedHeader["epk"]!!.jsonObject)
+        val iv = ivB64.fromBase64Url()
+        require(iv.size == 12) {
+            "JWE AES-GCM IV must be 12 bytes, got ${iv.size}"
+        }
+        val authTag = authenticationTagB64.fromBase64Url()
+        require(authTag.size == 16) {
+            "JWE AES-GCM authentication tag must be 16 bytes, got ${authTag.size}"
+        }
+        val cipherText = cipherTextB64.fromBase64Url()
+
+        val epkElement = protectedHeader["epk"] as? JsonObject
+            ?: throw IllegalArgumentException("JWE 'epk' header parameter must be a JSON object")
+        val senderEphemeralKey = EcPublicKey.fromJwk(epkElement)
 
         val apu = ByteString(protectedHeader["apu"]?.jsonPrimitive?.content?.fromBase64Url() ?: byteArrayOf())
         val apv = ByteString(protectedHeader["apv"]?.jsonPrimitive?.content?.fromBase64Url() ?: byteArrayOf())
@@ -206,9 +232,9 @@ object JsonWebEncryption {
             Crypto.decrypt(
                 algorithm = encAlg,
                 key = cek,
-                nonce = ivB64.fromBase64Url(),
+                nonce = iv,
                 aad = protectedHeaderB64.encodeToByteArray(),
-                messageCiphertext = cipherTextB64.fromBase64Url() + authenticationTagB64.fromBase64Url()
+                messageCiphertext = cipherText + authTag
             )
         }
 

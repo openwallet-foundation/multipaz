@@ -28,6 +28,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -601,5 +602,35 @@ class CoseTests {
         assertTrue(encodedReversed.toHex().startsWith(expectedCoseSign1PrefixHex))
         val decodedReversed = Cbor.decode(encodedReversed).asCoseSign1
         Cose.coseSign1Check(leafCert.publicKey, payload, decodedReversed, Algorithm.ES256)
+    }
+
+    @Test
+    fun coseSign1MalformedSignatureRejection() = runTest {
+        val key = Crypto.createEcPrivateKey(EcCurve.P256)
+        val message = "COSE malformed signature test".encodeToByteArray()
+        val signed = Cose.coseSign1Sign(
+            key = key,
+            dataToSign = message,
+            includeDataInPayload = true,
+            signatureAlgorithm = Algorithm.ES256,
+            protectedHeaders = mapOf(
+                Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = emptyMap(),
+        )
+        Cose.coseSign1Check(key.publicKey, null, signed, Algorithm.ES256)
+
+        for (badSig in listOf(
+            byteArrayOf(),
+            byteArrayOf(1),
+            signed.signature.copyOf(63),
+            signed.signature + byteArrayOf(0),
+        )) {
+            val tampered = signed.copy(signature = badSig)
+            assertFailsWith<IllegalArgumentException> {
+                Cose.coseSign1Check(key.publicKey, null, tampered, Algorithm.ES256)
+            }
+        }
+        key.close()
     }
 }
