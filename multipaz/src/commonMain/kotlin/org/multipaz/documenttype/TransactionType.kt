@@ -298,6 +298,37 @@ abstract class TransactionType<PayloadT: Any>(
     }
 
     /**
+     * Whether this transaction type asks for a delegation, see [generateSdJwtDelegation].
+     *
+     * Unlike [generateSdJwtDelegation] this needs neither a credential nor user input, so it
+     * is known before any consent is shown. It is used to refuse a request in which more than
+     * one transaction type delegates; several items of one type are answered together. A type
+     * which returns a delegation from [generateSdJwtDelegation] should return `true` here.
+     */
+    open val delegates: Boolean
+        get() = false
+
+    /**
+     * Generates a delegation for an SD-JWT credential.
+     *
+     * If this returns non-`null`, the response is a Delegated SD-JWT where the returned
+     * mandates are appended as a new `KB-SD-JWT` hop, instead of an ordinary SD-JWT+KB.
+     * Types that don't delegate keep the default and use [generateSdJwtResponseClaims].
+     *
+     * Only applicable to OpenID4VP, delegation is not supported for ISO/IEC 18013-5.
+     *
+     * @param transactionData transaction data
+     * @param credential credential being presented
+     * @param userInput additional data specified by the user
+     * @return the delegation to perform or `null` if this transaction doesn't delegate
+     */
+    open suspend fun generateSdJwtDelegation(
+        transactionData: TransactionData<PayloadT>,
+        credential: Credential,
+        userInput: TransactionUserInput?,
+    ): SdJwtDelegation? = null
+
+    /**
      * Verifies transaction response returned in an Mdoc presentation.
      */
     open suspend fun verifyMdocResponse(
@@ -325,6 +356,25 @@ abstract class TransactionType<PayloadT: Any>(
         responseClaims: Map<String, JsonElement>
     ) {
     }
+
+    /**
+     * Validates the transaction data items of this type in a request, before any consent is
+     * shown, whether it is an OpenID4VP or an ISO/IEC 18013-5 one.
+     *
+     * Called once per credential query, with every item of this type that targets that
+     * credential. Unlike [parseOpenId4VpRequest] this is `suspend`, so it can do work such as
+     * hashing disclosures. A type that resolves something here, to show it to the person, can
+     * return items holding it, and those are the ones the rest of the presentment uses.
+     *
+     * @param items the transaction data items of this type for one credential query
+     * @return the items to go on with, one for each of [items] in the same order, each with the
+     *   same [TransactionData.type] and [TransactionData.rawBytes], which the hash the response
+     *   carries is made from; [items] itself by default
+     * @throws IllegalArgumentException if the request is malformed, which aborts it
+     */
+    open suspend fun validateTransactionRequest(
+        items: List<TransactionData<PayloadT>>
+    ): List<TransactionData<PayloadT>> = items
 
     companion object {
         private const val TAG = "TransactionType"
