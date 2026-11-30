@@ -15,12 +15,17 @@ import org.multipaz.webtoken.WebTokenCheck
 import org.multipaz.webtoken.buildJwt
 import org.multipaz.webtoken.validateJwt
 import org.multipaz.testUtilSetupCryptoProvider
+import org.multipaz.util.fromBase64Url
+import org.multipaz.util.toBase64Url
 import org.multipaz.util.truncateToWholeSeconds
+import kotlin.experimental.xor
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 
 class JsonWebSignatureTests {
     @BeforeTest
@@ -302,6 +307,90 @@ class JsonWebSignatureTests {
         }
         assertFailsWith<IllegalArgumentException> {
             JsonWebSignature.verify(missingParamCritJwt, privateKey.publicKey)
+        }
+    }
+
+    @Test
+    fun malformedSignatureAndAlgorithmRejection() = runTest {
+        val now = Clock.System.now().truncateToWholeSeconds()
+        val privateKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val signingKey = AsymmetricKey.anonymous(privateKey, Algorithm.ESP256)
+        val jws = buildJwt(
+            type = "JWT",
+            key = signingKey,
+            creationTime = now,
+            expiresIn = 1.hours,
+        ) {
+            put("sub", "alice")
+        }
+
+        // Positive control
+        JsonWebSignature.verify(jws, privateKey.publicKey)
+        validateJwt(
+            jwt = jws,
+            jwtName = "test jwt",
+            publicKey = privateKey.publicKey,
+            atTime = now,
+        )
+
+        val parts = jws.split(".")
+        fun withSignature(sig: ByteArray): String = "${parts[0]}.${parts[1]}.${sig.toBase64Url()}"
+
+        // Bit-flip negative control
+        val bitFlippedSig = parts[2].fromBase64Url().also { it[0] = it[0] xor 0x01 }
+        assertFailsWith<SignatureVerificationException> {
+            JsonWebSignature.verify(withSignature(bitFlippedSig), privateKey.publicKey)
+        }
+        val jwtEx = assertFailsWith<IllegalArgumentException> {
+            validateJwt(
+                jwt = withSignature(bitFlippedSig),
+                jwtName = "test jwt",
+                publicKey = privateKey.publicKey,
+                atTime = now,
+            )
+        }
+        assertEquals(SignatureVerificationException::class, jwtEx.cause!!::class)
+
+        // Malformed signature lengths (0, 1, 63, 65) must be rejected with IllegalArgumentException
+        val validSig = parts[2].fromBase64Url()
+        for (badSig in listOf(
+            ByteArray(0),
+            ByteArray(1),
+            validSig.copyOf(63),
+            validSig + byteArrayOf(0),
+        )) {
+            assertFailsWith<IllegalArgumentException> {
+                JsonWebSignature.verify(withSignature(badSig), privateKey.publicKey)
+            }
+            val ex = assertFailsWith<IllegalArgumentException> {
+                validateJwt(
+                    jwt = withSignature(badSig),
+                    jwtName = "test jwt",
+                    publicKey = privateKey.publicKey,
+                    atTime = now,
+                )
+            }
+            assertFalse(ex.cause is SignatureVerificationException)
+        }
+
+        // Algorithm/curve mismatch in JWS header (e.g. ES384 / EdDSA checked against P-256 public key)
+        for (badAlg in listOf("ES384", "EdDSA")) {
+            val badHeaderB64 = buildJsonObject {
+                put("alg", badAlg)
+                put("typ", "JWT")
+            }.toString().encodeToByteArray().toBase64Url()
+            val badAlgJws = "$badHeaderB64.${parts[1]}.${parts[2]}"
+            assertFailsWith<IllegalArgumentException> {
+                JsonWebSignature.verify(badAlgJws, privateKey.publicKey)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                validateJwt(
+                    jwt = badAlgJws,
+                    jwtName = "test jwt",
+                    publicKey = privateKey.publicKey,
+                    atTime = now,
+                )
+            }
         }
     }
 }

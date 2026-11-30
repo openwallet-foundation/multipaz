@@ -117,7 +117,7 @@ expect object Crypto {
      *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], or
      *   [Algorithm.CHACHA20_POLY1305].
      * @param key the encryption key.
-     * @param nonce the nonce/IV.
+     * @param nonce the nonce/IV (must be 12 bytes for AES-GCM and ChaCha20-Poly1305, or 16 bytes for AES-CBC).
      * @param messagePlaintext the message to encrypt.
      * @param aad additional authenticated data or `null` (not used for CBC mode).
      * @return the cipher text with the tag appended for AEAD modes, or padded for CBC.
@@ -138,7 +138,7 @@ expect object Crypto {
      *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], or
      *   [Algorithm.CHACHA20_POLY1305].
      * @param key the encryption key.
-     * @param nonce the nonce/IV.
+     * @param nonce the nonce/IV (must be 12 bytes for AES-GCM and ChaCha20-Poly1305, or 16 bytes for AES-CBC).
      * @param messageCiphertext the message to decrypt with the tag at the end (for AEAD modes) or padded (for CBC).
      * @param aad additional authenticated data or `null` (not used for CBC mode).
      * @return the plaintext.
@@ -161,7 +161,8 @@ expect object Crypto {
      * @param algorithm the signature algorithm to use.
      * @param signature the signature.
      * @throws SignatureVerificationException if the signature check fails.
-     * @throws IllegalArgumentException if an error occurred during the check, for example if data is malformed.
+     * @throws IllegalArgumentException if [publicKey] is invalid/off-curve, [algorithm] is incompatible
+     *   with the key's curve, or [signature] component sizes do not match the curve.
      */
     suspend fun checkSignature(
         publicKey: EcPublicKey,
@@ -511,5 +512,130 @@ suspend fun Crypto.checkSignature(
         is HybridPublicKey -> checkSignature(publicKey, message, algorithm, signature as HybridSignature)
         is MlKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with ML-KEM key")
         is HybridKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with hybrid KEM key")
+    }
+}
+
+internal fun ecSignatureComponentSize(curve: EcCurve): Int = when (curve) {
+    EcCurve.ED448 -> 57
+    else -> (curve.bitSize + 7) / 8
+}
+
+internal fun ecOkpPublicKeySize(curve: EcCurve): Int = when (curve) {
+    EcCurve.ED25519, EcCurve.X25519 -> 32
+    EcCurve.ED448 -> 57
+    EcCurve.X448 -> 56
+    else -> throw IllegalArgumentException("Unsupported curve $curve")
+}
+
+internal fun requireDoubleCoordinateCurve(curve: EcCurve) {
+    when (curve) {
+        EcCurve.ED25519,
+        EcCurve.X25519,
+        EcCurve.X448,
+        EcCurve.ED448 -> throw IllegalArgumentException("Unsupported curve $curve")
+        else -> {}
+    }
+}
+
+internal fun validateEcPublicKey(publicKey: EcPublicKey) {
+    when (publicKey) {
+        is EcPublicKeyDoubleCoordinate ->
+            EcPointDecompression.checkPointOnCurve(publicKey.curve, publicKey.x, publicKey.y)
+        is EcPublicKeyOkp -> {
+            val expectedSize = ecOkpPublicKeySize(publicKey.curve)
+            require(publicKey.x.size == expectedSize) {
+                "Expected $expectedSize-byte public key for ${publicKey.curve}, got ${publicKey.x.size}"
+            }
+        }
+    }
+}
+
+internal fun resolveEcSigningDigest(curve: EcCurve, algorithm: Algorithm): Algorithm? = when (curve) {
+    EcCurve.P256,
+    EcCurve.P384,
+    EcCurve.P521,
+    EcCurve.BRAINPOOLP256R1,
+    EcCurve.BRAINPOOLP320R1,
+    EcCurve.BRAINPOOLP384R1,
+    EcCurve.BRAINPOOLP512R1 -> when (algorithm) {
+        Algorithm.ES256 -> Algorithm.SHA256
+        Algorithm.ES384 -> Algorithm.SHA384
+        Algorithm.ES512 -> Algorithm.SHA512
+        Algorithm.ESP256,
+        Algorithm.ESP384,
+        Algorithm.ESP512,
+        Algorithm.ESB256,
+        Algorithm.ESB320,
+        Algorithm.ESB384,
+        Algorithm.ESB512 -> {
+            require(algorithm.curve == curve) {
+                "Algorithm $algorithm is incompatible with curve $curve"
+            }
+            algorithm.hashAlgorithm!!
+        }
+        else -> throw IllegalArgumentException("Algorithm $algorithm is incompatible with curve $curve")
+    }
+    EcCurve.ED25519 -> {
+        require(algorithm == Algorithm.EDDSA || algorithm == Algorithm.ED25519) {
+            "Algorithm $algorithm is incompatible with curve $curve"
+        }
+        null
+    }
+    EcCurve.ED448 -> {
+        require(algorithm == Algorithm.EDDSA || algorithm == Algorithm.ED448) {
+            "Algorithm $algorithm is incompatible with curve $curve"
+        }
+        null
+    }
+    EcCurve.X25519, EcCurve.X448 ->
+        throw IllegalArgumentException("Curve $curve does not support signing or verification")
+}
+
+internal fun validateEcSignatureCheck(
+    publicKey: EcPublicKey,
+    algorithm: Algorithm,
+    signature: EcSignature
+): Algorithm? {
+    val digestAlgorithm = resolveEcSigningDigest(publicKey.curve, algorithm)
+    validateEcPublicKey(publicKey)
+    val expectedSize = ecSignatureComponentSize(publicKey.curve)
+    require(signature.r.size == expectedSize && signature.s.size == expectedSize) {
+        "Expected signature components of $expectedSize bytes each for ${publicKey.curve}, " +
+            "got r=${signature.r.size}, s=${signature.s.size}"
+    }
+    return digestAlgorithm
+}
+
+internal fun validateSymmetricParams(algorithm: Algorithm, rawKey: ByteArray, nonce: ByteArray) {
+    when (algorithm) {
+        Algorithm.A128GCM -> {
+            require(rawKey.size == 16) { "Key size must be 16 bytes" }
+            require(nonce.size == 12) { "Nonce size must be 12 bytes" }
+        }
+        Algorithm.A192GCM -> {
+            require(rawKey.size == 24) { "Key size must be 24 bytes" }
+            require(nonce.size == 12) { "Nonce size must be 12 bytes" }
+        }
+        Algorithm.A256GCM -> {
+            require(rawKey.size == 32) { "Key size must be 32 bytes" }
+            require(nonce.size == 12) { "Nonce size must be 12 bytes" }
+        }
+        Algorithm.A128CBC -> {
+            require(rawKey.size == 16) { "Key size must be 16 bytes" }
+            require(nonce.size == 16) { "IV size must be 16 bytes" }
+        }
+        Algorithm.A192CBC -> {
+            require(rawKey.size == 24) { "Key size must be 24 bytes" }
+            require(nonce.size == 16) { "IV size must be 16 bytes" }
+        }
+        Algorithm.A256CBC -> {
+            require(rawKey.size == 32) { "Key size must be 32 bytes" }
+            require(nonce.size == 16) { "IV size must be 16 bytes" }
+        }
+        Algorithm.CHACHA20_POLY1305 -> {
+            require(rawKey.size == 32) { "Key size must be 32 bytes" }
+            require(nonce.size == 12) { "Nonce size must be 12 bytes" }
+        }
+        else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
     }
 }

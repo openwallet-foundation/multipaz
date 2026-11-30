@@ -110,16 +110,7 @@ actual object Crypto {
     ): ByteArray {
         key.checkNotDestroyed()
         val rawKey = key.data
-        when (algorithm) {
-            Algorithm.A128GCM, Algorithm.A128CBC -> require(rawKey.size == 16) { "Key size must be 16 bytes" }
-            Algorithm.A192GCM, Algorithm.A192CBC -> require(rawKey.size == 24) { "Key size must be 24 bytes" }
-            Algorithm.A256GCM, Algorithm.A256CBC -> require(rawKey.size == 32) { "Key size must be 32 bytes" }
-            Algorithm.CHACHA20_POLY1305 -> {
-                require(rawKey.size == 32) { "Key size must be 32 bytes" }
-                require(nonce.size == 12) { "Nonce size must be 12 bytes" }
-            }
-            else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
-        }
+        validateSymmetricParams(algorithm, rawKey, nonce)
         return when (algorithm) {
             Algorithm.A128GCM, Algorithm.A192GCM, Algorithm.A256GCM -> {
                 SwiftBridge.aesGcmEncrypt(
@@ -127,14 +118,14 @@ actual object Crypto {
                     messagePlaintext.toNSData(),
                     nonce.toNSData(),
                     aad?.toNSData()
-                ).toByteArray()
+                )?.toByteArray() ?: throw IllegalStateException("Encryption failed")
             }
             Algorithm.A128CBC, Algorithm.A192CBC, Algorithm.A256CBC -> {
                 SwiftBridge.aesCbcEncrypt(
                     rawKey.toNSData(),
                     messagePlaintext.toNSData(),
                     nonce.toNSData()
-                ).toByteArray()
+                )?.toByteArray() ?: throw IllegalStateException("Encryption failed")
             }
             Algorithm.CHACHA20_POLY1305 -> {
                 SwiftBridge.chaChaPolyEncrypt(
@@ -142,7 +133,7 @@ actual object Crypto {
                     messagePlaintext.toNSData(),
                     nonce.toNSData(),
                     aad?.toNSData()
-                ).toByteArray()
+                )?.toByteArray() ?: throw IllegalStateException("Encryption failed")
             }
             else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
         }
@@ -157,8 +148,12 @@ actual object Crypto {
     ): ByteArray {
         key.checkNotDestroyed()
         val rawKey = key.data
+        validateSymmetricParams(algorithm, rawKey, nonce)
         return when (algorithm) {
             Algorithm.A128GCM, Algorithm.A192GCM, Algorithm.A256GCM -> {
+                if (messageCiphertext.size < 16) {
+                    throw IllegalStateException("Decryption failed")
+                }
                 val ctLen = messageCiphertext.size
                 val ct = messageCiphertext.sliceArray(IntRange(0, ctLen - 16 - 1))
                 val tag = messageCiphertext.sliceArray(IntRange(ctLen - 16, ctLen - 1))
@@ -178,8 +173,6 @@ actual object Crypto {
                 )?.toByteArray() ?: throw IllegalStateException("Decryption failed")
             }
             Algorithm.CHACHA20_POLY1305 -> {
-                require(rawKey.size == 32) { "Key size must be 32 bytes" }
-                require(nonce.size == 12) { "Nonce size must be 12 bytes" }
                 if (messageCiphertext.size < 16) {
                     throw IllegalStateException("Decryption failed")
                 }
@@ -204,6 +197,16 @@ actual object Crypto {
         algorithm: Algorithm,
         signature: EcSignature
     ) {
+        val digestAlgorithm = validateEcSignatureCheck(publicKey, algorithm, signature)
+        if (publicKey.curve !in supportedCurves || digestAlgorithm == null) {
+            throw IllegalArgumentException("Curve ${publicKey.curve} is not supported on iOS")
+        }
+        val digestName = when (digestAlgorithm) {
+            Algorithm.SHA256 -> "SHA256"
+            Algorithm.SHA384 -> "SHA384"
+            Algorithm.SHA512 -> "SHA512"
+            else -> throw IllegalArgumentException("Unsupported digest algorithm $digestAlgorithm")
+        }
         val raw = when (publicKey) {
             is EcPublicKeyDoubleCoordinate -> publicKey.x + publicKey.y
             is EcPublicKeyOkp -> publicKey.x
@@ -211,6 +214,7 @@ actual object Crypto {
         if (!SwiftBridge.ecVerifySignature(
             publicKey.curve.coseCurveIdentifier.toLong(),
             raw.toNSData(),
+            digestName,
             message.toNSData(),
             (signature.r + signature.s).toNSData()
         )) {
@@ -389,11 +393,25 @@ actual object Crypto {
         signatureAlgorithm: Algorithm,
         message: ByteArray
     ): EcSignature {
+        if (key.curve == EcCurve.X25519 || key.curve == EcCurve.X448) {
+            throw IllegalStateException("Key with curve ${key.curve} does not support signing")
+        }
+        val digestAlgorithm = resolveEcSigningDigest(key.curve, signatureAlgorithm)
+        if (key.curve !in supportedCurves || digestAlgorithm == null) {
+            throw UnsupportedOperationException("Curve ${key.curve} is not supported")
+        }
+        val digestName = when (digestAlgorithm) {
+            Algorithm.SHA256 -> "SHA256"
+            Algorithm.SHA384 -> "SHA384"
+            Algorithm.SHA512 -> "SHA512"
+            else -> throw IllegalArgumentException("Unsupported digest algorithm $digestAlgorithm")
+        }
         val rawSignature = SwiftBridge.ecSign(
             key.curve.coseCurveIdentifier.toLong(),
             key.d.toNSData(),
+            digestName,
             message.toNSData()
-        )?.toByteArray() ?: throw UnsupportedOperationException("Curve is not supported")
+        )?.toByteArray() ?: throw IllegalStateException("EC signing failed")
 
         val r = rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1))
         val s = rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
@@ -586,6 +604,7 @@ actual object Crypto {
         if (key.curve !in supportedCurves) {
             throw UnsupportedOperationException("Curve ${key.curve.name} is not supported")
         }
+        validateEcPublicKey(otherKey)
         val otherKeyRaw = when (otherKey) {
             is EcPublicKeyDoubleCoordinate -> otherKey.x + otherKey.y
             is EcPublicKeyOkp -> otherKey.x
@@ -640,6 +659,10 @@ actual object Crypto {
         otherKey: EcPublicKey,
         keyUnlockData: SecureEnclaveKeyUnlockData?
     ): SecureByteString {
+        require(otherKey.curve == EcCurve.P256) {
+            "Other key for Secure Enclave ECDH is not P256"
+        }
+        validateEcPublicKey(otherKey)
         val otherKeyRaw = when (otherKey) {
             is EcPublicKeyDoubleCoordinate -> otherKey.x + otherKey.y
             is EcPublicKeyOkp -> otherKey.x

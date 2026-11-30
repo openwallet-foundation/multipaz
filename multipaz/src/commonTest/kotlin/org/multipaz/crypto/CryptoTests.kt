@@ -1,8 +1,11 @@
 package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import org.multipaz.util.fromHex
 import kotlin.experimental.xor
@@ -550,6 +553,206 @@ class CryptoTests {
         SecretKey(ByteArray(16)).use { shortKey ->
             assertFailsWith<IllegalArgumentException> {
                 Crypto.encrypt(Algorithm.CHACHA20_POLY1305, shortKey, nonce, plaintext, aad)
+            }
+        }
+    }
+
+    @Test
+    fun ecSignatureLengthValidation() = runTest {
+        val message = "ec signature length test".encodeToByteArray()
+        for (curve in listOf(EcCurve.P256, EcCurve.P384, EcCurve.P521, EcCurve.ED25519, EcCurve.ED448)) {
+            if (!Crypto.supportedCurves.contains(curve)) {
+                continue
+            }
+            val key = Crypto.createEcPrivateKey(curve)
+            val validSig = Crypto.sign(key, curve.defaultSigningAlgorithm, message)
+            Crypto.checkSignature(key.publicKey, message, curve.defaultSigningAlgorithm, validSig)
+
+            val n = when (curve) {
+                EcCurve.ED448 -> 57
+                else -> (curve.bitSize + 7) / 8
+            }
+            val malformedSignatures = listOf(
+                EcSignature(ByteArray(0), ByteArray(0)),
+                EcSignature(ByteArray(n - 1), ByteArray(n - 1)),
+                EcSignature(ByteArray(n + 1), ByteArray(n + 1)),
+                EcSignature(ByteArray(n - 1), validSig.s),
+                EcSignature(validSig.r, ByteArray(n - 1)),
+                EcSignature(ByteArray(n + 1), validSig.s),
+                EcSignature(validSig.r, ByteArray(n + 1)),
+            )
+            for (badSig in malformedSignatures) {
+                assertFailsWith<IllegalArgumentException> {
+                    Crypto.checkSignature(key.publicKey, message, curve.defaultSigningAlgorithm, badSig)
+                }
+            }
+            key.close()
+        }
+    }
+
+    @Test
+    fun ecAlgorithmCurveValidation() = runTest {
+        val message = "ec algorithm curve test".encodeToByteArray()
+        val p256Key = Crypto.createEcPrivateKey(EcCurve.P256)
+        val p256Sig = Crypto.sign(p256Key, Algorithm.ES256, message)
+        Crypto.checkSignature(p256Key.publicKey, message, Algorithm.ES256, p256Sig)
+
+        for (badAlg in listOf(
+            Algorithm.UNSET,
+            Algorithm.EDDSA,
+            Algorithm.ED25519,
+            Algorithm.ED448,
+            Algorithm.ESP384,
+            Algorithm.ESP512,
+            Algorithm.ESB256,
+            Algorithm.RS256,
+        )) {
+            assertFailsWith<IllegalArgumentException> {
+                Crypto.checkSignature(p256Key.publicKey, message, badAlg, p256Sig)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                Crypto.sign(p256Key, badAlg, message)
+            }
+        }
+
+        // Cross-digest mismatch: ES256 signature must not verify under ES512
+        assertFailsWith<SignatureVerificationException> {
+            Crypto.checkSignature(p256Key.publicKey, message, Algorithm.ES512, p256Sig)
+        }
+
+        // Signing and verifying with an explicit non-default digest (SHA-512 on P-256) must honor digest selection
+        val p256Sha512Sig = Crypto.sign(p256Key, Algorithm.ES512, message)
+        Crypto.checkSignature(p256Key.publicKey, message, Algorithm.ES512, p256Sha512Sig)
+        assertFailsWith<SignatureVerificationException> {
+            Crypto.checkSignature(p256Key.publicKey, message, Algorithm.ES256, p256Sha512Sig)
+        }
+        p256Key.close()
+
+        if (Crypto.supportedCurves.contains(EcCurve.ED25519)) {
+            val edKey = Crypto.createEcPrivateKey(EcCurve.ED25519)
+            val edSig = Crypto.sign(edKey, Algorithm.EDDSA, message)
+            Crypto.checkSignature(edKey.publicKey, message, Algorithm.EDDSA, edSig)
+            Crypto.checkSignature(edKey.publicKey, message, Algorithm.ED25519, edSig)
+            for (badAlg in listOf(Algorithm.UNSET, Algorithm.ES256, Algorithm.ESP256, Algorithm.ED448)) {
+                assertFailsWith<IllegalArgumentException> {
+                    Crypto.checkSignature(edKey.publicKey, message, badAlg, edSig)
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    Crypto.sign(edKey, badAlg, message)
+                }
+            }
+            edKey.close()
+        }
+    }
+
+    @Test
+    fun offCurveEcPublicKeyRejection() = runTest {
+        val message = "off-curve key test".encodeToByteArray()
+        val key = Crypto.createEcPrivateKey(EcCurve.P256)
+        val sig = Crypto.sign(key, Algorithm.ES256, message)
+
+        // (0, 0) is not on P-256 (0 != b mod p)
+        val zeroCoord = ByteArray(32)
+        val offCurveKey = EcPublicKeyDoubleCoordinate(EcCurve.P256, zeroCoord, zeroCoord)
+
+        assertFailsWith<IllegalArgumentException> {
+            EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(
+                EcCurve.P256,
+                byteArrayOf(0x04) + zeroCoord + zeroCoord
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            EcPublicKey.fromJwk(
+                buildJsonObject {
+                    put("kty", "EC")
+                    put("crv", "P-256")
+                    put("x", zeroCoord.toBase64Url())
+                    put("y", zeroCoord.toBase64Url())
+                }
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            Crypto.checkSignature(offCurveKey, message, Algorithm.ES256, sig)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            Crypto.keyAgreement(key, offCurveKey)
+        }
+        key.close()
+    }
+
+    @Test
+    fun aesGcmAndCbcBoundsValidation() = runTest {
+        val plaintext = "aes bounds test".encodeToByteArray()
+        val gcmSpecs = listOf(
+            Algorithm.A128GCM to 16,
+            Algorithm.A192GCM to 24,
+            Algorithm.A256GCM to 32,
+        )
+        for ((alg, keyBytes) in gcmSpecs) {
+            if (alg !in Crypto.supportedEncryptionAlgorithms) {
+                continue
+            }
+            val validIv = ByteArray(12) { 0x11 }
+            SecretKey(ByteArray(keyBytes) { 0x22 }).use { key ->
+                val ct = Crypto.encrypt(alg, key, validIv, plaintext)
+                assertContentEquals(plaintext, Crypto.decrypt(alg, key, validIv, ct))
+
+                for (badIvLen in listOf(0, 8, 11, 13, 16)) {
+                    val badIv = ByteArray(badIvLen)
+                    assertFailsWith<IllegalArgumentException> {
+                        Crypto.encrypt(alg, key, badIv, plaintext)
+                    }
+                    assertFailsWith<IllegalArgumentException> {
+                        Crypto.decrypt(alg, key, badIv, ct)
+                    }
+                }
+                for (badCtLen in listOf(0, 1, 15)) {
+                    assertFailsWith<IllegalStateException> {
+                        Crypto.decrypt(alg, key, validIv, ct.copyOf(badCtLen))
+                    }
+                }
+            }
+            SecretKey(ByteArray(keyBytes - 1)).use { badKey ->
+                assertFailsWith<IllegalArgumentException> {
+                    Crypto.encrypt(alg, badKey, validIv, plaintext)
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    Crypto.decrypt(alg, badKey, validIv, ByteArray(32))
+                }
+            }
+        }
+
+        val cbcSpecs = listOf(
+            Algorithm.A128CBC to 16,
+            Algorithm.A192CBC to 24,
+            Algorithm.A256CBC to 32,
+        )
+        for ((alg, keyBytes) in cbcSpecs) {
+            if (alg !in Crypto.supportedEncryptionAlgorithms) {
+                continue
+            }
+            val validIv = ByteArray(16) { 0x33 }
+            SecretKey(ByteArray(keyBytes) { 0x44 }).use { key ->
+                val ct = Crypto.encrypt(alg, key, validIv, plaintext)
+                assertContentEquals(plaintext, Crypto.decrypt(alg, key, validIv, ct))
+
+                for (badIvLen in listOf(0, 8, 15, 17)) {
+                    val badIv = ByteArray(badIvLen)
+                    assertFailsWith<IllegalArgumentException> {
+                        Crypto.encrypt(alg, key, badIv, plaintext)
+                    }
+                    assertFailsWith<IllegalArgumentException> {
+                        Crypto.decrypt(alg, key, badIv, ct)
+                    }
+                }
+            }
+            SecretKey(ByteArray(keyBytes - 1)).use { badKey ->
+                assertFailsWith<IllegalArgumentException> {
+                    Crypto.encrypt(alg, badKey, validIv, plaintext)
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    Crypto.decrypt(alg, badKey, validIv, ByteArray(32))
+                }
             }
         }
     }

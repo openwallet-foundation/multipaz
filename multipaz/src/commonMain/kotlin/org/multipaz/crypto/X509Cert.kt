@@ -191,6 +191,10 @@ data class X509Cert(
                 EcCurve.X25519,
                 EcCurve.ED448,
                 EcCurve.X448 -> {
+                    val expectedSize = ecOkpPublicKeySize(curve)
+                    require(keyMaterial.size == expectedSize) {
+                        "Expected $expectedSize-byte public key for $curve, got ${keyMaterial.size}"
+                    }
                     EcPublicKeyOkp(curve, keyMaterial)
                 }
             }

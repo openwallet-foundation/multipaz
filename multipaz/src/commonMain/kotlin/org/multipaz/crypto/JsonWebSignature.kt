@@ -139,7 +139,11 @@ object JsonWebSignature {
             val headerObj = Json.decodeFromString(JsonObject.serializer(), headerStr.fromBase64Url().decodeToString())
             validateCriticalHeaders(headerObj)
             val toBeVerified = "$headerStr.$bodyStr".encodeToByteArray()
-            val algorithm = Algorithm.fromJoseAlgorithmIdentifier(headerObj["alg"]!!.jsonPrimitive.content)
+            val algElement = headerObj["alg"] as? JsonPrimitive
+            require(algElement != null && algElement.isString) {
+                "JWS 'alg' header parameter must be a string"
+            }
+            val algorithm = Algorithm.fromJoseAlgorithmIdentifier(algElement.content)
             when (publicKey) {
                 is EcPublicKey -> {
                     val signature = EcSignature.fromCoseEncoded(signatureStr.fromBase64Url())

@@ -3,7 +3,10 @@ package org.multipaz.crypto
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.ASN1
+import org.multipaz.asn1.ASN1BitString
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.asn1.ASN1ObjectIdentifier
+import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.OID
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Simple
@@ -401,5 +404,65 @@ class X509CertTests {
                 leafCert.verifyCoseX5t(invalidX5t)
             }
         }
+    }
+
+    @Test
+    fun testX509MalformedAndMismatchedSignatureRejection() = runTest {
+        val key = Crypto.createEcPrivateKey(EcCurve.P256)
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val validCert = X509Cert.Builder(
+            publicKey = key.publicKey,
+            signingKey = AsymmetricKey.anonymous(key, Algorithm.ES256),
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Test"),
+            issuer = X500Name.fromName("CN=Test"),
+            validFrom = now - 1.hours,
+            validUntil = now + 1.hours,
+        ).build()
+        validCert.verify(key.publicKey)
+
+        val validSeq = ASN1.decode(validCert.encoded.toByteArray()) as ASN1Sequence
+
+        // Cert declaring Ed25519 signatureAlgorithm OID verified against a P-256 EC public key
+        // (covers X509Signed.verify() vector with arbitrary signature lengths).
+        val ed25519AlgSeq = ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.ED25519.oid)))
+        for (badSig in listOf(byteArrayOf(), ByteArray(10), ByteArray(63), ByteArray(64))) {
+            val forgedCert = X509Cert(
+                ByteString(
+                    ASN1.encode(
+                        ASN1Sequence(
+                            listOf(validSeq.elements[0], ed25519AlgSeq, ASN1BitString(0, badSig))
+                        )
+                    )
+                )
+            )
+            assertFailsWith<IllegalArgumentException> {
+                forgedCert.verify(key.publicKey)
+            }
+        }
+
+        // Cert declaring ECDSA SHA-256 OID with malformed or oversized DER signature
+        val oversizedInt = ASN1Integer(ByteArray(40) { 0x01 })
+        val malformedDerSigs = listOf(
+            byteArrayOf(),
+            ASN1.encode(ASN1Integer(1)),
+            ASN1.encode(ASN1Sequence(listOf(ASN1Integer(1)))),
+            ASN1.encode(ASN1Sequence(listOf(oversizedInt, ASN1Integer(1)))),
+        )
+        for (badDer in malformedDerSigs) {
+            val badDerCert = X509Cert(
+                ByteString(
+                    ASN1.encode(
+                        ASN1Sequence(
+                            listOf(validSeq.elements[0], validSeq.elements[1], ASN1BitString(0, badDer))
+                        )
+                    )
+                )
+            )
+            assertFailsWith<IllegalArgumentException> {
+                badDerCert.verify(key.publicKey)
+            }
+        }
+        key.close()
     }
 }
