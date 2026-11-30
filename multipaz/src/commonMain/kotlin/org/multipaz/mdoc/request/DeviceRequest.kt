@@ -81,6 +81,7 @@ import org.multipaz.request.RequesterIdentity
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
+import org.multipaz.sdjwt.credential.computeAdditionalDisclosedClaims
 import org.multipaz.util.Logger
 import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.generateAllPaths
@@ -871,6 +872,19 @@ data class DeviceRequest private constructor(
                 )
                 presentmentSource.resolveTrust(requester)?.trustMetadata
             }
+            val additionalDisclosedClaims = if (credential is SdJwtVcCredential) {
+                val requestedPaths = claims.keys.mapNotNull { requestedClaim ->
+                    (requestedClaim as? MdocRequestedClaim)?.let {
+                        docRequestInfo?.dataElementIdentifierMapping?.get(it.dataElementName)
+                    }
+                }
+                credential.computeAdditionalDisclosedClaims(
+                    requestedPaths = requestedPaths,
+                    documentTypeRepository = presentmentSource.documentTypeRepository,
+                )
+            } else {
+                emptyList()
+            }
             return PresentmentCredentialMatch(
                 credential = credential,
                 claims = claims,
@@ -881,6 +895,7 @@ data class DeviceRequest private constructor(
                 encryptionRequested = docRequestInfo?.docResponseEncryption != null,
                 encryptionTargetCertificationChain = encryptionTargetCertificationChain,
                 encryptionTargetTrustMetadata = encryptionTargetTrustMetadata,
+                additionalDisclosedClaims = additionalDisclosedClaims,
             )
         }
 

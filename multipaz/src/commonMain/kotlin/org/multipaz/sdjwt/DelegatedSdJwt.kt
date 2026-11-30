@@ -334,6 +334,11 @@ class DelegatedSdJwt private constructor(
      * Only permitted when the first `KB-SD-JWT` hop binds using `issuer_jwt_hash` rather than
      * `sd_hash`, because `sd_hash` commits to the exact root disclosures.
      *
+     * Note that keeping an ancestor disclosure whose value contains plain (non-selectively-disclosable)
+     * object members or array elements reveals all of those plain members or elements on the wire;
+     * callers needing the complete set of revealed claims can inspect [SdJwt.getRevealedClaims] on
+     * the filtered [rootSdJwt] or use [SdJwt.filterWithRevealedClaims].
+     *
      * @param pathsToInclude list of JSON claim paths to retain in [rootSdJwt].
      * @return a new [DelegatedSdJwt] with filtered [rootSdJwt].
      * @throws IllegalStateException if the first delegation hop binds with `sd_hash` instead of
@@ -357,6 +362,11 @@ class DelegatedSdJwt private constructor(
      *
      * Only permitted when the first `KB-SD-JWT` hop binds using `issuer_jwt_hash` rather than
      * `sd_hash`, because `sd_hash` commits to the exact root disclosures.
+     *
+     * Note that keeping an ancestor disclosure whose value contains plain (non-selectively-disclosable)
+     * object members or array elements reveals all of those plain members or elements on the wire;
+     * callers needing the complete set of revealed claims can inspect [SdJwt.getRevealedClaims] on
+     * the filtered [rootSdJwt] or use [SdJwt.filterWithRevealedClaims].
      *
      * @param includeDisclosure predicate determining which root disclosures to keep.
      * @return a new [DelegatedSdJwt] with filtered [rootSdJwt].
@@ -383,6 +393,11 @@ class DelegatedSdJwt private constructor(
      *
      * Filtering an intermediate hop (`hopIndex < delegations.lastIndex`) requires the following
      * hop to bind via `issuer_jwt_hash`. Filtering the final hop requires `!keyBound`.
+     *
+     * Note that keeping an ancestor disclosure whose value contains plain (non-selectively-disclosable)
+     * object members or array elements reveals all of those plain members or elements on the wire;
+     * callers needing the complete set of revealed claims can inspect [SdJwt.getRevealedClaims] on
+     * the filtered hop or use [SdJwt.filterWithRevealedClaims].
      *
      * @param pathsToInclude list of JSON claim paths to retain in the `KB-SD-JWT` (for example,
      *   `["delegate_payload", 0]`).
@@ -418,6 +433,11 @@ class DelegatedSdJwt private constructor(
      *
      * Filtering an intermediate hop (`hopIndex < delegations.lastIndex`) requires the following
      * hop to bind via `issuer_jwt_hash`. Filtering the final hop requires `!keyBound`.
+     *
+     * Note that keeping an ancestor disclosure whose value contains plain (non-selectively-disclosable)
+     * object members or array elements reveals all of those plain members or elements on the wire;
+     * callers needing the complete set of revealed claims can inspect [SdJwt.getRevealedClaims] on
+     * the filtered hop or use [SdJwt.filterWithRevealedClaims].
      *
      * @param hopIndex index in [delegations] to filter; defaults to the last hop.
      * @param includeDisclosure predicate determining which disclosures in the hop to keep.

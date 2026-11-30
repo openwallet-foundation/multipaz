@@ -43,7 +43,7 @@ data class PresentmentSelection(
     fun getMaxSensitivity(): DocumentAttributeSensitivity? {
         var maxSensitivity: DocumentAttributeSensitivity? = null
         matches.forEach { match ->
-            match.claims.forEach { (_, claim) ->
+            match.disclosedClaims.forEach { claim ->
                 claim.attribute?.let { attribute ->
                     if (maxSensitivity == null) {
                         maxSensitivity = attribute.sensitivity

@@ -3,14 +3,21 @@ package org.multipaz.consent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.toDataItem
-import org.multipaz.mpzpass.MpzPassClaimMetadata
-import org.multipaz.mpzpass.MpzPassMetadata
+import org.multipaz.documenttype.DocumentAttributeSensitivity
 import org.multipaz.documenttype.DocumentAttributeType
+import org.multipaz.documenttype.DocumentType
 import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
 import org.multipaz.documenttype.SingleDocumentCannedRequest
 import org.multipaz.documenttype.knowntypes.Aadhaar
@@ -22,9 +29,12 @@ import org.multipaz.documenttype.knowntypes.PaymentTransaction
 import org.multipaz.documenttype.knowntypes.PhotoID
 import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.request.DeviceRequestInfo
+import org.multipaz.mdoc.request.DocRequestInfo
 import org.multipaz.mdoc.request.DocumentSet
 import org.multipaz.mdoc.request.UseCase
 import org.multipaz.mdoc.request.buildDeviceRequest
+import org.multipaz.mpzpass.MpzPassClaimMetadata
+import org.multipaz.mpzpass.MpzPassMetadata
 import org.multipaz.openid.dcql.DcqlQuery
 import org.multipaz.presentment.DocumentStoreTestHarness
 import org.multipaz.presentment.PresentmentData
@@ -32,6 +42,9 @@ import org.multipaz.presentment.PresentmentPurposeHintIso18013
 import org.multipaz.request.Iso18013RequesterIdentity
 import org.multipaz.request.Requester
 import org.multipaz.request.TrustedRequesterIdentity
+import org.multipaz.sdjwt.DisclosureMetadata
+import org.multipaz.sdjwt.SdJwt
+import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.trustmanagement.TrustMetadata
 import org.multipaz.util.fromHex
@@ -1130,6 +1143,474 @@ class ConsentClassifierTest {
                 presentmentData = presentmentData,
                 selections = listOf(listOf(3)),
             )
+        )
+    }
+
+    private suspend fun provisionCustomSdJwt(
+        harness: DocumentStoreTestHarness,
+        documentType: DocumentType,
+        vct: String,
+        claimsWithMetadata: JsonObject,
+    ) {
+        harness.initialize()
+        harness.documentTypeRepository.addDocumentType(documentType)
+        val doc = harness.documentStore.createDocument(displayName = documentType.displayName)
+        val credential = KeyBoundSdJwtVcCredential.create(
+            document = doc,
+            asReplacementForIdentifier = null,
+            domain = "sdjwt",
+            secureArea = harness.softwareSecureArea,
+            vct = vct,
+            createKeySettings = SoftwareCreateKeySettings.Builder().build(),
+        )
+        val sdJwt = SdJwt.createFromMetadata(
+            issuerKey = harness.dsKey,
+            kbKey = credential.getAttestation().publicKey,
+            claims = claimsWithMetadata,
+            creationTime = harness.signedAt,
+            expiresIn = harness.validUntil - harness.signedAt,
+        )
+        credential.certify(sdJwt.compactSerialization.encodeToByteString())
+    }
+
+    /**
+     * Verifies that [defaultClassifySimpleConsent] rejects requests whenever extra SD-JWT claims
+     * are disclosed on the wire alongside a requested age claim:
+     * 1. Recursive `age_equal_or_over.18` discloses nothing extra and qualifies as `AgeOver(18)`.
+     * 2. Flat `age_equal_or_over` leaks sibling `21` and `65` claims, disqualifying simple consent.
+     * 3. Recursive `age_equal_or_over.18` paired with a clear non-SD `given_name` in `jwtBody`
+     *    also leaks extra PII and disqualifies simple consent.
+     */
+    @Test
+    fun testSimpleConsent_flatAgeEqualOrOverDisqualified() = runTest {
+        val vct = "https://example.bmi.bund.de/credential/pid/1.0"
+        val pidDocType = DocumentType.Builder("German PID")
+            .addJsonDocumentType(type = vct, keyBound = true)
+            .addJsonAttribute(
+                type = DocumentAttributeType.ComplexType,
+                identifier = "age_equal_or_over",
+                displayName = "Age Equal or Over",
+                description = "Age thresholds",
+            )
+            .addJsonAttribute(
+                type = DocumentAttributeType.Boolean,
+                identifier = "age_equal_or_over.18",
+                displayName = "Age 18+",
+                description = "18 or over",
+                sensitivity = DocumentAttributeSensitivity.AGE_INFORMATION,
+            )
+            .addJsonAttribute(
+                type = DocumentAttributeType.Boolean,
+                identifier = "age_equal_or_over.21",
+                displayName = "Age 21+",
+                description = "21 or over",
+                sensitivity = DocumentAttributeSensitivity.AGE_INFORMATION,
+            )
+            .addJsonAttribute(
+                type = DocumentAttributeType.Boolean,
+                identifier = "age_equal_or_over.65",
+                displayName = "Age 65+",
+                description = "65 or over",
+                sensitivity = DocumentAttributeSensitivity.AGE_INFORMATION,
+            )
+            .addJsonAttribute(
+                type = DocumentAttributeType.String,
+                identifier = "given_name",
+                displayName = "Given Name",
+                description = "Given name",
+                sensitivity = DocumentAttributeSensitivity.PII,
+            )
+            .build()
+
+        val dcql = DcqlQuery.fromJson(
+            Json.parseToJsonElement(
+                """
+                {
+                  "credentials": [{
+                    "id": "age",
+                    "format": "dc+sd-jwt",
+                    "meta": { "vct_values": ["$vct"] },
+                    "claims": [{ "path": ["age_equal_or_over", "18"] }]
+                  }]
+                }
+                """.trimIndent()
+            ).jsonObject
+        )
+        val webRequester = Requester(origin = "https://wine.example.com")
+
+        // 1. Recursive age_equal_or_over -> qualifies for SimpleConsent (AgeOver(18)).
+        val recursiveHarness = DocumentStoreTestHarness()
+        provisionCustomSdJwt(
+            harness = recursiveHarness,
+            documentType = pidDocType,
+            vct = vct,
+            claimsWithMetadata = buildJsonObject {
+                put("iss", "https://example-issuer.com")
+                put("vct", vct)
+                put("nbf", recursiveHarness.also { }.signedAtOrNow())
+                putJsonObject("age_equal_or_over") {
+                    put("18", true)
+                    put("21", true)
+                    put("65", false)
+                    put("_sd", DisclosureMetadata.All.toJsonObject())
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("age_equal_or_over")).toJsonObject())
+            },
+        )
+        val recursiveData = dcql.execute(presentmentSource = recursiveHarness.presentmentSource)
+        assertEquals(
+            SimpleConsentClaim.AgeOver(18),
+            assertNotNull(defaultClassifySimpleConsent(webRequester, null, recursiveData)).claim,
+        )
+
+        // 2. Flat age_equal_or_over (#1742 layout) -> disqualified from SimpleConsent.
+        val flatHarness = DocumentStoreTestHarness()
+        flatHarness.initialize()
+        provisionCustomSdJwt(
+            harness = flatHarness,
+            documentType = pidDocType,
+            vct = vct,
+            claimsWithMetadata = buildJsonObject {
+                put("iss", "https://example-issuer.com")
+                put("vct", vct)
+                put("nbf", flatHarness.validFrom.epochSeconds)
+                putJsonObject("age_equal_or_over") {
+                    put("18", true)
+                    put("21", true)
+                    put("65", false)
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("age_equal_or_over")).toJsonObject())
+            },
+        )
+        val flatData = dcql.execute(presentmentSource = flatHarness.presentmentSource)
+        assertNull(defaultClassifySimpleConsent(webRequester, null, flatData))
+
+        // 3. Clear non-SD PII claim (`given_name`) in jwtBody -> disqualified from SimpleConsent.
+        val clearPiiHarness = DocumentStoreTestHarness()
+        clearPiiHarness.initialize()
+        provisionCustomSdJwt(
+            harness = clearPiiHarness,
+            documentType = pidDocType,
+            vct = vct,
+            claimsWithMetadata = buildJsonObject {
+                put("iss", "https://example-issuer.com")
+                put("vct", vct)
+                put("nbf", clearPiiHarness.validFrom.epochSeconds)
+                put("given_name", "Erika")
+                putJsonObject("age_equal_or_over") {
+                    put("18", true)
+                    put("21", true)
+                    put("65", false)
+                    put("_sd", DisclosureMetadata.All.toJsonObject())
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("age_equal_or_over")).toJsonObject())
+            },
+        )
+        val clearPiiData = dcql.execute(presentmentSource = clearPiiHarness.presentmentSource)
+        assertNull(defaultClassifySimpleConsent(webRequester, null, clearPiiData))
+    }
+
+    private suspend fun DocumentStoreTestHarness.signedAtOrNow(): Long {
+        initialize()
+        return validFrom.epochSeconds
+    }
+
+    /**
+     * Verifies that [PresentmentSelection.getMaxSensitivity] and [defaultClassifyRisk] evaluate
+     * unrequested claims disclosed via kept flat parent disclosures across all risk signals:
+     * 1. Positive control (recursive): requesting only `ISSUER` `bundle.issuing_country` stays at
+     *    `ISSUER` sensitivity without triggering `PII_REQUESTED`.
+     * 2. Flat parent PII leak: requesting `ISSUER` `bundle.issuing_country` leaks `PII` sibling
+     *    `bundle.holder_name`, escalating `getMaxSensitivity()` to `PII` and adding `PII_REQUESTED`.
+     * 3. Flat parent unknown claim: an undocumented plain sibling (`attribute == null`) escalates
+     *    to `HIGH_RISK` with `UNUSUAL_REQUEST`, even for a trusted requester.
+     * 4. Proximity retention propagation: `intentToRetain = true` on `bundle.issuing_country`
+     *    (`ISSUER` < `PII`) propagates to leaked `bundle.holder_name` (`PII`), adding
+     *    `INTENT_TO_RETAIN` and `PII_REQUESTED` only on the flat layout.
+     */
+    @Test
+    fun testRiskAndMaxSensitivity_additionalDisclosedClaims() = runTest {
+        val vct = "urn:example:bundle:1"
+        val docType = DocumentType.Builder("Custom Bundle")
+            .addJsonDocumentType(type = vct, keyBound = true)
+            .addJsonAttribute(
+                type = DocumentAttributeType.ComplexType,
+                identifier = "bundle",
+                displayName = "Bundle",
+                description = "Bundle",
+            )
+            .addJsonAttribute(
+                type = DocumentAttributeType.String,
+                identifier = "bundle.issuing_country",
+                displayName = "Issuing Country",
+                description = "Issuing Country",
+                sensitivity = DocumentAttributeSensitivity.ISSUER,
+            )
+            .addJsonAttribute(
+                type = DocumentAttributeType.String,
+                identifier = "bundle.holder_name",
+                displayName = "Holder Name",
+                description = "Holder Name",
+                sensitivity = DocumentAttributeSensitivity.PII,
+            )
+            .build()
+
+        val dcql = DcqlQuery.fromJson(
+            Json.parseToJsonElement(
+                """
+                {
+                  "credentials": [{
+                    "id": "b",
+                    "format": "dc+sd-jwt",
+                    "meta": { "vct_values": ["$vct"] },
+                    "claims": [{ "path": ["bundle", "issuing_country"] }]
+                  }]
+                }
+                """.trimIndent()
+            ).jsonObject
+        )
+
+        // 1. Recursive positive control: only ISSUER claim disclosed -> maxSensitivity = ISSUER, no PII_REQUESTED.
+        val recursiveHarness = DocumentStoreTestHarness()
+        recursiveHarness.initialize()
+        provisionCustomSdJwt(
+            harness = recursiveHarness,
+            documentType = docType,
+            vct = vct,
+            claimsWithMetadata = buildJsonObject {
+                put("iss", "https://example-issuer.com")
+                put("vct", vct)
+                put("nbf", recursiveHarness.validFrom.epochSeconds)
+                putJsonObject("bundle") {
+                    put("issuing_country", "UT")
+                    put("holder_name", "Erika")
+                    put("_sd", DisclosureMetadata.All.toJsonObject())
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("bundle")).toJsonObject())
+            },
+        )
+        val unverifiedWeb = Requester(
+            requesterIdentities = listOf(Iso18013RequesterIdentity(recursiveHarness.dsKey.certChain)),
+            origin = "https://verifier.example",
+        )
+        val trustedId = TrustedRequesterIdentity(
+            identity = unverifiedWeb.requesterIdentities.first(),
+            trustMetadata = TrustMetadata(displayName = "Trusted Verifier"),
+        )
+        val recursiveData = dcql.execute(presentmentSource = recursiveHarness.presentmentSource)
+        assertEquals(
+            DocumentAttributeSensitivity.ISSUER,
+            recursiveData.toPresentmentSelection(recursiveData.defaultSelections()).getMaxSensitivity(),
+        )
+        assertEquals(
+            ConsentRiskAssessment(ConsentRiskLevel.WARNING, setOf(ConsentRiskReason.UNTRUSTED_REQUESTER)),
+            defaultClassifyRisk(unverifiedWeb, null, recursiveData),
+        )
+
+        // 2. Flat bundle: requesting ISSUER issuing_country leaks PII holder_name -> PII + PII_REQUESTED.
+        val flatHarness = DocumentStoreTestHarness()
+        flatHarness.initialize()
+        provisionCustomSdJwt(
+            harness = flatHarness,
+            documentType = docType,
+            vct = vct,
+            claimsWithMetadata = buildJsonObject {
+                put("iss", "https://example-issuer.com")
+                put("vct", vct)
+                put("nbf", flatHarness.validFrom.epochSeconds)
+                putJsonObject("bundle") {
+                    put("issuing_country", "UT")
+                    put("holder_name", "Erika")
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("bundle")).toJsonObject())
+            },
+        )
+        val flatData = dcql.execute(presentmentSource = flatHarness.presentmentSource)
+        assertEquals(
+            DocumentAttributeSensitivity.PII,
+            flatData.toPresentmentSelection(flatData.defaultSelections()).getMaxSensitivity(),
+        )
+        assertEquals(
+            ConsentRiskAssessment(
+                ConsentRiskLevel.WARNING,
+                setOf(ConsentRiskReason.UNTRUSTED_REQUESTER, ConsentRiskReason.PII_REQUESTED),
+            ),
+            defaultClassifyRisk(unverifiedWeb, null, flatData),
+        )
+
+        // 3. Flat bundle with an undocumented sibling (`attribute == null`) -> HIGH_RISK (UNUSUAL_REQUEST).
+        val unknownSiblingHarness = DocumentStoreTestHarness()
+        unknownSiblingHarness.initialize()
+        provisionCustomSdJwt(
+            harness = unknownSiblingHarness,
+            documentType = docType,
+            vct = vct,
+            claimsWithMetadata = buildJsonObject {
+                put("iss", "https://example-issuer.com")
+                put("vct", vct)
+                put("nbf", unknownSiblingHarness.validFrom.epochSeconds)
+                putJsonObject("bundle") {
+                    put("issuing_country", "UT")
+                    put("undocumented_secret", "s3cr3t")
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("bundle")).toJsonObject())
+            },
+        )
+        val unknownData = dcql.execute(presentmentSource = unknownSiblingHarness.presentmentSource)
+        assertEquals(
+            ConsentRiskAssessment(ConsentRiskLevel.HIGH_RISK, setOf(ConsentRiskReason.UNUSUAL_REQUEST)),
+            defaultClassifyRisk(unverifiedWeb, trustedId, unknownData),
+        )
+
+        // 4. Proximity ISO 18013-5 DeviceRequest retaining only bundle.issuing_country (ISSUER < PII):
+        //    on flat bundle, intentToRetain propagates to bundle.holder_name (PII) -> INTENT_TO_RETAIN.
+        val proximityReq = buildDeviceRequest(
+            sessionTranscript = buildCborArray { add("session"); add("transcript") },
+            deviceRequestInfo = DeviceRequestInfo.fromValues(
+                useCases = listOf(
+                    UseCase(
+                        mandatory = true,
+                        documentSets = listOf(DocumentSet(listOf(0))),
+                        purposeHints = emptyMap(),
+                    )
+                )
+            ),
+        ) {
+            addDocRequest(
+                docType = vct,
+                nameSpaces = mapOf("_" to mapOf("issuing_country" to true)),
+                docRequestInfo = DocRequestInfo(
+                    docFormat = "dc+sd-jwt",
+                    dataElementIdentifierMapping = mapOf(
+                        "issuing_country" to buildJsonArray { add("bundle"); add("issuing_country") }
+                    ),
+                ),
+            )
+        }
+        val proximityRequester = Requester()
+        val recursiveProxData = proximityReq.execute(presentmentSource = recursiveHarness.presentmentSource)
+        assertEquals(
+            ConsentRiskAssessment(ConsentRiskLevel.NORMAL, setOf(ConsentRiskReason.ANONYMOUS_REQUESTER)),
+            defaultClassifyRisk(proximityRequester, null, recursiveProxData),
+        )
+        val flatProxData = proximityReq.execute(presentmentSource = flatHarness.presentmentSource)
+        assertEquals(
+            ConsentRiskAssessment(
+                ConsentRiskLevel.WARNING,
+                setOf(
+                    ConsentRiskReason.ANONYMOUS_REQUESTER,
+                    ConsentRiskReason.PII_REQUESTED,
+                    ConsentRiskReason.INTENT_TO_RETAIN,
+                ),
+            ),
+            defaultClassifyRisk(proximityRequester, null, flatProxData),
+        )
+    }
+
+    /**
+     * Verifies that [defaultClassifyPurposes] inspects all disclosed claims (`disclosedClaims`)
+     * rather than only requested claims:
+     * 1. Recursive `address.country` infers only `ADDRESS_VERIFICATION`.
+     * 2. Adding a clear non-SD `given_name` in `jwtBody` adds `IDENTITY_VERIFICATION`.
+     * 3. Adding an undocumented field inside flat `address` clears inferred purposes and causes
+     *    [defaultClassifyRisk] to flag `UNUSUAL_REQUEST` (`HIGH_RISK`).
+     */
+    @Test
+    fun testClassifyPurposes_additionalDisclosedClaims() = runTest {
+        val pidDocType = EUPersonalID.getDocumentType()
+        val dcql = DcqlQuery.fromJson(
+            Json.parseToJsonElement(
+                """
+                {
+                  "credentials": [{
+                    "id": "pid",
+                    "format": "dc+sd-jwt",
+                    "meta": { "vct_values": ["${EUPersonalID.EUPID_VCT}"] },
+                    "claims": [{ "path": ["address", "country"] }]
+                  }]
+                }
+                """.trimIndent()
+            ).jsonObject
+        )
+
+        // 1. Recursive address.country -> ADDRESS_VERIFICATION only.
+        val recursiveHarness = DocumentStoreTestHarness()
+        recursiveHarness.initialize()
+        provisionCustomSdJwt(
+            harness = recursiveHarness,
+            documentType = pidDocType,
+            vct = EUPersonalID.EUPID_VCT,
+            claimsWithMetadata = buildJsonObject {
+                put("iss", "https://example-issuer.com")
+                put("vct", EUPersonalID.EUPID_VCT)
+                put("nbf", recursiveHarness.validFrom.epochSeconds)
+                put("given_name", "Erika")
+                putJsonObject("address") {
+                    put("country", "DE")
+                    put("locality", "Berlin")
+                    put("_sd", DisclosureMetadata.All.toJsonObject())
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("given_name", "address")).toJsonObject())
+            },
+        )
+        val webRequester = Requester(origin = "https://verifier.example")
+        val recursiveData = dcql.execute(presentmentSource = recursiveHarness.presentmentSource)
+        assertEquals(
+            setOf(PresentmentPurpose.ADDRESS_VERIFICATION),
+            defaultClassifyPurposes(webRequester, null, recursiveData),
+        )
+
+        // 2. Clear non-SD given_name in jwtBody adds IDENTITY_VERIFICATION to inferred purposes.
+        val clearGivenNameHarness = DocumentStoreTestHarness()
+        clearGivenNameHarness.initialize()
+        provisionCustomSdJwt(
+            harness = clearGivenNameHarness,
+            documentType = pidDocType,
+            vct = EUPersonalID.EUPID_VCT,
+            claimsWithMetadata = buildJsonObject {
+                put("iss", "https://example-issuer.com")
+                put("vct", EUPersonalID.EUPID_VCT)
+                put("nbf", clearGivenNameHarness.validFrom.epochSeconds)
+                put("given_name", "Erika")
+                putJsonObject("address") {
+                    put("country", "DE")
+                    put("locality", "Berlin")
+                    put("_sd", DisclosureMetadata.All.toJsonObject())
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("address")).toJsonObject())
+            },
+        )
+        val clearGivenNameData = dcql.execute(presentmentSource = clearGivenNameHarness.presentmentSource)
+        assertEquals(
+            setOf(PresentmentPurpose.IDENTITY_VERIFICATION, PresentmentPurpose.ADDRESS_VERIFICATION),
+            defaultClassifyPurposes(webRequester, null, clearGivenNameData),
+        )
+
+        // 3. Flat address with an undocumented extra field clears purposes and triggers UNUSUAL_REQUEST.
+        val flatUnknownHarness = DocumentStoreTestHarness()
+        flatUnknownHarness.initialize()
+        provisionCustomSdJwt(
+            harness = flatUnknownHarness,
+            documentType = pidDocType,
+            vct = EUPersonalID.EUPID_VCT,
+            claimsWithMetadata = buildJsonObject {
+                put("iss", "https://example-issuer.com")
+                put("vct", EUPersonalID.EUPID_VCT)
+                put("nbf", flatUnknownHarness.validFrom.epochSeconds)
+                putJsonObject("address") {
+                    put("country", "DE")
+                    put("internal_code", "X-99")
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("address")).toJsonObject())
+            },
+        )
+        val flatUnknownData = dcql.execute(presentmentSource = flatUnknownHarness.presentmentSource)
+        assertEquals(emptySet(), defaultClassifyPurposes(webRequester, null, flatUnknownData))
+        val risk = defaultClassifyRisk(webRequester, null, flatUnknownData)
+        assertEquals(ConsentRiskLevel.HIGH_RISK, risk.level)
+        assertEquals(
+            setOf(ConsentRiskReason.ANONYMOUS_REQUESTER, ConsentRiskReason.UNUSUAL_REQUEST),
+            risk.reasons,
         )
     }
 }
