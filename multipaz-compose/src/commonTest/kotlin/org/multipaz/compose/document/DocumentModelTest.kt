@@ -206,4 +206,75 @@ class DocumentModelTest {
             model.close()
         }
     }
+
+    @Test
+    fun testImmediateEventsAfterCreateAreNotMissed() = runTest {
+        repeat(20) { iteration ->
+            val storage = EphemeralStorage()
+            val secureArea = SoftwareSecureArea.create(storage)
+            val secureAreaRepository = SecureAreaRepository.Builder()
+                .add(secureArea)
+                .build()
+            val store = buildDocumentStore(storage, secureAreaRepository) {}
+            val model = DocumentModel.create(
+                documentStore = store,
+                documentTypeRepository = null,
+                badgeFunction = { d ->
+                    val uses = d.getCredentials().sumOf { it.usageCount }
+                    listOf(DocumentBadge("Uses: $uses", DocumentBadgeColor(0, 128, 0)))
+                }
+            )
+            try {
+                // Immediately emit DocumentAdded after create() without any delay
+                val doc = store.createDocument(displayName = "Doc $iteration")
+                withContext(Dispatchers.Default) {
+                    withTimeout(5.seconds) {
+                        model.documentInfos.first { infos ->
+                            infos.size == 1 && infos.single().document.identifier == doc.identifier
+                        }
+                    }
+                }
+
+                // Immediately emit DocumentUpdated
+                doc.edit {
+                    displayName = "Updated $iteration"
+                }
+                withContext(Dispatchers.Default) {
+                    withTimeout(5.seconds) {
+                        model.documentInfos.first { infos ->
+                            infos.size == 1 && infos.single().document.displayName == "Updated $iteration"
+                        }
+                    }
+                }
+
+                // Immediately emit DocumentCredentialUsageUpdated via adding + using a credential
+                val cred = KeyBoundMdocCredential.create(
+                    document = doc,
+                    asReplacementForIdentifier = null,
+                    domain = "mdoc",
+                    secureArea = secureArea,
+                    docType = "org.iso.18013.5.1.mDL",
+                    createKeySettings = CreateKeySettings(),
+                )
+                cred.increaseUsageCount()
+                withContext(Dispatchers.Default) {
+                    withTimeout(5.seconds) {
+                        model.documentInfos.first { infos ->
+                            infos.size == 1 && infos.single().badges.singleOrNull()?.text == "Uses: 1"
+                        }
+                    }
+                }
+
+                // Immediately emit DocumentDeleted
+                store.deleteDocument(doc.identifier)
+                withContext(Dispatchers.Default) {
+                    withTimeout(5.seconds) {
+                        model.documentInfos.first { infos -> infos.isEmpty() }
+                    }
+                }
+            } finally {
+                model.close()
+            }
+        }
+    }
 }
