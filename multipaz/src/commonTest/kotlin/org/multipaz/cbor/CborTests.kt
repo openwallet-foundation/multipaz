@@ -9,8 +9,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.multipaz.claim.MdocClaim
+import org.multipaz.documenttype.DocumentAttribute
+import org.multipaz.documenttype.DocumentAttributeType
+import org.multipaz.documenttype.MdocDataElement
 import org.multipaz.util.Platform
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -1614,5 +1619,158 @@ class CborTests {
             Cbor.decode(byteArrayOf(0x00, 0x01))
         }
         assertTrue(leftoverError.message!!.startsWith("1 bytes leftover"))
+    }
+
+    private fun buildNestedTag24Bytes(levels: Int, innerEncoded: ByteArray): ByteArray {
+        // Reserve max 7 bytes per level (2 for tag 24 + up to 5 for bstr header)
+        val buf = ByteArray(innerEncoded.size + levels * 7)
+        var start = buf.size - innerEncoded.size
+        innerEncoded.copyInto(buf, start)
+        repeat(levels) {
+            val payloadLen = buf.size - start
+            val headerLen = when {
+                payloadLen < 24 -> 1
+                payloadLen < 256 -> 2
+                payloadLen < 65536 -> 3
+                else -> 5
+            }
+            start -= (2 + headerLen)
+            buf[start] = 0xd8.toByte()
+            buf[start + 1] = 0x18.toByte()
+            val bstrPos = start + 2
+            when (headerLen) {
+                1 -> buf[bstrPos] = (0x40 or payloadLen).toByte()
+                2 -> {
+                    buf[bstrPos] = 0x58.toByte()
+                    buf[bstrPos + 1] = payloadLen.toByte()
+                }
+                3 -> {
+                    buf[bstrPos] = 0x59.toByte()
+                    buf[bstrPos + 1] = (payloadLen ushr 8).toByte()
+                    buf[bstrPos + 2] = payloadLen.toByte()
+                }
+                else -> {
+                    buf[bstrPos] = 0x5a.toByte()
+                    buf[bstrPos + 1] = (payloadLen ushr 24).toByte()
+                    buf[bstrPos + 2] = (payloadLen ushr 16).toByte()
+                    buf[bstrPos + 3] = (payloadLen ushr 8).toByte()
+                    buf[bstrPos + 4] = payloadLen.toByte()
+                }
+            }
+        }
+        return buf.copyOfRange(start, buf.size)
+    }
+
+    private fun dummyAttribute(type: DocumentAttributeType) = DocumentAttribute(
+        type = type,
+        identifier = "test_attr",
+        displayName = "Test Attr",
+        description = "Test attribute",
+    )
+
+    @Test
+    fun diagnosticsTag24RecursionBounds() {
+        // Positive control: shallow nested tag-24 (10 levels) renders fully
+        val shallowBytes = buildNestedTag24Bytes(10, Cbor.encode(Tstr("leaf")))
+        val shallowItem = Cbor.decode(shallowBytes)
+        val expectedShallow = "24(<< ".repeat(10) + "\"leaf\"" + " >>)".repeat(10)
+        assertEquals(expectedShallow, Cbor.toDiagnostics(shallowItem))
+        assertEquals(expectedShallow, Cbor.toDiagnostics(shallowBytes))
+
+        val shallowClaim = MdocClaim(
+            displayName = "Shallow",
+            attribute = null,
+            docType = "org.example.doc",
+            namespaceName = "org.example.ns",
+            dataElementName = "elem",
+            value = shallowItem,
+        )
+        assertTrue(shallowClaim.render().contains("\"leaf\""))
+        val shallowElement = MdocDataElement(dummyAttribute(DocumentAttributeType.ComplexType), mandatory = false)
+        assertEquals(expectedShallow, shallowElement.renderValue(shallowItem))
+
+        // Regression check: malformed and leftover-bytes tag-24 payloads render Error Decoding CBOR
+        val malformedOuter = Tagged(Tagged.ENCODED_CBOR, Bstr(byteArrayOf(0xff.toByte())))
+        assertEquals("24(<< Error Decoding CBOR >>)", Cbor.toDiagnostics(malformedOuter))
+
+        val leftoverInner = Tagged(Tagged.ENCODED_CBOR, Bstr(byteArrayOf(0x00, 0x01)))
+        assertEquals("24(<< Error Decoding CBOR >>)", Cbor.toDiagnostics(leftoverInner))
+
+        val nestedMalformed = Cbor.decode(buildNestedTag24Bytes(5, byteArrayOf(0xff.toByte())))
+        assertEquals(
+            "24(<< ".repeat(5) + "Error Decoding CBOR" + " >>)".repeat(5),
+            Cbor.toDiagnostics(nestedMalformed),
+        )
+
+        // Deep nested tag-24 (200 and 5,000 levels) must be bounded cleanly across all rendering entry points
+        for (depth in listOf(200, 5_000)) {
+            val deepBytes = buildNestedTag24Bytes(depth, Cbor.encode(Tstr("deep")))
+            val deepItem = Cbor.decode(deepBytes)
+
+            val diagItemDefault = Cbor.toDiagnostics(deepItem)
+            assertTrue(diagItemDefault.contains("..."), "Missing ellipsis for depth $depth")
+            val diagItemPretty = Cbor.toDiagnostics(deepItem, setOf(DiagnosticOption.PRETTY_PRINT))
+            assertTrue(diagItemPretty.contains("..."), "Missing ellipsis in pretty mode for depth $depth")
+            val diagBytes = Cbor.toDiagnostics(deepBytes)
+            assertTrue(diagBytes.contains("..."), "Missing ellipsis for ByteArray depth $depth")
+
+            for (attr in listOf(
+                null,
+                dummyAttribute(DocumentAttributeType.ComplexType),
+                dummyAttribute(DocumentAttributeType.Blob),
+                dummyAttribute(DocumentAttributeType.Date), // forces catch fallback to Cbor.toDiagnostics
+            )) {
+                val claim = MdocClaim(
+                    displayName = "Deep",
+                    attribute = attr,
+                    docType = "org.example.doc",
+                    namespaceName = "org.example.ns",
+                    dataElementName = "elem",
+                    value = deepItem,
+                )
+                val rendered = claim.render()
+                assertTrue(rendered.contains("..."), "MdocClaim.render missing ellipsis for $attr")
+
+                if (attr != null) {
+                    val elemRendered = MdocDataElement(attr, mandatory = false).renderValue(deepItem)
+                    assertTrue(elemRendered.contains("..."), "MdocDataElement.renderValue missing ellipsis for $attr")
+                }
+            }
+        }
+
+        // Alternating [24(<< [24(<< ... >>)] >>)] (200 levels) defeats single tag-24 peeling
+        var altBytes = Cbor.encode(Uint(1UL))
+        repeat(200) {
+            val taggedBytes = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(altBytes)))
+            altBytes = byteArrayOf(0x81.toByte()) + taggedBytes
+        }
+        val altDiag = Cbor.toDiagnostics(Cbor.decode(altBytes))
+        assertTrue(altDiag.contains("..."), altDiag)
+
+        // Deep RawCbor chain (200 levels) via direct RawCbor and nested container + RawCbor
+        val deepArrayBytes = ByteArray(201) { 0x81.toByte() }.apply { this[200] = 0x00 }
+        assertEquals("...", Cbor.toDiagnostics(RawCbor(deepArrayBytes)))
+
+        val sixtyArrayBytes = ByteArray(61) { 0x81.toByte() }.apply { this[60] = 0x00 }
+        var nestedRawContainer: DataItem = RawCbor(sixtyArrayBytes)
+        repeat(60) {
+            nestedRawContainer = CborArray(mutableListOf(nestedRawContainer))
+        }
+        assertTrue(Cbor.toDiagnostics(nestedRawContainer).contains("..."))
+
+        // DataItem.toJson() rejects deep CborArray / RawCbor and bounds non-string map keys
+        var deepCborArray: DataItem = Uint(1UL)
+        repeat(200) {
+            deepCborArray = CborArray(mutableListOf(deepCborArray))
+        }
+        assertFailsWith<IllegalArgumentException> { deepCborArray.toJson() }
+        assertFailsWith<IllegalArgumentException> { RawCbor(deepArrayBytes).toJson() }
+        assertFailsWith<IllegalArgumentException> { nestedRawContainer.toJson() }
+
+        val deepTag24Item = Cbor.decode(buildNestedTag24Bytes(200, Cbor.encode(Tstr("key"))))
+        val mapWithDeepKey = CborMap(mutableMapOf(deepTag24Item to Uint(42UL)))
+        val jsonObj = mapWithDeepKey.toJson()
+        val renderedKey = jsonObj.jsonObject.entries.single().key
+        assertTrue(renderedKey.contains("..."))
     }
 }

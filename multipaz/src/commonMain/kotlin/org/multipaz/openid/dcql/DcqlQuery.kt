@@ -43,6 +43,7 @@ import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
 import org.multipaz.util.Logger
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.generateAllPaths
 import org.multipaz.util.toBase64Url
@@ -562,7 +563,8 @@ data class DcqlQuery(
          * @throws IllegalArgumentException if the given DCQL isn't well-formed.
          */
         @Throws(IllegalArgumentException::class)
-        fun fromJsonString(dcql: String): DcqlQuery = fromJson(Json.decodeFromString<JsonObject>(dcql))
+        fun fromJsonString(dcql: String): DcqlQuery =
+            fromJson(Json.decodeFromStringBounded(JsonObject.serializer(), dcql))
 
         /**
          * Parses a DCQL according to OpenID4VP.

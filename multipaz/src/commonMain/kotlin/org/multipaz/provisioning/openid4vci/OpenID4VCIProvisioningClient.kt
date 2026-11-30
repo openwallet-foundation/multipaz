@@ -55,6 +55,7 @@ import org.multipaz.storage.Storage
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.isAndroidAttestation
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -154,7 +155,7 @@ internal class OpenID4VCIProvisioningClient(
         // A fresh DPoP nonce might or might not be given
         nonceResponse.headers["DPoP-Nonce"]?.let { issuerDPoPNonce = it }
         val responseText = nonceResponse.readRawBytes().decodeToString()
-        val json = Json.parseToJsonElement(responseText).jsonObject
+        val json = Json.parseToJsonElementBounded(responseText).jsonObject
         Logger.dJson(TAG, "Received nonce response", json)
         val cNonce = json.string("c_nonce")
         keyChallenge = cNonce
@@ -224,7 +225,7 @@ internal class OpenID4VCIProvisioningClient(
         }
         Logger.i(TAG, "Got successful response for credential request")
 
-        val response = Json.parseToJsonElement(responseText) as JsonObject
+        val response = Json.parseToJsonElementBounded(responseText) as JsonObject
         Logger.dJson(TAG, "Received credential response", response)
         val serializedCredentials = response["credentials"]!!.jsonArray.map {
             if (it !is JsonObject) {
@@ -292,7 +293,7 @@ internal class OpenID4VCIProvisioningClient(
             KeyBindingInfo.Keyless -> List(count) { "" }
             is KeyBindingInfo.OpenidProofOfPossession -> keyInfo.jwtList.map { jwt ->
                 val headerB64 = jwt.substringBefore('.')
-                val header = Json.parseToJsonElement(
+                val header = Json.parseToJsonElementBounded(
                     headerB64.fromBase64Url().decodeToString()
                 )
                 val headerObj = header.jsonObject
@@ -470,7 +471,7 @@ internal class OpenID4VCIProvisioningClient(
             throw IllegalStateException("Error establishing authenticated channel with issuer")
         }
         val responseText = response.readRawBytes().decodeToString()
-        val parsedResponse = Json.parseToJsonElement(responseText).jsonObject
+        val parsedResponse = Json.parseToJsonElementBounded(responseText).jsonObject
         Logger.dJson(TAG, "Received PAR response", parsedResponse)
         return parsedResponse.string("request_uri")
     }
@@ -674,7 +675,7 @@ internal class OpenID4VCIProvisioningClient(
                 val errResponseText = response.readRawBytes().decodeToString()
                 if (preauthorizedCode != null && txCode != null) {
                     // Transaction Code may be wrong
-                    val errResponse = Json.parseToJsonElement(errResponseText) as JsonObject
+                    val errResponse = Json.parseToJsonElementBounded(errResponseText) as JsonObject
                     if (errResponse.string("error") == "invalid_grant") {
                         // NB: we do not know if the pre-authorized code is wrong (or expired)
                         // or tx_code was mis-entered. Assume it is the latter
@@ -699,7 +700,7 @@ internal class OpenID4VCIProvisioningClient(
                 )
             }
             val tokenResponseString = response.readRawBytes().decodeToString()
-            val tokenResponse = Json.parseToJsonElement(tokenResponseString) as JsonObject
+            val tokenResponse = Json.parseToJsonElementBounded(tokenResponseString) as JsonObject
             Logger.dJson(TAG, "Received token response", tokenResponse)
             token = tokenResponse.string("access_token")
             val duration = tokenResponse.integer("expires_in")
@@ -766,7 +767,7 @@ internal class OpenID4VCIProvisioningClient(
                 // DPoP nonce might or might not be given; keep the one we have if not.
                 response.headers["DPoP-Nonce"]?.let { authorizationDPoPNonce = it }
                 val responseText = response.readRawBytes().decodeToString()
-                val json = Json.parseToJsonElement(responseText).jsonObject
+                val json = Json.parseToJsonElementBounded(responseText).jsonObject
                 Logger.dJson(TAG, "Received client attestation challenge response", json)
                 clientAttestationChallenge = json.string("attestation_challenge")
             }

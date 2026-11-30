@@ -34,6 +34,7 @@ import org.multipaz.rpc.handler.SimpleCipher
 import org.multipaz.server.common.getBaseUrl
 import org.multipaz.webtoken.WebTokenCheck
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.webtoken.validateJwt
 import org.multipaz.rpc.backend.Configuration
@@ -339,7 +340,7 @@ suspend fun createSession(
 suspend fun getScopeAndCredentialId(parameters: Parameters): Pair<String, String?> {
     val authorizationDetails = parameters["authorization_details"]
     val configurationId = authorizationDetails?.let {
-        val authDetails = Json.parseToJsonElement(authorizationDetails).jsonArray
+        val authDetails = Json.parseToJsonElementBounded(authorizationDetails).jsonArray
         if (authDetails.size != 1) {
             throw InvalidRequestException("only single-element 'authorization_details' is supported")
         }
@@ -374,7 +375,7 @@ fun processInitialDPoP(request: ApplicationRequest): PublicKey? {
     if (dpopParts.size != 3) {
         throw InvalidRequestException("invalid DPoP JWT")
     }
-    val dpopHeader = Json.parseToJsonElement(
+    val dpopHeader = Json.parseToJsonElementBounded(
         dpopParts[0].fromBase64Url().decodeToString()
     ).jsonObject
     return PublicKey.fromJwk(

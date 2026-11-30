@@ -82,6 +82,7 @@ import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
 import org.multipaz.util.Logger
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.generateAllPaths
 import org.multipaz.util.toBase64Url
 import kotlin.coroutines.cancellation.CancellationException
@@ -1976,7 +1977,7 @@ inline fun buildDeviceRequestFromDcql(
 ): DeviceRequest {
     return buildDeviceRequestFromDcql(
         sessionTranscript = sessionTranscript,
-        dcql = Json.decodeFromString<JsonObject>(dcqlString),
+        dcql = Json.decodeFromStringBounded(JsonObject.serializer(), dcqlString),
         otherInfo = otherInfo,
         transactions = transactions,
         defaultIntentToRetain = defaultIntentToRetain,

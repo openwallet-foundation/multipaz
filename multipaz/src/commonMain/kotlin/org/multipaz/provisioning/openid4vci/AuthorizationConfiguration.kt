@@ -12,6 +12,7 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.openid.wellKnown
 import org.multipaz.rpc.backend.BackendEnvironment
 import org.multipaz.util.Logger
+import org.multipaz.util.parseToJsonElementBounded
 
 internal data class AuthorizationConfiguration(
     val identifier: String,
@@ -50,7 +51,7 @@ internal data class AuthorizationConfiguration(
                     throw IllegalStateException("Invalid issuer, no $metadataUrl")
                 }
                 val metadataText = metadataRequest.readRawBytes().decodeToString()
-                val parsed = Json.parseToJsonElement(metadataText).jsonObject
+                val parsed = Json.parseToJsonElementBounded(metadataText).jsonObject
                 Logger.dJson(TAG, "Received authorization server metadata", parsed)
                 parsed
             }

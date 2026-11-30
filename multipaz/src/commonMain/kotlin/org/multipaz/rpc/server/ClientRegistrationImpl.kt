@@ -25,6 +25,7 @@ import org.multipaz.rpc.handler.RpcAuthException
 import org.multipaz.rpc.handler.RpcAuthInspectorAssertion
 import org.multipaz.crypto.Crypto
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
 
 @RpcState(
     endpoint = "client_registration",
@@ -65,7 +66,7 @@ class ClientRegistrationImpl(
                     val configuration = BackendEnvironment.getInterface(Configuration::class)!!
                     val clientRequirements = configuration.getValue("client_requirements")
                     val requirements = clientRequirements?.let {
-                        Json.parseToJsonElement(it) as JsonObject
+                        Json.parseToJsonElementBounded(it) as JsonObject
                     }
                     val software = requirements?.get("software") as JsonObject?
                     val ios = requirements?.get("ios") as JsonObject?

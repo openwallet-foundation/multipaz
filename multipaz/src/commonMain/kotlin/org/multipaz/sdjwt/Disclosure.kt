@@ -1,5 +1,6 @@
 package org.multipaz.sdjwt
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -7,6 +8,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import org.multipaz.validation.ValidationResult
@@ -100,7 +102,7 @@ data class Disclosure(
          */
         fun fromDisclosureString(disclosureString: String): Disclosure {
             val jsonText = disclosureString.fromBase64Url().decodeToString()
-            val jsonArray = Json.decodeFromString(JsonArray.serializer(), jsonText).jsonArray
+            val jsonArray = Json.decodeFromStringBounded(JsonArray.serializer(), jsonText).jsonArray
             return when (jsonArray.size) {
                 2 -> {
                     val salt = jsonArray[0].jsonPrimitive.content
@@ -140,7 +142,8 @@ data class Disclosure(
             }
             val disclosure = try {
                 fromDisclosureString(disclosureString)
-            } catch (e: Throwable) {
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 addError("Failed to parse disclosure: ${e.message}")
                 null
             }

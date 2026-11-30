@@ -24,6 +24,7 @@ import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.TransactionProtocol
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
 
 /**
  * Namespace defined by ISO/IEC 18013-5 for transaction data signing.
@@ -165,13 +166,14 @@ abstract class TransactionType<PayloadT: Any>(
      */
     open fun parseJson(serialized: ByteString): TransactionData<PayloadT> {
         val jsonString = serialized.decodeToString().fromBase64Url().decodeToString()
+        val jsonObject = Json.parseToJsonElementBounded(jsonString).jsonObject
         return TransactionData(
             type = this,
             payload = parseOpenId4VpRequest(jsonString),
             protocol = TransactionProtocol.OPENID4VP,
             rawBytes = serialized,
             hashAlgorithms = parseJoseHashAlgorithms(
-                Json.parseToJsonElement(jsonString).jsonObject["transaction_data_hashes_alg"]
+                jsonObject["transaction_data_hashes_alg"]
                     ?.takeIf { it != JsonNull }
                     ?.also {
                         require(it is JsonArray) {

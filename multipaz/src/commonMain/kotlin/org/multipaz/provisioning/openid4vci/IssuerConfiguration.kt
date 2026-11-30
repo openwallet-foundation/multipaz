@@ -16,6 +16,7 @@ import org.multipaz.provisioning.CredentialMetadata
 import org.multipaz.provisioning.KeyBindingType
 import org.multipaz.provisioning.ProvisioningMetadata
 import org.multipaz.util.Logger
+import org.multipaz.util.parseToJsonElementBounded
 
 internal data class IssuerConfiguration(
     val url: String,
@@ -65,7 +66,7 @@ internal data class IssuerConfiguration(
                     throw IllegalStateException("Invalid issuer, no $issuerMetadataUrl")
                 }
                 val credentialMetadataText = issuerMetadataRequest.readRawBytes().decodeToString()
-                val parsed = Json.parseToJsonElement(credentialMetadataText).jsonObject
+                val parsed = Json.parseToJsonElementBounded(credentialMetadataText).jsonObject
                 Logger.dJson(TAG, "Received issuer metadata", parsed)
                 parsed
             }

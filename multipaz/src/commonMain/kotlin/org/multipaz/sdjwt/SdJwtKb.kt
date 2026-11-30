@@ -14,6 +14,8 @@ import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.TransactionProtocol
+import org.multipaz.util.checkJsonNestingDepth
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toNumericDateInstant
@@ -45,7 +47,7 @@ class SdJwtKb private constructor(
      * The header of the Key Binding JWT.
      */
     val jwtHeader: JsonObject by lazy {
-        Json.decodeFromString<JsonObject>(kbHeader.fromBase64Url().decodeToString())
+        Json.decodeFromStringBounded(JsonObject.serializer(), kbHeader.fromBase64Url().decodeToString())
     }
 
     /**
@@ -54,7 +56,7 @@ class SdJwtKb private constructor(
      * This contains the claims signed by the device-bound key.
      */
     val jwtBody: JsonObject by lazy {
-        Json.decodeFromString<JsonObject>(kbBody.fromBase64Url().decodeToString())
+        Json.decodeFromStringBounded(JsonObject.serializer(), kbBody.fromBase64Url().decodeToString())
     }
 
     /**
@@ -149,6 +151,8 @@ class SdJwtKb private constructor(
          *
          * @param compactSerialization the compact serialization of the SD-JWT.
          * @return a [SdJwtKb] instance.
+         * @throws IllegalArgumentException if the compact serialization is malformed or exceeds the
+         *   maximum JSON nesting depth.
          */
         suspend fun fromCompactSerialization(compactSerialization: String): SdJwtKb {
             if (compactSerialization.endsWith('~')) {
@@ -164,6 +168,8 @@ class SdJwtKb private constructor(
             if (kbJwtSplits.size != 3) {
                 throw IllegalArgumentException("KB-JWT in SD-JWT+KB didn't consist of three parts: $kbJwt")
             }
+            checkJsonNestingDepth(kbJwtSplits[0].fromBase64Url().decodeToString())
+            checkJsonNestingDepth(kbJwtSplits[1].fromBase64Url().decodeToString())
             return SdJwtKb(
                 compactSerialization = compactSerialization,
                 sdJwt = sdJwt,

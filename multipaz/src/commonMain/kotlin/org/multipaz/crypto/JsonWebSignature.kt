@@ -11,6 +11,7 @@ import org.multipaz.securearea.KeyInvalidatedException
 import org.multipaz.securearea.KeyLockedException
 import org.multipaz.prompt.Reason
 import org.multipaz.securearea.SecureArea
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import kotlin.coroutines.cancellation.CancellationException
@@ -136,7 +137,10 @@ object JsonWebSignature {
             val splits = jws.split(".")
             require(splits.size == 3) { "Malformed JWS" }
             val (headerStr, bodyStr, signatureStr) = splits
-            val headerObj = Json.decodeFromString(JsonObject.serializer(), headerStr.fromBase64Url().decodeToString())
+            val headerObj = Json.decodeFromStringBounded(
+                JsonObject.serializer(),
+                headerStr.fromBase64Url().decodeToString()
+            )
             validateCriticalHeaders(headerObj)
             val toBeVerified = "$headerStr.$bodyStr".encodeToByteArray()
             val algElement = headerObj["alg"] as? JsonPrimitive
@@ -215,8 +219,14 @@ object JsonWebSignature {
         val splits = jws.split(".")
         require(splits.size == 3) { "Malformed JWS" }
         val (headerStr, bodyStr, _) = splits
-        val headerObj = Json.decodeFromString(JsonObject.serializer(), headerStr.fromBase64Url().decodeToString())
-        val claimsObj = Json.decodeFromString(JsonObject.serializer(), bodyStr.fromBase64Url().decodeToString())
+        val headerObj = Json.decodeFromStringBounded(
+            JsonObject.serializer(),
+            headerStr.fromBase64Url().decodeToString()
+        )
+        val claimsObj = Json.decodeFromStringBounded(
+            JsonObject.serializer(),
+            bodyStr.fromBase64Url().decodeToString()
+        )
         return JwsInfo(
             claimsSet = claimsObj,
             type = headerObj["typ"]!!.jsonPrimitive.content,

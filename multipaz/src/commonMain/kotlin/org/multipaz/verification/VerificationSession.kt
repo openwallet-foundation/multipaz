@@ -22,6 +22,7 @@ import org.multipaz.crypto.JsonWebEncryption
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import kotlin.collections.component1
 import kotlin.collections.component2
@@ -89,7 +90,7 @@ class VerificationSession(
             findOrNull<DcOpenID4VPRequest>()?.let { request ->
                 addJsonObject {
                     val parsedRequest =
-                        Json.parseToJsonElement(request.openID4VPRequest).jsonObject
+                        Json.parseToJsonElementBounded(request.openID4VPRequest).jsonObject
                     put("protocol", if (!OpenID4VPRequest.isSignedRequest(parsedRequest)) {
                         "openid4vp-v1-unsigned"
                     } else if (OpenID4VPRequest.isMultisignedRequest(parsedRequest)) {
@@ -103,7 +104,7 @@ class VerificationSession(
             findOrNull<DcOpenID4VPDraft24Request>()?.let { request ->
                 addJsonObject {
                     put("protocol", "openid4vp")
-                    put("data", Json.parseToJsonElement(request.openID4VPRequest))
+                    put("data", Json.parseToJsonElementBounded(request.openID4VPRequest))
                 }
             }
         }
@@ -409,7 +410,7 @@ class VerificationSession(
                 ?: throw IllegalArgumentException("'vp_token' is missing or invalid")
         } else {
             dcData["vp_token"] ?: run {
-                val decodedResponse = Json.parseToJsonElement(
+                val decodedResponse = Json.parseToJsonElementBounded(
                     dcData["response"]!!.split('.')[1].fromBase64Url().decodeToString()).jsonObject
                 decodedResponse["vp_token"]?.toString()
             } ?: throw IllegalArgumentException("'vp_token' is missing or invalid")
@@ -452,7 +453,7 @@ class VerificationSession(
         request: OpenID4VPRequest,
         vpToken: String
     ): PresentmentRecord {
-        val parsedRequest = Json.parseToJsonElement(request.openID4VPRequest).jsonObject
+        val parsedRequest = Json.parseToJsonElementBounded(request.openID4VPRequest).jsonObject
         val isSigned = OpenID4VPRequest.isSignedRequest(parsedRequest)
         val jsonRequest = if (!isSigned) {
             parsedRequest
@@ -463,7 +464,7 @@ class VerificationSession(
                 // This got to be single-signed request, extract JWT body
                 parsedRequest["request"]!!.jsonPrimitive.content.split('.')[1]
             }
-            Json.parseToJsonElement(payload.fromBase64Url().decodeToString()).jsonObject
+            Json.parseToJsonElementBounded(payload.fromBase64Url().decodeToString()).jsonObject
         }
         val queryData = QueryData.fromDcql(jsonRequest["dcql_query"]!!.jsonObject)
         val nonceFromRequest = jsonRequest["nonce"]!!.jsonPrimitive.content

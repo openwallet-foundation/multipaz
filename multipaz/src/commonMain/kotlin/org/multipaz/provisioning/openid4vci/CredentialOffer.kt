@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.provisioning.SecretCodeRequest
 import org.multipaz.util.Logger
+import org.multipaz.util.parseToJsonElementBounded
 
 /**
  * Parsed Openid4Vci credential offer.
@@ -90,7 +91,7 @@ internal sealed class CredentialOffer {
                     }
                     credentialOfferString = response.readRawBytes().decodeToString()
                 }
-                val json = Json.parseToJsonElement(credentialOfferString).jsonObject
+                val json = Json.parseToJsonElementBounded(credentialOfferString).jsonObject
                 Logger.dJson(TAG, "Parsed credential offer", json)
                 return parseJson(json)
             } catch (err: CancellationException) {

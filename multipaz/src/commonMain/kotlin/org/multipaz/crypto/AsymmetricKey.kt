@@ -11,6 +11,7 @@ import org.multipaz.securearea.KeyLockedException
 import org.multipaz.prompt.Reason
 import org.multipaz.securearea.SecureArea
 import org.multipaz.securearea.SecureAreaRepository
+import org.multipaz.util.parseToJsonElementBounded
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -659,7 +660,7 @@ sealed class AsymmetricKey : AutoCloseable {
             secureAreaRepository: SecureAreaRepository?,
             unlockReason: Reason = Reason.Unspecified
         ): AsymmetricKey = parse(
-            json = Json.parseToJsonElement(json),
+            json = Json.parseToJsonElementBounded(json),
             secureAreaRepository = secureAreaRepository,
             unlockReason = unlockReason
         )
@@ -707,7 +708,7 @@ sealed class AsymmetricKey : AutoCloseable {
          */
         @Throws(IllegalArgumentException::class)
         fun parseExplicit(json: String): AsymmetricKey =
-            parseExplicit(Json.parseToJsonElement(json))
+            parseExplicit(Json.parseToJsonElementBounded(json))
 
         /**
          * Parses json object that describes the private key for software-based private key.
