@@ -3,6 +3,7 @@ package org.multipaz.sdjwt
 import kotlinx.coroutines.test.runTest
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -18,24 +19,37 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import org.multipaz.asn1.ASN1Integer
 import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
-import org.multipaz.crypto.AsymmetricKey
+import org.multipaz.crypto.JsonWebEncryption
+import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.RsaPublicKey
 import org.multipaz.crypto.SignatureVerificationException
+import org.multipaz.crypto.X500Name
+import org.multipaz.crypto.X509Cert
+import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.sdjwt.DisclosureMetadata.Companion.listOfArrayDisclosures
+import org.multipaz.util.DEFAULT_MAX_JSON_DEPTH
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import org.multipaz.webtoken.buildJwt
+import org.multipaz.webtoken.validateJwt
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
 
 class SdJwtTest {
     companion object {
@@ -3356,4 +3370,460 @@ class SdJwtTest {
         }
     }
 
+    private suspend fun signRawEs256Jws(
+        privKey: EcPrivateKey,
+        headerJson: String,
+        bodyJson: String,
+    ): String {
+        val headerB64 = headerJson.encodeToByteArray().toBase64Url()
+        val bodyB64 = bodyJson.encodeToByteArray().toBase64Url()
+        val sig = Crypto.sign(
+            key = privKey,
+            signatureAlgorithm = Algorithm.ES256,
+            message = "$headerB64.$bodyB64".encodeToByteArray(),
+        )
+        return "$headerB64.$bodyB64.${sig.toCoseEncoded().toBase64Url()}"
+    }
+
+    private fun nestedObjectJsonString(depth: Int, leaf: String = "\"ok\""): String {
+        val sb = StringBuilder()
+        repeat(depth) { sb.append("{\"a\":") }
+        sb.append(leaf)
+        repeat(depth) { sb.append('}') }
+        return sb.toString()
+    }
+
+    private fun nestedArrayJsonString(depth: Int, leaf: String = "\"ok\""): String {
+        val sb = StringBuilder()
+        repeat(depth) { sb.append('[') }
+        sb.append(leaf)
+        repeat(depth) { sb.append(']') }
+        return sb.toString()
+    }
+
+    private fun buildDeepJsonObject(depth: Int): JsonObject {
+        var current: JsonObject = buildJsonObject { put("leaf", "ok") }
+        repeat(depth - 1) {
+            val child = current
+            current = buildJsonObject { put("a", child) }
+        }
+        return current
+    }
+
+    private suspend fun buildChainedObjectDisclosures(chainLength: Int): Pair<List<String>, String> {
+        val leafSalt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+        val leafDisc = """["$leafSalt","leaf","ok"]""".encodeToByteArray().toBase64Url()
+        val disclosures = mutableListOf(leafDisc)
+        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteArray()).toBase64Url()
+        for (i in 1 until chainLength) {
+            val salt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+            val disc = """["$salt","k$i",{"_sd":["$prevDigest"]}]"""
+                .encodeToByteArray()
+                .toBase64Url()
+            disclosures.add(disc)
+            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+        }
+        return Pair(disclosures, prevDigest)
+    }
+
+    private suspend fun buildChainedArrayDisclosures(chainLength: Int): Pair<List<String>, String> {
+        val leafSalt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+        val leafDisc = """["$leafSalt","ok"]""".encodeToByteArray().toBase64Url()
+        val disclosures = mutableListOf(leafDisc)
+        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteArray()).toBase64Url()
+        for (i in 1 until chainLength) {
+            val salt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+            val disc = """["$salt",[{"...":"$prevDigest"}]]"""
+                .encodeToByteArray()
+                .toBase64Url()
+            disclosures.add(disc)
+            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+        }
+        return Pair(disclosures, prevDigest)
+    }
+
+    @Test
+    fun testShallowNestingAndChainedDisclosuresPositiveControl() = runTest {
+        val now = Clock.System.now()
+        val issuerPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val holderPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val delegatePrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val issuerCert = X509Cert.Builder(
+            publicKey = issuerPrivKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(issuerPrivKey, Algorithm.ES256),
+            serialNumber = ASN1Integer(1L),
+            subject = X500Name.fromName("CN=Shallow Issuer"),
+            issuer = X500Name.fromName("CN=Shallow Issuer"),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+        ).setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE)).build()
+        val issuerKey = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(issuerCert)),
+            privateKey = issuerPrivKey,
+        )
+
+        val (objDiscs, rootObjDigest) = buildChainedObjectDisclosures(chainLength = 5)
+        val (arrDiscs, rootArrDigest) = buildChainedArrayDisclosures(chainLength = 5)
+        val allDiscs = objDiscs + arrDiscs
+
+        val jws = buildJwt(
+            type = "dc+sd-jwt",
+            key = issuerKey,
+            creationTime = now,
+            expiresIn = 10.days,
+        ) {
+            put("iss", "https://issuer.example")
+            put("vct", "urn:example:vct")
+            put("_sd_alg", "sha-256")
+            putJsonArray("_sd") { add(rootObjDigest) }
+            putJsonArray("arr") { add(buildJsonObject { put("...", rootArrDigest) }) }
+            put("nested", buildDeepJsonObject(5))
+            put("cnf", buildJsonObject { put("jwk", holderPrivKey.publicKey.toJwk()) })
+        }
+        val compact = "$jws~${allDiscs.joinToString("~")}~"
+
+        val sdJwt = SdJwt.fromCompactSerialization(compact)
+        assertTrue(sdJwt.verify(issuerPrivKey.publicKey).containsKey("k4"))
+        assertEquals(allDiscs.size, sdJwt.filter { _, _ -> true }.disclosures.size)
+        val valResult = sdJwt.validate(now = now)
+        assertFalse(valResult.hasErrors, "Unexpected validation errors: ${valResult.errors}")
+        val vcValResult = sdJwt.validateVc(expectedVct = "urn:example:vct", now = now)
+        assertFalse(vcValResult.hasErrors, "Unexpected VC validation errors: ${vcValResult.errors}")
+        assertTrue(SdJwt.resolveDisclosures(sdJwt.jwtBody, sdJwt.disclosures).containsKey("k4"))
+
+        val kb = sdJwt.present(
+            signingKey = AsymmetricKey.anonymous(holderPrivKey, Algorithm.ES256),
+            nonce = "shallow-nonce",
+            audience = "https://verifier.example",
+            creationTime = now,
+        )
+        assertTrue(
+            kb.verify(
+                issuerKey = issuerPrivKey.publicKey,
+                checkNonce = { it == "shallow-nonce" },
+                checkAudience = { it == "https://verifier.example" },
+                checkCreationTime = { true },
+            ).containsKey("k4")
+        )
+
+        val delegated = sdJwt.delegate(
+            signingKey = AsymmetricKey.anonymous(holderPrivKey, Algorithm.ES256),
+            nonce = "del-nonce",
+            audience = "https://agent.example",
+            delegatePayloads = listOf(
+                DelegatePayload.Clear(
+                    buildJsonObject {
+                        put("scope", "read")
+                        put("cnf", buildJsonObject { put("jwk", delegatePrivKey.publicKey.toJwk()) })
+                    }
+                )
+            ),
+            creationTime = now,
+        ).present(
+            signingKey = AsymmetricKey.anonymous(delegatePrivKey, Algorithm.ES256),
+            nonce = "final-nonce",
+            audience = "https://merchant.example",
+            creationTime = now,
+        )
+        assertTrue(
+            delegated.verify(
+                issuerKey = issuerPrivKey.publicKey,
+                checkNonce = { it == "final-nonce" },
+                checkAudience = { it == "https://merchant.example" },
+                checkCreationTime = { true },
+            ).rootPayload.containsKey("k4")
+        )
+    }
+
+    @Test
+    fun testDeepJsonAndChainedDisclosuresRejected() = runTest {
+        val now = Clock.System.now()
+        val issuerPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val holderPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val issuerKey = AsymmetricKey.anonymous(issuerPrivKey, Algorithm.ES256)
+        val issuerCert = X509Cert.Builder(
+            publicKey = issuerPrivKey.publicKey,
+            signingKey = issuerKey,
+            serialNumber = ASN1Integer(2L),
+            subject = X500Name.fromName("CN=Test Issuer"),
+            issuer = X500Name.fromName("CN=Test Issuer"),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+        ).setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE)).build()
+        val x5cJson = X509CertChain(listOf(issuerCert)).toX5c(excludeRoot = false).toString()
+
+        val validIssuerHeader = """{"alg":"ES256","typ":"dc+sd-jwt","x5c":$x5cJson}"""
+        val validIssuerBody = """{"iss":"https://issuer.example","vct":"urn:example:vct"}"""
+        val validKbHeader = """{"alg":"ES256","typ":"kb+jwt"}"""
+
+        // 1. Deep JSON objects & arrays (101 and 4,000 levels) in header, payload, disclosures, and KB-JWT
+        for (depth in listOf(DEFAULT_MAX_JSON_DEPTH + 1, 4_000)) {
+            val deepObj = nestedObjectJsonString(depth)
+            val deepArr = nestedArrayJsonString(depth)
+
+            for (deepExpr in listOf(deepObj, deepArr)) {
+                // Deep payload
+                val deepPayloadJws = signRawEs256Jws(
+                    issuerPrivKey,
+                    validIssuerHeader,
+                    """{"iss":"https://issuer.example","d":$deepExpr}""",
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    SdJwt.fromCompactSerialization("$deepPayloadJws~")
+                }
+                assertTrue(SdJwt.validate("$deepPayloadJws~").hasErrors)
+
+                // Deep header (eager rejection in fromCompactSerialization)
+                val deepHeaderJws = signRawEs256Jws(
+                    issuerPrivKey,
+                    """{"alg":"ES256","typ":"dc+sd-jwt","d":$deepExpr}""",
+                    validIssuerBody,
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    SdJwt.fromCompactSerialization("$deepHeaderJws~")
+                }
+                assertTrue(SdJwt.validate("$deepHeaderJws~").hasErrors)
+
+                // Deep disclosure value
+                val deepDisc = """["salt_deep_1234567890","claim",$deepExpr]"""
+                    .encodeToByteArray()
+                    .toBase64Url()
+                val deepDiscDigest = Crypto.digest(Algorithm.SHA256, deepDisc.encodeToByteArray()).toBase64Url()
+                val sdJwtWithDeepDisc = SdJwt.fromCompactSerialization(
+                    signRawEs256Jws(
+                        issuerPrivKey,
+                        validIssuerHeader,
+                        """{"iss":"https://issuer.example","vct":"urn:example:vct","_sd_alg":"sha-256","_sd":["$deepDiscDigest"]}""",
+                    ) + "~$deepDisc~"
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    sdJwtWithDeepDisc.verify(issuerPrivKey.publicKey)
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    sdJwtWithDeepDisc.filter { _, _ -> true }
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    SdJwt.resolveDisclosures(sdJwtWithDeepDisc.jwtBody, sdJwtWithDeepDisc.disclosures)
+                }
+                assertTrue(sdJwtWithDeepDisc.validate().hasErrors)
+
+                // Deep KB-JWT header and body (eager rejection in SdJwtKb.fromCompactSerialization)
+                val baseSdJwt = SdJwt.create(
+                    issuerKey = issuerKey,
+                    kbKey = holderPrivKey.publicKey,
+                    claims = buildJsonObject { put("given_name", "Erika") },
+                    nonSdClaims = buildJsonObject { put("iss", "https://issuer.example") },
+                    creationTime = now,
+                )
+                val sdHash = Crypto.digest(
+                    Algorithm.SHA256,
+                    baseSdJwt.compactSerialization.encodeToByteArray(),
+                ).toBase64Url()
+                val deepKbHeaderJws = signRawEs256Jws(
+                    holderPrivKey,
+                    """{"alg":"ES256","typ":"kb+jwt","d":$deepExpr}""",
+                    """{"nonce":"n","aud":"a","sd_hash":"$sdHash"}""",
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    SdJwtKb.fromCompactSerialization(baseSdJwt.compactSerialization + deepKbHeaderJws)
+                }
+
+                val deepKbBodyJws = signRawEs256Jws(
+                    holderPrivKey,
+                    validKbHeader,
+                    """{"nonce":"n","aud":"a","sd_hash":"$sdHash","d":$deepExpr}""",
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    SdJwtKb.fromCompactSerialization(baseSdJwt.compactSerialization + deepKbBodyJws)
+                }
+            }
+        }
+
+        // 2. Chained shallow disclosures exceeding DEFAULT_MAX_JSON_DEPTH (120 levels of depth-3)
+        val certifiedIssuer = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(issuerCert)),
+            privateKey = issuerPrivKey,
+        )
+        val (objDiscs, rootObjDigest) = buildChainedObjectDisclosures(120)
+        val chainedObjJws = buildJwt(
+            type = "dc+sd-jwt",
+            key = certifiedIssuer,
+            creationTime = now,
+            expiresIn = 10.days,
+        ) {
+            put("iss", "https://issuer.example")
+            put("vct", "urn:example:vct")
+            put("_sd_alg", "sha-256")
+            putJsonArray("_sd") { add(rootObjDigest) }
+        }
+        val chainedObjSdJwt = SdJwt.fromCompactSerialization("$chainedObjJws~${objDiscs.joinToString("~")}~")
+        assertFailsWith<IllegalArgumentException> { chainedObjSdJwt.verify(issuerPrivKey.publicKey) }
+        assertFailsWith<IllegalArgumentException> { chainedObjSdJwt.filter { _, _ -> true } }
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.resolveDisclosures(chainedObjSdJwt.jwtBody, chainedObjSdJwt.disclosures)
+        }
+        val objVal = chainedObjSdJwt.validate(now = now)
+        assertTrue(objVal.hasErrors)
+        assertEquals(1, objVal.errors.count { it.message.contains("Maximum SD-JWT nesting depth") })
+        val objVcVal = chainedObjSdJwt.validateVc(expectedVct = "urn:example:vct", now = now)
+        assertTrue(objVcVal.hasErrors)
+        assertEquals(1, objVcVal.errors.count { it.message.contains("Maximum SD-JWT nesting depth") })
+
+        val (arrDiscs, rootArrDigest) = buildChainedArrayDisclosures(120)
+        val chainedArrJws = buildJwt(
+            type = "dc+sd-jwt",
+            key = certifiedIssuer,
+            creationTime = now,
+            expiresIn = 10.days,
+        ) {
+            put("iss", "https://issuer.example")
+            put("vct", "urn:example:vct")
+            put("_sd_alg", "sha-256")
+            putJsonArray("arr") { add(buildJsonObject { put("...", rootArrDigest) }) }
+        }
+        val chainedArrSdJwt = SdJwt.fromCompactSerialization("$chainedArrJws~${arrDiscs.joinToString("~")}~")
+        assertFailsWith<IllegalArgumentException> { chainedArrSdJwt.verify(issuerPrivKey.publicKey) }
+        assertFailsWith<IllegalArgumentException> { chainedArrSdJwt.filter { _, _ -> true } }
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.resolveDisclosures(chainedArrSdJwt.jwtBody, chainedArrSdJwt.disclosures)
+        }
+        val arrVal = chainedArrSdJwt.validate(now = now)
+        assertTrue(arrVal.hasErrors)
+        assertEquals(1, arrVal.errors.count { it.message.contains("Maximum SD-JWT nesting depth") })
+        val arrVcVal = chainedArrSdJwt.validateVc(expectedVct = "urn:example:vct", now = now)
+        assertTrue(arrVcVal.hasErrors)
+        assertEquals(1, arrVcVal.errors.count { it.message.contains("Maximum SD-JWT nesting depth") })
+
+        // 3. Programmatically constructed 120-deep JsonObject rejected in resolveDisclosures / create / createFromMetadata
+        val deepProgrammaticObj = buildDeepJsonObject(120)
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.resolveDisclosures(deepProgrammaticObj, emptyList())
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.create(
+                issuerKey = issuerKey,
+                kbKey = null,
+                claims = deepProgrammaticObj,
+                nonSdClaims = buildJsonObject { put("iss", "https://issuer.example") },
+            )
+        }
+        val deepWithIss = buildJsonObject {
+            put("iss", "https://issuer.example")
+            put("a", deepProgrammaticObj)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.createFromMetadata(
+                issuerKey = issuerKey,
+                kbKey = null,
+                claims = deepWithIss,
+            )
+        }
+
+        // 4. DelegatedSdJwt.fromCompactSerialization() and verify() reject deep hop payload and chained disclosures
+        val rootDelegable = SdJwt.create(
+            issuerKey = issuerKey,
+            kbKey = holderPrivKey.publicKey,
+            claims = buildJsonObject { put("given_name", "Erika") },
+            nonSdClaims = buildJsonObject { put("iss", "https://issuer.example") },
+            creationTime = now,
+        )
+        val rootSdHash = Crypto.digest(
+            Algorithm.SHA256,
+            rootDelegable.compactSerialization.encodeToByteArray(),
+        ).toBase64Url()
+        val deepHopJws = signRawEs256Jws(
+            holderPrivKey,
+            """{"alg":"ES256","typ":"kb+sd-jwt"}""",
+            """{"nonce":"n","aud":"a","sd_hash":"$rootSdHash","iat":${now.epochSeconds},"delegate_payload":[${nestedArrayJsonString(150)}]}""",
+        )
+        assertFailsWith<IllegalArgumentException> {
+            DelegatedSdJwt.fromCompactSerialization("${rootDelegable.compactSerialization}~$deepHopJws~")
+        }
+
+        val (hopDiscs, hopRootDigest) = buildChainedObjectDisclosures(120)
+        val chainedHopJws = buildJwt(
+            type = "kb+sd-jwt",
+            key = AsymmetricKey.anonymous(holderPrivKey, Algorithm.ES256),
+            creationTime = now,
+        ) {
+            put("nonce", "n")
+            put("aud", "a")
+            put("sd_hash", rootSdHash)
+            put("_sd_alg", "sha-256")
+            putJsonArray("_sd") { add(hopRootDigest) }
+            putJsonArray("delegate_payload") { add(buildJsonObject { put("scope", "read") }) }
+        }
+        val chainedHopDelegated = DelegatedSdJwt.fromCompactSerialization(
+            "${rootDelegable.compactSerialization}~$chainedHopJws~${hopDiscs.joinToString("~")}~"
+        )
+        assertFailsWith<IllegalArgumentException> {
+            chainedHopDelegated.verify(
+                issuerKey = issuerPrivKey.publicKey,
+                checkNonce = { it == "n" },
+                checkAudience = { it == "a" },
+                checkCreationTime = { true },
+            )
+        }
+
+        // 5. JsonWebSignature, JsonWebEncryption, and validateJwt reject deep JSON arrays
+        val deepArr200 = nestedArrayJsonString(200)
+        val deepHeaderJws = signRawEs256Jws(
+            issuerPrivKey,
+            """{"alg":"ES256","typ":"JWT","d":$deepArr200}""",
+            """{"iss":"https://issuer.example"}""",
+        )
+        val deepBodyJws = signRawEs256Jws(
+            issuerPrivKey,
+            """{"alg":"ES256","typ":"JWT"}""",
+            """{"iss":"https://issuer.example","d":$deepArr200}""",
+        )
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebSignature.verify(deepHeaderJws, issuerPrivKey.publicKey)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebSignature.getInfo(deepHeaderJws)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebSignature.getInfo(deepBodyJws)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            validateJwt(deepHeaderJws, "deep-header", issuerPrivKey.publicKey, atTime = now)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            validateJwt(deepBodyJws, "deep-body", issuerPrivKey.publicKey, atTime = now)
+        }
+
+        val senderEph = Crypto.createEcPrivateKey(EcCurve.P256)
+        val deepJweHeaderB64 = """{"alg":"ECDH-ES","enc":"A128GCM","epk":${senderEph.publicKey.toJwk()},"d":$deepArr200}"""
+            .encodeToByteArray()
+            .toBase64Url()
+        val fakeIv = ByteArray(12).toBase64Url()
+        val fakeCt = byteArrayOf(1).toBase64Url()
+        val fakeTag = ByteArray(16).toBase64Url()
+        val recipientAnon = AsymmetricKey.anonymous(
+            privateKey = holderPrivKey,
+            algorithm = holderPrivKey.curve.defaultKeyAgreementAlgorithm,
+        )
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(
+                encryptedJwt = "$deepJweHeaderB64..$fakeIv.$fakeCt.$fakeTag",
+                recipientKey = recipientAnon,
+            )
+        }
+        var deepArray200Elem: JsonElement = JsonPrimitive("leaf")
+        repeat(200) {
+            val child = deepArray200Elem
+            deepArray200Elem = buildJsonArray { add(child) }
+        }
+        val jweWithDeepPlaintext = JsonWebEncryption.encrypt(
+            claimsSet = buildJsonObject { put("d", deepArray200Elem) },
+            recipientPublicKey = holderPrivKey.publicKey,
+            encAlg = Algorithm.A128GCM,
+            apu = ByteString(1, 2, 3),
+            apv = ByteString(4, 5, 6),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(jweWithDeepPlaintext, recipientAnon)
+        }
+    }
 }

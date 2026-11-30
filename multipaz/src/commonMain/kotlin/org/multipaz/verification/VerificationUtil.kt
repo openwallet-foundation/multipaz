@@ -70,7 +70,9 @@ import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.util.Logger
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toNumericDateInstant
 import kotlin.collections.component1
@@ -864,7 +866,7 @@ object VerificationUtil {
                             throw IllegalStateException("Response is encrypted but no key was provided for decryption")
                         }
                         // Unsecured JWT (Draft 24)
-                        Json.decodeFromString(JsonObject.serializer(), splits[1].fromBase64Url().decodeToString())
+                        Json.decodeFromStringBounded(JsonObject.serializer(), splits[1].fromBase64Url().decodeToString())
                     } else {
                         // OpenID4VP 1.0 unencrypted dc_api places vp_token directly in data
                         dataObj
@@ -1826,7 +1828,7 @@ object VerificationUtil {
         } else {
             null
         }
-        val dcqlJson = Json.parseToJsonElement(dcql).jsonObject
+        val dcqlJson = Json.parseToJsonElementBounded(dcql).jsonObject
         val openIDDcqlJson = injectMultipleIntoDcql(dcqlJson, multiple)
         val iso18013DcqlJson = injectMultipleIntoDcql(dcqlJson, !uniqueDocSetRequired)
         val nonceStr = nonce.toByteArray().toBase64Url()

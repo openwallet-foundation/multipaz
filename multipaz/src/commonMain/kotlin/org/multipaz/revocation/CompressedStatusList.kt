@@ -24,6 +24,7 @@ import org.multipaz.webtoken.buildJwt
 import org.multipaz.webtoken.validateJwt
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.zlibInflate
 import org.multipaz.webtoken.buildCwt
@@ -181,7 +182,7 @@ class CompressedStatusList(
             if (parts.size != 3) {
                 throw InvalidRequestException("Status List: invalid")
             }
-            val body = Json.parseToJsonElement(
+            val body = Json.parseToJsonElementBounded(
                 parts[1].fromBase64Url().decodeToString()
             ).jsonObject
             return fromJwtBody(body)

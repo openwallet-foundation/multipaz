@@ -88,8 +88,10 @@ import org.multipaz.trustmanagement.TrustMetadata
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHexByteString
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.utopia.knowntypes.addUtopiaTypes
 import org.multipaz.verification.VerificationUtil
@@ -460,7 +462,7 @@ private suspend fun handleDcBegin(
     requestData: ByteArray
 ) {
     val requestString = String(requestData, 0, requestData.size, Charsets.UTF_8)
-    val request = Json.decodeFromString<DCBeginRequest>(requestString)
+    val request = Json.decodeFromStringBounded(DCBeginRequest.serializer(), requestString)
     Logger.i(TAG, "format ${request.format} protocol ${request.protocol}")
 
     val protocol = when (request.protocol) {
@@ -630,7 +632,7 @@ private suspend fun handleDcBeginRawDcql(
     requestData: ByteArray
 ) {
     val requestString = String(requestData, 0, requestData.size, Charsets.UTF_8)
-    val request = Json.decodeFromString<DCBeginRawDcqlRequest>(requestString)
+    val request = Json.decodeFromStringBounded(DCBeginRawDcqlRequest.serializer(), requestString)
     Logger.i(TAG, "rawDcql ${request.protocol} ${request.rawDcql}")
 
     val (protocol, version) = when (request.protocol) {
@@ -670,7 +672,7 @@ private suspend fun handleDcBeginRawDcql(
 
         val readerAuthKey = getReaderIdentity()
 
-        val rawDcqlJson = Json.decodeFromString(JsonObject.serializer(), request.rawDcql)
+        val rawDcqlJson = Json.decodeFromStringBounded(JsonObject.serializer(), request.rawDcql)
         val dcqlToUse = VerificationUtil.injectIssuerIdentifiersIntoDcql(rawDcqlJson, session.issuerIdentifiers)
 
         val dcRequestString = calcDcRequestStringOpenID4VPforDCQL(
@@ -720,7 +722,7 @@ private suspend fun handleAnnexAGetData(
     requestData: ByteArray
 ) {
     val requestString = String(requestData, 0, requestData.size, Charsets.UTF_8)
-    val request = Json.decodeFromString<AnnexAGetDataRequest>(requestString)
+    val request = Json.decodeFromStringBounded(AnnexAGetDataRequest.serializer(), requestString)
 
     // Polling for the response is a bit of a hack but it works...
     val requestStartedAt = Clock.System.now()
@@ -763,7 +765,7 @@ private suspend fun handleDcGetData(
     requestData: ByteArray
 ) {
     val requestString = String(requestData, 0, requestData.size, Charsets.UTF_8)
-    val request = Json.decodeFromString<DCGetDataRequest>(requestString)
+    val request = Json.decodeFromStringBounded(DCGetDataRequest.serializer(), requestString)
 
     val verifierSessionTable = BackendEnvironment.getTable(verifierSessionTableSpec)
     val encodedSession = verifierSessionTable.get(request.sessionId)
@@ -819,7 +821,7 @@ private suspend fun handleDcGetDataMdocApi(
     session: Session,
     credentialResponse: String
 ) {
-    val response = Json.parseToJsonElement(credentialResponse).jsonObject
+    val response = Json.parseToJsonElementBounded(credentialResponse).jsonObject
     val encryptedResponseBase64 = response["response"]!!.jsonPrimitive.content
 
     val array = Cbor.decode(encryptedResponseBase64.fromBase64Url()).asArray
@@ -880,7 +882,7 @@ private suspend fun handleDcGetDataOpenID4VP(
     session: Session,
     credentialResponse: String
 ) {
-    val response = Json.parseToJsonElement(credentialResponse).jsonObject
+    val response = Json.parseToJsonElementBounded(credentialResponse).jsonObject
 
     val vpToken = if (session.encryptResponse) {
         val encryptedResponse = response["response"]?.jsonPrimitive?.content
@@ -902,7 +904,7 @@ private suspend fun handleDcGetDataOpenID4VP(
             if (splits.size != 3) {
                 throw InvalidRequestException("Unexpected encrypted response when encryptResponse=false")
             }
-            Json.decodeFromString(
+            Json.decodeFromStringBounded(
                 JsonObject.serializer(),
                 splits[1].fromBase64Url().decodeToString()
             )["vp_token"]!!.jsonObject
@@ -999,7 +1001,7 @@ private suspend fun handleAnnexABegin(
     requestData: ByteArray
 ) {
     val requestString = String(requestData, 0, requestData.size, Charsets.UTF_8)
-    val request = Json.decodeFromString<AnnexABeginRequest>(requestString)
+    val request = Json.decodeFromStringBounded(AnnexABeginRequest.serializer(), requestString)
 
     val protocol = when (request.protocol) {
         // Keep in sync with verifier.html
@@ -1240,7 +1242,7 @@ private suspend fun handleOpenID4VPBegin(
     requestData: ByteArray
 ) {
     val requestString = String(requestData, 0, requestData.size, Charsets.UTF_8)
-    val request = Json.decodeFromString<OpenID4VPBeginRequest>(requestString)
+    val request = Json.decodeFromStringBounded(OpenID4VPBeginRequest.serializer(), requestString)
 
     val protocol = when (request.protocol) {
         // Keep in sync with verifier.html
@@ -1346,7 +1348,7 @@ private suspend fun handleOpenID4VPRequest(
             responseMode = OpenID4VP.ResponseMode.DIRECT_POST,
             responseUri = responseUri
         )
-        val requestObject = Json.decodeFromString<JsonObject>(requestString)
+        val requestObject = Json.decodeFromStringBounded(JsonObject.serializer(), requestString)
         val signedRequestCs = requestObject["request"]!!.jsonPrimitive.content
         Logger.i(TAG, "signedRequestCs: $signedRequestCs")
 
@@ -1403,7 +1405,7 @@ private suspend fun handleOpenID4VPResponse(
         } else {
             val vpTokenStr = kvPairs["vp_token"]
             if (vpTokenStr != null) {
-                Json.decodeFromString(JsonObject.serializer(), vpTokenStr)
+                Json.decodeFromStringBounded(JsonObject.serializer(), vpTokenStr)
             } else {
                 val responseJwtCs = kvPairs["response"]
                     ?: throw InvalidRequestException("'vp_token' is missing in response")
@@ -1411,7 +1413,7 @@ private suspend fun handleOpenID4VPResponse(
                 if (splits.size != 3) {
                     throw InvalidRequestException("Unexpected encrypted response when encryptResponse=false")
                 }
-                val responseObj = Json.decodeFromString(
+                val responseObj = Json.decodeFromStringBounded(
                     JsonObject.serializer(),
                     splits[1].fromBase64Url().decodeToString()
                 )
@@ -1496,7 +1498,7 @@ private suspend fun handleOpenID4VPGetData(
     requestData: ByteArray
 ) {
     val requestString = String(requestData, 0, requestData.size, Charsets.UTF_8)
-    val request = Json.decodeFromString<OpenID4VPGetData>(requestString)
+    val request = Json.decodeFromStringBounded(OpenID4VPGetData.serializer(), requestString)
 
     val verifierSessionTable = BackendEnvironment.getTable(verifierSessionTableSpec)
     val encodedSession = verifierSessionTable.get(request.sessionId)
@@ -2256,7 +2258,7 @@ internal suspend fun calcDcRequestNewRawDcql(
     signRequest: Boolean,
     encryptResponse: Boolean,
 ): DCBeginResponse {
-    val rawDcqlJson = Json.decodeFromString<JsonObject>(rawDcql)
+    val rawDcqlJson = Json.decodeFromStringBounded(JsonObject.serializer(), rawDcql)
     val dcqlToUse = VerificationUtil.injectIssuerIdentifiersIntoDcql(rawDcqlJson, session.issuerIdentifiers)
     val requests = exchangeProtocols.map { exchangeProtocol ->
         val multipleForProtocol = if (exchangeProtocol == "org-iso-mdoc") {
@@ -2435,7 +2437,7 @@ private suspend fun calcDcRequestStringOpenID4VP(
 
     val dcql = VerificationUtil.injectMultipleIntoDcql(
         if (rawDcql != null) {
-            val rawDcqlJson = Json.decodeFromString<JsonObject>(rawDcql)
+            val rawDcqlJson = Json.decodeFromStringBounded(JsonObject.serializer(), rawDcql)
             VerificationUtil.injectIssuerIdentifiersIntoDcql(rawDcqlJson, session.issuerIdentifiers)
         } else {
             require(request != null) { "request cannot be null" }
@@ -2533,7 +2535,7 @@ private suspend fun AnnexACalcRequest(
         } else {
             rawDcql
         }
-        Json.decodeFromString<JsonObject>(dcqlString)
+        Json.decodeFromStringBounded(JsonObject.serializer(), dcqlString)
     }
     val dcqlJson = if (isVersion10) {
         dcql

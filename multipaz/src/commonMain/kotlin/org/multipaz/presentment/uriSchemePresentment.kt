@@ -46,6 +46,7 @@ import org.multipaz.openid.OpenID4VP
 import org.multipaz.request.OpenID4VPRequesterIdentity
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import kotlin.coroutines.cancellation.CancellationException
@@ -229,7 +230,7 @@ suspend fun uriSchemePresentment(
         check(contentType != null && contentType.match(ContentType.Application.Json)) {
             "Expected ${ContentType.Application.Json}, got $contentType"
         }
-        val postResponseBody = Json.decodeFromString<JsonObject>(bodyText)
+        val postResponseBody = Json.decodeFromStringBounded(JsonObject.serializer(), bodyText)
         redirectUri = postResponseBody["redirect_uri"]?.jsonPrimitive?.content
     } catch (e: Throwable) {
         outcome = classifyPresentmentException(e)

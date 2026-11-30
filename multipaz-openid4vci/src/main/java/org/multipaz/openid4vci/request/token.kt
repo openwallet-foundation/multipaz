@@ -42,6 +42,7 @@ import org.multipaz.openid4vci.util.validateClientAttestationPoP
 import org.multipaz.rpc.backend.BackendEnvironment
 import org.multipaz.server.common.ServerException
 import org.multipaz.util.Logger
+import org.multipaz.util.parseToJsonElementBounded
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
@@ -228,7 +229,7 @@ private suspend fun obtainSystemOfRecordToken(systemOfRecordUrl: String, state: 
     if (response.status != HttpStatusCode.OK) {
         Logger.e(TAG, "token request error: ${response.status}: $responseText")
     }
-    val parsedResponse = Json.parseToJsonElement(responseText).jsonObject
+    val parsedResponse = Json.parseToJsonElementBounded(responseText).jsonObject
     state.systemOfRecordAccess = SystemOfRecordAccess(
         parsedResponse["access_token"]!!.jsonPrimitive.content,
         accessTokenExpiration = Clock.System.now() +

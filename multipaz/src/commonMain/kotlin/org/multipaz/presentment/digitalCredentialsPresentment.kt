@@ -31,7 +31,9 @@ import org.multipaz.prompt.PromptUiNotAvailableException
 import org.multipaz.request.OpenID4VPRequesterIdentity
 import org.multipaz.request.RequesterIdentity
 import org.multipaz.util.Logger
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -86,7 +88,7 @@ suspend fun digitalCredentialsPresentment(
 ): String {
     val response = digitalCredentialsPresentment(
         protocol = protocol,
-        data = Json.decodeFromString<JsonObject>(data),
+        data = Json.decodeFromStringBounded(JsonObject.serializer(), data),
         appId = appId,
         origin = origin,
         preselectedDocuments = preselectedDocuments,
@@ -201,7 +203,7 @@ private suspend fun digitalCredentialsOpenID4VPProtocol(
         // request goes: read it both as `data` itself and as the value of `request`.
         val multisignedRequest = signedRequest as? JsonObject ?: data
         val req = if (signedRequest != null && signedRequest !is JsonObject) {
-            val jws = Json.parseToJsonElement(signedRequest.jsonPrimitive.content)
+            val jws = Json.parseToJsonElementBounded(signedRequest.jsonPrimitive.content)
             val info = JsonWebSignature.getInfo(jws.jsonPrimitive.content)
             check(info.x5c != null) { "x5c missing in JWS" }
             JsonWebSignature.verify(jws.jsonPrimitive.content, info.x5c.certificates.first().publicKey)
@@ -218,7 +220,7 @@ private suspend fun digitalCredentialsOpenID4VPProtocol(
                     throw IllegalArgumentException("'signatures' is invalid in multisigned request")
                 val header = item["protected"]!!.jsonPrimitive.content
                 val signature = item["signature"]!!.jsonPrimitive.content
-                val headerObj = Json.parseToJsonElement(header.fromBase64Url().decodeToString()).jsonObject
+                val headerObj = Json.parseToJsonElementBounded(header.fromBase64Url().decodeToString()).jsonObject
                 if (!headerObj.containsKey("x5c")) {
                     // we only support X509-certified keys, ignore others
                     continue
@@ -230,7 +232,7 @@ private suspend fun digitalCredentialsOpenID4VPProtocol(
                 requesterIdentities.add(OpenID4VPRequesterIdentity.fromSignedRequest(x5c, clientId))
                 x5c.validate()
             }
-            Json.parseToJsonElement(payload.fromBase64Url().decodeToString()).jsonObject
+            Json.parseToJsonElementBounded(payload.fromBase64Url().decodeToString()).jsonObject
         } else {
             data
         }

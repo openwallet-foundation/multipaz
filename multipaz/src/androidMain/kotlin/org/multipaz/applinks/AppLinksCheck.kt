@@ -23,6 +23,7 @@ import kotlinx.serialization.json.putJsonObject
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.util.Logger
+import org.multipaz.util.parseToJsonElementBounded
 import java.util.Locale
 
 /**
@@ -105,7 +106,7 @@ object AppLinksCheck {
             return true
         }
         // Parse and validate assetlinks.json file
-        for (permission in Json.parseToJsonElement(jsonText).jsonArray) {
+        for (permission in Json.parseToJsonElementBounded(jsonText).jsonArray) {
             try {
                 val relation = permission.jsonObject["relation"]!!.jsonArray
                 if (relation[0].jsonPrimitive.content != "delegate_permission/common.handle_all_urls") {

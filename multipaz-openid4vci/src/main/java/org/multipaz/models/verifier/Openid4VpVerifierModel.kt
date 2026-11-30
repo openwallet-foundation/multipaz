@@ -36,6 +36,7 @@ import org.multipaz.mdoc.response.DeviceResponse
 import org.multipaz.webtoken.buildJwt
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 
 /**
@@ -170,7 +171,7 @@ class Openid4VpVerifierModel(
         } finally {
             ephemeralPrivateKey.close()
         }
-        val header = Json.parseToJsonElement(
+        val header = Json.parseToJsonElementBounded(
             response.substring(0, response.indexOf('.')).fromBase64Url().decodeToString()
         ).jsonObject
         val sessionTranscript = createSessionTranscript(

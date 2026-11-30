@@ -13,6 +13,7 @@ import kotlinx.serialization.json.put
 import org.multipaz.securearea.KeyInvalidatedException
 import org.multipaz.securearea.KeyLockedException
 import org.multipaz.util.appendInt32
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.deflate
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.inflate
@@ -159,7 +160,7 @@ object JsonWebEncryption {
         require(encryptedKeyB64.isEmpty()) {
             "JWE encrypted key must be empty for ECDH-ES"
         }
-        val protectedHeader = Json.decodeFromString(
+        val protectedHeader = Json.decodeFromStringBounded(
             JsonObject.serializer(),
             protectedHeaderB64.fromBase64Url().decodeToString()
         )
@@ -243,7 +244,7 @@ object JsonWebEncryption {
         } else {
             clearText
         }
-        return Json.decodeFromString(
+        return Json.decodeFromStringBounded(
             deserializer = JsonObject.serializer(),
             string = payloadBytes.decodeToString()
         )

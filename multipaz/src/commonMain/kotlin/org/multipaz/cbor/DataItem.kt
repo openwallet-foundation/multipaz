@@ -396,9 +396,20 @@ sealed class DataItem(
      * Converts the [DataItem] to JSON according to Section 6.1 of RFC 8949.
      *
      * @return a [JsonElement].
+     * @throws IllegalArgumentException if nesting depth exceeds [Cbor.MAX_DECODE_DEPTH] or
+     *   embedded [RawCbor] is invalid.
      */
     @OptIn(ExperimentalEncodingApi::class)
-    fun toJson(): JsonElement {
+    @Throws(IllegalArgumentException::class)
+    fun toJson(): JsonElement = toJson(depth = 0)
+
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun toJson(depth: Int): JsonElement {
+        if (depth > Cbor.MAX_DECODE_DEPTH) {
+            throw IllegalArgumentException(
+                "Maximum CBOR nesting depth (${Cbor.MAX_DECODE_DEPTH}) exceeded"
+            )
+        }
         // See RFC 8949 section 6.1
         return when (this) {
             // A byte string (major type 2) that is not embedded in a tag that specifies a proposed
@@ -433,7 +444,7 @@ sealed class DataItem(
             }
             // An array (major type 4) becomes a JSON array.
             is CborArray -> buildJsonArray {
-                items.forEach { add(it.toJson()) }
+                items.forEach { add(it.toJson(depth + 1)) }
             }
             // A map (major type 5) becomes a JSON object. This is possible directly only if all keys
             // are UTF-8 strings. A converter might also convert other keys into UTF-8 strings
@@ -445,9 +456,9 @@ sealed class DataItem(
                 items.forEach { (key, value) ->
                     val keyStr = when (key) {
                         is Tstr -> key.asTstr
-                        else -> Cbor.toDiagnostics(key, emptySet())
+                        else -> Cbor.toDiagnostics(key, emptySet(), depth + 1)
                     }
-                    put(keyStr, value.toJson())
+                    put(keyStr, value.toJson(depth + 1))
                 }
             }
             // Indefinite-length items are made definite before conversion.
@@ -498,15 +509,15 @@ sealed class DataItem(
                         Tagged.ENCODING_HINT_HEX -> JsonPrimitive(taggedItem.value.toHex(upperCase = true))
                         // For all other tags (major type 6, any other tag number), the tag content is represented
                         // as a JSON value; the tag number is ignored.
-                        else -> taggedItem.toJson()
+                        else -> taggedItem.toJson(depth + 1)
                     }
                 } else {
                     // For all other tags (major type 6, any other tag number), the tag content is represented
                     // as a JSON value; the tag number is ignored.
-                    taggedItem.toJson()
+                    taggedItem.toJson(depth + 1)
                 }
             }
-            is RawCbor -> Cbor.decode(encodedCbor).toJson()
+            is RawCbor -> Cbor.decodeWhole(encodedCbor, depth + 1).toJson(depth + 1)
         }
     }
 

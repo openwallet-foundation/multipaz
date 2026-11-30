@@ -48,6 +48,7 @@ import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.server.enrollment.ServerIdentity
 import org.multipaz.server.enrollment.getServerIdentity
 import org.multipaz.util.Logger
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import java.net.URI
 import kotlin.collections.component1
@@ -149,7 +150,7 @@ private suspend fun authorizeUsingSystemOfRecord(
         Logger.e(TAG, "PAR request error: ${response.status}: $responseText")
         throw IllegalStateException("System-of-Record: PAR request error")
     }
-    val parsedResponse = Json.parseToJsonElement(responseText).jsonObject
+    val parsedResponse = Json.parseToJsonElementBounded(responseText).jsonObject
     val requestUri = parsedResponse["request_uri"]!!.jsonPrimitive.content
     IssuanceState.updateIssuanceState(
         issuanceStateId = id,

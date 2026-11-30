@@ -28,6 +28,7 @@ import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.RequestedClaim
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
 
 /**
  * A class that contains the metadata of Document and transaction types.
@@ -209,7 +210,7 @@ class DocumentTypeRepository {
     ): Map<String, List<TransactionData<*>>> {
         val map = mutableMapOf<String, MutableList<TransactionData<*>>>()
         for (base64UrlText in base64UrlEncodedJson) {
-            val data = Json.parseToJsonElement(
+            val data = Json.parseToJsonElementBounded(
                 base64UrlText.fromBase64Url().decodeToString()
             ).jsonObject
             val credentialIds = (data["credential_ids"] as? JsonArray)

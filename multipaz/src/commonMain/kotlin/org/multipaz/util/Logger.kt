@@ -365,10 +365,10 @@ object Logger {
         try {
             val parts = jwtString.split('.')
             if (parts.size == 3 || parts.size == 5) {
-                val header = Json.parseToJsonElement(parts[0].fromBase64Url().decodeToString())
+                val header = Json.parseToJsonElementBounded(parts[0].fromBase64Url().decodeToString())
                 json(level, tag, "$message (header)", header)
                 if (parts.size == 3) {
-                    val payload = Json.parseToJsonElement(parts[1].fromBase64Url().decodeToString())
+                    val payload = Json.parseToJsonElementBounded(parts[1].fromBase64Url().decodeToString())
                     json(level, tag, "$message (payload)", payload)
                 }
                 return

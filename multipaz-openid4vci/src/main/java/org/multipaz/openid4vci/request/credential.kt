@@ -54,6 +54,7 @@ import org.multipaz.openid4vci.util.getSystemOfRecordUrl
 import org.multipaz.server.common.getBaseUrl
 import org.multipaz.webtoken.WebTokenCheck
 import org.multipaz.util.Logger
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.webtoken.validateJwt
 import org.multipaz.openid4vci.util.CredentialState
 import org.multipaz.openid4vci.util.SystemOfRecordAccess
@@ -92,7 +93,7 @@ suspend fun credential(call: ApplicationCall) {
     val registry = BackendEnvironment.getInterface(CredentialFactoryRegistry::class)!!
 
     val requestString = call.receiveText()
-    val json = Json.parseToJsonElement(requestString) as JsonObject
+    val json = Json.parseToJsonElementBounded(requestString) as JsonObject
     Logger.dJson(TAG, "Received credential request", json)
 
     val credentialConfigurationId = (json["credential_configuration_id"] as? JsonPrimitive)?.content
@@ -310,7 +311,7 @@ suspend fun credential(call: ApplicationCall) {
                 if (parts.size != 3) {
                     throw InvalidRequestException("invalid value for 'proof.jwt' parameter")
                 }
-                val head = Json.parseToJsonElement(String(parts[0].fromBase64Url())) as JsonObject
+                val head = Json.parseToJsonElementBounded(String(parts[0].fromBase64Url())) as JsonObject
                 val jwk = head["jwk"]!!.jsonObject
                 val authenticationKey = PublicKey.fromJwk(jwk)
                 val body = try {
@@ -496,7 +497,7 @@ private suspend fun refreshSystemOfRecordToken(
         Logger.e(TAG, "token request error: ${response.status}: $responseText")
         throw IllegalStateException("Could not access refresh System of Record token")
     }
-    val parsedResponse = Json.parseToJsonElement(responseText).jsonObject
+    val parsedResponse = Json.parseToJsonElementBounded(responseText).jsonObject
     state.systemOfRecordAccess = SystemOfRecordAccess(
         parsedResponse["access_token"]!!.jsonPrimitive.content,
         accessTokenExpiration = Clock.System.now() +

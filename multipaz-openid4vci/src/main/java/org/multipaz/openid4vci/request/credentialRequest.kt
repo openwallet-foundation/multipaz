@@ -19,6 +19,7 @@ import org.multipaz.server.common.getDomain
 import org.multipaz.openid4vci.util.getReaderIdentity
 import org.multipaz.openid4vci.util.idToCode
 import org.multipaz.rpc.backend.BackendEnvironment
+import org.multipaz.util.parseToJsonElementBounded
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 
@@ -29,7 +30,7 @@ suspend fun credentialRequest(call: ApplicationCall) {
     // TODO: unify with AuthorizeServlet.getOpenid4Vp
     val timeout = 5.minutes
     val requestData = call.receiveText()
-    val params = Json.parseToJsonElement(requestData) as JsonObject
+    val params = Json.parseToJsonElementBounded(requestData) as JsonObject
     val code = params["code"]?.jsonPrimitive?.content
         ?: throw InvalidRequestException("missing parameter 'code'")
     val id = codeToId(OpaqueIdType.PID_READING, code)

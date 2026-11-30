@@ -41,6 +41,9 @@ object Cdn {
     /**
      * Serializes a [DataItem] into its Concise Diagnostic Notation text representation.
      *
+     * Cumulative recursion across nested containers, [RawCbor], and embedded CBOR payloads is
+     * bounded to [Cbor.MAX_DECODE_DEPTH], rendering `"..."` if the limit is exceeded.
+     *
      * @param item The [DataItem] to encode.
      * @param options Options controlling formatting (e.g. pretty printing, byte string format).
      * @return The formatted CDN string.
@@ -56,10 +59,17 @@ object Cdn {
     /**
      * Decodes encoded CBOR bytes and serializes them into Concise Diagnostic Notation text.
      *
+     * Cumulative recursion across nested containers, [RawCbor], and embedded CBOR payloads is
+     * bounded to [Cbor.MAX_DECODE_DEPTH], rendering `"..."` if the limit is exceeded during CDN
+     * generation.
+     *
      * @param encodedCbor The raw CBOR bytes.
      * @param options Options controlling formatting.
      * @return The formatted CDN string.
+     * @throws IllegalArgumentException if [encodedCbor] is not valid CBOR or exceeds
+     *   [Cbor.MAX_DECODE_DEPTH] during top-level decoding.
      */
+    @Throws(IllegalArgumentException::class)
     fun encode(
         encodedCbor: ByteArray,
         options: CdnGeneratorOptions = CdnGeneratorOptions.Default
