@@ -117,6 +117,7 @@ import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.trustmanagement.TrustMetadata
 import org.multipaz.utopia.knowntypes.DigitalPaymentCredential
 import org.multipaz.utopia.knowntypes.Loyalty
+import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
 import org.multipaz.utopia.knowntypes.UtopiaBoardingPass
 import org.multipaz.utopia.knowntypes.UtopiaMovieTicket
 import org.robolectric.Shadows
@@ -125,6 +126,7 @@ import kotlin.math.round
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 /**
@@ -706,6 +708,7 @@ internal class ConsentGoldenEcosystem private constructor(
             val transactionDataRendererRepository = TransactionDataRendererRepository().apply {
                 addRenderer(GoldenTransitFareTransaction.identifier, goldenTransitFareRenderer)
                 addRenderer(GoldenAp2MandateTransaction.identifier, goldenAp2MandateRenderer)
+                addRenderer(TextAcceptanceTransaction.identifier, textAcceptanceTransactionRenderer)
             }
 
             val storage = DeterministicStorage()
@@ -806,6 +809,12 @@ internal class ConsentGoldenEcosystem private constructor(
                 validFrom = VALID_FROM,
                 validUntil = VALID_UNTIL,
                 randomProvider = rng,
+                deviceKeyAuthorizedNamespaces = listOf(
+                    TextAcceptanceTransaction.openId4VpMdocResponseNamespace
+                ),
+                deviceKeyAuthorizedDataElements = mapOf(
+                    ISO_18013_TRANSACTION_DATA_NAMESPACE to listOf(TextAcceptanceTransaction.identifier)
+                ),
             )
 
             // 4. Utopia Wholesale Membership (Loyalty mdoc)
@@ -1555,6 +1564,43 @@ internal fun <PayloadT : Any> goldenTransactionData(
     protocol = TransactionProtocol.OPENID4VP,
     rawBytes = ByteString("${type.identifier}:$payload".encodeToByteArray()),
 )
+
+/**
+ * A text acceptance statement with fixed content and a fixed expiry [ConsentGoldenEcosystem.NOW]
+ * plus nine minutes, so the rendered expiry (including the "in 9 minutes" duration) is
+ * deterministic. The payload is built directly instead of via the sample data provider, which
+ * generates a fresh random request ID and a clock-based expiry on every access.
+ */
+internal fun goldenTextAcceptanceTransactionData(
+    text: String = GOLDEN_TEXT_ACCEPTANCE_TEXT,
+): TransactionData<TextAcceptanceTransaction.Payload> = goldenTransactionData(
+    type = TextAcceptanceTransaction,
+    payload = TextAcceptanceTransaction.Payload(
+        text = text,
+        requestId = "golden-request-1234",
+        expiresAt = ConsentGoldenEcosystem.NOW + 9.minutes,
+    ),
+)
+
+internal const val GOLDEN_TEXT_ACCEPTANCE_TEXT =
+    "I accept work order number VINE-2026-0073 from Utopia Vineyards Ltd.\n" +
+    "\n" +
+    "Scope of work: replace the leaking valve on the north irrigation line, flush the " +
+    "line, and check the pressure regulator.\n" +
+    "\n" +
+    "Price: 1,500 Rupees, payable on completion. No deposit is required.\n" +
+    "\n" +
+    "Work date: 2 July 2026, between 08:00 and 11:00. If the contractor cannot attend, we " +
+    "will agree a new date in writing.\n" +
+    "\n" +
+    "The contractor will protect the surrounding vines, remove all replaced parts, and " +
+    "clean up on completion.\n" +
+    "\n" +
+    "Any additional parts or labour require my approval before they are installed or " +
+    "performed.\n" +
+    "\n" +
+    "This acceptance covers the work, price, and date described above and no other work. " +
+    "It does not create an ongoing maintenance contract."
 
 internal fun utopiaPaymentTransactionData(
     payeeName: String,

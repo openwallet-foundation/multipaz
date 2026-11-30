@@ -25,11 +25,12 @@ using Robolectric Native Graphics) alongside the native iOS SwiftUI
   - [Movie Ticket Verification (SD-JWT VC)](#movie_ticket_sdjwt)
   - [Unverified Proximity Reader Requesting Non-PII (Signed Certificate Not in Trust List)](#unverified_proximity_reader_age_over_21)
   - [Anonymous Proximity Reader Requesting Non-PII (No Reader Certificate)](#anonymous_proximity_reader_age_over_21)
-- **[2. Transactions — Built-In & Custom Transaction Renderers](#02_transactions)** (`02_transactions` — 4 scenarios)
+- **[2. Transactions — Built-In & Custom Transaction Renderers](#02_transactions)** (`02_transactions` — 5 scenarios)
   - [Payment Transaction with Card Claims & Card Switcher](#payment_with_claims)
   - [Payment Confirmation Only (Zero Attribute Claims)](#payment_confirmation_only)
   - [Transit Fare Selection (Custom Interactive Transaction Renderer)](#transit_fare_custom_renderer)
   - [AP2 Payment Mandate Delegation (Summary + Signed Mandate Details)](#ap2_payment_delegate)
+  - [Text Acceptance (WYSIWYS Statement Blocking Continue)](#text_acceptance)
 - **[3. Multi-Credential & Optional Combinations](#03_multi_credential)** (`03_multi_credential` — 6 scenarios)
   - [Compound Solution: ID + Boarding Pass in a Single Use-Case](#mdl_and_boarding_pass_single_use_case)
   - [Alternative Credential Types: mDL OR Boarding Pass](#mdl_or_boarding_pass)
@@ -309,6 +310,20 @@ Delegating payment authority via an Agent Payments Protocol (AP2) intent mandate
 | :---: | :---: | :---: |
 | **Compose** | <img src="02_transactions/ap2_payment_delegate__main.png" alt="Compose: AP2 Payment Mandate Delegation (Summary + Signed Mandate Details) - Main AP2 delegate mandate prompt" width="260" /> | <img src="02_transactions/ap2_payment_delegate__tx_details.png" alt="Compose: AP2 Payment Mandate Delegation (Summary + Signed Mandate Details) - AP2 mandate transaction details page" width="260" /> |
 | **SwiftUI** | <img src="../../multipaz-swiftui/golden-screenshots/02_transactions/ap2_payment_delegate__main.png" alt="SwiftUI: AP2 Payment Mandate Delegation (Summary + Signed Mandate Details) - Main AP2 delegate mandate prompt" width="260" /> | <img src="../../multipaz-swiftui/golden-screenshots/02_transactions/ap2_payment_delegate__tx_details.png" alt="SwiftUI: AP2 Payment Mandate Delegation (Summary + Signed Mandate Details) - AP2 mandate transaction details page" width="260" /> |
+
+<a id="text_acceptance"></a>
+
+### `text_acceptance` — Text Acceptance (WYSIWYS Statement Blocking Continue)
+
+- **Relying Party:** Utopia Vineyards — Over-the-Internet (ISO 18013-7)
+- **Protocol / Credentials:** EU PID + TextAcceptanceTransaction
+- **Risk Assessment:** `NORMAL`
+
+Accepting a fixed work-order statement alongside an EU PID presentation. The prompt shows a statement preview with its expiry and keeps Continue blocked until the holder opens the full statement and ticks the acceptance box; the details page renders the text verbatim with the checkbox disabled until scrolled to the end.
+
+| `main` — Main prompt with statement preview and Continue blocked until the statement is accepted | `tx_details` — Full statement with the acceptance checkbox disabled before scrolling |
+| :---: | :---: |
+| <img src="02_transactions/text_acceptance__main.png" alt="Compose: Text Acceptance (WYSIWYS Statement Blocking Continue) - Main prompt with statement preview and Continue blocked until the statement is accepted" width="260" /> | <img src="02_transactions/text_acceptance__tx_details.png" alt="Compose: Text Acceptance (WYSIWYS Statement Blocking Continue) - Full statement with the acceptance checkbox disabled before scrolling" width="260" /> |
 
 ---
 

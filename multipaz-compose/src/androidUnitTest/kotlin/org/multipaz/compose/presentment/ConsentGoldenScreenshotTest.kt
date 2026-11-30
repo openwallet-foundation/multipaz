@@ -53,6 +53,7 @@ import org.multipaz.consent.defaultClassifyRisk
 import org.multipaz.context.initializeApplication
 import org.multipaz.documenttype.knowntypes.AgeVerification
 import org.multipaz.documenttype.knowntypes.DrivingLicense
+import org.multipaz.documenttype.knowntypes.EUPersonalID
 import org.multipaz.documenttype.knowntypes.PhotoID
 import org.multipaz.presentment.PresentmentData
 import org.multipaz.presentment.RequesterHistory
@@ -772,6 +773,41 @@ class ConsentGoldenScreenshotTest {
                 capture("main", "Main AP2 delegate mandate prompt")
                 clickViewDetails()
                 capture("tx_details", "AP2 mandate transaction details page")
+            }
+        }
+
+        // 2.5 text_acceptance
+        run {
+            val (req, trusted) = eco.trustedWebRequester(
+                rpId = ConsentGoldenEcosystem.RP_VINEYARDS,
+                origin = "https://orders.utopiavineyards.example.com",
+            )
+            val canned = EUPersonalID.getDocumentType().cannedRequests.first {
+                it.id == "mandatory"
+            }
+            val pd = eco.executeCannedDcql(
+                cannedRequest = canned,
+                transactionDataMap = mapOf(
+                    "cred1" to listOf(goldenTextAcceptanceTransactionData())
+                ),
+            )
+            runScenario(
+                categoryDir = cat2Dir,
+                categoryTitle = cat2Title,
+                categoryDescription = cat2Desc,
+                scenarioId = "text_acceptance",
+                title = "Text Acceptance (WYSIWYS Statement Blocking Continue)",
+                requesterSummary = "Utopia Vineyards — Over-the-Internet (ISO 18013-7)",
+                protocolSummary = "EU PID + TextAcceptanceTransaction",
+                riskBadge = "NORMAL",
+                description = "Accepting a fixed work-order statement alongside an EU PID presentation. The prompt shows a statement preview with its expiry and keeps Continue blocked until the holder opens the full statement and ticks the acceptance box; the details page renders the text verbatim with the checkbox disabled until scrolled to the end.",
+                requester = req,
+                trustedRequesterIdentity = trusted,
+                presentmentData = pd,
+            ) {
+                capture("main", "Main prompt with statement preview and Continue blocked until the statement is accepted")
+                clickViewDetails()
+                capture("tx_details", "Full statement with the acceptance checkbox disabled before scrolling")
             }
         }
 

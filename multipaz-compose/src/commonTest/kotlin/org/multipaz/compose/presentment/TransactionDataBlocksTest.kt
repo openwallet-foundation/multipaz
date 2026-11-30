@@ -1,13 +1,29 @@
 package org.multipaz.compose.presentment
 
+import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonObject
+import org.multipaz.cbor.DataItem
+import org.multipaz.credential.Credential
 import org.multipaz.documenttype.TransactionType
+import org.multipaz.documenttype.TransactionUserInput
+import org.multipaz.document.buildDocumentStore
+import org.multipaz.mdoc.credential.KeylessMdocCredential
+import org.multipaz.openid.dcql.DcqlQuery
+import org.multipaz.presentment.PresentmentCredentialMatch
+import org.multipaz.presentment.PresentmentCredentialMatchSourceOpenID4VP
 import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.TransactionProtocol
 import org.multipaz.prompt.TransactionDataRenderer
 import org.multipaz.prompt.TransactionDataRendererRepository
+import org.multipaz.securearea.SecureAreaRepository
+import org.multipaz.storage.ephemeral.EphemeralStorage
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class TransactionDataBlocksTest {
 
@@ -110,5 +126,106 @@ class TransactionDataBlocksTest {
             blocks
         )
         assertEquals(listOf(TypeA.identifier, TypeB.identifier), looked)
+    }
+
+    private object AcceptanceType : TransactionType<String>(
+        displayName = "Acceptance",
+        identifier = "com.example.acceptance",
+    ) {
+        override val requiresUserAcceptance: Boolean = true
+
+        override fun isUserInputAccepted(userInput: TransactionUserInput?): Boolean =
+            userInput is AcceptanceInput && userInput.accepted
+    }
+
+    private data class AcceptanceInput(val accepted: Boolean = false) : TransactionUserInput() {
+        override fun generateMdocResponseElements(
+            transactionData: TransactionData<*>,
+            credential: Credential
+        ): Map<String, DataItem> = emptyMap()
+
+        override fun generateSdJwtResponseClaims(
+            transactionData: TransactionData<*>,
+            credential: Credential
+        ): Map<String, JsonElement> = emptyMap()
+    }
+
+    private suspend fun match(vararg transactions: TransactionData<*>): PresentmentCredentialMatch {
+        val storage = EphemeralStorage()
+        val documentStore = buildDocumentStore(
+            storage = storage,
+            secureAreaRepository = SecureAreaRepository.Builder().build()
+        ) {}
+        val document = documentStore.createDocument(displayName = "Test Document")
+        return PresentmentCredentialMatch(
+            credential = KeylessMdocCredential.create(
+                document = document,
+                asReplacementForIdentifier = null,
+                domain = "test",
+                docType = "com.example.doctype",
+            ),
+            claims = emptyMap(),
+            source = PresentmentCredentialMatchSourceOpenID4VP(
+                DcqlQuery.fromJson(
+                    Json.parseToJsonElement(
+                        """
+                            {
+                              "credentials": [
+                                {
+                                  "id": "cred1",
+                                  "format": "mso_mdoc",
+                                  "meta": { "doctype_value": "com.example.doctype" },
+                                  "claims": [
+                                    { "path": ["com.example.namespace", "element"] }
+                                  ]
+                                }
+                              ]
+                            }
+                        """.trimIndent()
+                    ).jsonObject
+                ).credentialQueries.first()
+            ),
+            transactionData = transactions.toList(),
+        )
+    }
+
+    @Test
+    fun continueIsBlockedUntilAcceptanceIsCollected() = runTest {
+        val acceptedMatch = match(
+            item(AcceptanceType, "statement"),
+            item(TypeB, "b1"),
+        )
+        val plainMatch = match(item(TypeB, "b1"))
+
+        // No input collected: blocked, also when the map has no entry for the match at all,
+        // which is what happens when no renderer is registered or on the first composition.
+        assertFalse(transactionsAllowContinue(listOf(acceptedMatch), emptyMap()))
+        assertFalse(transactionsAllowContinue(listOf(acceptedMatch), buildMap {
+            put(acceptedMatch, emptyMap<String, TransactionUserInput>())
+        }))
+
+        // An explicit non-accepting input is blocked, an accepting one allows continuing.
+        assertFalse(transactionsAllowContinue(listOf(acceptedMatch), buildMap {
+            put(
+                acceptedMatch,
+                mapOf(AcceptanceType.identifier to AcceptanceInput(accepted = false))
+            )
+        }))
+        assertTrue(transactionsAllowContinue(listOf(acceptedMatch), buildMap {
+            put(
+                acceptedMatch,
+                mapOf(AcceptanceType.identifier to AcceptanceInput(accepted = true))
+            )
+        }))
+
+        // Types without an acceptance requirement never block.
+        assertTrue(transactionsAllowContinue(listOf(plainMatch), emptyMap()))
+
+        // Every match in the selection must allow continuing.
+        assertFalse(
+            transactionsAllowContinue(listOf(plainMatch, acceptedMatch), buildMap {
+                put(plainMatch, emptyMap<String, TransactionUserInput>())
+            })
+        )
     }
 }

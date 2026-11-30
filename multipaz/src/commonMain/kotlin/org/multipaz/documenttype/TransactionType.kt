@@ -246,9 +246,75 @@ abstract class TransactionType<PayloadT: Any>(
     }
 
     /**
+     * Whether presenting this transaction requires the holder to explicitly accept it.
+     *
+     * When `true`, presentment is refused unless [isUserInputAccepted] accepts the user input
+     * collected by the wallet. A wallet must therefore only offer such a type when it has an
+     * application-provided renderer that shows the complete payload and collects the acceptance:
+     * the built-in generic rendering only shows the transaction type name, which is not enough
+     * for the holder to know what they are approving.
+     *
+     * The default is `false`, because most transaction types do not depend on the holder
+     * approving their contents (for example, a transaction that only carries a receipt).
+     */
+    open val requiresUserAcceptance: Boolean = false
+
+    /**
+     * Determines whether [userInput] approves this transaction.
+     *
+     * Only consulted when [requiresUserAcceptance] is `true`. The default rejects every input,
+     * including `null`, so a type that overrides [requiresUserAcceptance] must also override this
+     * to say which input counts as acceptance. A missing override therefore refuses presentment
+     * instead of silently signing a transaction the holder never accepted.
+     *
+     * @param userInput the input the wallet collected for this transaction, or `null` if none was
+     *  collected (for example, because consent was silent).
+     * @return `true` if the input is sufficient to present the transaction.
+     */
+    open fun isUserInputAccepted(userInput: TransactionUserInput?): Boolean = false
+
+    /**
+     * Determines whether this transaction may be included in a response.
+     *
+     * This is the check presentment uses before generating transaction response elements. It is
+     * fail-closed: a transaction that [requiresUserAcceptance] is refused unless
+     * [isUserInputAccepted] accepts the collected input, which means a wallet that cannot render
+     * the transaction (and therefore cannot collect an acceptance) refuses to present it.
+     *
+     * Also see [checkPresentationAllowed] and [checkTransactionsPresentable], the throwing forms
+     * used by presentment.
+     *
+     * @param userInput the input the wallet collected for this transaction, or `null`.
+     * @return `true` if the transaction may be presented.
+     */
+    fun isPresentationAllowed(userInput: TransactionUserInput?): Boolean =
+        !requiresUserAcceptance || isUserInputAccepted(userInput)
+
+    /**
+     * Checks that this transaction may be included in a response, throwing if it may not.
+     *
+     * Presentment calls this before generating any transaction evidence, and
+     * [generateMdocResponseElements] and [generateSdJwtResponseClaims] call it too, so a caller
+     * building a response itself is gated the same way instead of silently signing a transaction
+     * the holder never accepted.
+     *
+     * @param userInput the input the wallet collected for this transaction, or `null`.
+     * @throws IllegalStateException if the transaction requires acceptance and none was collected.
+     */
+    fun checkPresentationAllowed(userInput: TransactionUserInput?) {
+        check(isPresentationAllowed(userInput)) {
+            "Can't present transaction '$identifier': it requires the holder to accept its " +
+                "contents, but no acceptance was collected. The application may be out of " +
+                "date or have no transaction data renderer for this type."
+        }
+    }
+
+    /**
      * Generates device-signed data elements for an Mdoc credential.
      *
-     * Used for Case 1 (ISO 18013-5) and Case 4 (OpenID4VP).
+     * Used for Case 1 (ISO 18013-5) and Case 4 (OpenID4VP). A transaction that
+     * [requiresUserAcceptance] without the input accepting it is refused here as well, so a
+     * caller building a response itself cannot sign it.
      *
      * @param transactionData transaction data
      * @param credential credential being presented
@@ -262,6 +328,7 @@ abstract class TransactionType<PayloadT: Any>(
         userInput: TransactionUserInput?,
         docRequestId: Int? = null
     ): Map<String, DataItem> = buildMap {
+        checkPresentationAllowed(userInput)
         userInput?.generateMdocResponseElements(transactionData, credential)?.let { putAll(it) }
         if (transactionData.protocol == TransactionProtocol.OPENID4VP) {
             val alg = transactionData.hashAlgorithms?.first()?.also {
@@ -277,7 +344,9 @@ abstract class TransactionType<PayloadT: Any>(
     /**
      * Generates Key Binding JWT claims for an SD-JWT credential.
      *
-     * Used for Case 2 (ISO 18013-5) and Case 3 (OpenID4VP).
+     * Used for Case 2 (ISO 18013-5) and Case 3 (OpenID4VP). A transaction that
+     * [requiresUserAcceptance] without the input accepting it is refused here as well, so a
+     * caller building a response itself cannot sign it.
      *
      * @param transactionData transaction data
      * @param credential credential being presented
@@ -291,6 +360,7 @@ abstract class TransactionType<PayloadT: Any>(
         userInput: TransactionUserInput?,
         docRequestId: Int? = null
     ): Map<String, JsonElement> = buildMap {
+        checkPresentationAllowed(userInput)
         userInput?.generateSdJwtResponseClaims(transactionData, credential)?.let { putAll(it) }
         if (transactionData.protocol == TransactionProtocol.ISO_18013_5) {
             docRequestId?.let { put("doc_request_id", JsonPrimitive(it)) }
@@ -394,5 +464,39 @@ abstract class TransactionType<PayloadT: Any>(
             }?.ifEmpty {
                 throw IllegalArgumentException("No valid hash algorithms")
             }
+    }
+}
+
+/**
+ * Checks that the transactions of one credential may be presented, before any transaction
+ * evidence is generated.
+ *
+ * Every transaction that requires user acceptance must have collected it, and a credential may
+ * carry at most one transaction of such a type: the response is keyed by type (the element named
+ * by [TransactionType.identifier] in the response namespace, or [TransactionType.kbJwtResponseClaimName]
+ * in a KB-JWT), so a second statement of the same type would be silently dropped while the
+ * holder's single acceptance appears to cover both.
+ *
+ * @param transactions the transaction data of the credential.
+ * @param transactionUserInput the user input the wallet collected, keyed by
+ * [TransactionType.identifier], or `null` if none was collected.
+ * @throws IllegalStateException if a transaction requires an acceptance that was not collected,
+ * or if more than one transaction of an acceptance-requiring type is present.
+ */
+fun checkTransactionsPresentable(
+    transactions: List<TransactionData<*>>,
+    transactionUserInput: Map<String, TransactionUserInput>?,
+) {
+    for (transaction in transactions) {
+        transaction.type.checkPresentationAllowed(
+            transactionUserInput?.get(transaction.type.identifier)
+        )
+        if (transaction.type.requiresUserAcceptance) {
+            check(transactions.count { it.type == transaction.type } == 1) {
+                "Can't present more than one transaction '${transaction.type.identifier}': it " +
+                    "requires the holder to accept its contents, and only one acceptance and " +
+                    "response per transaction type is collected and returned."
+            }
+        }
     }
 }
