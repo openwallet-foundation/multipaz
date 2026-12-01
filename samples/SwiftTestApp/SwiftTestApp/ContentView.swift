@@ -106,7 +106,8 @@ struct ContentView: View {
                         offerUri: url.absoluteString,
                         clientPreferences: viewModel.provisioningSupport.getOpenID4VCIClientPreferences(),
                         backend: viewModel.provisioningSupport.getOpenID4VCIBackend(),
-                        appData: nil
+                        appData: nil,
+                        origin: nil
                     )
                 }
             } else {

@@ -10,11 +10,13 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.authority
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.parameters
+import io.ktor.http.parseUrl
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.bytestring.ByteString
@@ -847,8 +849,10 @@ internal class OpenID4VCIProvisioningClient(
         suspend fun createFromOffer(
             offerUri: String,
             clientPreferences: OpenID4VCIClientPreferences,
+            origin: String? = null,
         ): OpenID4VCIProvisioningClient {
-            val credentialOffer = CredentialOffer.parseCredentialOffer(offerUri)
+            val httpClient = BackendEnvironment.getInterface(HttpClient::class)!!
+            val credentialOffer = CredentialOffer.parseCredentialOffer(offerUri, httpClient)
             val secureArea = BackendEnvironment.getInterface(SecureAreaProvider::class)!!.get()
             return create(
                 secureArea = secureArea,
@@ -859,7 +863,8 @@ internal class OpenID4VCIProvisioningClient(
                     configurationId = credentialOffer.configurationId,
                     authorizationServer = credentialOffer.authorizationServer,
                     secureAreaId = secureArea.identifier
-                )
+                ),
+                origin = origin
             )
         }
 
@@ -935,28 +940,61 @@ internal class OpenID4VCIProvisioningClient(
             secureArea: SecureArea,
             credentialOffer: CredentialOffer,
             clientPreferences: OpenID4VCIClientPreferences,
-            authorizationData: OpenID4VCIAuthorizationData
+            authorizationData: OpenID4VCIAuthorizationData,
+            origin: String? = null,
         ): OpenID4VCIProvisioningClient {
             require(authorizationData.secureAreaId == secureArea.identifier)
             Logger.d(
                 TAG,
-                "Creating OpenID4VCIProvisioningClient: issuerUri='${credentialOffer.issuerUri}', configurationId='${credentialOffer.configurationId}'"
+                "Creating OpenID4VCIProvisioningClient: issuerUri='${credentialOffer.issuerUri}', " +
+                    "configurationId='${credentialOffer.configurationId}'"
             )
+            val httpClient = BackendEnvironment.getInterface(HttpClient::class)!!
             // TODO: credentialIssuerMetadata and authorizationServerMetadata in CredentialOffer are
             //  out-of-spec extensions from unmerged OpenID4VCI PR #476
             //  (https://github.com/openid/OpenID4VCI/pull/476). Remove once standardized/no longer needed.
+            val trustedIssuerMetadata = credentialOffer.credentialIssuerMetadata?.takeIf {
+                val allowed = origin != null && originMatchesUrl(origin, credentialOffer.issuerUri)
+                if (!allowed) {
+                    Logger.w(
+                        TAG,
+                        "Ignoring inline credential_issuer_metadata for '${credentialOffer.issuerUri}': " +
+                            "untrusted or mismatched origin '$origin'"
+                    )
+                }
+                allowed
+            }
             val issuerConfig = IssuerConfiguration.get(
                 url = credentialOffer.issuerUri,
-                httpClient = BackendEnvironment.getInterface(HttpClient::class)!!,
+                httpClient = httpClient,
                 clientPreferences = clientPreferences,
-                credentialIssuerMetadata = credentialOffer.credentialIssuerMetadata
+                credentialIssuerMetadata = trustedIssuerMetadata
             )
-            val authorizationServerUrl = credentialOffer.authorizationServer
-                ?: issuerConfig.authorizationServerUrls.first()
+            val offeredAuthServer = credentialOffer.authorizationServer
+            if (offeredAuthServer != null && offeredAuthServer !in issuerConfig.authorizationServerUrls) {
+                throw IllegalStateException(
+                    "Credential offer: 'authorization_server' ($offeredAuthServer) is not in " +
+                        "issuer metadata 'authorization_servers'"
+                )
+            }
+            val authorizationServerUrl = offeredAuthServer ?: issuerConfig.authorizationServerUrls.first()
+            val trustedAuthServerMetadata = credentialOffer.authorizationServerMetadata?.takeIf {
+                val allowed = trustedIssuerMetadata != null &&
+                    origin != null &&
+                    originMatchesUrl(origin, authorizationServerUrl)
+                if (!allowed) {
+                    Logger.w(
+                        TAG,
+                        "Ignoring inline authorization_server_metadata for '$authorizationServerUrl': " +
+                            "untrusted or mismatched origin '$origin'"
+                    )
+                }
+                allowed
+            }
             val authorizationConfiguration = AuthorizationConfiguration.get(
                 url = authorizationServerUrl,
                 clientPreferences = clientPreferences,
-                authorizationServerMetadata = credentialOffer.authorizationServerMetadata
+                authorizationServerMetadata = trustedAuthServerMetadata
             )
             return OpenID4VCIProvisioningClient(
                 clientPreferences = clientPreferences,
@@ -968,4 +1006,34 @@ internal class OpenID4VCIProvisioningClient(
             )
         }
     }
+}
+
+internal fun originMatchesUrl(origin: String, url: String): Boolean {
+    if (origin.contains('?') || origin.contains('#')) {
+        return false
+    }
+    val originUrl = parseUrl(origin) ?: return false
+    val targetUrl = parseUrl(url) ?: return false
+    if (originUrl.protocol != URLProtocol.HTTPS && originUrl.protocol != URLProtocol.HTTP) {
+        return false
+    }
+    if (originUrl.protocol != targetUrl.protocol) {
+        return false
+    }
+    if (originUrl.user != null || originUrl.password != null ||
+        targetUrl.user != null || targetUrl.password != null
+    ) {
+        return false
+    }
+    if (originUrl.host.isEmpty() || targetUrl.host.isEmpty()) {
+        return false
+    }
+    if ((originUrl.encodedPath.isNotEmpty() && originUrl.encodedPath != "/") ||
+        originUrl.encodedQuery.isNotEmpty() ||
+        originUrl.fragment.isNotEmpty()
+    ) {
+        return false
+    }
+    return originUrl.host.lowercase() == targetUrl.host.lowercase() &&
+        originUrl.port == targetUrl.port
 }

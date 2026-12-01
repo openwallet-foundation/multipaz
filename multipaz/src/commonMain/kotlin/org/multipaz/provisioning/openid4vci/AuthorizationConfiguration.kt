@@ -55,7 +55,10 @@ internal data class AuthorizationConfiguration(
                 Logger.dJson(TAG, "Received authorization server metadata", parsed)
                 parsed
             }
-            val identifier = metadata.stringOrNull("issuer") ?: url
+            val identifier = metadata.string("issuer")
+            if (identifier != url) {
+                throw IllegalStateException("Authorization server metadata: 'issuer' does not match server url")
+            }
             val challengeEndpoint = metadata.stringOrNull("challenge_endpoint")
             val authorizationEndpoint = metadata.stringOrNull("authorization_endpoint")
             val parEndpoint = metadata.stringOrNull("pushed_authorization_request_endpoint")
@@ -63,10 +66,10 @@ internal data class AuthorizationConfiguration(
 
             val responseTypes = metadata.arrayOrNull("response_types_supported")
             val codeResponseTypeSupported = responseTypes == null ||
-                responseTypes.any { it is JsonPrimitive && it.content == "code" }
+                responseTypes.any { it is JsonPrimitive && it.isString && it.content == "code" }
             val codeChallengeMethods = metadata.arrayOrNull("code_challenge_methods_supported")
             val s256CodeChallengeSupported = codeChallengeMethods == null ||
-                codeChallengeMethods.any { it is JsonPrimitive && it.content == "S256" }
+                codeChallengeMethods.any { it is JsonPrimitive && it.isString && it.content == "S256" }
 
             val dpopSigningAlgorithm = preferredAlgorithm(
                 available = metadata.arrayOrNull("dpop_signing_alg_values_supported"),
@@ -82,7 +85,7 @@ internal data class AuthorizationConfiguration(
                 var clientAssertionSupported = false
                 var noAuthentication = false
                 for (authMethod in authMethods) {
-                    if (authMethod is JsonPrimitive) {
+                    if (authMethod is JsonPrimitive && authMethod.isString) {
                         when (val auth = authMethod.content) {
                             "private_key_jwt" -> clientAssertionSupported = true
                             "attest_jwt_client_auth" -> walletAttestationSupported = true
