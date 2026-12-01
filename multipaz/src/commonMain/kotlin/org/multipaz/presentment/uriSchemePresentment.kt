@@ -17,6 +17,7 @@ import io.ktor.http.formUrlEncode
 import io.ktor.http.parseUrlEncodedParameters
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -81,6 +82,7 @@ internal fun parseQueryParameters(uri: String) = uri.substringAfter('?', "").par
  * @param onTelemetry callback invoked with the final [PresentmentTelemetry]. This is guaranteed to
  *   be called both before returning normally and before an exception is thrown.
  * @return the redirect URI, caller should open this in the user's default browser.
+ * @throws IllegalArgumentException if the launch URI or Request Object parameters are invalid.
  * @throws AuthenticationFailedException if user authentication failed or was canceled.
  * @throws FaceNotMatchedException if face matching failed or was canceled.
  * @throws PresentmentCanceledException if the user canceled in a consent prompt.
@@ -90,6 +92,7 @@ internal fun parseQueryParameters(uri: String) = uri.substringAfter('?', "").par
     AuthenticationFailedException::class,
     CancellationException::class,
     FaceNotMatchedException::class,
+    IllegalArgumentException::class,
     IllegalStateException::class,
     PresentmentCanceledException::class,
     PresentmentCannotSatisfyRequestException::class
@@ -163,14 +166,21 @@ suspend fun uriSchemePresentment(
         reqJwt = reqJwtBytes.decodeToString()
         val info = JsonWebSignature.getInfo(reqJwt)
         val requestObject = info.claimsSet
-        val requestClientId = requestObject["client_id"]?.jsonPrimitive?.content
-            ?: throw IllegalArgumentException("'client_id' is not given in the request")
+        val clientIdPrimitive = requestObject["client_id"] as? JsonPrimitive
+        val requestClientId = if (
+            clientIdPrimitive != null && clientIdPrimitive.isString && clientIdPrimitive.content.isNotEmpty()
+        ) {
+            clientIdPrimitive.content
+        } else {
+            throw IllegalArgumentException("'client_id' is not given in the request")
+        }
         val launchClientId = parameters["client_id"]
         require(launchClientId == null || launchClientId == requestClientId) {
             "Launch URI client_id '$launchClientId' does not match Request Object client_id '$requestClientId'"
         }
+        val x5c = info.x5c ?: throw IllegalArgumentException("'x5c' missing in signed request")
         val requesterIdentity = OpenID4VPRequesterIdentity.fromSignedRequest(
-            certChain = info.x5c!!,
+            certChain = x5c,
             clientId = requestClientId
         )
         JsonWebSignature.verify(reqJwt, requesterIdentity.certChain.certificates.first().publicKey)
@@ -179,8 +189,14 @@ suspend fun uriSchemePresentment(
             "Expected JWT type oauth-authz-req+jwt, got ${info.type}"
         }
 
-        val responseUri = requestObject["response_uri"]?.jsonPrimitive?.content
-            ?: throw IllegalArgumentException("response_uri not set in request")
+        val responseUriPrimitive = requestObject["response_uri"] as? JsonPrimitive
+        val responseUri = if (
+            responseUriPrimitive != null && responseUriPrimitive.isString && responseUriPrimitive.content.isNotEmpty()
+        ) {
+            responseUriPrimitive.content
+        } else {
+            throw IllegalArgumentException("response_uri not set in request")
+        }
         val tBeforeGen = Clock.System.now()
         responseObject = OpenID4VP.generateResponse(
             version = OpenID4VP.Version.DRAFT_29,
@@ -190,6 +206,7 @@ suspend fun uriSchemePresentment(
             origin = origin ?: "",
             request = requestObject,
             requesterIdentities = listOf(requesterIdentity),
+            expectedResponseMode = OpenID4VP.ResponseMode.DIRECT_POST,
             onDocumentsInFocus = onDocumentsInFocus
         )
         responseGenerationTime = Clock.System.now() - tBeforeGen

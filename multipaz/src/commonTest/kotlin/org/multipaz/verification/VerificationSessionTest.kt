@@ -354,6 +354,7 @@ class VerificationSessionTest {
             origin = ORIGIN,
             request = jwsInfo.claimsSet,
             requesterIdentities = listOf(OpenID4VPRequesterIdentity(requesterCertChain, CLIENT_ID)),
+            expectedResponseMode = OpenID4VP.ResponseMode.DIRECT_POST,
         )
         // Encrypted direct_post.jwt: response is { "response": "<JWE compact serialization>" }.
         val jwe = responseObject.response["response"]!!.jsonPrimitive.content

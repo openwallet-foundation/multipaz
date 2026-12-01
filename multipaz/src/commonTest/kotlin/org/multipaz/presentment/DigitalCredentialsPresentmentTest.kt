@@ -1776,6 +1776,7 @@ class DigitalCredentialsPresentmentTest {
             origin = ORIGIN,
             request = request,
             requesterIdentities = emptyList(),
+            expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
         )
 
         // 3. Verifier processes response
@@ -1925,6 +1926,7 @@ class DigitalCredentialsPresentmentTest {
             origin = ORIGIN,
             request = request,
             requesterIdentities = emptyList(),
+            expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
         )
 
         // 3. Verifier processes response
@@ -2302,6 +2304,7 @@ class DigitalCredentialsPresentmentTest {
             origin = ORIGIN,
             request = request,
             requesterIdentities = emptyList(),
+            expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
         )
 
         // 3. Verifier processes and verifies responses
@@ -2718,6 +2721,7 @@ class DigitalCredentialsPresentmentTest {
                     origin = ORIGIN,
                     request = validRequest,
                     requesterIdentities = emptyList(),
+                    expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
                 )
             }
         }

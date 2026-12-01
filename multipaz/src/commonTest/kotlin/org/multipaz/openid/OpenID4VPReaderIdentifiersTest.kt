@@ -264,6 +264,7 @@ class OpenID4VPReaderIdentifiersTest {
                 origin = ORIGIN,
                 request = requestObject,
                 requesterIdentities = requesterIdentities,
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 

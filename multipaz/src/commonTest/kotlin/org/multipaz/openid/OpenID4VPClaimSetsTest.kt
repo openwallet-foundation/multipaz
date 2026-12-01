@@ -342,6 +342,7 @@ class OpenID4VPClaimSetsTest {
             origin = ORIGIN,
             request = requestObj,
             requesterIdentities = requesterIdentities,
+            expectedResponseMode = responseMode,
         )
 
         val vpTokenContainer = if (encryptResponse) {
@@ -636,6 +637,7 @@ class OpenID4VPClaimSetsTest {
             origin = ORIGIN,
             request = request,
             requesterIdentities = emptyList(),
+            expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
         )
         val expectedElement = listOf(DrivingLicense.MDL_NAMESPACE to "age_over_18")
         assertEquals(expectedElement, extractConsentMdocElements(sourceWithConsent.recordedConsentData.single()))
@@ -778,6 +780,7 @@ class OpenID4VPClaimSetsTest {
             origin = ORIGIN,
             request = request1,
             requesterIdentities = emptyList(),
+            expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
         )
         assertTrue(seenMatchingClaims.isNotEmpty())
         assertTrue(seenMatchingClaims.all { claims ->
@@ -835,6 +838,7 @@ class OpenID4VPClaimSetsTest {
             origin = ORIGIN,
             request = request2,
             requesterIdentities = emptyList(),
+            expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
         )
         assertEquals(listOf(1), seenProofElementCounts)
         val drBytes2 = response2.vpToken["vp_token"]!!.jsonObject["mdl_zk"]!!
@@ -885,6 +889,7 @@ class OpenID4VPClaimSetsTest {
                 origin = ORIGIN,
                 request = request3,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
         assertEquals(consentCountBefore, sourceWithConsent.recordedConsentData.size)
@@ -964,6 +969,7 @@ class OpenID4VPClaimSetsTest {
                 origin = ORIGIN,
                 request = request,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 
