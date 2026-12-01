@@ -51,11 +51,17 @@ internal actual object LongfellowNatives {
         if (rc != LongfellowCLibrary.CIRCUIT_GENERATION_SUCCESS) {
             error("Failed to generate circuit, error code: $rc")
         }
-        val cbPtr = cbRef.value
-        val clenVal = clenRef.value.toInt()
-        val circuitBytes = cbPtr.getByteArray(0, clenVal)
-        LongfellowCLibrary.instance.free_circuit_bytes(cbPtr, clenRef.value)
-        return ByteString(circuitBytes)
+        val cbPtr = cbRef.value ?: error("Circuit generation returned null buffer")
+        try {
+            val clenLong = clenRef.value.toLong()
+            require(clenLong > 0 && clenLong <= Int.MAX_VALUE) {
+                "Invalid generated circuit length: $clenLong"
+            }
+            val circuitBytes = cbPtr.getByteArray(0, clenLong.toInt())
+            return ByteString(circuitBytes)
+        } finally {
+            LongfellowCLibrary.instance.free_circuit_bytes(cbPtr, clenRef.value)
+        }
     }
 
     actual fun runMdocProver(
@@ -72,6 +78,10 @@ internal actual object LongfellowNatives {
         zkSpec: LongfellowZkSystemSpec,
         statements: List<NativeAttribute>
     ): ByteArray {
+        require(circuitSize > 0 && circuitSize == circuit.size) { "Invalid circuit size" }
+        require(mdocSize > 0 && mdocSize == mdoc.size) { "Invalid mdoc size" }
+        require(transcriptSize > 0 && transcriptSize == transcript.size) { "Invalid transcript size" }
+        require(statements.isNotEmpty()) { "statements must not be empty" }
         val spec = toJnaSpec(zkSpec)
         val jnaAttrs = toJnaAttributes(statements)
         val prfRef = PointerByReference()
@@ -100,10 +110,16 @@ internal actual object LongfellowNatives {
         }
 
         val proofPtr = prfRef.value
-        val proofLen = proofLenRef.value.toInt()
-        val proofBytes = proofPtr.getByteArray(0, proofLen)
-        LongfellowCLibrary.instance.free_mdoc_proof(proofPtr, proofLenRef.value)
-        return proofBytes
+            ?: throw ProofGenerationException("Proof generation returned null proof buffer")
+        try {
+            val proofLenLong = proofLenRef.value.toLong()
+            if (proofLenLong <= 0 || proofLenLong > Int.MAX_VALUE) {
+                throw ProofGenerationException("Proof generation returned invalid proof length: $proofLenLong")
+            }
+            return proofPtr.getByteArray(0, proofLenLong.toInt())
+        } finally {
+            LongfellowCLibrary.instance.free_mdoc_proof(proofPtr, proofLenRef.value)
+        }
     }
 
     actual fun runMdocVerifier(
@@ -120,6 +136,10 @@ internal actual object LongfellowNatives {
         zkSpec: LongfellowZkSystemSpec,
         statements: Array<NativeAttribute>
     ): Int {
+        require(circuitSize > 0 && circuitSize == circuit.size) { "Invalid circuit size" }
+        require(transcriptSize > 0 && transcriptSize == transcript.size) { "Invalid transcript size" }
+        require(proofSize > 0 && proofSize == proof.size) { "Invalid proof size" }
+        require(statements.isNotEmpty()) { "statements must not be empty" }
         val spec = toJnaSpec(zkSpec)
         val jnaAttrs = toJnaAttributes(statements.toList())
 
@@ -144,7 +164,10 @@ internal actual object LongfellowNatives {
         val spec = JnaZkSpecStruct()
         spec.system = zkSpec.system
         val hashBytes = zkSpec.circuitHash.encodeToByteArray()
-        System.arraycopy(hashBytes, 0, spec.circuit_hash, 0, minOf(hashBytes.size, 64))
+        require(hashBytes.size <= 64) {
+            "Circuit hash length ${hashBytes.size} exceeds 64 bytes"
+        }
+        System.arraycopy(hashBytes, 0, spec.circuit_hash, 0, hashBytes.size)
         spec.num_attributes = NativeLong(zkSpec.numAttributes)
         spec.version = NativeLong(zkSpec.version)
         spec.block_enc_hash = NativeLong(zkSpec.blockEncHash)
@@ -164,13 +187,23 @@ internal actual object LongfellowNatives {
             val idBytes = s.key.encodeToByteArray()
             val valBytes = s.value
 
-            System.arraycopy(nsBytes, 0, ra.namespace_id, 0, minOf(nsBytes.size, 64))
+            require(nsBytes.size <= 64) {
+                "Attribute namespace length ${nsBytes.size} exceeds 64 bytes"
+            }
+            require(idBytes.size <= 32) {
+                "Attribute identifier length ${idBytes.size} exceeds 32 bytes"
+            }
+            require(valBytes.size <= 64) {
+                "Attribute CBOR value length ${valBytes.size} exceeds 64 bytes"
+            }
+
+            System.arraycopy(nsBytes, 0, ra.namespace_id, 0, nsBytes.size)
             ra.namespace_len = NativeLong(nsBytes.size.toLong())
 
-            System.arraycopy(idBytes, 0, ra.id, 0, minOf(idBytes.size, 32))
+            System.arraycopy(idBytes, 0, ra.id, 0, idBytes.size)
             ra.id_len = NativeLong(idBytes.size.toLong())
 
-            System.arraycopy(valBytes, 0, ra.cbor_value, 0, minOf(valBytes.size, 64))
+            System.arraycopy(valBytes, 0, ra.cbor_value, 0, valBytes.size)
             ra.cbor_value_len = NativeLong(valBytes.size.toLong())
         }
         array[0].write()

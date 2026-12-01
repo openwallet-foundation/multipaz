@@ -25,13 +25,100 @@ import kotlinx.cinterop.refTo
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import kotlinx.io.bytestring.ByteString
+import platform.posix.free
 import platform.posix.memcpy
 import platform.posix.memset
+
+private const val MAX_NAMESPACE_BYTES = 64
+private const val MAX_ATTR_ID_BYTES = 32
+private const val MAX_ATTR_VALUE_BYTES = 64
 
 internal actual object LongfellowNatives {
     actual fun getLongfellowZkSystemSpec(numAttributes: Int): LongfellowZkSystemSpec = TODO()
 
     actual fun generateCircuit(jzkSpec: LongfellowZkSystemSpec): ByteString = TODO()
+
+    @OptIn(ExperimentalForeignApi::class)
+    private fun kotlinx.cinterop.AutofreeScope.populateRequestedAttributes(
+        statements: List<NativeAttribute>,
+    ): CPointer<RequestedAttribute> {
+        require(statements.isNotEmpty()) { "statements must not be empty" }
+        val requestedAttributesArray: CPointer<RequestedAttribute> = allocArray(statements.size)
+        statements.forEachIndexed { index, s ->
+            val ra = requestedAttributesArray.get(index)
+            val nsBytes = s.namespace.encodeToByteArray()
+            val idBytes = s.key.encodeToByteArray()
+            val valBytes = s.value
+
+            require(nsBytes.size <= MAX_NAMESPACE_BYTES) {
+                "Attribute namespace length ${nsBytes.size} exceeds $MAX_NAMESPACE_BYTES bytes"
+            }
+            require(idBytes.size <= MAX_ATTR_ID_BYTES) {
+                "Attribute identifier length ${idBytes.size} exceeds $MAX_ATTR_ID_BYTES bytes"
+            }
+            require(valBytes.size <= MAX_ATTR_VALUE_BYTES) {
+                "Attribute CBOR value length ${valBytes.size} exceeds $MAX_ATTR_VALUE_BYTES bytes"
+            }
+
+            if (nsBytes.isNotEmpty()) {
+                nsBytes.usePinned { pinnedArray ->
+                    memcpy(
+                        __dst = ra.namespace_id.pointed.ptr,
+                        __src = pinnedArray.addressOf(0),
+                        __n = nsBytes.size.toULong()
+                    )
+                }
+            }
+            ra.namespace_len = nsBytes.size.toULong()
+
+            if (idBytes.isNotEmpty()) {
+                idBytes.usePinned { pinnedArray ->
+                    memcpy(
+                        __dst = ra.id.pointed.ptr,
+                        __src = pinnedArray.addressOf(0),
+                        __n = idBytes.size.toULong()
+                    )
+                }
+            }
+            ra.id_len = idBytes.size.toULong()
+
+            if (valBytes.isNotEmpty()) {
+                valBytes.usePinned { pinnedArray ->
+                    memcpy(
+                        __dst = ra.cbor_value.pointed.ptr,
+                        __src = pinnedArray.addressOf(0),
+                        __n = valBytes.size.toULong()
+                    )
+                }
+            }
+            ra.cbor_value_len = valBytes.size.toULong()
+        }
+        return requestedAttributesArray
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    private fun kotlinx.cinterop.AutofreeScope.buildZkSpecStruct(
+        zkSpec: LongfellowZkSystemSpec,
+    ): ZkSpecStruct {
+        val systemName: CValuesRef<ByteVar> = "longfellow-libzk-v1".cstr
+        val zkSpecStruct: ZkSpecStruct = alloc()
+        zkSpecStruct.system = systemName.getPointer(this)
+        memset(zkSpecStruct.circuit_hash, 0, 65UL)
+        val hashBytes = zkSpec.circuitHash.encodeToByteArray()
+        require(hashBytes.size <= 64) {
+            "Circuit hash length ${hashBytes.size} exceeds 64 bytes"
+        }
+        if (hashBytes.isNotEmpty()) {
+            hashBytes.usePinned { pinned ->
+                memcpy(zkSpecStruct.circuit_hash, pinned.addressOf(0), hashBytes.size.toULong())
+            }
+        }
+        zkSpecStruct.num_attributes = zkSpec.numAttributes.toULong()
+        zkSpecStruct.version = zkSpec.version.toULong()
+        zkSpecStruct.block_enc_hash = zkSpec.blockEncHash.toULong()
+        zkSpecStruct.block_enc_sig = zkSpec.blockEncSig.toULong()
+        return zkSpecStruct
+    }
 
     @OptIn(ExperimentalForeignApi::class)
     actual fun runMdocProver(
@@ -48,72 +135,12 @@ internal actual object LongfellowNatives {
         zkSpec: LongfellowZkSystemSpec,
         statements: List<NativeAttribute>
     ): ByteArray {
+        require(circuitSize > 0 && circuitSize == circuit.size) { "Invalid circuit size" }
+        require(mdocSize > 0 && mdocSize == mdoc.size) { "Invalid mdoc size" }
+        require(transcriptSize > 0 && transcriptSize == transcript.size) { "Invalid transcript size" }
         memScoped {
-            val requestedAttributesArray: CPointer<RequestedAttribute> = allocArray(statements.size)
-            statements.forEachIndexed { index, s ->
-                val ra = requestedAttributesArray.get(index)
-
-                require(s.namespace.length < 64)
-                require(s.key.length < 32)
-                require(s.value.size < 64)
-
-                s.namespace.encodeToByteArray().usePinned { pinnedArray ->
-                    memcpy(
-                        __dst = ra.namespace_id.pointed.ptr,
-                        __src = pinnedArray.addressOf(0),
-                        __n = pinnedArray.get().size.toULong()
-                    )
-                }
-                ra.namespace_len = s.namespace.length.toULong()
-
-                s.key.encodeToByteArray().usePinned { pinnedArray ->
-                    memcpy(
-                        __dst = ra.id.pointed.ptr,
-                        __src = pinnedArray.addressOf(0),
-                        __n = pinnedArray.get().size.toULong()
-                    )
-                }
-                ra.id_len = s.key.length.toULong()
-
-                s.value.usePinned { pinnedArray ->
-                    memcpy(
-                        __dst = ra.cbor_value.pointed.ptr,
-                        __src = pinnedArray.addressOf(0),
-                        __n = pinnedArray.get().size.toULong()
-                    )
-                }
-                ra.cbor_value_len = s.value.size.toULong()
-            }
-
-            /*
-             * typedef struct {
-             *   // The ZK system name and version- "longfellow-libzk-v*" for Google library.
-             *   const char* system;
-             *   // The hash of the compressed circuit (the way it's generated and passed to
-             *   // prover/verifier)
-             *   const char circuit_hash[65];
-             *   // The number of attributes that the circuit supports.
-             *   size_t num_attributes;
-             *   // The version of the ZK specification.
-             *   size_t version;
-             *   // The block_enc parameter for the ZK proof.
-             *   size_t block_enc_hash, block_enc_sig;
-             * } ZkSpecStruct;
-             */
-            val systemName: CValuesRef<ByteVar> = "longfellow-libzk-v1".cstr
-
-            val zkSpecStruct: ZkSpecStruct = alloc()
-            zkSpecStruct.system = systemName.getPointer(this)
-            memset(zkSpecStruct.circuit_hash, 0, 65UL)
-            zkSpec.circuitHash.encodeToByteArray().usePinned { pinned ->
-                val len = pinned.get().size
-                require(len <= 64)
-                memcpy(zkSpecStruct.circuit_hash, pinned.addressOf(0), len.toULong())
-            }
-            zkSpecStruct.num_attributes = zkSpec.numAttributes.toULong()
-            zkSpecStruct.version = zkSpec.version.toULong()
-            zkSpecStruct.block_enc_hash = zkSpec.blockEncHash.toULong()
-            zkSpecStruct.block_enc_sig = zkSpec.blockEncSig.toULong()
+            val requestedAttributesArray = populateRequestedAttributes(statements)
+            val zkSpecStruct = buildZkSpecStruct(zkSpec)
 
             val proofPtr = alloc<CPointerVar<UByteVar>>().ptr
             val proofLenPtr = alloc<ULongVar>().ptr
@@ -137,12 +164,20 @@ internal actual object LongfellowNatives {
             )
             if (rc == MDOC_PROVER_SUCCESS) {
                 val proofBufferPointer: CPointer<UByteVar>? = proofPtr.pointed.value
-                val proofLength = proofLenPtr.pointed.value.toUInt()
-                if (proofBufferPointer != null) {
-                    val proof = proofBufferPointer.readBytes(proofLength.toInt())
-                    return proof
-                } else {
-                    throw ProofGenerationException("Proof generation returned MDOC_PROVER_SUCCESS but proof is empty")
+                try {
+                    val proofLengthULong = proofLenPtr.pointed.value
+                    if (proofBufferPointer != null &&
+                        proofLengthULong > 0UL &&
+                        proofLengthULong <= Int.MAX_VALUE.toULong()
+                    ) {
+                        return proofBufferPointer.readBytes(proofLengthULong.toInt())
+                    } else {
+                        throw ProofGenerationException("Proof generation returned MDOC_PROVER_SUCCESS but proof is empty")
+                    }
+                } finally {
+                    if (proofBufferPointer != null) {
+                        free(proofBufferPointer)
+                    }
                 }
             } else {
                 throw ProofGenerationException("Proof generation failed with error code $rc")
@@ -165,57 +200,12 @@ internal actual object LongfellowNatives {
         zkSpec: LongfellowZkSystemSpec,
         statements: Array<NativeAttribute>
     ): Int {
+        require(circuitSize > 0 && circuitSize == circuit.size) { "Invalid circuit size" }
+        require(transcriptSize > 0 && transcriptSize == transcript.size) { "Invalid transcript size" }
+        require(proofSize > 0 && proofSize == proof.size) { "Invalid proof size" }
         memScoped {
-            val requestedAttributesArray: CPointer<RequestedAttribute> = allocArray(statements.size)
-            statements.forEachIndexed { index, s ->
-                val ra = requestedAttributesArray.get(index)
-
-                require(s.namespace.length < 64)
-                require(s.key.length < 32)
-                require(s.value.size < 64)
-
-                s.namespace.encodeToByteArray().usePinned { pinnedArray ->
-                    memcpy(
-                        __dst = ra.namespace_id.pointed.ptr,
-                        __src = pinnedArray.addressOf(0),
-                        __n = pinnedArray.get().size.toULong()
-                    )
-                }
-                ra.namespace_len = s.namespace.length.toULong()
-
-                s.key.encodeToByteArray().usePinned { pinnedArray ->
-                    memcpy(
-                        __dst = ra.id.pointed.ptr,
-                        __src = pinnedArray.addressOf(0),
-                        __n = pinnedArray.get().size.toULong()
-                    )
-                }
-                ra.id_len = s.key.length.toULong()
-
-                s.value.usePinned { pinnedArray ->
-                    memcpy(
-                        __dst = ra.cbor_value.pointed.ptr,
-                        __src = pinnedArray.addressOf(0),
-                        __n = pinnedArray.get().size.toULong()
-                    )
-                }
-                ra.cbor_value_len = s.value.size.toULong()
-            }
-
-            val systemName: CValuesRef<ByteVar> = "longfellow-libzk-v1".cstr
-
-            val zkSpecStruct: ZkSpecStruct = alloc()
-            zkSpecStruct.system = systemName.getPointer(this)
-            memset(zkSpecStruct.circuit_hash, 0, 65UL)
-            zkSpec.circuitHash.encodeToByteArray().usePinned { pinned ->
-                val len = pinned.get().size
-                require(len <= 64)
-                memcpy(zkSpecStruct.circuit_hash, pinned.addressOf(0), len.toULong())
-            }
-            zkSpecStruct.num_attributes = zkSpec.numAttributes.toULong()
-            zkSpecStruct.version = zkSpec.version.toULong()
-            zkSpecStruct.block_enc_hash = zkSpec.blockEncHash.toULong()
-            zkSpecStruct.block_enc_sig = zkSpec.blockEncSig.toULong()
+            val requestedAttributesArray = populateRequestedAttributes(statements.toList())
+            val zkSpecStruct = buildZkSpecStruct(zkSpec)
 
             return run_mdoc_verifier(
                 bcp = circuit.toByteArray().toUByteArray().refTo(0),
@@ -228,7 +218,7 @@ internal actual object LongfellowNatives {
                 attrs_len = statements.size.toULong(),
                 now = now,
                 zkproof = proof.toByteArray().toUByteArray().refTo(0),
-                proof_len = proof.size.toULong(),
+                proof_len = proofSize.toULong(),
                 docType = docType,
                 zk_spec_version = zkSpecStruct.ptr
             ).toInt()
