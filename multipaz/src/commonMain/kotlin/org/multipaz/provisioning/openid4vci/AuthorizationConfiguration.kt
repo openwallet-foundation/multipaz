@@ -24,7 +24,8 @@ internal data class AuthorizationConfiguration(
     val s256CodeChallengeSupported: Boolean,
     val dpopSigningAlgorithm: Algorithm,
     val clientAttestationSigningAlgorithm: Algorithm,
-    val clientAuthentication: ClientAuthenticationType
+    val clientAuthentication: ClientAuthenticationType,
+    val authorizationResponseIssParameterSupported: Boolean = false,
 ) {
     companion object: JsonParsing("Authorization server metadata") {
         suspend fun get(
@@ -34,6 +35,7 @@ internal data class AuthorizationConfiguration(
             //  (https://github.com/openid/OpenID4VCI/pull/476). Remove once standardized/no longer needed.
             authorizationServerMetadata: JsonObject? = null
         ): AuthorizationConfiguration {
+            validateHttpsUrl(url, "Authorization server URL")
             val metadata = if (authorizationServerMetadata != null) {
                 // TODO: Out-of-spec inline metadata from unmerged OpenID4VCI PR #476
                 //  (https://github.com/openid/OpenID4VCI/pull/476). Remove once standardized/no longer needed.
@@ -60,9 +62,15 @@ internal data class AuthorizationConfiguration(
                 throw IllegalStateException("Authorization server metadata: 'issuer' does not match server url")
             }
             val challengeEndpoint = metadata.stringOrNull("challenge_endpoint")
+            challengeEndpoint?.let { validateHttpsUrl(it, "Authorization server 'challenge_endpoint'") }
             val authorizationEndpoint = metadata.stringOrNull("authorization_endpoint")
+            authorizationEndpoint?.let { validateHttpsUrl(it, "Authorization server 'authorization_endpoint'") }
             val parEndpoint = metadata.stringOrNull("pushed_authorization_request_endpoint")
+            parEndpoint?.let { validateHttpsUrl(it, "Authorization server 'pushed_authorization_request_endpoint'") }
             val tokenEndpoint = metadata.string("token_endpoint")
+            validateHttpsUrl(tokenEndpoint, "Authorization server 'token_endpoint'")
+            val authorizationResponseIssParameterSupported =
+                metadata.booleanOrNull("authorization_response_iss_parameter_supported") ?: false
 
             val responseTypes = metadata.arrayOrNull("response_types_supported")
             val codeResponseTypeSupported = responseTypes == null ||
@@ -94,15 +102,19 @@ internal data class AuthorizationConfiguration(
                         }
                     }
                 }
-                if (noAuthentication) {
-                    Logger.i(TAG, "Will use no client authentication")
-                    clientAuthentication = ClientAuthenticationType.NONE
-                } else if (!walletAttestationSupported && clientAssertionSupported) {
-                    Logger.w(TAG, "Will use client assertion, client attestation is not supported")
-                    clientAuthentication = ClientAuthenticationType.CLIENT_ASSERTION
-                } else {
+                if (walletAttestationSupported) {
                     Logger.i(TAG, "Will use client attestation")
                     clientAuthentication = ClientAuthenticationType.CLIENT_ATTESTATION
+                } else if (clientAssertionSupported) {
+                    Logger.w(TAG, "Will use client assertion, client attestation is not supported")
+                    clientAuthentication = ClientAuthenticationType.CLIENT_ASSERTION
+                } else if (noAuthentication) {
+                    Logger.i(TAG, "Will use no client authentication")
+                    clientAuthentication = ClientAuthenticationType.NONE
+                } else {
+                    throw IllegalStateException(
+                        "Authorization server metadata: no supported method in 'token_endpoint_auth_methods_supported'"
+                    )
                 }
             }
             return AuthorizationConfiguration(
@@ -115,7 +127,8 @@ internal data class AuthorizationConfiguration(
                 s256CodeChallengeSupported = s256CodeChallengeSupported,
                 dpopSigningAlgorithm = dpopSigningAlgorithm,
                 clientAttestationSigningAlgorithm = clientAttestationSigningAlgorithm,
-                clientAuthentication = clientAuthentication
+                clientAuthentication = clientAuthentication,
+                authorizationResponseIssParameterSupported = authorizationResponseIssParameterSupported,
             )
         }
 

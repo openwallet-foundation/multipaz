@@ -229,6 +229,9 @@ data class MpzPass(
                 }
                 secondElement is Tagged && secondElement.tagNumber == Tagged.COSE_SIGN1 -> {
                     val cose = CoseSign1.fromDataItem(secondElement.taggedItem)
+                    require(cose.unprotectedHeaders.isEmpty()) {
+                        "Signed MpzPass must not contain unprotected headers"
+                    }
                     val payload = cose.payload
                         ?: throw IllegalArgumentException("Missing payload in COSE_Sign1")
                     val certChain = cose.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)]?.asX509CertChain
