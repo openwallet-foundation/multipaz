@@ -1,6 +1,7 @@
 package org.multipaz.securearea
 
 import kotlinx.coroutines.CancellationException
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import androidx.biometric.BiometricPrompt
 import org.multipaz.crypto.Algorithm
 import org.multipaz.securearea.KeyUnlockData
@@ -9,6 +10,7 @@ import java.security.KeyStore
 import java.security.NoSuchAlgorithmException
 import java.security.PrivateKey
 import java.security.Signature
+import java.security.UnrecoverableKeyException
 import java.security.spec.InvalidKeySpecException
 
 /**
@@ -44,12 +46,13 @@ class AndroidKeystoreKeyUnlockData(
             return cryptoObjectForSigning
         }
         try {
+            val signatureAlgorithm = secureArea.getKeyInfo(alias).algorithm
             val ks = KeyStore.getInstance("AndroidKeyStore")
             ks.load(null)
             // getKey() rather than getEntry(): getEntry()'s PrivateKeyEntry rejects Ed25519
             // (private-key algo "EdDSA" vs the cert) — see AndroidKeystoreSecureArea (b/282063229).
             val privateKey = (ks.getKey(alias, null) as? PrivateKey)
-                ?: throw IllegalArgumentException("No entry for alias")
+                ?: throw KeyInvalidatedException("This key is no longer available")
             val factory = try {
                 KeyFactory.getInstance(privateKey.algorithm, "AndroidKeyStore")
             } catch (e: NoSuchAlgorithmException) {
@@ -67,13 +70,18 @@ class AndroidKeystoreKeyUnlockData(
             } catch (e: InvalidKeySpecException) {
                 throw IllegalStateException("Given key is not an Android Keystore key", e)
             }
-            val signatureAlgorithm = secureArea.getKeyInfo(alias).algorithm
             signature = Signature.getInstance(
                 AndroidKeystoreSecureArea.getSignatureAlgorithmName(signatureAlgorithm)
             )
             signature!!.initSign(privateKey)
             cryptoObjectForSigning = BiometricPrompt.CryptoObject(signature!!)
             return cryptoObjectForSigning
+        } catch (e: KeyInvalidatedException) {
+            throw e
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            throw KeyInvalidatedException("This key is no longer available", e)
+        } catch (e: UnrecoverableKeyException) {
+            throw KeyInvalidatedException("This key is no longer available", e)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             throw IllegalStateException(e)

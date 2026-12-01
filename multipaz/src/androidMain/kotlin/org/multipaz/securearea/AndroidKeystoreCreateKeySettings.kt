@@ -41,6 +41,11 @@ class AndroidKeystoreCreateKeySettings private constructor(
      */
     val attestKeyAlias: String?,
 
+    /**
+     * Whether the key is invalidated if a new biometric is enrolled on the device.
+     */
+    val invalidatedByBiometricEnrollment: Boolean,
+
     validFrom: Instant?,
 
     validUntil: Instant?
@@ -60,6 +65,7 @@ class AndroidKeystoreCreateKeySettings private constructor(
         private var userAuthenticationTypes = emptySet<UserAuthenticationType>()
         private var useStrongBox = false
         private var attestKeyAlias: String? = null
+        private var invalidatedByBiometricEnrollment = false
         private var validFrom: Instant? = null
         private var validUntil: Instant? = null
 
@@ -77,6 +83,7 @@ class AndroidKeystoreCreateKeySettings private constructor(
                  configuration.userAuthenticationTimeoutMillis.milliseconds,
                 UserAuthenticationType.decodeSet(configuration.userAuthenticationTypes)
             )
+            setInvalidatedByBiometricEnrollment(configuration.invalidatedByBiometricEnrollment)
         }
 
         /**
@@ -163,6 +170,41 @@ class AndroidKeystoreCreateKeySettings private constructor(
         }
 
         /**
+         * Sets whether the key is invalidated if a new biometric is enrolled on the device.
+         *
+         * Defaults to `false`.
+         *
+         * Warning: Enabling `setInvalidatedByBiometricEnrollment(true)` is generally a trap for
+         * identity wallets and is therefore disabled by default:
+         * - Android's biometric subsystem has **no requirement that all enrolled biometrics belong
+         *   to the same human subject** (e.g., another person's fingerprint can already be enrolled
+         *   before key creation), so invalidating on *future* enrollment changes does not guarantee
+         *   single-subject binding.
+         * - When [UserAuthenticationType.LSKF] is also enabled, enrolling a new biometric already
+         *   requires authenticating with the device lock-screen credential (PIN/pattern/password),
+         *   so anyone able to enroll a biometric could already authorize use of the key directly
+         *   via LSKF.
+         * - Setting this to `true` permanently bricks all keys created with it whenever a user
+         *   legitimately adds another finger or re-enrolls biometrics (e.g., after replacing a
+         *   screen protector), forcing complete re-issuance of affected credentials. Furthermore,
+         *   Android Keystore rejects key creation if enabled when no strong biometric is enrolled.
+         *
+         * On Android this setting only takes effect when [setUserAuthenticationRequired] is
+         * enabled with a zero timeout (`0.seconds`) and includes [UserAuthenticationType.BIOMETRIC].
+         * Callers that opt in must handle [KeyInvalidatedException] and [SecureArea.getKeyInvalidated].
+         *
+         * @param invalidatedByBiometricEnrollment `true` to invalidate the key on new biometric
+         *   enrollment, `false` otherwise.
+         * @return the builder.
+         */
+        fun setInvalidatedByBiometricEnrollment(
+            invalidatedByBiometricEnrollment: Boolean
+        ): Builder {
+            this.invalidatedByBiometricEnrollment = invalidatedByBiometricEnrollment
+            return this
+        }
+
+        /**
          * Sets the key validity period.
          *
          * By default the key validity period is unbounded.
@@ -194,6 +236,7 @@ class AndroidKeystoreCreateKeySettings private constructor(
                 userAuthenticationTypes,
                 useStrongBox,
                 attestKeyAlias,
+                invalidatedByBiometricEnrollment,
                 validFrom,
                 validUntil
             )

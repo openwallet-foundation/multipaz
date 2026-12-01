@@ -31,6 +31,7 @@ import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.storage.ephemeral.EphemeralStorage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
@@ -531,6 +532,178 @@ class SoftwareSecureAreaTest {
                 keyInfo.algorithm,
                 signature
             )
+        }
+    }
+
+    @Test
+    fun testBatchCreateKeyRollsBackOnFailure() = runTest {
+        val backingStorage = EphemeralStorage()
+        var keyTable: StorageTable? = null
+        val storage = object : Storage by backingStorage {
+            override suspend fun getTable(spec: StorageTableSpec): StorageTable =
+                backingStorage.getTable(spec).also {
+                    if (spec.name == "SoftwareSecureArea") {
+                        keyTable = it
+                    }
+                }
+        }
+        val delegate = SoftwareSecureArea.create(storage)
+        val createdAliases = mutableListOf<String>()
+        var failOnCall = 3
+        val sa = object : SecureArea by delegate {
+            private var callCount = 0
+
+            override suspend fun createKey(
+                alias: String?,
+                createKeySettings: CreateKeySettings
+            ): KeyInfo {
+                callCount += 1
+                if (callCount == failOnCall) {
+                    throw IllegalStateException("Simulated hardware key creation failure")
+                }
+                return delegate.createKey(alias, createKeySettings).also {
+                    createdAliases.add(it.alias)
+                }
+            }
+
+            override suspend fun batchCreateKey(
+                numKeys: Int,
+                createKeySettings: CreateKeySettings
+            ): BatchCreateKeyResult = super.batchCreateKey(numKeys, createKeySettings)
+        }
+
+        // Positive control: succeeds when no error is injected.
+        failOnCall = Int.MAX_VALUE
+        val okResult = sa.batchCreateKey(3, CreateKeySettings(algorithm = Algorithm.ESP256))
+        assertEquals(3, okResult.keyInfos.size)
+        okResult.keyInfos.forEach { sa.deleteKey(it.alias) }
+        createdAliases.clear()
+
+        // Negative test: failure on 3rd key rolls back keys 1 and 2.
+        val failingSa = object : SecureArea by delegate {
+            private var callCount = 0
+
+            override suspend fun createKey(
+                alias: String?,
+                createKeySettings: CreateKeySettings
+            ): KeyInfo {
+                callCount += 1
+                if (callCount == 3) {
+                    throw IllegalStateException("Simulated hardware key creation failure")
+                }
+                return delegate.createKey(alias, createKeySettings).also {
+                    createdAliases.add(it.alias)
+                }
+            }
+
+            override suspend fun batchCreateKey(
+                numKeys: Int,
+                createKeySettings: CreateKeySettings
+            ): BatchCreateKeyResult = super.batchCreateKey(numKeys, createKeySettings)
+        }
+        assertFailsWith<IllegalStateException> {
+            failingSa.batchCreateKey(5, CreateKeySettings(algorithm = Algorithm.ESP256))
+        }
+        assertEquals(2, createdAliases.size)
+        for (alias in createdAliases) {
+            assertFailsWith<IllegalArgumentException> {
+                delegate.getKeyInfo(alias)
+            }
+        }
+        assertTrue(keyTable!!.enumerate().isEmpty())
+    }
+
+    @Test
+    fun testBatchCreateKeyRollsBackOnCancellation() = runTest {
+        val storage = EphemeralStorage()
+        val delegate = SoftwareSecureArea.create(storage)
+        val createdAliases = mutableListOf<String>()
+        val cancellingSa = object : SecureArea by delegate {
+            private var callCount = 0
+
+            override suspend fun createKey(
+                alias: String?,
+                createKeySettings: CreateKeySettings
+            ): KeyInfo {
+                callCount += 1
+                if (callCount == 3) {
+                    throw CancellationException("Simulated coroutine cancellation")
+                }
+                return delegate.createKey(alias, createKeySettings).also {
+                    createdAliases.add(it.alias)
+                }
+            }
+
+            override suspend fun batchCreateKey(
+                numKeys: Int,
+                createKeySettings: CreateKeySettings
+            ): BatchCreateKeyResult = super.batchCreateKey(numKeys, createKeySettings)
+        }
+
+        assertFailsWith<CancellationException> {
+            cancellingSa.batchCreateKey(5, CreateKeySettings(algorithm = Algorithm.ESP256))
+        }
+        assertEquals(2, createdAliases.size)
+        for (alias in createdAliases) {
+            assertFailsWith<IllegalArgumentException> {
+                delegate.getKeyInfo(alias)
+            }
+        }
+    }
+
+    @Test
+    fun testBatchCreateKeyRollbackSuppressesCleanupErrors() = runTest {
+        val storage = EphemeralStorage()
+        val delegate = SoftwareSecureArea.create(storage)
+        val createdAliases = mutableListOf<String>()
+        val deletedAliases = mutableListOf<String>()
+        val sa = object : SecureArea by delegate {
+            private var callCount = 0
+
+            override suspend fun createKey(
+                alias: String?,
+                createKeySettings: CreateKeySettings
+            ): KeyInfo {
+                callCount += 1
+                if (callCount == 3) {
+                    throw IllegalStateException("Primary failure on key 3")
+                }
+                return delegate.createKey(alias, createKeySettings).also {
+                    createdAliases.add(it.alias)
+                }
+            }
+
+            override suspend fun deleteKey(alias: String) {
+                if (alias == createdAliases.first()) {
+                    throw IllegalStateException("Cleanup failure on key 1")
+                }
+                deletedAliases.add(alias)
+                delegate.deleteKey(alias)
+            }
+
+            override suspend fun batchCreateKey(
+                numKeys: Int,
+                createKeySettings: CreateKeySettings
+            ): BatchCreateKeyResult = super.batchCreateKey(numKeys, createKeySettings)
+        }
+
+        val thrown = assertFailsWith<IllegalStateException> {
+            sa.batchCreateKey(4, CreateKeySettings(algorithm = Algorithm.ESP256))
+        }
+        assertEquals("Primary failure on key 3", thrown.message)
+        assertEquals(1, thrown.suppressedExceptions.size)
+        assertEquals("Cleanup failure on key 1", thrown.suppressedExceptions.single().message)
+        assertEquals(listOf(createdAliases[1]), deletedAliases)
+        assertFailsWith<IllegalArgumentException> {
+            delegate.getKeyInfo(createdAliases[1])
+        }
+    }
+
+    @Test
+    fun testBatchCreateKeyRejectsNegativeCount() = runTest {
+        val sa = SoftwareSecureArea.create(EphemeralStorage())
+        assertFailsWith<IllegalArgumentException> {
+            sa.batchCreateKey(-1, CreateKeySettings(algorithm = Algorithm.ESP256))
         }
     }
 

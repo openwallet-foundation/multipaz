@@ -63,6 +63,7 @@ internal class GattClient(
     private var clientCharacteristicConfigUuid = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     private var incomingMessage = ByteArrayOutputStream()
     private var writingQueue: Queue<ByteArray> = ArrayDeque()
+    @Volatile
     private var inhibitCallbacks = false
     private var negotiatedMtu = 0
     private var identValue: ByteArray? = null
@@ -129,6 +130,7 @@ internal class GattClient(
             }
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
             //Logger.Logger.d(TAG, "Disconnected");
+            incomingMessage.reset()
             reportPeerDisconnected()
         }
     }
@@ -430,6 +432,9 @@ internal class GattClient(
         gatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic
     ) {
+        if (inhibitCallbacks) {
+            return
+        }
         Logger.d(TAG, "in onCharacteristicChanged, uuid=${characteristic.uuid}")
         if (characteristic.uuid == characteristicServer2ClientUuid) {
             val data = characteristic.value
@@ -587,8 +592,11 @@ internal class GattClient(
     }
 
     private fun reportError(error: Throwable) {
-        if (listener != null && !inhibitCallbacks) {
-            listener!!.onError(error)
+        val l = listener
+        if (l != null && !inhibitCallbacks) {
+            inhibitCallbacks = true
+            incomingMessage.reset()
+            l.onError(error)
         }
     }
 

@@ -63,10 +63,14 @@ abstract class DataTransport(
         MDOC_READER
     }
 
+    @Volatile
     var inhibitCallbacks = false
     private var listener: Listener? = null
     private var listenerExecutor: Executor? = null
+    private val messageQueueLock = Any()
     private val messageReceivedQueue: Queue<ByteArray> = ArrayDeque()
+    private var messageReceivedQueueBytes: Long = 0L
+    private var queueOverflowed = false
 
     /**
      * A [MdocConnectionMethod] instance that can be used to connect to this transport.
@@ -166,12 +170,20 @@ abstract class DataTransport(
      *
      * @return the next message or `null` if none is available.
      */
-    fun getMessage(): ByteArray? = messageReceivedQueue.poll()
+    fun getMessage(): ByteArray? = synchronized(messageQueueLock) {
+        val message = messageReceivedQueue.poll() ?: return null
+        messageReceivedQueueBytes = (messageReceivedQueueBytes - message.size.toLong()).coerceAtLeast(0L)
+        message
+    }
 
     // Should be called by close() in subclasses to signal that no callbacks should be made
     // from here on.
     protected fun inhibitCallbacks() {
         inhibitCallbacks = true
+        synchronized(messageQueueLock) {
+            messageReceivedQueue.clear()
+            messageReceivedQueueBytes = 0L
+        }
     }
 
     var isConnected = false
@@ -216,7 +228,30 @@ abstract class DataTransport(
     }
 
     protected fun reportMessageReceived(data: ByteArray) {
-        messageReceivedQueue.add(data)
+        var overflowError: String? = null
+        synchronized(messageQueueLock) {
+            if (inhibitCallbacks || queueOverflowed) {
+                return
+            }
+            val dataSize = data.size.toLong()
+            if (messageReceivedQueue.size >= MAX_QUEUED_MESSAGES) {
+                overflowError = "Incoming message queue exceeded maximum count ($MAX_QUEUED_MESSAGES)"
+            } else if (messageReceivedQueueBytes + dataSize > MAX_QUEUED_BYTES) {
+                overflowError = "Incoming message queue exceeded maximum size ($MAX_QUEUED_BYTES bytes)"
+            } else {
+                messageReceivedQueue.add(data)
+                messageReceivedQueueBytes += dataSize
+            }
+            if (overflowError != null) {
+                queueOverflowed = true
+                messageReceivedQueue.clear()
+                messageReceivedQueueBytes = 0L
+            }
+        }
+        if (overflowError != null) {
+            reportError(Error(overflowError))
+            return
+        }
         val listener = listener
         val executor = listenerExecutor
         if (listener != null && executor != null) {
@@ -312,6 +347,9 @@ abstract class DataTransport(
     }
 
     companion object {
+        internal const val MAX_QUEUED_MESSAGES = 64
+        internal const val MAX_QUEUED_BYTES = 16 * 1024 * 1024L
+
         /**
          * Creates a new [DataTransport]-derived instance for the given type
          * of [MdocConnectionMethod].

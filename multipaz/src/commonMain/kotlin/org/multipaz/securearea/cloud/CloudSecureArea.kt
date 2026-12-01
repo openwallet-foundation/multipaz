@@ -5,6 +5,7 @@ import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -406,42 +407,7 @@ open class CloudSecureArea protected constructor(
                 partitionId = identifier,
                 data = ByteString()
             )
-            val localKeyInfo = platformSecureArea.createKey(
-                alias = getLocalKeyAlias(newKeyAlias),
-                createKeySettings = cloudSecureAreaGetPlatformSecureAreaCreateKeySettings(
-                    challenge = cloudChallenge,
-                    algorithm = Algorithm.ESP256,
-                    userAuthenticationRequired = cSettings.userAuthenticationRequired,
-                    userAuthenticationTypes = cSettings.userAuthenticationTypes
-                )
-            )
-            val response1 = stub.createKey1(localKeyInfo.attestation)
-            storageTable.update(
-                key = newKeyAlias,
-                partitionId = identifier,
-                data = response1.serverState
-            )
-            saveKeyMetadata(newKeyAlias, cSettings, response1.remoteKeyAttestation)
-            getKeyInfo(newKeyAlias)
-        }
-    }
-
-    override suspend fun batchCreateKey(
-        numKeys: Int,
-        createKeySettings: CreateKeySettings
-    ): BatchCreateKeyResult {
-        val cSettings = toCloudCreateKeySettings(createKeySettings)
-        val keyConfiguration = toCloudKeyConfiguration(cSettings)
-        return withRpcStub { stub ->
-            val cloudChallenge = stub.batchCreateKey0(keyConfiguration)
-            val newKeyAliases = mutableListOf<String>()
-            val localKeyAttestations = mutableListOf<KeyAttestation>()
-            repeat(numKeys) {
-                val newKeyAlias = storageTable.insert(
-                    key = null,
-                    partitionId = identifier,
-                    data = ByteString()
-                )
+            try {
                 val localKeyInfo = platformSecureArea.createKey(
                     alias = getLocalKeyAlias(newKeyAlias),
                     createKeySettings = cloudSecureAreaGetPlatformSecureAreaCreateKeySettings(
@@ -451,27 +417,87 @@ open class CloudSecureArea protected constructor(
                         userAuthenticationTypes = cSettings.userAuthenticationTypes
                     )
                 )
-                localKeyAttestations.add(localKeyInfo.attestation)
-                newKeyAliases.add(newKeyAlias)
-            }
-            val response1 = stub.batchCreateKey1(localKeyAttestations)
-            val keyInfos = mutableListOf<KeyInfo>()
-            for ((n, newKeyAlias) in newKeyAliases.withIndex()) {
+                val response1 = stub.createKey1(localKeyInfo.attestation)
                 storageTable.update(
                     key = newKeyAlias,
                     partitionId = identifier,
-                    data = response1.serverStates[n]
+                    data = response1.serverState
                 )
-                val newKeyAttestation = X509CertChain(
-                    listOf(response1.remoteKeyAttestationLeafs[n]) + response1.commonCertChain.certificates
-                )
-                saveKeyMetadata(newKeyAlias, cSettings, newKeyAttestation)
-                keyInfos.add(getKeyInfo(newKeyAlias))
+                saveKeyMetadata(newKeyAlias, cSettings, response1.remoteKeyAttestation)
+                getKeyInfo(newKeyAlias)
+            } catch (t: Throwable) {
+                withContext(NonCancellable) {
+                    try {
+                        deleteKey(newKeyAlias)
+                    } catch (cleanupError: Throwable) {
+                        t.addSuppressed(cleanupError)
+                    }
+                }
+                throw t
             }
-            BatchCreateKeyResult(
-                keyInfos = keyInfos,
-                openid4vciKeyAttestationJws = response1.openid4vciKeyAttestationCompactSerialization
-            )
+        }
+    }
+
+    override suspend fun batchCreateKey(
+        numKeys: Int,
+        createKeySettings: CreateKeySettings
+    ): BatchCreateKeyResult {
+        require(numKeys >= 0) { "numKeys must be non-negative: $numKeys" }
+        val cSettings = toCloudCreateKeySettings(createKeySettings)
+        val keyConfiguration = toCloudKeyConfiguration(cSettings)
+        return withRpcStub { stub ->
+            val cloudChallenge = stub.batchCreateKey0(keyConfiguration)
+            val newKeyAliases = mutableListOf<String>()
+            val localKeyAttestations = mutableListOf<KeyAttestation>()
+            try {
+                repeat(numKeys) {
+                    val newKeyAlias = storageTable.insert(
+                        key = null,
+                        partitionId = identifier,
+                        data = ByteString()
+                    )
+                    newKeyAliases.add(newKeyAlias)
+                    val localKeyInfo = platformSecureArea.createKey(
+                        alias = getLocalKeyAlias(newKeyAlias),
+                        createKeySettings = cloudSecureAreaGetPlatformSecureAreaCreateKeySettings(
+                            challenge = cloudChallenge,
+                            algorithm = Algorithm.ESP256,
+                            userAuthenticationRequired = cSettings.userAuthenticationRequired,
+                            userAuthenticationTypes = cSettings.userAuthenticationTypes
+                        )
+                    )
+                    localKeyAttestations.add(localKeyInfo.attestation)
+                }
+                val response1 = stub.batchCreateKey1(localKeyAttestations)
+                val keyInfos = mutableListOf<KeyInfo>()
+                for ((n, newKeyAlias) in newKeyAliases.withIndex()) {
+                    storageTable.update(
+                        key = newKeyAlias,
+                        partitionId = identifier,
+                        data = response1.serverStates[n]
+                    )
+                    val newKeyAttestation = X509CertChain(
+                        listOf(response1.remoteKeyAttestationLeafs[n]) + response1.commonCertChain.certificates
+                    )
+                    saveKeyMetadata(newKeyAlias, cSettings, newKeyAttestation)
+                    keyInfos.add(getKeyInfo(newKeyAlias))
+                }
+                BatchCreateKeyResult(
+                    keyInfos = keyInfos,
+                    openid4vciKeyAttestationJws = response1.openid4vciKeyAttestationCompactSerialization
+                )
+            } catch (t: Throwable) {
+                withContext(NonCancellable) {
+                    for (newKeyAlias in newKeyAliases) {
+                        try {
+                            deleteKey(newKeyAlias)
+                        } catch (cleanupError: Throwable) {
+                            t.addSuppressed(cleanupError)
+                        }
+                    }
+                }
+                throw t
+            }
         }
     }
 

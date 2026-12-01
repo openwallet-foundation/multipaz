@@ -56,6 +56,7 @@ internal class GattServer(
 
     // This is what the 16-bit UUID 0x29 0x02 is encoded like.
     private var clientCharacteristicConfigUuid = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+    @Volatile
     private var inhibitCallbacks = false
     private var characteristicState: BluetoothGattCharacteristic? = null
     private var characteristicClient2Server: BluetoothGattCharacteristic? = null
@@ -217,6 +218,7 @@ internal class GattServer(
             Logger.d(TAG, "Device ${currentConnection!!.address} which we're currently " +
                         "connected to, has disconnected")
             currentConnection = null
+            incomingMessage.reset()
             reportPeerDisconnected()
         }
     }
@@ -275,6 +277,9 @@ internal class GattServer(
         offset: Int,
         value: ByteArray
     ) {
+        if (inhibitCallbacks) {
+            return
+        }
         val charUuid = characteristic.uuid
         Logger.d(TAG, "onCharacteristicWriteRequest: ${device.address} $requestId " +
                 "$offset ${characteristic.uuid} ${value.toHex()}")
@@ -534,8 +539,11 @@ internal class GattServer(
     }
 
     fun reportError(error: Throwable) {
-        if (listener != null && !inhibitCallbacks) {
-            listener!!.onError(error)
+        val l = listener
+        if (l != null && !inhibitCallbacks) {
+            inhibitCallbacks = true
+            incomingMessage.reset()
+            l.onError(error)
         }
     }
 

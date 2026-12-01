@@ -1,9 +1,14 @@
 package com.android.identity.android.mdoc.transport
 
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothManager
+import android.content.Context
 import com.android.identity.android.util.IsoDepTransceiver
+import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodNfc
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -16,6 +21,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -159,5 +165,258 @@ class LegacyTransportBoundsTest {
         assertTrue(errorLatch.await(5, TimeUnit.SECONDS))
         assertTrue(capturedError?.message?.contains("empty payload") == true)
         reader.close()
+    }
+
+    private class TestDataTransport(
+        context: Context,
+    ) : DataTransport(
+        context = context,
+        role = Role.MDOC,
+        options = DataTransportOptions.Builder().build(),
+    ) {
+        override val connectionMethodForTransport: MdocConnectionMethod
+            get() = MdocConnectionMethodNfc(0xffff, 0x10000)
+
+        override fun setEDeviceKeyBytes(encodedEDeviceKeyBytes: ByteArray) {}
+        override fun connect() {}
+        override fun close() {
+            inhibitCallbacks()
+        }
+        override fun sendMessage(data: ByteArray) {}
+        override fun sendTransportSpecificTerminationMessage() {}
+        override fun supportsTransportSpecificTerminationMessage(): Boolean = false
+
+        fun emitMessage(data: ByteArray) {
+            reportMessageReceived(data)
+        }
+    }
+
+    @Test
+    fun testDataTransportIncomingQueueCountAndByteBounds() {
+        val context = RuntimeEnvironment.getApplication()
+        val directExecutor = Executor { runnable -> runnable.run() }
+
+        // Positive control: count capacity and draining works; 9 MiB messages succeed if drained.
+        val positiveTransport = TestDataTransport(context)
+        val positiveErrors = mutableListOf<Throwable>()
+        positiveTransport.setListener(
+            object : DataTransport.Listener {
+                override fun onConnecting() {}
+                override fun onConnected() {}
+                override fun onDisconnected() {}
+                override fun onMessageReceived() {}
+                override fun onTransportSpecificSessionTermination() {}
+                override fun onError(error: Throwable) {
+                    positiveErrors.add(error)
+                }
+            },
+            directExecutor,
+        )
+        repeat(DataTransport.MAX_QUEUED_MESSAGES) { i ->
+            positiveTransport.emitMessage(byteArrayOf(i.toByte()))
+        }
+        repeat(DataTransport.MAX_QUEUED_MESSAGES) {
+            assertNotNull(positiveTransport.getMessage())
+        }
+        positiveTransport.emitMessage(byteArrayOf(0x7F))
+        assertNotNull(positiveTransport.getMessage())
+        val nineMib = ByteArray(9 * 1024 * 1024)
+        positiveTransport.emitMessage(nineMib)
+        assertEquals(nineMib.size, positiveTransport.getMessage()!!.size)
+        positiveTransport.emitMessage(nineMib)
+        assertEquals(nineMib.size, positiveTransport.getMessage()!!.size)
+        assertTrue(positiveErrors.isEmpty())
+        positiveTransport.close()
+
+        // Count overflow: 65th unconsumed message triggers onError once, clears queue, drops further messages.
+        val countOverflowTransport = TestDataTransport(context)
+        val countErrors = mutableListOf<Throwable>()
+        countOverflowTransport.setListener(
+            object : DataTransport.Listener {
+                override fun onConnecting() {}
+                override fun onConnected() {}
+                override fun onDisconnected() {}
+                override fun onMessageReceived() {}
+                override fun onTransportSpecificSessionTermination() {}
+                override fun onError(error: Throwable) {
+                    countErrors.add(error)
+                }
+            },
+            directExecutor,
+        )
+        repeat(DataTransport.MAX_QUEUED_MESSAGES) {
+            countOverflowTransport.emitMessage(byteArrayOf(1))
+        }
+        assertTrue(countErrors.isEmpty())
+        countOverflowTransport.emitMessage(byteArrayOf(2))
+        countOverflowTransport.emitMessage(byteArrayOf(3))
+        assertEquals(1, countErrors.size)
+        assertTrue(countErrors[0].message!!.contains("maximum count"))
+        assertNull(countOverflowTransport.getMessage())
+        countOverflowTransport.close()
+
+        // Byte overflow: two unconsumed 9 MiB messages (> 16 MiB) trigger onError once and clear queue.
+        val byteOverflowTransport = TestDataTransport(context)
+        val byteErrors = mutableListOf<Throwable>()
+        byteOverflowTransport.setListener(
+            object : DataTransport.Listener {
+                override fun onConnecting() {}
+                override fun onConnected() {}
+                override fun onDisconnected() {}
+                override fun onMessageReceived() {}
+                override fun onTransportSpecificSessionTermination() {}
+                override fun onError(error: Throwable) {
+                    byteErrors.add(error)
+                }
+            },
+            directExecutor,
+        )
+        byteOverflowTransport.emitMessage(nineMib)
+        assertTrue(byteErrors.isEmpty())
+        byteOverflowTransport.emitMessage(nineMib)
+        byteOverflowTransport.emitMessage(byteArrayOf(1))
+        assertEquals(1, byteErrors.size)
+        assertTrue(byteErrors[0].message!!.contains("maximum size"))
+        assertNull(byteOverflowTransport.getMessage())
+        byteOverflowTransport.close()
+    }
+
+    @Test
+    fun testGattServerAndClientRejectOversizedAndInhibitSubsequentWrites() {
+        val context = RuntimeEnvironment.getApplication()
+        val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        val remoteDevice = bluetoothManager.adapter.getRemoteDevice("00:11:22:33:44:55")
+
+        val serviceUuid = UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb")
+        val stateUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val c2sUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val s2cUuid = UUID.fromString("00000003-a123-48ce-896b-4c76973373e6")
+
+        val stateChar = BluetoothGattCharacteristic(
+            stateUuid,
+            BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
+            BluetoothGattCharacteristic.PERMISSION_WRITE,
+        )
+        val c2sChar = BluetoothGattCharacteristic(
+            c2sUuid,
+            BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
+            BluetoothGattCharacteristic.PERMISSION_WRITE,
+        )
+        val s2cChar = BluetoothGattCharacteristic(
+            s2cUuid,
+            BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+            BluetoothGattCharacteristic.PERMISSION_WRITE,
+        )
+
+        val oneMibContinuation = ByteArray(1 + 1024 * 1024).apply { this[0] = 0x01 }
+
+        // GattServer check
+        val gattServer = GattServer(
+            context = context,
+            bluetoothManager = bluetoothManager,
+            serviceUuid = serviceUuid,
+            encodedEDeviceKeyBytes = null,
+            characteristicStateUuid = stateUuid,
+            characteristicClient2ServerUuid = c2sUuid,
+            characteristicServer2ClientUuid = s2cUuid,
+            characteristicIdentUuid = null,
+            characteristicL2CAPUuid = null,
+        )
+        val serverErrors = mutableListOf<Throwable>()
+        val serverMessages = mutableListOf<ByteArray>()
+        gattServer.listener = object : GattServer.Listener {
+            override fun onPeerConnected() {}
+            override fun onPeerDisconnected() {}
+            override fun onMessageReceived(data: ByteArray) {
+                serverMessages.add(data)
+            }
+            override fun onTransportSpecificSessionTermination() {}
+            override fun onError(error: Throwable) {
+                serverErrors.add(error)
+            }
+        }
+        gattServer.onCharacteristicWriteRequest(
+            device = remoteDevice,
+            requestId = 1,
+            characteristic = stateChar,
+            preparedWrite = false,
+            responseNeeded = false,
+            offset = 0,
+            value = byteArrayOf(0x01),
+        )
+        repeat(16) {
+            gattServer.onCharacteristicWriteRequest(
+                device = remoteDevice,
+                requestId = 2 + it,
+                characteristic = c2sChar,
+                preparedWrite = false,
+                responseNeeded = false,
+                offset = 0,
+                value = oneMibContinuation,
+            )
+        }
+        assertTrue(serverErrors.isEmpty())
+        // 17th chunk exceeds 16 MiB -> fires error once
+        gattServer.onCharacteristicWriteRequest(
+            device = remoteDevice,
+            requestId = 99,
+            characteristic = c2sChar,
+            preparedWrite = false,
+            responseNeeded = false,
+            offset = 0,
+            value = byteArrayOf(0x01, 0x02),
+        )
+        assertEquals(1, serverErrors.size)
+        // Subsequent writes / final chunks must be inhibited after error
+        gattServer.onCharacteristicWriteRequest(
+            device = remoteDevice,
+            requestId = 100,
+            characteristic = c2sChar,
+            preparedWrite = false,
+            responseNeeded = false,
+            offset = 0,
+            value = byteArrayOf(0x00, 0x42),
+        )
+        assertEquals(1, serverErrors.size)
+        assertTrue(serverMessages.isEmpty())
+
+        // GattClient check
+        val gattClient = GattClient(
+            context = context,
+            serviceUuid = serviceUuid,
+            encodedEDeviceKeyBytes = null,
+            characteristicStateUuid = stateUuid,
+            characteristicClient2ServerUuid = c2sUuid,
+            characteristicServer2ClientUuid = s2cUuid,
+            characteristicIdentUuid = null,
+            characteristicL2CAPUuid = null,
+        )
+        val clientErrors = mutableListOf<Throwable>()
+        val clientMessages = mutableListOf<ByteArray>()
+        gattClient.listener = object : GattClient.Listener {
+            override fun onPeerConnected() {}
+            override fun onPeerDisconnected() {}
+            override fun onMessageReceived(data: ByteArray) {
+                clientMessages.add(data)
+            }
+            override fun onTransportSpecificSessionTermination() {}
+            override fun onError(error: Throwable) {
+                clientErrors.add(error)
+            }
+        }
+        val bluetoothGatt = remoteDevice.connectGatt(context, false, gattClient)
+        s2cChar.value = oneMibContinuation
+        repeat(16) {
+            gattClient.onCharacteristicChanged(bluetoothGatt, s2cChar)
+        }
+        assertTrue(clientErrors.isEmpty())
+        s2cChar.value = byteArrayOf(0x01, 0x02)
+        gattClient.onCharacteristicChanged(bluetoothGatt, s2cChar)
+        assertEquals(1, clientErrors.size)
+        s2cChar.value = byteArrayOf(0x00, 0x42)
+        gattClient.onCharacteristicChanged(bluetoothGatt, s2cChar)
+        assertEquals(1, clientErrors.size)
+        assertTrue(clientMessages.isEmpty())
+        bluetoothGatt.close()
     }
 }

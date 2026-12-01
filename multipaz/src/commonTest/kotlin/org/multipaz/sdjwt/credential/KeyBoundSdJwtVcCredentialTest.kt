@@ -16,6 +16,7 @@
 package org.multipaz.sdjwt.credential
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -36,6 +37,9 @@ import org.multipaz.securearea.SecureArea
 import org.multipaz.securearea.SecureAreaRepository
 import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.securearea.software.SoftwareSecureArea
+import org.multipaz.storage.Storage
+import org.multipaz.storage.StorageTable
+import org.multipaz.storage.StorageTableSpec
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -45,6 +49,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
 
 class KeyBoundSdJwtVcCredentialTest {
     private lateinit var credentialLoader: CredentialLoader
@@ -176,6 +181,84 @@ class KeyBoundSdJwtVcCredentialTest {
         assertEquals(listOf("urn:eudi:pid:1", "urn:eudi:pid:0"), reloadedKbCred.otherVcts)
         assertEquals("urn:eudi:pid:de:1", reloadedKeylessCred.vct)
         assertEquals(listOf("urn:eudi:pid:1"), reloadedKeylessCred.otherVcts)
+    }
+
+    private class FailOnNthCredentialInsertStorage(
+        private val delegate: Storage,
+        private val failOnInsertNumber: Int,
+    ) : Storage by delegate {
+        private var credentialInsertCount = 0
+        var keyTable: StorageTable? = null
+            private set
+
+        override suspend fun getTable(spec: StorageTableSpec): StorageTable {
+            val table = delegate.getTable(spec)
+            if (spec.name == "SoftwareSecureArea") {
+                keyTable = table
+            }
+            if (spec.name != "Credentials") {
+                return table
+            }
+            return object : StorageTable by table {
+                override suspend fun insert(
+                    key: String?,
+                    data: ByteString,
+                    partitionId: String?,
+                    expiration: Instant
+                ): String {
+                    credentialInsertCount += 1
+                    if (credentialInsertCount == failOnInsertNumber) {
+                        throw IllegalStateException("Simulated credential storage failure")
+                    }
+                    return table.insert(key, data, partitionId, expiration)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun testCreateAndCreateBatchRollBackKeysOnFailure() = runTest {
+        // Single credential create() rollback when addToDocument() fails.
+        val singleFailStorage = FailOnNthCredentialInsertStorage(EphemeralStorage(), failOnInsertNumber = 1)
+        val singleSa = SoftwareSecureArea.create(singleFailStorage)
+        val singleStore = buildDocumentStore(
+            storage = singleFailStorage,
+            secureAreaRepository = SecureAreaRepository.Builder().add(singleSa).build(),
+        ) {}
+        val singleDoc = singleStore.createDocument()
+        assertFailsWith<IllegalStateException> {
+            KeyBoundSdJwtVcCredential.create(
+                document = singleDoc,
+                asReplacementForIdentifier = null,
+                domain = "domain",
+                secureArea = singleSa,
+                vct = "urn:eudi:pid:1",
+                createKeySettings = CreateKeySettings(),
+            )
+        }
+        assertTrue(singleDoc.getCredentials().isEmpty())
+        assertTrue(singleFailStorage.keyTable!!.enumerate().isEmpty())
+
+        // Batch createBatch() rollback when attaching the 2nd of 3 credentials fails.
+        val batchFailStorage = FailOnNthCredentialInsertStorage(EphemeralStorage(), failOnInsertNumber = 2)
+        val batchSa = SoftwareSecureArea.create(batchFailStorage)
+        val batchStore = buildDocumentStore(
+            storage = batchFailStorage,
+            secureAreaRepository = SecureAreaRepository.Builder().add(batchSa).build(),
+        ) {}
+        val batchDoc = batchStore.createDocument()
+        assertFailsWith<IllegalStateException> {
+            KeyBoundSdJwtVcCredential.createBatch(
+                numberOfCredentials = 3,
+                document = batchDoc,
+                domain = "domain",
+                secureArea = batchSa,
+                vct = "urn:eudi:pid:1",
+                createKeySettings = CreateKeySettings(),
+            )
+        }
+        assertTrue(batchDoc.getCredentials().isEmpty())
+        assertTrue(batchFailStorage.keyTable!!.enumerate().isEmpty())
     }
 
     /**
