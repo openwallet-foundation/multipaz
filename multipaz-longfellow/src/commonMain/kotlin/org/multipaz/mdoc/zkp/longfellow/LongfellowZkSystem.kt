@@ -8,7 +8,9 @@ import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.buildCborMap
+import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
+import org.multipaz.crypto.X509Cert
 import org.multipaz.util.Logger
 import org.multipaz.mdoc.zkp.ProofVerificationFailureException
 import org.multipaz.mdoc.zkp.ZkDocument
@@ -51,6 +53,21 @@ class LongfellowZkSystem(): ZkSystem {
 
         // Matches the numeric error code in the native prover's message
         private val errorCodeRegex = Regex("""\d+""")
+
+        private val isoTimestampRegex = Regex("""^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$""")
+
+        private const val MAX_NAMESPACE_BYTES = 64
+        private const val MAX_ATTR_ID_BYTES = 32
+        private const val MAX_ATTR_CBOR_VALUE_BYTES = 64
+        private const val MAX_V7_CBOR_ATTR_ID_BYTES = 32
+        private const val MAX_V6_ATTR_COMBINED_BYTES = 96
+        private const val CBOR_ELEMENT_VALUE_LABEL_BYTES = 13
+        private const val P256_COORDINATE_BYTES = 32
+
+        // MdocProof starts with 6 * 16-byte MACs plus two 32-byte commitment roots (96 + 32 + 32).
+        private const val MIN_PROOF_BYTES = 160
+        private const val MAX_PROOF_BYTES = 16 * 1024 * 1024
+        private const val MAX_DOC_TYPE_BYTES = 256
     }
 
     override val name: String
@@ -62,6 +79,83 @@ class LongfellowZkSystem(): ZkSystem {
 
     private fun formatDate(timestamp: Instant): String {
         return timestamp.truncateToWholeSeconds().toLocalDateTime(TimeZone.UTC).format(LocalDateTime.Formats.ISO) + "Z"
+    }
+
+    private fun cborByteStringHeaderSize(payloadLen: Int): Int = when {
+        payloadLen <= 23 -> 1 + payloadLen
+        payloadLen <= 255 -> 2 + payloadLen
+        else -> 3 + payloadLen
+    }
+
+    private fun extractP256CoordinatesOrNull(cert: X509Cert): Pair<String, String>? {
+        val pubKey = try {
+            cert.publicKey
+        } catch (_: IllegalStateException) {
+            return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        val ecKey = pubKey as? EcPublicKeyDoubleCoordinate ?: return null
+        if (ecKey.curve != EcCurve.P256) {
+            return null
+        }
+        if (ecKey.x.isEmpty() || ecKey.x.size > P256_COORDINATE_BYTES ||
+            ecKey.y.isEmpty() || ecKey.y.size > P256_COORDINATE_BYTES
+        ) {
+            return null
+        }
+        return getFormattedCoordinate(ecKey.x) to getFormattedCoordinate(ecKey.y)
+    }
+
+    private fun validateNativeInputs(
+        zkSpec: LongfellowZkSystemSpec,
+        circuitBytes: ByteString,
+        encodedSessionTranscript: ByteString,
+        now: String,
+        docType: String,
+        attributes: List<NativeAttribute>,
+    ): String? {
+        if (circuitBytes.size == 0) {
+            return "Circuit bytes must not be empty"
+        }
+        if (encodedSessionTranscript.size == 0) {
+            return "Encoded session transcript must not be empty"
+        }
+        if (docType.isBlank() || docType.encodeToByteArray().size > MAX_DOC_TYPE_BYTES) {
+            return "Invalid or oversized docType"
+        }
+        if (!isoTimestampRegex.matches(now) || now.encodeToByteArray().size != 20) {
+            return "Timestamp '$now' must be a 20-byte ISO-8601 UTC string"
+        }
+        if (attributes.isEmpty() || attributes.size.toLong() != zkSpec.numAttributes) {
+            return "Attribute count ${attributes.size} does not match circuit spec ${zkSpec.numAttributes}"
+        }
+        val expectedNamespace = attributes[0].namespace
+        for (attr in attributes) {
+            if (attr.namespace != expectedNamespace) {
+                return "All disclosed attributes must belong to a single namespace"
+            }
+            val nsLen = attr.namespace.encodeToByteArray().size
+            val idLen = attr.key.encodeToByteArray().size
+            val valLen = attr.value.size
+            if (nsLen == 0 || nsLen > MAX_NAMESPACE_BYTES) {
+                return "Attribute namespace length $nsLen out of bounds (1..$MAX_NAMESPACE_BYTES)"
+            }
+            if (idLen == 0 || idLen > MAX_ATTR_ID_BYTES) {
+                return "Attribute identifier length $idLen out of bounds (1..$MAX_ATTR_ID_BYTES)"
+            }
+            if (valLen == 0 || valLen > MAX_ATTR_CBOR_VALUE_BYTES) {
+                return "Attribute value CBOR length $valLen out of bounds (1..$MAX_ATTR_CBOR_VALUE_BYTES)"
+            }
+            val cborIdLen = cborByteStringHeaderSize(idLen)
+            if (zkSpec.version == 7L && cborIdLen > MAX_V7_CBOR_ATTR_ID_BYTES) {
+                return "Attribute identifier CBOR length $cborIdLen exceeds v7 limit $MAX_V7_CBOR_ATTR_ID_BYTES"
+            }
+            if (zkSpec.version < 7L && cborIdLen + CBOR_ELEMENT_VALUE_LABEL_BYTES + valLen > MAX_V6_ATTR_COMBINED_BYTES) {
+                return "Combined attribute CBOR length exceeds v6 limit $MAX_V6_ATTR_COMBINED_BYTES"
+            }
+        }
+        return null
     }
 
     private fun findCircuitEntry(zkSystemSpec: ZkSystemSpec): CircuitEntry? {
@@ -171,10 +265,10 @@ class LongfellowZkSystem(): ZkSystem {
             }
         )
         val docType = document.docType
-        val issuerCert = document.issuerCertChain.certificates.first()
-        val ecPubKeyCoordinates = issuerCert.ecPublicKey as EcPublicKeyDoubleCoordinate
-        val x = getFormattedCoordinate(ecPubKeyCoordinates.x)
-        val y = getFormattedCoordinate(ecPubKeyCoordinates.y)
+        val issuerCert = document.issuerCertChain.certificates.firstOrNull()
+            ?: throw IllegalArgumentException("Document issuerCertChain must not be empty")
+        val (x, y) = extractP256CoordinatesOrNull(issuerCert)
+            ?: throw IllegalArgumentException("Longfellow ZKP requires an EC P-256 issuer certificate key")
 
         val attributes = mutableListOf<NativeAttribute>()
         val issuerSigned = mutableMapOf<String, Map<String, DataItem>>()
@@ -195,7 +289,18 @@ class LongfellowZkSystem(): ZkSystem {
             Logger.w(TAG, "Dropping non-zero fractional seconds for timestamp $timestamp")
         }
         val adjustedTimestamp = timestamp.truncateToWholeSeconds()
+        val nowStr = formatDate(adjustedTimestamp)
         val encodedSessionTranscript = ByteString(Cbor.encode(sessionTranscript))
+        validateNativeInputs(
+            zkSpec = longfellowZkSystemSpec,
+            circuitBytes = circuitBytes,
+            encodedSessionTranscript = encodedSessionTranscript,
+            now = nowStr,
+            docType = docType,
+            attributes = attributes,
+        )?.let { reason ->
+            throw IllegalArgumentException(reason)
+        }
         val proof = try {
             LongfellowNatives.runMdocProver(
                 circuit = circuitBytes,
@@ -206,7 +311,7 @@ class LongfellowZkSystem(): ZkSystem {
                 pky = y,
                 transcript = encodedSessionTranscript,
                 transcriptSize = encodedSessionTranscript.size,
-                now = formatDate(adjustedTimestamp),
+                now = nowStr,
                 docType = docType,
                 zkSpec = longfellowZkSystemSpec,
                 statements = attributes
@@ -257,10 +362,17 @@ class LongfellowZkSystem(): ZkSystem {
 
         Logger.i(TAG, "Verifying proof using $zkSystemSpec")
 
+        if (zkDocument.proof.size < MIN_PROOF_BYTES || zkDocument.proof.size > MAX_PROOF_BYTES) {
+            throw ProofVerificationFailureException(
+                "ZK proof length ${zkDocument.proof.size} is outside valid range $MIN_PROOF_BYTES..$MAX_PROOF_BYTES"
+            )
+        }
+
         val cert = zkDocument.documentData.msoX5chain!!.certificates[0]
-        val ecPubKeyCoordinates = cert.ecPublicKey as EcPublicKeyDoubleCoordinate
-        val x = getFormattedCoordinate(ecPubKeyCoordinates.x)
-        val y = getFormattedCoordinate(ecPubKeyCoordinates.y)
+        val (x, y) = extractP256CoordinatesOrNull(cert)
+            ?: throw ProofVerificationFailureException(
+                "Longfellow ZKP requires an EC P-256 issuer certificate key"
+            )
 
         val longfellowZkSystemSpec = getLongfellowZkSystemSpec(zkSystemSpec)
             ?: throw IllegalArgumentException("Circuit not found for system spec: $zkSystemSpec")
@@ -278,7 +390,18 @@ class LongfellowZkSystem(): ZkSystem {
             }
         }
 
+        val nowStr = formatDate(zkDocument.documentData.timestamp)
         val encodedSessionTranscript = ByteString(Cbor.encode(sessionTranscript))
+        validateNativeInputs(
+            zkSpec = longfellowZkSystemSpec,
+            circuitBytes = circuitBytes,
+            encodedSessionTranscript = encodedSessionTranscript,
+            now = nowStr,
+            docType = zkDocument.documentData.docType,
+            attributes = attributes,
+        )?.let { reason ->
+            throw ProofVerificationFailureException(reason)
+        }
         val verifierResult = LongfellowNatives.runMdocVerifier(
             circuitBytes,
             circuitBytes.size,
@@ -286,7 +409,7 @@ class LongfellowZkSystem(): ZkSystem {
             y,
             encodedSessionTranscript,
             encodedSessionTranscript.size,
-            formatDate(zkDocument.documentData.timestamp),
+            nowStr,
             zkDocument.proof,
             zkDocument.proof.size,
             zkDocument.documentData.docType,
