@@ -26,8 +26,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.compose.branding.Branding
@@ -154,10 +155,7 @@ abstract class CredentialManagerPresentmentActivity: FragmentActivity() {
                 settings.source.documentStore.lookupForCredmanId(it)
                     ?: throw IllegalStateException("No registered document for document ID $it")
             }
-            // Find request matching the protocol for the selected entry...
-            val requestForSelectedEntry = json["requests"]!!.jsonArray.find {
-                (it as JsonObject)["protocol"]!!.jsonPrimitive.content == selectionInfo.protocol
-            }!!.jsonObject
+            val requestForSelectedEntry = selectRequestFromJson(json, selectionInfo)
             presentmentModel.setWaitingForUserInput()
             val response = digitalCredentialsPresentment(
                 protocol = requestForSelectedEntry["protocol"]!!.jsonPrimitive.content,
@@ -197,10 +195,90 @@ abstract class CredentialManagerPresentmentActivity: FragmentActivity() {
     }
 }
 
-private data class SelectionInfo(
+internal data class SelectionInfo(
     val protocol: String,
+    val requestIndex: Int,
     val documentIds: List<String>
 )
+
+private fun parseCombinationRequestIndex(prefix: String): Int {
+    val atPos = prefix.indexOf('@')
+    if (atPos < 0) {
+        val combo = prefix.toIntOrNull()
+        require(combo != null && combo >= 0) { "Invalid combination prefix '$prefix'" }
+        return 0
+    }
+    val comboStr = prefix.substring(0, atPos)
+    val indexStr = prefix.substring(atPos + 1)
+    val combo = comboStr.toIntOrNull()
+    val requestIndex = indexStr.toIntOrNull()
+    require(combo != null && combo >= 0 && requestIndex != null && requestIndex >= 0) {
+        "Invalid combination/request index prefix '$prefix'"
+    }
+    return requestIndex
+}
+
+internal fun parseSetSelection(setId: String, entryIds: List<String>): SelectionInfo {
+    val setSplits = setId.split(" ")
+    require(setSplits.size == 2 && setSplits[1].isNotEmpty()) {
+        "Expected SetId to have two parts, got ${setSplits.size}"
+    }
+    require(entryIds.isNotEmpty()) { "Expected at least one credential entry ID in set" }
+    val requestIndex = parseCombinationRequestIndex(setSplits[0])
+    val protocol = setSplits[1]
+    val docIds = mutableListOf<String>()
+    for ((n, credId) in entryIds.withIndex()) {
+        val splits = credId.split(" ", limit = 3)
+        require(splits.size == 3 && splits[2].isNotEmpty()) {
+            "Expected CredId $n to have three parts, got ${splits.size}"
+        }
+        val entryRequestIndex = parseCombinationRequestIndex(splits[0])
+        require(entryRequestIndex == requestIndex) {
+            "CredId $n request index $entryRequestIndex does not match set request index $requestIndex"
+        }
+        require(splits[1] == protocol) {
+            "CredId $n protocol '${splits[1]}' does not match set protocol '$protocol'"
+        }
+        docIds.add(splits[2])
+    }
+    return SelectionInfo(
+        protocol = protocol,
+        requestIndex = requestIndex,
+        documentIds = docIds
+    )
+}
+
+internal fun parseSingleSelection(selectedEntryId: String): SelectionInfo {
+    val splits = selectedEntryId.split(" ", limit = 3)
+    require(splits.size == 3 && splits[1].isNotEmpty() && splits[2].isNotEmpty()) {
+        "Expected CredId to have three parts, got ${splits.size}"
+    }
+    val requestIndex = parseCombinationRequestIndex(splits[0])
+    return SelectionInfo(
+        protocol = splits[1],
+        requestIndex = requestIndex,
+        documentIds = listOf(splits[2])
+    )
+}
+
+internal fun selectRequestFromJson(
+    requestJson: JsonObject,
+    selectionInfo: SelectionInfo
+): JsonObject {
+    val requests = requestJson["requests"] as? JsonArray
+        ?: throw IllegalStateException("Missing or invalid 'requests' array")
+    require(selectionInfo.requestIndex in requests.indices) {
+        "Selected request index ${selectionInfo.requestIndex} out of bounds for ${requests.size} requests"
+    }
+    val selected = requests[selectionInfo.requestIndex] as? JsonObject
+        ?: throw IllegalStateException("Selected request at index ${selectionInfo.requestIndex} is not a JSON object")
+    val selectedProtocol = (selected["protocol"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        ?: throw IllegalStateException("Missing protocol in selected request")
+    require(selectedProtocol == selectionInfo.protocol) {
+        "Selected request protocol '$selectedProtocol' does not match selection '${selectionInfo.protocol}'"
+    }
+    return selected
+}
 
 private fun getSetSelection(request: ProviderGetCredentialRequest): SelectionInfo? {
     // TODO: replace sourceBundle peeking when we upgrade to a new Credman Jetpack..
@@ -214,25 +292,13 @@ private fun getSetSelection(request: ProviderGetCredentialRequest): SelectionInf
         val credId = request.sourceBundle!!.getString(
             "androidx.credentials.registry.provider.extra.CREDENTIAL_SET_ELEMENT_ID_$n"
         ) ?: return null
-        val splits = credId.split(" ")
-        require(splits.size == 3) { "Expected CredId $n to have three parts, got ${splits.size}" }
-        credIds.add(splits[2])
+        credIds.add(credId)
     }
-    val splits = setId.split(" ")
-    require(splits.size == 2) { "Expected SetId to have two parts, got ${splits.size}" }
-    return SelectionInfo(
-        protocol = splits[1],
-        documentIds = credIds
-    )
+    return parseSetSelection(setId, credIds)
 }
 
-private fun getSelection(request: ProviderGetCredentialRequest): SelectionInfo? {
+private fun getSelection(request: ProviderGetCredentialRequest): SelectionInfo {
     val selectedEntryId = request.selectedEntryId
         ?: throw IllegalStateException("selectedEntryId is null")
-    val splits = selectedEntryId.split(" ")
-    require(splits.size == 3) { "Expected CredId to have three parts, got ${splits.size}" }
-    return SelectionInfo(
-        protocol = splits[1],
-        documentIds = listOf(splits[2])
-    )
+    return parseSingleSelection(selectedEntryId)
 }

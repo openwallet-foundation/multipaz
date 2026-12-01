@@ -882,7 +882,9 @@ private func calcRequestData(
             presentmentSource: source,
             keyAgreementPossible: [],
             transactionDataMap: transactionDataMap,
-            requesterIdentities: requester.requesterIdentities
+            requesterIdentities: requester.requesterIdentities,
+            appId: nil,
+            origin: nil
         )
         return RequestData(
             requester: requester,
@@ -982,7 +984,9 @@ private func calcRequestData(
         presentmentSource: source,
         keyAgreementPossible: [],
         requesterIdentities: requester.requesterIdentities,
-        atTime: KotlinClockCompanion.shared.getSystem().now()
+        atTime: KotlinClockCompanion.shared.getSystem().now(),
+        appId: nil,
+        origin: nil
     )
     return RequestData(
         requester: requester,

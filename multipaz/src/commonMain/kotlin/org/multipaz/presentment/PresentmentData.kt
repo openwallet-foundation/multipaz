@@ -147,17 +147,17 @@ data class PresentmentData(
      *
      * Otherwise, if [preselectedDocuments] is not empty, the solutions are selected such that
      * the list of returned credentials match the documents in [preselectedDocuments].
-     * If this isn't possible, the selection returned will be the same as if [preselectedDocuments]
-     * was the empty list.
+     * If no valid solution matches [preselectedDocuments], an [IllegalStateException] is thrown.
      *
      * @param preselectedDocuments either empty or a list of documents the user already selected.
      * @return a [PresentmentSelection].
+     * @throws IllegalStateException if [preselectedDocuments] is non-empty and does not match any valid selection.
      */
+    @Throws(IllegalStateException::class)
     fun select(preselectedDocuments: List<Document>): PresentmentSelection {
         if (preselectedDocuments.isNotEmpty()) {
-            pickFromPreselectedDocuments(preselectedDocuments)?.let {
-                return it
-            }
+            return pickFromPreselectedDocuments(preselectedDocuments)
+                ?: throw IllegalStateException("Preselected documents do not match any valid presentment combination")
         }
 
         val matches = mutableListOf<PresentmentCredentialMatch>()

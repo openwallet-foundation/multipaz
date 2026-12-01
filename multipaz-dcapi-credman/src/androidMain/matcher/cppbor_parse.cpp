@@ -28,7 +28,7 @@ namespace cppbor {
 
 namespace {
 
-const unsigned kMaxParseDepth = 1000;
+const unsigned kMaxParseDepth = 100;
 
 std::string insufficientLengthString(size_t bytesNeeded, size_t bytesAvail,
                                      const std::string& type) {

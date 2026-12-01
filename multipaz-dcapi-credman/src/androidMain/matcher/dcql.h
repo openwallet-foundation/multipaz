@@ -36,7 +36,9 @@ inline bool isMdlAgeOverDataElement(
 struct DcqlRequestedClaim {
     std::string id;
     std::vector<std::string> values;
+    bool hasValuesConstraint = false;
     std::vector<std::string> path;
+    std::vector<bool> pathIsWildcard;
 
     // Only relevant for ISO mdoc
     bool intentToRetain = false;
@@ -47,12 +49,37 @@ struct DcqlRequestedClaim {
             std::vector<std::string> values_,
             std::vector<std::string> path_,
             bool intentToRetain_,
-            bool iso18013MdlAgeOverSubstitution_ = false
+            bool iso18013MdlAgeOverSubstitution_ = false,
+            bool hasValuesConstraint_ = false,
+            std::vector<bool> pathIsWildcard_ = {}
     ) : id(std::move(id_)),
         values(std::move(values_)),
+        hasValuesConstraint(hasValuesConstraint_ || !values.empty()),
         path(std::move(path_)),
+        pathIsWildcard(pathIsWildcard_.empty()
+                ? std::vector<bool>(path.size(), false)
+                : std::move(pathIsWildcard_)),
         intentToRetain(intentToRetain_),
         iso18013MdlAgeOverSubstitution(iso18013MdlAgeOverSubstitution_) {}
+
+    bool hasAnyWildcardSegment() const {
+        for (bool isWildcard : pathIsWildcard) {
+            if (isWildcard) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool hasLiteralNullStringSegment() const {
+        for (size_t i = 0; i < path.size(); ++i) {
+            bool isWildcard = i < pathIsWildcard.size() ? pathIsWildcard[i] : false;
+            if (!isWildcard && path[i] == "null") {
+                return true;
+            }
+        }
+        return false;
+    }
 
     std::string joinPath() const {
         std::string ret;
@@ -131,7 +158,7 @@ struct DcqlQuery {
 
     std::optional<DcqlResponse> execute(CredentialDatabase* credentialDatabase, const std::string& protocol);
 
-    static DcqlQuery parse(cJSON* dcqlQuery);
+    static std::optional<DcqlQuery> parse(cJSON* dcqlQuery);
 };
 
 struct DcqlResponseCredentialSetOptionMemberMatch {

@@ -18,19 +18,42 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
         return;
     }
     auto topMap = item->asMap();
-
-    std::vector<std::string> topProtocols;
-    auto protocolsArray = topMap->get("protocols")->asArray();
-    for (auto p = protocolsArray->begin(); p != protocolsArray->end(); ++p) {
-        topProtocols.push_back((*p)->asTstr()->value());
+    if (topMap == nullptr) {
+        return;
     }
 
-    auto credentialsArray = topMap->get("credentials")->asArray();
+    std::vector<std::string> topProtocols;
+    const auto& protocolsPtr = topMap->get("protocols");
+    auto protocolsArray = protocolsPtr != nullptr ? protocolsPtr->asArray() : nullptr;
+    if (protocolsArray != nullptr) {
+        for (auto p = protocolsArray->begin(); p != protocolsArray->end(); ++p) {
+            if ((*p)->asTstr() != nullptr) {
+                topProtocols.push_back((*p)->asTstr()->value());
+            }
+        }
+    }
+
+    const auto& credentialsPtr = topMap->get("credentials");
+    auto credentialsArray = credentialsPtr != nullptr ? credentialsPtr->asArray() : nullptr;
+    if (credentialsArray == nullptr) {
+        return;
+    }
     for (auto i = credentialsArray->begin(); i != credentialsArray->end(); ++i) {
         auto cred = (*i)->asMap();
-        auto title = cred->get("title")->asTstr()->value();
-        auto subtitle = cred->get("subtitle")->asTstr()->value();
-        auto bitmap = cred->get("bitmap")->asBstr()->value();
+        if (cred == nullptr) {
+            continue;
+        }
+        const auto& titlePtr = cred->get("title");
+        const auto& subtitlePtr = cred->get("subtitle");
+        const auto& bitmapPtr = cred->get("bitmap");
+        if (titlePtr == nullptr || titlePtr->asTstr() == nullptr ||
+            subtitlePtr == nullptr || subtitlePtr->asTstr() == nullptr ||
+            bitmapPtr == nullptr || bitmapPtr->asBstr() == nullptr) {
+            continue;
+        }
+        auto title = titlePtr->asTstr()->value();
+        auto subtitle = subtitlePtr->asTstr()->value();
+        auto bitmap = bitmapPtr->asBstr()->value();
         std::string noClaimsRequestedText = "";
         auto& noClaimsRequestedTextPtr = cred->get("noClaimsRequestedText");
         if (noClaimsRequestedTextPtr != nullptr && noClaimsRequestedTextPtr->asTstr() != nullptr) {
@@ -50,6 +73,8 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
         bool omitClaims = false;
         bool keyBound = true;
         std::map<std::string, std::string> claimDisplayNames;
+        std::set<std::string> wildcardPaths;
+        bool hasWildcardPathsMetadata = false;
         std::map resultingClaims = std::map<std::string, Claim>();
 
         auto& docProtocolsPtr = cred->get("protocols");
@@ -58,16 +83,24 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
             if (docProtocolsArray != nullptr) {
                 docProtocols.clear();
                 for (auto p = docProtocolsArray->begin(); p != docProtocolsArray->end(); ++p) {
-                    docProtocols.push_back((*p)->asTstr()->value());
+                    if ((*p)->asTstr() != nullptr) {
+                        docProtocols.push_back((*p)->asTstr()->value());
+                    }
                 }
             }
         }
 
         auto& mdocPtr = cred->get("mdoc");
-        if (mdocPtr != nullptr) {
+        if (mdocPtr != nullptr && mdocPtr->asMap() != nullptr) {
             auto mdoc = mdocPtr->asMap();
-            documentId = mdoc->get("documentId")->asTstr()->value();
-            mdocDoctype = mdoc->get("docType")->asTstr()->value();
+            const auto& docIdPtr = mdoc->get("documentId");
+            const auto& docTypePtr = mdoc->get("docType");
+            if (docIdPtr == nullptr || docIdPtr->asTstr() == nullptr ||
+                docTypePtr == nullptr || docTypePtr->asTstr() == nullptr) {
+                continue;
+            }
+            documentId = docIdPtr->asTstr()->value();
+            mdocDoctype = docTypePtr->asTstr()->value();
 
             const auto& keyBoundPtr = mdoc->get("keyBound");
             if (keyBoundPtr != nullptr && keyBoundPtr->asBool() != nullptr) {
@@ -165,10 +198,16 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
         }
 
         auto& sdjwtPtr = cred->get("sdjwt");
-        if (sdjwtPtr != nullptr) {
+        if (sdjwtPtr != nullptr && sdjwtPtr->asMap() != nullptr) {
             auto sdjwt = sdjwtPtr->asMap();
-            documentId = sdjwt->get("documentId")->asTstr()->value();
-            vcVct = sdjwt->get("vct")->asTstr()->value();
+            const auto& docIdPtr = sdjwt->get("documentId");
+            const auto& vctPtr = sdjwt->get("vct");
+            if (docIdPtr == nullptr || docIdPtr->asTstr() == nullptr ||
+                vctPtr == nullptr || vctPtr->asTstr() == nullptr) {
+                continue;
+            }
+            documentId = docIdPtr->asTstr()->value();
+            vcVct = vctPtr->asTstr()->value();
 
             const auto& keyBoundPtr = sdjwt->get("keyBound");
             if (keyBoundPtr != nullptr && keyBoundPtr->asBool() != nullptr) {
@@ -220,12 +259,32 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
                 }
             }
 
+            const auto& wildcardPathsPtr = sdjwt->get("wildcardPaths");
+            if (wildcardPathsPtr != nullptr && wildcardPathsPtr->asArray() != nullptr) {
+                hasWildcardPathsMetadata = true;
+                auto arr = wildcardPathsPtr->asArray();
+                for (auto it = arr->begin(); it != arr->end(); ++it) {
+                    if ((*it)->asTstr() != nullptr) {
+                        wildcardPaths.insert((*it)->asTstr()->value());
+                    }
+                }
+            }
+
             const auto& claimsPtr = sdjwt->get("claims");
             if (claimsPtr != nullptr && claimsPtr->asMap() != nullptr) {
                 auto claims = claimsPtr->asMap();
                 for (auto j = claims->begin(); j != claims->end(); ++j) {
+                    if (j->first->asTstr() == nullptr || j->second->asArray() == nullptr) {
+                        continue;
+                    }
                     auto claimName = j->first->asTstr()->value();
                     auto claimDetailsArray = j->second->asArray();
+                    if (claimDetailsArray->size() < 3 ||
+                        claimDetailsArray->get(0)->asTstr() == nullptr ||
+                        claimDetailsArray->get(1)->asTstr() == nullptr ||
+                        claimDetailsArray->get(2)->asTstr() == nullptr) {
+                        continue;
+                    }
                     auto displayName = claimDetailsArray->get(0)->asTstr()->value();
                     auto value = claimDetailsArray->get(1)->asTstr()->value();
                     auto matchValue = claimDetailsArray->get(2)->asTstr()->value();
@@ -252,7 +311,9 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
                 omitClaims,
                 claimDisplayNames,
                 noClaimsRequestedText,
-                keyBound
+                keyBound,
+                wildcardPaths,
+                hasWildcardPathsMetadata
             )
         );
     }
@@ -279,7 +340,10 @@ static bool isNumericSegment(const std::string& seg) {
     return true;
 }
 
-std::string Credential::lookupClaimDisplayName(const std::vector<std::string>& path) const {
+std::string Credential::lookupClaimDisplayName(
+        const std::vector<std::string>& path,
+        const std::vector<bool>& pathIsWildcard
+) const {
     if (path.empty()) {
         return "";
     }
@@ -297,8 +361,12 @@ std::string Credential::lookupClaimDisplayName(const std::vector<std::string>& p
     if (!vcVct.empty()) {
         std::string strippedPath;
         std::string lastStringSegment;
-        for (const auto& seg : path) {
-            if (seg == "null" || isNumericSegment(seg)) {
+        for (size_t i = 0; i < path.size(); ++i) {
+            const auto& seg = path[i];
+            bool isWildcard = i < pathIsWildcard.size()
+                    ? pathIsWildcard[i]
+                    : (seg == "null");
+            if (isWildcard || isNumericSegment(seg)) {
                 continue;
             }
             if (!strippedPath.empty()) {
@@ -338,7 +406,9 @@ Claim* Credential::findMatchingClaim(const DcqlRequestedClaim& requestedClaim) {
         }
         auto dynIt = dynamicDeviceClaims.find(joinedPath);
         if (dynIt == dynamicDeviceClaims.end()) {
-            std::string displayName = isDeviceSigned ? "" : lookupClaimDisplayName(requestedClaim.path);
+            std::string displayName = isDeviceSigned
+                    ? ""
+                    : lookupClaimDisplayName(requestedClaim.path, requestedClaim.pathIsWildcard);
             auto [newIt, _] = dynamicDeviceClaims.emplace(
                 joinedPath,
                 Claim(joinedPath, displayName, "", "", isDeviceSigned, /* omitValue = */ true)
@@ -395,8 +465,19 @@ Claim* Credential::findMatchingClaim(const DcqlRequestedClaim& requestedClaim) {
 
     auto ret = claims.find(joinedPath);
     if (ret != claims.end()) {
+        if (hasWildcardPathsMetadata) {
+            if (requestedClaim.hasAnyWildcardSegment()) {
+                if (wildcardPaths.find(joinedPath) == wildcardPaths.end()) {
+                    return nullptr;
+                }
+            } else if (requestedClaim.hasLiteralNullStringSegment()) {
+                if (wildcardPaths.find(joinedPath) != wildcardPaths.end()) {
+                    return nullptr;
+                }
+            }
+        }
         // Perform value matching, if requested
-        if (!requestedClaim.values.empty()) {
+        if (requestedClaim.hasValuesConstraint) {
             const std::vector<std::string>& values = requestedClaim.values;
             if (std::find(values.begin(), values.end(), ret->second.matchValue) == values.end()) {
                 return nullptr;
@@ -405,7 +486,7 @@ Claim* Credential::findMatchingClaim(const DcqlRequestedClaim& requestedClaim) {
         return &(ret->second);
     }
 
-    if (!requestedClaim.values.empty()) {
+    if (requestedClaim.hasValuesConstraint) {
         return nullptr;
     }
 
@@ -462,7 +543,11 @@ void Combination::addToCredmanPicker(const Request& request) const {
     uint32_t credmanRuntimeVersion = 0;
     GetWasmVersion(&credmanRuntimeVersion);
 
-    std::string setIdStr = std::to_string(combinationNumber) + " " + request.protocol;
+    std::string prefix = std::to_string(combinationNumber);
+    if (request.requestIndex > 0) {
+        prefix += "@" + std::to_string(request.requestIndex);
+    }
+    std::string setIdStr = prefix + " " + request.protocol;
     char* setId = strdup(setIdStr.c_str());
     int setLength = elements.size();
 
@@ -475,7 +560,7 @@ void Combination::addToCredmanPicker(const Request& request) const {
         for (const auto& match: element.matches) {
             Credential *credential = match.credential;
             std::string entryIdStr =
-                    std::to_string(combinationNumber) + " " + request.protocol + " " +
+                    prefix + " " + request.protocol + " " +
                     credential->documentId;
             char *entryId = (char *) strdup(entryIdStr.c_str());
 

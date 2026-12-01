@@ -202,8 +202,12 @@ private suspend fun digitalCredentialsOpenID4VPProtocol(
         val requesterIdentities = mutableListOf<RequesterIdentity>()
         val req = when (protocol) {
             "openid4vp-v1-unsigned" -> {
-                require(!data.containsKey("request") && !data.containsKey("signatures")) {
-                    "invalid_request: unsigned request must not contain 'request' or 'signatures'"
+                require(
+                    !data.containsKey("request") &&
+                        !data.containsKey("signatures") &&
+                        !data.containsKey("payload")
+                ) {
+                    "invalid_request: unsigned request must not contain 'request', 'signatures', or 'payload'"
                 }
                 data
             }

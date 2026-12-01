@@ -707,11 +707,16 @@ class OpenID4VPOriginBindingTest {
         )
         val multisignedWrapped = buildJsonObject { put("request", multisignedBare) }
         val unsignedPlain = buildRequestClaims(responseMode = "dc_api", clientId = null)
+        val unsignedWithPayload = buildJsonObject {
+            put("payload", buildRequestClaims(responseMode = "dc_api", clientId = null).toString().encodeToByteArray().toBase64Url())
+            put("dcql_query", unsignedPlain["dcql_query"]!!)
+        }
 
         // Signed / multisigned shapes passed under openid4vp-v1-unsigned
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-unsigned", signedCompact, BANK_ORIGIN)
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-unsigned", multisignedBare, BANK_ORIGIN)
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-unsigned", multisignedWrapped, BANK_ORIGIN)
+        assertRejectedBeforeConsent(fixture, "openid4vp-v1-unsigned", unsignedWithPayload, BANK_ORIGIN)
 
         // Unsigned / multisigned shapes passed under openid4vp-v1-signed
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-signed", unsignedPlain, BANK_ORIGIN)

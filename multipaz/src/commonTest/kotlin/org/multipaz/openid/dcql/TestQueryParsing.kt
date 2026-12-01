@@ -1,11 +1,21 @@
 package org.multipaz.openid.dcql
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.multipaz.presentment.PrettyPrinter
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.RequestedClaim
+import org.multipaz.util.generateAllPaths
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -510,5 +520,77 @@ class TestQueryParsing {
                 """.trimIndent()
             )
         }
+    }
+
+    @Test
+    fun rejectsInvalidValuesAndPathsAndExcessiveNesting() {
+        val baseCredPrefix = """
+            "id": "pid",
+            "format": "dc+sd-jwt",
+            "meta": { "vct_values": ["urn:eudi:pid:1"] }
+        """.trimIndent()
+
+        // Non-primitive elements in values (object, array, null)
+        for (badValue in listOf("{}", "[]", "null")) {
+            assertFailsWith<IllegalArgumentException> {
+                DcqlQuery.fromJsonString(
+                    """
+                        {
+                          "credentials": [{
+                            $baseCredPrefix,
+                            "claims": [{"path": ["given_name"], "values": [$badValue]}]
+                          }]
+                        }
+                    """.trimIndent()
+                )
+            }
+        }
+
+        // Invalid path segments (boolean, negative integer, object)
+        for (badSeg in listOf("true", "-1", "{}")) {
+            assertFailsWith<IllegalArgumentException> {
+                DcqlQuery.fromJsonString(
+                    """
+                        {
+                          "credentials": [{
+                            $baseCredPrefix,
+                            "claims": [{"path": ["nationalities", $badSeg]}]
+                          }]
+                        }
+                    """.trimIndent()
+                )
+            }
+        }
+
+        // Deeply nested JSON passed directly to fromJson()
+        var nested: JsonElement = buildJsonArray { add("leaf") }
+        repeat(35) {
+            val inner = nested
+            nested = buildJsonObject { put("nested", inner) }
+        }
+        val deepQuery = buildJsonObject {
+            putJsonArray("credentials") {
+                add(
+                    Json.parseToJsonElement(
+                        """{$baseCredPrefix,"claims":[{"path":["given_name"]}]}"""
+                    )
+                )
+            }
+            put("extra", nested)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DcqlQuery.fromJson(deepQuery)
+        }
+    }
+
+    @Test
+    fun generateAllPathsEnforcesDepthAndCombinationCaps() {
+        assertFailsWith<IllegalArgumentException> {
+            List(33) { 1 }.generateAllPaths()
+        }
+        assertFailsWith<IllegalArgumentException> {
+            List(11) { 2 }.generateAllPaths() // 2^11 = 2048 > 1024
+        }
+        assertEquals(1024, List(10) { 2 }.generateAllPaths().size)
     }
 }

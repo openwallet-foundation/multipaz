@@ -50,13 +50,14 @@ To restrict presentation of a pass to authorized relying parties, issuers may
 specify `readerIdentifiers`.
 
 When `readerIdentifiers` is present, the wallet ensures the pass is only
-disclosed to readers using reader authentication:
+disclosed to trusted readers using verified reader authentication:
 * During presentment (e.g., ISO/IEC 18013-5 or OpenID4VP), the reader provides
-  its X.509 certificate chain.
+  a signed request with its X.509 certificate chain, which the wallet verifies
+  both cryptographically and against its configured reader trust store.
 * The wallet extracts the Authority Key Identifier (AKI) extension (OID
-  `2.5.29.35`) from the certificates in the reader's certificate chain.
-* The pass is only matched and presented if at least one AKI in the reader's
-  certificate chain matches one of the byte strings in `readerIdentifiers`.
+  `2.5.29.35`) from the certificates in the trusted reader's certificate chain.
+* The pass is only matched and presented if at least one AKI in the trusted
+  reader's certificate chain matches one of the byte strings in `readerIdentifiers`.
 
 If `readerIdentifiers` is omitted or empty, the pass is accessible to any
 requesting reader (subject to platform user authentication and holder consent).
