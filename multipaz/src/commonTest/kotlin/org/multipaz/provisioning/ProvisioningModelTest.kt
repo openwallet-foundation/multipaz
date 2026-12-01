@@ -17,7 +17,9 @@ import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.RawCbor
 import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseLabel
@@ -32,25 +34,25 @@ import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.document.DocumentStore
-import org.multipaz.document.NameSpacedData
 import org.multipaz.document.buildDocumentStore
 import org.multipaz.mdoc.credential.KeyBoundMdocCredential
-import org.multipaz.mdoc.mso.MobileSecurityObjectGenerator
-import org.multipaz.mdoc.mso.StaticAuthDataGenerator
-import org.multipaz.mdoc.util.MdocUtil
+import org.multipaz.mdoc.credential.KeylessMdocCredential
+import org.multipaz.mdoc.issuersigned.buildIssuerNamespaces
+import org.multipaz.mdoc.mso.MobileSecurityObject
 import org.multipaz.prompt.PromptModel
 import org.multipaz.provisioning.openid4vci.OpenID4VCIBackend
 import org.multipaz.provisioning.openid4vci.OpenID4VCIClientPreferences
+import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.KeyAttestation
 import org.multipaz.securearea.SecureArea
 import org.multipaz.securearea.SecureAreaRepository
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.Storage
 import org.multipaz.storage.ephemeral.EphemeralStorage
-import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -59,6 +61,7 @@ import kotlin.test.fail
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
 
 class ProvisioningModelTest {
     private lateinit var storage: Storage
@@ -514,6 +517,192 @@ class ProvisioningModelTest {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun invalidCredentialAbortsKeyBoundAndCleansUp() = runTest {
+        val client = object : ProvisioningClient {
+            override suspend fun getMetadata() = ProvisioningMetadata(
+                url = "https://issuer.example",
+                display = Display("Test Issuer", null),
+                credentials = mapOf(
+                    "testId" to CredentialMetadata(
+                        display = Display("Test Document", null),
+                        format = CredentialFormat.Mdoc(TestProvisioningClient.DOCTYPE),
+                        keyBindingType = KeyBindingType.Attestation(Algorithm.ESP256),
+                        maxBatchSize = 2
+                    )
+                )
+            )
+
+            override suspend fun getAuthorizationChallenges() = listOf<AuthorizationChallenge>()
+            override suspend fun authorize(response: AuthorizationResponse) {}
+            override suspend fun getAuthorizationData(): ByteString? = null
+            override suspend fun getKeyBindingChallenge() = "challenge"
+            override suspend fun obtainCredentials(keyInfo: KeyBindingInfo): Credentials {
+                val attestations = (keyInfo as KeyBindingInfo.Attestation).attestations
+                return Credentials(
+                    certifications = attestations.map {
+                        CredentialCertification(it.credentialId, ByteString(byteArrayOf(0x01, 0x02, 0x03)))
+                    },
+                    display = Display("Document Title", null)
+                )
+            }
+        }
+        val err = assertFailsWith<IllegalStateException> {
+            model.launch(UnconfinedTestDispatcher(testScheduler)) { client }.await()
+        }
+        assertTrue(err.message!!.contains("failed validation"), "Unexpected error: ${err.message}")
+        assertTrue(documentStore.listDocumentIds().isEmpty())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun invalidCredentialAbortsKeyless() = runTest {
+        val client = object : ProvisioningClient {
+            override suspend fun getMetadata() = ProvisioningMetadata(
+                url = "https://issuer.example",
+                display = Display("Test Issuer", null),
+                credentials = mapOf(
+                    "testId" to CredentialMetadata(
+                        display = Display("Test Document", null),
+                        format = CredentialFormat.Mdoc(TestProvisioningClient.DOCTYPE),
+                        keyBindingType = KeyBindingType.Keyless,
+                        maxBatchSize = 1
+                    )
+                )
+            )
+
+            override suspend fun getAuthorizationChallenges() = listOf<AuthorizationChallenge>()
+            override suspend fun authorize(response: AuthorizationResponse) {}
+            override suspend fun getAuthorizationData(): ByteString? = null
+            override suspend fun getKeyBindingChallenge(): String =
+                throw IllegalStateException("unexpected key binding challenge")
+
+            override suspend fun obtainCredentials(keyInfo: KeyBindingInfo): Credentials =
+                Credentials(
+                    certifications = listOf(
+                        CredentialCertification("keyless", ByteString(byteArrayOf(0x01, 0x02, 0x03)))
+                    ),
+                    display = Display("Document Title", null)
+                )
+        }
+        val err = assertFailsWith<IllegalStateException> {
+            model.launch(UnconfinedTestDispatcher(testScheduler)) { client }.await()
+        }
+        assertTrue(err.message!!.contains("failed validation"), "Unexpected error: ${err.message}")
+        assertTrue(documentStore.listDocumentIds().isEmpty())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun invalidCredentialOnRefreshCleansUpPendingAndPreservesCertified() = runTest {
+        var issueCredentials = false
+        var failSecondCredential = false
+        val client = object : ProvisioningClient {
+            val pending = mutableListOf<CredentialKeyAttestation>()
+
+            override suspend fun getMetadata() = ProvisioningMetadata(
+                url = "https://issuer.example",
+                display = Display("Test Issuer", null),
+                credentials = mapOf(
+                    "testId" to CredentialMetadata(
+                        display = Display("Test Document", null),
+                        format = CredentialFormat.Mdoc(TestProvisioningClient.DOCTYPE),
+                        keyBindingType = KeyBindingType.Attestation(Algorithm.ESP256),
+                        maxBatchSize = 2
+                    )
+                )
+            )
+
+            override suspend fun getAuthorizationChallenges() = listOf<AuthorizationChallenge>()
+            override suspend fun authorize(response: AuthorizationResponse) {}
+            override suspend fun getAuthorizationData(): ByteString? = null
+            override suspend fun getKeyBindingChallenge() = "challenge"
+            override suspend fun obtainCredentials(keyInfo: KeyBindingInfo): Credentials {
+                pending.addAll((keyInfo as KeyBindingInfo.Attestation).attestations)
+                if (!issueCredentials) {
+                    return Credentials(listOf(), null)
+                }
+                val validCreds = generateTestMDoc(
+                    docType = TestProvisioningClient.DOCTYPE,
+                    credentialIds = pending.map { it.credentialId },
+                    publicKeys = pending.map { it.keyAttestation.ecPublicKey }
+                )
+                return if (!failSecondCredential) {
+                    validCreds
+                } else {
+                    Credentials(
+                        certifications = listOf(
+                            validCreds.certifications[0],
+                            CredentialCertification(
+                                validCreds.certifications[1].credentialId,
+                                ByteString(byteArrayOf(0x01, 0x02, 0x03))
+                            )
+                        ),
+                        display = validCreds.display
+                    )
+                }.also {
+                    pending.clear()
+                }
+            }
+        }
+        val doc = model.launch(UnconfinedTestDispatcher(testScheduler)) { client }.await()
+        assertFalse(doc.provisioned)
+        assertEquals(2, doc.getCredentials().size)
+
+        issueCredentials = true
+        failSecondCredential = true
+        assertFailsWith<IllegalStateException> {
+            model.launch(UnconfinedTestDispatcher(testScheduler), doc) { client }.await()
+        }
+        val remaining = doc.getCredentials()
+        assertEquals(1, remaining.size)
+        assertTrue(remaining.first().isCertified)
+    }
+
+    @Test
+    fun credentialCertifyRollsBackOnInvalidIssuerData() = runTest {
+        val doc = documentStore.createDocument()
+        val replacement = KeyBoundMdocCredential.create(
+            document = doc,
+            asReplacementForIdentifier = null,
+            domain = "mdoc",
+            secureArea = secureArea,
+            docType = TestProvisioningClient.DOCTYPE,
+            createKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256)
+        )
+        val replacementValid = generateTestMDoc(
+            docType = TestProvisioningClient.DOCTYPE,
+            credentialIds = listOf(replacement.identifier),
+            publicKeys = listOf(replacement.getAttestation().ecPublicKey)
+        )
+        replacement.certify(replacementValid.certifications.first().issuerData)
+
+        val cred = KeyBoundMdocCredential.create(
+            document = doc,
+            asReplacementForIdentifier = replacement.identifier,
+            domain = "mdoc",
+            secureArea = secureArea,
+            docType = TestProvisioningClient.DOCTYPE,
+            createKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256)
+        )
+        assertFailsWith<Exception> {
+            cred.certify(ByteString(byteArrayOf(0x01, 0x02, 0x03)))
+        }
+        assertFalse(cred.isCertified)
+        assertFailsWith<IllegalStateException> { cred.issuerProvidedData }
+        assertTrue(replacement in doc.getCredentials())
+
+        val valid = generateTestMDoc(
+            docType = TestProvisioningClient.DOCTYPE,
+            credentialIds = listOf(cred.identifier),
+            publicKeys = listOf(cred.getAttestation().ecPublicKey)
+        )
+        cred.certify(valid.certifications.first().issuerData)
+        assertTrue(cred.isCertified)
+        assertFalse(replacement in doc.getCredentials())
+    }
+
     companion object {
         // TODO: move to some shared test utility?
         suspend fun generateTestMDoc(
@@ -521,10 +710,7 @@ class ProvisioningModelTest {
             credentialIds: List<String>,
             publicKeys: List<EcPublicKey>
         ): Credentials {
-            val now = Clock.System.now()
-            val nameSpacedData = NameSpacedData.Builder()
-                .putEntryString("ns", "name", "value")
-                .build()
+            val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
 
             // Generate an MSO and issuer-signed data for these authentication keys.
             val validFrom = now - 1.days
@@ -540,28 +726,25 @@ class ProvisioningModelTest {
                 validUntil = validUntil
             ).build()
             val credentials = publicKeys.map { publicKey ->
-                val msoGenerator = MobileSecurityObjectGenerator(
-                    Algorithm.SHA256,
-                    docType,
-                    publicKey
-                )
-                msoGenerator.setValidityInfo(now, now, now + 30.days, null)
-                val issuerNameSpaces = MdocUtil.generateIssuerNameSpaces(
-                    nameSpacedData,
-                    Random,
-                    16,
-                    null
-                )
-                for (nameSpaceName in issuerNameSpaces.keys) {
-                    val digests = MdocUtil.calculateDigestsForNameSpace(
-                        nameSpaceName,
-                        issuerNameSpaces,
-                        Algorithm.SHA256
-                    )
-                    msoGenerator.addDigestIdsForNamespace(nameSpaceName, digests)
+                val issuerNamespaces = buildIssuerNamespaces {
+                    addNamespace("ns") {
+                        addDataElement("name", "value".toDataItem())
+                    }
                 }
-                val mso = msoGenerator.generate()
-                val taggedEncodedMso = Cbor.encode(Tagged(24, Bstr(mso)))
+                val mso = MobileSecurityObject(
+                    version = "1.0",
+                    docType = docType,
+                    signedAt = now,
+                    validFrom = now,
+                    validUntil = now + 30.days,
+                    expectedUpdate = null,
+                    digestAlgorithm = Algorithm.SHA256,
+                    valueDigests = issuerNamespaces.getValueDigests(Algorithm.SHA256),
+                    deviceKey = publicKey,
+                    deviceKeyAuthorizedNamespaces = emptyList(),
+                    deviceKeyAuthorizedDataElements = emptyMap(),
+                )
+                val taggedEncodedMso = Cbor.encode(Tagged(24, Bstr(Cbor.encode(mso.toDataItem()))))
 
                 // IssuerAuth is a COSE_Sign1 where payload is MobileSecurityObjectBytes
                 //
@@ -590,10 +773,12 @@ class ProvisioningModelTest {
                     ).toDataItem()
                 )
                 ByteString(
-                    StaticAuthDataGenerator(
-                        MdocUtil.stripIssuerNameSpaces(issuerNameSpaces, null),
-                        encodedIssuerAuth
-                    ).generate()
+                    Cbor.encode(
+                        buildCborMap {
+                            put("nameSpaces", issuerNamespaces.toDataItem())
+                            put("issuerAuth", RawCbor(encodedIssuerAuth))
+                        }
+                    )
                 )
             }
             return Credentials(

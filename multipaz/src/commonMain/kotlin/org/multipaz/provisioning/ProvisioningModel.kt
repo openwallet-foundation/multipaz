@@ -517,10 +517,18 @@ private suspend fun requestCredentials(
                 for (warning in validationResult.warnings) {
                     Logger.w(TAG, "Validation warning on credential '${pendingCredential.identifier}': ${warning.message}")
                 }
-                for (error in validationResult.errors) {
-                    Logger.e(TAG, "Validation error on credential '${pendingCredential.identifier}': ${error.message}")
+                if (validationResult.hasErrors) {
+                    for (error in validationResult.errors) {
+                        Logger.e(
+                            TAG,
+                            "Validation error on credential '${pendingCredential.identifier}': ${error.message}"
+                        )
+                    }
+                    throw IllegalStateException(
+                        "Credential '${pendingCredential.identifier}' failed validation: " +
+                            validationResult.errors.joinToString("; ") { it.message }
+                    )
                 }
-                // TODO: Consider being stricter and aborting provisioning / throwing on validation errors.
                 pendingCredential.certify(issuerData)
 
                 documentProvisioningHandler.updateDocument(
@@ -556,9 +564,6 @@ private suspend fun requestCredentials(
             if (pendingCredentials.isNotEmpty()) {
                 onRequestingCredentials()
                 val credentials = provisioningClient.obtainCredentials(keyInfo)
-                // If we successfully sent keys to the server, we should not unconditionally clean
-                // them up on error if we are past this point.
-                pendingCredentials = listOf()
 
                 val credentialData = credentials.certifications
                 numCredentialsFetched = credentialData.size
@@ -578,15 +583,22 @@ private suspend fun requestCredentials(
                         for (warning in validationResult.warnings) {
                             Logger.w(TAG, "Validation warning on credential '$credentialId': ${warning.message}")
                         }
-                        for (error in validationResult.errors) {
-                            Logger.e(TAG, "Validation error on credential '$credentialId': ${error.message}")
+                        if (validationResult.hasErrors) {
+                            for (error in validationResult.errors) {
+                                Logger.e(TAG, "Validation error on credential '$credentialId': ${error.message}")
+                            }
+                            throw IllegalStateException(
+                                "Credential '$credentialId' failed validation: " +
+                                    validationResult.errors.joinToString("; ") { it.message }
+                            )
                         }
-                        // TODO: Consider being stricter and aborting provisioning / throwing on validation errors.
                         pendingCredential.certify(credentialData)
+                        pendingCredentials = pendingCredentials.filter { it != pendingCredential }
                         val domainList = credentialsFetched.getOrPut(key = pendingCredential.domain) { mutableListOf() }
                         domainList.add(EventProvisioningCredentialData(credentialData))
                     }
                 }
+                pendingCredentials = listOf()
                 documentProvisioningHandler.updateDocument(
                     document = document,
                     display = credentials.display,

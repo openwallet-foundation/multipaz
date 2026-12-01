@@ -16,7 +16,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -1474,11 +1476,468 @@ class OpenID4VCIProvisioningClientTest {
     }
 
     @Test
+    fun oauthResponseValidatesRfc9207IssParameter() = runTest {
+        suspend fun runAuthResponse(
+            issSupported: Boolean,
+            redirectQuery: String,
+        ) {
+            val mockEngine = MockEngine { request ->
+                when (request.url.toString()) {
+                    "https://issuer.example/.well-known/openid-credential-issuer" -> respond(
+                        content = buildIssuerMetadataJson().toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                    "https://issuer.example/.well-known/oauth-authorization-server" -> respond(
+                        content = buildJsonObject {
+                            put("issuer", "https://issuer.example")
+                            put("authorization_endpoint", "https://issuer.example/authorize")
+                            put("token_endpoint", "https://issuer.example/token")
+                            put("pushed_authorization_request_endpoint", "https://issuer.example/par")
+                            put("authorization_response_iss_parameter_supported", issSupported)
+                            putJsonArray("token_endpoint_auth_methods_supported") {
+                                add(JsonPrimitive("attest_jwt_client_auth"))
+                            }
+                        }.toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                    "https://issuer.example/par" -> respond(
+                        content = """{"request_uri":"urn:example:par1","expires_in":60}""",
+                        status = HttpStatusCode.Created,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                    "https://issuer.example/token" -> respond(
+                        content = """{"access_token":"at-1","expires_in":3600}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                    else -> error("Unexpected HTTP request to ${request.url}")
+                }
+            }
+            val offerJson = """
+                {
+                  "credential_issuer": "https://issuer.example",
+                  "credential_configuration_ids": ["mDL"],
+                  "grants": { "authorization_code": {} }
+                }
+            """.trimIndent()
+            val offerUri = "openid-credential-offer://?credential_offer=${offerJson.encodeURLParameter()}"
+            withContext(testEnvironment(HttpClient(mockEngine))) {
+                val client = OpenID4VCI.createClientFromOffer(offerUri, clientPreferences)
+                val oauth = client.getAuthorizationChallenges().single()
+                    as org.multipaz.provisioning.AuthorizationChallenge.OAuth
+                client.authorize(
+                    org.multipaz.provisioning.AuthorizationResponse.OAuth(
+                        id = oauth.id,
+                        parameterizedRedirectUrl =
+                            "https://example.com/redirect?state=${oauth.state}&$redirectQuery"
+                    )
+                )
+            }
+        }
+
+        // Missing iss when supported -> rejected
+        assertFailsWith<IllegalStateException> {
+            runAuthResponse(issSupported = true, redirectQuery = "code=c1")
+        }
+        // Mismatched iss -> rejected regardless of metadata flag
+        assertFailsWith<IllegalStateException> {
+            runAuthResponse(issSupported = true, redirectQuery = "code=c1&iss=https://evil.example")
+        }
+        assertFailsWith<IllegalStateException> {
+            runAuthResponse(issSupported = false, redirectQuery = "code=c1&iss=https://evil.example")
+        }
+        // Matching iss when supported -> accepted
+        runAuthResponse(
+            issSupported = true,
+            redirectQuery = "code=c1&iss=${"https://issuer.example".encodeURLParameter()}"
+        )
+        // Missing iss when not advertised -> accepted
+        runAuthResponse(issSupported = false, redirectQuery = "code=c1")
+    }
+
+    @Test
+    fun parAndTokenResourceLocationsCountAndRefreshBinding() = runTest {
+        var parResource: String? = null
+        var parAuthDetails: String? = null
+        var tokenResource: String? = null
+        var returnBadLocations = false
+        var returnSwitchedConfig = false
+        var credentialCountToReturn = 1
+
+        val mockEngine = MockEngine { request ->
+            when (request.url.toString()) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> {
+                    val base = buildIssuerMetadataJson(nonceEndpoint = "https://issuer.example/nonce")
+                    val configs = buildJsonObject {
+                        base["credential_configurations_supported"]!!.jsonObject.forEach { (k, v) -> put(k, v) }
+                        put("mDL_alt", base["credential_configurations_supported"]!!.jsonObject["mDL"]!!)
+                    }
+                    respond(
+                        content = buildJsonObject {
+                            base.forEach { (k, v) -> put(k, v) }
+                            put("credential_configurations_supported", configs)
+                        }.toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/.well-known/oauth-authorization-server" -> respond(
+                    content = buildAuthorizationMetadataJson(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://issuer.example/par" -> {
+                    val form = request.body.toByteArray().decodeToString().parseUrlEncodedParameters()
+                    parResource = form["resource"]
+                    parAuthDetails = form["authorization_details"]
+                    respond(
+                        content = """{"request_uri":"urn:example:par1","expires_in":60}""",
+                        status = HttpStatusCode.Created,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/token" -> {
+                    val form = request.body.toByteArray().decodeToString().parseUrlEncodedParameters()
+                    tokenResource = form["resource"]
+                    val grantType = form["grant_type"]
+                    val locationsUrl = if (returnBadLocations) {
+                        "https://other.example"
+                    } else {
+                        "https://issuer.example"
+                    }
+                    val respConfig = if (returnSwitchedConfig) "mDL_alt" else "mDL"
+                    respond(
+                        content = """
+                            {
+                              "access_token": "at-$grantType",
+                              "expires_in": 1,
+                              "refresh_token": "rt-1",
+                              "authorization_details": [
+                                {
+                                  "type": "openid_credential",
+                                  "credential_configuration_id": "$respConfig",
+                                  "credential_identifiers": ["id-1"],
+                                  "locations": ["$locationsUrl"]
+                                }
+                              ]
+                            }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/nonce" -> respond(
+                    content = """{"c_nonce":"nonce-1"}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://issuer.example/credential" -> {
+                    val credsJson = buildString {
+                        append("""{"credentials":[""")
+                        repeat(credentialCountToReturn) { idx ->
+                            if (idx > 0) append(',')
+                            append("""{"credential":"bWRsLWNib3I"}""")
+                        }
+                        append("]}")
+                    }
+                    respond(
+                        content = credsJson,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                else -> error("Unexpected HTTP request to ${request.url}")
+            }
+        }
+
+        val offerJson = """
+            {
+              "credential_issuer": "https://issuer.example",
+              "credential_configuration_ids": ["mDL"],
+              "grants": { "authorization_code": {} }
+            }
+        """.trimIndent()
+        val offerUri = "openid-credential-offer://?credential_offer=${offerJson.encodeURLParameter()}"
+
+        withContext(testEnvironment(HttpClient(mockEngine))) {
+            // 1. Unknown configurationId in offer rejected
+            val badConfigOffer = """
+                {
+                  "credential_issuer": "https://issuer.example",
+                  "credential_configuration_ids": ["unknown_config"],
+                  "grants": { "authorization_code": {} }
+                }
+            """.trimIndent()
+            assertFailsWith<IllegalStateException> {
+                OpenID4VCI.createClientFromOffer(
+                    "openid-credential-offer://?credential_offer=${badConfigOffer.encodeURLParameter()}",
+                    clientPreferences
+                )
+            }
+
+            // 2. Valid auth_code PAR & token include resource + locations
+            val client = OpenID4VCI.createClientFromOffer(offerUri, clientPreferences)
+            val oauth = client.getAuthorizationChallenges().single()
+                as org.multipaz.provisioning.AuthorizationChallenge.OAuth
+            assertEquals("https://issuer.example", parResource)
+            val parDetailsArr = Json.parseToJsonElement(parAuthDetails!!).jsonArray
+            val parLocations = parDetailsArr.single().jsonObject["locations"]!!.jsonArray
+            assertEquals("https://issuer.example", parLocations.single().jsonPrimitive.content)
+
+            client.authorize(
+                org.multipaz.provisioning.AuthorizationResponse.OAuth(
+                    id = oauth.id,
+                    parameterizedRedirectUrl = "https://example.com/redirect?code=c1&state=${oauth.state}"
+                )
+            )
+            assertEquals("https://issuer.example", tokenResource)
+
+            // 3. Returning fewer credentials than attested keys throws
+            client.getKeyBindingChallenge()
+            val key1 = secureArea.createKey(alias = null, createKeySettings = CreateKeySettings())
+            val key2 = secureArea.createKey(alias = null, createKeySettings = CreateKeySettings())
+            credentialCountToReturn = 1
+            val countErr = assertFailsWith<IllegalStateException> {
+                client.obtainCredentials(
+                    KeyBindingInfo.Attestation(
+                        listOf(
+                            CredentialKeyAttestation("c1", key1.attestation),
+                            CredentialKeyAttestation("c2", key2.attestation)
+                        )
+                    )
+                )
+            }
+            assertTrue(countErr.message!!.contains("Issuer returned 1 credentials, expected 2"))
+
+            // 4. Token refresh cannot switch credential_configuration_id (expires_in=1 triggers refresh)
+            returnSwitchedConfig = true
+            val switchErr = assertFailsWith<IllegalStateException> {
+                client.obtainCredentials(
+                    KeyBindingInfo.Attestation(
+                        listOf(CredentialKeyAttestation("c1", key1.attestation))
+                    )
+                )
+            }
+            assertTrue(switchErr.message!!.contains("switched credential_configuration_id"))
+
+            // 5. Token response with mismatched authorization_details locations fails
+            returnSwitchedConfig = false
+            returnBadLocations = true
+            val locErr = assertFailsWith<IllegalStateException> {
+                client.obtainCredentials(
+                    KeyBindingInfo.Attestation(
+                        listOf(CredentialKeyAttestation("c1", key1.attestation))
+                    )
+                )
+            }
+            assertTrue(locErr.message!!.contains("does not include issuer"))
+        }
+    }
+
+    @Test
+    fun offerAndImageFetchEnforceUrlsRedirectsSizesAndLazyLoading() = runTest {
+        val fetchedUrls = mutableListOf<String>()
+        val pngStub = ByteArray(16) { it.toByte() }
+        val mockEngine = MockEngine { request ->
+            val url = request.url.toString()
+            fetchedUrls.add(url)
+            when (url) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> {
+                    val base = buildIssuerMetadataJson()
+                    val mDLConfig = base["credential_configurations_supported"]!!.jsonObject["mDL"]!!.jsonObject
+                    val withImages = buildJsonObject {
+                        base.forEach { (k, v) -> put(k, v) }
+                        putJsonObject("credential_configurations_supported") {
+                            putJsonObject("mDL") {
+                                mDLConfig.forEach { (k, v) -> put(k, v) }
+                                putJsonArray("display") {
+                                    addJsonObject {
+                                        put("name", "mDL")
+                                        put("locale", "en-US")
+                                        putJsonObject("logo") {
+                                            put("uri", "https://cdn.example/mdl-logo.png")
+                                        }
+                                    }
+                                }
+                            }
+                            putJsonObject("unused_other") {
+                                mDLConfig.forEach { (k, v) -> put(k, v) }
+                                putJsonArray("display") {
+                                    addJsonObject {
+                                        put("name", "Other")
+                                        put("locale", "en-US")
+                                        putJsonObject("logo") {
+                                            put("uri", "https://unreached.example/other.png")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    respond(
+                        content = withImages.toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/.well-known/oauth-authorization-server" -> respond(
+                    content = buildAuthorizationMetadataJson(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://cdn.example/mdl-logo.png" -> respond(
+                    content = pngStub,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "image/png")
+                )
+                "https://cdn.example/redirect-to-loopback" -> respond(
+                    content = ByteArray(0),
+                    status = HttpStatusCode.Found,
+                    headers = headersOf(HttpHeaders.Location, "https://127.0.0.1/internal.png")
+                )
+                "https://cdn.example/redirect-to-public" -> respond(
+                    content = ByteArray(0),
+                    status = HttpStatusCode.Found,
+                    headers = headersOf(HttpHeaders.Location, "https://cdn.example/mdl-logo.png")
+                )
+                "https://cdn.example/oversized.png" -> respond(
+                    content = ByteArray(2 * 1024 * 1024 + 1),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "image/png")
+                )
+                "https://issuer.example/oversized-offer" -> respond(
+                    content = "x".repeat(256 * 1024 + 1),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                else -> error("Unexpected HTTP request to $url")
+            }
+        }
+        val httpClient = HttpClient(mockEngine)
+
+        // 1. Both credential_offer and credential_offer_uri rejected
+        assertFailsWith<IllegalStateException> {
+            withContext(testEnvironment(httpClient)) {
+                OpenID4VCI.createClientFromOffer(
+                    "openid-credential-offer://?credential_offer=%7B%7D&credential_offer_uri=https%3A%2F%2Fissuer.example%2Fo",
+                    clientPreferences
+                )
+            }
+        }
+
+        // 2. Disallowed offer URIs & oversized offer rejected
+        val badOfferUris = listOf(
+            "http://issuer.example/offer",
+            "https://127.0.0.1/offer",
+            "https://169.254.169.254/latest/meta-data",
+            "https://[::1]/offer",
+            "https://issuer.example/oversized-offer",
+        )
+        withContext(testEnvironment(httpClient)) {
+            for (badUri in badOfferUris) {
+                assertFailsWith<IllegalStateException>("Expected rejection for $badUri") {
+                    OpenID4VCI.createClientFromOffer(
+                        "openid-credential-offer://?credential_offer_uri=${badUri.encodeURLParameter()}",
+                        clientPreferences
+                    )
+                }
+            }
+            assertFalse(fetchedUrls.any { it.contains("127.0.0.1") || it.contains("169.254") || it.contains("::1") })
+        }
+
+        // 3. Lazy loading fetches only selected config's image, not unused configs
+        val mDlOffer = """
+            {
+              "credential_issuer": "https://issuer.example",
+              "credential_configuration_ids": ["mDL"],
+              "grants": { "authorization_code": {} }
+            }
+        """.trimIndent()
+        withContext(testEnvironment(httpClient)) {
+            val client = OpenID4VCI.createClientFromOffer(
+                "openid-credential-offer://?credential_offer=${mDlOffer.encodeURLParameter()}",
+                clientPreferences
+            )
+            assertNotNull(client.getMetadata().credentials["mDL"]?.display?.logo)
+            assertTrue("https://cdn.example/mdl-logo.png" in fetchedUrls)
+            assertFalse("https://unreached.example/other.png" in fetchedUrls)
+        }
+
+        // 4. External image redirect & size checks via IssuerConfiguration
+        val jsonParsing = JsonParsing("Test")
+        assertFailsWith<IllegalStateException> {
+            jsonParsing.readBoundedBytes(
+                httpClient = httpClient,
+                uri = "https://cdn.example/redirect-to-loopback",
+                maxBytes = MAX_OPENID4VCI_IMAGE_BYTES,
+                label = "Display image",
+                validateRedirectTarget = true
+            )
+        }
+        assertFalse("https://127.0.0.1/internal.png" in fetchedUrls)
+
+        val validRedirected = jsonParsing.readBoundedBytes(
+            httpClient = httpClient,
+            uri = "https://cdn.example/redirect-to-public",
+            maxBytes = MAX_OPENID4VCI_IMAGE_BYTES,
+            label = "Display image",
+            validateRedirectTarget = true
+        )
+        assertEquals(pngStub.toList(), validRedirected!!.toList())
+
+        assertFailsWith<IllegalStateException> {
+            jsonParsing.readBoundedBytes(
+                httpClient = httpClient,
+                uri = "https://cdn.example/oversized.png",
+                maxBytes = MAX_OPENID4VCI_IMAGE_BYTES,
+                label = "Display image",
+                validateRedirectTarget = true
+            )
+        }
+    }
+
+    @Test
+    fun authorizationConfigurationAuthMethodPriorityAndFailClosed() = runTest {
+        suspend fun parseWithMethods(vararg methods: String): AuthorizationConfiguration {
+            val metadata = buildJsonObject {
+                put("issuer", "https://issuer.example")
+                put("token_endpoint", "https://issuer.example/token")
+                putJsonArray("token_endpoint_auth_methods_supported") {
+                    for (m in methods) add(JsonPrimitive(m))
+                }
+            }
+            return AuthorizationConfiguration.get(
+                url = "https://issuer.example",
+                clientPreferences = clientPreferences,
+                authorizationServerMetadata = metadata
+            )
+        }
+
+        assertEquals(
+            ClientAuthenticationType.CLIENT_ATTESTATION,
+            parseWithMethods("none", "private_key_jwt", "attest_jwt_client_auth").clientAuthentication
+        )
+        assertEquals(
+            ClientAuthenticationType.CLIENT_ASSERTION,
+            parseWithMethods("none", "private_key_jwt").clientAuthentication
+        )
+        assertEquals(
+            ClientAuthenticationType.NONE,
+            parseWithMethods("none").clientAuthentication
+        )
+        assertFailsWith<IllegalStateException> {
+            parseWithMethods("client_secret_basic")
+        }
+    }
+
+    @Test
     fun originMatchesUrlValidatesOriginStrictly() {
         assertTrue(originMatchesUrl("https://issuer.example", "https://issuer.example"))
         assertTrue(originMatchesUrl("https://ISSUER.EXAMPLE", "https://issuer.example/tenant/v1"))
         assertTrue(originMatchesUrl("https://issuer.example:443", "https://issuer.example"))
-        assertTrue(originMatchesUrl("http://issuer.example:80", "http://issuer.example/path"))
+        assertFalse(originMatchesUrl("http://issuer.example:80", "http://issuer.example/path"))
         assertTrue(originMatchesUrl("https://issuer.example/", "https://issuer.example"))
 
         assertFalse(originMatchesUrl("https://issuer.example:8443", "https://issuer.example"))

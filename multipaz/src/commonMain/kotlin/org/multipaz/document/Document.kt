@@ -31,6 +31,7 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonPrimitive
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.buildCborMap
+import org.multipaz.crypto.X509CertChain
 import org.multipaz.documenttype.DocumentAttributeType
 import org.multipaz.documenttype.DocumentType
 import org.multipaz.documenttype.MdocPortraitEquivalenceData
@@ -181,6 +182,14 @@ class Document internal constructor(
      * Metadata if this document is imported from a [org.multipaz.mpzpass.MpzPass].
      */
     val mpzPassMetadata: MpzPassMetadata? get() = data.mpzPassMetadata
+
+    /**
+     * Issuer X.509 certificate chain if this document was imported from a signed [org.multipaz.mpzpass.MpzPass].
+     */
+    val mpzPassSignerCertChain: X509CertChain?
+        get() = data.mpzPassSignerCertChain?.let {
+            X509CertChain.fromDataItem(Cbor.decode(it.toByteArray()))
+        }
 
     /**
      * A list of reader identifiers for reader authentication.
@@ -358,7 +367,8 @@ class Document internal constructor(
                         ByteString(Cbor.encode(newData))
                     },
                     openID4VCIClaimDescriptions = data.openID4VCIClaimDescriptions,
-                    portraitEquivalenceData = data.portraitEquivalenceData
+                    portraitEquivalenceData = data.portraitEquivalenceData,
+                    mpzPassSignerCertChain = data.mpzPassSignerCertChain,
                 )
                 // Emit events only if something actually changed.
                 if (data != this.data) {
@@ -622,7 +632,10 @@ class Document internal constructor(
                 metadata = metadata,
                 tags = Tags.Editor(this@Document.tags._tags),
                 openID4VCIClaimDescriptions = openID4VCIClaimDescriptions,
-                portraitEquivalenceData = data.portraitEquivalenceData
+                portraitEquivalenceData = data.portraitEquivalenceData,
+                mpzPassSignerCertChain = data.mpzPassSignerCertChain?.let {
+                    X509CertChain.fromDataItem(Cbor.decode(it.toByteArray()))
+                },
             )
             editAction.invoke(editor)
             val newTagsData = if (editor.tags.tags.isEmpty()) {
@@ -648,7 +661,10 @@ class Document internal constructor(
                 metadata = editor.metadata?.serialize(),
                 tagsData = newTagsData?.let { ByteString(Cbor.encode(it)) },
                 openID4VCIClaimDescriptions = editor.openID4VCIClaimDescriptions.ifEmpty { null }?.encodeToCbor(),
-                portraitEquivalenceData = editor.portraitEquivalenceData
+                portraitEquivalenceData = editor.portraitEquivalenceData,
+                mpzPassSignerCertChain = editor.mpzPassSignerCertChain?.let {
+                    ByteString(Cbor.encode(it.toDataItem()))
+                },
             )
             // Emit events only if something actually changed.
             if (data != this.data) {
@@ -685,6 +701,8 @@ class Document internal constructor(
      * @property openID4VCIClaimDescriptions Descriptions of the claims in the document as provided by the issuer
      *  in its OpenID4VCI metadata.
      * @property portraitEquivalenceData The portrait equivalence data for this document, if any.
+     * @property mpzPassSignerCertChain The issuer certificate chain if imported from a signed
+     *  [org.multipaz.mpzpass.MpzPass].
      */
     class Editor internal constructor(
         var provisioned: Boolean,
@@ -702,7 +720,8 @@ class Document internal constructor(
         var metadata: AbstractDocumentMetadata?,
         val tags: Tags.Editor,
         var openID4VCIClaimDescriptions: List<OpenID4VCIClaimDescription> = emptyList(),
-        var portraitEquivalenceData: MdocPortraitEquivalenceData?
+        var portraitEquivalenceData: MdocPortraitEquivalenceData?,
+        var mpzPassSignerCertChain: X509CertChain? = null,
     )
 
     /**

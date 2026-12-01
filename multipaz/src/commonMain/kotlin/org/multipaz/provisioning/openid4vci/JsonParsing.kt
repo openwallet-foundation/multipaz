@@ -1,15 +1,29 @@
+// ByteReadChannel.readAvailable lives in io.ktor.utils.io; needed for bounded streaming reads.
+@file:Suppress("ForbiddenImport")
+
 package org.multipaz.provisioning.openid4vci
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.statement.readRawBytes
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLProtocol
+import io.ktor.http.parseUrl
+import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
@@ -17,11 +31,18 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.openid.claim.OpenID4VCIClaimDescription
 import org.multipaz.openid.claim.OpenID4VCIClaimDisplay
 import org.multipaz.provisioning.Display
-import org.multipaz.rpc.backend.BackendEnvironment
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "JsonParsing"
+internal const val MAX_OPENID4VCI_IMAGE_BYTES = 2 * 1024 * 1024
+internal const val MAX_OPENID4VCI_OFFER_BYTES = 256 * 1024
+private const val MAX_OPENID4VCI_REDIRECTS = 5
+private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
+private val SCHEME_PREFIX_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
+internal val OPENID4VCI_FETCH_TIMEOUT: Duration = 10.seconds
 
 internal open class JsonParsing(val source: String) {
     fun preferredAlgorithm(
@@ -67,6 +88,19 @@ internal open class JsonParsing(val source: String) {
             throw IllegalStateException("$source: $name must be a string")
         }
         return value.content
+    }
+
+    fun JsonObject.booleanOrNull(name: String): Boolean? {
+        val value = this[name] ?: return null
+        if (value is JsonNull) {
+            return null
+        }
+        val primitive = value as? JsonPrimitive
+        if (primitive == null || primitive.isString) {
+            throw IllegalStateException("$source: $name must be a boolean")
+        }
+        return primitive.booleanOrNull
+            ?: throw IllegalStateException("$source: $name must be a boolean")
     }
 
     fun JsonObject.integer(name: String): Int {
@@ -179,7 +213,8 @@ internal open class JsonParsing(val source: String) {
     suspend fun extractDisplay(
         element: JsonObject?,
         httpClient: HttpClient,
-        clientPreferences: OpenID4VCIClientPreferences
+        clientPreferences: OpenID4VCIClientPreferences,
+        fetchImages: Boolean = true,
     ): Display {
         val displayJson = element?.arrayOrNull("display")
         if (displayJson == null || displayJson.isEmpty()) {
@@ -210,17 +245,25 @@ internal open class JsonParsing(val source: String) {
         }
         return Display(
             text = bestMatch!!.string("name"),
-            logo = loadImage(
-                logoObj = bestMatch.objOrNull("logo"),
-                httpClient = httpClient
-            ),
+            logo = if (fetchImages) {
+                loadImage(
+                    logoObj = bestMatch.objOrNull("logo"),
+                    httpClient = httpClient
+                )
+            } else {
+                null
+            },
             description = bestMatch.stringOrNull("description"),
             backgroundColor = bestMatch.stringOrNull("background_color"),
             textColor = bestMatch.stringOrNull("text_color"),
-            backgroundImage = loadImage(
-                logoObj = bestMatch.objOrNull("background_image"),
-                httpClient = httpClient
-            )
+            backgroundImage = if (fetchImages) {
+                loadImage(
+                    logoObj = bestMatch.objOrNull("background_image"),
+                    httpClient = httpClient
+                )
+            } else {
+                null
+            }
         )
     }
 
@@ -231,16 +274,261 @@ internal open class JsonParsing(val source: String) {
         val uri = logoObj?.stringOrNull("uri") ?: return null
         if (uri.startsWith("data:")) {
             val start = uri.indexOf(",")
-            if (start > 0) {
-                return ByteString(uri.substring(start + 1).fromBase64())
+            if (start <= 0) {
+                throw IllegalStateException("$source: invalid data URI for display image")
             }
-        } else {
-            val response = httpClient.get(uri)
-            if (response.status == HttpStatusCode.OK) {
-                return ByteString(response.readRawBytes())
+            val base64Part = uri.substring(start + 1)
+            val maxEncodedLen = (MAX_OPENID4VCI_IMAGE_BYTES.toLong() * 4L) / 3L + 16L
+            if (base64Part.length > maxEncodedLen) {
+                throw IllegalStateException(
+                    "$source: inline image data URI exceeds maximum size ($MAX_OPENID4VCI_IMAGE_BYTES bytes)"
+                )
+            }
+            val decoded = base64Part.fromBase64()
+            if (decoded.size > MAX_OPENID4VCI_IMAGE_BYTES) {
+                throw IllegalStateException(
+                    "$source: inline image exceeds maximum size ($MAX_OPENID4VCI_IMAGE_BYTES bytes)"
+                )
+            }
+            return ByteString(decoded)
+        }
+        validateExternalHttpsUrl(uri, "$source display image URI")
+        val bytes = readBoundedBytes(
+            httpClient = httpClient,
+            uri = uri,
+            maxBytes = MAX_OPENID4VCI_IMAGE_BYTES,
+            label = "Display image",
+            throwOnNonOk = false,
+            validateRedirectTarget = true,
+        ) ?: return null
+        return ByteString(bytes)
+    }
+
+    internal fun validateHttpsUrl(uri: String, label: String) {
+        if (!uri.startsWith("https://", ignoreCase = true)) {
+            throw IllegalStateException("$label must use https: '$uri'")
+        }
+        val rawAuthority = uri.substringAfter("://")
+            .substringBefore("/")
+            .substringBefore("?")
+            .substringBefore("#")
+        if (rawAuthority.contains('@') || rawAuthority.contains('\\')) {
+            throw IllegalStateException("$label must not contain userinfo or backslashes")
+        }
+        val parsed = parseUrl(uri)
+            ?: throw IllegalStateException("$label is not a valid URL: '$uri'")
+        if (parsed.protocol != URLProtocol.HTTPS) {
+            throw IllegalStateException("$label must use https")
+        }
+        if (parsed.user != null || parsed.password != null) {
+            throw IllegalStateException("$label must not contain userinfo")
+        }
+        if (parsed.host.isEmpty()) {
+            throw IllegalStateException("$label must contain a non-empty host")
+        }
+    }
+
+    internal fun validateExternalHttpsUrl(uri: String, label: String) {
+        validateHttpsUrl(uri, label)
+        val parsed = parseUrl(uri)!!
+        val host = parsed.host.trim().trimStart('[').trimEnd(']').lowercase().substringBefore('%')
+        if (isDisallowedExternalHost(host)) {
+            throw IllegalStateException("$label targets a disallowed host '$host'")
+        }
+    }
+
+    internal suspend fun readBoundedBytes(
+        httpClient: HttpClient,
+        uri: String,
+        maxBytes: Int,
+        label: String,
+        throwOnNonOk: Boolean = true,
+        validateRedirectTarget: Boolean = false,
+        timeout: Duration = OPENID4VCI_FETCH_TIMEOUT,
+    ): ByteArray? = withContext(Dispatchers.Default) {
+        withTimeout(timeout) {
+            val fetchClient = if (validateRedirectTarget) {
+                httpClient.config { followRedirects = false }
+            } else {
+                httpClient
+            }
+            try {
+                var currentUri = uri
+                var redirects = 0
+                var done = false
+                var result: ByteArray? = null
+                while (!done) {
+                    var nextRedirectUri: String? = null
+                    result = fetchClient.prepareGet(currentUri).execute { response ->
+                        if (validateRedirectTarget && response.status.value in REDIRECT_STATUS_CODES) {
+                            if (redirects >= MAX_OPENID4VCI_REDIRECTS) {
+                                throw IllegalStateException(
+                                    "$label exceeded maximum redirects ($MAX_OPENID4VCI_REDIRECTS)"
+                                )
+                            }
+                            val location = response.headers[HttpHeaders.Location]?.trim()
+                            if (location.isNullOrEmpty()) {
+                                throw IllegalStateException("$label redirect response missing Location header")
+                            }
+                            val resolved = resolveRedirectUri(currentUri, location)
+                            validateExternalHttpsUrl(resolved, "$label redirect URL")
+                            nextRedirectUri = resolved
+                            return@execute null
+                        }
+                        if (validateRedirectTarget) {
+                            validateExternalHttpsUrl(
+                                response.call.request.url.toString(),
+                                "$label final URL"
+                            )
+                        }
+                        if (response.status != HttpStatusCode.OK) {
+                            if (throwOnNonOk) {
+                                throw IllegalStateException(
+                                    "Error retrieving $label from '$uri': ${response.status}"
+                                )
+                            }
+                            return@execute null
+                        }
+                        readResponseBodyBounded(
+                            response = response,
+                            maxBytes = maxBytes,
+                            label = label
+                        )
+                    }
+                    val redirectTarget = nextRedirectUri
+                    if (redirectTarget != null) {
+                        currentUri = redirectTarget
+                        redirects++
+                    } else {
+                        done = true
+                    }
+                }
+                result
+            } finally {
+                if (fetchClient !== httpClient) {
+                    fetchClient.close()
+                }
             }
         }
-        return null
+    }
+
+    private suspend fun readResponseBodyBounded(
+        response: HttpResponse,
+        maxBytes: Int,
+        label: String,
+    ): ByteArray {
+        val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        if (contentLength != null && contentLength > maxBytes) {
+            throw IllegalStateException("$label response exceeds maximum size ($maxBytes bytes)")
+        }
+        val channel = response.bodyAsChannel()
+        val out = ByteStringBuilder()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = try {
+                channel.readAvailable(buf, 0, buf.size)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw IllegalStateException("Failed reading $label response body", e)
+            }
+            if (read < 0) {
+                break
+            }
+            if (read == 0) {
+                continue
+            }
+            total += read
+            if (total > maxBytes) {
+                throw IllegalStateException("$label response exceeds maximum size ($maxBytes bytes)")
+            }
+            out.append(buf, 0, read)
+        }
+        return out.toByteString().toByteArray()
+    }
+
+    private fun resolveRedirectUri(currentUri: String, location: String): String {
+        if (SCHEME_PREFIX_REGEX.find(location) != null) {
+            return location
+        }
+        val base = parseUrl(currentUri)
+            ?: throw IllegalStateException("Invalid base URL '$currentUri'")
+        if (location.startsWith("//")) {
+            return "${base.protocol.name}:$location"
+        }
+        val baseOrigin = if (base.port == base.protocol.defaultPort) {
+            "${base.protocol.name}://${base.host}"
+        } else {
+            "${base.protocol.name}://${base.host}:${base.port}"
+        }
+        if (location.startsWith("/")) {
+            return "$baseOrigin$location"
+        }
+        if (location.startsWith("?") || location.startsWith("#")) {
+            return "$baseOrigin${base.encodedPath}$location"
+        }
+        val baseDir = base.encodedPath.substringBeforeLast('/', "")
+        return "$baseOrigin$baseDir/$location"
+    }
+
+    private fun isDisallowedExternalHost(host: String): Boolean {
+        if (host.isEmpty() ||
+            host == "localhost" ||
+            host.endsWith(".localhost") ||
+            host.endsWith(".local")
+        ) {
+            return true
+        }
+        // IPv6 addresses
+        if (':' in host) {
+            if (host == "::1" ||
+                host == "::" ||
+                host == "0:0:0:0:0:0:0:1" ||
+                host == "0:0:0:0:0:0:0:0" ||
+                host.startsWith("fe80:") ||
+                host.startsWith("fc") ||
+                host.startsWith("fd")
+            ) {
+                return true
+            }
+            if (host.startsWith("::ffff:")) {
+                val mappedV4 = host.removePrefix("::ffff:")
+                return isDisallowedExternalHost(mappedV4)
+            }
+            return false
+        }
+        // Reject integer/hex single-label IP encodings such as 2130706433 or 0x7f000001
+        if ('.' !in host) {
+            if (host.startsWith("0x") || host.all { it.isDigit() }) {
+                return true
+            }
+            return false
+        }
+        val parts = host.split('.')
+        if (parts.all { part -> part.isNotEmpty() && (part.all { it.isDigit() } || part.startsWith("0x")) }) {
+            if (parts.size != 4) {
+                return true
+            }
+            val octets = parts.map { part ->
+                val value = if (part.startsWith("0x")) null else part.toIntOrNull()
+                if (value == null || value !in 0..255) {
+                    return true
+                }
+                value
+            }
+            val a = octets[0]
+            val b = octets[1]
+            return a == 0 ||
+                a == 10 ||
+                a == 127 ||
+                (a == 100 && b in 64..127) ||
+                (a == 169 && b == 254) ||
+                (a == 172 && b in 16..31) ||
+                (a == 192 && b == 168) ||
+                a >= 224
+        }
+        return false
     }
 
 }

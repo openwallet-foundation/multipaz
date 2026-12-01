@@ -34,6 +34,7 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.credential.Credential
 import org.multipaz.credential.CredentialLoaderBuilder
+import org.multipaz.crypto.X509CertChain
 import org.multipaz.mdoc.credential.KeyBoundMdocCredential
 import org.multipaz.mdoc.credential.KeylessMdocCredential
 import org.multipaz.mpzpass.MpzPass
@@ -45,6 +46,7 @@ import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.securearea.software.SoftwareUserAuthType
 import org.multipaz.storage.NoRecordStorageException
 import org.multipaz.tags.Tags
+import org.multipaz.util.Logger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -342,33 +344,64 @@ class DocumentStore private constructor(
                 "No SoftwareSecureArea implementation found"
             )
 
-        val document = try {
-            val existingDocument = listDocuments().find { it.mpzPassId == mpzPass.uniqueId }
-            if (existingDocument != null) {
-                existingDocument.mpzPassVersion?.let { currentVersion ->
-                    if (currentVersion >= mpzPass.version) {
-                        throw ImportMpzPassException(
-                            "Pass already imported at version $currentVersion which is greater or equal to version ${mpzPass.version}"
-                        )
-                    }
-                }
-                existingDocument.getCredentials().forEach { credential ->
-                    credential.deleteCredential()
-                }
-                existingDocument
-            } else {
-                createDocument(
-                    displayName = mpzPass.name,
-                    typeDisplayName = mpzPass.typeName,
-                    cardArt = mpzPass.cardArt,
-                    readerIdentifiers = mpzPass.readerIdentifiers,
+        val existingDocument = listDocuments().find { it.mpzPassId == mpzPass.uniqueId }
+        val incomingSignerChain = mpzPass.issuerCertificateChain
+        if (incomingSignerChain != null) {
+            try {
+                incomingSignerChain.validate(
+                    validateValidity = false,
+                    validateCaValidity = false,
                 )
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                throw ImportMpzPassException("Invalid signer certificate chain on pass import", e)
             }
+        }
+        if (existingDocument != null) {
+            existingDocument.mpzPassVersion?.let { currentVersion ->
+                if (currentVersion >= mpzPass.version) {
+                    throw ImportMpzPassException(
+                        "Failed to import MpzPass: Pass already imported at version $currentVersion " +
+                            "which is greater or equal to version ${mpzPass.version}"
+                    )
+                }
+            }
+            val existingSignerChain = existingDocument.mpzPassSignerCertChain
+            if (existingSignerChain != null) {
+                if (incomingSignerChain == null) {
+                    throw ImportMpzPassException(
+                        "Failed to import MpzPass: signed pass cannot be updated with an unsigned pass"
+                    )
+                }
+                val sameLeafKey = existingSignerChain.certificates.first().publicKey ==
+                    incomingSignerChain.certificates.first().publicKey
+                val sameRootCa = existingSignerChain.certificates.size > 1 &&
+                    incomingSignerChain.certificates.size > 1 &&
+                    existingSignerChain.certificates.last() == incomingSignerChain.certificates.last()
+                if (!sameLeafKey && !sameRootCa) {
+                    throw ImportMpzPassException(
+                        "Failed to import MpzPass: updated pass signer certificate does not match existing pass signer"
+                    )
+                }
+            }
+        }
+
+        val isNewDocument = existingDocument == null
+        val oldCredentialIds = existingDocument?.getCredentials()?.map { it.identifier }.orEmpty()
+        val document = try {
+            existingDocument ?: createDocument(
+                displayName = mpzPass.name,
+                typeDisplayName = mpzPass.typeName,
+                cardArt = mpzPass.cardArt,
+                readerIdentifiers = mpzPass.readerIdentifiers,
+            )
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             throw ImportMpzPassException("Failed to create document", e)
         }
 
+        val createdCredentials = mutableListOf<Credential>()
+        val now = Clock.System.now()
         try {
             mpzPass.isoMdoc.forEach { isoMdoc ->
                 val credential = if (isoMdoc.deviceKeyPrivate != null) {
@@ -400,14 +433,21 @@ class DocumentStore private constructor(
                         docType = isoMdoc.docType,
                     )
                 }
-                credential.certify(
-                    issuerProvidedAuthenticationData = ByteString(
-                        Cbor.encode(buildCborMap {
-                            put("nameSpaces", isoMdoc.issuerNamespaces.toDataItem())
-                            put("issuerAuth", isoMdoc.issuerAuth.toDataItem())
-                        })
-                    )
+                createdCredentials.add(credential)
+                val issuerData = ByteString(
+                    Cbor.encode(buildCborMap {
+                        put("nameSpaces", isoMdoc.issuerNamespaces.toDataItem())
+                        put("issuerAuth", isoMdoc.issuerAuth.toDataItem())
+                    })
                 )
+                val validationResult = credential.validate(issuerData, now)
+                if (validationResult.hasErrors) {
+                    throw ImportMpzPassException(
+                        "Invalid mdoc credential in MpzPass: " +
+                            validationResult.errors.joinToString("; ") { it.message }
+                    )
+                }
+                credential.certify(issuerProvidedAuthenticationData = issuerData)
             }
 
             mpzPass.sdJwtVc.forEach { sdJwtVc ->
@@ -440,10 +480,16 @@ class DocumentStore private constructor(
                         vct = sdJwtVc.vct
                     )
                 }
-
-                credential.certify(
-                    issuerProvidedAuthenticationData = sdJwtVc.compactSerialization.encodeToByteString()
-                )
+                createdCredentials.add(credential)
+                val issuerData = sdJwtVc.compactSerialization.encodeToByteString()
+                val validationResult = credential.validate(issuerData, now)
+                if (validationResult.hasErrors) {
+                    throw ImportMpzPassException(
+                        "Invalid SD-JWT VC credential in MpzPass: " +
+                            validationResult.errors.joinToString("; ") { it.message }
+                    )
+                }
+                credential.certify(issuerProvidedAuthenticationData = issuerData)
             }
 
             document.edit {
@@ -455,11 +501,31 @@ class DocumentStore private constructor(
                 mpzPassVersion = mpzPass.version
                 mpzPassMetadata = mpzPass.metadata
                 readerIdentifiers = mpzPass.readerIdentifiers
+                mpzPassSignerCertChain = mpzPass.issuerCertificateChain ?: existingDocument?.mpzPassSignerCertChain
+            }
+            for (oldId in oldCredentialIds) {
+                document.deleteCredential(oldId)
             }
             return document
         } catch (e: Exception) {
-            deleteDocument(document.identifier)
+            if (isNewDocument) {
+                deleteDocument(document.identifier)
+            } else {
+                for (cred in createdCredentials) {
+                    try {
+                        document.deleteCredential(cred.identifier)
+                    } catch (cleanupErr: Exception) {
+                        if (cleanupErr is CancellationException) throw cleanupErr
+                        Logger.w(
+                            TAG,
+                            "Failed cleaning up credential '${cred.identifier}' after failed pass update",
+                            cleanupErr
+                        )
+                    }
+                }
+            }
             if (e is CancellationException) throw e
+            if (e is ImportMpzPassException) throw e
             throw ImportMpzPassException("Failed importing credentials", e)
         }
     }

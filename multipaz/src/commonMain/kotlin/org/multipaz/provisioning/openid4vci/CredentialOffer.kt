@@ -1,9 +1,6 @@
 package org.multipaz.provisioning.openid4vci
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.statement.readRawBytes
-import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
@@ -81,16 +78,28 @@ internal sealed class CredentialOffer {
             try {
                 Logger.d(TAG, "Parsing credential offer from URI: $offerUri")
                 val params = Url(offerUri).parameters
-                var credentialOfferString = params["credential_offer"]
-                if (credentialOfferString == null) {
-                    val url = params["credential_offer_uri"]
+                val inlineOfferParam = params["credential_offer"]
+                val offerUriParam = params["credential_offer_uri"]
+                if (inlineOfferParam != null && offerUriParam != null) {
+                    throw IllegalStateException(
+                        "Credential offer must not specify both 'credential_offer' and 'credential_offer_uri'"
+                    )
+                }
+                val credentialOfferString = if (inlineOfferParam != null) {
+                    inlineOfferParam
+                } else {
+                    val url = offerUriParam
                         ?: throw IllegalStateException("Neither 'credential_offer' nor 'credential_offer_uri' are given")
+                    validateExternalHttpsUrl(url, "credential_offer_uri")
                     Logger.d(TAG, "Fetching credential offer from URI: $url")
-                    val response = httpClient.get(url) {}
-                    if (response.status != HttpStatusCode.OK) {
-                        throw IllegalStateException("Error retrieving '$url'")
-                    }
-                    credentialOfferString = response.readRawBytes().decodeToString()
+                    readBoundedBytes(
+                        httpClient = httpClient,
+                        uri = url,
+                        maxBytes = MAX_OPENID4VCI_OFFER_BYTES,
+                        label = "Credential offer",
+                        throwOnNonOk = true,
+                        validateRedirectTarget = true,
+                    )!!.decodeToString()
                 }
                 val json = Json.parseToJsonElementBounded(credentialOfferString).jsonObject
                 Logger.dJson(TAG, "Parsed credential offer", json)
@@ -105,6 +114,7 @@ internal sealed class CredentialOffer {
 
         fun parseJson(json: JsonObject): CredentialOffer {
             val credentialIssuerUri = json.string("credential_issuer")
+            validateHttpsUrl(credentialIssuerUri, "Credential offer 'credential_issuer'")
             val credentialConfigurationIds = json.array("credential_configuration_ids")
             if (credentialConfigurationIds.isEmpty()) {
                 throw IllegalStateException("Credential offer: 'credential_configuration_ids' must not be empty")
@@ -142,6 +152,7 @@ internal sealed class CredentialOffer {
             if (preAuthGrant != null) {
                 val preauthorizedCode = preAuthGrant.string("pre-authorized_code")
                 val authorizationServer = preAuthGrant.stringOrNull("authorization_server")
+                authorizationServer?.let { validateHttpsUrl(it, "Credential offer 'authorization_server'") }
                 if (authorizationServerMetadata != null && authorizationServer != null) {
                     throw IllegalStateException(
                         "Credential offer: 'authorization_server' must not be present when 'authorization_server_metadata' is provided"
@@ -161,6 +172,7 @@ internal sealed class CredentialOffer {
                 val grant = grants.obj("authorization_code")
                 val issuerState = grant.stringOrNull("issuer_state")
                 val authorizationServer = grant.stringOrNull("authorization_server")
+                authorizationServer?.let { validateHttpsUrl(it, "Credential offer 'authorization_server'") }
                 if (authorizationServerMetadata != null && authorizationServer != null) {
                     throw IllegalStateException(
                         "Credential offer: 'authorization_server' must not be present when 'authorization_server_metadata' is provided"
