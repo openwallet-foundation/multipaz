@@ -55,6 +55,17 @@ class ASN1Integer(
 
     companion object {
         fun parse(content: ByteArray, tag: Int): ASN1Integer {
+            require(content.isNotEmpty()) { "INTEGER content must not be empty" }
+            if (content.size >= 2) {
+                val b0 = content[0].toInt() and 0xff
+                val b1 = content[1].toInt() and 0xff
+                require(!(b0 == 0x00 && (b1 and 0x80) == 0)) {
+                    "Non-minimal positive ASN.1 INTEGER encoding"
+                }
+                require(!(b0 == 0xff && (b1 and 0x80) != 0)) {
+                    "Non-minimal negative ASN.1 INTEGER encoding"
+                }
+            }
             return ASN1Integer(content, tag)
         }
 

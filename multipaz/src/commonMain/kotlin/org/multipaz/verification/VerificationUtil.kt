@@ -1632,12 +1632,11 @@ object VerificationUtil {
             if (msoX5chain.certificates.isEmpty()) {
                 throw IllegalStateException("ZK document msoX5chain must not be empty")
             }
-            if (msoX5chain.certificates.size > 1) {
-                try {
-                    msoX5chain.validate(validateValidity = false, validateCaValidity = false)
-                } catch (e: Exception) {
-                    throw IllegalStateException("ZK document msoX5chain validation failed", e)
-                }
+            try {
+                msoX5chain.validate(validateValidity = false, validateCaValidity = false)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                throw IllegalStateException("ZK document msoX5chain validation failed", e)
             }
             val dsCert = msoX5chain.certificates.first()
             if (X509KeyUsage.DIGITAL_SIGNATURE !in dsCert.keyUsage) {

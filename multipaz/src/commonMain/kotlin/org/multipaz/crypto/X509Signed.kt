@@ -58,10 +58,15 @@ sealed class X509Signed() {
     /**
      * Checks if the certificate or CRL was signed with a given key.
      *
+     * Verifies the DER structure, that the outer `signatureAlgorithm` matches the TBS `signature`
+     * field, and checks the cryptographic signature over the raw DER-encoded TBS bytes from [encoded].
+     *
      * @param publicKey the key to check the signature with.
      * @throws SignatureVerificationException if the signature check fails.
+     * @throws IllegalArgumentException if the certificate/CRL structure or algorithm is invalid or unsupported.
      */
     suspend fun verify(publicKey: PublicKey) {
+        validateStructure()
         when (publicKey) {
             is EcPublicKey -> {
                 val ecSignature = when (signatureAlgorithm) {
@@ -77,7 +82,7 @@ sealed class X509Signed() {
                 }
                 Crypto.checkSignature(
                     publicKey,
-                    tbsCertificate,
+                    rawTbsCertificate,
                     signatureAlgorithm,
                     ecSignature
                 )
@@ -85,7 +90,7 @@ sealed class X509Signed() {
             is RsaPublicKey -> {
                 Crypto.checkSignature(
                     publicKey,
-                    tbsCertificate,
+                    rawTbsCertificate,
                     signatureAlgorithm,
                     RsaSignature(signature)
                 )
@@ -93,7 +98,7 @@ sealed class X509Signed() {
             is MlDsaPublicKey -> {
                 Crypto.checkSignature(
                     publicKey,
-                    tbsCertificate,
+                    rawTbsCertificate,
                     signatureAlgorithm,
                     MlDsaSignature(signature)
                 )
@@ -101,7 +106,7 @@ sealed class X509Signed() {
             is HybridPublicKey -> {
                 Crypto.checkSignature(
                     publicKey,
-                    tbsCertificate,
+                    rawTbsCertificate,
                     signatureAlgorithm,
                     HybridSignature(signature)
                 )
@@ -116,6 +121,7 @@ sealed class X509Signed() {
      *
      * @param publicKey the key to check the signature with.
      * @throws SignatureVerificationException if the signature check fails.
+     * @throws IllegalArgumentException if the certificate/CRL structure or algorithm is invalid or unsupported.
      */
     suspend fun verify(publicKey: EcPublicKey) {
         verify(publicKey as PublicKey)
@@ -127,17 +133,29 @@ sealed class X509Signed() {
 
     protected val tbs: ASN1Sequence get() = parsed.elements[0] as ASN1Sequence
 
+    protected abstract val tbsSignatureAlgorithmSeq: ASN1Sequence
+
+    private val rawTbsCertificate: ByteArray by lazy {
+        extractRawTbs(encoded.toByteArray())
+    }
+
     /**
-     * The bytes of TBS sequence.
+     * The bytes of the TBS sequence from [encoded].
      */
     val tbsCertificate: ByteArray
-        get() = ASN1.encode(tbs)
+        get() = rawTbsCertificate.copyOf()
 
     /**
      * The certificate or CRL signature.
      */
     val signature: ByteArray
-        get() = (parsed.elements[2] as ASN1BitString).value
+        get() {
+            val bitString = parsed.elements[2] as ASN1BitString
+            require(bitString.numUnusedBits == 0) {
+                "X.509 signature BIT STRING must have 0 unused bits"
+            }
+            return bitString.value
+        }
 
     /**
      * The signature algorithm for the CRL as OID string.
@@ -190,15 +208,110 @@ sealed class X509Signed() {
         get() = getExtensionOIDs(false)
 
     fun getExtensionsSeq(): ASN1Sequence? {
+        var found: ASN1Sequence? = null
         for (elem in tbs.elements) {
             if (elem is ASN1TaggedObject &&
                 elem.cls == ASN1TagClass.CONTEXT_SPECIFIC &&
                 elem.enc == ASN1Encoding.CONSTRUCTED &&
                 elem.tag == extensionTag) {
-                return ASN1.decode(elem.content) as ASN1Sequence
+                require(found == null) { "Duplicate X.509 extensions block" }
+                found = ASN1.decode(elem.content) as? ASN1Sequence
+                    ?: throw IllegalArgumentException("X.509 extensions must be an ASN.1 SEQUENCE")
+            }
+        }
+        return found
+    }
+
+    internal open fun validateStructure() {
+        val seq = parsed
+        require(seq.elements.size == 3) {
+            "Expected 3 elements in X.509 signed structure, got ${seq.elements.size}"
+        }
+        // Force raw TBS slice extraction so header length encodings are validated strictly.
+        rawTbsCertificate
+        val outerAlg = seq.elements[1] as? ASN1Sequence
+            ?: throw IllegalArgumentException("Invalid outer signatureAlgorithm")
+        require(outerAlg == tbsSignatureAlgorithmSeq) {
+            "Outer signatureAlgorithm does not match TBS signature algorithm"
+        }
+        val sigBitString = seq.elements[2] as? ASN1BitString
+            ?: throw IllegalArgumentException("Invalid signature BIT STRING")
+        require(sigBitString.numUnusedBits == 0) {
+            "X.509 signature BIT STRING must have 0 unused bits"
+        }
+        getExtensionsSeq()?.let { extSeq ->
+            for (ext in extSeq.elements) {
+                val extEntry = ext as? ASN1Sequence
+                    ?: throw IllegalArgumentException("X.509 extension must be an ASN.1 SEQUENCE")
+                when (extEntry.elements.size) {
+                    2 -> {
+                        require(extEntry.elements[0] is ASN1ObjectIdentifier) {
+                            "X.509 extension OID must be OBJECT IDENTIFIER"
+                        }
+                        require(extEntry.elements[1] is ASN1OctetString) {
+                            "X.509 extension value must be OCTET STRING"
+                        }
+                    }
+                    3 -> {
+                        require(extEntry.elements[0] is ASN1ObjectIdentifier) {
+                            "X.509 extension OID must be OBJECT IDENTIFIER"
+                        }
+                        require(extEntry.elements[1] is ASN1Boolean) {
+                            "X.509 extension critical flag must be BOOLEAN"
+                        }
+                        require(extEntry.elements[2] is ASN1OctetString) {
+                            "X.509 extension value must be OCTET STRING"
+                        }
+                    }
+                    else -> throw IllegalArgumentException(
+                        "X.509 extension SEQUENCE must have 2 or 3 elements, got ${extEntry.elements.size}"
+                    )
+                }
+            }
+        }
+    }
+
+    internal fun findDuplicateExtensionOid(): String? {
+        val extSeq = getExtensionsSeq() ?: return null
+        val seen = mutableSetOf<String>()
+        for (ext in extSeq.elements) {
+            val oid = ((ext as ASN1Sequence).elements[0] as ASN1ObjectIdentifier).oid
+            if (!seen.add(oid)) {
+                return oid
             }
         }
         return null
+    }
+
+    private fun extractRawTbs(bytes: ByteArray): ByteArray {
+        val (outerLenOff, outerId) = ASN1.decodeIdentifierOctets(bytes, 0)
+        require(
+            outerId.cls == ASN1TagClass.UNIVERSAL &&
+                outerId.enc == ASN1Encoding.CONSTRUCTED &&
+                outerId.tag == ASN1Sequence.TAG_NUMBER
+        ) {
+            "Expected SEQUENCE for X.509 signed structure"
+        }
+        val (outerContentOff, outerLen) = ASN1.decodeLength(bytes, outerLenOff)
+        val outerRemaining = bytes.size - outerContentOff
+        require(outerLen in 0..outerRemaining && outerLen == outerRemaining) {
+            "X.509 outer SEQUENCE length does not match encoded size"
+        }
+        val tbsStart = outerContentOff
+        val (tbsLenOff, tbsId) = ASN1.decodeIdentifierOctets(bytes, tbsStart)
+        require(
+            tbsId.cls == ASN1TagClass.UNIVERSAL &&
+                tbsId.enc == ASN1Encoding.CONSTRUCTED &&
+                tbsId.tag == ASN1Sequence.TAG_NUMBER
+        ) {
+            "Expected SEQUENCE for X.509 TBS structure"
+        }
+        val (tbsContentOff, tbsLen) = ASN1.decodeLength(bytes, tbsLenOff)
+        val tbsRemaining = bytes.size - tbsContentOff
+        require(tbsLen in 0..tbsRemaining) {
+            "X.509 TBS SEQUENCE extends past encoded bytes"
+        }
+        return bytes.copyOfRange(tbsStart, tbsContentOff + tbsLen)
     }
 
     private fun getExtensionOIDs(getCritical: Boolean): Set<String> {

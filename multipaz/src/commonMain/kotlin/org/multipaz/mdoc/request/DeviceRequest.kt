@@ -336,15 +336,13 @@ data class DeviceRequest private constructor(
                 Logger.w(TAG, "Reader auth certificate chain presence mismatch for $context")
                 return false
             }
-            if (chain1.certificates.size > 1) {
-                try {
-                    chain1.validate()
-                    chain2.validate()
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    Logger.w(TAG, "Reader auth certificate chain validation failed for $context", e)
-                    return false
-                }
+            try {
+                chain1.validate()
+                chain2.validate()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Logger.w(TAG, "Reader auth certificate chain validation failed for $context", e)
+                return false
             }
             val trust1 = source.resolveTrust(
                 Requester(requesterIdentities = listOf(Iso18013RequesterIdentity(certChain = chain1)))

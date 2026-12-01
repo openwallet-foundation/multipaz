@@ -84,11 +84,18 @@ object ASN1 {
             tag0
         } else {
             var result = 0
+            var firstOctet = true
             do {
                 if (o >= derEncoded.size) {
                     throw IllegalArgumentException("Truncated high-tag-number encoding at offset $offset")
                 }
                 val b = derEncoded.getUInt8(o++).toInt()
+                if (firstOctet && b.and(0x7f) == 0) {
+                    throw IllegalArgumentException(
+                        "Non-minimal high-tag-number encoding with leading 0x80 at offset $offset"
+                    )
+                }
+                firstOctet = false
                 if (result > (Int.MAX_VALUE ushr 7)) {
                     throw IllegalArgumentException(
                         "ASN.1 tag number overflows 31-bit integer at offset $offset"
@@ -96,6 +103,11 @@ object ASN1 {
                 }
                 result = (result shl 7) or b.and(0x7f)
             } while (b.and(0x80) != 0)
+            if (result < 0x1f) {
+                throw IllegalArgumentException(
+                    "Non-minimal high-tag-number encoding for tag $result at offset $offset"
+                )
+            }
             result
         }
         return Pair(o, IdentifierOctets(cls, enc, tag))
@@ -127,9 +139,19 @@ object ASN1 {
                     "only $remaining bytes remaining"
             )
         }
+        if (derEncoded[offset + 1] == 0x00.toByte()) {
+            throw IllegalArgumentException(
+                "Non-minimal long-form ASN.1 length with leading zero octet at offset $offset"
+            )
+        }
         var decodedLength = 0L
         for (i in 0 until numOctets) {
             decodedLength = (decodedLength shl 8) or derEncoded.getUInt8(offset + 1 + i).toLong()
+        }
+        if (decodedLength < 0x80L) {
+            throw IllegalArgumentException(
+                "Non-minimal long-form ASN.1 length $decodedLength at offset $offset"
+            )
         }
         if (decodedLength > Int.MAX_VALUE) {
             throw IllegalArgumentException(

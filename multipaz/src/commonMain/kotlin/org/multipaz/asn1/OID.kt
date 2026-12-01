@@ -1,7 +1,5 @@
 package org.multipaz.asn1
 
-import kotlinx.coroutines.CancellationException
-
 /**
  * Registry of known OIDs.
  *
@@ -281,21 +279,6 @@ enum class OID(
          * @param str the string to check.
          * @return `true` if encoded as a valid OID, `false` otherwise.
          */
-        fun isOid(str: String): Boolean {
-            val components = str.split(".")
-            for (component in components) {
-                try {
-                    component.toLong(10)
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    return false
-                }
-            }
-            // First component must be 0, 1, or 2
-            return when (components[0]) {
-                "0", "1", "2" -> true
-                else -> false
-            }
-        }
+        fun isOid(str: String): Boolean = ASN1ObjectIdentifier.isValidOidString(str)
     }
 }

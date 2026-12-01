@@ -25,6 +25,10 @@ data class X509Crl(override val encoded: ByteString): X509Signed() {
         NormalizedTbs.from(parsed.elements[0] as ASN1Sequence)
     }
 
+    override val tbsSignatureAlgorithmSeq: ASN1Sequence
+        get() = tbsList.elements[1] as? ASN1Sequence
+            ?: throw IllegalArgumentException("Invalid TBS signature algorithm")
+
     /**
      * The CRL version.
      *

@@ -1,17 +1,27 @@
 package org.multipaz.mdoc.rical
 
 import kotlinx.coroutines.test.runTest
+import org.multipaz.asn1.ASN1Integer
+import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509CertChainValidationException
+import org.multipaz.crypto.X509KeyUsage
+import org.multipaz.crypto.buildX509Cert
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.fromBase64
+import org.multipaz.util.truncateToWholeSeconds
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 class RicalParserTest {
@@ -167,4 +177,76 @@ WgP97pb4HjvveikPDRECIDkQB2rDBcFJJb4Qv9ALFvXYAH4zm4mcjYMP0RkUCzCB
         assertEquals(ci11.certificate.validityNotAfter, ci11.notAfter)
     }
 
+    @Test
+    fun parseRejectsSingleCertProviderWithUnknownCriticalExtension() = runTest {
+        val now = Clock.System.now().truncateToWholeSeconds()
+        val validFrom = now - 1.hours
+        val validUntil = now + 1.hours
+        val unknownCriticalOid = "1.3.6.1.4.1.99999.1"
+
+        val rootKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val rootCert = buildX509Cert(
+            publicKey = rootKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(rootKey, rootKey.curve.defaultSigningAlgorithm),
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Sample Reader Root"),
+            issuer = X500Name.fromName("CN=Sample Reader Root"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+            setBasicConstraints(true, null)
+        }
+
+        val rical = Rical(
+            type = Rical.RICAL_TYPE_READER_AUTHENTICATION,
+            version = "1.0",
+            provider = "Test RICAL Provider",
+            date = now,
+            nextUpdate = null,
+            notAfter = null,
+            certificateInfos = listOf(RicalCertificateInfo(certificate = rootCert)),
+            id = 1L,
+            latestRicalUrl = null,
+            extensions = emptyMap(),
+        )
+
+        val providerKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val providerSigner = AsymmetricKey.anonymous(providerKey, providerKey.curve.defaultSigningAlgorithm)
+        val providerCritCert = buildX509Cert(
+            publicKey = providerKey.publicKey,
+            signingKey = providerSigner,
+            serialNumber = ASN1Integer(2),
+            subject = X500Name.fromName("CN=Test RICAL Provider Crit"),
+            issuer = X500Name.fromName("CN=Test RICAL Provider Crit"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+        }
+        val providerNonCritCert = buildX509Cert(
+            publicKey = providerKey.publicKey,
+            signingKey = providerSigner,
+            serialNumber = ASN1Integer(3),
+            subject = X500Name.fromName("CN=Test RICAL Provider NonCrit"),
+            issuer = X500Name.fromName("CN=Test RICAL Provider NonCrit"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            addExtension(unknownCriticalOid, false, byteArrayOf(0x05, 0x00))
+        }
+
+        val encodedCrit = SignedRical(rical, X509CertChain(listOf(providerCritCert))).generate(providerSigner)
+        val ex = assertFailsWith<X509CertChainValidationException.UnknownCriticalExtension> {
+            SignedRical.parse(encodedCrit)
+        }
+        assertEquals(unknownCriticalOid, ex.oid)
+
+        val encodedNonCrit = SignedRical(rical, X509CertChain(listOf(providerNonCritCert))).generate(providerSigner)
+        val parsed = SignedRical.parse(encodedNonCrit)
+        assertEquals(1, parsed.rical.certificateInfos.size)
+    }
 }

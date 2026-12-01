@@ -5,6 +5,7 @@ import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1BitString
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.asn1.ASN1Null
 import org.multipaz.asn1.ASN1ObjectIdentifier
 import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.OID
@@ -465,4 +466,155 @@ class X509CertTests {
         }
         key.close()
     }
+
+    @Test
+    fun testRejectsNonMinimalTbsLengthAndRawTbsTampering() = runTest {
+        val caKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val leafKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val validCert = X509Cert.Builder(
+            publicKey = leafKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(caKey, Algorithm.ES256),
+            serialNumber = ASN1Integer(1L),
+            subject = X500Name.fromName("CN=Leaf"),
+            issuer = X500Name.fromName("CN=CA"),
+            validFrom = now - 1.hours,
+            validUntil = now + 1.hours,
+        )
+            .setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            .build()
+        validCert.verify(caKey.publicKey)
+
+        // Re-encode the TBS SEQUENCE length in non-minimal 3-octet long form (30 83 00 xx xx).
+        val nonMinimalLeaf = reencodeTbsWithNonMinimalLength(validCert.encoded.toByteArray())
+        assertFailsWith<IllegalArgumentException> {
+            X509Cert(ByteString(nonMinimalLeaf)).verify(caKey.publicKey)
+        }
+
+        // Preserve KeyMint-style 0x01 BOOLEAN TRUE when validly signed, while rejecting a
+        // post-signing rewrite between 0x01 and 0xff without re-signing.
+        val validSeq = ASN1.decode(validCert.encoded.toByteArray()) as ASN1Sequence
+        val tbsBytes = validCert.tbsCertificate
+        val patternCanonical = "0101ff040403020780".fromHex()
+        val patternKeyMint = "010101040403020780".fromHex()
+        val idx = findSubarrayIndex(tbsBytes, patternCanonical)
+        assertTrue(idx >= 0)
+        val keyMintTbs = tbsBytes.copyOf().also { it[idx + 2] = 0x01 }
+        val keyMintSig = Crypto.sign(caKey, Algorithm.ES256, keyMintTbs).toDerEncoded()
+        val algBytes = ASN1.encode(validSeq.elements[1])
+        val sigBytes = ASN1.encode(ASN1BitString(0, keyMintSig))
+        val keyMintOuter = wrapDerSequence(keyMintTbs + algBytes + sigBytes)
+        val keyMintCert = X509Cert(ByteString(keyMintOuter))
+        keyMintCert.verify(caKey.publicKey)
+
+        // Flip 0x01 -> 0xff inside the signed TBS without re-signing: ASN1.decode still accepts both,
+        // so only raw-TBS verification catches the tampering.
+        val canonicalIdx = findSubarrayIndex(keyMintOuter, patternKeyMint)
+        assertTrue(canonicalIdx >= 0)
+        val tamperedOuter = keyMintOuter.copyOf().also { it[canonicalIdx + 2] = 0xff.toByte() }
+        assertFailsWith<SignatureVerificationException> {
+            X509Cert(ByteString(tamperedOuter)).verify(caKey.publicKey)
+        }
+
+        caKey.close()
+        leafKey.close()
+    }
+
+    @Test
+    fun testRejectsMismatchedSignatureAlgorithmAndMalformedStructure() = runTest {
+        val caKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val leafKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val validCert = X509Cert.Builder(
+            publicKey = leafKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(caKey, Algorithm.ES256),
+            serialNumber = ASN1Integer(2L),
+            subject = X500Name.fromName("CN=Leaf"),
+            issuer = X500Name.fromName("CN=CA"),
+            validFrom = now - 1.hours,
+            validUntil = now + 1.hours,
+        ).build()
+        val validSeq = ASN1.decode(validCert.encoded.toByteArray()) as ASN1Sequence
+
+        // Outer signatureAlgorithm has extra NULL parameter not present in TBS signature field.
+        val outerAlgWithNull = ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.SIGNATURE_ECDSA_SHA256.oid), ASN1Null()))
+        val mismatchedParamsCert = X509Cert(
+            ByteString(ASN1.encode(ASN1Sequence(listOf(validSeq.elements[0], outerAlgWithNull, validSeq.elements[2]))))
+        )
+        assertFailsWith<IllegalArgumentException> {
+            mismatchedParamsCert.verify(caKey.publicKey)
+        }
+
+        // Extra trailing element in outer Certificate SEQUENCE.
+        val fourElemCert = X509Cert(
+            ByteString(
+                ASN1.encode(
+                    ASN1Sequence(listOf(validSeq.elements[0], validSeq.elements[1], validSeq.elements[2], ASN1Null()))
+                )
+            )
+        )
+        assertFailsWith<IllegalArgumentException> {
+            fourElemCert.verify(caKey.publicKey)
+        }
+
+        // Signature BIT STRING with non-zero numUnusedBits (with matching zeroed padding bit).
+        val paddedSig = (validSeq.elements[2] as ASN1BitString).value + byteArrayOf(0x00)
+        val badSigUnusedBitsCert = X509Cert(
+            ByteString(
+                ASN1.encode(ASN1Sequence(listOf(validSeq.elements[0], validSeq.elements[1], ASN1BitString(1, paddedSig))))
+            )
+        )
+        assertFailsWith<IllegalArgumentException> {
+            badSigUnusedBitsCert.verify(caKey.publicKey)
+        }
+
+        caKey.close()
+        leafKey.close()
+    }
+}
+
+private fun findSubarrayIndex(haystack: ByteArray, needle: ByteArray): Int {
+    for (i in 0..(haystack.size - needle.size)) {
+        var match = true
+        for (j in needle.indices) {
+            if (haystack[i + j] != needle[j]) {
+                match = false
+                break
+            }
+        }
+        if (match) return i
+    }
+    return -1
+}
+
+private fun derEncodeLength(length: Int): ByteArray = when {
+    length < 0x80 -> byteArrayOf(length.toByte())
+    length <= 0xff -> byteArrayOf(0x81.toByte(), length.toByte())
+    length <= 0xffff -> byteArrayOf(0x82.toByte(), (length ushr 8).toByte(), length.toByte())
+    else -> error("Unsupported test length $length")
+}
+
+private fun wrapDerSequence(content: ByteArray): ByteArray =
+    byteArrayOf(0x30) + derEncodeLength(content.size) + content
+
+private fun reencodeTbsWithNonMinimalLength(signedDer: ByteArray): ByteArray {
+    // Parse outer SEQUENCE length (offset 1).
+    val outerLenByte = signedDer[1].toInt() and 0xff
+    val outerContentOffset = if (outerLenByte < 0x80) 2 else 2 + (outerLenByte and 0x7f)
+    // Parse TBS SEQUENCE at outerContentOffset (0x30 + length).
+    require(signedDer[outerContentOffset] == 0x30.toByte())
+    val tbsLenByte = signedDer[outerContentOffset + 1].toInt() and 0xff
+    val (tbsContentOffset, tbsLen) = if (tbsLenByte < 0x80) {
+        Pair(outerContentOffset + 2, tbsLenByte)
+    } else {
+        val numOctets = tbsLenByte and 0x7f
+        var len = 0
+        for (i in 0 until numOctets) {
+            len = (len shl 8) or (signedDer[outerContentOffset + 2 + i].toInt() and 0xff)
+        }
+        Pair(outerContentOffset + 2 + numOctets, len)
+    }
+    val nonMinimalTbsLen = byteArrayOf(0x83.toByte(), 0x00, (tbsLen ushr 8).toByte(), tbsLen.toByte())
+    val tbsBodyAndTail = signedDer.copyOfRange(tbsContentOffset, signedDer.size)
+    return wrapDerSequence(byteArrayOf(0x30) + nonMinimalTbsLen + tbsBodyAndTail)
 }

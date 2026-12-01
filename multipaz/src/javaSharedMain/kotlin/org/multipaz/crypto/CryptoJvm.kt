@@ -916,31 +916,6 @@ actual object Crypto {
         secretBytes.secureZero()
         return sharedSecret
     }
-
-    internal actual suspend fun validateCertChainSignatures(certChain: X509CertChain): Boolean {
-        val certificates = certChain.certificates
-        val javaCerts = certChain.javaX509Certificates
-        for (n in 0 until certificates.size - 1) {
-            val cert = certificates[n]
-            val issuerCert = certificates[n + 1]
-            if (HybridSigning.isCompositeOid(cert.signatureAlgorithmOid)) {
-                try {
-                    cert.verify(issuerCert.publicKey)
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    return false
-                }
-            } else {
-                try {
-                    javaCerts[n].verify(javaCerts[n + 1].publicKey)
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    return false
-                }
-            }
-        }
-        return true
-    }
 }
 
 /**
