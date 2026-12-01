@@ -24,6 +24,10 @@ dependencies {
     implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.logging)
     implementation(libs.logback.classic)
+
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.ktor.server.test.host)
 }
 
 val disableWebTargets = project.properties["disable.web.targets"]?.toString()?.toBoolean() ?: false
