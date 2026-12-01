@@ -44,11 +44,11 @@ class JsonDocumentType private constructor(
      */
     fun getDocumentAttribute(identifier: String): DocumentAttribute? {
         val splits = identifier.split(".")
-        return when (splits.size) {
-            1 -> claims[splits[0]]
-            2 -> claims[splits[0]]?.embeddedAttributes?.find { it.identifier == splits[1] }
-            else -> null
+        var current: DocumentAttribute? = claims[splits.firstOrNull() ?: return null]
+        for (i in 1 until splits.size) {
+            current = current?.embeddedAttributes?.find { it.identifier == splits[i] }
         }
+        return current
     }
 
     /**

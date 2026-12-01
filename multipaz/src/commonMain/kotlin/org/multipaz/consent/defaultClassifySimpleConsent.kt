@@ -35,7 +35,9 @@ import org.multipaz.request.TrustedRequesterIdentity
  *    - The match does not request claim-level encryption (`encryptionRequested == false`).
  *
  * 3. **Allowed claims**:
- *    - Every requested claim in the match is defined in the credential schema (`attribute != null`).
+ *    - The match has no unrequested additionally disclosed claims
+ *      ([org.multipaz.presentment.PresentmentCredentialMatch.additionalDisclosedClaims] is empty).
+ *    - Every disclosed claim in the match is defined in the credential schema (`attribute != null`).
  *    - Portrait claims ([DocumentAttributeSensitivity.PORTRAIT_IMAGE], `portrait`, `picture`,
  *      `resident_image`) and `faceMatchNeeded` are permitted **only** for proximity requests
  *      ([Requester.isProximity] is `true`); they disqualify over-the-Internet or app-to-app
@@ -114,11 +116,14 @@ fun defaultClassifySimpleConsent(
     if (match.claims.keys.any { it is MdocRequestedClaim && it.intentToRetain }) {
         return null
     }
+    if (match.additionalDisclosedClaims.isNotEmpty()) {
+        return null
+    }
 
     var simpleClaim: SimpleConsentClaim? = null
     var hasPortrait = false
 
-    for (claim in match.claims.values.distinct()) {
+    for (claim in match.disclosedClaims) {
         val attribute = claim.attribute ?: return null
         val id = claim.canonicalIdentifier()
         val sensitivity = attribute.sensitivity

@@ -42,6 +42,7 @@ import org.multipaz.request.RequesterIdentity
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
+import org.multipaz.sdjwt.credential.computeAdditionalDisclosedClaims
 import org.multipaz.util.Logger
 import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
@@ -60,6 +61,7 @@ private data class QueryResponse(
 private data class QueryResponseMatch(
     val credential: Credential,
     val claims: Map<RequestedClaim, Claim>,
+    val additionalDisclosedClaims: List<Claim> = emptyList(),
     val transactionData: List<TransactionData<*>>,
     val faceMatchNeeded: Boolean = false,
     val chv1Requested: Boolean = false,
@@ -300,6 +302,17 @@ data class DcqlQuery(
                     credential = cred,
                     keyBindingRequired = !allowKeyless,
                 ) ?: throw DcqlCredentialQueryException("Error selecting credential with id ${credentialQuery.id}")
+                val additionalDisclosedClaims = if (credential is SdJwtVcCredential) {
+                    val requestedPaths = matchingClaimValues.keys
+                        .filterIsInstance<JsonRequestedClaim>()
+                        .map { it.claimPath }
+                    credential.computeAdditionalDisclosedClaims(
+                        requestedPaths = requestedPaths,
+                        documentTypeRepository = presentmentSource.documentTypeRepository,
+                    )
+                } else {
+                    emptyList()
+                }
                 val faceMatchingMode = getOrComputeFaceMatchingMode(credential)
                 val faceMatchNeeded = when (faceMatchingMode) {
                     FaceMatchingMode.NEVER -> false
@@ -309,6 +322,7 @@ data class DcqlQuery(
                 return QueryResponseMatch(
                     credential = credential,
                     claims = matchingClaimValues,
+                    additionalDisclosedClaims = additionalDisclosedClaims,
                     transactionData = txForQuery,
                     faceMatchNeeded = faceMatchNeeded,
                     chv1Requested = chv1Matched,
@@ -421,10 +435,13 @@ data class DcqlQuery(
                             PresentmentCredentialMatch(
                                 credential = match.credential,
                                 claims = match.claims,
-                                source = PresentmentCredentialMatchSourceOpenID4VP(credentialQuery = response.credentialQuery),
+                                source = PresentmentCredentialMatchSourceOpenID4VP(
+                                    credentialQuery = response.credentialQuery,
+                                ),
                                 transactionData = match.transactionData,
                                 faceMatchNeeded = match.faceMatchNeeded,
                                 chv1Requested = match.chv1Requested,
+                                additionalDisclosedClaims = match.additionalDisclosedClaims,
                             )
                         )
                     )
@@ -460,10 +477,13 @@ data class DcqlQuery(
                                 PresentmentCredentialMatch(
                                     credential = match.credential,
                                     claims = match.claims,
-                                    source = PresentmentCredentialMatchSourceOpenID4VP(credentialQuery = response.credentialQuery),
+                                    source = PresentmentCredentialMatchSourceOpenID4VP(
+                                        credentialQuery = response.credentialQuery,
+                                    ),
                                     transactionData = match.transactionData,
                                     faceMatchNeeded = match.faceMatchNeeded,
                                     chv1Requested = match.chv1Requested,
+                                    additionalDisclosedClaims = match.additionalDisclosedClaims,
                                 )
                             }
                             solutions.add(PresentmentUseCaseSolution(matches, optionIndex = optionIndex))
