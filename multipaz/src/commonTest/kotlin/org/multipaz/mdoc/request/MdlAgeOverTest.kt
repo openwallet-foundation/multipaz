@@ -768,6 +768,7 @@ class MdlAgeOverTest {
                 origin = origin,
                 request = absentOid4vpReq,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 
@@ -806,6 +807,7 @@ class MdlAgeOverTest {
             origin = origin,
             request = threeExactOid4vpReq,
             requesterIdentities = emptyList(),
+            expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
         )
         val vpTokenB64 = oid4vpResponse.response["vp_token"]!!.jsonObject["mdl"]!!.jsonArray[0].jsonPrimitive.content
         val oid4vpDeviceResponse = DeviceResponse.fromDataItem(Cbor.decode(vpTokenB64.fromBase64Url()))

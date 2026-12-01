@@ -380,6 +380,7 @@ class OpenID4VPFaceMatchingTest {
                 origin = origin,
                 request = request,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 
@@ -443,6 +444,7 @@ class OpenID4VPFaceMatchingTest {
                 origin = origin,
                 request = request,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 
@@ -506,6 +508,7 @@ class OpenID4VPFaceMatchingTest {
                     origin = origin,
                     request = request,
                     requesterIdentities = emptyList(),
+                    expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
                 )
             }
         }
@@ -558,6 +561,7 @@ class OpenID4VPFaceMatchingTest {
                 origin = origin,
                 request = request,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 
@@ -627,6 +631,7 @@ class OpenID4VPFaceMatchingTest {
                 origin = origin,
                 request = request,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 

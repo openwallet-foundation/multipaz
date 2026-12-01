@@ -730,6 +730,7 @@ class SdJwtParentDisclosureParityTest {
                 origin = ORIGIN,
                 request = jwsInfo.claimsSet,
                 requesterIdentities = listOf(requesterId),
+                expectedResponseMode = OpenID4VP.ResponseMode.DIRECT_POST,
             )
             val payload = if (encKey != null) {
                 JsonWebEncryption.decrypt(

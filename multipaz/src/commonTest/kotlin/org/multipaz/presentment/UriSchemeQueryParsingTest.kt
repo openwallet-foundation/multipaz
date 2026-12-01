@@ -15,8 +15,14 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
@@ -30,6 +36,7 @@ import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.prompt.promptModelSilentConsent
 import org.multipaz.verification.VerifierIdentity
+import org.multipaz.webtoken.buildJwt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -336,5 +343,152 @@ class UriSchemeQueryParsingTest {
                 httpClientEngineFactory = factory
             )
         }
+    }
+
+    @Test
+    fun dcApiResponseModeIsRejectedBeforeConsent() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.provisionStandardDocuments()
+        val readerPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val readerCert = MdocUtil.generateReaderCertificate(
+            readerRootKey = harness.readerRootKey,
+            readerKey = readerPrivateKey.publicKey,
+            subject = X500Name.fromName("CN=Multipaz TEST Reader"),
+            dnsName = "verifier.example",
+            serial = ASN1Integer.fromRandom(128),
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil,
+        )
+        val readerKey = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(readerCert) + harness.readerRootKey.certChain.certificates),
+            privateKey = readerPrivateKey,
+        )
+        val encKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val requestUri = "https://verifier.example/oid4vp/request/abc"
+        val responseUri = "https://verifier.example/oid4vp/response/abc"
+
+        for (mode in listOf("dc_api", "dc_api.jwt")) {
+            var consentCalls = 0
+            var responseSent = false
+            val source = SimplePresentmentSource(
+                documentStore = harness.documentStore,
+                documentTypeRepository = harness.documentTypeRepository,
+                showConsentPromptFn = { requester, trusted, presentmentData, preselected, onFocus ->
+                    consentCalls++
+                    promptModelSilentConsent(requester, trusted, presentmentData, preselected, onFocus)
+                },
+                domainsMdocSignature = listOf("mdoc"),
+            )
+            val requestJwt = buildJwt(key = readerKey, type = "oauth-authz-req+jwt") {
+                put("response_type", "vp_token")
+                put("response_mode", mode)
+                put("response_uri", responseUri)
+                put("client_id", "x509_san_dns:verifier.example")
+                put("nonce", "test-nonce-dcapi")
+                putJsonObject("dcql_query") {
+                    putJsonArray("credentials") {
+                        add(buildJsonObject {
+                            put("id", "mdl")
+                            put("format", "mso_mdoc")
+                            putJsonObject("meta") {
+                                put("doctype_value", DrivingLicense.MDL_DOCTYPE)
+                            }
+                            putJsonArray("claims") {
+                                add(buildJsonObject {
+                                    putJsonArray("path") {
+                                        add(DrivingLicense.MDL_NAMESPACE)
+                                        add("given_name")
+                                    }
+                                })
+                            }
+                        })
+                    }
+                }
+                if (mode == "dc_api.jwt") {
+                    val encJwk = encKey.publicKey.toJwk(
+                        additionalClaims = buildJsonObject {
+                            put("kid", "response-encryption-key")
+                            put("alg", "ECDH-ES")
+                            put("use", "enc")
+                        }
+                    )
+                    putJsonObject("client_metadata") {
+                        putJsonObject("jwks") {
+                            putJsonArray("keys") {
+                                add(encJwk)
+                            }
+                        }
+                    }
+                }
+            }
+            val factory = mockEngineFactory { request ->
+                when (request.url.toString()) {
+                    requestUri -> respond(
+                        content = requestJwt,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt")
+                    )
+                    else -> {
+                        responseSent = true
+                        error("Unexpected URL: ${request.url}")
+                    }
+                }
+            }
+
+            assertFailsWith<IllegalArgumentException> {
+                uriSchemePresentment(
+                    source = source,
+                    uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
+                    appId = null,
+                    origin = "https://verifier.example",
+                    httpClientEngineFactory = factory
+                )
+            }
+            assertEquals(0, consentCalls, "Consent must not be prompted when URI scheme receives response_mode=$mode")
+            assertTrue(!responseSent, "No HTTP POST may occur for rejected response_mode=$mode")
+        }
+    }
+
+    @Test
+    fun directPostWithoutExpectedOriginsAndNullOriginSucceeds() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.provisionStandardDocuments()
+        var consentCalls = 0
+        val source = SimplePresentmentSource(
+            documentStore = harness.documentStore,
+            documentTypeRepository = harness.documentTypeRepository,
+            showConsentPromptFn = { requester, trusted, presentmentData, preselected, onFocus ->
+                consentCalls++
+                promptModelSilentConsent(requester, trusted, presentmentData, preselected, onFocus)
+            },
+            domainsMdocSignature = listOf("mdoc"),
+        )
+        val requestUri = "https://verifier.example/oid4vp/request/abc"
+        val responseUri = "https://verifier.example/oid4vp/response/abc"
+        val requestJwt = createSignedRequestJwt(harness, responseUri)
+        val factory = mockEngineFactory { request ->
+            when (request.url.toString()) {
+                requestUri -> respond(
+                    content = requestJwt,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt")
+                )
+                responseUri -> respond(
+                    content = """{"redirect_uri":"https://verifier.example/done"}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        }
+        val redirectUri = uriSchemePresentment(
+            source = source,
+            uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
+            appId = null,
+            origin = null,
+            httpClientEngineFactory = factory
+        )
+        assertEquals("https://verifier.example/done", redirectUri)
+        assertEquals(1, consentCalls)
     }
 }

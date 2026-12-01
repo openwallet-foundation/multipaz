@@ -104,6 +104,7 @@ object OpenID4VP {
      *   see OpenID4VP 1.0 section 8.4.
      * @param state OpenID4VP state parameter (optional)
      * @return the OpenID4VP request.
+     * @throws IllegalArgumentException if [responseUri] or [origin] is invalid for [responseMode].
      */
     suspend fun generateRequest(
         version: Version,
@@ -117,6 +118,19 @@ object OpenID4VP {
         jsonTransactionData: List<String> = emptyList(),
         state: String? = null
     ): JsonObject {
+        when (responseMode) {
+            ResponseMode.DC_API -> {
+                require(responseUri == null) { "responseUri must be null for DC_API response mode" }
+                if (verifierIdentities.isNotEmpty()) {
+                    require(origin.isNotBlank()) { "origin must be non-blank for signed DC_API requests" }
+                }
+            }
+            ResponseMode.DIRECT_POST -> {
+                require(!responseUri.isNullOrBlank()) {
+                    "responseUri must be non-blank for DIRECT_POST response mode"
+                }
+            }
+        }
         if (version == Version.DRAFT_24) {
             check(jsonTransactionData.isEmpty())
             check(verifierIdentities.size <= 1)
@@ -150,6 +164,8 @@ object OpenID4VP {
             if (verifierIdentities.size == 1) {
                 // for multisign request, client_id goes into the header instead
                 put("client_id", verifierIdentities.first().clientId)
+            }
+            if (verifierIdentities.isNotEmpty() && responseMode == ResponseMode.DC_API) {
                 putJsonArray("expected_origins") {
                     add(origin)
                 }
@@ -222,7 +238,7 @@ object OpenID4VP {
     }
 
     private suspend fun generateRequestDraft24(
-        origin: String?,
+        origin: String,
         clientId: String?,
         nonce: String,
         responseEncryptionKey: EcPublicKey?,
@@ -248,9 +264,10 @@ object OpenID4VP {
             )
             responseUri?.let { put("response_uri", it)}
             if (requestSigningKey != null) {
-                require(clientId != null) { "clientId must be set for signed requests"}
+                require(clientId != null) { "clientId must be set for signed requests" }
                 put("client_id", clientId)
-                if (origin != null) {
+                if (responseMode == ResponseMode.DC_API) {
+                    require(origin.isNotBlank()) { "origin must be non-blank for signed DC_API requests" }
                     putJsonArray("expected_origins") {
                         add(origin)
                     }
@@ -322,14 +339,22 @@ object OpenID4VP {
      *   example an OS-provided credential picker like Android's Credential Manager) or the empty list
      *   if the user didn't preselect.
      * @param source an object for application to provide data and policy.
-     * @property appId if this is a request from a local application, this contains the app identifier
+     * @param appId if this is a request from a local application, this contains the app identifier
      *   for example `com.example.app` on Android or `<teamId>.<bundleId>` on iOS.
      * @param origin the origin of the requester or `null` if not known.
      * @param request the authorization request object according to OpenID4VP Section 5 Authorization
      *   Request.
      * @param requesterIdentities verifier identities that were used to sign the request (there
      *  may be multiple for multisigned requests, or none for unsigned requests).
+     * @param expectedResponseMode the response mode permitted by the transport over which [request]
+     *   arrived (`DC_API` for W3C Digital Credentials API, `DIRECT_POST` for URI scheme redirects).
+     * @param onDocumentsInFocus called with the documents currently selected for the user, including
+     *   when first shown or when the user changes selection.
+     * @param random source of randomness used for response encryption nonce generation.
      * @return the generated response according to OpenID4VP Section 8 Response.
+     * @throws IllegalArgumentException if [request] violates OpenID4VP parameters for
+     *   [expectedResponseMode], including invalid/mismatched `response_mode`, missing/forbidden
+     *   `response_uri`, blank `origin` on DC API, or missing/invalid/non-matching `expected_origins`.
      * @throws AuthenticationFailedException if user authentication failed or was canceled.
      * @throws FaceNotMatchedException if face matching failed or was canceled.
      * @throws PresentmentCanceledException if the user canceled in a consent prompt.
@@ -339,6 +364,7 @@ object OpenID4VP {
         AuthenticationFailedException::class,
         CancellationException::class,
         Exception::class,
+        IllegalArgumentException::class,
         IllegalStateException::class,
         PresentmentCanceledException::class,
         PresentmentCannotSatisfyRequestException::class,
@@ -353,30 +379,32 @@ object OpenID4VP {
         origin: String?,
         request: JsonObject,
         requesterIdentities: List<RequesterIdentity>,
+        expectedResponseMode: ResponseMode,
         onDocumentsInFocus: (documents: List<Document>) -> Unit = {},
         random: Random = Crypto.secureRandom
     ): OpenID4VPResponse {
         Logger.dJson(TAG, "request", request)
 
-        val nonce = request["nonce"]!!.jsonPrimitive.content
-        val responseModeText = request["response_mode"]!!.jsonPrimitive.content
+        val nonce = requireStringClaim(request, "nonce")
+        val responseModeText = requireStringClaim(request, "response_mode")
 
         // TODO: when we're done implementing all the features, read through spec and make sure we check
         //   each and every parameter and throw helpful errors.
 
-        val (responseUri, responseMode) = when (responseModeText) {
-            "dc_api", "dc_api.jwt" -> Pair(null, ResponseMode.DC_API)
-            "direct_post", "direct_post.jwt" -> {
-                val uri = request["response_uri"]?.jsonPrimitive?.content
-                    ?: throw IllegalArgumentException("No response_uri set for $responseModeText")
-                Pair(uri, ResponseMode.DIRECT_POST)
-            }
-
-            else -> throw IllegalArgumentException("Unexpected response_mode $responseModeText")
-        }
+        val (responseUri, responseMode) = validateResponseModeAndUri(
+            request = request,
+            responseModeText = responseModeText,
+            expectedResponseMode = expectedResponseMode,
+        )
         // TODO: in the future, maybe flat out reject requests that doesn't use encrypted response
 
-        // TODO: handle expected_origins
+        if (responseMode == ResponseMode.DC_API) {
+            validateDcApiOriginBinding(
+                request = request,
+                origin = origin,
+                requesterIdentities = requesterIdentities,
+            )
+        }
 
         // Get public key to encrypt response against...
         var reEncAlg: Algorithm = Algorithm.UNSET
@@ -898,6 +926,75 @@ object OpenID4VP {
                 "Transaction data is not supported for keyless SD-JWT credentials"
             }
             filteredSdJwt.compactSerialization
+        }
+    }
+
+    private fun requireStringClaim(request: JsonObject, name: String): String {
+        val value = request[name] as? JsonPrimitive
+            ?: throw IllegalArgumentException("invalid_request: missing or invalid '$name'")
+        require(value.isString && value.content.isNotEmpty()) {
+            "invalid_request: '$name' must be a non-empty string"
+        }
+        return value.content
+    }
+
+    private fun validateResponseModeAndUri(
+        request: JsonObject,
+        responseModeText: String,
+        expectedResponseMode: ResponseMode,
+    ): Pair<String?, ResponseMode> {
+        return when (responseModeText) {
+            "dc_api", "dc_api.jwt" -> {
+                require(expectedResponseMode == ResponseMode.DC_API) {
+                    "invalid_request: response_mode '$responseModeText' is not allowed for $expectedResponseMode"
+                }
+                require(!request.containsKey("response_uri")) {
+                    "invalid_request: 'response_uri' must not be present for response_mode '$responseModeText'"
+                }
+                Pair(null, ResponseMode.DC_API)
+            }
+            "direct_post", "direct_post.jwt" -> {
+                require(expectedResponseMode == ResponseMode.DIRECT_POST) {
+                    "invalid_request: response_mode '$responseModeText' is not allowed for $expectedResponseMode"
+                }
+                val uri = requireStringClaim(request, "response_uri")
+                Pair(uri, ResponseMode.DIRECT_POST)
+            }
+            else -> throw IllegalArgumentException("invalid_request: unexpected response_mode '$responseModeText'")
+        }
+    }
+
+    private fun validateDcApiOriginBinding(
+        request: JsonObject,
+        origin: String?,
+        requesterIdentities: List<RequesterIdentity>,
+    ) {
+        require(!origin.isNullOrBlank()) {
+            "invalid_request: caller origin is required for DC API requests"
+        }
+        if (requesterIdentities.isEmpty()) {
+            // OpenID4VP 1.0 Appendix A.2: expected_origins is not for use in unsigned requests.
+            return
+        }
+        val expectedOrigins = request["expected_origins"] as? JsonArray
+            ?: throw IllegalArgumentException(
+                "invalid_request: 'expected_origins' is required and must be a JSON array for signed DC API requests"
+            )
+        require(expectedOrigins.isNotEmpty()) {
+            "invalid_request: 'expected_origins' must not be empty"
+        }
+        val expectedOriginStrings = expectedOrigins.map { entry ->
+            val primitive = entry as? JsonPrimitive
+                ?: throw IllegalArgumentException(
+                    "invalid_request: 'expected_origins' must contain only non-empty strings"
+                )
+            require(primitive.isString && primitive.content.isNotBlank()) {
+                "invalid_request: 'expected_origins' must contain only non-empty strings"
+            }
+            primitive.content
+        }
+        require(origin in expectedOriginStrings) {
+            "invalid_request: caller origin '$origin' does not match any entry in 'expected_origins'"
         }
     }
 
