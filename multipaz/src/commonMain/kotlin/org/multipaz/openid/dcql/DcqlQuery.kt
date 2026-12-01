@@ -3,13 +3,17 @@ package org.multipaz.openid.dcql
 import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -38,6 +42,7 @@ import org.multipaz.presentment.isChv1Claim
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.RequestedClaim
+import org.multipaz.request.Requester
 import org.multipaz.request.RequesterIdentity
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
@@ -141,7 +146,10 @@ data class DcqlQuery(
      * @param presentmentSource the [PresentmentSource] to use as a source of truth for presentment.
      * @param keyAgreementPossible if non-empty, a credential using Key Agreement may be returned provided
      *  its private key is using one of the given curves.
-     * @param transactionDataMap list of transaction data for each queried document by query id
+     * @param transactionDataMap list of transaction data for each queried document by query id.
+     * @param requesterIdentities identities presented by the verifier in signed requests.
+     * @param appId optional application identifier of the caller.
+     * @param origin optional origin of the caller.
      * @return the resulting [PresentmentData] if the query was successful.
      * @throws [DcqlCredentialQueryException] if it's not possible satisfy the query.
      */
@@ -151,7 +159,21 @@ data class DcqlQuery(
         keyAgreementPossible: List<EcCurve> = emptyList(),
         transactionDataMap: Map<String, List<TransactionData<*>>> = emptyMap(),
         requesterIdentities: List<RequesterIdentity> = emptyList(),
+        appId: String? = null,
+        origin: String? = null,
     ): PresentmentData {
+        val trustedIdentityCache = mutableMapOf<RequesterIdentity, Boolean>()
+        suspend fun isTrustedIdentity(identity: RequesterIdentity): Boolean {
+            return trustedIdentityCache.getOrPut(identity) {
+                presentmentSource.resolveTrust(
+                    Requester(
+                        requesterIdentities = listOf(identity),
+                        appId = appId,
+                        origin = origin,
+                    )
+                ) != null
+            }
+        }
         val faceMatchingModeCache = mutableMapOf<String, FaceMatchingMode>()
         suspend fun getOrComputeFaceMatchingMode(credential: Credential): FaceMatchingMode {
             return faceMatchingModeCache.getOrPut(credential.document.identifier) {
@@ -231,17 +253,21 @@ data class DcqlQuery(
                 keyAgreementPossible
             }
 
-            // Filter candidate credentials by readerIdentifiers
+            // Filter candidate credentials by readerIdentifiers against trust-verified requester identities.
+            var cachedTrustedIdentities: List<RequesterIdentity>? = null
             val credsSatisfyingReader = credsSatisfyingMeta.filter { cred ->
                 val readerIdentifiers = cred.document.readerIdentifiers
                 if (readerIdentifiers.isEmpty()) {
                     true
                 } else {
-                    if (requesterIdentities.isEmpty()) {
+                    val trustedIdentities = cachedTrustedIdentities ?: requesterIdentities.filter {
+                        isTrustedIdentity(it)
+                    }.also { cachedTrustedIdentities = it }
+                    if (trustedIdentities.isEmpty()) {
                         false
                     } else {
                         val requiredReaderIdentifiers = readerIdentifiers.toSet()
-                        requesterIdentities.any { requesterIdentity ->
+                        trustedIdentities.any { requesterIdentity ->
                             requesterIdentity.certChain.certificates.any { cert ->
                                 cert.authorityKeyIdentifier?.let { aki ->
                                     requiredReaderIdentifiers.contains(ByteString(aki))
@@ -468,7 +494,15 @@ data class DcqlQuery(
                 var satisfiedCsq = false
                 csq.options.forEachIndexed { optionIndex, option ->
                     if (option.isSatisfied(credentialQueryIdToResponse)) {
-                        val paths = option.credentialIds.map { credentialQueryIdToResponse[it]!!.matches.size }.generateAllPaths()
+                        val paths = try {
+                            option.credentialIds
+                                .map { credentialQueryIdToResponse[it]!!.matches.size }
+                                .generateAllPaths()
+                        } catch (e: IllegalArgumentException) {
+                            throw DcqlCredentialQueryException(
+                                "Too many credential combinations for credential_set query: ${e.message}"
+                            )
+                        }
                         for (path in paths) {
                             val matches = path.mapIndexed { index, n ->
                                 val credentialId = option.credentialIds[index]
@@ -572,13 +606,37 @@ data class DcqlQuery(
 
     companion object {
         private const val TAG = "DcqlQuery"
+        private const val MAX_JSON_DEPTH = 32
+        private const val MAX_JSON_NODES = 10_000
+        private const val MAX_PATH_SEGMENTS = 32
+
+        private fun validateJsonBounds(root: JsonElement) {
+            val stack = ArrayDeque<Pair<JsonElement, Int>>()
+            stack.addLast(root to 1)
+            var nodeCount = 0
+            while (stack.isNotEmpty()) {
+                val (elem, depth) = stack.removeLast()
+                nodeCount++
+                require(nodeCount <= MAX_JSON_NODES) {
+                    "DCQL query exceeds maximum JSON node count of $MAX_JSON_NODES"
+                }
+                require(depth <= MAX_JSON_DEPTH) {
+                    "DCQL query exceeds maximum JSON nesting depth of $MAX_JSON_DEPTH"
+                }
+                when (elem) {
+                    is JsonObject -> elem.values.forEach { stack.addLast(it to (depth + 1)) }
+                    is JsonArray -> elem.forEach { stack.addLast(it to (depth + 1)) }
+                    else -> {}
+                }
+            }
+        }
 
         /**
          * Parses a DCQL according to OpenID4VP.
          *
          * Reference: OpenID4VP 1.0 Section 6
          *
-         * @param dcql a [JsonObject] with the DCQL.
+         * @param dcql a JSON string with the DCQL.
          * @return a [DcqlQuery] object
          * @throws IllegalArgumentException if the given DCQL isn't well-formed.
          */
@@ -597,6 +655,7 @@ data class DcqlQuery(
          */
         @Throws(IllegalArgumentException::class)
         fun fromJson(dcql: JsonObject): DcqlQuery {
+            validateJsonBounds(dcql)
             val dcqlCredentialQueries = mutableListOf<DcqlCredentialQuery>()
             val dcqlCredentialSetQueries = mutableListOf<DcqlCredentialSetQuery>()
 
@@ -650,22 +709,67 @@ data class DcqlQuery(
                             ?: throw IllegalArgumentException(
                                 "Missing or non-array 'path' in claim for credential query '$id'"
                             )
-                        val values = cl["values"]?.let {
-                            it as? JsonArray
-                                ?: throw IllegalArgumentException("'values' must be a JSON array in credential query '$id'")
+                        require(path.isNotEmpty() && path.size <= MAX_PATH_SEGMENTS) {
+                            "Claim 'path' must contain between 1 and $MAX_PATH_SEGMENTS segments in credential query '$id'"
+                        }
+                        val values = cl["values"]?.let { elem ->
+                            val arr = elem as? JsonArray
+                                ?: throw IllegalArgumentException(
+                                    "'values' must be a JSON array in credential query '$id'"
+                                )
+                            for (v in arr) {
+                                require(v is JsonPrimitive && v !is JsonNull) {
+                                    "Each entry in 'values' must be a JSON string, boolean, or number in '$id'"
+                                }
+                                if (!v.isString && v.booleanOrNull == null) {
+                                    val num = v.doubleOrNull
+                                    require(num != null && num.isFinite()) {
+                                        "Invalid numeric entry in 'values' for credential query '$id'"
+                                    }
+                                }
+                            }
+                            arr
                         }
                         val mdocIntentToRetain = cl["intent_to_retain"]?.jsonPrimitive?.boolean
                         val requestedClaim = if (mdocDocType != null) {
-                            require(path.size == 2)
+                            require(path.size == 2) {
+                                "mdoc claim 'path' must have exactly 2 segments in credential query '$id'"
+                            }
+                            val nsPrim = path[0] as? JsonPrimitive
+                            val dePrim = path[1] as? JsonPrimitive
+                            require(nsPrim != null && nsPrim.isString && dePrim != null && dePrim.isString) {
+                                "mdoc claim 'path' segments must be strings in credential query '$id'"
+                            }
                             MdocRequestedClaim(
                                 id = claimId,
                                 docType = mdocDocType,
-                                namespaceName = path[0].jsonPrimitive.content,
-                                dataElementName = path[1].jsonPrimitive.content,
+                                namespaceName = nsPrim.content,
+                                dataElementName = dePrim.content,
                                 intentToRetain = mdocIntentToRetain ?: false,
                                 values = values
                             )
                         } else {
+                            val firstPrim = path[0] as? JsonPrimitive
+                            require(firstPrim != null && firstPrim.isString) {
+                                "First JSON claim 'path' segment must be a string in credential query '$id'"
+                            }
+                            for (i in 1 until path.size) {
+                                when (val seg = path[i]) {
+                                    is JsonNull -> Unit
+                                    is JsonPrimitive -> {
+                                        val isValidIndex =
+                                            !seg.isString &&
+                                                seg.longOrNull != null &&
+                                                seg.longOrNull!! in 0L..Int.MAX_VALUE.toLong()
+                                        require(seg.isString || isValidIndex) {
+                                            "Invalid JSON claim 'path' segment at index $i in credential query '$id'"
+                                        }
+                                    }
+                                    else -> throw IllegalArgumentException(
+                                        "Invalid JSON claim 'path' segment type at index $i in credential query '$id'"
+                                    )
+                                }
+                            }
                             JsonRequestedClaim(
                                 id = claimId,
                                 vctValues = vctValues!!,

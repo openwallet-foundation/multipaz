@@ -410,6 +410,7 @@ private suspend fun exportSdJwtVcCredential(
                         "Error reading claims: '${cred.document.identifier}.${credential.identifier}'", err)
                     emptyList()
                 }
+                val wildcardPaths = mutableListOf<String>()
                 putCborMap("claims") {
                     for (claim in claims) {
                         val claimName = claim.claimPath[0].jsonPrimitive.content
@@ -435,8 +436,12 @@ private suspend fun exportSdJwtVcCredential(
                             currentAttr = claimAttr,
                             displayName = claimDisplayName,
                             isWildcardSelection = false,
+                            wildcardPaths = wildcardPaths,
                         )
                     }
+                }
+                putCborArray("wildcardPaths") {
+                    wildcardPaths.forEach { add(it) }
                 }
             }
         }
@@ -462,6 +467,7 @@ private fun MapBuilder<*>.exportSubClaims(
     currentAttr: DocumentAttribute?,
     displayName: String,
     isWildcardSelection: Boolean,
+    wildcardPaths: MutableList<String>,
 ) {
     if (!isWildcardSelection) {
         when (currentValue) {
@@ -487,6 +493,7 @@ private fun MapBuilder<*>.exportSubClaims(
                         currentAttr = subClaimAttr,
                         displayName = subClaimDisplayName,
                         isWildcardSelection = false,
+                        wildcardPaths = wildcardPaths,
                     )
                 }
             }
@@ -508,10 +515,12 @@ private fun MapBuilder<*>.exportSubClaims(
                         currentAttr = currentAttr,
                         displayName = displayName,
                         isWildcardSelection = false,
+                        wildcardPaths = wildcardPaths,
                     )
                 }
                 if (currentValue.isNotEmpty()) {
                     val wildcardPath = "$pathPrefix.null"
+                    wildcardPaths.add(wildcardPath)
                     putCborArray(wildcardPath) {
                         add(displayName)
                         add(currentValue.toString())
@@ -523,6 +532,7 @@ private fun MapBuilder<*>.exportSubClaims(
                         currentAttr = currentAttr,
                         displayName = displayName,
                         isWildcardSelection = true,
+                        wildcardPaths = wildcardPaths,
                     )
                 }
             }
@@ -545,6 +555,7 @@ private fun MapBuilder<*>.exportSubClaims(
                 val subAttr = currentAttr?.embeddedAttributes?.find { it.identifier == subKey }
                 val subDisplayName = subAttr?.displayName ?: subKey
                 val subPath = "$pathPrefix.$subKey"
+                wildcardPaths.add(subPath)
                 putCborArray(subPath) {
                     add(subDisplayName)
                     add(projected.toString())
@@ -556,6 +567,7 @@ private fun MapBuilder<*>.exportSubClaims(
                     currentAttr = subAttr,
                     displayName = subDisplayName,
                     isWildcardSelection = true,
+                    wildcardPaths = wildcardPaths,
                 )
             }
         }
@@ -599,6 +611,11 @@ private suspend fun loadMatcher(context: Context): ByteArray {
 
 /**
  * An implementation of [DigitalCredentials] using Android Credential Manager.
+ *
+ * The native matcher runs inside the Credential Manager sandbox without access to the wallet's
+ * trust store, so credential filtering performed by the matcher (including `readerIdentifiers`
+ * AKI matching) is advisory pre-filtering for picker UI selection; full signature, chain, and
+ * reader trust verification is enforced when processing the request in the wallet activity.
  */
 class DigitalCredentialsCredman private constructor() : DigitalCredentials {
     companion object {

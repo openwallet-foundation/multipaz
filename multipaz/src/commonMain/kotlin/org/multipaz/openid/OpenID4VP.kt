@@ -399,6 +399,8 @@ object OpenID4VP {
                 presentmentSource = source,
                 transactionDataMap = transactionDataMap,
                 requesterIdentities = requesterIdentities,
+                appId = appId,
+                origin = origin,
             )
         } catch (e: DcqlCredentialQueryException) {
             throw PresentmentCannotSatisfyRequestException("Unable to satisfy the request", e)

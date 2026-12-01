@@ -79,17 +79,25 @@ struct PermutationResult {
     int score;
 };
 
+namespace {
+constexpr size_t kMaxPermutationDepth = 32;
+constexpr size_t kMaxPermutations = 1024;
+}
+
 // Recursive function to generate Cartesian product of options
-void generatePermutations(
+bool generatePermutations(
         size_t depth,
         const std::vector<std::string>& currentClaims,
         int currentScore,
         const std::vector<std::vector<std::vector<std::string>>>& logicalRequirements,
         std::vector<PermutationResult>& results
 ) {
+    if (results.size() >= kMaxPermutations) {
+        return false;
+    }
     if (depth == logicalRequirements.size()) {
         results.push_back({currentClaims, currentScore});
-        return;
+        return true;
     }
 
     const auto& fieldOptions = logicalRequirements[depth];
@@ -100,17 +108,30 @@ void generatePermutations(
         std::vector<std::string> newClaims = currentClaims;
         newClaims.insert(newClaims.end(), optionClaimIds.begin(), optionClaimIds.end());
 
-        generatePermutations(depth + 1, newClaims, newScore, logicalRequirements, results);
+        if (!generatePermutations(depth + 1, newClaims, newScore, logicalRequirements, results)) {
+            return false;
+        }
     }
+    return true;
 }
 
-std::unique_ptr<MdocRequest> MdocRequest::parseMdocApi(const std::string& protocolName, cJSON* dataJson) {
-    cJSON* deviceRequestJson = cJSON_GetObjectItem(dataJson, "deviceRequest");
-    if (!deviceRequestJson || !cJSON_IsString(deviceRequestJson)) {
+std::unique_ptr<MdocRequest> MdocRequest::parseMdocApi(
+        const std::string& protocolName,
+        cJSON* dataJson,
+        int requestIndex
+) {
+    if (!cJSON_IsObject(dataJson)) {
+        return nullptr;
+    }
+    cJSON* deviceRequestJson = cJSON_GetObjectItemCaseSensitive(dataJson, "deviceRequest");
+    const char* deviceRequestRaw = cJSON_IsString(deviceRequestJson)
+        ? cJSON_GetStringValue(deviceRequestJson)
+        : nullptr;
+    if (deviceRequestRaw == nullptr) {
         LOG("Error: deviceRequest not found or not a string");
         return nullptr;
     }
-    std::string deviceRequestBase64 = std::string(cJSON_GetStringValue(deviceRequestJson));
+    std::string deviceRequestBase64(deviceRequestRaw);
 
     std::string deviceRequestBytes = base64UrlDecode(deviceRequestBase64);
     auto [item, pos, message] = cppbor::parse(
@@ -282,8 +303,9 @@ std::unique_ptr<MdocRequest> MdocRequest::parseMdocApi(const std::string& protoc
                 if (deimItem && deimItem->asMap()) {
                     auto deimMap = deimItem->asMap();
                     for (auto it = deimMap->begin(); it != deimMap->end(); ++it) {
+                        if (!it->first->asTstr()) continue;
                         std::string deName = it->first->asTstr()->value();
-                        auto pathArray = it->second->asArray();
+                        auto pathArray = it->second ? it->second->asArray() : nullptr;
                         if (pathArray) {
                             std::vector<std::string> path;
                             for (size_t k = 0; k < pathArray->size(); ++k) {
@@ -332,11 +354,13 @@ std::unique_ptr<MdocRequest> MdocRequest::parseMdocApi(const std::string& protoc
 
         int mdlAgeOverRequirementsAdded = 0;
         for (auto nsIt = nameSpacesMap->begin(); nsIt != nameSpacesMap->end(); ++nsIt) {
+            if (!nsIt->first->asTstr()) continue;
             std::string nsName = nsIt->first->asTstr()->value();
-            auto elemsMap = nsIt->second->asMap();
+            auto elemsMap = nsIt->second ? nsIt->second->asMap() : nullptr;
             if (!elemsMap) continue;
 
             for (auto elemIt = elemsMap->begin(); elemIt != elemsMap->end(); ++elemIt) {
+                if (!elemIt->first->asTstr()) continue;
                 std::string elemName = elemIt->first->asTstr()->value();
                 if (docFormat != "dc+sd-jwt" && isMdlAgeOverDataElement(docType, nsName, elemName)) {
                     if (mdlAgeOverRequirementsAdded >= 2) {
@@ -452,8 +476,13 @@ std::unique_ptr<MdocRequest> MdocRequest::parseMdocApi(const std::string& protoc
         }
 
         if (hasAlternatives) {
+            if (logicalRequirements.size() > kMaxPermutationDepth) {
+                return nullptr;
+            }
             std::vector<PermutationResult> permutations;
-            generatePermutations(0, {}, 0, logicalRequirements, permutations);
+            if (!generatePermutations(0, {}, 0, logicalRequirements, permutations)) {
+                return nullptr;
+            }
 
             // Sort by score (ascending)
             std::sort(permutations.begin(), permutations.end(),
@@ -578,7 +607,7 @@ std::unique_ptr<MdocRequest> MdocRequest::parseMdocApi(const std::string& protoc
     DcqlQuery dcqlQuery(credentialQueries, credentialSetQueries);
     // dcqlQuery.log();
 
-    return std::unique_ptr<MdocRequest> { new MdocRequest(protocolName, dcqlQuery) };
+    return std::unique_ptr<MdocRequest> { new MdocRequest(protocolName, dcqlQuery, requestIndex) };
 }
 
 std::vector<Combination> MdocRequest::getCredentialCombinations(const CredentialDatabase* db, const std::string& protocol) {
@@ -589,47 +618,28 @@ std::vector<Combination> MdocRequest::getCredentialCombinations(const Credential
     return {};
 }
 
-std::unique_ptr<OpenID4VPRequest> OpenID4VPRequest::parseOpenID4VP(cJSON* dataJson, std::string protocolName) {
-    std::string docTypeValue = "";
-    auto dataElements = std::vector<MdocRequestDataElement>();
-    std::vector<std::string> vctValues;
-    auto vcClaims = std::vector<VcRequestedClaim>();
-    auto dcqlCredentialQueries = std::vector<DcqlCredentialQuery>();
-    auto dcqlCredentialSetQueries = std::vector<DcqlCredentialSetQuery>();
+std::unique_ptr<OpenID4VPRequest> OpenID4VPRequest::parseOpenID4VP(
+        cJSON* dataJson,
+        std::string protocolName,
+        int requestIndex
+) {
+    if (!cJSON_IsObject(dataJson)) {
+        return nullptr;
+    }
 
     std::vector<std::vector<uint8_t>> readerAuthAkis;
+    cJSON* parsedPayload = nullptr;
+    cJSON* payloadJson = nullptr;
 
-    cJSON* request = cJSON_GetObjectItem(dataJson, "request");
-    // OpenID4VP 1.0 Appendix A.3.2.2 does not say where in `data` the JWS JSON Serialization of a multisigned
-    // request goes: read it both as `data` itself and as the value of `request`.
-    if (request != nullptr && cJSON_IsObject(request)) {
-        dataJson = request;
-        request = nullptr;
-    }
-    if (request != nullptr) {
-        if (!cJSON_IsString(request)) {
-            return nullptr;
-        }
-        std::string jwtStr = std::string(cJSON_GetStringValue(request));
-        size_t firstDot = jwtStr.find(".");
-        if (firstDot == std::string::npos) {
-            return nullptr;
-        }
-        size_t secondDot = jwtStr.find(".", firstDot + 1);
-        if (secondDot == std::string::npos) {
-            return nullptr;
-        }
-
-        std::string headerBase64 = jwtStr.substr(0, firstDot);
-        std::string headerJsonStr = base64UrlDecode(headerBase64);
-        cJSON* headerJson = cJSON_Parse(headerJsonStr.c_str());
-        if (headerJson) {
-            cJSON* x5c = cJSON_GetObjectItem(headerJson, "x5c");
-            if (x5c && cJSON_IsArray(x5c)) {
-                cJSON* certObj;
-                cJSON_ArrayForEach(certObj, x5c) {
-                    if (cJSON_IsString(certObj)) {
-                        std::string certDer = base64UrlDecode(cJSON_GetStringValue(certObj));
+    auto extractX5cAkis = [&](cJSON* headerObj) {
+        cJSON* x5c = cJSON_GetObjectItemCaseSensitive(headerObj, "x5c");
+        if (x5c && cJSON_IsArray(x5c)) {
+            cJSON* certObj;
+            cJSON_ArrayForEach(certObj, x5c) {
+                if (cJSON_IsString(certObj)) {
+                    const char* certRaw = cJSON_GetStringValue(certObj);
+                    if (certRaw != nullptr) {
+                        std::string certDer = base64UrlDecode(certRaw);
                         std::vector<uint8_t> aki;
                         if (x509::extractAkiFromDerCert((const uint8_t*)certDer.data(), certDer.size(), aki)) {
                             readerAuthAkis.push_back(aki);
@@ -637,70 +647,146 @@ std::unique_ptr<OpenID4VPRequest> OpenID4VPRequest::parseOpenID4VP(cJSON* dataJs
                     }
                 }
             }
-            cJSON_Delete(headerJson);
         }
+    };
+
+    if (protocolName == "openid4vp-v1-unsigned") {
+        if (cJSON_GetObjectItemCaseSensitive(dataJson, "request") != nullptr ||
+            cJSON_GetObjectItemCaseSensitive(dataJson, "signatures") != nullptr ||
+            cJSON_GetObjectItemCaseSensitive(dataJson, "payload") != nullptr) {
+            return nullptr;
+        }
+        payloadJson = dataJson;
+    } else if (protocolName == "openid4vp-v1-signed") {
+        cJSON* request = cJSON_GetObjectItemCaseSensitive(dataJson, "request");
+        const char* jwtRaw = cJSON_IsString(request) ? cJSON_GetStringValue(request) : nullptr;
+        if (jwtRaw == nullptr || jwtRaw[0] == '\0') {
+            return nullptr;
+        }
+        std::string jwtStr(jwtRaw);
+        size_t firstDot = jwtStr.find('.');
+        if (firstDot == std::string::npos || firstDot == 0) {
+            return nullptr;
+        }
+        size_t secondDot = jwtStr.find('.', firstDot + 1);
+        if (secondDot == std::string::npos || secondDot == firstDot + 1) {
+            return nullptr;
+        }
+        if (jwtStr.find('.', secondDot + 1) != std::string::npos ||
+            secondDot + 1 >= jwtStr.size()) {
+            return nullptr;
+        }
+
+        std::string headerBase64 = jwtStr.substr(0, firstDot);
+        std::string headerJsonStr = base64UrlDecode(headerBase64);
+        cJSON* headerJson = cJSON_ParseWithLength(headerJsonStr.data(), headerJsonStr.size());
+        if (!cJSON_IsObject(headerJson)) {
+            cJSON_Delete(headerJson);
+            return nullptr;
+        }
+        extractX5cAkis(headerJson);
+        cJSON_Delete(headerJson);
 
         std::string payloadBase64 = jwtStr.substr(firstDot + 1, secondDot - firstDot - 1);
         std::string payload = base64UrlDecode(payloadBase64);
-        dataJson = cJSON_Parse(payload.c_str());
-    } else {
-        cJSON* signaturesItem = cJSON_GetObjectItem(dataJson, "signatures");
-        if (signaturesItem && cJSON_IsArray(signaturesItem)) {
-            cJSON* sig;
-            cJSON_ArrayForEach(sig, signaturesItem) {
-                cJSON* prot = cJSON_GetObjectItem(sig, "protected");
-                if (prot && cJSON_IsString(prot)) {
-                    std::string protJsonStr = base64UrlDecode(cJSON_GetStringValue(prot));
-                    cJSON* protJson = cJSON_Parse(protJsonStr.c_str());
-                    if (protJson) {
-                        cJSON* x5c = cJSON_GetObjectItem(protJson, "x5c");
-                        if (x5c && cJSON_IsArray(x5c)) {
-                            cJSON* certObj;
-                            cJSON_ArrayForEach(certObj, x5c) {
-                                if (cJSON_IsString(certObj)) {
-                                    std::string certDer = base64UrlDecode(cJSON_GetStringValue(certObj));
-                                    std::vector<uint8_t> aki;
-                                    if (x509::extractAkiFromDerCert((const uint8_t*)certDer.data(), certDer.size(), aki)) {
-                                        readerAuthAkis.push_back(aki);
-                                    }
-                                }
-                            }
-                        }
-                        cJSON_Delete(protJson);
-                    }
-                }
+        parsedPayload = cJSON_ParseWithLength(payload.data(), payload.size());
+        if (!cJSON_IsObject(parsedPayload)) {
+            cJSON_Delete(parsedPayload);
+            return nullptr;
+        }
+        payloadJson = parsedPayload;
+    } else if (protocolName == "openid4vp-v1-multisigned") {
+        // OpenID4VP 1.0 Appendix A.3.2.2 allows the JWS JSON Serialization either at the root of
+        // `data` or nested under `data.request`.
+        cJSON* multisignedObj = dataJson;
+        cJSON* request = cJSON_GetObjectItemCaseSensitive(dataJson, "request");
+        if (request != nullptr) {
+            if (!cJSON_IsObject(request)) {
+                return nullptr;
             }
+            multisignedObj = request;
         }
 
-        cJSON* payloadItem = cJSON_GetObjectItem(dataJson, "payload");
-        if (payloadItem != nullptr) {
-            std::string payloadBase64 = std::string(cJSON_GetStringValue(payloadItem));
-            std::string payload = base64UrlDecode(payloadBase64);
-            dataJson = cJSON_Parse(payload.c_str());
+        cJSON* payloadItem = cJSON_GetObjectItemCaseSensitive(multisignedObj, "payload");
+        const char* rawPayload = cJSON_IsString(payloadItem) ? cJSON_GetStringValue(payloadItem) : nullptr;
+        if (rawPayload == nullptr || rawPayload[0] == '\0') {
+            return nullptr;
         }
+        cJSON* signaturesItem = cJSON_GetObjectItemCaseSensitive(multisignedObj, "signatures");
+        if (!cJSON_IsArray(signaturesItem) || cJSON_GetArraySize(signaturesItem) == 0) {
+            return nullptr;
+        }
+        cJSON* sig;
+        cJSON_ArrayForEach(sig, signaturesItem) {
+            if (!cJSON_IsObject(sig)) {
+                return nullptr;
+            }
+            cJSON* prot = cJSON_GetObjectItemCaseSensitive(sig, "protected");
+            cJSON* signature = cJSON_GetObjectItemCaseSensitive(sig, "signature");
+            const char* protRaw = cJSON_IsString(prot) ? cJSON_GetStringValue(prot) : nullptr;
+            const char* sigRaw = cJSON_IsString(signature) ? cJSON_GetStringValue(signature) : nullptr;
+            if (protRaw == nullptr || protRaw[0] == '\0' || sigRaw == nullptr || sigRaw[0] == '\0') {
+                return nullptr;
+            }
+            std::string protJsonStr = base64UrlDecode(protRaw);
+            cJSON* protJson = cJSON_ParseWithLength(protJsonStr.data(), protJsonStr.size());
+            if (!cJSON_IsObject(protJson)) {
+                cJSON_Delete(protJson);
+                return nullptr;
+            }
+            extractX5cAkis(protJson);
+            cJSON_Delete(protJson);
+        }
+
+        std::string payload = base64UrlDecode(rawPayload);
+        parsedPayload = cJSON_ParseWithLength(payload.data(), payload.size());
+        if (!cJSON_IsObject(parsedPayload)) {
+            cJSON_Delete(parsedPayload);
+            return nullptr;
+        }
+        if (cJSON_GetObjectItemCaseSensitive(parsedPayload, "client_id") != nullptr) {
+            cJSON_Delete(parsedPayload);
+            return nullptr;
+        }
+        payloadJson = parsedPayload;
+    } else {
+        return nullptr;
     }
 
-    cJSON* query = cJSON_GetObjectItem(dataJson, "dcql_query");
-    auto dcqlQuery = DcqlQuery::parse(query);
+    cJSON* query = cJSON_GetObjectItemCaseSensitive(payloadJson, "dcql_query");
+    auto dcqlQueryOpt = DcqlQuery::parse(query);
+    if (!dcqlQueryOpt.has_value()) {
+        cJSON_Delete(parsedPayload);
+        return nullptr;
+    }
+    DcqlQuery dcqlQuery = std::move(*dcqlQueryOpt);
     if (!readerAuthAkis.empty()) {
         for (auto& cq : dcqlQuery.dcqlCredentialQueries) {
             cq.readerAuthAkis = readerAuthAkis;
         }
     }
-    cJSON* txDataArr = cJSON_GetObjectItem(dataJson, "transaction_data");
+    cJSON* txDataArr = cJSON_GetObjectItemCaseSensitive(payloadJson, "transaction_data");
     if (txDataArr && cJSON_IsArray(txDataArr)) {
         cJSON* txEntry;
         cJSON_ArrayForEach(txEntry, txDataArr) {
             if (cJSON_IsString(txEntry)) {
-                std::string txJsonStr = base64UrlDecode(cJSON_GetStringValue(txEntry));
-                cJSON* txJson = cJSON_Parse(txJsonStr.c_str());
-                if (txJson) {
-                    cJSON* credIds = cJSON_GetObjectItem(txJson, "credential_ids");
+                const char* txRaw = cJSON_GetStringValue(txEntry);
+                if (txRaw == nullptr) {
+                    continue;
+                }
+                std::string txJsonStr = base64UrlDecode(txRaw);
+                cJSON* txJson = cJSON_ParseWithLength(txJsonStr.data(), txJsonStr.size());
+                if (cJSON_IsObject(txJson)) {
+                    cJSON* credIds = cJSON_GetObjectItemCaseSensitive(txJson, "credential_ids");
                     if (credIds && cJSON_IsArray(credIds)) {
                         cJSON* cid;
                         cJSON_ArrayForEach(cid, credIds) {
                             if (cJSON_IsString(cid)) {
-                                std::string cidStr = cJSON_GetStringValue(cid);
+                                const char* cidRaw = cJSON_GetStringValue(cid);
+                                if (cidRaw == nullptr) {
+                                    continue;
+                                }
+                                std::string cidStr(cidRaw);
                                 for (auto& cq : dcqlQuery.dcqlCredentialQueries) {
                                     if (cq.id == cidStr) {
                                         cq.hasTransactionData = true;
@@ -709,15 +795,16 @@ std::unique_ptr<OpenID4VPRequest> OpenID4VPRequest::parseOpenID4VP(cJSON* dataJs
                             }
                         }
                     }
-                    cJSON_Delete(txJson);
                 }
+                cJSON_Delete(txJson);
             }
         }
     }
-    // dcqlQuery.log();
+    cJSON_Delete(parsedPayload);
 
     return std::unique_ptr<OpenID4VPRequest> { new OpenID4VPRequest(
             protocolName,
-            dcqlQuery
+            dcqlQuery,
+            requestIndex
     )};
 }

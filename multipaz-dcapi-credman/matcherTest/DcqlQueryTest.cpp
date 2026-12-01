@@ -27,11 +27,19 @@ Java_org_multipaz_presentment_MatcherDcqlQueryExecuteTest_executeDcqlQuery(
     cJSON* requestJson = cJSON_Parse(requestBuf);
     cJSON *requests = cJSON_GetObjectItemCaseSensitive(requestJson, "requests");
     cJSON *request = cJSON_GetArrayItem(requests, 0);
-    cJSON *protocol = cJSON_GetObjectItem(request, "protocol");
-    std::string protocolValue = std::string(cJSON_GetStringValue(protocol));
-    cJSON *protocolData = cJSON_GetObjectItem(request, "data");
+    cJSON *protocol = cJSON_GetObjectItemCaseSensitive(request, "protocol");
+    const char *protocolRaw = cJSON_IsString(protocol) ? cJSON_GetStringValue(protocol) : nullptr;
+    if (protocolRaw == nullptr) {
+        cJSON_Delete(requestJson);
+        return env->NewStringUTF("");
+    }
+    std::string protocolValue(protocolRaw);
+    cJSON *protocolData = cJSON_GetObjectItemCaseSensitive(request, "data");
     auto openid4vpRequest = OpenID4VPRequest::parseOpenID4VP(protocolData, protocolValue);
-    auto dcqlResponse = openid4vpRequest->dclqQuery.execute(db, protocolValue);
+    std::optional<DcqlResponse> dcqlResponse = openid4vpRequest != nullptr
+        ? openid4vpRequest->dclqQuery.execute(db, protocolValue)
+        : std::nullopt;
+    cJSON_Delete(requestJson);
 
     std::string output;
     if (dcqlResponse.has_value()) {

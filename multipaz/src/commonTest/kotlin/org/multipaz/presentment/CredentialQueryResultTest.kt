@@ -644,5 +644,12 @@ class CredentialQueryResultTest {
             listOf("PID-1", "mDL-1", "mDL-2", "mDL-3"),
             compoundData.select(listOf(pid1) + mdlDocs).matches.map { it.credential.document.displayName }
         )
+
+        // Preselected documents that do not match any valid combination must fail closed rather
+        // than falling back to another document.
+        val unrelatedDoc = harness.documentStore.createDocument(displayName = "Unrelated")
+        assertFailsWith<IllegalStateException> {
+            compoundData.select(listOf(unrelatedDoc))
+        }
     }
 }

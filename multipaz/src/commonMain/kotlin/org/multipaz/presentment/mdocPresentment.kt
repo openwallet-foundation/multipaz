@@ -98,6 +98,8 @@ suspend fun mdocPresentmentObtainConsent(
         deviceRequest.execute(
             presentmentSource = source,
             keyAgreementPossible = keyAgreementPossible,
+            appId = requesterAppId,
+            origin = requesterOrigin,
         )
     } catch (e: Iso18015ResponseException) {
         throw PresentmentCannotSatisfyRequestException("Error satisfying the request", e)

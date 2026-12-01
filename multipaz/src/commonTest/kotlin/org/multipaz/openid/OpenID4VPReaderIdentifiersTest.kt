@@ -8,7 +8,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.multipaz.asn1.ASN1
+import org.multipaz.asn1.ASN1Encoding
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.asn1.ASN1Sequence
+import org.multipaz.asn1.ASN1TagClass
+import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.OID
 import org.multipaz.cbor.Tstr
 import org.multipaz.crypto.Algorithm
@@ -27,6 +32,7 @@ import org.multipaz.presentment.DocumentStoreTestHarness
 import org.multipaz.presentment.PresentmentCannotSatisfyRequestException
 import org.multipaz.request.OpenID4VPRequesterIdentity
 import org.multipaz.request.RequesterIdentity
+import org.multipaz.trustmanagement.TrustMetadata
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import org.multipaz.verification.VerifierIdentity
@@ -48,7 +54,8 @@ class OpenID4VPReaderIdentifiersTest {
         private suspend fun createReader(
             harness: DocumentStoreTestHarness,
             cn: String,
-            serial: Long = 1
+            serial: Long = 1,
+            addToTrustManager: Boolean = true,
         ): Pair<ByteString, AsymmetricKey.X509Certified> {
             val rootPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
             val rootCert = MdocUtil.generateReaderRootCertificate(
@@ -59,6 +66,9 @@ class OpenID4VPReaderIdentifiersTest {
                 validUntil = harness.validUntil,
                 crlUrl = "https://example.com/reader/crl"
             )
+            if (addToTrustManager) {
+                harness.readerTrustManager.addX509Cert(rootCert, TrustMetadata())
+            }
             val rootKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(rootCert)), rootPrivateKey)
 
             val readerPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
@@ -83,14 +93,33 @@ class OpenID4VPReaderIdentifiersTest {
             harness: DocumentStoreTestHarness
         ): Triple<ByteString, ByteString, AsymmetricKey.X509Certified> {
             val rootKey = Crypto.createEcPrivateKey(EcCurve.P256)
-            val rootCert = MdocUtil.generateReaderRootCertificate(
-                readerRootKey = AsymmetricKey.anonymous(rootKey),
+            val rootCert = buildX509Cert(
+                publicKey = rootKey.publicKey,
+                signingKey = AsymmetricKey.anonymous(rootKey, rootKey.curve.defaultSigningAlgorithm),
+                serialNumber = ASN1Integer(10),
                 subject = X500Name.fromName("C=US,CN=3-Tier Reader Root"),
-                serial = ASN1Integer(10),
+                issuer = X500Name.fromName("C=US,CN=3-Tier Reader Root"),
                 validFrom = harness.validFrom,
-                validUntil = harness.validUntil,
-                crlUrl = "https://example.com/reader/root/crl"
-            )
+                validUntil = harness.validUntil
+            ) {
+                includeSubjectKeyIdentifier()
+                includeAuthorityKeyIdentifierAsSubjectKeyIdentifier()
+                setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN, X509KeyUsage.CRL_SIGN))
+                setBasicConstraints(true, 1)
+                addExtension(
+                    OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid,
+                    false,
+                    MdocUtil.generateReaderRootCertificate(
+                        readerRootKey = AsymmetricKey.anonymous(rootKey),
+                        subject = X500Name.fromName("C=US,CN=3-Tier Reader Root"),
+                        serial = ASN1Integer(10),
+                        validFrom = harness.validFrom,
+                        validUntil = harness.validUntil,
+                        crlUrl = "https://example.com/reader/root/crl"
+                    ).getExtensionValue(OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid)!!
+                )
+            }
+            harness.readerTrustManager.addX509Cert(rootCert, TrustMetadata())
 
             val intermediateKey = Crypto.createEcPrivateKey(EcCurve.P256)
             val intermediateCert = buildX509Cert(
@@ -440,6 +469,7 @@ class OpenID4VPReaderIdentifiersTest {
         // 2. Match root SKI
         val harness2 = DocumentStoreTestHarness()
         harness2.initialize()
+        harness2.readerTrustManager.addX509Cert(readerKey.certChain.certificates.last(), TrustMetadata())
         addMdl(harness2, "my-mDL-Root", readerIdentifiers = listOf(skiRoot))
         val respRoot = executeOpenID4VP(
             harness = harness2,
@@ -479,6 +509,7 @@ class OpenID4VPReaderIdentifiersTest {
         // 2. Match root SKI
         val harness2 = DocumentStoreTestHarness()
         harness2.initialize()
+        harness2.readerTrustManager.addX509Cert(readerKey.certChain.certificates.last(), TrustMetadata())
         addPidSdJwtVc(harness2, "my-PID-Root", readerIdentifiers = listOf(skiRoot))
         val respRoot = executeOpenID4VP(
             harness = harness2,
@@ -489,15 +520,69 @@ class OpenID4VPReaderIdentifiersTest {
     }
 
     @Test
+    fun untrustedReaderWithSpoofedAkiRejected_OpenID4VP() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+        val (trustedAki, trustedReaderKey) = createReader(harness, "Trusted Reader", serial = 1)
+        val trustedRootCert = trustedReaderKey.certChain.certificates.last()
+        addMdl(harness, "my-mDL-Restricted", readerIdentifiers = listOf(trustedAki))
+
+        // Build an untrusted self-signed reader chain whose leaf certificate claims an AKI matching
+        // the trusted root CA SKI.
+        val attackerKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val attackerCert = buildX509Cert(
+            publicKey = attackerKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(attackerKey, attackerKey.curve.defaultSigningAlgorithm),
+            serialNumber = ASN1Integer(999),
+            subject = X500Name.fromName("C=US,CN=Untrusted Spoofed Reader"),
+            issuer = X500Name.fromName("C=US,CN=Untrusted Spoofed Reader"),
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil
+        ) {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(trustedRootCert)
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            addExtension(
+                oid = OID.X509_EXTENSION_SUBJECT_ALT_NAME.oid,
+                critical = false,
+                value = ASN1.encode(
+                    ASN1Sequence(
+                        listOf(
+                            ASN1TaggedObject(
+                                ASN1TagClass.CONTEXT_SPECIFIC,
+                                ASN1Encoding.PRIMITIVE,
+                                2,
+                                "verifier.example.com".encodeToByteArray()
+                            )
+                        )
+                    )
+                )
+            )
+        }
+        val attackerReaderKey = AsymmetricKey.X509CertifiedExplicit(
+            X509CertChain(listOf(attackerCert)),
+            attackerKey
+        )
+
+        assertFailsWith<PresentmentCannotSatisfyRequestException> {
+            executeOpenID4VP(
+                harness = harness,
+                dcql = mdlDcql(),
+                verifierIdentities = listOf(VerifierIdentity(attackerReaderKey, CLIENT_ID))
+            )
+        }
+    }
+
+    @Test
     fun multisignedRequest_OpenID4VP() = runTest {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
         val (aki1, readerKey1) = createReader(harness, "Reader 1", serial = 1)
-        val (_, readerKey2) = createReader(harness, "Reader 2", serial = 2)
+        val (_, readerKey2) = createReader(harness, "Reader 2", serial = 2, addToTrustManager = false)
 
         addMdl(harness, "my-mDL-Restricted", readerIdentifiers = listOf(aki1))
 
-        // Multisigned with Reader 2 (unknown) and Reader 1 (matching)
+        // Multisigned with Reader 2 (untrusted) and Reader 1 (trusted matching)
         val resp = executeOpenID4VP(
             harness = harness,
             dcql = mdlDcql(),
@@ -507,5 +592,50 @@ class OpenID4VPReaderIdentifiersTest {
             )
         )
         assertNotNull(resp.vpToken["vp_token"])
+
+        // Multisigned where Reader 2 is trusted for CA2 and Reader 1 is an untrusted cert spoofing CA1 AKI
+        val attackerKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val trustedRoot1 = readerKey1.certChain.certificates.last()
+        val spoofedCert = buildX509Cert(
+            publicKey = attackerKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(attackerKey, attackerKey.curve.defaultSigningAlgorithm),
+            serialNumber = ASN1Integer(888),
+            subject = X500Name.fromName("C=US,CN=Spoofed"),
+            issuer = X500Name.fromName("C=US,CN=Spoofed"),
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil
+        ) {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(trustedRoot1)
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            addExtension(
+                oid = OID.X509_EXTENSION_SUBJECT_ALT_NAME.oid,
+                critical = false,
+                value = ASN1.encode(
+                    ASN1Sequence(
+                        listOf(
+                            ASN1TaggedObject(
+                                ASN1TagClass.CONTEXT_SPECIFIC,
+                                ASN1Encoding.PRIMITIVE,
+                                2,
+                                "verifier.example.com".encodeToByteArray()
+                            )
+                        )
+                    )
+                )
+            )
+        }
+        harness.readerTrustManager.addX509Cert(readerKey2.certChain.certificates.last(), TrustMetadata())
+        val spoofedKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(spoofedCert)), attackerKey)
+        assertFailsWith<PresentmentCannotSatisfyRequestException> {
+            executeOpenID4VP(
+                harness = harness,
+                dcql = mdlDcql(),
+                verifierIdentities = listOf(
+                    VerifierIdentity(readerKey2, CLIENT_ID),
+                    VerifierIdentity(spoofedKey, CLIENT_ID),
+                )
+            )
+        }
     }
 }

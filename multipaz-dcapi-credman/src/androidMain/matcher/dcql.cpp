@@ -1,5 +1,8 @@
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <set>
 
 #include "dcql.h"
 #include "logger.h"
@@ -10,113 +13,267 @@ extern "C" {
 #include "credentialmanager.h"
 }
 
-DcqlQuery DcqlQuery::parse(cJSON* dcqlQuery) {
+namespace {
+constexpr int kMaxPathSegments = 32;
+}
+
+std::optional<DcqlQuery> DcqlQuery::parse(cJSON* dcqlQuery) {
+    if (!cJSON_IsObject(dcqlQuery)) {
+        return std::nullopt;
+    }
+
     auto dcqlCredentialQueries = std::vector<DcqlCredentialQuery>();
     auto dcqlCredentialSetQueries = std::vector<DcqlCredentialSetQuery>();
 
-    cJSON* credentials = cJSON_GetObjectItem(dcqlQuery, "credentials");
-    cJSON* credentialSets = cJSON_GetObjectItem(dcqlQuery, "credential_sets");
+    cJSON* credentials = cJSON_GetObjectItemCaseSensitive(dcqlQuery, "credentials");
+    if (!cJSON_IsArray(credentials)) {
+        return std::nullopt;
+    }
+    cJSON* credentialSets = cJSON_GetObjectItemCaseSensitive(dcqlQuery, "credential_sets");
+    if (credentialSets != nullptr && !cJSON_IsArray(credentialSets)) {
+        return std::nullopt;
+    }
 
     cJSON* credential;
     cJSON_ArrayForEach(credential, credentials) {
+        if (!cJSON_IsObject(credential)) {
+            return std::nullopt;
+        }
         std::vector<std::string> vctValues;
         std::vector<DcqlRequestedClaim> requestedClaims;
         std::vector<DcqlClaimSet> claimSets;
         std::string mdocDocType;
 
-        auto id = std::string(cJSON_GetStringValue(cJSON_GetObjectItem(credential, "id")));
-        auto format = std::string(cJSON_GetStringValue(cJSON_GetObjectItem(credential, "format")));
+        cJSON* idJson = cJSON_GetObjectItemCaseSensitive(credential, "id");
+        const char* idRaw = cJSON_IsString(idJson) ? cJSON_GetStringValue(idJson) : nullptr;
+        if (idRaw == nullptr || idRaw[0] == '\0') {
+            return std::nullopt;
+        }
+        std::string id(idRaw);
+
+        cJSON* formatJson = cJSON_GetObjectItemCaseSensitive(credential, "format");
+        const char* formatRaw = cJSON_IsString(formatJson) ? cJSON_GetStringValue(formatJson) : nullptr;
+        if (formatRaw == nullptr || formatRaw[0] == '\0') {
+            return std::nullopt;
+        }
+        std::string format(formatRaw);
+
+        cJSON* meta = cJSON_GetObjectItemCaseSensitive(credential, "meta");
+        if (!cJSON_IsObject(meta)) {
+            return std::nullopt;
+        }
         if (format == "mso_mdoc" || format == "mso_mdoc_zk") {
-            cJSON* meta = cJSON_GetObjectItem(credential, "meta");
-            mdocDocType = std::string(cJSON_GetStringValue(cJSON_GetObjectItem(meta, "doctype_value")));
+            cJSON* doctypeJson = cJSON_GetObjectItemCaseSensitive(meta, "doctype_value");
+            const char* doctypeRaw = cJSON_IsString(doctypeJson) ? cJSON_GetStringValue(doctypeJson) : nullptr;
+            if (doctypeRaw == nullptr || doctypeRaw[0] == '\0') {
+                return std::nullopt;
+            }
+            mdocDocType = std::string(doctypeRaw);
         } else if (format == "dc+sd-jwt") {
-            cJSON* meta = cJSON_GetObjectItem(credential, "meta");
-            cJSON* vctValuesObj = cJSON_GetObjectItem(meta, "vct_values");
+            cJSON* vctValuesObj = cJSON_GetObjectItemCaseSensitive(meta, "vct_values");
+            if (!cJSON_IsArray(vctValuesObj)) {
+                return std::nullopt;
+            }
             cJSON* vctValueObj;
             cJSON_ArrayForEach(vctValueObj, vctValuesObj) {
-                vctValues.push_back(std::string(cJSON_GetStringValue(vctValueObj)));
+                const char* vctRaw = cJSON_IsString(vctValueObj) ? cJSON_GetStringValue(vctValueObj) : nullptr;
+                if (vctRaw == nullptr) {
+                    return std::nullopt;
+                }
+                vctValues.push_back(std::string(vctRaw));
             }
+        } else {
+            return std::nullopt;
         }
 
+        std::set<std::string> seenClaimIds;
+        bool allClaimsHaveIds = true;
+
+        cJSON* claimsObj = cJSON_GetObjectItemCaseSensitive(credential, "claims");
+        if (claimsObj != nullptr && !cJSON_IsArray(claimsObj)) {
+            return std::nullopt;
+        }
         cJSON* claim;
-        cJSON_ArrayForEach(claim, cJSON_GetObjectItem(credential, "claims")) {
-            std::string id = "";
-            cJSON* idObj = cJSON_GetObjectItem(claim, "id");
-            if (idObj != nullptr) {
-                id = std::string(cJSON_GetStringValue(idObj));
+        cJSON_ArrayForEach(claim, claimsObj) {
+            if (!cJSON_IsObject(claim)) {
+                return std::nullopt;
             }
-            std::vector<std::string> path;
-            cJSON* pathElem;
-            cJSON_ArrayForEach(pathElem, cJSON_GetObjectItem(claim, "path")) {
-                if (cJSON_IsString(pathElem)) {
-                    path.push_back(std::string(cJSON_GetStringValue(pathElem)));
-                } else if (cJSON_IsNull(pathElem)) {
-                    path.push_back("null");
-                } else if (cJSON_IsNumber(pathElem)) {
-                    path.push_back(std::to_string(pathElem->valueint));
-                } else {
-                    LOG("Warning: unhandled JSON type for claim path element");
-                    path.push_back("<invalid>");
+            std::string claimId = "";
+            cJSON* claimIdObj = cJSON_GetObjectItemCaseSensitive(claim, "id");
+            if (claimIdObj != nullptr) {
+                const char* claimIdRaw = cJSON_IsString(claimIdObj) ? cJSON_GetStringValue(claimIdObj) : nullptr;
+                if (claimIdRaw == nullptr || claimIdRaw[0] == '\0') {
+                    return std::nullopt;
                 }
+                claimId = std::string(claimIdRaw);
+                if (!seenClaimIds.insert(claimId).second) {
+                    return std::nullopt;
+                }
+            } else {
+                allClaimsHaveIds = false;
+            }
+
+            cJSON* pathArr = cJSON_GetObjectItemCaseSensitive(claim, "path");
+            if (!cJSON_IsArray(pathArr)) {
+                return std::nullopt;
+            }
+            int pathSize = cJSON_GetArraySize(pathArr);
+            if (pathSize <= 0 || pathSize > kMaxPathSegments) {
+                return std::nullopt;
+            }
+            if ((format == "mso_mdoc" || format == "mso_mdoc_zk") && pathSize != 2) {
+                return std::nullopt;
+            }
+
+            std::vector<std::string> path;
+            std::vector<bool> pathIsWildcard;
+            int pathIdx = 0;
+            cJSON* pathElem;
+            cJSON_ArrayForEach(pathElem, pathArr) {
+                if (format == "mso_mdoc" || format == "mso_mdoc_zk") {
+                    const char* segRaw = cJSON_IsString(pathElem) ? cJSON_GetStringValue(pathElem) : nullptr;
+                    if (segRaw == nullptr) {
+                        return std::nullopt;
+                    }
+                    path.push_back(std::string(segRaw));
+                    pathIsWildcard.push_back(false);
+                } else if (cJSON_IsString(pathElem)) {
+                    const char* segRaw = cJSON_GetStringValue(pathElem);
+                    if (segRaw == nullptr) {
+                        return std::nullopt;
+                    }
+                    path.push_back(std::string(segRaw));
+                    pathIsWildcard.push_back(false);
+                } else if (pathIdx > 0 && cJSON_IsNull(pathElem)) {
+                    path.push_back("null");
+                    pathIsWildcard.push_back(true);
+                } else if (pathIdx > 0 && cJSON_IsNumber(pathElem)) {
+                    double d = pathElem->valuedouble;
+                    if (!std::isfinite(d) || std::floor(d) != d || d < 0.0 || d > 2147483647.0) {
+                        return std::nullopt;
+                    }
+                    path.push_back(std::to_string(static_cast<long long>(d)));
+                    pathIsWildcard.push_back(false);
+                } else {
+                    LOG("Error: invalid JSON type in DCQL claim path");
+                    return std::nullopt;
+                }
+                pathIdx++;
             }
 
             std::vector<std::string> values;
-            cJSON* valuesObj = cJSON_GetObjectItem(claim, "values");
+            bool hasValuesConstraint = false;
+            cJSON* valuesObj = cJSON_GetObjectItemCaseSensitive(claim, "values");
             if (valuesObj != nullptr) {
+                if (!cJSON_IsArray(valuesObj)) {
+                    return std::nullopt;
+                }
+                hasValuesConstraint = true;
                 // For value matching, the values in the database are already strings
-                // so just convert to string and we'll match...
+                // so convert primitives cleanly and reject non-primitive JSON values.
                 cJSON* value;
                 cJSON_ArrayForEach(value, valuesObj) {
                     if (cJSON_IsBool(value)) {
                         values.push_back(cJSON_IsTrue(value) ? "true" : "false");
                     } else if (cJSON_IsNumber(value)) {
-                        // TODO: handle double?
-                        values.push_back(std::to_string(value->valueint));
+                        double d = value->valuedouble;
+                        if (!std::isfinite(d)) {
+                            return std::nullopt;
+                        }
+                        if (std::floor(d) == d && d >= -9007199254740992.0 && d <= 9007199254740992.0) {
+                            values.push_back(std::to_string(static_cast<long long>(d)));
+                        } else {
+                            char buf[64];
+                            snprintf(buf, sizeof(buf), "%.17g", d);
+                            values.push_back(std::string(buf));
+                        }
                     } else if (cJSON_IsString(value)) {
-                        values.push_back(std::string(cJSON_GetStringValue(value)));
+                        const char* valRaw = cJSON_GetStringValue(value);
+                        if (valRaw == nullptr) {
+                            return std::nullopt;
+                        }
+                        values.push_back(std::string(valRaw));
                     } else {
-                        LOG("Warning: unhandled JSON type for value matching");
+                        LOG("Error: invalid JSON type in DCQL claim values");
+                        return std::nullopt;
                     }
                 }
             }
 
-            auto intentToRetain = cJSON_IsTrue(cJSON_GetObjectItem(claim, "required"));
+            cJSON* intentObj = cJSON_GetObjectItemCaseSensitive(claim, "intent_to_retain");
+            if (intentObj != nullptr && !cJSON_IsBool(intentObj)) {
+                return std::nullopt;
+            }
+            bool intentToRetain = cJSON_IsTrue(intentObj);
 
             auto requestedClaim = DcqlRequestedClaim(
-                    id,
+                    claimId,
                     values,
                     path,
-                    intentToRetain
+                    intentToRetain,
+                    false,
+                    hasValuesConstraint,
+                    pathIsWildcard
             );
             requestedClaims.push_back(requestedClaim);
         }
 
-        cJSON* claimSet;
-        cJSON_ArrayForEach(claimSet, cJSON_GetObjectItem(credential, "claim_sets")) {
-            std::vector<std::string> claimIdentifiers;
-            cJSON* claimIdentifier;
-            cJSON_ArrayForEach(claimIdentifier, claimSet) {
-                claimIdentifiers.push_back(std::string(cJSON_GetStringValue(claimIdentifier)));
+        cJSON* claimSetsObj = cJSON_GetObjectItemCaseSensitive(credential, "claim_sets");
+        if (claimSetsObj != nullptr) {
+            if (requestedClaims.empty() || !cJSON_IsArray(claimSetsObj) ||
+                cJSON_GetArraySize(claimSetsObj) == 0 || !allClaimsHaveIds) {
+                return std::nullopt;
             }
-            claimSets.push_back(DcqlClaimSet(claimIdentifiers));
+            cJSON* claimSet;
+            cJSON_ArrayForEach(claimSet, claimSetsObj) {
+                if (!cJSON_IsArray(claimSet) || cJSON_GetArraySize(claimSet) == 0) {
+                    return std::nullopt;
+                }
+                std::vector<std::string> claimIdentifiers;
+                cJSON* claimIdentifier;
+                cJSON_ArrayForEach(claimIdentifier, claimSet) {
+                    const char* ciRaw = cJSON_IsString(claimIdentifier)
+                        ? cJSON_GetStringValue(claimIdentifier)
+                        : nullptr;
+                    if (ciRaw == nullptr || ciRaw[0] == '\0') {
+                        return std::nullopt;
+                    }
+                    std::string ci(ciRaw);
+                    if (seenClaimIds.find(ci) == seenClaimIds.end()) {
+                        return std::nullopt;
+                    }
+                    claimIdentifiers.push_back(ci);
+                }
+                claimSets.push_back(DcqlClaimSet(claimIdentifiers));
+            }
         }
 
         std::vector<std::vector<uint8_t>> issuerIdentifiers;
-        cJSON* trustedAuthorities = cJSON_GetObjectItem(credential, "trusted_authorities");
-        if (trustedAuthorities != nullptr && cJSON_IsArray(trustedAuthorities)) {
+        cJSON* trustedAuthorities = cJSON_GetObjectItemCaseSensitive(credential, "trusted_authorities");
+        if (trustedAuthorities != nullptr) {
+            if (!cJSON_IsArray(trustedAuthorities)) {
+                return std::nullopt;
+            }
             cJSON* ta;
             cJSON_ArrayForEach(ta, trustedAuthorities) {
-                cJSON* type = cJSON_GetObjectItem(ta, "type");
+                if (!cJSON_IsObject(ta)) {
+                    return std::nullopt;
+                }
+                cJSON* type = cJSON_GetObjectItemCaseSensitive(ta, "type");
                 if (type != nullptr && cJSON_IsString(type)) {
-                    std::string typeStr = cJSON_GetStringValue(type);
-                    if (typeStr == "aki") {
-                        cJSON* values = cJSON_GetObjectItem(ta, "values");
-                        if (values != nullptr && cJSON_IsArray(values)) {
+                    const char* typeRaw = cJSON_GetStringValue(type);
+                    if (typeRaw != nullptr && std::string(typeRaw) == "aki") {
+                        cJSON* taValues = cJSON_GetObjectItemCaseSensitive(ta, "values");
+                        if (taValues != nullptr && cJSON_IsArray(taValues)) {
                             cJSON* val;
-                            cJSON_ArrayForEach(val, values) {
+                            cJSON_ArrayForEach(val, taValues) {
                                 if (cJSON_IsString(val)) {
-                                    std::string decoded = base64UrlDecode(cJSON_GetStringValue(val));
-                                    issuerIdentifiers.push_back(std::vector<uint8_t>(decoded.begin(), decoded.end()));
+                                    const char* valRaw = cJSON_GetStringValue(val);
+                                    if (valRaw != nullptr) {
+                                        std::string decoded = base64UrlDecode(valRaw);
+                                        issuerIdentifiers.push_back(
+                                                std::vector<uint8_t>(decoded.begin(), decoded.end()));
+                                    }
                                 }
                             }
                         }
@@ -125,11 +282,21 @@ DcqlQuery DcqlQuery::parse(cJSON* dcqlQuery) {
             }
         }
 
-        bool multiple = cJSON_IsTrue(cJSON_GetObjectItem(credential, "multiple"));
+        cJSON* multipleObj = cJSON_GetObjectItemCaseSensitive(credential, "multiple");
+        if (multipleObj != nullptr && !cJSON_IsBool(multipleObj)) {
+            return std::nullopt;
+        }
+        bool multiple = cJSON_IsTrue(multipleObj);
+
         bool keyBindingRequired = true;
-        cJSON* rchbItem = cJSON_GetObjectItem(credential, "require_cryptographic_holder_binding");
-        if (rchbItem != nullptr && cJSON_IsFalse(rchbItem)) {
-            keyBindingRequired = false;
+        cJSON* rchbItem = cJSON_GetObjectItemCaseSensitive(credential, "require_cryptographic_holder_binding");
+        if (rchbItem != nullptr) {
+            if (!cJSON_IsBool(rchbItem)) {
+                return std::nullopt;
+            }
+            if (cJSON_IsFalse(rchbItem)) {
+                keyBindingRequired = false;
+            }
         }
         if (format == "mso_mdoc_zk") {
             keyBindingRequired = true;
@@ -160,15 +327,35 @@ DcqlQuery DcqlQuery::parse(cJSON* dcqlQuery) {
 
     cJSON* credentialSet;
     cJSON_ArrayForEach(credentialSet, credentialSets) {
-        auto required = !cJSON_IsFalse(cJSON_GetObjectItem(credentialSet, "required"));
+        if (!cJSON_IsObject(credentialSet)) {
+            return std::nullopt;
+        }
+        cJSON* requiredObj = cJSON_GetObjectItemCaseSensitive(credentialSet, "required");
+        if (requiredObj != nullptr && !cJSON_IsBool(requiredObj)) {
+            return std::nullopt;
+        }
+        auto required = !cJSON_IsFalse(requiredObj);
         auto options = std::vector<DcqlCredentialSetOption>();
 
+        cJSON* optionsArr = cJSON_GetObjectItemCaseSensitive(credentialSet, "options");
+        if (!cJSON_IsArray(optionsArr) || cJSON_GetArraySize(optionsArr) == 0) {
+            return std::nullopt;
+        }
         cJSON* option;
-        cJSON_ArrayForEach(option, cJSON_GetObjectItem(credentialSet, "options")) {
+        cJSON_ArrayForEach(option, optionsArr) {
+            if (!cJSON_IsArray(option)) {
+                return std::nullopt;
+            }
             auto credentialIds = std::vector<std::string>();
-            cJSON* id;
-            cJSON_ArrayForEach(id, option) {
-                credentialIds.push_back(cJSON_GetStringValue(id));
+            cJSON* credIdElem;
+            cJSON_ArrayForEach(credIdElem, option) {
+                const char* cidRaw = cJSON_IsString(credIdElem)
+                    ? cJSON_GetStringValue(credIdElem)
+                    : nullptr;
+                if (cidRaw == nullptr || cidRaw[0] == '\0') {
+                    return std::nullopt;
+                }
+                credentialIds.push_back(std::string(cidRaw));
             }
             options.push_back(DcqlCredentialSetOption(credentialIds));
         }
