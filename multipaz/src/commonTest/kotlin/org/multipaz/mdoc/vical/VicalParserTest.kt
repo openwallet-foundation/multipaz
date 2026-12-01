@@ -1,19 +1,37 @@
 package org.multipaz.mdoc.vical
 
 import kotlinx.coroutines.test.runTest
+import org.multipaz.asn1.ASN1Integer
+import org.multipaz.crypto.AsymmetricKey
+import org.multipaz.crypto.Crypto
+import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
+import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509CertChainValidationException
+import org.multipaz.crypto.X509KeyUsage
+import org.multipaz.crypto.buildX509Cert
+import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.truncateToWholeSeconds
 import kotlin.collections.joinToString
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.text.replace
 import kotlin.text.toRegex
 import kotlin.text.trimIndent
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlin.toString
 
 class VicalParserTest {
+
+    @BeforeTest
+    fun setup() = testUtilSetupCryptoProvider()
 
     companion object {
 
@@ -1066,5 +1084,79 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
         assertEquals(ci.certificate.encodedSubject, ci.subject)
         assertEquals(ci.certificate.validityNotBefore, ci.notBefore)
         assertEquals(ci.certificate.validityNotAfter, ci.notAfter)
+    }
+
+    @Test
+    fun parseRejectsSingleCertProviderWithUnknownCriticalExtension() = runTest {
+        val now = Clock.System.now().truncateToWholeSeconds()
+        val validFrom = now - 1.hours
+        val validUntil = now + 1.hours
+        val unknownCriticalOid = "1.3.6.1.4.1.99999.1"
+
+        val rootKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val rootCert = buildX509Cert(
+            publicKey = rootKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(rootKey, rootKey.curve.defaultSigningAlgorithm),
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Sample IACA"),
+            issuer = X500Name.fromName("CN=Sample IACA"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+            setBasicConstraints(true, null)
+        }
+
+        val vical = Vical(
+            version = "1.0",
+            vicalProvider = "Test VICAL Provider",
+            date = now,
+            nextUpdate = null,
+            notAfter = null,
+            vicalIssueID = 1L,
+            certificateInfos = listOf(
+                VicalCertificateInfo(certificate = rootCert, docTypes = listOf("org.iso.18013.5.1.mDL"))
+            ),
+            vicalUrl = null,
+            extensions = emptyMap(),
+        )
+
+        val providerKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val providerSigner = AsymmetricKey.anonymous(providerKey, providerKey.curve.defaultSigningAlgorithm)
+        val providerCritCert = buildX509Cert(
+            publicKey = providerKey.publicKey,
+            signingKey = providerSigner,
+            serialNumber = ASN1Integer(2),
+            subject = X500Name.fromName("CN=Test VICAL Provider Crit"),
+            issuer = X500Name.fromName("CN=Test VICAL Provider Crit"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+        }
+        val providerNonCritCert = buildX509Cert(
+            publicKey = providerKey.publicKey,
+            signingKey = providerSigner,
+            serialNumber = ASN1Integer(3),
+            subject = X500Name.fromName("CN=Test VICAL Provider NonCrit"),
+            issuer = X500Name.fromName("CN=Test VICAL Provider NonCrit"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            addExtension(unknownCriticalOid, false, byteArrayOf(0x05, 0x00))
+        }
+
+        val encodedCrit = SignedVical(vical, X509CertChain(listOf(providerCritCert))).generate(providerSigner)
+        val ex = assertFailsWith<X509CertChainValidationException.UnknownCriticalExtension> {
+            SignedVical.parse(encodedCrit)
+        }
+        assertEquals(unknownCriticalOid, ex.oid)
+
+        val encodedNonCrit = SignedVical(vical, X509CertChain(listOf(providerNonCritCert))).generate(providerSigner)
+        val parsed = SignedVical.parse(encodedNonCrit)
+        assertEquals(1, parsed.vical.certificateInfos.size)
     }
 }

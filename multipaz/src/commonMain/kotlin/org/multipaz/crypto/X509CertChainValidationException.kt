@@ -8,8 +8,9 @@ import kotlin.time.Instant
  * See [X509CertChain.validate]
  */
 sealed class X509CertChainValidationException(
-    message: String
-): Exception("Certificate chain is not valid: $message") {
+    message: String,
+    cause: Throwable? = null,
+): Exception("Certificate chain is not valid: $message", cause) {
     /** There is a certificate in the chain which was not signed by the following one */
     class Signature: X509CertChainValidationException(
         message = "signature verification failed",
@@ -63,5 +64,31 @@ sealed class X509CertChainValidationException(
      */
     class BasicConstraintsPathLength: X509CertChainValidationException(
         message = "path length exceeded in basic constraints",
+    )
+    /**
+     * A certificate in the chain contains a critical X.509 extension that is not recognized.
+     *
+     * @param oid the OID of the unrecognized critical extension.
+     */
+    class UnknownCriticalExtension(val oid: String): X509CertChainValidationException(
+        message = "certificate contains unrecognized critical extension $oid",
+    )
+    /**
+     * A certificate in the chain contains a duplicate X.509 extension OID.
+     *
+     * @param oid the duplicate extension OID.
+     */
+    class DuplicateExtension(val oid: String): X509CertChainValidationException(
+        message = "certificate contains duplicate extension $oid",
+    )
+    /**
+     * A certificate in the chain is malformed or has an invalid DER encoding.
+     *
+     * @param reason description of the structural validation error.
+     * @param cause underlying exception, if any.
+     */
+    class MalformedCertificate(reason: String, cause: Throwable? = null): X509CertChainValidationException(
+        message = "malformed certificate: $reason",
+        cause = cause,
     )
 }

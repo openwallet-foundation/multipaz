@@ -10,8 +10,10 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.multipaz.asn1.ASN1
+import org.multipaz.asn1.ASN1Boolean
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.ASN1OctetString
+import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.OID
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
@@ -2374,4 +2376,252 @@ class TrustManagerTest {
             trustManager.addRical(ByteString(tamperedRicalBytes), TrustMetadata())
         }
     }
+
+    @Test
+    fun trustManagersRejectUnknownCriticalExtensionsWrappedCaAndMalformedDer() = runTestWithSetup {
+        val now = Clock.System.now().truncateToWholeSeconds()
+        val validFrom = now - 1.hours
+        val validUntil = now + 1.hours
+        val unknownCriticalOid = "1.3.6.1.4.1.99999.1"
+
+        val rootKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val rootSigner = AsymmetricKey.anonymous(rootKey, rootKey.curve.defaultSigningAlgorithm)
+        val rootCert = buildX509Cert(
+            publicKey = rootKey.publicKey,
+            signingKey = rootSigner,
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Strict Root CA"),
+            issuer = X500Name.fromName("CN=Strict Root CA"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+            setBasicConstraints(true, null)
+        }
+
+        val critRootKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val critRootSigner = AsymmetricKey.anonymous(critRootKey, critRootKey.curve.defaultSigningAlgorithm)
+        val critRootCert = buildX509Cert(
+            publicKey = critRootKey.publicKey,
+            signingKey = critRootSigner,
+            serialNumber = ASN1Integer(2),
+            subject = X500Name.fromName("CN=Critical Root CA"),
+            issuer = X500Name.fromName("CN=Critical Root CA"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+            setBasicConstraints(true, null)
+            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+        }
+
+        val leafKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val validLeafCert = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = rootSigner,
+            serialNumber = ASN1Integer(3),
+            subject = X500Name.fromName("CN=Valid Leaf"),
+            issuer = rootCert.subject,
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(rootCert)
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }
+
+        val nonCritLeafCert = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = rootSigner,
+            serialNumber = ASN1Integer(4),
+            subject = X500Name.fromName("CN=NonCrit Leaf"),
+            issuer = rootCert.subject,
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(rootCert)
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            addExtension(unknownCriticalOid, false, byteArrayOf(0x05, 0x00))
+        }
+
+        val critLeafCert = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = rootSigner,
+            serialNumber = ASN1Integer(5),
+            subject = X500Name.fromName("CN=Crit Leaf"),
+            issuer = rootCert.subject,
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(rootCert)
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+        }
+
+        val nonMinimalLeafCert = X509Cert(
+            ByteString(wrapTbsWithNonMinimalLength(validLeafCert.encoded.toByteArray()))
+        )
+
+        val wrappedSubKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val wrappedSubCert = buildX509Cert(
+            publicKey = wrappedSubKey.publicKey,
+            signingKey = rootSigner,
+            serialNumber = ASN1Integer(6),
+            subject = X500Name.fromName("CN=Wrapped Subscriber"),
+            issuer = rootCert.subject,
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(rootCert)
+            addExtension(
+                "2.5.29.4294967315",
+                false,
+                ASN1.encode(ASN1Sequence(listOf(ASN1Boolean(true))))
+            )
+            addExtension(
+                "2.5.29.4294967311",
+                false,
+                ASN1.encode(X509KeyUsage.encodeSet(setOf(X509KeyUsage.KEY_CERT_SIGN)))
+            )
+        }
+        val forgedLeafCert = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(wrappedSubKey, wrappedSubKey.curve.defaultSigningAlgorithm),
+            serialNumber = ASN1Integer(7),
+            subject = X500Name.fromName("CN=Forged Leaf"),
+            issuer = wrappedSubCert.subject,
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(wrappedSubCert)
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }
+
+        val localTrustManager = TrustManager(EphemeralStorage()).apply {
+            addX509Cert(rootCert, TrustMetadata(displayName = "Strict Root"))
+            addX509Cert(critRootCert, TrustMetadata(displayName = "Crit Root"))
+        }
+
+        val vicalProviderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val vicalProviderCert = buildX509Cert(
+            publicKey = vicalProviderKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(vicalProviderKey, vicalProviderKey.curve.defaultSigningAlgorithm),
+            serialNumber = ASN1Integer(10),
+            subject = X500Name.fromName("CN=VICAL Provider"),
+            issuer = X500Name.fromName("CN=VICAL Provider"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+        }
+        val signedVical = SignedVical(
+            vical = Vical(
+                version = "1.0",
+                vicalProvider = "VICAL Provider",
+                date = now,
+                nextUpdate = null,
+                vicalIssueID = null,
+                certificateInfos = listOf(
+                    VicalCertificateInfo(certificate = rootCert, docTypes = listOf("org.iso.18013.5.1.mDL")),
+                    VicalCertificateInfo(certificate = critRootCert, docTypes = listOf("org.iso.18013.5.1.mDL")),
+                ),
+                notAfter = null,
+                vicalUrl = null,
+                extensions = emptyMap(),
+            ),
+            vicalProviderCertificateChain = X509CertChain(listOf(vicalProviderCert)),
+        )
+        val vicalTrustManager = VicalTrustManager(signedVical)
+
+        val ricalProviderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val ricalProviderCert = buildX509Cert(
+            publicKey = ricalProviderKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(ricalProviderKey, ricalProviderKey.curve.defaultSigningAlgorithm),
+            serialNumber = ASN1Integer(11),
+            subject = X500Name.fromName("CN=RICAL Provider"),
+            issuer = X500Name.fromName("CN=RICAL Provider"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+        }
+        val signedRical = SignedRical(
+            rical = Rical(
+                type = Rical.RICAL_TYPE_READER_AUTHENTICATION,
+                version = "1.0",
+                provider = "RICAL Provider",
+                date = now,
+                nextUpdate = null,
+                notAfter = null,
+                certificateInfos = listOf(
+                    RicalCertificateInfo(certificate = rootCert),
+                    RicalCertificateInfo(certificate = critRootCert),
+                ),
+                id = null,
+                latestRicalUrl = null,
+                extensions = emptyMap(),
+            ),
+            ricalProviderCertificateChain = X509CertChain(listOf(ricalProviderCert)),
+        )
+        val ricalTrustManager = RicalTrustManager(signedRical)
+
+        val trustManagers: List<TrustManagerInterface> = listOf(
+            localTrustManager,
+            vicalTrustManager,
+            ricalTrustManager,
+        )
+        for (tm in trustManagers) {
+            assertTrue(tm.verify(listOf(validLeafCert), atTime = now).isTrusted)
+            assertTrue(tm.verify(listOf(nonCritLeafCert), atTime = now).isTrusted)
+
+            val wrappedRes = tm.verify(listOf(forgedLeafCert, wrappedSubCert), atTime = now)
+            assertFalse(wrappedRes.isTrusted)
+            assertIs<X509CertChainValidationException.KeyUsageMissing>(wrappedRes.error)
+
+            val critRes = tm.verify(listOf(critLeafCert), atTime = now)
+            assertFalse(critRes.isTrusted)
+            assertIs<X509CertChainValidationException.UnknownCriticalExtension>(critRes.error)
+
+            val nonMinRes = tm.verify(listOf(nonMinimalLeafCert), atTime = now)
+            assertFalse(nonMinRes.isTrusted)
+            assertIs<X509CertChainValidationException.MalformedCertificate>(nonMinRes.error)
+
+            val singleCritRes = tm.verify(listOf(critRootCert), atTime = now)
+            assertFalse(singleCritRes.isTrusted)
+            assertIs<X509CertChainValidationException.UnknownCriticalExtension>(singleCritRes.error)
+        }
+    }
+}
+
+private fun wrapTbsWithNonMinimalLength(signedDer: ByteArray): ByteArray {
+    val outerSeq = ASN1.decode(signedDer) as ASN1Sequence
+    val tbsContent = ASN1.encode(outerSeq.elements[0] as ASN1Sequence)
+    val sigAlgEncoded = ASN1.encode(outerSeq.elements[1])
+    val sigBitStringEncoded = ASN1.encode(outerSeq.elements[2])
+    val tbsHeaderLen = when {
+        (tbsContent[1].toInt() and 0x80) == 0 -> 2
+        else -> 2 + (tbsContent[1].toInt() and 0x7f)
+    }
+    val tbsValue = tbsContent.copyOfRange(tbsHeaderLen, tbsContent.size)
+    val patchedTbs = byteArrayOf(
+        0x30.toByte(),
+        0x83.toByte(),
+        0x00,
+        ((tbsValue.size ushr 8) and 0xff).toByte(),
+        (tbsValue.size and 0xff).toByte(),
+    ) + tbsValue
+    val outerValue = patchedTbs + sigAlgEncoded + sigBitStringEncoded
+    val outerLen = outerValue.size
+    val outerHeader = when {
+        outerLen < 0x80 -> byteArrayOf(0x30, outerLen.toByte())
+        outerLen <= 0xff -> byteArrayOf(0x30, 0x81.toByte(), outerLen.toByte())
+        else -> byteArrayOf(0x30, 0x82.toByte(), (outerLen ushr 8).toByte(), outerLen.toByte())
+    }
+    return outerHeader + outerValue
 }

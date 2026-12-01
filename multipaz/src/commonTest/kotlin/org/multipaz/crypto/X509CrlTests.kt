@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.asn1.ASN1ObjectIdentifier
 import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.OID
 import org.multipaz.testUtilSetupCryptoProvider
@@ -11,6 +12,7 @@ import org.multipaz.util.fromHex
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -224,5 +226,63 @@ class X509CrlTests {
         decoded.verify(signingKey.publicKey)
         assertEquals(original, decoded)
         assertEquals(listOf(ASN1Integer(42L)), decoded.revokedSerials)
+    }
+
+    @Test
+    fun testRejectsNonMinimalTbsLengthAndMismatchedSignatureAlgorithm() = runTest {
+        val signingKey = AsymmetricKey.ephemeral()
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val validCrl = buildX509Crl(
+            signingKey = signingKey,
+            issuer = X500Name.fromName("CN=CRL Issuer,C=US"),
+            thisUpdate = now,
+            nextUpdate = now + 5.hours
+        ) {
+            addRevoked(ASN1Integer(42L), now)
+        }
+        validCrl.verify(signingKey.publicKey)
+
+        // Re-encode TBS SEQUENCE length in non-minimal 3-octet long form (30 83 00 xx xx).
+        val der = validCrl.encoded.toByteArray()
+        val outerLenByte = der[1].toInt() and 0xff
+        val outerContentOffset = if (outerLenByte < 0x80) 2 else 2 + (outerLenByte and 0x7f)
+        val tbsLenByte = der[outerContentOffset + 1].toInt() and 0xff
+        val (tbsContentOffset, tbsLen) = if (tbsLenByte < 0x80) {
+            Pair(outerContentOffset + 2, tbsLenByte)
+        } else {
+            val numOctets = tbsLenByte and 0x7f
+            var len = 0
+            for (i in 0 until numOctets) {
+                len = (len shl 8) or (der[outerContentOffset + 2 + i].toInt() and 0xff)
+            }
+            Pair(outerContentOffset + 2 + numOctets, len)
+        }
+        val nonMinimalTbs = byteArrayOf(
+            0x30,
+            0x83.toByte(),
+            0x00,
+            (tbsLen ushr 8).toByte(),
+            tbsLen.toByte()
+        ) + der.copyOfRange(tbsContentOffset, der.size)
+        val outerLen = nonMinimalTbs.size
+        val outerHeader = if (outerLen < 0x80) {
+            byteArrayOf(0x30, outerLen.toByte())
+        } else {
+            byteArrayOf(0x30, 0x81.toByte(), outerLen.toByte())
+        }
+        val nonMinimalCrl = X509Crl(ByteString(outerHeader + nonMinimalTbs))
+        assertFailsWith<IllegalArgumentException> {
+            nonMinimalCrl.verify(signingKey.publicKey)
+        }
+
+        // Outer signatureAlgorithm mismatched against TBS signature field.
+        val seq = ASN1.decode(der) as ASN1Sequence
+        val mismatchedAlgSeq = ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.SIGNATURE_ECDSA_SHA384.oid)))
+        val mismatchedCrl = X509Crl(
+            ByteString(ASN1.encode(ASN1Sequence(listOf(seq.elements[0], mismatchedAlgSeq, seq.elements[2]))))
+        )
+        assertFailsWith<IllegalArgumentException> {
+            mismatchedCrl.verify(signingKey.publicKey)
+        }
     }
 }

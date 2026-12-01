@@ -16,7 +16,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.asn1.ASN1ObjectIdentifier
+import org.multipaz.asn1.ASN1Sequence
+import org.multipaz.asn1.OID
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -55,6 +59,7 @@ import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509CertChainValidationException
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.crypto.buildX509Cert
 import org.multipaz.document.Document
@@ -5979,5 +5984,105 @@ class DeviceResponseTest {
         }
         val encAggregateCause = assertIs<IllegalArgumentException>(encAggregateError.cause)
         assertTrue(encAggregateCause.message!!.contains("exceeds maximum size"))
+    }
+
+    @Test
+    fun singleCertDsWithUnknownCriticalExtensionRejected() = runTest {
+        provisionDocuments()
+        val unknownCriticalOid = "1.3.6.1.4.1.99999.1"
+        val dsKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val dsSigner = AsymmetricKey.anonymous(dsKey, dsKey.curve.defaultSigningAlgorithm)
+        val mdlEkuEncoded = ASN1.encode(ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.ISO_18013_5_MDL_DS.oid))))
+
+        val critDsCert = buildX509Cert(
+            publicKey = dsKey.publicKey,
+            signingKey = dsSigner,
+            serialNumber = ASN1Integer(101),
+            subject = X500Name.fromName("C=US,CN=Crit DS"),
+            issuer = X500Name.fromName("C=US,CN=Crit DS"),
+            validFrom = mdlTimeSigned,
+            validUntil = mdlTimeValidityEnd,
+        ) {
+            includeSubjectKeyIdentifier()
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            addExtension(OID.X509_EXTENSION_EXTENDED_KEY_USAGE.oid, true, mdlEkuEncoded)
+            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+        }
+        val nonCritDsCert = buildX509Cert(
+            publicKey = dsKey.publicKey,
+            signingKey = dsSigner,
+            serialNumber = ASN1Integer(102),
+            subject = X500Name.fromName("C=US,CN=NonCrit DS"),
+            issuer = X500Name.fromName("C=US,CN=NonCrit DS"),
+            validFrom = mdlTimeSigned,
+            validUntil = mdlTimeValidityEnd,
+        ) {
+            includeSubjectKeyIdentifier()
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            addExtension(OID.X509_EXTENSION_EXTENDED_KEY_USAGE.oid, true, mdlEkuEncoded)
+            addExtension(unknownCriticalOid, false, byteArrayOf(0x05, 0x00))
+        }
+
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val claimedItems = listOf(
+            MdocRequestedClaim(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                namespaceName = DrivingLicense.MDL_NAMESPACE,
+                dataElementName = "given_name",
+                intentToRetain = false,
+            )
+        )
+
+        val critDoc = documentStore.createDocument()
+        val critCred = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
+            document = critDoc,
+            secureArea = softwareSecureArea,
+            createKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256),
+            dsKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(critDsCert)), dsKey),
+            signedAt = mdlTimeSigned,
+            validFrom = mdlTimeValidityBegin,
+            validUntil = mdlTimeValidityEnd,
+            expectedUpdate = mdlTimeExpectedUpdate,
+            domain = "mdoc_crit_ext",
+            randomProvider = Random(43),
+        )
+        val critResponse = DeviceResponse.fromDataItem(
+            Cbor.decode(
+                Cbor.encode(
+                    buildDeviceResponse(sessionTranscript = sessionTranscript, status = DeviceResponse.STATUS_OK) {
+                        addDocument(credential = critCred, requestedClaims = claimedItems)
+                    }.toDataItem()
+                )
+            )
+        )
+        val error = assertFailsWith<IllegalStateException> {
+            critResponse.verify(sessionTranscript = sessionTranscript, atTime = mdlTimeSigned)
+        }
+        val cause = assertIs<X509CertChainValidationException.UnknownCriticalExtension>(error.cause)
+        assertEquals(unknownCriticalOid, cause.oid)
+
+        val nonCritDoc = documentStore.createDocument()
+        val nonCritCred = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
+            document = nonCritDoc,
+            secureArea = softwareSecureArea,
+            createKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256),
+            dsKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(nonCritDsCert)), dsKey),
+            signedAt = mdlTimeSigned,
+            validFrom = mdlTimeValidityBegin,
+            validUntil = mdlTimeValidityEnd,
+            expectedUpdate = mdlTimeExpectedUpdate,
+            domain = "mdoc_noncrit_ext",
+            randomProvider = Random(44),
+        )
+        val nonCritResponse = DeviceResponse.fromDataItem(
+            Cbor.decode(
+                Cbor.encode(
+                    buildDeviceResponse(sessionTranscript = sessionTranscript, status = DeviceResponse.STATUS_OK) {
+                        addDocument(credential = nonCritCred, requestedClaims = claimedItems)
+                    }.toDataItem()
+                )
+            )
+        )
+        nonCritResponse.verify(sessionTranscript = sessionTranscript, atTime = mdlTimeSigned)
     }
 }

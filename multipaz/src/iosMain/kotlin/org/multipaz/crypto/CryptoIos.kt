@@ -797,32 +797,6 @@ actual object Crypto {
             raw.secureZero()
         }
     }
-
-    internal actual suspend fun validateCertChainSignatures(certChain: X509CertChain): Boolean {
-        val certificates = certChain.certificates
-        for (i in 1..certificates.lastIndex) {
-            val toVerify = certificates[i - 1]
-            if (HybridSigning.isCompositeOid(toVerify.signatureAlgorithmOid)) {
-                try {
-                    toVerify.verify(certificates[i].publicKey)
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    return false
-                }
-            } else {
-                val err = SwiftBridge.verifySignature(
-                    certificates[i].encoded.toNSData(),
-                    toVerify.tbsCertificate.toNSData(),
-                    toVerify.signatureAlgorithmOid,
-                    toVerify.signature.toNSData()
-                )
-                if (err != null) {
-                    return false
-                }
-            }
-        }
-        return true
-    }
 }
 
 @OptIn(ExperimentalForeignApi::class)

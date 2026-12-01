@@ -163,8 +163,9 @@ data class SignedVical(
          * This takes a `COSE_Sign1` according to ISO/IEC 18013-5 Annex C.2.1 VICAL CDDL profile.
          *
          * This includes checking that the VICAL is signed by the key in the leaf certificate
-         * of the X.509 certificate chain. It is not checked that the certificate chain is
-         * well-formed.
+         * of the X.509 certificate chain and validating the certificate chain structure and signatures
+         * (with validity period checks disabled). Trust-anchor verification of the certificate chain
+         * is the caller's responsibility.
          *
          * @param encodedSignedVical the encoded CBOR with the COSE_Sign1 described above.
          * @param disableSignatureVerification set to `true` to disable signature verification.
@@ -189,9 +190,7 @@ data class SignedVical(
                 ?: throw IllegalArgumentException("Signature Algorithm not set")
 
             if (!disableSignatureVerification) {
-                if (certChain.certificates.size > 1) {
-                    certChain.validate(validateValidity = false, validateCaValidity = false)
-                }
+                certChain.validate(validateValidity = false, validateCaValidity = false)
                 Cose.coseSign1Check(
                     certChain.certificates.first().publicKey,
                     null,

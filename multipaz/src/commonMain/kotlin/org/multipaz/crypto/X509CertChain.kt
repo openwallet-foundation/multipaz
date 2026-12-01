@@ -1,10 +1,12 @@
 package org.multipaz.crypto
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
+import org.multipaz.asn1.OID
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.DataItem
@@ -103,81 +105,159 @@ data class X509CertChain(
     suspend fun toCoseX5t(): DataItem = certificates.first().toCoseX5t()
 
     /**
-     * Performs basic certificate chain validation.
+     * Performs certificate chain validation.
      *
      * Specifically, these checks are performed:
-     *  - every certificate in the chain is signed by the next one,
+     *  - the chain is non-empty and every certificate has valid DER structure with matching outer
+     *    and TBS `signatureAlgorithm`,
+     *  - no certificate contains duplicate extension blocks or duplicate extension OIDs,
+     *  - every critical extension OID in every certificate is present in [recognizedCriticalExtensions],
+     *  - every certificate in the chain is cryptographically signed by the next one over its raw
+     *    DER-encoded TBS bytes,
      *  - signer certificate's subject matches signed certificate's issuer,
      *  - certificates are within their validity period (already valid and not yet expired),
-     *  - signer certificate have `CERT_SIGN` key usage
-     *  - non-leaf certificate must have basic constrains extension with
-     *    - CA flag set to true
-     *    - path length constraint that is sufficient for number of certificates in the chain
+     *  - non-leaf certificates have `KEY_CERT_SIGN` key usage,
+     *  - non-leaf certificates have basic constraints extension (when [requireBasicConstraints] is `true`,
+     *    or whenever present) with:
+     *    - CA flag set to `true`
+     *    - path length constraint sufficient for the number of certificates in the chain
      *
-     * This method does not perform X.509 CRL or OCSP revocation checking; the caller is expected
-     * to check certificate revocation separately (e.g., via [X509Crl]) when required.
+     * This method does not verify trust anchors, leaf `extendedKeyUsage` / `subjectAltName` values,
+     * or X.509 CRL / OCSP revocation; callers must perform trust-anchor verification (e.g., via
+     * `TrustManagerInterface`), profile-specific EKU/SAN checks, and revocation checking (e.g., via
+     * [X509Crl]) separately when required.
      *
-     * @param validateAt time of the validation
-     * @param requireBasicConstraints if non-leaf certificates must use basic constrains extension
-     * @param validateValidity if validityNotBefore / validityNotAfter should be checked for the leaf certificate
-     * @param validateCaValidity if validityNotBefore / validityNotAfter should be checked for non-leaf CA certificates
-     * @throws [X509CertChainValidationException] if validation fails.
+     * @param validateAt time of the validation.
+     * @param requireBasicConstraints if non-leaf certificates must include the basic constraints extension.
+     * @param validateValidity if `validityNotBefore` / `validityNotAfter` should be checked for the leaf certificate.
+     * @param validateCaValidity if `validityNotBefore` / `validityNotAfter` should be checked for non-leaf CA certificates.
+     * @param recognizedCriticalExtensions set of critical X.509 extension OIDs permitted on certificates in the chain.
+     * @throws X509CertChainValidationException if validation fails.
      */
     suspend fun validate(
         validateAt: Instant = Clock.System.now(),
         requireBasicConstraints: Boolean = true,
         validateValidity: Boolean = true,
-        validateCaValidity: Boolean = true
+        validateCaValidity: Boolean = true,
+        recognizedCriticalExtensions: Set<String> = DEFAULT_RECOGNIZED_CRITICAL_EXTENSIONS,
     ) {
-        if (!Crypto.validateCertChainSignatures(this)) {
-            throw X509CertChainValidationException.Signature()
+        if (certificates.isEmpty()) {
+            throw X509CertChainValidationException.MalformedCertificate("certificate chain is empty")
+        }
+        for (certificate in certificates) {
+            try {
+                certificate.validateStructure()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                throw X509CertChainValidationException.MalformedCertificate(
+                    reason = e.message ?: "invalid certificate encoding",
+                    cause = e
+                )
+            }
+            val duplicateOid = try {
+                certificate.findDuplicateExtensionOid()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                throw X509CertChainValidationException.MalformedCertificate(
+                    reason = e.message ?: "invalid extensions",
+                    cause = e
+                )
+            }
+            if (duplicateOid != null) {
+                throw X509CertChainValidationException.DuplicateExtension(duplicateOid)
+            }
+            val criticalOids = try {
+                certificate.criticalExtensionOIDs
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                throw X509CertChainValidationException.MalformedCertificate(
+                    reason = e.message ?: "invalid critical extensions",
+                    cause = e
+                )
+            }
+            for (oid in criticalOids) {
+                if (oid !in recognizedCriticalExtensions) {
+                    throw X509CertChainValidationException.UnknownCriticalExtension(oid)
+                }
+            }
+        }
+        for (i in 0 until certificates.size - 1) {
+            try {
+                certificates[i].verify(certificates[i + 1].publicKey)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                throw X509CertChainValidationException.Signature()
+            }
         }
         var previous: X509Cert? = null
         for ((index, certificate) in certificates.withIndex()) {
-            if (previous != null) {
-                if (previous.issuer != certificate.subject) {
-                    throw X509CertChainValidationException.SubjectIssuerMismatch()
-                }
-                if (!certificate.keyUsage.contains(X509KeyUsage.KEY_CERT_SIGN)) {
-                    throw X509CertChainValidationException.KeyUsageMissing()
-                }
-                val basicConstraints = certificate.basicConstraints
-                if (basicConstraints == null) {
-                    if (requireBasicConstraints) {
-                        throw X509CertChainValidationException.BasicConstraintsMissing()
+            try {
+                if (previous != null) {
+                    if (previous.issuer != certificate.subject) {
+                        throw X509CertChainValidationException.SubjectIssuerMismatch()
                     }
-                } else {
-                    if (!basicConstraints.first) {
-                        throw X509CertChainValidationException.BasicConstraintsNotCA()
+                    if (!certificate.keyUsage.contains(X509KeyUsage.KEY_CERT_SIGN)) {
+                        throw X509CertChainValidationException.KeyUsageMissing()
                     }
-                    val maxPathLength = basicConstraints.second
-                    if (maxPathLength != null) {
-                        // the leaf is not counted in path length constraints
-                        val pathLength = index - 1
-                        if (pathLength > maxPathLength) {
-                            throw X509CertChainValidationException.BasicConstraintsPathLength()
+                    val basicConstraints = certificate.basicConstraints
+                    if (basicConstraints == null) {
+                        if (requireBasicConstraints) {
+                            throw X509CertChainValidationException.BasicConstraintsMissing()
+                        }
+                    } else {
+                        if (!basicConstraints.first) {
+                            throw X509CertChainValidationException.BasicConstraintsNotCA()
+                        }
+                        val maxPathLength = basicConstraints.second
+                        if (maxPathLength != null) {
+                            // the leaf is not counted in path length constraints
+                            val pathLength = index - 1
+                            if (pathLength > maxPathLength) {
+                                throw X509CertChainValidationException.BasicConstraintsPathLength()
+                            }
                         }
                     }
                 }
-            }
-            previous = certificate
-            val shouldCheckValidity = if (index == 0) {
-                validateValidity
-            } else {
-                validateValidity && validateCaValidity
-            }
-            if (shouldCheckValidity) {
-                if (certificate.validityNotAfter < validateAt) {
-                    throw X509CertChainValidationException.Expired(certificate.validityNotAfter)
+                previous = certificate
+                val shouldCheckValidity = if (index == 0) {
+                    validateValidity
+                } else {
+                    validateValidity && validateCaValidity
                 }
-                if (certificate.validityNotBefore > validateAt) {
-                    throw X509CertChainValidationException.NotYetValid(certificate.validityNotBefore)
+                if (shouldCheckValidity) {
+                    if (certificate.validityNotAfter < validateAt) {
+                        throw X509CertChainValidationException.Expired(certificate.validityNotAfter)
+                    }
+                    if (certificate.validityNotBefore > validateAt) {
+                        throw X509CertChainValidationException.NotYetValid(certificate.validityNotBefore)
+                    }
                 }
+            } catch (e: X509CertChainValidationException) {
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw X509CertChainValidationException.MalformedCertificate(
+                    reason = e.message ?: "invalid certificate fields",
+                    cause = e
+                )
             }
         }
     }
 
     companion object {
+        /**
+         * Default set of critical X.509 extension OIDs accepted by [validate].
+         *
+         * Certificates containing critical extensions outside this set are rejected unless the caller
+         * explicitly adds their OIDs via `recognizedCriticalExtensions` and validates them separately.
+         */
+        val DEFAULT_RECOGNIZED_CRITICAL_EXTENSIONS: Set<String> = setOf(
+            OID.X509_EXTENSION_KEY_USAGE.oid,
+            OID.X509_EXTENSION_BASIC_CONSTRAINTS.oid,
+            OID.X509_EXTENSION_EXTENDED_KEY_USAGE.oid,
+            OID.X509_EXTENSION_SUBJECT_ALT_NAME.oid,
+        )
         /**
          * Decodes a certificate chain from CBOR.
          *
