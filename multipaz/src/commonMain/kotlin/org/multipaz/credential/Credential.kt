@@ -311,30 +311,23 @@ abstract class Credential {
      * @param replaceExisting whether to delete the credential this one replaces immediately. If
      *  false, call [finishReplacement] after the new credential has been committed.
      */
-    open suspend fun certify(
-        issuerProvidedAuthenticationData: ByteString,
-        replaceExisting: Boolean = true
-    ) {
+    open suspend fun certify(issuerProvidedAuthenticationData: ByteString) {
         check(!isCertified) { "Credential is already certified" }
 
         _issuerProvidedData = issuerProvidedAuthenticationData
         val validity = extractValidityFromIssuerData()
         _validFrom = validity.first
         _validUntil = validity.second
-        lock.withLock {
+        val replacementForIdentifier = lock.withLock {
+            val replacementForIdentifier = this.replacementForIdentifier
+            this.replacementForIdentifier = null
             save()
+            replacementForIdentifier
         }
-        if (replaceExisting) {
-            finishReplacement()
-        }
-    }
 
-    /**
-     * Deletes the credential replaced by this certified credential, if it has not already been deleted.
-     */
-    suspend fun finishReplacement() {
-        check(isCertified) { "Credential is not certified" }
-        replacementForIdentifier?.let { document.deleteCredential(it) }
+        if (replacementForIdentifier != null) {
+            document.deleteCredential(replacementForIdentifier)
+        }
     }
 
     /**

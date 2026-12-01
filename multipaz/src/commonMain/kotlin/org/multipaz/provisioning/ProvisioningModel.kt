@@ -189,8 +189,9 @@ class ProvisioningModel(
         authorizationData: ByteString,
         clientPreferences: OpenID4VCIClientPreferences,
         backend: OpenID4VCIBackend,
+        force: Boolean = false
     ): Int {
-        if (!documentProvisioningHandler.haveCredentialsToRefresh(document)) {
+        if (!force && !documentProvisioningHandler.haveCredentialsToRefresh(document)) {
             return 0
         }
         val numCredentialsFetched = CoroutineScope(createCoroutineContext(clientPreferences, backend)).async {
@@ -456,10 +457,8 @@ private suspend fun requestCredentials(
     // issuer for certification.
     //
     var pendingCredentials: List<Credential> = listOf()
-    val credentialsToRollback = mutableListOf<Credential>()
     var numCredentialsFetched = 0
     var notificationPending = false
-    var hasCommittedCredentials = false
     try {
         // get the initial set of credentials
         val keyInfo = if (credentialConfig.keyBindingType == KeyBindingType.Keyless) {
@@ -530,8 +529,7 @@ private suspend fun requestCredentials(
                     Logger.e(TAG, "Validation error on credential '${pendingCredential.identifier}': ${error.message}")
                 }
                 // TODO: Consider being stricter and aborting provisioning / throwing on validation errors.
-                credentialsToRollback.add(pendingCredential)
-                pendingCredential.certify(issuerData, replaceExisting = false)
+                pendingCredential.certify(issuerData)
 
                 documentProvisioningHandler.updateDocument(
                     document = document,
@@ -539,10 +537,7 @@ private suspend fun requestCredentials(
                     documentAuthorizationData = provisioningClient.getAuthorizationData()
                 )
                 pendingCredentials = pendingCredentials.filter { it != pendingCredential }
-                credentialsToRollback.clear()
-                hasCommittedCredentials = true
                 notificationPending = false
-                finishCredentialReplacements(listOf(pendingCredential))
                 notifyCredentialResultBestEffort(
                     provisioningClient,
                     CredentialNotificationEvent.ACCEPTED
@@ -578,6 +573,7 @@ private suspend fun requestCredentials(
                 pendingCredentials = listOf()
 
                 val credentialData = credentials.certifications
+                numCredentialsFetched = credentialData.size
 
                 // Credential minting can happen offline, we can get any number of new credentials
                 // here, some might have been created as pending in the previous calls to this
@@ -601,8 +597,7 @@ private suspend fun requestCredentials(
                             Logger.e(TAG, "Validation error on credential '$credentialId': ${error.message}")
                         }
                         // TODO: Consider being stricter and aborting provisioning / throwing on validation errors.
-                        credentialsToRollback.add(pendingCredential)
-                        pendingCredential.certify(credentialData, replaceExisting = false)
+                        pendingCredential.certify(credentialData)
                         val domainList = credentialsFetched.getOrPut(key = pendingCredential.domain) { mutableListOf() }
                         domainList.add(EventProvisioningCredentialData(credentialData))
                     }
@@ -612,13 +607,8 @@ private suspend fun requestCredentials(
                     display = credentials.display,
                     documentAuthorizationData = provisioningClient.getAuthorizationData()
                 )
-                val certifiedCredentials = credentialsToRollback.toList()
-                numCredentialsFetched = certifiedCredentials.size
-                credentialsToRollback.clear()
-                hasCommittedCredentials = certifiedCredentials.isNotEmpty()
                 notificationPending = false
-                finishCredentialReplacements(certifiedCredentials)
-                if (failedCredentials || certifiedCredentials.isNotEmpty()) {
+                if (failedCredentials || credentialData.isNotEmpty()) {
                     notifyCredentialResultBestEffort(
                         provisioningClient,
                         if (failedCredentials) CredentialNotificationEvent.FAILURE
@@ -675,13 +665,12 @@ private suspend fun requestCredentials(
                     Logger.w(TAG, "Timed out notifying issuer of credential result")
                 }
             }
-            if (targetDocument == null && !hasCommittedCredentials) {
+            if (targetDocument == null) {
+                // Initial provisioning: failed
                 documentProvisioningHandler.cleanupDocumentOnError(document, err)
             } else {
-                documentProvisioningHandler.cleanupCredentialsOnError(
-                    (pendingCredentials + credentialsToRollback).distinct(),
-                    err
-                )
+                // Refresh: only delete the pending credentials
+                documentProvisioningHandler.cleanupCredentialsOnError(pendingCredentials, err)
             }
         }
         throw err
@@ -700,26 +689,6 @@ private suspend fun notifyCredentialResultBestEffort(
         throw err
     } catch (err: Exception) {
         Logger.w(TAG, "Failed to notify issuer of credential result: $event", err)
-    }
-}
-
-private suspend fun finishCredentialReplacements(credentials: List<Credential>) {
-    withContext(NonCancellable) {
-        val completed = withTimeoutOrNull(5.seconds) {
-            for (credential in credentials) {
-                try {
-                    credential.finishReplacement()
-                } catch (err: CancellationException) {
-                    throw err
-                } catch (err: Exception) {
-                    Logger.w(TAG, "Failed to remove replaced credential", err)
-                }
-            }
-            true
-        } ?: false
-        if (!completed) {
-            Logger.w(TAG, "Timed out removing replaced credentials")
-        }
     }
 }
 
