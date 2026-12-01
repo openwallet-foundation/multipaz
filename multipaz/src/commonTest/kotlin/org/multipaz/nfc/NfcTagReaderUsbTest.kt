@@ -1,15 +1,14 @@
 package org.multipaz.nfc
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.storage.ephemeral.EphemeralStorage
@@ -34,6 +33,7 @@ import kotlin.time.Duration.Companion.seconds
  * Common multiplatform unit tests for [NfcTagReaderUsb], [CcidDriver], [CcidUsbTransport],
  * and [ExternalNfcReaderStore] USB CCID reader discovery.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class NfcTagReaderUsbTest {
 
     private class FakeCcidDriver(
@@ -103,9 +103,12 @@ class NfcTagReaderUsbTest {
 
     @Test
     fun usbWaitUntilRemovedBeforeAnyScanReturnsImmediately() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         val reader = NfcTagReaderUsb(
             deviceIdentity = null,
             interfaceIndex = 0,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
             createDriver = { FakeCcidDriver(1) }
         )
         reader.waitUntilRemoved()
@@ -113,333 +116,328 @@ class NfcTagReaderUsbTest {
 
     @Test
     fun usbWaitUntilRemovedSuspendsPastDisconnectDelayUntilCardRemoved() = runTest {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
-            val reader = NfcTagReaderUsb(
-                deviceIdentity = null,
-                interfaceIndex = 0,
-                disconnectDelay = 50.milliseconds,
-                pollInterval = 10.milliseconds,
-                backgroundScope = scope,
-                createDriver = { driver }
-            )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
+        val reader = NfcTagReaderUsb(
+            deviceIdentity = null,
+            interfaceIndex = 0,
+            disconnectDelay = 500.milliseconds,
+            pollInterval = 50.milliseconds,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+            createDriver = { driver }
+        )
 
-            val scanResult = reader.scan(
-                message = null,
-                tagInteractionFunc = { tag ->
-                    tag.close()
-                    "ok"
-                }
-            )
-            assertEquals("ok", scanResult)
-            assertTrue(driver.connected)
-
-            val waitDeferred = scope.async {
-                reader.waitUntilRemoved()
+        val scanResult = reader.scan(
+            message = null,
+            context = dispatcher,
+            tagInteractionFunc = { tag ->
+                tag.close()
+                "ok"
             }
+        )
+        assertEquals("ok", scanResult)
+        assertTrue(driver.connected)
 
-            withContextRealTime {
-                delay(160.milliseconds)
-                assertFalse(waitDeferred.isCompleted)
-                assertTrue(driver.connected)
-
-                driver.status = CardStatus.ABSENT
-                waitDeferred.await()
-                assertFalse(driver.connected)
-            }
-        } finally {
-            scope.cancel()
+        val waitDeferred = async(dispatcher) {
+            reader.waitUntilRemoved()
         }
+        runCurrent()
+
+        advanceTimeBy(1500.milliseconds)
+        runCurrent()
+        assertFalse(waitDeferred.isCompleted)
+        assertTrue(driver.connected)
+
+        driver.status = CardStatus.ABSENT
+        advanceTimeBy(50.milliseconds)
+        runCurrent()
+        waitDeferred.await()
+        assertFalse(driver.connected)
     }
 
     @Test
     fun usbWaitUntilRemovedCompletesOnInterruptCardRemoved() = runTest {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
-            val reader = NfcTagReaderUsb(
-                deviceIdentity = null,
-                interfaceIndex = 0,
-                disconnectDelay = 5.seconds,
-                pollInterval = 20.milliseconds,
-                backgroundScope = scope,
-                createDriver = { driver }
-            )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
+        val reader = NfcTagReaderUsb(
+            deviceIdentity = null,
+            interfaceIndex = 0,
+            disconnectDelay = 5.seconds,
+            pollInterval = 50.milliseconds,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+            createDriver = { driver }
+        )
 
-            reader.scan(
-                message = null,
-                tagInteractionFunc = { tag ->
-                    tag.close()
-                    "done"
-                }
-            )
-
-            val waitDeferred = scope.async {
-                reader.waitUntilRemoved()
+        reader.scan(
+            message = null,
+            context = dispatcher,
+            tagInteractionFunc = { tag ->
+                tag.close()
+                "done"
             }
-            withContextRealTime {
-                delay(40.milliseconds)
-                assertFalse(waitDeferred.isCompleted)
+        )
 
-                driver.simulateCardRemoved()
-                waitDeferred.await()
-                assertFalse(driver.connected)
-            }
-        } finally {
-            scope.cancel()
+        val waitDeferred = async(dispatcher) {
+            reader.waitUntilRemoved()
         }
+        advanceTimeBy(120.milliseconds)
+        runCurrent()
+        assertFalse(waitDeferred.isCompleted)
+
+        driver.simulateCardRemoved()
+        advanceTimeBy(50.milliseconds)
+        runCurrent()
+        waitDeferred.await()
+        assertFalse(driver.connected)
     }
 
     @Test
     fun usbPostScanCardRemovalWithoutWaitUntilRemovedDisconnectsImmediately() = runTest {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
-            val reader = NfcTagReaderUsb(
-                deviceIdentity = null,
-                interfaceIndex = 0,
-                disconnectDelay = 10.seconds,
-                pollInterval = 10.milliseconds,
-                backgroundScope = scope,
-                createDriver = { driver }
-            )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
+        val reader = NfcTagReaderUsb(
+            deviceIdentity = null,
+            interfaceIndex = 0,
+            disconnectDelay = 10.seconds,
+            pollInterval = 50.milliseconds,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+            createDriver = { driver }
+        )
 
-            reader.scan(
-                message = null,
-                tagInteractionFunc = { tag ->
-                    tag.close()
-                    "done"
-                }
-            )
-            assertTrue(driver.connected)
+        reader.scan(
+            message = null,
+            context = dispatcher,
+            tagInteractionFunc = { tag ->
+                tag.close()
+                "done"
+            }
+        )
+        assertTrue(driver.connected)
 
-            driver.simulateCardRemoved()
-            assertFalse(driver.connected)
+        driver.simulateCardRemoved()
+        assertFalse(driver.connected)
 
-            reader.waitUntilRemoved()
-        } finally {
-            scope.cancel()
-        }
+        reader.waitUntilRemoved()
     }
 
     @Test
     fun usbPostScanCardBounceDoesNotReinvokeTagInteractionFunc() = runTest {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
-            var invocations = 0
-            val reader = NfcTagReaderUsb(
-                deviceIdentity = null,
-                interfaceIndex = 0,
-                disconnectDelay = 200.milliseconds,
-                pollInterval = 10.milliseconds,
-                backgroundScope = scope,
-                createDriver = { driver }
-            )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
+        var invocations = 0
+        val reader = NfcTagReaderUsb(
+            deviceIdentity = null,
+            interfaceIndex = 0,
+            disconnectDelay = 200.milliseconds,
+            pollInterval = 20.milliseconds,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+            createDriver = { driver }
+        )
 
-            reader.scan(
-                message = null,
-                tagInteractionFunc = { tag ->
-                    invocations++
-                    tag.close()
-                    "done"
-                }
-            )
-
-            val waitDeferred = scope.async {
-                reader.waitUntilRemoved()
+        reader.scan(
+            message = null,
+            context = dispatcher,
+            tagInteractionFunc = { tag ->
+                invocations++
+                tag.close()
+                "done"
             }
-            withContextRealTime {
-                delay(25.milliseconds)
-                driver.simulateCardInserted()
-                delay(25.milliseconds)
-                assertEquals(1, invocations)
+        )
 
-                driver.simulateCardRemoved()
-                waitDeferred.await()
-                assertEquals(1, invocations)
-                assertFalse(driver.connected)
-            }
-        } finally {
-            scope.cancel()
+        val waitDeferred = async(dispatcher) {
+            reader.waitUntilRemoved()
         }
+        advanceTimeBy(25.milliseconds)
+        runCurrent()
+        driver.simulateCardInserted()
+        advanceTimeBy(25.milliseconds)
+        runCurrent()
+        assertEquals(1, invocations)
+
+        driver.simulateCardRemoved()
+        advanceTimeBy(20.milliseconds)
+        runCurrent()
+        waitDeferred.await()
+        assertEquals(1, invocations)
+        assertFalse(driver.connected)
     }
 
     @Test
     fun usbOpenTagStaysConnectedUntilClosedThenWaitsForRemoval() = runTest {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
-            val reader = NfcTagReaderUsb(
-                deviceIdentity = null,
-                interfaceIndex = 0,
-                disconnectDelay = 60.milliseconds,
-                openTagDisconnectDelay = 5.seconds,
-                pollInterval = 10.milliseconds,
-                backgroundScope = scope,
-                createDriver = { driver }
-            )
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
+        val reader = NfcTagReaderUsb(
+            deviceIdentity = null,
+            interfaceIndex = 0,
+            disconnectDelay = 60.milliseconds,
+            openTagDisconnectDelay = 5.seconds,
+            pollInterval = 20.milliseconds,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+            createDriver = { driver }
+        )
 
-            val deferredTag = reader.scan(
-                message = null,
-                tagInteractionFunc = { tag -> tag }
-            )
-            assertTrue(driver.connected)
+        val deferredTag = reader.scan(
+            message = null,
+            context = dispatcher,
+            tagInteractionFunc = { tag -> tag }
+        )
+        assertTrue(driver.connected)
 
-            deferredTag.close()
-            assertTrue(driver.connected)
+        deferredTag.close()
+        assertTrue(driver.connected)
 
-            val waitDeferred = scope.async {
-                reader.waitUntilRemoved()
-            }
-            withContextRealTime {
-                delay(120.milliseconds)
-                assertFalse(waitDeferred.isCompleted)
-                assertTrue(driver.connected)
-
-                driver.simulateCardRemoved()
-                waitDeferred.await()
-                assertFalse(driver.connected)
-            }
-        } finally {
-            scope.cancel()
+        val waitDeferred = async(dispatcher) {
+            reader.waitUntilRemoved()
         }
+        advanceTimeBy(120.milliseconds)
+        runCurrent()
+        assertFalse(waitDeferred.isCompleted)
+        assertTrue(driver.connected)
+
+        driver.simulateCardRemoved()
+        advanceTimeBy(20.milliseconds)
+        runCurrent()
+        waitDeferred.await()
+        assertFalse(driver.connected)
     }
 
     @Test
     fun usbScanExceptionStillAllowsWaitUntilRemoved() = runTest {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
-            val reader = NfcTagReaderUsb(
-                deviceIdentity = null,
-                interfaceIndex = 0,
-                disconnectDelay = 60.milliseconds,
-                pollInterval = 10.milliseconds,
-                backgroundScope = scope,
-                createDriver = { driver }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val driver = FakeCcidDriver(1, initialStatus = CardStatus.PRESENT_ACTIVE)
+        val reader = NfcTagReaderUsb(
+            deviceIdentity = null,
+            interfaceIndex = 0,
+            disconnectDelay = 60.milliseconds,
+            pollInterval = 20.milliseconds,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+            createDriver = { driver }
+        )
+
+        assertFailsWith<IllegalStateException> {
+            reader.scan<String>(
+                message = null,
+                context = dispatcher,
+                tagInteractionFunc = {
+                    throw IllegalStateException("Unsupported tag")
+                }
             )
-
-            assertFailsWith<IllegalStateException> {
-                reader.scan<String>(
-                    message = null,
-                    tagInteractionFunc = {
-                        throw IllegalStateException("Unsupported tag")
-                    }
-                )
-            }
-            assertTrue(driver.connected)
-
-            val waitDeferred = scope.async {
-                reader.waitUntilRemoved()
-            }
-            withContextRealTime {
-                delay(120.milliseconds)
-                assertFalse(waitDeferred.isCompleted)
-
-                driver.simulateCardRemoved()
-                waitDeferred.await()
-                assertFalse(driver.connected)
-            }
-        } finally {
-            scope.cancel()
         }
+        assertTrue(driver.connected)
+
+        val waitDeferred = async(dispatcher) {
+            reader.waitUntilRemoved()
+        }
+        advanceTimeBy(120.milliseconds)
+        runCurrent()
+        assertFalse(waitDeferred.isCompleted)
+
+        driver.simulateCardRemoved()
+        advanceTimeBy(20.milliseconds)
+        runCurrent()
+        waitDeferred.await()
+        assertFalse(driver.connected)
     }
 
     @Test
     fun usbBackToBackScansOrderingAndNoInterference() = runTest {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val eventsLock = SynchronizedLock()
-            val events = mutableListOf<String>()
-            var nextId = 1
-            val drivers = mutableListOf<FakeCcidDriver>()
-            val reader = NfcTagReaderUsb(
-                deviceIdentity = null,
-                interfaceIndex = 0,
-                disconnectDelay = 50.milliseconds,
-                pollInterval = 10.milliseconds,
-                backgroundScope = scope,
-                createDriver = {
-                    eventsLock.withLock {
-                        FakeCcidDriver(nextId++, eventsLock, events).also { drivers.add(it) }
-                    }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val eventsLock = SynchronizedLock()
+        val events = mutableListOf<String>()
+        var nextId = 1
+        val drivers = mutableListOf<FakeCcidDriver>()
+        val reader = NfcTagReaderUsb(
+            deviceIdentity = null,
+            interfaceIndex = 0,
+            disconnectDelay = 500.milliseconds,
+            pollInterval = 50.milliseconds,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+            createDriver = {
+                eventsLock.withLock {
+                    FakeCcidDriver(nextId++, eventsLock, events).also { drivers.add(it) }
                 }
-            )
-
-            reader.scan(
-                message = null,
-                tagInteractionFunc = { tag ->
-                    tag.close()
-                    "scan1"
-                }
-            )
-
-            withContextRealTime {
-                delay(15.milliseconds)
-                reader.scan(
-                    message = null,
-                    tagInteractionFunc = { tag ->
-                        delay(80.milliseconds)
-                        assertTrue(drivers[1].connected)
-                        tag.close()
-                        "scan2"
-                    }
-                )
-
-                val waitJob = scope.launch {
-                    reader.waitUntilRemoved()
-                }
-                delay(25.milliseconds)
-                drivers[1].simulateCardRemoved()
-                waitJob.join()
             }
+        )
 
-            assertEquals(
-                listOf("connect#1", "disconnect#1", "connect#2", "disconnect#2"),
-                eventsLock.withLock { events.toList() }
-            )
-        } finally {
-            scope.cancel()
+        reader.scan(
+            message = null,
+            context = dispatcher,
+            tagInteractionFunc = { tag ->
+                tag.close()
+                "scan1"
+            }
+        )
+
+        advanceTimeBy(150.milliseconds)
+        runCurrent()
+        var driver2ConnectedDuringScan2 = false
+        reader.scan(
+            message = null,
+            context = dispatcher,
+            tagInteractionFunc = { tag ->
+                delay(800.milliseconds)
+                driver2ConnectedDuringScan2 = drivers[1].connected
+                tag.close()
+                "scan2"
+            }
+        )
+        assertTrue(driver2ConnectedDuringScan2)
+
+        val waitJob = launch(dispatcher) {
+            reader.waitUntilRemoved()
         }
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+        drivers[1].simulateCardRemoved()
+        advanceTimeBy(50.milliseconds)
+        runCurrent()
+        waitJob.join()
+
+        assertEquals(
+            listOf("connect#1", "disconnect#1", "connect#2", "disconnect#2"),
+            eventsLock.withLock { events.toList() }
+        )
     }
 
     @Test
     fun usbCancelledScanDisconnectsImmediately() = runTest {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val driver = FakeCcidDriver(1, initialStatus = CardStatus.ABSENT)
-            val reader = NfcTagReaderUsb(
-                deviceIdentity = null,
-                interfaceIndex = 0,
-                disconnectDelay = 5.seconds,
-                pollInterval = 10.milliseconds,
-                backgroundScope = scope,
-                createDriver = { driver }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val driver = FakeCcidDriver(1, initialStatus = CardStatus.ABSENT)
+        val reader = NfcTagReaderUsb(
+            deviceIdentity = null,
+            interfaceIndex = 0,
+            disconnectDelay = 5.seconds,
+            pollInterval = 50.milliseconds,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+            createDriver = { driver }
+        )
+
+        val scanJob = async(dispatcher) {
+            reader.scan(
+                message = null,
+                context = dispatcher,
+                tagInteractionFunc = { "never" }
             )
-
-            val scanJob = scope.async {
-                reader.scan(
-                    message = null,
-                    tagInteractionFunc = { "never" }
-                )
-            }
-            withContextRealTime {
-                delay(30.milliseconds)
-                assertTrue(driver.connected)
-
-                scanJob.cancel()
-                assertFailsWith<CancellationException> {
-                    scanJob.await()
-                }
-                assertFalse(driver.connected)
-
-                reader.waitUntilRemoved()
-            }
-        } finally {
-            scope.cancel()
         }
+        runCurrent()
+        assertTrue(driver.connected)
+
+        scanJob.cancel()
+        assertFailsWith<CancellationException> {
+            scanJob.await()
+        }
+        runCurrent()
+        assertFalse(driver.connected)
+
+        reader.waitUntilRemoved()
     }
 
     /**
@@ -596,10 +594,6 @@ class NfcTagReaderUsbTest {
         assertEquals(ByteString("6a0281030000".fromHex()).size, 6)
     }
 
-    private suspend fun <T> withContextRealTime(block: suspend CoroutineScope.() -> T): T {
-        return withContext(Dispatchers.Default, block)
-    }
-
     @Test
     fun ccidDriverReassemblesChainedDataBlockResponsesAndValidatesSequence() = runTest {
         val sentCommands = mutableListOf<ByteArray>()
@@ -722,14 +716,17 @@ class NfcTagReaderUsbTest {
         assertEquals(0x82.toByte(), resolved.bulkInAddress)
         assertEquals(0x02.toByte(), resolved.bulkOutAddress)
 
+        val dispatcher = StandardTestDispatcher(testScheduler)
         val fakeDriver = FakeCcidDriver(id = 1, initialStatus = CardStatus.ABSENT)
         val reader = NfcTagReaderUsb(
             interfaceIndex = null,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
             createDriver = { fakeDriver }
         )
         reader.close()
         assertFailsWith<IllegalStateException> {
-            reader.scan<String>(message = null, tagInteractionFunc = { "done" })
+            reader.scan<String>(message = null, context = dispatcher, tagInteractionFunc = { "done" })
         }
     }
 

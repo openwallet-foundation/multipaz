@@ -1,15 +1,15 @@
 package org.multipaz.nfc
 
 import android.app.Application
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.multipaz.context.initializeApplication
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -29,6 +29,7 @@ import kotlin.time.Duration.Companion.seconds
  * The cross-platform [NfcTagReaderUsb] and [CcidDriver] tests live in `commonTest`
  * ([NfcTagReaderUsbTest]).
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class NfcTagReaderWaitUntilRemovedTest {
 
     @BeforeTest
@@ -42,8 +43,12 @@ class NfcTagReaderWaitUntilRemovedTest {
      * `IsoDep` tag should return immediately.
      */
     @Test
-    fun androidWaitUntilRemovedBeforeAnyScanReturnsImmediately() = runBlocking {
-        val reader = NfcTagReaderAndroidImpl()
+    fun androidWaitUntilRemovedBeforeAnyScanReturnsImmediately() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val reader = NfcTagReaderAndroidImpl(
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+        )
         reader.waitUntilRemoved()
     }
 
@@ -54,51 +59,52 @@ class NfcTagReaderWaitUntilRemovedTest {
      * as the tag disconnects.
      */
     @Test
-    fun androidWaitUntilRemovedSuspendsPastDisableDelayUntilTagDisconnected() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val tagConnected = AtomicBoolean(true)
-            val disableCount = AtomicInteger(0)
-            val reader = NfcTagReaderAndroidImpl(
-                disableReaderModeDelay = 50.milliseconds,
-                pollInterval = 10.milliseconds,
-                backgroundScope = scope,
-            )
+    fun androidWaitUntilRemovedSuspendsPastDisableDelayUntilTagDisconnected() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val tagConnected = AtomicBoolean(true)
+        val disableCount = AtomicInteger(0)
+        val reader = NfcTagReaderAndroidImpl(
+            disableReaderModeDelay = 500.milliseconds,
+            pollInterval = 50.milliseconds,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+        )
 
-            val result = reader.runScanSession(
-                message = null,
-                enableReaderMode = { _, _, continuation ->
-                    reader.onTagConnected { tagConnected.get() }
-                    continuation.resume("scanned")
-                },
-                disableReaderMode = {
-                    disableCount.incrementAndGet()
-                }
-            )
-            assertEquals("scanned", result)
-            assertEquals(0, disableCount.get())
-
-            val waitDeferred = async(Dispatchers.Default) {
-                reader.waitUntilRemoved()
+        val result = reader.runScanSession(
+            message = null,
+            enableReaderMode = { _, _, continuation ->
+                reader.onTagConnected { tagConnected.get() }
+                continuation.resume("scanned")
+            },
+            disableReaderMode = {
+                disableCount.incrementAndGet()
             }
+        )
+        assertEquals("scanned", result)
+        assertEquals(0, disableCount.get())
 
-            // Hold tag connected for >3x disableReaderModeDelay (160ms vs 50ms); reader mode must
-            // remain enabled so Android does not drop IsoDep or re-dispatch the tag to the OS.
-            delay(160.milliseconds)
-            assertFalse(waitDeferred.isCompleted)
-            assertEquals(0, disableCount.get())
-
-            // Simulate tag leaving the RF field (IsoDep.isConnected == false).
-            tagConnected.set(false)
-            waitDeferred.await()
-            assertEquals(1, disableCount.get())
-
-            // Calling waitUntilRemoved() a second time is a no-op and does not disable again.
+        val waitDeferred = async(dispatcher) {
             reader.waitUntilRemoved()
-            assertEquals(1, disableCount.get())
-        } finally {
-            scope.cancel()
         }
+        runCurrent()
+
+        // Hold tag connected past 3x disableReaderModeDelay (1500ms vs 500ms); reader mode must
+        // remain enabled so Android does not drop IsoDep or re-dispatch the tag to the OS.
+        advanceTimeBy(1500.milliseconds)
+        runCurrent()
+        assertFalse(waitDeferred.isCompleted)
+        assertEquals(0, disableCount.get())
+
+        // Simulate tag leaving the RF field (IsoDep.isConnected == false).
+        tagConnected.set(false)
+        advanceTimeBy(50.milliseconds)
+        runCurrent()
+        waitDeferred.await()
+        assertEquals(1, disableCount.get())
+
+        // Calling waitUntilRemoved() a second time is a no-op and does not disable again.
+        reader.waitUntilRemoved()
+        assertEquals(1, disableCount.get())
     }
 
     /**
@@ -107,39 +113,39 @@ class NfcTagReaderWaitUntilRemovedTest {
      * [NfcTagReaderAndroidImpl.waitUntilRemoved] returns immediately.
      */
     @Test
-    fun androidCancelledScanDisablesReaderModeImmediately() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val disableCount = AtomicInteger(0)
-            val reader = NfcTagReaderAndroidImpl(
-                disableReaderModeDelay = 5.seconds,
-                pollInterval = 10.milliseconds,
-                backgroundScope = scope,
+    fun androidCancelledScanDisablesReaderModeImmediately() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val disableCount = AtomicInteger(0)
+        val scanStarted = CompletableDeferred<Unit>()
+        val reader = NfcTagReaderAndroidImpl(
+            disableReaderModeDelay = 5.seconds,
+            pollInterval = 50.milliseconds,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+        )
+
+        val scanDeferred = async(dispatcher) {
+            reader.runScanSession<String>(
+                message = null,
+                enableReaderMode = { _, _, _ ->
+                    // Stay suspended until cancelled.
+                    scanStarted.complete(Unit)
+                },
+                disableReaderMode = {
+                    disableCount.incrementAndGet()
+                }
             )
-
-            val scanDeferred = async(Dispatchers.Default) {
-                reader.runScanSession<String>(
-                    message = null,
-                    enableReaderMode = { _, _, _ ->
-                        // Stay suspended until cancelled.
-                    },
-                    disableReaderMode = {
-                        disableCount.incrementAndGet()
-                    }
-                )
-            }
-            delay(30.milliseconds)
-            scanDeferred.cancel()
-            assertFailsWith<CancellationException> {
-                scanDeferred.await()
-            }
-            assertEquals(1, disableCount.get())
-
-            reader.waitUntilRemoved()
-            assertEquals(1, disableCount.get())
-        } finally {
-            scope.cancel()
         }
+        runCurrent()
+        scanStarted.await()
+        scanDeferred.cancel()
+        assertFailsWith<CancellationException> {
+            scanDeferred.await()
+        }
+        assertEquals(1, disableCount.get())
+
+        reader.waitUntilRemoved()
+        assertEquals(1, disableCount.get())
     }
 
     /**
@@ -148,62 +154,66 @@ class NfcTagReaderWaitUntilRemovedTest {
      * the second scan is actively scanning or waiting for tag removal.
      */
     @Test
-    fun androidBackToBackScansDoNotDisableActiveSecondScan() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val disableScan1Count = AtomicInteger(0)
-            val disableScan2Count = AtomicInteger(0)
-            val tag2Connected = AtomicBoolean(true)
-            val reader = NfcTagReaderAndroidImpl(
-                disableReaderModeDelay = 50.milliseconds,
-                pollInterval = 10.milliseconds,
-                backgroundScope = scope,
-            )
+    fun androidBackToBackScansDoNotDisableActiveSecondScan() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val disableScan1Count = AtomicInteger(0)
+        val disableScan2Count = AtomicInteger(0)
+        val tag2Connected = AtomicBoolean(true)
+        val reader = NfcTagReaderAndroidImpl(
+            disableReaderModeDelay = 500.milliseconds,
+            pollInterval = 50.milliseconds,
+            backgroundScope = backgroundScope,
+            ioDispatcher = dispatcher,
+        )
 
-            reader.runScanSession(
+        reader.runScanSession(
+            message = null,
+            enableReaderMode = { _, _, continuation ->
+                reader.onTagConnected { true }
+                continuation.resume("scan1")
+            },
+            disableReaderMode = {
+                disableScan1Count.incrementAndGet()
+            }
+        )
+
+        // Begin scan #2 at 150ms, before scan #1's 500ms disableReaderModeJob fires.
+        advanceTimeBy(150.milliseconds)
+        runCurrent()
+        assertEquals(0, disableScan1Count.get())
+
+        val scan2Continuation = CompletableDeferred<CancellableContinuation<String>>()
+        val scan2Deferred = async(dispatcher) {
+            reader.runScanSession<String>(
                 message = null,
                 enableReaderMode = { _, _, continuation ->
-                    reader.onTagConnected { true }
-                    continuation.resume("scan1")
+                    scan2Continuation.complete(continuation)
                 },
                 disableReaderMode = {
-                    disableScan1Count.incrementAndGet()
+                    disableScan2Count.incrementAndGet()
                 }
             )
-
-            // Begin scan #2 15ms later, before scan #1's 50ms disableReaderModeJob fires.
-            delay(15.milliseconds)
-            val scan2Deferred = async(Dispatchers.Default) {
-                reader.runScanSession<String>(
-                    message = null,
-                    enableReaderMode = { _, _, continuation ->
-                        scope.launch {
-                            // Stay active past scan #1's original 50ms deadline; neither disable
-                            // callback should have run.
-                            delay(80.milliseconds)
-                            assertEquals(0, disableScan1Count.get())
-                            assertEquals(0, disableScan2Count.get())
-                            reader.onTagConnected { tag2Connected.get() }
-                            continuation.resume("scan2")
-                        }
-                    },
-                    disableReaderMode = {
-                        disableScan2Count.incrementAndGet()
-                    }
-                )
-            }
-
-            assertEquals("scan2", scan2Deferred.await())
-            assertEquals(0, disableScan1Count.get())
-            assertEquals(0, disableScan2Count.get())
-
-            // Once scan #2's tag is removed, only scan #2's disable callback runs.
-            tag2Connected.set(false)
-            reader.waitUntilRemoved()
-            assertEquals(0, disableScan1Count.get())
-            assertEquals(1, disableScan2Count.get())
-        } finally {
-            scope.cancel()
         }
+        val cont = scan2Continuation.await()
+
+        // Keep scan #2 active well past scan #1's original 500ms deadline; neither disable
+        // callback should have run.
+        advanceTimeBy(1000.milliseconds)
+        runCurrent()
+        assertEquals(0, disableScan1Count.get())
+        assertEquals(0, disableScan2Count.get())
+
+        reader.onTagConnected { tag2Connected.get() }
+        cont.resume("scan2")
+
+        assertEquals("scan2", scan2Deferred.await())
+        assertEquals(0, disableScan1Count.get())
+        assertEquals(0, disableScan2Count.get())
+
+        // Once scan #2's tag is removed, only scan #2's disable callback runs.
+        tag2Connected.set(false)
+        reader.waitUntilRemoved()
+        assertEquals(0, disableScan1Count.get())
+        assertEquals(1, disableScan2Count.get())
     }
 }

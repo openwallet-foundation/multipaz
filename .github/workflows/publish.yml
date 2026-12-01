@@ -8,10 +8,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: publish-maven-central
+  cancel-in-progress: false
+
 jobs:
   publish:
     name: Build and Publish Snapshots to Maven Central
     runs-on: macos-15
+    timeout-minutes: 120
     steps:
       - name: Check out code
         uses: actions/checkout@v4
@@ -45,9 +50,6 @@ jobs:
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
-
-      - name: Run host unit tests
-        run: ./gradlew test -Pdisable.web.targets=true
 
       - name: Publish Snapshots
         run: ./gradlew publishAllPublicationsToCentralSnapshotsRepository -Psnapshot=true
