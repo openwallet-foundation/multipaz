@@ -433,15 +433,21 @@ internal class GattClient(
         Logger.d(TAG, "in onCharacteristicChanged, uuid=${characteristic.uuid}")
         if (characteristic.uuid == characteristicServer2ClientUuid) {
             val data = characteristic.value
-            if (data.size < 1) {
-                reportError(Error("Invalid data length ${data.size} for Server2Client characteristic"))
+            if (data == null || data.isEmpty()) {
+                reportError(Error("Invalid data length ${data?.size ?: 0} for Server2Client characteristic"))
                 return
             }
-            incomingMessage.write(data, 1, data.size - 1)
+            val payloadSize = data.size - 1
+            if (incomingMessage.size().toLong() + payloadSize > MAX_GATT_MESSAGE_BYTES) {
+                incomingMessage.reset()
+                reportError(Error("Incoming message exceeds maximum size ($MAX_GATT_MESSAGE_BYTES bytes)"))
+                return
+            }
+            incomingMessage.write(data, 1, payloadSize)
             val isLast = (data[0].toInt() == 0x00)
             Logger.d(TAG,
                 "Received chunk with ${data.size} bytes (last=$isLast), " +
-                        "incomingMessage.length=${incomingMessage.toByteArray().size}")
+                        "incomingMessage.length=${incomingMessage.size()}")
             if (data[0].toInt() == 0x00) {
                 // Last message.
                 val entireMessage = incomingMessage.toByteArray()
@@ -596,5 +602,6 @@ internal class GattClient(
 
     companion object {
         private const val TAG = "GattClient"
+        private const val MAX_GATT_MESSAGE_BYTES = 16 * 1024 * 1024
     }
 }

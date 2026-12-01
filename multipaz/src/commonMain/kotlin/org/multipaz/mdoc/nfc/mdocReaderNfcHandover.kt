@@ -1,8 +1,6 @@
 package org.multipaz.mdoc.nfc
 
 import kotlinx.io.bytestring.ByteString
-import kotlinx.io.bytestring.ByteStringBuilder
-import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.Bstr
@@ -22,8 +20,7 @@ import org.multipaz.mdoc.engagement.DeviceEngagement
 import org.multipaz.mdoc.engagement.ReaderEngagement
 import org.multipaz.mdoc.engagement.buildReaderEngagement
 import org.multipaz.mdoc.role.MdocRole
-import org.multipaz.mdoc.transport.encapsulateInDo53
-import org.multipaz.mdoc.transport.extractFromDo53
+import org.multipaz.mdoc.transport.transceiveDo53Message
 import org.multipaz.nfc.AlternativeCarrierRecord
 import org.multipaz.nfc.CollisionResolutionRecord
 import org.multipaz.nfc.CommandApdu
@@ -34,7 +31,6 @@ import org.multipaz.nfc.NdefRecord
 import org.multipaz.nfc.Nfc
 import org.multipaz.nfc.NfcCommandFailedException
 import org.multipaz.nfc.NfcIsoTag
-import org.multipaz.nfc.ResponseApdu
 import org.multipaz.nfc.ServiceParameterRecord
 import org.multipaz.nfc.ServiceSelectRecord
 import org.multipaz.nfc.TnepStatusRecord
@@ -42,7 +38,6 @@ import org.multipaz.util.Logger
 import org.multipaz.util.UUID
 import org.multipaz.util.getUInt16
 import org.multipaz.util.toHex
-import kotlin.math.min
 import kotlin.random.Random
 
 private const val TAG = "mdocReaderNfcHandover"
@@ -546,100 +541,13 @@ internal suspend fun NfcIsoTag.nfcCceTransact(
     responseDataFieldMaxLength: Int,
     onMessageSent: (suspend () -> Unit)? = null
 ): ByteString {
-    val encMessage = encapsulateInDo53(message)
-
     val maxChunkSize = effectiveCommandDataFieldMaxLength(commandDataFieldMaxLength.toLong())
     val maxResponseSize = effectiveResponseDataFieldMaxLength(responseDataFieldMaxLength.toLong())
-    val offsets = 0 until encMessage.size step maxChunkSize
-    var lastEnvelopeResponse: ResponseApdu? = null
-    for (offset in offsets) {
-        val moreDataComing = (offset != offsets.last)
-        val size = min(maxChunkSize, encMessage.size - offset)
-        val le = if (!moreDataComing) {
-            maxResponseSize
-        } else {
-            0
-        }
-        val response = transceive(
-            CommandApdu(
-                cla = if (moreDataComing) Nfc.CLA_CHAIN_NOT_LAST else Nfc.CLA_CHAIN_LAST,
-                ins = Nfc.INS_ENVELOPE,
-                p1 = 0x00,
-                p2 = 0x00,
-                payload = ByteString(encMessage.toByteArray(), offset, offset + size),
-                le = le
-            )
-        )
-        if (response.status != Nfc.RESPONSE_STATUS_SUCCESS && response.status.and(0xff00) != 0x6100) {
-            throw NfcCommandFailedException("Unexpected ENVELOPE status ${response.statusHexString}", response.status)
-        }
-        lastEnvelopeResponse = response
-    }
-    Logger.i(TAG, "Successfully sent message, waiting for response")
-
-    if (onMessageSent != null) {
-        onMessageSent()
-    }
-
-    check(lastEnvelopeResponse != null)
-    val encapsulatedMessageBuilder = ByteStringBuilder()
-    encapsulatedMessageBuilder.append(lastEnvelopeResponse.payload)
-    if (lastEnvelopeResponse.status == Nfc.RESPONSE_STATUS_SUCCESS) {
-        // Woohoo, entire response fits
-        Logger.i(TAG, "Entire response fits")
-    } else {
-        // More bytes are coming, have to use GET RESPONSE to get the rest
-
-        var leForGetResponse = maxResponseSize
-        if (lastEnvelopeResponse.status.and(0xff) != 0) {
-            leForGetResponse = min(lastEnvelopeResponse.status.and(0xff), maxResponseSize)
-        }
-        while (true) {
-            Logger.i(TAG, "Sending GET RESPONSE")
-            val response = transceive(
-                CommandApdu(
-                    cla = 0x00,
-                    ins = Nfc.INS_GET_RESPONSE,
-                    p1 = 0x00,
-                    p2 = 0x00,
-                    payload = ByteString(),
-                    le = leForGetResponse
-                )
-            )
-            encapsulatedMessageBuilder.append(response.payload)
-            if (response.status == Nfc.RESPONSE_STATUS_SUCCESS) {
-                /* If Le ≥ the number of available bytes, the mdoc shall include
-                 * all available bytes in the response and set the status words
-                 * to ’90 00’.
-                 */
-                break
-            } else if (response.status == 0x6100) {
-                /* If the number of available bytes > Le + 255, the mdoc shall
-                 * include as many bytes in the response as indicated by Le and
-                 * shall set the status words to ’61 00’. The mdoc reader shall
-                 * respond with a GET RESPONSE command where Le is set to the
-                 * maximum length of the response data field that is supported
-                 * by both the mdoc and the mdoc reader.
-                 */
-                leForGetResponse = maxResponseSize
-            } else if (response.status.and(0xff00) == 0x6100) {
-                /* If Le < the number of available bytes ≤ Le + 255, the
-                 * mdoc shall include as many bytes in the response as
-                 * indicated by Le and shall set the status words to ’61 XX’,
-                 * where XX is the number of available bytes remaining. The
-                 * mdoc reader shall respond with a GET RESPONSE command where
-                 * Le is set to XX.
-                 */
-                leForGetResponse = min(response.status.and(0xff), maxResponseSize)
-            } else {
-                throw NfcCommandFailedException(
-                    "Unexpected GET RESPONSE status ${response.statusHexString}",
-                    response.status
-                )
-            }
-        }
-    }
-    val encapsulatedMessage = encapsulatedMessageBuilder.toByteString()
-    val extractedMessage = extractFromDo53(encapsulatedMessage)
-    return extractedMessage
+    return transceiveDo53Message(
+        tag = TAG,
+        message = message,
+        commandDataFieldMaxLength = maxChunkSize,
+        responseDataFieldMaxLength = maxResponseSize,
+        onMessageSent = onMessageSent,
+    )
 }

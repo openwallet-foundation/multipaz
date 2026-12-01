@@ -1,9 +1,11 @@
 package org.multipaz.mdoc.transport
 
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.buildByteString
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
@@ -14,6 +16,7 @@ import org.multipaz.nfc.Nfc
 import org.multipaz.nfc.NfcIsoTag
 import org.multipaz.nfc.NfcTagLostException
 import org.multipaz.nfc.ResponseApdu
+import org.multipaz.util.appendUInt8
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -603,5 +606,167 @@ close
 
         mdoc.close()
         mdocReader.close()
+    }
+
+    @Test
+    fun testNfcTransportMdocRejectsZeroLeOversizedAndQueueOverflow() = runTest {
+        val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val selectCmd = CommandApdu(
+            cla = 0x00,
+            ins = Nfc.INS_SELECT,
+            p1 = Nfc.INS_SELECT_P1_APPLICATION,
+            p2 = 0x04,
+            payload = Nfc.ISO_MDOC_NFC_DATA_TRANSFER_APPLICATION_ID,
+            le = 0,
+        )
+
+        // 1. CLA_CHAIN_LAST ENVELOPE with le = 0 on first exchange must fail
+        val mdocZeroLe = NfcTransportMdoc(
+            role = MdocRole.MDOC,
+            options = MdocTransportOptions(),
+            connectionMethod = MdocConnectionMethod.Nfc(0xffff, 0x10000),
+        )
+        mdocZeroLe.open(buildDeviceEngagement(eReaderKey.publicKey) {}.eDeviceKeyBytes)
+        assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, mdocZeroLe.processApdu(selectCmd).status)
+        val zeroLeResp = mdocZeroLe.processApdu(
+            CommandApdu(
+                cla = Nfc.CLA_CHAIN_LAST,
+                ins = Nfc.INS_ENVELOPE,
+                p1 = 0x00,
+                p2 = 0x00,
+                payload = encapsulateInDo53(ByteString(byteArrayOf(1, 2, 3))),
+                le = 0,
+            )
+        )
+        assertEquals(Nfc.RESPONSE_STATUS_ERROR_NO_PRECISE_DIAGNOSIS, zeroLeResp.status)
+        assertEquals(MdocTransport.State.FAILED, mdocZeroLe.state.value)
+        mdocZeroLe.close()
+
+        // 2. Incoming ENVELOPE chain exceeding 16 MiB must fail
+        val mdocOversized = NfcTransportMdoc(
+            role = MdocRole.MDOC,
+            options = MdocTransportOptions(),
+            connectionMethod = MdocConnectionMethod.Nfc(0xffff, 0x10000),
+        )
+        mdocOversized.open(buildDeviceEngagement(eReaderKey.publicKey) {}.eDeviceKeyBytes)
+        assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, mdocOversized.processApdu(selectCmd).status)
+        val oneMibChunk = CommandApdu(
+            cla = Nfc.CLA_CHAIN_NOT_LAST,
+            ins = Nfc.INS_ENVELOPE,
+            p1 = 0x00,
+            p2 = 0x00,
+            payload = ByteString(ByteArray(1024 * 1024)),
+            le = 0,
+        )
+        repeat(16) {
+            assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, mdocOversized.processApdu(oneMibChunk).status)
+        }
+        val overflowingLastChunk = CommandApdu(
+            cla = Nfc.CLA_CHAIN_LAST,
+            ins = Nfc.INS_ENVELOPE,
+            p1 = 0x00,
+            p2 = 0x00,
+            payload = ByteString(byteArrayOf(0x53, 0x01, 0x42)),
+            le = 256,
+        )
+        assertEquals(
+            Nfc.RESPONSE_STATUS_ERROR_NO_PRECISE_DIAGNOSIS,
+            mdocOversized.processApdu(overflowingLastChunk).status
+        )
+        assertEquals(MdocTransport.State.FAILED, mdocOversized.state.value)
+        mdocOversized.close()
+
+        // 3. Flooding more than MAX_NFC_INCOMING_MESSAGES unconsumed requests must fail
+        val mdocFlooded = NfcTransportMdoc(
+            role = MdocRole.MDOC,
+            options = MdocTransportOptions(),
+            connectionMethod = MdocConnectionMethod.Nfc(0xffff, 0x10000),
+        )
+        mdocFlooded.open(buildDeviceEngagement(eReaderKey.publicKey) {}.eDeviceKeyBytes)
+        assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, mdocFlooded.processApdu(selectCmd).status)
+        val smallEnvelope = CommandApdu(
+            cla = Nfc.CLA_CHAIN_LAST,
+            ins = Nfc.INS_ENVELOPE,
+            p1 = 0x00,
+            p2 = 0x00,
+            payload = encapsulateInDo53(ByteString(byteArrayOf(1, 2, 3))),
+            le = 256,
+        )
+        val pendingJobs = List(MAX_NFC_INCOMING_MESSAGES) {
+            launch { mdocFlooded.processApdu(smallEnvelope) }
+        }
+        runCurrent()
+        assertEquals(MdocTransport.State.CONNECTED, mdocFlooded.state.value)
+        val overflowStatus = mdocFlooded.processApdu(smallEnvelope).status
+        assertEquals(Nfc.RESPONSE_STATUS_ERROR_NO_PRECISE_DIAGNOSIS, overflowStatus)
+        assertEquals(MdocTransport.State.FAILED, mdocFlooded.state.value)
+        pendingJobs.forEach { it.cancel() }
+        mdocFlooded.close()
+    }
+
+    @Test
+    fun testNfcTransportMdocReaderRejectsEmptyChainingAndOversizedDo53() = runTest {
+        val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
+
+        // 1. Peer returning 0x6100 with empty payload in GET RESPONSE must fail
+        val emptyChainReader = NfcTransportMdocReader(
+            role = MdocRole.MDOC_READER,
+            options = MdocTransportOptions(),
+            connectionMethod = MdocConnectionMethod.Nfc(0xffff, 0x10000),
+        )
+        val emptyChainTag = object : NfcIsoTag() {
+            override val maxTransceiveLength = 4096
+            override suspend fun close() {}
+            override suspend fun updateDialogMessage(message: String) {}
+            override suspend fun transceive(command: CommandApdu): ResponseApdu = when (command.ins) {
+                Nfc.INS_SELECT -> ResponseApdu(Nfc.RESPONSE_STATUS_SUCCESS)
+                Nfc.INS_ENVELOPE -> ResponseApdu(0x6100, ByteString(byteArrayOf(0x53, 0x05, 1, 2)))
+                Nfc.INS_GET_RESPONSE -> ResponseApdu(0x6100, ByteString())
+                else -> ResponseApdu(Nfc.RESPONSE_STATUS_ERROR_NO_PRECISE_DIAGNOSIS)
+            }
+        }
+        emptyChainReader.setTag(emptyChainTag)
+        emptyChainReader.open(buildDeviceEngagement(eDeviceKey.publicKey) {}.eDeviceKeyBytes)
+        emptyChainReader.sendMessage(byteArrayOf(1, 2, 3))
+        assertFailsWith<MdocTransportException> {
+            emptyChainReader.waitForMessage()
+        }
+        assertEquals(MdocTransport.State.FAILED, emptyChainReader.state.value)
+        emptyChainReader.close()
+
+        // 2. Peer returning DO'53' declaring > 16 MiB length must fail
+        val hugeDo53Tag = object : NfcIsoTag() {
+            override val maxTransceiveLength = 4096
+            override suspend fun close() {}
+            override suspend fun updateDialogMessage(message: String) {}
+            override suspend fun transceive(command: CommandApdu): ResponseApdu = when (command.ins) {
+                Nfc.INS_SELECT -> ResponseApdu(Nfc.RESPONSE_STATUS_SUCCESS)
+                Nfc.INS_ENVELOPE -> {
+                    val bogusDo53 = buildByteString {
+                        appendUInt8(0x53)
+                        appendUInt8(0x83)
+                        appendUInt8(0x01)
+                        appendUInt8(0x00)
+                        appendUInt8(0x01)
+                        appendUInt8(0x42)
+                    }
+                    ResponseApdu(Nfc.RESPONSE_STATUS_SUCCESS, bogusDo53)
+                }
+                else -> ResponseApdu(Nfc.RESPONSE_STATUS_ERROR_NO_PRECISE_DIAGNOSIS)
+            }
+        }
+        val oversizedDo53Reader = NfcTransportMdocReader(
+            role = MdocRole.MDOC_READER,
+            options = MdocTransportOptions(),
+            connectionMethod = MdocConnectionMethod.Nfc(0xffff, 0x10000),
+        )
+        oversizedDo53Reader.setTag(hugeDo53Tag)
+        oversizedDo53Reader.open(buildDeviceEngagement(eDeviceKey.publicKey) {}.eDeviceKeyBytes)
+        oversizedDo53Reader.sendMessage(byteArrayOf(1, 2, 3))
+        assertFailsWith<MdocTransportException> {
+            oversizedDo53Reader.waitForMessage()
+        }
+        assertEquals(MdocTransport.State.FAILED, oversizedDo53Reader.state.value)
+        oversizedDo53Reader.close()
     }
 }

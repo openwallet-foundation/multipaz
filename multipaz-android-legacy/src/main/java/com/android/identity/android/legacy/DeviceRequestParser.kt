@@ -126,38 +126,47 @@ class DeviceRequestParser(
                     var encodedReaderAuth: ByteArray? = null
                     var readerAuthenticated = false
                     if (!skipReaderAuthParseAndCheck && readerAuth != null) {
-                        coseSign1CheckNoDuplicateHeaderParams(readerAuth);
+                        coseSign1CheckNoDuplicateHeaderParams(readerAuth)
 
                         encodedReaderAuth = Cbor.encode(readerAuth)
                         val readerAuthCoseSign1 = readerAuth.asCoseSign1
                         val readerCertChainDataItem =
                             readerAuthCoseSign1.unprotectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)]
-                        val signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
-                            readerAuthCoseSign1.protectedHeaders[
-                                CoseNumberLabel(Cose.COSE_LABEL_ALG)
-                            ]!!.asNumber.toInt()
-                        )
-                        readerCertChain = readerCertChainDataItem!!.asX509CertChain
-                        readerAuthenticated = try {
-                            val readerKey = readerCertChain!!.certificates[0].ecPublicKey
-                            val encodedReaderAuthentication = Cbor.encode(
-                                buildCborArray {
-                                    add("ReaderAuthentication")
-                                    add(sessionTranscript)
-                                    add(itemsRequestBytesDataItem)
-                                }
-                            )
-                            val readerAuthenticationBytes =
-                                Cbor.encode(Tagged(24, Bstr(encodedReaderAuthentication)))
-                            Cose.coseSign1Check(
-                                readerKey,
-                                readerAuthenticationBytes,
-                                readerAuthCoseSign1,
-                                signatureAlgorithm
-                            )
-                            true
-                        } catch (_: Throwable) {
+                        val algDataItem =
+                            readerAuthCoseSign1.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)]
+                        readerCertChain = readerCertChainDataItem?.asX509CertChain
+                        readerAuthenticated = if (
+                            readerAuthCoseSign1.payload != null ||
+                            readerCertChain == null ||
+                            readerCertChain.certificates.isEmpty() ||
+                            algDataItem == null
+                        ) {
                             false
+                        } else {
+                            try {
+                                val signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
+                                    algDataItem.asNumber.toInt()
+                                )
+                                val readerKey = readerCertChain.certificates[0].ecPublicKey
+                                val encodedReaderAuthentication = Cbor.encode(
+                                    buildCborArray {
+                                        add("ReaderAuthentication")
+                                        add(sessionTranscript)
+                                        add(itemsRequestBytesDataItem)
+                                    }
+                                )
+                                val readerAuthenticationBytes =
+                                    Cbor.encode(Tagged(24, Bstr(encodedReaderAuthentication)))
+                                Cose.coseSign1Check(
+                                    readerKey,
+                                    readerAuthenticationBytes,
+                                    readerAuthCoseSign1,
+                                    signatureAlgorithm
+                                )
+                                true
+                            } catch (_: Throwable) {
+                                false
+                            }
                         }
                     }
                     val zkSystemSpecs: MutableList<ZkSystemSpec> = mutableListOf()
@@ -205,9 +214,6 @@ class DeviceRequestParser(
             }
         }
 
-        private fun cborMapExtractMapNumberKeys(map: Map<DataItem, DataItem>): Collection<Long> =
-            map.keys.map { it.asNumber }
-
         private fun coseSign1CheckNoDuplicateHeaderParams(coseSign1: DataItem) {
             val items = coseSign1.asArray
             if (items.size < 4) {
@@ -215,15 +221,16 @@ class DeviceRequestParser(
             }
 
             val encodedProtectedHeaders = items.elementAt(0).asBstr
-            val protectedHeaders = Cbor.decode(encodedProtectedHeaders).asMap
-            val protectedNumberKeys = cborMapExtractMapNumberKeys(protectedHeaders)
-
+            val protectedHeaders = if (encodedProtectedHeaders.isEmpty()) {
+                emptyMap()
+            } else {
+                Cbor.decode(encodedProtectedHeaders).asMap
+            }
             val unprotectedHeaders = items.elementAt(1).asMap
-            val unprotectedNumberKeys = cborMapExtractMapNumberKeys(unprotectedHeaders)
-
-            if (protectedNumberKeys.intersect(unprotectedNumberKeys.toSet()).isNotEmpty()) {
+            if (protectedHeaders.keys.intersect(unprotectedHeaders.keys).isNotEmpty()) {
                 throw IllegalArgumentException(
-                    "CoseSIGN1 contains duplicate protected and unprotected headers.")
+                    "CoseSIGN1 contains duplicate protected and unprotected headers."
+                )
             }
         }
 

@@ -41,6 +41,7 @@ class NfcCceTransportMdocReader(
 ): MdocTransport() {
     companion object {
         private const val TAG = "NfcCceTransportMdocReader"
+        private const val MAX_TRACKED_SEQ_MESSAGES = 64
     }
 
     /**
@@ -149,9 +150,10 @@ class NfcCceTransportMdocReader(
             }
         }
     }
-    private val writingQueue = Channel<ByteString>(Channel.UNLIMITED)
-    private val incomingMessages = Channel<ByteString>(Channel.UNLIMITED)
+    private val writingQueue = Channel<ByteString>(MAX_NFC_INCOMING_MESSAGES)
+    private val incomingMessages = Channel<ByteString>(MAX_NFC_INCOMING_MESSAGES)
     private val receivedMessagesBySeq = mutableMapOf<Int, ByteString>()
+    private var maxEvictedSeq: Int = -1
     private var maxReceivedSeq: Int = -1
 
     // Counts how many messages was sent via NFC
@@ -179,7 +181,23 @@ class NfcCceTransportMdocReader(
     private val negotiatedTransportPendingOutgoingMessages = mutableListOf<ByteString>()
 
     private suspend fun conveyMessage(message: ByteString, fromNfc: Boolean) {
+        if (message.size > MAX_NFC_MESSAGE_BYTES) {
+            val err = MdocTransportException(
+                "Received CCE message exceeding max size (${message.size} > $MAX_NFC_MESSAGE_BYTES)"
+            )
+            mutex.withLock {
+                failTransport(err)
+            }
+            throw err
+        }
         val info = parseCceSessionMessageInfo(message)
+        if (info.seq != null && info.seq < 0) {
+            val err = MdocTransportException("Received CCE message with invalid seq=${info.seq}")
+            mutex.withLock {
+                failTransport(err)
+            }
+            throw err
+        }
         val shouldConveyMessage = mutex.withLock {
             if (info.disconnectNfc) {
                 disconnectNfcReceived = true
@@ -209,7 +227,19 @@ class NfcCceTransportMdocReader(
                         throw err
                     }
                     false
+                } else if (info.seq <= maxEvictedSeq) {
+                    val err = MdocTransportException("Received stale CCE message seq=${info.seq}")
+                    failTransport(err)
+                    throw err
                 } else {
+                    if (receivedMessagesBySeq.size >= MAX_TRACKED_SEQ_MESSAGES) {
+                        receivedMessagesBySeq.keys.minOrNull()?.let { minSeq ->
+                            receivedMessagesBySeq.remove(minSeq)
+                            if (minSeq > maxEvictedSeq) {
+                                maxEvictedSeq = minSeq
+                            }
+                        }
+                    }
                     receivedMessagesBySeq[info.seq] = message
                     if (fromNfc) {
                         incomingMessagesNumViaNfc += 1
@@ -367,6 +397,13 @@ class NfcCceTransportMdocReader(
                     true
                 } else {
                     if (info.seq == null || info.seq > maxReceivedSeq) {
+                        if (negotiatedTransportPendingOutgoingMessages.size >= MAX_NFC_INCOMING_MESSAGES) {
+                            val err = MdocTransportException(
+                                "CCE outgoing backlog exceeded $MAX_NFC_INCOMING_MESSAGES messages"
+                            )
+                            failTransport(err)
+                            throw err
+                        }
                         negotiatedTransportPendingOutgoingMessages.add(messageBs)
                     }
                     false

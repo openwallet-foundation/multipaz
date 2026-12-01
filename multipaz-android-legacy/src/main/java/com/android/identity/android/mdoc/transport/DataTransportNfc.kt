@@ -266,6 +266,12 @@ class DataTransportNfc(
             return NfcUtil.STATUS_WORD_FILE_NOT_FOUND
         }
         val le = apduGetLe(apdu)
+        if (incomingMessage.size().toLong() + data.size > MAX_NFC_MESSAGE_BYTES) {
+            incomingMessage.reset()
+            numChunksReceived = 0
+            reportError(Error("Incoming NFC message exceeds maximum size ($MAX_NFC_MESSAGE_BYTES bytes)"))
+            return NfcUtil.STATUS_WORD_FILE_NOT_FOUND
+        }
         numChunksReceived += try {
             incomingMessage.write(data)
             1
@@ -601,13 +607,23 @@ class DataTransportNfc(
                         } else if (status and 0xff00 == 0x6100) {
                             // More bytes are coming, have to use GET RESPONSE
                             //
+                            if (erl - 2 > MAX_NFC_MESSAGE_BYTES) {
+                                reportError(Error("Incoming NFC message exceeds maximum size ($MAX_NFC_MESSAGE_BYTES bytes)"))
+                                return
+                            }
                             val baos = ByteArrayOutputStream()
                             baos.write(lastEnvelopeResponse, 0, erl - 2)
                             var leForGetResponse = responseDataFieldMaxLength
                             if (status and 0xff != 0) {
                                 leForGetResponse = minOf(status and 0xff, responseDataFieldMaxLength)
                             }
+                            var getResponseIterations = 0
                             while (true) {
+                                getResponseIterations += 1
+                                if (getResponseIterations > MAX_GET_RESPONSE_ITERATIONS) {
+                                    reportError(Error("Exceeded maximum GET RESPONSE iterations ($MAX_GET_RESPONSE_ITERATIONS)"))
+                                    return
+                                }
                                 val grCommand = buildApdu(
                                     0x00,
                                     0xc0, 0x00, 0x00, null, leForGetResponse
@@ -635,33 +651,43 @@ class DataTransportNfc(
                                 val grrStatus =
                                     (grResponse[grrl - 2].toInt() and 0xff) * 0x100 +
                                         (grResponse[grrl - 1].toInt() and 0xff)
-                                baos.write(grResponse, 0, grrl - 2)
+                                val chunkLen = grrl - 2
+                                if (baos.size().toLong() + chunkLen > MAX_NFC_MESSAGE_BYTES) {
+                                    reportError(Error("Incoming NFC message exceeds maximum size ($MAX_NFC_MESSAGE_BYTES bytes)"))
+                                    return
+                                }
+                                baos.write(grResponse, 0, chunkLen)
 
-                                // TODO: add runaway check
                                 if (grrStatus == 0x9000) {
                                     /* If Le ≥ the number of available bytes, the mdoc shall include
                                      * all available bytes in the response and set the status words
                                      * to ’90 00’.
                                      */
                                     break
-                                } else if (grrStatus == 0x6100) {
-                                    /* If the number of available bytes > Le + 255, the mdoc shall
-                                     * include as many bytes in the response as indicated by Le and
-                                     * shall set the status words to ’61 00’. The mdoc reader shall
-                                     * respond with a GET RESPONSE command where Le is set to the
-                                     * maximum length of the response data field that is supported
-                                     * by both the mdoc and the mdoc reader.
-                                     */
-                                    leForGetResponse = responseDataFieldMaxLength
                                 } else if (grrStatus and 0xff00 == 0x6100) {
-                                    /* If Le < the number of available bytes ≤ Le + 255, the
-                                     * mdoc shall include as many bytes in the response as
-                                     * indicated by Le and shall set the status words to ’61 XX’,
-                                     * where XX is the number of available bytes remaining. The
-                                     * mdoc reader shall respond with a GET RESPONSE command where
-                                     * Le is set to XX.
-                                     */
-                                    leForGetResponse = minOf(grrStatus and 0xff, responseDataFieldMaxLength)
+                                    if (chunkLen == 0) {
+                                        reportError(Error("GetResponse returned empty payload with status $grrStatus"))
+                                        return
+                                    }
+                                    if (grrStatus == 0x6100) {
+                                        /* If the number of available bytes > Le + 255, the mdoc shall
+                                         * include as many bytes in the response as indicated by Le and
+                                         * shall set the status words to ’61 00’. The mdoc reader shall
+                                         * respond with a GET RESPONSE command where Le is set to the
+                                         * maximum length of the response data field that is supported
+                                         * by both the mdoc and the mdoc reader.
+                                         */
+                                        leForGetResponse = responseDataFieldMaxLength
+                                    } else {
+                                        /* If Le < the number of available bytes ≤ Le + 255, the
+                                         * mdoc shall include as many bytes in the response as
+                                         * indicated by Le and shall set the status words to ’61 XX’,
+                                         * where XX is the number of available bytes remaining. The
+                                         * mdoc reader shall respond with a GET RESPONSE command where
+                                         * Le is set to XX.
+                                         */
+                                        leForGetResponse = minOf(grrStatus and 0xff, responseDataFieldMaxLength)
+                                    }
                                 } else {
                                     reportError(Error("Expected GetResponse APDU status $grrStatus"))
                                     return
@@ -719,6 +745,8 @@ class DataTransportNfc(
         private const val TAG = "DataTransportNfc"
         private const val DEFAULT_COMMAND_DATA_FIELD_MAX_LENGTH = 0xffffL
         private const val DEFAULT_RESPONSE_DATA_FIELD_MAX_LENGTH = 0x10000L
+        private const val MAX_NFC_MESSAGE_BYTES = 16 * 1024 * 1024
+        private const val MAX_GET_RESPONSE_ITERATIONS = 65536
 
         @JvmStatic
         fun fromNdefRecord(

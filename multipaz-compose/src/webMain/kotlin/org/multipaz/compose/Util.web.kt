@@ -14,15 +14,37 @@ import org.jetbrains.skia.ImageInfo
 import org.multipaz.compose.camera.CameraFrame
 import org.multipaz.compose.camera.CameraImage
 import org.multipaz.facematch.OverlayFrame
+import org.multipaz.util.Logger
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.PI
+
+private const val TAG = "Util.web"
 
 actual fun getApplicationInfo(appId: String): ApplicationInfo {
     throw NotImplementedError("This information is not available not implemented on Js or WasmJS")
 }
 
 actual fun decodeImage(encodedData: ByteArray): ImageBitmap {
-    return Image.makeFromEncoded(encodedData).toComposeImageBitmap()
+    return try {
+        val image = Image.makeFromEncoded(encodedData)
+        try {
+            val pixels = image.width.toLong() * image.height.toLong()
+            if (image.width <= 0 || image.height <= 0 || pixels > MAX_DECODED_IMAGE_PIXELS) {
+                Logger.e(
+                    TAG,
+                    "Rejected oversized image (${image.width}x${image.height}, " +
+                        "${encodedData.size} bytes)"
+                )
+                return ImageBitmap(1, 1)
+            }
+            image.toComposeImageBitmap()
+        } finally {
+            image.close()
+        }
+    } catch (e: Exception) {
+        Logger.e(TAG, "Failed to decode image (${encodedData.size} bytes)", e)
+        ImageBitmap(1, 1)
+    }
 }
 
 actual fun encodeImageToPng(image: ImageBitmap): ByteString {

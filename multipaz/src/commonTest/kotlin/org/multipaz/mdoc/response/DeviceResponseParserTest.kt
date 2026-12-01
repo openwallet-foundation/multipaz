@@ -16,25 +16,42 @@
 package org.multipaz.mdoc.response
 
 import kotlinx.coroutines.test.runTest
+import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.DiagnosticOption
+import org.multipaz.cbor.Simple
+import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.Tstr
+import org.multipaz.cbor.buildCborArray
+import org.multipaz.cbor.buildCborMap
+import org.multipaz.cbor.toDataItem
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseNumberLabel
+import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
+import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPrivateKeyDoubleCoordinate
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
 import org.multipaz.mdoc.TestVectors
+import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Constants
 import org.multipaz.util.fromHex
 import org.multipaz.util.fromHexByteString
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DeviceResponseParserTest {
+    @BeforeTest
+    fun setup() = testUtilSetupCryptoProvider()
     @Test
     fun testDeviceResponseParserWithVectors() = runTest {
 
@@ -333,6 +350,262 @@ class DeviceResponseParserTest {
         assertFalse(response.documents[0].issuerSignedAuthenticated)
         assertEquals(0, response.documents[0].issuerCertificateChain.certificates.size)
         assertTrue(response.documents[0].deviceSignedAuthenticated)
+    }
+
+    @Test
+    fun testDeviceResponseParserAuthHardening() = runTest {
+        val encodedSessionTranscriptBytes =
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
+        val encodedSessionTranscript = Cbor.encode(
+            Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
+        )
+        val eReaderKey = AsymmetricKey.anonymous(
+            privateKey = EcPrivateKeyDoubleCoordinate(
+                EcCurve.P256,
+                TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex(),
+                TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex(),
+                TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex()
+            ),
+            algorithm = Algorithm.ECDH_P256
+        )
+
+        fun rebuildResponse(
+            base: ByteArray,
+            mutateDoc: (Map<DataItem, DataItem>) -> DataItem,
+        ): ByteArray {
+            val root = Cbor.decode(base)
+            val docMap = root["documents"].asArray[0].asMap
+            return Cbor.encode(buildCborMap {
+                for ((k, v) in root.asMap) {
+                    if (k == Tstr("documents")) {
+                        put(k, buildCborArray { add(mutateDoc(docMap)) })
+                    } else {
+                        put(k, v)
+                    }
+                }
+            })
+        }
+
+        fun rebuildIssuerAuth(transform: (List<DataItem>) -> DataItem): ByteArray =
+            rebuildResponse(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex()) { docMap ->
+                buildCborMap {
+                    for ((k, v) in docMap) {
+                        if (k == Tstr("issuerSigned")) {
+                            put(k, buildCborMap {
+                                for ((ik, iv) in v.asMap) {
+                                    if (ik == Tstr("issuerAuth")) {
+                                        put(ik, transform(iv.asArray))
+                                    } else {
+                                        put(ik, iv)
+                                    }
+                                }
+                            })
+                        } else {
+                            put(k, v)
+                        }
+                    }
+                }
+            }
+
+        // 1. Missing x5chain in issuerAuth unprotected headers must yield unauthenticated without NPE
+        val missingX5Chain = rebuildIssuerAuth { orig ->
+            buildCborArray {
+                add(orig[0])
+                add(buildCborMap {})
+                add(orig[2])
+                add(orig[3])
+            }
+        }
+        val parsedMissingChain = DeviceResponseParser(missingX5Chain, encodedSessionTranscript)
+            .setEphemeralReaderKey(eReaderKey)
+            .parse()
+        assertFalse(parsedMissingChain.documents[0].issuerSignedAuthenticated)
+        assertTrue(parsedMissingChain.documents[0].issuerCertificateChain.certificates.isEmpty())
+
+        // 2. Null payload in issuerAuth must throw IllegalArgumentException
+        val nullIssuerPayload = rebuildIssuerAuth { orig ->
+            buildCborArray {
+                add(orig[0])
+                add(orig[1])
+                add(Simple.NULL)
+                add(orig[3])
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DeviceResponseParser(nullIssuerPayload, encodedSessionTranscript)
+                .setEphemeralReaderKey(eReaderKey)
+                .parse()
+        }
+
+        // 3. Helper to mutate deviceMac on Annex D vector
+        fun rebuildDeviceMac(transform: (List<DataItem>) -> DataItem): ByteArray =
+            rebuildResponse(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex()) { docMap ->
+                buildCborMap {
+                    for ((k, v) in docMap) {
+                        if (k == Tstr("deviceSigned")) {
+                            put(k, buildCborMap {
+                                for ((dk, dv) in v.asMap) {
+                                    if (dk == Tstr("deviceAuth")) {
+                                        put(dk, buildCborMap {
+                                            put("deviceMac", transform(dv["deviceMac"].asArray))
+                                        })
+                                    } else {
+                                        put(dk, dv)
+                                    }
+                                }
+                            })
+                        } else {
+                            put(k, v)
+                        }
+                    }
+                }
+            }
+
+        // 3a. Non-null attached payload in deviceMac must fail authentication
+        val macWithPayload = rebuildDeviceMac { orig ->
+            buildCborArray {
+                add(orig[0])
+                add(orig[1])
+                add(Bstr(byteArrayOf(1, 2)))
+                add(orig[3])
+            }
+        }
+        assertFalse(
+            DeviceResponseParser(macWithPayload, encodedSessionTranscript)
+                .setEphemeralReaderKey(eReaderKey)
+                .parse().documents[0].deviceSignedAuthenticated
+        )
+
+        // 3b. Wrong alg in deviceMac protected headers must fail authentication
+        val macWrongAlg = rebuildDeviceMac { orig ->
+            buildCborArray {
+                add(Bstr(Cbor.encode(buildCborMap { put(1L, 4L) })))
+                add(orig[1])
+                add(orig[2])
+                add(orig[3])
+            }
+        }
+        assertFalse(
+            DeviceResponseParser(macWrongAlg, encodedSessionTranscript)
+                .setEphemeralReaderKey(eReaderKey)
+                .parse().documents[0].deviceSignedAuthenticated
+        )
+
+        // 3c. Non-empty unprotectedHeaders in deviceMac must fail authentication
+        val macNonEmptyUnprot = rebuildDeviceMac { orig ->
+            buildCborArray {
+                add(orig[0])
+                add(buildCborMap { put(99L, 1L) })
+                add(orig[2])
+                add(orig[3])
+            }
+        }
+        assertFalse(
+            DeviceResponseParser(macNonEmptyUnprot, encodedSessionTranscript)
+                .setEphemeralReaderKey(eReaderKey)
+                .parse().documents[0].deviceSignedAuthenticated
+        )
+
+        // 4. Non-null attached payload in deviceSignature must fail authentication
+        val devKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val devSigTranscript = Cbor.encode(buildCborArray {
+            add(Simple.NULL)
+            add(Simple.NULL)
+            add(byteArrayOf(0x01, 0x02))
+        })
+        val emptyDeviceNameSpaces = Tagged(24, Bstr(Cbor.encode(buildCborMap {})))
+        val deviceAuthBytes = Cbor.encode(
+            Tagged(
+                24,
+                Bstr(
+                    Cbor.encode(
+                        buildCborArray {
+                            add("DeviceAuthentication")
+                            add(Cbor.decode(devSigTranscript))
+                            add(MDL_DOCTYPE)
+                            add(emptyDeviceNameSpaces)
+                        }
+                    )
+                )
+            )
+        )
+        val validDevSig = Cose.coseSign1Sign(
+            signingKey = AsymmetricKey.anonymous(
+                privateKey = devKey,
+                algorithm = Algorithm.ES256
+            ),
+            message = deviceAuthBytes,
+            includeMessageInPayload = false,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = mapOf()
+        )
+        val mso = buildCborMap {
+            put("version", "1.0")
+            put("digestAlgorithm", "SHA-256")
+            put("docType", MDL_DOCTYPE)
+            put("valueDigests", buildCborMap {
+                put(MDL_NAMESPACE, buildCborMap {
+                    put(0L, ByteArray(32))
+                })
+            })
+            put("deviceKeyInfo", buildCborMap {
+                put("deviceKey", devKey.publicKey.toCoseKey().toDataItem())
+            })
+            put("validityInfo", buildCborMap {
+                put("signed", Tagged(0, "2025-07-26T19:56:52Z".toDataItem()))
+                put("validFrom", Tagged(0, "2025-07-26T19:56:52Z".toDataItem()))
+                put("validUntil", Tagged(0, "2052-02-10T00:00:00Z".toDataItem()))
+            })
+        }
+        val syntheticIssuerAuth = Cbor.decode(
+            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex()
+        )["documents"].asArray[0]["issuerSigned"]["issuerAuth"].asArray
+        val syntheticIssuerAuthWithCustomMso = buildCborArray {
+            add(syntheticIssuerAuth[0])
+            add(buildCborMap {})
+            add(Bstr(Cbor.encode(Tagged(24, Bstr(Cbor.encode(mso))))))
+            add(syntheticIssuerAuth[3])
+        }
+        fun buildDevSigDoc(devSigDataItem: DataItem): ByteArray = Cbor.encode(
+            buildCborMap {
+                put("version", "1.0")
+                put("status", 0L)
+                put("documents", buildCborArray {
+                    add(buildCborMap {
+                        put("docType", MDL_DOCTYPE)
+                        put("issuerSigned", buildCborMap {
+                            put("issuerAuth", syntheticIssuerAuthWithCustomMso)
+                        })
+                        put("deviceSigned", buildCborMap {
+                            put("nameSpaces", emptyDeviceNameSpaces)
+                            put("deviceAuth", buildCborMap {
+                                put("deviceSignature", devSigDataItem)
+                            })
+                        })
+                    })
+                })
+            }
+        )
+        val validDevSigResponse = buildDevSigDoc(validDevSig.toDataItem())
+        assertTrue(
+            DeviceResponseParser(validDevSigResponse, devSigTranscript)
+                .parse().documents[0].deviceSignedAuthenticated
+        )
+        val sigArr = validDevSig.toDataItem().asArray
+        val attachedPayloadDevSigResponse = buildDevSigDoc(
+            buildCborArray {
+                add(sigArr[0])
+                add(sigArr[1])
+                add(Bstr(byteArrayOf(0x01)))
+                add(sigArr[3])
+            }
+        )
+        assertFalse(
+            DeviceResponseParser(attachedPayloadDevSigResponse, devSigTranscript)
+                .parse().documents[0].deviceSignedAuthenticated
+        )
     }
 
     companion object {

@@ -18,6 +18,8 @@ import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.engagement.Capability
 import org.multipaz.mdoc.engagement.ReaderEngagement
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
+import org.multipaz.mdoc.transport.MAX_NFC_INCOMING_MESSAGES
+import org.multipaz.mdoc.transport.MAX_NFC_MESSAGE_BYTES
 import org.multipaz.mdoc.transport.encapsulateInDo53
 import org.multipaz.mdoc.transport.extractFromDo53
 import org.multipaz.nfc.CommandApdu
@@ -173,7 +175,7 @@ class MdocNfcCceEngagementHelper(
         return ByteString(encodedCceHandoverSelect)
     }
 
-    private val queueForPayloadReply = Channel<ByteString>(Channel.UNLIMITED)
+    private val queueForPayloadReply = Channel<ByteString>(MAX_NFC_INCOMING_MESSAGES)
 
     /**
      * Function for sending data via NFC.
@@ -211,6 +213,9 @@ class MdocNfcCceEngagementHelper(
     private var outgoingChunksRemainingBytesAvailable = 0
 
     private fun getNextOutgoingChunkResponse(): ResponseApdu {
+        check(outgoingChunks.isNotEmpty()) {
+            "No outgoing chunks remaining for GET RESPONSE"
+        }
         val chunk = outgoingChunks.removeAt(0)
         outgoingChunksRemainingBytesAvailable -= chunk.size
 
@@ -257,6 +262,12 @@ class MdocNfcCceEngagementHelper(
 
     private suspend fun processEnvelope(command: CommandApdu): ResponseApdu {
         Logger.i(TAG, "processEnvelope")
+        if (currentIncomingEncapsulatedMessage.size + command.payload.size > MAX_NFC_MESSAGE_BYTES) {
+            currentIncomingEncapsulatedMessage = ByteStringBuilder()
+            throw IllegalStateException(
+                "Incoming NFC CCE message exceeds maximum size of $MAX_NFC_MESSAGE_BYTES bytes"
+            )
+        }
         currentIncomingEncapsulatedMessage.append(command.payload)
         if (command.cla == Nfc.CLA_CHAIN_LAST) {
 
@@ -265,7 +276,11 @@ class MdocNfcCceEngagementHelper(
             //
             // We'll need this for later.
             if (leReceived == 0) {
-                leReceived = min(command.le, apduResponseMaxSize.toInt())
+                val clampedLe = min(command.le, apduResponseMaxSize.toInt())
+                require(clampedLe > 0) {
+                    "Expected positive LE in last ENVELOPE, got ${command.le}"
+                }
+                leReceived = clampedLe
                 Logger.i(TAG, "LE in last ENVELOPE is $leReceived")
             }
 

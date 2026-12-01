@@ -1022,6 +1022,92 @@ class MdocNfcCceEngagementHelperTest {
             )
         }
     }
+
+    @Test
+    fun testCceHelperRejectsZeroLeEmptyChunksAndOversizedEnvelope() = runTest {
+        val eDeviceKey = getEDeviceKey()
+        val selectCmd = CommandApdu(
+            cla = 0x00,
+            ins = Nfc.INS_SELECT,
+            p1 = Nfc.INS_SELECT_P1_APPLICATION,
+            p2 = 0x04,
+            payload = Nfc.ISO_MDOC_NFC_CCE_APPLICATION_ID,
+            le = 0,
+        )
+
+        // 1. GET RESPONSE when outgoingChunks is empty must return 6F00 and report error
+        var seenErrors = 0
+        val helperEmptyGet = MdocNfcCceEngagementHelper(
+            eDeviceKey = eDeviceKey.publicKey,
+            onHandoverComplete = { _, _, _, _ -> },
+            onMessageReceived = {},
+            onError = { seenErrors++ },
+            handoverPicker = { null },
+        )
+        assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, helperEmptyGet.processApdu(selectCmd).status)
+        val emptyGetResp = helperEmptyGet.processApdu(
+            CommandApdu(cla = 0x00, ins = Nfc.INS_GET_RESPONSE, p1 = 0, p2 = 0, payload = ByteString(), le = 256)
+        )
+        assertEquals(Nfc.RESPONSE_STATUS_ERROR_NO_PRECISE_DIAGNOSIS, emptyGetResp.status)
+        assertEquals(1, seenErrors)
+
+        // 2. CLA_CHAIN_LAST ENVELOPE with le = 0 must return 6F00
+        seenErrors = 0
+        val helperZeroLe = MdocNfcCceEngagementHelper(
+            eDeviceKey = eDeviceKey.publicKey,
+            onHandoverComplete = { _, _, _, _ -> },
+            onMessageReceived = {},
+            onError = { seenErrors++ },
+            handoverPicker = { null },
+        )
+        assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, helperZeroLe.processApdu(selectCmd).status)
+        val zeroLeResp = helperZeroLe.processApdu(
+            CommandApdu(
+                cla = Nfc.CLA_CHAIN_LAST,
+                ins = Nfc.INS_ENVELOPE,
+                p1 = 0,
+                p2 = 0,
+                payload = ByteString(byteArrayOf(0x53, 0x01, 0x00)),
+                le = 0,
+            )
+        )
+        assertEquals(Nfc.RESPONSE_STATUS_ERROR_NO_PRECISE_DIAGNOSIS, zeroLeResp.status)
+        assertEquals(1, seenErrors)
+
+        // 3. Chained ENVELOPE exceeding 16 MiB must return 6F00
+        seenErrors = 0
+        val helperOversized = MdocNfcCceEngagementHelper(
+            eDeviceKey = eDeviceKey.publicKey,
+            onHandoverComplete = { _, _, _, _ -> },
+            onMessageReceived = {},
+            onError = { seenErrors++ },
+            handoverPicker = { null },
+        )
+        assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, helperOversized.processApdu(selectCmd).status)
+        val oneMibChunk = CommandApdu(
+            cla = Nfc.CLA_CHAIN_NOT_LAST,
+            ins = Nfc.INS_ENVELOPE,
+            p1 = 0,
+            p2 = 0,
+            payload = ByteString(ByteArray(1024 * 1024)),
+            le = 0,
+        )
+        repeat(16) {
+            assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, helperOversized.processApdu(oneMibChunk).status)
+        }
+        val overflowResp = helperOversized.processApdu(
+            CommandApdu(
+                cla = Nfc.CLA_CHAIN_LAST,
+                ins = Nfc.INS_ENVELOPE,
+                p1 = 0,
+                p2 = 0,
+                payload = ByteString(byteArrayOf(0x53, 0x01, 0x00)),
+                le = 256,
+            )
+        )
+        assertEquals(Nfc.RESPONSE_STATUS_ERROR_NO_PRECISE_DIAGNOSIS, overflowResp.status)
+        assertEquals(1, seenErrors)
+    }
 }
 
 fun CoroutineScope.pipeChannels(

@@ -692,4 +692,74 @@ class NfcCceTransportTest {
             }
         }
     }
+
+    @Test
+    fun cceTransportsRejectInvalidSeqOversizedAndStaleReplay() = runTest {
+        withContext(Dispatchers.Default) {
+            // 1. Negative seq on NfcCceTransportMdoc must fail transport
+            val mdocNeg = NfcCceTransportMdoc(sendMessageViaNfc = { true })
+            mdocNeg.open(senderKey)
+            assertFailsWith<MdocTransportException> {
+                mdocNeg.onMessageReceivedViaNfc(
+                    ByteString(Cbor.encode(buildCborMap { put("seq", -1L) }))
+                )
+            }
+            assertEquals(MdocTransport.State.FAILED, mdocNeg.state.value)
+            mdocNeg.close()
+
+            // 2. Overflowing seq (>= 2^32) on NfcCceTransportMdoc must not wrap to 0 and must fail
+            val mdocOverflow = NfcCceTransportMdoc(sendMessageViaNfc = { true })
+            mdocOverflow.open(senderKey)
+            assertFailsWith<MdocTransportException> {
+                mdocOverflow.onMessageReceivedViaNfc(
+                    ByteString(Cbor.encode(buildCborMap { put("seq", 1L shl 32) }))
+                )
+            }
+            assertEquals(MdocTransport.State.FAILED, mdocOverflow.state.value)
+            mdocOverflow.close()
+
+            // 3. Message exceeding MAX_NFC_MESSAGE_BYTES must fail transport
+            val mdocOversized = NfcCceTransportMdoc(sendMessageViaNfc = { true })
+            mdocOversized.open(senderKey)
+            assertFailsWith<MdocTransportException> {
+                mdocOversized.onMessageReceivedViaNfc(ByteString(ByteArray(MAX_NFC_MESSAGE_BYTES + 1)))
+            }
+            assertEquals(MdocTransport.State.FAILED, mdocOversized.state.value)
+            mdocOversized.close()
+
+            // 4. Tracked seq window eviction after 65 messages rejects stale replayed seq = 0
+            val mdocWindow = NfcCceTransportMdoc(sendMessageViaNfc = { true })
+            mdocWindow.open(senderKey)
+            for (seq in 0..64) {
+                mdocWindow.onMessageReceivedViaNfc(
+                    ByteString(Cbor.encode(buildCborMap { put("seq", seq.toLong()) }))
+                )
+                assertTrue(mdocWindow.waitForMessage().isNotEmpty())
+            }
+            assertFailsWith<MdocTransportException> {
+                mdocWindow.onMessageReceivedViaNfc(
+                    ByteString(Cbor.encode(buildCborMap { put("seq", 0L) }))
+                )
+            }
+            assertEquals(MdocTransport.State.FAILED, mdocWindow.state.value)
+            mdocWindow.close()
+
+            // 5. Reader side rejects negative seq over secondary transport
+            val secondary = FakeSecondaryTransport(role = MdocRole.MDOC_READER)
+            val tag = FakeNfcCceTag()
+            val reader = NfcCceTransportMdocReader(
+                nfcTag = tag,
+                negotiatedTransport = secondary,
+                apduCommandMaxSize = 65535,
+                apduResponseMaxSize = 65536,
+            )
+            reader.open(senderKey)
+            secondary.incomingChannel.send(Cbor.encode(buildCborMap { put("seq", -5L) }))
+            assertFailsWith<MdocTransportException> {
+                withTimeout(5.seconds) { reader.waitForMessage() }
+            }
+            assertEquals(MdocTransport.State.FAILED, reader.state.value)
+            reader.close()
+        }
+    }
 }

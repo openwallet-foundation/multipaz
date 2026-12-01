@@ -28,12 +28,31 @@ actual fun getApplicationInfo(appId: String): ApplicationInfo {
 
 actual fun decodeImage(encodedData: ByteArray): ImageBitmap {
     try {
-        return Image.makeFromEncoded(encodedData).use { it.toComposeImageBitmap() }
+        return Image.makeFromEncoded(encodedData).use { image ->
+            val pixels = image.width.toLong() * image.height.toLong()
+            if (image.width <= 0 || image.height <= 0 || pixels > MAX_DECODED_IMAGE_PIXELS) {
+                Logger.e(
+                    TAG,
+                    "Rejected oversized image (${image.width}x${image.height}, " +
+                        "${encodedData.size} bytes)"
+                )
+                return ImageBitmap(1, 1)
+            }
+            image.toComposeImageBitmap()
+        }
     } catch (_: Exception) {
     }
     try {
         val j2kImage = decodeJpeg2000ToBufferedImage(encodedData)
         if (j2kImage != null) {
+            val pixels = j2kImage.width.toLong() * j2kImage.height.toLong()
+            if (j2kImage.width <= 0 || j2kImage.height <= 0 || pixels > MAX_DECODED_IMAGE_PIXELS) {
+                Logger.e(
+                    TAG,
+                    "Rejected oversized J2K image (${j2kImage.width}x${j2kImage.height})"
+                )
+                return ImageBitmap(1, 1)
+            }
             return j2kImage.toComposeImageBitmap()
         }
     } catch (e: Exception) {

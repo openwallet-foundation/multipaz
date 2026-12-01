@@ -1267,6 +1267,102 @@ class BleManagerImplTest {
         reader.close()
     }
 
+    @Test
+    fun gattIncomingMessageExceedingMaxBytesFailsCentralAndPeripheral() = runTest {
+        val stateUuid = UUID(1UL, 1UL)
+        val c2sUuid = UUID(1UL, 2UL)
+        val s2cUuid = UUID(1UL, 3UL)
+
+        val centralBridge = PairedBleHalBridge()
+        var centralError: Throwable? = null
+        val centralManager = BleCentralManagerImpl(hal = centralBridge.centralHal, postScanDelay = Duration.ZERO)
+        centralManager.setCallbacks(onError = { centralError = it }, onClosed = {})
+        centralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
+
+        val oneMibContinuationChunk = ByteArray(1024 * 1024 + 1) { 0x01 }
+        repeat(16) {
+            centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, oneMibContinuationChunk)
+        }
+        assertNull(centralError)
+        centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, byteArrayOf(0x01, 0x02))
+        assertNotNull(centralError)
+        centralManager.close()
+
+        val peripheralBridge = PairedBleHalBridge()
+        var peripheralError: Throwable? = null
+        val peripheralManager = BlePeripheralManagerImpl(hal = peripheralBridge.peripheralHal)
+        peripheralManager.setCallbacks(onError = { peripheralError = it }, onClosed = {})
+        peripheralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
+        peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = stateUuid,
+            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            maxWriteSizeForCentral = 512,
+        )
+        repeat(16) {
+            peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = oneMibContinuationChunk,
+                maxWriteSizeForCentral = null,
+            )
+        }
+        assertNull(peripheralError)
+        peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = c2sUuid,
+            value = byteArrayOf(0x01, 0x02),
+            maxWriteSizeForCentral = null,
+        )
+        assertNotNull(peripheralError)
+        peripheralManager.close()
+    }
+
+    @Test
+    fun gattIncomingQueueOverflowTriggersErrorOnCentralAndPeripheral() = runTest {
+        val stateUuid = UUID(1UL, 1UL)
+        val c2sUuid = UUID(1UL, 2UL)
+        val s2cUuid = UUID(1UL, 3UL)
+
+        val centralBridge = PairedBleHalBridge()
+        var centralError: Throwable? = null
+        val centralManager = BleCentralManagerImpl(hal = centralBridge.centralHal, postScanDelay = Duration.ZERO)
+        centralManager.setCallbacks(onError = { centralError = it }, onClosed = {})
+        centralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
+
+        val smallFinalChunk = byteArrayOf(0x00, 0x42)
+        repeat(BleTransportConstants.MAX_INCOMING_MESSAGES) {
+            centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, smallFinalChunk)
+        }
+        assertNull(centralError)
+        centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, smallFinalChunk)
+        assertNotNull(centralError)
+        centralManager.close()
+
+        val peripheralBridge = PairedBleHalBridge()
+        var peripheralError: Throwable? = null
+        val peripheralManager = BlePeripheralManagerImpl(hal = peripheralBridge.peripheralHal)
+        peripheralManager.setCallbacks(onError = { peripheralError = it }, onClosed = {})
+        peripheralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
+        peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = stateUuid,
+            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            maxWriteSizeForCentral = 512,
+        )
+        repeat(BleTransportConstants.MAX_INCOMING_MESSAGES) {
+            peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = smallFinalChunk,
+                maxWriteSizeForCentral = null,
+            )
+        }
+        assertNull(peripheralError)
+        peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = c2sUuid,
+            value = smallFinalChunk,
+            maxWriteSizeForCentral = null,
+        )
+        assertNotNull(peripheralError)
+        peripheralManager.close()
+    }
+
     /**
      * In-memory [BleL2capChannel] backed by a pair of coroutine [Channel]s.
      *
