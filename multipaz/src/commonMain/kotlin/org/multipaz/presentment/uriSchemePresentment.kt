@@ -199,7 +199,6 @@ suspend fun uriSchemePresentment(
         }
         val tBeforeGen = Clock.System.now()
         responseObject = OpenID4VP.generateResponse(
-            version = OpenID4VP.Version.DRAFT_29,
             preselectedDocuments = listOf(),
             source = source,
             appId = appId,

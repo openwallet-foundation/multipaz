@@ -634,7 +634,6 @@ class DigitalCredentialsCredman private constructor() : DigitalCredentials {
         "openid4vp-v1-unsigned",
         "openid4vp-v1-multisigned",
         "org-iso-mdoc",
-        "openid4vp",
     )
 
     private val registerLock = Mutex()

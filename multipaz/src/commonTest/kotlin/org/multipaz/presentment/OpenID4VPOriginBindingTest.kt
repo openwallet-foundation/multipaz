@@ -44,6 +44,7 @@ import org.multipaz.mdoc.response.DeviceResponse
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.prompt.promptModelSilentConsent
+import org.multipaz.request.Iso18013RequesterIdentity
 import org.multipaz.request.OpenID4VPRequesterIdentity
 import org.multipaz.request.TrustedRequesterIdentity
 import org.multipaz.sdjwt.SdJwtKb
@@ -178,7 +179,6 @@ class OpenID4VPOriginBindingTest {
         expectedOriginsElement: JsonElement? = null,
         includeExpectedOriginsKey: Boolean = expectedOriginsElement != null,
         encryptionPublicKey: EcPublicKey? = null,
-        draft24: Boolean = false,
     ): JsonObject {
         val encJwk = encryptionPublicKey?.toJwk(
             additionalClaims = buildJsonObject {
@@ -202,33 +202,17 @@ class OpenID4VPOriginBindingTest {
             put("dcql_query", dcqlQuery())
             put("nonce", NONCE)
             putJsonObject("client_metadata") {
-                if (draft24) {
-                    putJsonObject("vp_formats") {
-                        putJsonObject("mso_mdoc") {
-                            putJsonArray("alg") { add("ES256") }
-                        }
-                        putJsonObject("dc+sd-jwt") {
-                            putJsonArray("sd-jwt_alg_values") { add("ES256") }
-                            putJsonArray("kb-jwt_alg_values") { add("ES256") }
-                        }
+                putJsonObject("vp_formats_supported") {
+                    putJsonObject("mso_mdoc") {
+                        putJsonArray("issuerauth_alg_values") { add(Algorithm.ES256.coseAlgorithmIdentifier) }
+                        putJsonArray("deviceauth_alg_values") { add(Algorithm.ES256.coseAlgorithmIdentifier) }
                     }
-                } else {
-                    putJsonObject("vp_formats_supported") {
-                        putJsonObject("mso_mdoc") {
-                            putJsonArray("issuerauth_alg_values") { add(Algorithm.ES256.coseAlgorithmIdentifier) }
-                            putJsonArray("deviceauth_alg_values") { add(Algorithm.ES256.coseAlgorithmIdentifier) }
-                        }
-                        putJsonObject("dc+sd-jwt") {
-                            putJsonArray("sd-jwt_alg_values") { add(Algorithm.ES256.joseAlgorithmIdentifier) }
-                            putJsonArray("kb-jwt_alg_values") { add(Algorithm.ES256.joseAlgorithmIdentifier) }
-                        }
+                    putJsonObject("dc+sd-jwt") {
+                        putJsonArray("sd-jwt_alg_values") { add(Algorithm.ES256.joseAlgorithmIdentifier) }
+                        putJsonArray("kb-jwt_alg_values") { add(Algorithm.ES256.joseAlgorithmIdentifier) }
                     }
                 }
                 if (encJwk != null) {
-                    if (draft24) {
-                        put("authorization_encrypted_response_alg", "ECDH-ES")
-                        put("authorization_encrypted_response_enc", "A128GCM")
-                    }
                     putJsonObject("jwks") {
                         putJsonArray("keys") {
                             add(encJwk)
@@ -302,7 +286,6 @@ class OpenID4VPOriginBindingTest {
         expectedProtocol: String,
         origin: String,
         encKey: EcPrivateKey? = null,
-        draft24: Boolean = false,
         expectedSdJwtAudience: String = "origin:$origin",
     ) {
         assertEquals(expectedProtocol, responseEnvelope["protocol"]?.jsonPrimitive?.content)
@@ -316,49 +299,23 @@ class OpenID4VPOriginBindingTest {
             rawData
         }
         val vpToken = payload["vp_token"]!!.jsonObject
-        val mdlToken = if (draft24) {
-            vpToken["mdl"]!!.jsonPrimitive.content
-        } else {
-            vpToken["mdl"]!!.jsonArray.single().jsonPrimitive.content
-        }
-        val pidToken = if (draft24) {
-            vpToken["pid"]!!.jsonPrimitive.content
-        } else {
-            vpToken["pid"]!!.jsonArray.single().jsonPrimitive.content
-        }
+        val mdlToken = vpToken["mdl"]!!.jsonArray.single().jsonPrimitive.content
+        val pidToken = vpToken["pid"]!!.jsonArray.single().jsonPrimitive.content
 
-        val sessionTranscript = if (draft24) {
-            val handoverInfo = Cbor.encode(
-                buildCborArray {
-                    add(origin)
-                    add(BANK_CLIENT_ID)
-                    add(NONCE)
-                }
-            )
+        val thumbprint = encKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)?.toByteArray()
+        val handoverInfo = Cbor.encode(
             buildCborArray {
-                add(Simple.NULL)
-                add(Simple.NULL)
-                addCborArray {
-                    add("OpenID4VPDCAPIHandover")
-                    add(Crypto.digest(Algorithm.SHA256, handoverInfo))
-                }
+                add(origin)
+                add(NONCE)
+                add(if (thumbprint == null) Simple.NULL else Bstr(thumbprint))
             }
-        } else {
-            val thumbprint = encKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)?.toByteArray()
-            val handoverInfo = Cbor.encode(
-                buildCborArray {
-                    add(origin)
-                    add(NONCE)
-                    add(if (thumbprint == null) Simple.NULL else Bstr(thumbprint))
-                }
-            )
-            buildCborArray {
-                add(Simple.NULL)
-                add(Simple.NULL)
-                addCborArray {
-                    add("OpenID4VPDCAPIHandover")
-                    add(Crypto.digest(Algorithm.SHA256, handoverInfo))
-                }
+        )
+        val sessionTranscript = buildCborArray {
+            add(Simple.NULL)
+            add(Simple.NULL)
+            addCborArray {
+                add("OpenID4VPDCAPIHandover")
+                add(Crypto.digest(Algorithm.SHA256, handoverInfo))
             }
         }
         val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(mdlToken.fromBase64Url()))
@@ -429,7 +386,7 @@ class OpenID4VPOriginBindingTest {
         }
         assertEquals(0, fixture.consentCallCount)
 
-        // 3. Unsigned, multisigned (both shapes), and legacy Draft 24 direct_post / direct_post.jwt
+        // 3. Unsigned and multisigned (both shapes) direct_post / direct_post.jwt
         for (mode in listOf("direct_post", "direct_post.jwt")) {
             val encPub = if (mode.endsWith(".jwt")) encKey.publicKey else null
             assertRejectedBeforeConsent(
@@ -466,28 +423,6 @@ class OpenID4VPOriginBindingTest {
                     BANK_ORIGIN,
                 )
             }
-
-            // Draft 24 signed & unsigned
-            val draft24Signed = signCompactRequest(
-                fixture.bankKey,
-                buildRequestClaims(
-                    responseMode = mode,
-                    responseUri = BANK_RESPONSE_URI,
-                    expectedOriginsElement = expectedOrigins,
-                    encryptionPublicKey = encPub,
-                    draft24 = true,
-                )
-            )
-            assertRejectedBeforeConsent(fixture, "openid4vp", draft24Signed, BANK_ORIGIN)
-
-            val draft24Unsigned = buildRequestClaims(
-                responseMode = mode,
-                clientId = null,
-                responseUri = BANK_RESPONSE_URI,
-                encryptionPublicKey = encPub,
-                draft24 = true,
-            )
-            assertRejectedBeforeConsent(fixture, "openid4vp", draft24Unsigned, BANK_ORIGIN)
         }
 
         // 4. dc_api / dc_api.jwt with forbidden response_uri must also be rejected before consent
@@ -651,7 +586,7 @@ class OpenID4VPOriginBindingTest {
     }
 
     @Test
-    fun dcApi_enforcesExpectedOriginsForMultisignedAndDraft24Requests() = runTest {
+    fun dcApi_enforcesExpectedOriginsForMultisignedRequests() = runTest {
         val fixture = setupFixture()
 
         for (wrap in listOf(false, true)) {
@@ -693,26 +628,6 @@ class OpenID4VPOriginBindingTest {
             )
             assertRejectedBeforeConsent(fixture, "openid4vp-v1-multisigned", mismatchedExpected, EVIL_ORIGIN)
         }
-
-        // Legacy Draft 24 ("openid4vp") signed requests must enforce expected_origins too
-        val draft24Missing = signCompactRequest(
-            fixture.bankKey,
-            buildRequestClaims(
-                responseMode = "dc_api",
-                draft24 = true,
-            )
-        )
-        assertRejectedBeforeConsent(fixture, "openid4vp", draft24Missing, BANK_ORIGIN)
-
-        val draft24Mismatch = signCompactRequest(
-            fixture.bankKey,
-            buildRequestClaims(
-                responseMode = "dc_api",
-                expectedOriginsElement = buildJsonArray { add(BANK_ORIGIN) },
-                draft24 = true,
-            )
-        )
-        assertRejectedBeforeConsent(fixture, "openid4vp", draft24Mismatch, EVIL_ORIGIN)
     }
 
     @Test
@@ -744,7 +659,6 @@ class OpenID4VPOriginBindingTest {
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-signed", missingReq, NATIVE_APP_ORIGIN)
 
         val matchingNativeReq = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = NATIVE_APP_ORIGIN,
             nonce = NONCE,
             responseEncryptionKey = null,
@@ -836,9 +750,22 @@ class OpenID4VPOriginBindingTest {
         }
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-multisigned", nonX5cMultisigned, BANK_ORIGIN)
 
-        // Multisigned rejected under Draft 24 openid4vp
-        assertRejectedBeforeConsent(fixture, "openid4vp", multisignedBare, BANK_ORIGIN)
-        assertRejectedBeforeConsent(fixture, "openid4vp", multisignedWrapped, BANK_ORIGIN)
+        // Legacy Draft 24 ("openid4vp") protocol is rejected before consent (both signed and unsigned)
+        val draft24Unsigned = buildRequestClaims(responseMode = "dc_api", clientId = null)
+        for (req in listOf(signedCompact, draft24Unsigned)) {
+            fixture.consentCallCount = 0
+            assertFailsWith<IllegalStateException> {
+                digitalCredentialsPresentment(
+                    protocol = "openid4vp",
+                    data = req,
+                    appId = null,
+                    origin = BANK_ORIGIN,
+                    preselectedDocuments = emptyList(),
+                    source = fixture.source,
+                )
+            }
+            assertEquals(0, fixture.consentCallCount)
+        }
 
         // Wrong JWT typ on single-signed and multisigned
         val wrongTypSigned = signCompactRequest(
@@ -910,8 +837,7 @@ class OpenID4VPOriginBindingTest {
             )
             assertFailsWith<IllegalArgumentException> {
                 OpenID4VP.generateResponse(
-                    version = OpenID4VP.Version.DRAFT_29,
-                    preselectedDocuments = emptyList(),
+                            preselectedDocuments = emptyList(),
                     source = fixture.source,
                     appId = null,
                     origin = BANK_ORIGIN,
@@ -930,8 +856,7 @@ class OpenID4VPOriginBindingTest {
                 responseUri = BANK_RESPONSE_URI,
             )
             val response = OpenID4VP.generateResponse(
-                version = OpenID4VP.Version.DRAFT_29,
-                preselectedDocuments = emptyList(),
+                    preselectedDocuments = emptyList(),
                 source = fixture.source,
                 appId = null,
                 origin = callerOrigin,
@@ -942,10 +867,9 @@ class OpenID4VPOriginBindingTest {
             assertNotNull(response.vpToken["vp_token"])
         }
 
-        // 3. OpenID4VP.generateRequest() emits expected_origins for single-signed, multisigned, and Draft 24 DC_API,
+        // 3. OpenID4VP.generateRequest() emits expected_origins for single-signed and multisigned DC_API,
         //    and omits it for unsigned DC_API and signed DIRECT_POST.
         val singleDcReq = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = BANK_ORIGIN,
             nonce = NONCE,
             responseEncryptionKey = null,
@@ -958,7 +882,6 @@ class OpenID4VPOriginBindingTest {
         assertEquals(listOf(BANK_ORIGIN), singleClaims["expected_origins"]!!.jsonArray.map { it.jsonPrimitive.content })
 
         val multiDcReq = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = BANK_ORIGIN,
             nonce = NONCE,
             responseEncryptionKey = null,
@@ -975,21 +898,7 @@ class OpenID4VPOriginBindingTest {
         ).jsonObject
         assertEquals(listOf(BANK_ORIGIN), multiClaims["expected_origins"]!!.jsonArray.map { it.jsonPrimitive.content })
 
-        val draft24DcReq = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_24,
-            origin = BANK_ORIGIN,
-            nonce = NONCE,
-            responseEncryptionKey = null,
-            verifierIdentities = listOf(VerifierIdentity(fixture.bankKey, BANK_CLIENT_ID)),
-            responseMode = OpenID4VP.ResponseMode.DC_API,
-            responseUri = null,
-            dcqlQuery = dcqlQuery(),
-        )
-        val draft24Claims = JsonWebSignature.getInfo(draft24DcReq["request"]!!.jsonPrimitive.content).claimsSet
-        assertEquals(listOf(BANK_ORIGIN), draft24Claims["expected_origins"]!!.jsonArray.map { it.jsonPrimitive.content })
-
         val unsignedDcReq = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = BANK_ORIGIN,
             nonce = NONCE,
             responseEncryptionKey = null,
@@ -1001,7 +910,6 @@ class OpenID4VPOriginBindingTest {
         assertFalse(unsignedDcReq.containsKey("expected_origins"))
 
         val directPostGenerated = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = BANK_ORIGIN,
             nonce = NONCE,
             responseEncryptionKey = null,
@@ -1016,8 +924,7 @@ class OpenID4VPOriginBindingTest {
         // Invalid generateRequest() parameter combinations fail fast
         assertFailsWith<IllegalArgumentException> {
             OpenID4VP.generateRequest(
-                version = OpenID4VP.Version.DRAFT_29,
-                origin = BANK_ORIGIN,
+                    origin = BANK_ORIGIN,
                 nonce = NONCE,
                 responseEncryptionKey = null,
                 verifierIdentities = emptyList(),
@@ -1028,8 +935,7 @@ class OpenID4VPOriginBindingTest {
         }
         assertFailsWith<IllegalArgumentException> {
             OpenID4VP.generateRequest(
-                version = OpenID4VP.Version.DRAFT_29,
-                origin = "",
+                    origin = "",
                 nonce = NONCE,
                 responseEncryptionKey = null,
                 verifierIdentities = listOf(VerifierIdentity(fixture.bankKey, BANK_CLIENT_ID)),
@@ -1040,8 +946,7 @@ class OpenID4VPOriginBindingTest {
         }
         assertFailsWith<IllegalArgumentException> {
             OpenID4VP.generateRequest(
-                version = OpenID4VP.Version.DRAFT_29,
-                origin = BANK_ORIGIN,
+                    origin = BANK_ORIGIN,
                 nonce = NONCE,
                 responseEncryptionKey = null,
                 verifierIdentities = listOf(VerifierIdentity(fixture.bankKey, BANK_CLIENT_ID)),
@@ -1060,8 +965,7 @@ class OpenID4VPOriginBindingTest {
         // 1. Single-signed unencrypted (dc_api) and encrypted (dc_api.jwt)
         for (useEncryption in listOf(false, true)) {
             val req = OpenID4VP.generateRequest(
-                version = OpenID4VP.Version.DRAFT_29,
-                origin = BANK_ORIGIN,
+                    origin = BANK_ORIGIN,
                 nonce = NONCE,
                 responseEncryptionKey = if (useEncryption) encKey.publicKey else null,
                 verifierIdentities = listOf(VerifierIdentity(fixture.bankKey, BANK_CLIENT_ID)),
@@ -1116,7 +1020,6 @@ class OpenID4VPOriginBindingTest {
 
         // 3. Multisigned (both bare data and wrapped in request) built with OpenID4VP.generateRequest()
         val generatedMultisigned = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = BANK_ORIGIN,
             nonce = NONCE,
             responseEncryptionKey = encKey.publicKey,
@@ -1147,36 +1050,7 @@ class OpenID4VPOriginBindingTest {
             )
         }
 
-        // 4. Draft 24 signed ("openid4vp")
-        val draft24SignedReq = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_24,
-            origin = BANK_ORIGIN,
-            nonce = NONCE,
-            responseEncryptionKey = encKey.publicKey,
-            verifierIdentities = listOf(VerifierIdentity(fixture.bankKey, BANK_CLIENT_ID)),
-            responseMode = OpenID4VP.ResponseMode.DC_API,
-            responseUri = null,
-            dcqlQuery = dcqlQuery(),
-        )
-        val draft24Resp = digitalCredentialsPresentment(
-            protocol = "openid4vp",
-            data = draft24SignedReq,
-            appId = null,
-            origin = BANK_ORIGIN,
-            preselectedDocuments = emptyList(),
-            source = fixture.source,
-        )
-        assertVerifiedDcApiResponse(
-            fixture = fixture,
-            responseEnvelope = draft24Resp,
-            expectedProtocol = "openid4vp",
-            origin = BANK_ORIGIN,
-            encKey = encKey,
-            draft24 = true,
-            expectedSdJwtAudience = BANK_CLIENT_ID,
-        )
-
-        // 5. Unsigned request (ignores unrelated expected_origins per Appendix A.2)
+        // 4. Unsigned request (ignores unrelated expected_origins per Appendix A.2)
         val unsignedWithUnrelatedOrigins = buildRequestClaims(
             responseMode = "dc_api",
             clientId = null,
@@ -1196,5 +1070,333 @@ class OpenID4VPOriginBindingTest {
             expectedProtocol = "openid4vp-v1-unsigned",
             origin = BANK_ORIGIN,
         )
+    }
+
+    @Test
+    fun dcApi_enforcesAllowlistedClientIdsAcrossProtocols() = runTest {
+        val fixture = setupFixture()
+        val expectedOrigins = buildJsonArray { add(BANK_ORIGIN) }
+        val disallowedClientIds = listOf(
+            "origin:$BANK_ORIGIN",
+            "web-origin:$BANK_ORIGIN",
+            "redirect_uri:$BANK_RESPONSE_URI",
+            "decentralized_identifier:did:web:$BANK_DNS",
+            "verifier_attestation:$BANK_DNS",
+            "openid_federation:$BANK_ORIGIN",
+            "x509_san_uri:$BANK_ORIGIN",
+            BANK_DNS,
+        )
+
+        // 1. Single-signed and multisigned reject all non-allowlisted / unbound client_id prefixes before consent
+        for (badClientId in disallowedClientIds) {
+            val singleSigned = signCompactRequest(
+                fixture.bankKey,
+                buildRequestClaims(
+                    responseMode = "dc_api",
+                    clientId = badClientId,
+                    expectedOriginsElement = expectedOrigins,
+                )
+            )
+            assertRejectedBeforeConsent(fixture, "openid4vp-v1-signed", singleSigned, BANK_ORIGIN)
+
+            for (wrap in listOf(false, true)) {
+                val multisigned = buildMultisignedRequest(
+                    keysAndClientIds = listOf(
+                        fixture.bankKey to badClientId,
+                        fixture.partnerKey to badClientId,
+                    ),
+                    claims = buildRequestClaims(
+                        responseMode = "dc_api",
+                        clientId = null,
+                        expectedOriginsElement = expectedOrigins,
+                    ),
+                    wrapInRequest = wrap,
+                )
+                assertRejectedBeforeConsent(fixture, "openid4vp-v1-multisigned", multisigned, BANK_ORIGIN)
+            }
+        }
+
+        // 2. Multisigned rejects mixed valid + invalid x5c signature headers
+        val invalidSecondSignatures = listOf(
+            fixture.partnerKey to "origin:$EVIL_ORIGIN",
+            fixture.partnerKey to "redirect_uri:$BANK_RESPONSE_URI",
+            fixture.partnerKey to BANK_CLIENT_ID,
+        )
+        for ((secondKey, secondClientId) in invalidSecondSignatures) {
+            for (wrap in listOf(false, true)) {
+                val mixedMultisig = buildMultisignedRequest(
+                    keysAndClientIds = listOf(
+                        fixture.bankKey to BANK_CLIENT_ID,
+                        secondKey to secondClientId,
+                    ),
+                    claims = buildRequestClaims(
+                        responseMode = "dc_api",
+                        clientId = null,
+                        expectedOriginsElement = expectedOrigins,
+                    ),
+                    wrapInRequest = wrap,
+                )
+                assertRejectedBeforeConsent(fixture, "openid4vp-v1-multisigned", mixedMultisig, BANK_ORIGIN)
+            }
+        }
+
+        // 3. Multisigned rejects non-x5c signature headers carrying reserved origin:/web-origin: prefixes
+        val anonPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val anonKey = AsymmetricKey.anonymous(anonPrivKey, anonPrivKey.curve.defaultSigningAlgorithm)
+        for (reservedPrefix in listOf("origin:$BANK_ORIGIN", "web-origin:$BANK_ORIGIN")) {
+            val rawMultisig = buildMultisignedJwt(
+                type = "oauth-authz-req+jwt",
+                keys = listOf(fixture.bankKey, anonKey),
+                header = { index ->
+                    put("client_id", if (index == 0) BANK_CLIENT_ID else reservedPrefix)
+                },
+            ) {
+                val claims = buildRequestClaims(
+                    responseMode = "dc_api",
+                    clientId = null,
+                    expectedOriginsElement = expectedOrigins,
+                )
+                for ((k, v) in claims) {
+                    put(k, v)
+                }
+            }
+            assertRejectedBeforeConsent(fixture, "openid4vp-v1-multisigned", rawMultisig, BANK_ORIGIN)
+            val wrappedMultisig = buildJsonObject { put("request", rawMultisig) }
+            assertRejectedBeforeConsent(fixture, "openid4vp-v1-multisigned", wrappedMultisig, BANK_ORIGIN)
+        }
+
+        // 4. Multisigned rejects payload containing client_id even when all signature headers are valid
+        for (wrap in listOf(false, true)) {
+            val payloadWithClientId = buildMultisignedRequest(
+                keysAndClientIds = listOf(
+                    fixture.bankKey to BANK_CLIENT_ID,
+                    fixture.partnerKey to PARTNER_CLIENT_ID,
+                ),
+                claims = buildRequestClaims(
+                    responseMode = "dc_api",
+                    clientId = BANK_CLIENT_ID,
+                    expectedOriginsElement = expectedOrigins,
+                ),
+                wrapInRequest = wrap,
+            )
+            assertRejectedBeforeConsent(fixture, "openid4vp-v1-multisigned", payloadWithClientId, BANK_ORIGIN)
+        }
+
+        // 5. Unsigned DC API ignores spoofed origin: client_id and binds audience to caller origin
+        val unsignedSpoofed = buildRequestClaims(
+            responseMode = "dc_api",
+            clientId = "origin:$BANK_ORIGIN",
+            expectedOriginsElement = buildJsonArray { add(BANK_ORIGIN) },
+        )
+        fixture.consentCallCount = 0
+        val unsignedResp = digitalCredentialsPresentment(
+            protocol = "openid4vp-v1-unsigned",
+            data = unsignedSpoofed,
+            appId = null,
+            origin = EVIL_ORIGIN,
+            preselectedDocuments = emptyList(),
+            source = fixture.source,
+        )
+        assertEquals(1, fixture.consentCallCount)
+        assertVerifiedDcApiResponse(
+            fixture = fixture,
+            responseEnvelope = unsignedResp,
+            expectedProtocol = "openid4vp-v1-unsigned",
+            origin = EVIL_ORIGIN,
+            expectedSdJwtAudience = "origin:$EVIL_ORIGIN",
+        )
+
+        // 6. Positive controls: x509_hash: works for both signed and multisigned DC API
+        val bankHashClientId = "x509_hash:" + Crypto.digest(
+            Algorithm.SHA256,
+            fixture.bankKey.certChain.certificates.first().encoded.toByteArray()
+        ).toBase64Url()
+        val partnerHashClientId = "x509_hash:" + Crypto.digest(
+            Algorithm.SHA256,
+            fixture.partnerKey.certChain.certificates.first().encoded.toByteArray()
+        ).toBase64Url()
+
+        val signedHashReq = signCompactRequest(
+            fixture.bankKey,
+            buildRequestClaims(
+                responseMode = "dc_api",
+                clientId = bankHashClientId,
+                expectedOriginsElement = expectedOrigins,
+            )
+        )
+        fixture.consentCallCount = 0
+        val signedHashResp = digitalCredentialsPresentment(
+            protocol = "openid4vp-v1-signed",
+            data = signedHashReq,
+            appId = null,
+            origin = BANK_ORIGIN,
+            preselectedDocuments = emptyList(),
+            source = fixture.source,
+        )
+        assertEquals(1, fixture.consentCallCount)
+        assertVerifiedDcApiResponse(
+            fixture = fixture,
+            responseEnvelope = signedHashResp,
+            expectedProtocol = "openid4vp-v1-signed",
+            origin = BANK_ORIGIN,
+            expectedSdJwtAudience = "origin:$BANK_ORIGIN",
+        )
+
+        for (wrap in listOf(false, true)) {
+            val multiHashReq = buildMultisignedRequest(
+                keysAndClientIds = listOf(
+                    fixture.bankKey to bankHashClientId,
+                    fixture.partnerKey to partnerHashClientId,
+                ),
+                claims = buildRequestClaims(
+                    responseMode = "dc_api",
+                    clientId = null,
+                    expectedOriginsElement = expectedOrigins,
+                ),
+                wrapInRequest = wrap,
+            )
+            fixture.consentCallCount = 0
+            val multiHashResp = digitalCredentialsPresentment(
+                protocol = "openid4vp-v1-multisigned",
+                data = multiHashReq,
+                appId = null,
+                origin = BANK_ORIGIN,
+                preselectedDocuments = emptyList(),
+                source = fixture.source,
+            )
+            assertEquals(1, fixture.consentCallCount)
+            assertVerifiedDcApiResponse(
+                fixture = fixture,
+                responseEnvelope = multiHashResp,
+                expectedProtocol = "openid4vp-v1-multisigned",
+                origin = BANK_ORIGIN,
+                expectedSdJwtAudience = "origin:$BANK_ORIGIN",
+            )
+        }
+    }
+
+    @Test
+    fun openId4VpDirectApis_enforceClientIdAllowlistAndBinding() = runTest {
+        val fixture = setupFixture()
+        val dcApiClaims = buildRequestClaims(
+            responseMode = "dc_api",
+            clientId = BANK_CLIENT_ID,
+            expectedOriginsElement = buildJsonArray { add(BANK_ORIGIN) },
+        )
+
+        // 1. OpenID4VP.generateResponse() rejects unvalidated/disallowed/mismatched identities before consent
+        val invalidGenerateResponseCalls = listOf<suspend () -> Unit>(
+            {
+                OpenID4VP.generateResponse(
+                    preselectedDocuments = emptyList(),
+                    source = fixture.source,
+                    appId = null,
+                    origin = BANK_ORIGIN,
+                    request = buildRequestClaims(
+                        responseMode = "dc_api",
+                        clientId = "origin:$BANK_ORIGIN",
+                        expectedOriginsElement = buildJsonArray { add(BANK_ORIGIN) },
+                    ),
+                    requesterIdentities = listOf(
+                        OpenID4VPRequesterIdentity(fixture.bankKey.certChain, "origin:$BANK_ORIGIN")
+                    ),
+                    expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
+                )
+            },
+            {
+                OpenID4VP.generateResponse(
+                    preselectedDocuments = emptyList(),
+                    source = fixture.source,
+                    appId = null,
+                    origin = BANK_ORIGIN,
+                    request = dcApiClaims,
+                    requesterIdentities = listOf(
+                        OpenID4VPRequesterIdentity(fixture.partnerKey.certChain, BANK_CLIENT_ID)
+                    ),
+                    expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
+                )
+            },
+            {
+                OpenID4VP.generateResponse(
+                    preselectedDocuments = emptyList(),
+                    source = fixture.source,
+                    appId = null,
+                    origin = BANK_ORIGIN,
+                    request = dcApiClaims,
+                    requesterIdentities = listOf(
+                        Iso18013RequesterIdentity(fixture.bankKey.certChain)
+                    ),
+                    expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
+                )
+            },
+            {
+                OpenID4VP.generateResponse(
+                    preselectedDocuments = emptyList(),
+                    source = fixture.source,
+                    appId = null,
+                    origin = BANK_ORIGIN,
+                    request = buildRequestClaims(
+                        responseMode = "dc_api",
+                        clientId = PARTNER_CLIENT_ID,
+                        expectedOriginsElement = buildJsonArray { add(BANK_ORIGIN) },
+                    ),
+                    requesterIdentities = listOf(
+                        OpenID4VPRequesterIdentity.fromSignedRequest(fixture.bankKey.certChain, BANK_CLIENT_ID)
+                    ),
+                    expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
+                )
+            },
+            {
+                OpenID4VP.generateResponse(
+                    preselectedDocuments = emptyList(),
+                    source = fixture.source,
+                    appId = null,
+                    origin = null,
+                    request = buildRequestClaims(
+                        responseMode = "direct_post",
+                        clientId = null,
+                        responseUri = BANK_RESPONSE_URI,
+                    ),
+                    requesterIdentities = emptyList(),
+                    expectedResponseMode = OpenID4VP.ResponseMode.DIRECT_POST,
+                )
+            },
+        )
+        for (invalidCall in invalidGenerateResponseCalls) {
+            fixture.consentCallCount = 0
+            assertFailsWith<IllegalArgumentException> {
+                invalidCall()
+            }
+            assertEquals(0, fixture.consentCallCount)
+        }
+
+        // 2. OpenID4VP.generateRequest() rejects null, blank, origin:, and web-origin: clientIds
+        for (badClientId in listOf(null, "", "   ", "origin:$BANK_ORIGIN", "web-origin:$BANK_ORIGIN")) {
+            assertFailsWith<IllegalArgumentException>("Single-signed generateRequest must reject '$badClientId'") {
+                OpenID4VP.generateRequest(
+                    origin = BANK_ORIGIN,
+                    nonce = NONCE,
+                    responseEncryptionKey = null,
+                    verifierIdentities = listOf(VerifierIdentity(fixture.bankKey, badClientId)),
+                    responseMode = OpenID4VP.ResponseMode.DC_API,
+                    responseUri = null,
+                    dcqlQuery = dcqlQuery(),
+                )
+            }
+            assertFailsWith<IllegalArgumentException>("Multisigned generateRequest must reject '$badClientId'") {
+                OpenID4VP.generateRequest(
+                    origin = BANK_ORIGIN,
+                    nonce = NONCE,
+                    responseEncryptionKey = null,
+                    verifierIdentities = listOf(
+                        VerifierIdentity(fixture.bankKey, BANK_CLIENT_ID),
+                        VerifierIdentity(fixture.partnerKey, badClientId),
+                    ),
+                    responseMode = OpenID4VP.ResponseMode.DC_API,
+                    responseUri = null,
+                    dcqlQuery = dcqlQuery(),
+                )
+            }
+        }
     }
 }

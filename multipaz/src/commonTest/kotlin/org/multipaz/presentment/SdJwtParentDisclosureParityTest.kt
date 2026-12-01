@@ -476,18 +476,12 @@ class SdJwtParentDisclosureParityTest {
         },
     ): Triple<String, PresentmentCredentialMatch, EventPresentmentDataDocument> {
         val paritySource = createParitySource(harness)
-        val version = if (protocol == "openid4vp") {
-            OpenID4VP.Version.DRAFT_24
-        } else {
-            OpenID4VP.Version.DRAFT_29
-        }
         val encKey = if (encryptResponse) Crypto.createEcPrivateKey(EcCurve.P256) else null
         val verifiers = (0 until verifiersCount).map { idx ->
             val dns = if (idx == 0) DNS_NAME else "secondary.verifier.multipaz.org"
             makeVerifierIdentity(harness, dnsName = dns, clientId = "x509_san_dns:$dns")
         }
         val rawRequest = OpenID4VP.generateRequest(
-            version = version,
             origin = ORIGIN,
             nonce = "parity-nonce-${Random.nextInt()}",
             responseEncryptionKey = encKey?.publicKey,
@@ -519,11 +513,7 @@ class SdJwtParentDisclosureParityTest {
             responseObj
         }
         val credId = dcql["credentials"]!!.jsonArray[0].jsonObject["id"]!!.jsonPrimitive.content
-        val wireToken = when (version) {
-            OpenID4VP.Version.DRAFT_24 -> payloadObj["vp_token"]!!.jsonObject[credId]!!.jsonPrimitive.content
-            OpenID4VP.Version.DRAFT_29 ->
-                payloadObj["vp_token"]!!.jsonObject[credId]!!.jsonArray[0].jsonPrimitive.content
-        }
+        val wireToken = payloadObj["vp_token"]!!.jsonObject[credId]!!.jsonArray[0].jsonPrimitive.content
         val consentMatch = paritySource.consentSelections.single().matches.single()
         val loggedEvent = assertIs<EventPresentmentDigitalCredentialsOpenID4VP>(
             paritySource.eventLogger.events.single()
@@ -537,8 +527,8 @@ class SdJwtParentDisclosureParityTest {
      *
      * The EU PID credential stores `address` as a single flat parent disclosure with seven plain
      * sub-claims while DCQL requests only `["address", "country"]`. Keeping the parent disclosure
-     * releases all six sibling fields alongside `country`, which must match across Draft 24, Draft
-     * 29 unsigned/signed/multisigned (both top-level and `{"request": ...}` wrapper formats),
+     * releases all six sibling fields alongside `country`, which must match across OpenID4VP 1.0
+     * unsigned/signed/multisigned (both top-level and `{"request": ...}` wrapper formats),
      * encrypted and unencrypted responses, and both key-bound and keyless credentials.
      */
     @Test
@@ -608,7 +598,6 @@ class SdJwtParentDisclosureParityTest {
         )
 
         val cases = listOf(
-            Case("openid4vp", encrypt = false, keyless = false),
             Case("openid4vp-v1-unsigned", encrypt = false, keyless = false),
             Case("openid4vp-v1-signed", encrypt = true, keyless = false),
             Case("openid4vp-v1-signed", encrypt = true, keyless = true),
@@ -709,7 +698,6 @@ class SdJwtParentDisclosureParityTest {
             val encKey = if (encryptResponse) Crypto.createEcPrivateKey(EcCurve.P256) else null
             val verifier = makeVerifierIdentity(harness)
             val generated = OpenID4VP.generateRequest(
-                version = OpenID4VP.Version.DRAFT_29,
                 origin = ORIGIN,
                 nonce = "uri-nonce-1",
                 responseEncryptionKey = encKey?.publicKey,
@@ -723,7 +711,6 @@ class SdJwtParentDisclosureParityTest {
             val requesterId = OpenID4VPRequesterIdentity.fromSignedRequest(jwsInfo.x5c!!, CLIENT_ID)
 
             val response = OpenID4VP.generateResponse(
-                version = OpenID4VP.Version.DRAFT_29,
                 preselectedDocuments = emptyList(),
                 source = paritySource.source,
                 appId = null,

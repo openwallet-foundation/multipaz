@@ -70,7 +70,6 @@ import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.util.Logger
-import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
@@ -97,8 +96,8 @@ object VerificationUtil {
      *
      * The following exchange protocols are supported by this function
      * - org-iso-mdoc
-     * - openid4vp
      * - openid4vp-v1-signed
+     * - openid4vp-v1-multisigned
      * - openid4vp-v1-unsigned
      *
      * This can be used on the server-side to generate the request. The resulting [JsonObject] can be serialized
@@ -179,8 +178,8 @@ object VerificationUtil {
      *
      * The following exchange protocols are supported by this function
      * - org-iso-mdoc
-     * - openid4vp
      * - openid4vp-v1-signed
+     * - openid4vp-v1-multisigned
      * - openid4vp-v1-unsigned
      *
      * This can be used on the server-side to generate the request. The resulting [JsonObject] can be serialized
@@ -255,18 +254,12 @@ object VerificationUtil {
     ): JsonObject = buildJsonObject {
         put("protocol", exchangeProtocol)
         when (exchangeProtocol) {
-            "openid4vp",
             "openid4vp-v1-unsigned",
             "openid4vp-v1-signed",
             "openid4vp-v1-multisigned" -> {
                 put(
                     "data",
                     OpenID4VP.generateRequest(
-                        version = if (exchangeProtocol == "openid4vp") {
-                            OpenID4VP.Version.DRAFT_24
-                        } else {
-                            OpenID4VP.Version.DRAFT_29
-                        },
                         origin = origin,
                         nonce = nonce.toByteArray().toBase64Url(),
                         state = state,
@@ -358,18 +351,12 @@ object VerificationUtil {
     ): JsonObject = buildJsonObject {
         put("protocol", exchangeProtocol)
         when (exchangeProtocol) {
-            "openid4vp",
             "openid4vp-v1-unsigned",
             "openid4vp-v1-signed",
             "openid4vp-v1-multisigned"-> {
                 put(
                     "data",
                     OpenID4VP.generateRequest(
-                        version = if (exchangeProtocol == "openid4vp") {
-                            OpenID4VP.Version.DRAFT_24
-                        } else {
-                            OpenID4VP.Version.DRAFT_29
-                        },
                         origin = origin,
                         nonce = nonce.toByteArray().toBase64Url(),
                         responseEncryptionKey = responseEncryptionKey,
@@ -497,8 +484,8 @@ object VerificationUtil {
      *
      * The following exchange protocols are supported by this function
      * - org-iso-mdoc
-     * - openid4vp
      * - openid4vp-v1-signed
+     * - openid4vp-v1-multisigned
      * - openid4vp-v1-unsigned
      *
      * This can be used on the server-side to generate the request. The resulting [JsonObject] can be serialized
@@ -584,18 +571,12 @@ object VerificationUtil {
                             )["data"] as JsonObject
                         )
                     }
-                    "openid4vp",
                     "openid4vp-v1-unsigned",
                     "openid4vp-v1-signed",
                     "openid4vp-v1-multisigned" -> {
                         put(
                             "data",
                             OpenID4VP.generateRequest(
-                                version = if (exchangeProtocol == "openid4vp") {
-                                    OpenID4VP.Version.DRAFT_24
-                                } else {
-                                    OpenID4VP.Version.DRAFT_29
-                                },
                                 origin = origin,
                                 nonce = nonce.toByteArray().toBase64Url(),
                                 responseEncryptionKey = responseEncryptionKey,
@@ -830,8 +811,6 @@ object VerificationUtil {
      * @param nonce the nonce.
      * @param origin the origin.
      * @param responseEncryptionKey the response encryption or `null` if the response isn't encrypted.
-     * @param clientId optional `client_id` used for signed OpenID4VP Draft 24 requests; if `null`,
-     *   `web-origin:<origin>` is used for Draft 24 handover computation.
      * @param maxDecompressedSize maximum allowed size in bytes for a compressed JWE response
      *   payload (`zip=DEF`). Defaults to [JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE].
      * @return a [OpenID4VPDcResponse] or [MdocApiDcResponse] with the cleartext response.
@@ -841,11 +820,9 @@ object VerificationUtil {
         nonce: ByteString,
         origin: String,
         responseEncryptionKey: AsymmetricKey?,
-        clientId: String? = null,
         maxDecompressedSize: Int = JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE,
     ): DcResponse {
         when (val exchangeProtocol = response["protocol"]!!.jsonPrimitive.content) {
-            "openid4vp",
             "openid4vp-v1-signed",
             "openid4vp-v1-multisigned",
             "openid4vp-v1-unsigned" -> {
@@ -859,43 +836,27 @@ object VerificationUtil {
                         maxDecompressedSize = maxDecompressedSize,
                     )
                 } else {
-                    val jwtResponse = dataObj["response"]?.jsonPrimitive?.content
-                    if (jwtResponse != null) {
-                        val splits = jwtResponse.split(".")
-                        if (splits.size != 3) {
-                            throw IllegalStateException("Response is encrypted but no key was provided for decryption")
-                        }
-                        // Unsecured JWT (Draft 24)
-                        Json.decodeFromStringBounded(JsonObject.serializer(), splits[1].fromBase64Url().decodeToString())
-                    } else {
-                        // OpenID4VP 1.0 unencrypted dc_api places vp_token directly in data
-                        dataObj
+                    if (dataObj.containsKey("response")) {
+                        throw IllegalStateException("Response is encrypted but no key was provided for decryption")
                     }
+                    // OpenID4VP 1.0 unencrypted dc_api places vp_token directly in data
+                    dataObj
                 }
                 val vpToken = responseObj["vp_token"]?.jsonObject
                     ?: throw IllegalStateException("'vp_token' is missing or invalid in response")
 
-                val handoverInfo = if (exchangeProtocol == "openid4vp") {
-                    // Draft 24
-                    buildCborArray {
-                        add(origin)
-                        add(clientId ?: "web-origin:$origin")
-                        add(nonce.toByteArray().toBase64Url())
+                val responseEncryptionKeyJwkThumbprint =
+                    responseEncryptionKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)?.toByteArray()
+                val handoverInfo = buildCborArray {
+                    val jwkThumbPrint = if (responseEncryptionKeyJwkThumbprint == null) {
+                        Simple.NULL
+                    } else {
+                        Bstr(responseEncryptionKeyJwkThumbprint)
                     }
-                } else {
-                    // OpenID4VP 1.0
-                    val responseEncryptionKeyJwkThumbprint = responseEncryptionKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)?.toByteArray()
-                    buildCborArray {
-                        val jwkThumbPrint = if (responseEncryptionKeyJwkThumbprint == null) {
-                            Simple.NULL
-                        } else {
-                            Bstr(responseEncryptionKeyJwkThumbprint)
-                        }
-                        // B.2.6.2. Invocation via the Digital Credentials API
-                        add(origin)
-                        add(nonce.toByteArray().toBase64Url())
-                        add(jwkThumbPrint)
-                    }
+                    // B.2.6.2. Invocation via the Digital Credentials API
+                    add(origin)
+                    add(nonce.toByteArray().toBase64Url())
+                    add(jwkThumbPrint)
                 }
                 val encodedHandoverInfo = Cbor.encode(handoverInfo)
                 Logger.dCbor(TAG, "handoverInfo", encodedHandoverInfo)
@@ -1851,10 +1812,8 @@ object VerificationUtil {
         suspend fun createOpenIDRequest(
             responseMode: OpenID4VP.ResponseMode,
             responseUri: String? = null,
-            version: OpenID4VP.Version = OpenID4VP.Version.DRAFT_29,
             verifierIdentities: List<VerifierIdentity>
         ): String = OpenID4VP.generateRequest(
-            version = version,
             dcqlQuery = openIDDcqlJson,
             jsonTransactionData = transactionData ?: emptyList(),
             nonce = nonceStr,
@@ -1893,18 +1852,6 @@ object VerificationUtil {
                         responseEncryptionKey = encryptionPrivateKey,
                         openID4VPRequest = createOpenIDRequest(
                             responseMode = OpenID4VP.ResponseMode.DC_API,
-                            verifierIdentities = verifierIdentities
-                        )
-                    )
-
-                VerificationSession.RequestType.DC_OPENID4VP_DRAFT_24 ->
-                    VerificationSession.DcOpenID4VPDraft24Request(
-                        requestorId = origin
-                            ?: throw IllegalArgumentException("'origin' is required for DC API"),
-                        responseEncryptionKey = encryptionPrivateKey,
-                        openID4VPRequest = createOpenIDRequest(
-                            responseMode = OpenID4VP.ResponseMode.DC_API,
-                            version = OpenID4VP.Version.DRAFT_24,
                             verifierIdentities = verifierIdentities
                         )
                     )
@@ -1998,29 +1945,6 @@ object VerificationUtil {
             addCborArray {
                 add("dcapi")
                 add(dcapiInfoDigest)
-            }
-        }
-    }
-
-    internal suspend fun vpSessionTranscriptDraft24(
-        origin: String,
-        clientId: String,
-        nonce: String
-    ): DataItem {
-        val handoverInfo = Cbor.encode(
-            buildCborArray {
-                add(origin)
-                add(clientId)
-                add(nonce)
-            }
-        )
-        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
-        return buildCborArray {
-            add(Simple.NULL) // DeviceEngagementBytes
-            add(Simple.NULL) // EReaderKeyBytes
-            addCborArray {
-                add("OpenID4VPDCAPIHandover")
-                add(handoverInfoDigest)
             }
         }
     }

@@ -4,7 +4,6 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -887,27 +886,45 @@ class VerificationUtilTest {
         ) as OpenID4VPDcResponse
         assertEquals("abc", parsedUnencrypted.vpToken["my_mdl"]!!.jsonArray.single().jsonPrimitive.content)
 
-        // 5. Draft 24 explicit clientId changes sessionTranscript handover vs web-origin default
+        // 5. Legacy Draft 24 protocol ("openid4vp") and unencrypted 3-part JWT in data.response are rejected
+        val v1JwtInDataResponse = buildJsonObject {
+            put("protocol", "openid4vp-v1-signed")
+            putJsonObject("data") {
+                put("response", unsecuredJwt)
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            VerificationUtil.decryptDcResponse(
+                response = v1JwtInDataResponse,
+                nonce = nonce,
+                origin = origin,
+                responseEncryptionKey = null,
+            )
+        }
         val draft24Response = buildJsonObject {
             put("protocol", "openid4vp")
             putJsonObject("data") {
                 put("response", unsecuredJwt)
             }
         }
-        val defaultClientTranscript = (VerificationUtil.decryptDcResponse(
-            response = draft24Response,
-            nonce = nonce,
-            origin = origin,
-            responseEncryptionKey = null,
-        ) as OpenID4VPDcResponse).sessionTranscript
-        val customClientTranscript = (VerificationUtil.decryptDcResponse(
-            response = draft24Response,
-            nonce = nonce,
-            origin = origin,
-            responseEncryptionKey = null,
-            clientId = "x509_san_dns:example.com",
-        ) as OpenID4VPDcResponse).sessionTranscript
-        assertNotEquals(Cbor.encode(defaultClientTranscript).toList(), Cbor.encode(customClientTranscript).toList())
+        assertFailsWith<IllegalArgumentException> {
+            VerificationUtil.decryptDcResponse(
+                response = draft24Response,
+                nonce = nonce,
+                origin = origin,
+                responseEncryptionKey = null,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            VerificationUtil.generateDcRequestDcql(
+                exchangeProtocols = listOf("openid4vp"),
+                dcql = dcqlJson,
+                nonce = nonce,
+                origin = origin,
+                responseEncryptionKey = null,
+                verifierIdentities = listOf(identity),
+            )
+        }
     }
 
     @Test

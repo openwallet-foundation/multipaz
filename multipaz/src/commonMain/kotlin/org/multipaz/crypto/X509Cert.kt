@@ -263,7 +263,8 @@ data class X509Cert(
     val subjectAlternativeNameDnsNames: List<String>
         get() {
             val extVal = getExtensionValue(OID.X509_EXTENSION_SUBJECT_ALT_NAME.oid) ?: return emptyList()
-            val seq = ASN1.decode(extVal) as ASN1Sequence
+            val seq = (ASN1.decode(extVal) as? ASN1Sequence)
+                ?: throw IllegalArgumentException("Subject Alternative Name extension must be an ASN.1 SEQUENCE")
             // GeneralName ::= CHOICE { ..., dNSName [2] IA5String, ... }
             //
             // Note: tags in GeneralName are IMPLICIT b/c its definition appear in the implicitly tagged ASN.1
@@ -271,7 +272,11 @@ data class X509Cert(
             //
             return seq.elements
                 .filterIsInstance<ASN1TaggedObject>()
-                .filter { it.cls == ASN1TagClass.CONTEXT_SPECIFIC && it.tag == 2 }
+                .filter {
+                    it.cls == ASN1TagClass.CONTEXT_SPECIFIC &&
+                        it.enc == ASN1Encoding.PRIMITIVE &&
+                        it.tag == 2
+                }
                 .map { it.content.decodeToString() }
         }
 

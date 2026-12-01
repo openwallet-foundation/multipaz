@@ -39,7 +39,7 @@ import kotlin.test.assertNotNull
 class OpenID4VPReaderIdentifiersTest {
 
     companion object {
-        private const val CLIENT_ID = "https://verifier.example.com/client"
+        private const val CLIENT_ID = "x509_san_dns:verifier.example.com"
         private const val ORIGIN = "https://verifier.example.com"
         private val UNKNOWN_AKI = ByteString(
             byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
@@ -222,11 +222,9 @@ class OpenID4VPReaderIdentifiersTest {
             harness: DocumentStoreTestHarness,
             dcql: JsonObject,
             verifierIdentities: List<VerifierIdentity> = emptyList(),
-            version: OpenID4VP.Version = OpenID4VP.Version.DRAFT_29,
         ): OpenID4VP.OpenID4VPResponse {
             val nonce = Random.nextBytes(16).toBase64Url()
             val request = OpenID4VP.generateRequest(
-                version = version,
                 origin = ORIGIN,
                 nonce = nonce,
                 responseEncryptionKey = null,
@@ -244,20 +242,18 @@ class OpenID4VPReaderIdentifiersTest {
                 val info = JsonWebSignature.getInfo(jwt)
                 val certChain = info.x5c!!
                 val clientId = requestObject_clientId(info.claimsSet)
-                Pair(info.claimsSet, listOf(OpenID4VPRequesterIdentity(certChain, clientId)))
+                Pair(info.claimsSet, listOf(OpenID4VPRequesterIdentity.fromSignedRequest(certChain, clientId)))
             } else {
                 // Multisigned
-                val signatures = request["signatures"]!!
                 val payload = request["payload"]!!.jsonPrimitive.content
                 val parsedPayload = Json.parseToJsonElement(payload.fromBase64Url().decodeToString()).jsonObject
                 val identities = verifierIdentities.map { vi ->
-                    OpenID4VPRequesterIdentity(vi.key.certChain, vi.clientId ?: CLIENT_ID)
+                    OpenID4VPRequesterIdentity.fromSignedRequest(vi.key.certChain, vi.clientId ?: CLIENT_ID)
                 }
                 Pair(parsedPayload, identities)
             }
 
             return OpenID4VP.generateResponse(
-                version = version,
                 preselectedDocuments = emptyList(),
                 source = harness.presentmentSource,
                 appId = null,
@@ -283,8 +279,7 @@ class OpenID4VPReaderIdentifiersTest {
         val response = executeOpenID4VP(
             harness = harness,
             dcql = mdlDcql(),
-            verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID)),
-            version = OpenID4VP.Version.DRAFT_29
+            verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID))
         )
         assertNotNull(response.vpToken["vp_token"])
     }
@@ -300,8 +295,7 @@ class OpenID4VPReaderIdentifiersTest {
             executeOpenID4VP(
                 harness = harness,
                 dcql = mdlDcql(),
-                verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID)),
-                version = OpenID4VP.Version.DRAFT_29
+                verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID))
             )
         }
     }
@@ -317,8 +311,7 @@ class OpenID4VPReaderIdentifiersTest {
             executeOpenID4VP(
                 harness = harness,
                 dcql = mdlDcql(),
-                verifierIdentities = emptyList(),
-                version = OpenID4VP.Version.DRAFT_29
+                verifierIdentities = emptyList()
             )
         }
     }
@@ -332,8 +325,7 @@ class OpenID4VPReaderIdentifiersTest {
         val response = executeOpenID4VP(
             harness = harness,
             dcql = mdlDcql(),
-            verifierIdentities = emptyList(),
-            version = OpenID4VP.Version.DRAFT_29
+            verifierIdentities = emptyList()
         )
         assertNotNull(response.vpToken["vp_token"])
     }
@@ -348,8 +340,7 @@ class OpenID4VPReaderIdentifiersTest {
         val response = executeOpenID4VP(
             harness = harness,
             dcql = pidSdJwtDcql(),
-            verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID)),
-            version = OpenID4VP.Version.DRAFT_29
+            verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID))
         )
         assertNotNull(response.vpToken["vp_token"])
     }
@@ -365,8 +356,7 @@ class OpenID4VPReaderIdentifiersTest {
             executeOpenID4VP(
                 harness = harness,
                 dcql = pidSdJwtDcql(),
-                verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID)),
-                version = OpenID4VP.Version.DRAFT_29
+                verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID))
             )
         }
     }
@@ -382,8 +372,7 @@ class OpenID4VPReaderIdentifiersTest {
             executeOpenID4VP(
                 harness = harness,
                 dcql = pidSdJwtDcql(),
-                verifierIdentities = emptyList(),
-                version = OpenID4VP.Version.DRAFT_29
+                verifierIdentities = emptyList()
             )
         }
     }
@@ -403,8 +392,7 @@ class OpenID4VPReaderIdentifiersTest {
         val resp1 = executeOpenID4VP(
             harness = harness,
             dcql = mdlDcql(),
-            verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID)),
-            version = OpenID4VP.Version.DRAFT_29
+            verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID))
         )
         assertNotNull(resp1.vpToken["vp_token"])
 
@@ -412,8 +400,7 @@ class OpenID4VPReaderIdentifiersTest {
         val resp2 = executeOpenID4VP(
             harness = harness,
             dcql = mdlDcql(),
-            verifierIdentities = listOf(VerifierIdentity(readerKey2, CLIENT_ID)),
-            version = OpenID4VP.Version.DRAFT_29
+            verifierIdentities = listOf(VerifierIdentity(readerKey2, CLIENT_ID))
         )
         assertNotNull(resp2.vpToken["vp_token"])
 
@@ -422,8 +409,7 @@ class OpenID4VPReaderIdentifiersTest {
         val respUnknown = executeOpenID4VP(
             harness = harness,
             dcql = mdlDcql(),
-            verifierIdentities = listOf(VerifierIdentity(readerKeyUnknown, CLIENT_ID)),
-            version = OpenID4VP.Version.DRAFT_29
+            verifierIdentities = listOf(VerifierIdentity(readerKeyUnknown, CLIENT_ID))
         )
         assertNotNull(respUnknown.vpToken["vp_token"])
 
@@ -431,8 +417,7 @@ class OpenID4VPReaderIdentifiersTest {
         val respUnsigned = executeOpenID4VP(
             harness = harness,
             dcql = mdlDcql(),
-            verifierIdentities = emptyList(),
-            version = OpenID4VP.Version.DRAFT_29
+            verifierIdentities = emptyList()
         )
         assertNotNull(respUnsigned.vpToken["vp_token"])
     }
@@ -448,8 +433,7 @@ class OpenID4VPReaderIdentifiersTest {
         val respIntermediate = executeOpenID4VP(
             harness = harness,
             dcql = mdlDcql(),
-            verifierIdentities = listOf(VerifierIdentity(readerKey, CLIENT_ID)),
-            version = OpenID4VP.Version.DRAFT_29
+            verifierIdentities = listOf(VerifierIdentity(readerKey, CLIENT_ID))
         )
         assertNotNull(respIntermediate.vpToken["vp_token"])
 
@@ -460,8 +444,7 @@ class OpenID4VPReaderIdentifiersTest {
         val respRoot = executeOpenID4VP(
             harness = harness2,
             dcql = mdlDcql(),
-            verifierIdentities = listOf(VerifierIdentity(readerKey, CLIENT_ID)),
-            version = OpenID4VP.Version.DRAFT_29
+            verifierIdentities = listOf(VerifierIdentity(readerKey, CLIENT_ID))
         )
         assertNotNull(respRoot.vpToken["vp_token"])
 
@@ -473,8 +456,7 @@ class OpenID4VPReaderIdentifiersTest {
             executeOpenID4VP(
                 harness = harness3,
                 dcql = mdlDcql(),
-                verifierIdentities = listOf(VerifierIdentity(readerKey, CLIENT_ID)),
-                version = OpenID4VP.Version.DRAFT_29
+                verifierIdentities = listOf(VerifierIdentity(readerKey, CLIENT_ID))
             )
         }
     }
@@ -490,8 +472,7 @@ class OpenID4VPReaderIdentifiersTest {
         val respIntermediate = executeOpenID4VP(
             harness = harness,
             dcql = pidSdJwtDcql(),
-            verifierIdentities = listOf(VerifierIdentity(readerKey, CLIENT_ID)),
-            version = OpenID4VP.Version.DRAFT_29
+            verifierIdentities = listOf(VerifierIdentity(readerKey, CLIENT_ID))
         )
         assertNotNull(respIntermediate.vpToken["vp_token"])
 
@@ -502,8 +483,7 @@ class OpenID4VPReaderIdentifiersTest {
         val respRoot = executeOpenID4VP(
             harness = harness2,
             dcql = pidSdJwtDcql(),
-            verifierIdentities = listOf(VerifierIdentity(readerKey, CLIENT_ID)),
-            version = OpenID4VP.Version.DRAFT_29
+            verifierIdentities = listOf(VerifierIdentity(readerKey, CLIENT_ID))
         )
         assertNotNull(respRoot.vpToken["vp_token"])
     }
@@ -522,44 +502,10 @@ class OpenID4VPReaderIdentifiersTest {
             harness = harness,
             dcql = mdlDcql(),
             verifierIdentities = listOf(
-                VerifierIdentity(readerKey2, "https://verifier2.example.com/client"),
+                VerifierIdentity(readerKey2, CLIENT_ID),
                 VerifierIdentity(readerKey1, CLIENT_ID)
-            ),
-            version = OpenID4VP.Version.DRAFT_29
+            )
         )
         assertNotNull(resp.vpToken["vp_token"])
-    }
-
-    @Test
-    fun mdocMatchingReaderIdentifier_Draft24() = runTest {
-        val harness = DocumentStoreTestHarness()
-        harness.initialize()
-        val (aki1, readerKey1) = createReader(harness, "Reader 1")
-        addMdl(harness, "my-mDL-Restricted", readerIdentifiers = listOf(aki1))
-
-        val response = executeOpenID4VP(
-            harness = harness,
-            dcql = mdlDcql(),
-            verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID)),
-            version = OpenID4VP.Version.DRAFT_24
-        )
-        assertNotNull(response.vpToken["vp_token"])
-    }
-
-    @Test
-    fun mdocNonMatchingReaderIdentifier_Draft24() = runTest {
-        val harness = DocumentStoreTestHarness()
-        harness.initialize()
-        val (_, readerKey1) = createReader(harness, "Reader 1")
-        addMdl(harness, "my-mDL-Restricted", readerIdentifiers = listOf(UNKNOWN_AKI))
-
-        assertFailsWith<PresentmentCannotSatisfyRequestException> {
-            executeOpenID4VP(
-                harness = harness,
-                dcql = mdlDcql(),
-                verifierIdentities = listOf(VerifierIdentity(readerKey1, CLIENT_ID)),
-                version = OpenID4VP.Version.DRAFT_24
-            )
-        }
     }
 }

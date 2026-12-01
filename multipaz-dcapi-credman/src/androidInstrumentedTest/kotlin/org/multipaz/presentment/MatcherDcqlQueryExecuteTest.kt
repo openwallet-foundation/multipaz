@@ -51,7 +51,6 @@ class MatcherDcqlQueryExecuteTest {
     }
 
     suspend fun testExecuteDcqlQuery(
-        version: OpenID4VP.Version,
         signRequest: Boolean,
         encryptionKey: EcPrivateKey?,
         harnessInitializer: suspend (harness: DocumentStoreTestHarness) -> Unit,
@@ -84,7 +83,6 @@ class MatcherDcqlQueryExecuteTest {
         }
 
         val requestData = OpenID4VP.generateRequest(
-            version = version,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = encryptionKey?.publicKey,
@@ -95,10 +93,7 @@ class MatcherDcqlQueryExecuteTest {
             responseUri = null,
             dcqlQuery = Json.decodeFromString(JsonObject.serializer(), dcql)
         )
-        val protocolName = when (version) {
-            OpenID4VP.Version.DRAFT_24 -> "openid4vp"
-            OpenID4VP.Version.DRAFT_29 -> if (signRequest) "openid4vp-v1-signed" else "openid4vp-v1-unsigned"
-        }
+        val protocolName = if (signRequest) "openid4vp-v1-signed" else "openid4vp-v1-unsigned"
 
         val credentialDatabase = calculateCredentialDatabase(
             appName = "Test App",
@@ -130,7 +125,6 @@ class MatcherDcqlQueryExecuteTest {
     @Test
     fun test_OpenID4VP_mDL_simple() = runTest {
         val dcqlExecutionDump = testExecuteDcqlQuery(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -176,7 +170,6 @@ class MatcherDcqlQueryExecuteTest {
     @Test
     fun test_OpenID4VP_sdjwt_simple() = runTest {
         val dcqlExecutionDump = testExecuteDcqlQuery(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -250,7 +243,6 @@ class MatcherDcqlQueryExecuteTest {
     @Test
     fun test_OpenID4VP_sdjwt_otherVcts() = runTest {
         val dcqlExecutionDump = testExecuteDcqlQuery(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -313,7 +305,6 @@ class MatcherDcqlQueryExecuteTest {
     @Test
     fun test_mDL_or_PID() = runTest {
         val dcqlExecutionDump = testExecuteDcqlQuery(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -509,7 +500,6 @@ class MatcherDcqlQueryExecuteTest {
     @Test
     fun test_complexQuery_haveAll() = runTest {
         val dcqlExecutionDump = testExecuteDcqlQuery(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -751,7 +741,6 @@ class MatcherDcqlQueryExecuteTest {
     @Test
     fun test_OpenID4VP_sdjwt_array_claims() = runTest {
         val dcqlExecutionDump = testExecuteDcqlQuery(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -834,7 +823,6 @@ class MatcherDcqlQueryExecuteTest {
     @Test
     fun test_OpenID4VP_sdjwt_array_value_matching() = runTest {
         val matchIndex1Dump = testExecuteDcqlQuery(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -885,7 +873,6 @@ class MatcherDcqlQueryExecuteTest {
         )
 
         val matchIndex0Dump = testExecuteDcqlQuery(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -937,7 +924,6 @@ class MatcherDcqlQueryExecuteTest {
 
         // Value matching is not defined on array wildcard selections
         val matchWildcardNoResultDump = testExecuteDcqlQuery(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -971,7 +957,6 @@ class MatcherDcqlQueryExecuteTest {
     @Test
     fun test_OpenID4VP_sdjwt_multiple() = runTest {
         val withoutCredentialSetsDump = testExecuteDcqlQuery(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -1031,7 +1016,6 @@ class MatcherDcqlQueryExecuteTest {
         )
 
         val withCredentialSetsDump = testExecuteDcqlQuery(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
