@@ -750,7 +750,6 @@ class MdlAgeOverTest {
             """.trimIndent()
         )
         val absentOid4vpReq = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = origin,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -761,8 +760,7 @@ class MdlAgeOverTest {
         )
         assertFailsWith<PresentmentCannotSatisfyRequestException> {
             OpenID4VP.generateResponse(
-                version = OpenID4VP.Version.DRAFT_29,
-                preselectedDocuments = emptyList(),
+                    preselectedDocuments = emptyList(),
                 source = harness.presentmentSource,
                 appId = null,
                 origin = origin,
@@ -790,7 +788,6 @@ class MdlAgeOverTest {
             """.trimIndent()
         )
         val threeExactOid4vpReq = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = origin,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -800,7 +797,6 @@ class MdlAgeOverTest {
             dcqlQuery = threeExactDcql,
         )
         val oid4vpResponse = OpenID4VP.generateResponse(
-            version = OpenID4VP.Version.DRAFT_29,
             preselectedDocuments = emptyList(),
             source = harness.presentmentSource,
             appId = null,

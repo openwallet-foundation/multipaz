@@ -411,7 +411,6 @@ class DigitalCredentialsPresentmentTest {
     )
 
     private suspend fun testOpenID4VP(
-        version: OpenID4VP.Version,
         signRequest: Boolean,
         encryptionKey: EcPrivateKey?,
         dcql: JsonObject,
@@ -454,7 +453,6 @@ class DigitalCredentialsPresentmentTest {
         }
 
         val request = OpenID4VP.generateRequest(
-            version = version,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = encryptionKey?.publicKey,
@@ -481,15 +479,10 @@ class DigitalCredentialsPresentmentTest {
             }
         }
 
-        val protocol = when (version) {
-            OpenID4VP.Version.DRAFT_24 -> "openid4vp"
-            OpenID4VP.Version.DRAFT_29 -> {
-                if (signRequest) {
-                    "openid4vp-v1-signed"
-                } else {
-                    "openid4vp-v1-unsigned"
-                }
-            }
+        val protocol = if (signRequest) {
+            "openid4vp-v1-signed"
+        } else {
+            "openid4vp-v1-unsigned"
         }
 
         val shownConsentPrompts = mutableListOf<ShownConsentPrompt>()
@@ -508,19 +501,17 @@ class DigitalCredentialsPresentmentTest {
         assertEquals(PresentmentProtocol.W3C_DC_OPENID4VP, telemetry?.protocol)
         val decryptedDcResponse = if (encryptionKey != null) {
             val jweCompactSerialization = dcResponseObject["data"]!!.jsonObject["response"]!!.jsonPrimitive.content
-            if (version == OpenID4VP.Version.DRAFT_29) {
-                // From Section 8.3: If the selected public key contains a kid parameter, the JWE MUST
-                // include the same value in the kid JWE Header Parameter (as defined in Section 4.1.6)
-                // of the encrypted response.
-                val protectedHeader = Json.decodeFromString(
-                    JsonObject.serializer(),
-                    jweCompactSerialization.split('.')[0].fromBase64Url().decodeToString()
-                )
-                assertEquals(
-                    "response-encryption-key",
-                    protectedHeader["kid"]!!.jsonPrimitive.content
-                )
-            }
+            // From Section 8.3: If the selected public key contains a kid parameter, the JWE MUST
+            // include the same value in the kid JWE Header Parameter (as defined in Section 4.1.6)
+            // of the encrypted response.
+            val protectedHeader = Json.decodeFromString(
+                JsonObject.serializer(),
+                jweCompactSerialization.split('.')[0].fromBase64Url().decodeToString()
+            )
+            assertEquals(
+                "response-encryption-key",
+                protectedHeader["kid"]!!.jsonPrimitive.content
+            )
 
             JsonWebEncryption.decrypt(
                 jweCompactSerialization,
@@ -533,7 +524,7 @@ class DigitalCredentialsPresentmentTest {
             dcResponseObject["data"]!!.jsonObject
         }
 
-        // In OpenID4VP 1.0 this is a response of the form.
+        // In OpenID4VP 1.0 this is a response of the form:
         //
         //  {
         //    "vp_token": {
@@ -541,24 +532,11 @@ class DigitalCredentialsPresentmentTest {
         //      "<cred2>": ["<cred2response1>", "<cred2response2">, ...],
         //      [...]
         //    }
-        // }
-        //
-        // and in OpenID4VP Draft 24 it's of the form
-        //
-        //  {
-        //    "vp_token": {
-        //      "<cred1>": "<cred1response>",
-        //      "<cred2>": "<cred2response>",
-        //      [...]
-        //    }
         //  }
         //
         val vpToken = mutableMapOf<String, List<String>>()
         for ((credId, result) in decryptedDcResponse["vp_token"]!!.jsonObject) {
-            vpToken[credId] = when (version) {
-                OpenID4VP.Version.DRAFT_24 -> listOf(result.jsonPrimitive.content)
-                OpenID4VP.Version.DRAFT_29 -> result.jsonArray.toList().map { it.jsonPrimitive.content }
-            }
+            vpToken[credId] = result.jsonArray.toList().map { it.jsonPrimitive.content }
         }
 
         return TestOpenID4VPResponse(
@@ -566,20 +544,11 @@ class DigitalCredentialsPresentmentTest {
             vpToken = vpToken,
             nonce = nonce,
             origin = ORIGIN,
-            clientId = if (version == OpenID4VP.Version.DRAFT_29) {
-                if (signRequest) {
-                    CLIENT_ID
-                } else {
-                    "web-origin:$ORIGIN"
-                }
-            } else {
-                CLIENT_ID
-            }
+            clientId = CLIENT_ID,
         )
     }
 
     suspend fun test_OpenID4VP_mdoc(
-        version: OpenID4VP.Version,
         signRequest: Boolean,
         encryptionKey: EcPrivateKey?,
         dcql: String,
@@ -587,7 +556,6 @@ class DigitalCredentialsPresentmentTest {
         expectedMdocResponse: String
     ) {
         val response = testOpenID4VP(
-            version = version,
             signRequest = signRequest,
             encryptionKey = encryptionKey,
             dcql = Json.decodeFromString(JsonObject.serializer(), dcql),
@@ -598,31 +566,17 @@ class DigitalCredentialsPresentmentTest {
         val encodedDeviceResponse = response.vpToken[credId]!![0].fromBase64Url()
 
         val encryptionKeyJwkThumbprint = encryptionKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)?.toByteArray()
-        val handoverInfo = if (version == OpenID4VP.Version.DRAFT_29) {
-            Cbor.encode(
-                buildCborArray {
-                    add(response.origin)
-                    add(response.nonce)
-                    if (encryptionKeyJwkThumbprint != null) {
-                        add(encryptionKeyJwkThumbprint)
-                    } else {
-                        add(Simple.NULL)
-                    }
+        val handoverInfo = Cbor.encode(
+            buildCborArray {
+                add(response.origin)
+                add(response.nonce)
+                if (encryptionKeyJwkThumbprint != null) {
+                    add(encryptionKeyJwkThumbprint)
+                } else {
+                    add(Simple.NULL)
                 }
-            )
-        } else {
-            Cbor.encode(
-                buildCborArray {
-                    add(response.origin)
-                    if (signRequest) {
-                        add(response.clientId)
-                    } else {
-                        add("web-origin:${response.origin}")
-                    }
-                    add(response.nonce)
-                }
-            )
-        }
+            }
+        )
         Logger.iCbor(TAG, "handoverInfo", handoverInfo)
         val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
         val sessionTranscript = buildCborArray {
@@ -658,7 +612,6 @@ class DigitalCredentialsPresentmentTest {
 
     @OptIn(ExperimentalSerializationApi::class)
     suspend fun test_OpenID4VP_sdJwt(
-        version: OpenID4VP.Version,
         signRequest: Boolean,
         encryptionKey: EcPrivateKey?,
         dcql: String,
@@ -669,7 +622,6 @@ class DigitalCredentialsPresentmentTest {
         issuerKey: PublicKey = documentStoreTestHarness.dsKey.publicKey,
     ): SdJwtKb {
         val response = testOpenID4VP(
-            version = version,
             signRequest = signRequest,
             encryptionKey = encryptionKey,
             dcql = Json.decodeFromString(JsonObject.serializer(), dcql),
@@ -680,11 +632,7 @@ class DigitalCredentialsPresentmentTest {
         val credId = response.vpToken.keys.first()
         val compactSerialization = response.vpToken[credId]!![0]
         val sdJwtKb = SdJwtKb.fromCompactSerialization(compactSerialization)
-        val expectedAudience = if (version == OpenID4VP.Version.DRAFT_29) {
-            "origin:$ORIGIN"
-        } else {
-            if (signRequest) CLIENT_ID else "web-origin:$ORIGIN"
-        }
+        val expectedAudience = "origin:$ORIGIN"
         val processedJwt = sdJwtKb.verify(
             issuerKey = issuerKey,
             checkNonce = { nonce -> nonce == response.nonce },
@@ -724,18 +672,11 @@ class DigitalCredentialsPresentmentTest {
     }
 
     suspend fun test_OID4VP_mDL(
-        versionDraftNumber: Int,
         signRequest: Boolean,
         encryptResponse: Boolean,
     ) {
-        val version = when (versionDraftNumber) {
-            24 -> OpenID4VP.Version.DRAFT_24
-            29 -> OpenID4VP.Version.DRAFT_29
-            else -> throw IllegalArgumentException("Unknown draft number")
-        }
         val encryptionKey = if (encryptResponse) Crypto.createEcPrivateKey(EcCurve.P256) else null
         test_OpenID4VP_mdoc(
-            version = version,
             signRequest = signRequest,
             encryptionKey = encryptionKey,
             dcql =
@@ -764,18 +705,11 @@ class DigitalCredentialsPresentmentTest {
     }
 
     suspend fun test_OID4VP_mDL_noClaims(
-        versionDraftNumber: Int,
         signRequest: Boolean,
         encryptResponse: Boolean,
     ) {
-        val version = when (versionDraftNumber) {
-            24 -> OpenID4VP.Version.DRAFT_24
-            29 -> OpenID4VP.Version.DRAFT_29
-            else -> throw IllegalArgumentException("Unknown draft number")
-        }
         val encryptionKey = if (encryptResponse) Crypto.createEcPrivateKey(EcCurve.P256) else null
         test_OpenID4VP_mdoc(
-            version = version,
             signRequest = signRequest,
             encryptionKey = encryptionKey,
             dcql =
@@ -798,18 +732,11 @@ class DigitalCredentialsPresentmentTest {
     }
 
     suspend fun test_OID4VP_mDL_withTransaction(
-        versionDraftNumber: Int,
         signRequest: Boolean,
         encryptResponse: Boolean,
     ) {
-        val version = when (versionDraftNumber) {
-            24 -> OpenID4VP.Version.DRAFT_24
-            29 -> OpenID4VP.Version.DRAFT_29
-            else -> throw IllegalArgumentException("Unknown draft number")
-        }
         val encryptionKey = if (encryptResponse) Crypto.createEcPrivateKey(EcCurve.P256) else null
         test_OpenID4VP_mdoc(
-            version = version,
             signRequest = signRequest,
             encryptionKey = encryptionKey,
             dcql =
@@ -850,18 +777,11 @@ class DigitalCredentialsPresentmentTest {
     }
 
     suspend fun test_OID4VP_SDJWT(
-        versionDraftNumber: Int,
         signRequest: Boolean,
         encryptResponse: Boolean,
     ) {
-        val version = when (versionDraftNumber) {
-            24 -> OpenID4VP.Version.DRAFT_24
-            29 -> OpenID4VP.Version.DRAFT_29
-            else -> throw IllegalArgumentException("Unknown draft number")
-        }
         val encryptionKey = if (encryptResponse) Crypto.createEcPrivateKey(EcCurve.P256) else null
         test_OpenID4VP_sdJwt(
-            version = version,
             signRequest = signRequest,
             encryptionKey = encryptionKey,
             dcql =
@@ -894,15 +814,7 @@ class DigitalCredentialsPresentmentTest {
         )
     }
 
-    suspend fun test_OID4VP_SDJWT_RSA(
-        versionDraftNumber: Int,
-    ) {
-        val version = when (versionDraftNumber) {
-            24 -> OpenID4VP.Version.DRAFT_24
-            29 -> OpenID4VP.Version.DRAFT_29
-            else -> throw IllegalArgumentException("Unknown draft number")
-        }
-
+    suspend fun test_OID4VP_SDJWT_RSA() {
         // 1. Create an RSA Document Signing (DS) key pair and certificate
         val rsaDsPrivateKey = Crypto.createRsaPrivateKey(2048)
         val rsaDsCert = MdocUtil.generateDsCertificate(
@@ -937,7 +849,6 @@ class DigitalCredentialsPresentmentTest {
 
         // 3. Present over OpenID4VP with RSA-signed request (verifier authentication)
         val sdJwtKb = test_OpenID4VP_sdJwt(
-            version = version,
             signRequest = true,
             signRequestWithRsa = true,
             issuerKey = rsaDsPrivateKey.publicKey,
@@ -995,18 +906,11 @@ class DigitalCredentialsPresentmentTest {
     }
 
     suspend fun test_OID4VP_SDJWT_withTransaction(
-        versionDraftNumber: Int,
         signRequest: Boolean,
         encryptResponse: Boolean,
     ) {
-        val version = when (versionDraftNumber) {
-            24 -> OpenID4VP.Version.DRAFT_24
-            29 -> OpenID4VP.Version.DRAFT_29
-            else -> throw IllegalArgumentException("Unknown draft number")
-        }
         val encryptionKey = if (encryptResponse) Crypto.createEcPrivateKey(EcCurve.P256) else null
         test_OpenID4VP_sdJwt(
-            version = version,
             signRequest = signRequest,
             encryptionKey = encryptionKey,
             dcql =
@@ -1059,19 +963,12 @@ class DigitalCredentialsPresentmentTest {
     }
 
     suspend fun test_OID4VP_SDJWT_unknownTransaction(
-        versionDraftNumber: Int,
         signRequest: Boolean,
         encryptResponse: Boolean,
     ) {
-        val version = when (versionDraftNumber) {
-            24 -> OpenID4VP.Version.DRAFT_24
-            29 -> OpenID4VP.Version.DRAFT_29
-            else -> throw IllegalArgumentException("Unknown draft number")
-        }
         val encryptionKey = if (encryptResponse) Crypto.createEcPrivateKey(EcCurve.P256) else null
         assertFailsWith(IllegalStateException::class) {
             test_OpenID4VP_sdJwt(
-                version = version,
                 signRequest = signRequest,
                 encryptionKey = encryptionKey,
                 dcql =
@@ -1095,19 +992,12 @@ class DigitalCredentialsPresentmentTest {
     }
 
     suspend fun test_OID4VP_SDJWT_failingTransaction(
-        versionDraftNumber: Int,
         signRequest: Boolean,
         encryptResponse: Boolean,
     ) {
-        val version = when (versionDraftNumber) {
-            24 -> OpenID4VP.Version.DRAFT_24
-            29 -> OpenID4VP.Version.DRAFT_29
-            else -> throw IllegalArgumentException("Unknown draft number")
-        }
         val encryptionKey = if (encryptResponse) Crypto.createEcPrivateKey(EcCurve.P256) else null
         assertFailsWith(PresentmentCannotSatisfyRequestException::class) {
             test_OpenID4VP_sdJwt(
-                version = version,
                 signRequest = signRequest,
                 encryptionKey = encryptionKey,
                 dcql =
@@ -1152,41 +1042,31 @@ class DigitalCredentialsPresentmentTest {
             }
         }.toString()
 
-    @Test fun OID4VP_24_NoSignedRequest_NoEncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(24, false, false) }
-    @Test fun OID4VP_24_NoSignedRequest_EncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(24, false, true) }
-    @Test fun OID4VP_24_SignedRequest_NoEncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(24, true, false) }
-    @Test fun OID4VP_24_SignedRequest_EncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(24, true, true) }
+    @Test fun OID4VP_29_NoSignedRequest_NoEncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(false, false) }
+    @Test fun OID4VP_29_NoSignedRequest_EncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(false, true) }
+    @Test fun OID4VP_29_SignedRequest_NoEncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(true, false) }
+    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(true, true) }
+    @Test fun OID4VP_29_NoSignedRequest_NoEncryptedResponse_mDL_noClaims() = runTestWithSetup { test_OID4VP_mDL_noClaims(false, false) }
 
-    @Test fun OID4VP_24_NoSignedRequest_NoEncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(24, false, false) }
-    @Test fun OID4VP_24_NoSignedRequest_EncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(24, false, true) }
-    @Test fun OID4VP_24_SignedRequest_NoEncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(24, true, false) }
-    @Test fun OID4VP_24_SignedRequest_EncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(24, true, true) }
+    @Test fun OID4VP_29_NoSignedRequest_NoEncryptedResponse_mDL_withTransaction() = runTestWithSetup { test_OID4VP_mDL_withTransaction(false, false) }
+    @Test fun OID4VP_29_NoSignedRequest_EncryptedResponse_mDL_withTransaction() = runTestWithSetup { test_OID4VP_mDL_withTransaction(false, true ) }
+    @Test fun OID4VP_29_SignedRequest_NoEncryptedResponse_mDL_withTransaction() = runTestWithSetup { test_OID4VP_mDL_withTransaction(true, false) }
+    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_mDL_withTransaction() = runTestWithSetup { test_OID4VP_mDL_withTransaction(true, true) }
 
-    @Test fun OID4VP_29_NoSignedRequest_NoEncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(29, false, false) }
-    @Test fun OID4VP_29_NoSignedRequest_EncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(29, false, true) }
-    @Test fun OID4VP_29_SignedRequest_NoEncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(29, true, false) }
-    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(29, true, true) }
-    @Test fun OID4VP_29_NoSignedRequest_NoEncryptedResponse_mDL_noClaims() = runTestWithSetup { test_OID4VP_mDL_noClaims(29, false, false) }
+    @Test fun OID4VP_29_NoSignedRequest_NoEncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(false, false) }
+    @Test fun OID4VP_29_NoSignedRequest_EncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(false, true) }
+    @Test fun OID4VP_29_SignedRequest_NoEncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(true, false) }
+    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(true, true) }
+    @Test fun OID4VP_29_SignedRequest_NoEncryptedResponse_SDJWT_RSA() = runTestWithSetup { test_OID4VP_SDJWT_RSA() }
 
-    @Test fun OID4VP_29_NoSignedRequest_NoEncryptedResponse_mDL_withTransaction() = runTestWithSetup { test_OID4VP_mDL_withTransaction(29, false, false) }
-    @Test fun OID4VP_29_NoSignedRequest_EncryptedResponse_mDL_withTransaction() = runTestWithSetup { test_OID4VP_mDL_withTransaction(29, false, true ) }
-    @Test fun OID4VP_29_SignedRequest_NoEncryptedResponse_mDL_withTransaction() = runTestWithSetup { test_OID4VP_mDL_withTransaction(29, true, false) }
-    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_mDL_withTransaction() = runTestWithSetup { test_OID4VP_mDL_withTransaction(29, true, true) }
+    @Test fun OID4VP_29_NoSignedRequest_NoEncryptedResponse_SDJWT_withTransaction() = runTestWithSetup { test_OID4VP_SDJWT_withTransaction(false, false) }
+    @Test fun OID4VP_29_NoSignedRequest_EncryptedResponse_SDJWT_withTransaction() = runTestWithSetup { test_OID4VP_SDJWT_withTransaction(false, true) }
+    @Test fun OID4VP_29_SignedRequest_NoEncryptedResponse_SDJWT_withTransaction() = runTestWithSetup { test_OID4VP_SDJWT_withTransaction(true, false) }
+    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_SDJWT_withTransaction() = runTestWithSetup { test_OID4VP_SDJWT_withTransaction(true, true) }
 
-    @Test fun OID4VP_29_NoSignedRequest_NoEncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(29, false, false) }
-    @Test fun OID4VP_29_NoSignedRequest_EncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(29, false, true) }
-    @Test fun OID4VP_29_SignedRequest_NoEncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(29, true, false) }
-    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_SDJWT() = runTestWithSetup { test_OID4VP_SDJWT(29, true, true) }
-    @Test fun OID4VP_29_SignedRequest_NoEncryptedResponse_SDJWT_RSA() = runTestWithSetup { test_OID4VP_SDJWT_RSA(29) }
+    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_SDJWT_unknownTransaction() = runTestWithSetup { test_OID4VP_SDJWT_unknownTransaction(true, true) }
 
-    @Test fun OID4VP_29_NoSignedRequest_NoEncryptedResponse_SDJWT_withTransaction() = runTestWithSetup { test_OID4VP_SDJWT_withTransaction(29, false, false) }
-    @Test fun OID4VP_29_NoSignedRequest_EncryptedResponse_SDJWT_withTransaction() = runTestWithSetup { test_OID4VP_SDJWT_withTransaction(29, false, true) }
-    @Test fun OID4VP_29_SignedRequest_NoEncryptedResponse_SDJWT_withTransaction() = runTestWithSetup { test_OID4VP_SDJWT_withTransaction(29, true, false) }
-    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_SDJWT_withTransaction() = runTestWithSetup { test_OID4VP_SDJWT_withTransaction(29, true, true) }
-
-    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_SDJWT_unknownTransaction() = runTestWithSetup { test_OID4VP_SDJWT_unknownTransaction(29, true, true) }
-
-    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_SDJWT_failingTransaction() = runTestWithSetup { test_OID4VP_SDJWT_failingTransaction(29, true, true) }
+    @Test fun OID4VP_29_SignedRequest_EncryptedResponse_SDJWT_failingTransaction() = runTestWithSetup { test_OID4VP_SDJWT_failingTransaction(true, true) }
 
     // -----------------------------------------------------------------------------------------
     // PaymentTransaction End-to-End Tests: (ISO 18013-5 vs OpenID4VP) x (ISO mdoc vs SD-JWT VC)
@@ -1756,7 +1636,6 @@ class DigitalCredentialsPresentmentTest {
 
         val nonce = "openid4vp-nonce-67890"
         val request = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -1769,7 +1648,6 @@ class DigitalCredentialsPresentmentTest {
 
         // 2. Wallet presentment
         val response = OpenID4VP.generateResponse(
-            version = OpenID4VP.Version.DRAFT_29,
             preselectedDocuments = emptyList(),
             source = source,
             appId = null,
@@ -1906,7 +1784,6 @@ class DigitalCredentialsPresentmentTest {
 
         val nonce = "openid4vp-nonce-67890"
         val request = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -1919,7 +1796,6 @@ class DigitalCredentialsPresentmentTest {
 
         // 2. Wallet presentment
         val response = OpenID4VP.generateResponse(
-            version = OpenID4VP.Version.DRAFT_29,
             preselectedDocuments = emptyList(),
             source = source,
             appId = null,
@@ -2284,7 +2160,6 @@ class DigitalCredentialsPresentmentTest {
 
         val nonce = "openid4vp-nonce-twocards"
         val request = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -2297,7 +2172,6 @@ class DigitalCredentialsPresentmentTest {
 
         // 2. Wallet presentment
         val response = OpenID4VP.generateResponse(
-            version = OpenID4VP.Version.DRAFT_29,
             preselectedDocuments = listOf(firstCard, secondCard),
             source = source,
             appId = null,
@@ -2396,7 +2270,6 @@ class DigitalCredentialsPresentmentTest {
             )
         }
         val request = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = ORIGIN,
             nonce = "test-nonce",
             responseEncryptionKey = null,
@@ -2467,7 +2340,6 @@ class DigitalCredentialsPresentmentTest {
             """.trimIndent()
         )
         val validRequest = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = ORIGIN,
             nonce = "test-nonce",
             responseEncryptionKey = null,
@@ -2532,7 +2404,6 @@ class DigitalCredentialsPresentmentTest {
             """.trimIndent()
         )
         val unsatisfiableRequest = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = ORIGIN,
             nonce = "test-nonce",
             responseEncryptionKey = null,
@@ -2707,8 +2578,7 @@ class DigitalCredentialsPresentmentTest {
         assertFailsWith<AuthenticationFailedException> {
             withContext(preUnlockedThenFailProvider) {
                 OpenID4VP.generateResponse(
-                    version = OpenID4VP.Version.DRAFT_29,
-                    preselectedDocuments = emptyList(),
+                            preselectedDocuments = emptyList(),
                     source = SimplePresentmentSource(
                         documentStore = lockedHarness.documentStore,
                         documentTypeRepository = lockedHarness.documentTypeRepository,

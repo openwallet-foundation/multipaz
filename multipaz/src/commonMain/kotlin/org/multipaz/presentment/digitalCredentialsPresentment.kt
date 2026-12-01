@@ -151,7 +151,7 @@ suspend fun digitalCredentialsPresentment(
     Logger.d(TAG, "Handling W3C DC request from origin $origin and appId ${appId ?: "<not set>"}")
     Logger.dJson(TAG, "Request", data)
     val response = when (protocol) {
-        "openid4vp", "openid4vp-v1-unsigned", "openid4vp-v1-signed", "openid4vp-v1-multisigned" -> {
+        "openid4vp-v1-unsigned", "openid4vp-v1-signed", "openid4vp-v1-multisigned" -> {
             digitalCredentialsOpenID4VPProtocol(
                 protocol = protocol,
                 data = data,
@@ -199,11 +199,6 @@ private suspend fun digitalCredentialsOpenID4VPProtocol(
     val requestSizeBytes = requestJson.encodeToByteArray().size
     try {
         require(origin.isNotBlank()) { "invalid_request: caller origin must not be blank" }
-        val version = when (protocol) {
-            "openid4vp" -> OpenID4VP.Version.DRAFT_24
-            "openid4vp-v1-unsigned", "openid4vp-v1-signed", "openid4vp-v1-multisigned" -> OpenID4VP.Version.DRAFT_29
-            else -> throw IllegalStateException("Unexpected protocol $protocol")
-        }
         val requesterIdentities = mutableListOf<RequesterIdentity>()
         val req = when (protocol) {
             "openid4vp-v1-unsigned" -> {
@@ -218,20 +213,9 @@ private suspend fun digitalCredentialsOpenID4VPProtocol(
             "openid4vp-v1-multisigned" -> {
                 parseMultisignedOpenID4VPRequest(data, requesterIdentities)
             }
-            "openid4vp" -> {
-                require(!data.containsKey("signatures")) {
-                    "invalid_request: multisigned requests are not supported for protocol 'openid4vp'"
-                }
-                if (data.containsKey("request")) {
-                    parseSingleSignedOpenID4VPRequest(data["request"], requesterIdentities)
-                } else {
-                    data
-                }
-            }
             else -> throw IllegalStateException("Unexpected protocol $protocol")
         }
         val responseObject = OpenID4VP.generateResponse(
-            version = version,
             preselectedDocuments = preselectedDocuments,
             source = source,
             appId = appId,
@@ -354,6 +338,14 @@ private suspend fun parseMultisignedOpenID4VPRequest(
         data
     }
     val payload = requireStringField(multisignedRequest, "payload")
+    val payloadObj = Json.parseToJsonElementBounded(
+        payload.fromBase64Url().decodeToString()
+    ) as? JsonObject ?: throw IllegalArgumentException(
+        "invalid_request: multisigned payload must be a JSON object"
+    )
+    require(!payloadObj.containsKey("client_id")) {
+        "invalid_request: 'client_id' must not be present in multisigned request payload"
+    }
     val signatures = multisignedRequest["signatures"] as? JsonArray
         ?: throw IllegalArgumentException("invalid_request: 'signatures' is missing or invalid in multisigned request")
     require(signatures.isNotEmpty()) {
@@ -367,6 +359,12 @@ private suspend fun parseMultisignedOpenID4VPRequest(
         val headerObj = Json.parseToJsonElementBounded(
             header.fromBase64Url().decodeToString()
         ) as? JsonObject ?: throw IllegalArgumentException("invalid_request: protected header must be a JSON object")
+        val rawClientId = (headerObj["client_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (rawClientId != null && (rawClientId.startsWith("origin:") || rawClientId.startsWith("web-origin:"))) {
+            throw IllegalArgumentException(
+                "invalid_request: reserved origin prefix in multisigned header client_id '$rawClientId'"
+            )
+        }
         if (!headerObj.containsKey("x5c")) {
             // we only support X509-certified keys, ignore others
             continue
@@ -384,9 +382,7 @@ private suspend fun parseMultisignedOpenID4VPRequest(
     require(requesterIdentities.isNotEmpty()) {
         "invalid_request: multisigned request contains no supported X.509 signatures"
     }
-    return Json.parseToJsonElementBounded(
-        payload.fromBase64Url().decodeToString()
-    ) as? JsonObject ?: throw IllegalArgumentException("invalid_request: multisigned payload must be a JSON object")
+    return payloadObj
 }
 
 @OptIn(ExperimentalEncodingApi::class)

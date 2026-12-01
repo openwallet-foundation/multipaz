@@ -19,7 +19,6 @@ import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.Hpke
 import org.multipaz.crypto.JsonWebEncryption
-import org.multipaz.openid.OpenID4VP
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
@@ -72,9 +71,8 @@ class VerificationSession(
      * This method generates the DC request that contains DC-API-compatible requests from
      * the [requests] list:
      * - [DcIso18013Request] for use with "org-iso-mdoc" protocol, and/or
-     * - [DcOpenID4VPRequest] for use with "openid4vp-v1-signed" or "openid4vp-v1-unsigned"
-     *   protocols.
-     * - [DcOpenID4VPDraft24Request] for use with "openid4vp" protocol.
+     * - [DcOpenID4VPRequest] for use with "openid4vp-v1-signed", "openid4vp-v1-multisigned",
+     *   or "openid4vp-v1-unsigned" protocols.
      */
     fun getDcRequest(): JsonObject = buildJsonObject {
         putJsonArray("requests") {
@@ -99,12 +97,6 @@ class VerificationSession(
                         "openid4vp-v1-signed"
                     })
                     put("data", parsedRequest)
-                }
-            }
-            findOrNull<DcOpenID4VPDraft24Request>()?.let { request ->
-                addJsonObject {
-                    put("protocol", "openid4vp")
-                    put("data", Json.parseToJsonElementBounded(request.openID4VPRequest))
                 }
             }
         }
@@ -166,7 +158,6 @@ class VerificationSession(
             ?: throw IllegalArgumentException("'data' is missing or invalid in DC API response")
         return when (protocol) {
             "org-iso-mdoc" -> processDcIso18013Response(dcData)
-            "openid4vp" -> processDcOpenID4VPResponse(dcData, find<DcOpenID4VPDraft24Request>())
             "openid4vp-v1-unsigned",
             "openid4vp-v1-signed",
             "openid4vp-v1-multisigned" -> processDcOpenID4VPResponse(dcData, find<DcOpenID4VPRequest>())
@@ -203,18 +194,11 @@ class VerificationSession(
          * [VerificationSession.getDcRequest] method), use [VerificationSession.processDcResponse]
          * to process the response.
          *
-         * The request is generated with [OpenID4VP.Version.DRAFT_29]. The W3C DC API protocol
-         * value is `openid4vp-v1-signed` or `openid4vp-v1-unsigned` depending on whether the
-         * request is signed.
+         * The request is generated for OpenID4VP 1.0. The W3C DC API protocol value is
+         * `openid4vp-v1-signed`, `openid4vp-v1-multisigned`, or `openid4vp-v1-unsigned`
+         * depending on the request signing configuration.
          */
         DC_OPENID4VP,
-        /**
-         * Like [DC_OPENID4VP], but the request is generated with [OpenID4VP.Version.DRAFT_24]
-         * and emitted under the W3C DC API protocol value `openid4vp` regardless of signing.
-         * Produces a [DcOpenID4VPDraft24Request]; use [VerificationSession.processDcResponse]
-         * to process the response.
-         */
-        DC_OPENID4VP_DRAFT_24,
         /**
          * Generates [OpenID4VPUriSchemeRequest], use
          * [VerificationSession.processOpenID4VPUriSchemeResponse] to process the response.
@@ -319,7 +303,7 @@ class VerificationSession(
     }
 
     /**
-     * OpenID4VP request using W3C DC API, generated with [OpenID4VP.Version.DRAFT_29].
+     * OpenID4VP 1.0 request using W3C DC API.
      */
     data class DcOpenID4VPRequest(
         override val requestorId: String,
@@ -327,18 +311,6 @@ class VerificationSession(
         override val openID4VPRequest: String,
     ): OpenID4VPRequest() {
         override val requestType: RequestType get() = RequestType.DC_OPENID4VP
-    }
-
-    /**
-     * OpenID4VP request using W3C DC API, generated with [OpenID4VP.Version.DRAFT_24]. The W3C DC
-     * API protocol value is `openid4vp` regardless of whether the request is signed.
-     */
-    data class DcOpenID4VPDraft24Request(
-        override val requestorId: String,
-        override val responseEncryptionKey: EcPrivateKey?,
-        override val openID4VPRequest: String,
-    ): OpenID4VPRequest() {
-        override val requestType: RequestType get() = RequestType.DC_OPENID4VP_DRAFT_24
     }
 
     /**
@@ -471,20 +443,6 @@ class VerificationSession(
         val sessionTranscript = if (queryData.find { it is MdocQueryData } == null) {
             // No mdocs, session transcript is not needed
             null
-        } else if (request is DcOpenID4VPDraft24Request) {
-            // OpenID4VP Draft 24 over W3C DC API: handover info is [origin, clientId, nonce]
-            // where clientId is the request's client_id for signed requests and the synthetic
-            // `web-origin:<origin>` for unsigned requests.
-            val effectiveClientId = if (isSigned) {
-                jsonRequest["client_id"]!!.jsonPrimitive.content
-            } else {
-                "web-origin:${request.requestorId}"
-            }
-            VerificationUtil.vpSessionTranscriptDraft24(
-                origin = request.requestorId,
-                clientId = effectiveClientId,
-                nonce = nonceFromRequest
-            )
         } else {
             VerificationUtil.vpSessionTranscript(
                 encryptionPrivateKey = request.responseEncryptionKey,
@@ -495,11 +453,6 @@ class VerificationSession(
         }
         val expectedAudience = when (request) {
             is DcOpenID4VPRequest -> "origin:${request.requestorId}"
-            is DcOpenID4VPDraft24Request -> if (isSigned) {
-                jsonRequest["client_id"]!!.jsonPrimitive.content
-            } else {
-                "web-origin:${request.requestorId}"
-            }
             is OpenID4VPUriSchemeRequest -> request.requestorId
         }
         return OpenID4VPPresentmentRecord(

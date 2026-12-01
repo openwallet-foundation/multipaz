@@ -280,7 +280,6 @@ class OpenID4VPClaimSetsTest {
     private suspend fun runSdJwtClaimSetsCase(
         harness: DocumentStoreTestHarness,
         dcqlJson: String,
-        version: OpenID4VP.Version = OpenID4VP.Version.DRAFT_29,
         responseMode: OpenID4VP.ResponseMode = OpenID4VP.ResponseMode.DC_API,
         signRequest: Boolean = false,
         encryptResponse: Boolean = false,
@@ -316,7 +315,6 @@ class OpenID4VPClaimSetsTest {
         }
         val responseUri = if (responseMode == OpenID4VP.ResponseMode.DIRECT_POST) RESPONSE_URI else null
         val generated = OpenID4VP.generateRequest(
-            version = version,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = encKey?.publicKey,
@@ -335,7 +333,6 @@ class OpenID4VPClaimSetsTest {
         }
 
         val response = OpenID4VP.generateResponse(
-            version = version,
             preselectedDocuments = emptyList(),
             source = sourceWithConsent.source,
             appId = null,
@@ -354,15 +351,11 @@ class OpenID4VPClaimSetsTest {
             response.response
         }
         val vpTokenMap = vpTokenContainer["vp_token"]!!.jsonObject
-        val compactToken = when (version) {
-            OpenID4VP.Version.DRAFT_29 -> vpTokenMap["pid"]!!.jsonArray[0].jsonPrimitive.content
-            OpenID4VP.Version.DRAFT_24 -> vpTokenMap["pid"]!!.jsonPrimitive.content
-        }
+        val compactToken = vpTokenMap["pid"]!!.jsonArray[0].jsonPrimitive.content
 
-        val expectedAudience = when {
-            version == OpenID4VP.Version.DRAFT_29 && responseMode == OpenID4VP.ResponseMode.DC_API -> "origin:$ORIGIN"
-            signRequest -> CLIENT_ID
-            else -> "web-origin:$ORIGIN"
+        val expectedAudience = when (responseMode) {
+            OpenID4VP.ResponseMode.DC_API -> "origin:$ORIGIN"
+            OpenID4VP.ResponseMode.DIRECT_POST -> CLIENT_ID
         }
         if (keyless) {
             val sdJwt = SdJwt.fromCompactSerialization(compactToken)
@@ -423,26 +416,23 @@ class OpenID4VPClaimSetsTest {
             }
         """.trimIndent()
 
-        for (version in listOf(OpenID4VP.Version.DRAFT_29, OpenID4VP.Version.DRAFT_24)) {
-            for (encryptResponse in listOf(false, true)) {
-                val harness = DocumentStoreTestHarness()
-                harness.initialize()
-                provisionPidSdJwtVc(harness, includeAgeOver18 = true)
+        for (encryptResponse in listOf(false, true)) {
+            val harness = DocumentStoreTestHarness()
+            harness.initialize()
+            provisionPidSdJwtVc(harness, includeAgeOver18 = true)
 
-                val (consentPaths, eventPaths, token) = runSdJwtClaimSetsCase(
-                    harness = harness,
-                    dcqlJson = dcqlWithSingleClaimSet,
-                    version = version,
-                    responseMode = OpenID4VP.ResponseMode.DC_API,
-                    signRequest = false,
-                    encryptResponse = encryptResponse,
-                )
-                assertEquals(listOf(listOf("age_over_18")), consentPaths)
-                assertEquals(listOf(listOf("age_over_18")), eventPaths)
-                val rawDisclosures = decodeRawDisclosures(token)
-                assertEquals(listOf("age_over_18"), rawDisclosures.map { it[1].jsonPrimitive.content })
-                assertEquals(true, rawDisclosures.single()[2].jsonPrimitive.boolean)
-            }
+            val (consentPaths, eventPaths, token) = runSdJwtClaimSetsCase(
+                harness = harness,
+                dcqlJson = dcqlWithSingleClaimSet,
+                responseMode = OpenID4VP.ResponseMode.DC_API,
+                signRequest = false,
+                encryptResponse = encryptResponse,
+            )
+            assertEquals(listOf(listOf("age_over_18")), consentPaths)
+            assertEquals(listOf(listOf("age_over_18")), eventPaths)
+            val rawDisclosures = decodeRawDisclosures(token)
+            assertEquals(listOf("age_over_18"), rawDisclosures.map { it[1].jsonPrimitive.content })
+            assertEquals(true, rawDisclosures.single()[2].jsonPrimitive.boolean)
         }
 
         // Also verify signed direct_post and keyless SD-JWT VC with require_cryptographic_holder_binding=false
@@ -452,7 +442,6 @@ class OpenID4VPClaimSetsTest {
         val (signedConsent, signedEvent, signedToken) = runSdJwtClaimSetsCase(
             harness = signedHarness,
             dcqlJson = dcqlWithSingleClaimSet,
-            version = OpenID4VP.Version.DRAFT_29,
             responseMode = OpenID4VP.ResponseMode.DIRECT_POST,
             signRequest = true,
             encryptResponse = false,
@@ -620,7 +609,6 @@ class OpenID4VPClaimSetsTest {
         val sourceWithConsent = createSource(harness)
         val nonce = Random.nextBytes(16).toBase64Url()
         val request = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -630,7 +618,6 @@ class OpenID4VPClaimSetsTest {
             dcqlQuery = dcql,
         )
         val response = OpenID4VP.generateResponse(
-            version = OpenID4VP.Version.DRAFT_29,
             preselectedDocuments = emptyList(),
             source = sourceWithConsent.source,
             appId = null,
@@ -763,7 +750,6 @@ class OpenID4VPClaimSetsTest {
 
         val nonce = Random.nextBytes(16).toBase64Url()
         val request1 = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -773,7 +759,6 @@ class OpenID4VPClaimSetsTest {
             dcqlQuery = dcqlPreferOneAttr,
         )
         val response1 = OpenID4VP.generateResponse(
-            version = OpenID4VP.Version.DRAFT_29,
             preselectedDocuments = emptyList(),
             source = sourceWithConsent.source,
             appId = null,
@@ -821,7 +806,6 @@ class OpenID4VPClaimSetsTest {
             """.trimIndent()
         ).jsonObject
         val request2 = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -831,7 +815,6 @@ class OpenID4VPClaimSetsTest {
             dcqlQuery = dcqlFallbackToOneAttr,
         )
         val response2 = OpenID4VP.generateResponse(
-            version = OpenID4VP.Version.DRAFT_29,
             preselectedDocuments = emptyList(),
             source = sourceWithConsent.source,
             appId = null,
@@ -871,7 +854,6 @@ class OpenID4VPClaimSetsTest {
             """.trimIndent()
         ).jsonObject
         val request3 = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -882,8 +864,7 @@ class OpenID4VPClaimSetsTest {
         )
         assertFailsWith<PresentmentCannotSatisfyRequestException> {
             OpenID4VP.generateResponse(
-                version = OpenID4VP.Version.DRAFT_29,
-                preselectedDocuments = emptyList(),
+                    preselectedDocuments = emptyList(),
                 source = sourceWithConsent.source,
                 appId = null,
                 origin = ORIGIN,
@@ -950,7 +931,6 @@ class OpenID4VPClaimSetsTest {
 
         val nonce = Random.nextBytes(16).toBase64Url()
         val request = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -962,8 +942,7 @@ class OpenID4VPClaimSetsTest {
 
         val response = withContext(promptModel) {
             OpenID4VP.generateResponse(
-                version = OpenID4VP.Version.DRAFT_29,
-                preselectedDocuments = emptyList(),
+                    preselectedDocuments = emptyList(),
                 source = sourceWithConsent.source,
                 appId = null,
                 origin = ORIGIN,

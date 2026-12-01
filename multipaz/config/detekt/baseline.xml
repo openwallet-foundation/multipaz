@@ -79,7 +79,6 @@
     <ID>UndocumentedPublicClass:NoRecordStorageException.kt$NoRecordStorageException : StorageException</ID>
     <ID>UndocumentedPublicClass:OpenID4VP.kt$OpenID4VP</ID>
     <ID>UndocumentedPublicClass:OpenID4VP.kt$OpenID4VP$ResponseMode</ID>
-    <ID>UndocumentedPublicClass:OpenID4VP.kt$OpenID4VP$Version</ID>
     <ID>UndocumentedPublicClass:OriginInfoDomain.kt$OriginInfoDomain : OriginInfo</ID>
     <ID>UndocumentedPublicClass:PassphrasePromptDialogModel.kt$PassphrasePromptDialogModel$DialogType : DialogType</ID>
     <ID>UndocumentedPublicClass:PromptDialogModel.kt$PromptDialogModel$DialogType&lt;out PromptDialogModelT: PromptDialogModel&lt;*,*>></ID>
@@ -468,8 +467,6 @@
     <ID>UndocumentedPublicProperty:NfcTransportMdoc.kt$NfcTransportMdoc.NfcError$val status: Int</ID>
     <ID>UndocumentedPublicProperty:OpenID4VP.kt$OpenID4VP.ResponseMode$DC_API</ID>
     <ID>UndocumentedPublicProperty:OpenID4VP.kt$OpenID4VP.ResponseMode$DIRECT_POST</ID>
-    <ID>UndocumentedPublicProperty:OpenID4VP.kt$OpenID4VP.Version$DRAFT_24</ID>
-    <ID>UndocumentedPublicProperty:OpenID4VP.kt$OpenID4VP.Version$DRAFT_29</ID>
     <ID>UndocumentedPublicProperty:OriginInfoDomain.kt$OriginInfoDomain$val domain: String</ID>
     <ID>UndocumentedPublicProperty:OriginInfoDomain.kt$OriginInfoDomain.Companion$const val CAT = 1L</ID>
     <ID>UndocumentedPublicProperty:OriginInfoDomain.kt$OriginInfoDomain.Companion$const val TYPE = 1L</ID>

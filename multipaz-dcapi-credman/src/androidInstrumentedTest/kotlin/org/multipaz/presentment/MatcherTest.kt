@@ -100,7 +100,6 @@ class MatcherTest {
     ): String
 
     suspend fun testMatcherDcql(
-        version: OpenID4VP.Version,
         signRequest: Boolean,
         encryptionKey: EcPrivateKey?,
         harnessInitializer: suspend (harness: DocumentStoreTestHarness) -> Unit,
@@ -111,7 +110,6 @@ class MatcherTest {
         transformRequestData: (requestData: JsonObject) -> JsonObject = { it },
     ): String {
         return testMatcherDcql(
-            version = version,
             signRequest = signRequest,
             encryptionKey = encryptionKey,
             harnessInitializer = harnessInitializer,
@@ -124,7 +122,6 @@ class MatcherTest {
     }
 
     suspend fun testMatcherDcql(
-        version: OpenID4VP.Version,
         signRequest: Boolean,
         encryptionKey: EcPrivateKey?,
         harnessInitializer: suspend (harness: DocumentStoreTestHarness) -> Unit,
@@ -163,7 +160,6 @@ class MatcherTest {
         }
 
         val requestData = OpenID4VP.generateRequest(
-            version = version,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = encryptionKey?.publicKey,
@@ -178,15 +174,12 @@ class MatcherTest {
             dcqlQuery = Json.decodeFromString(JsonObject.serializer(), dcql),
             jsonTransactionData = jsonTransactionData
         )
-        val protocolName = when (version) {
-            OpenID4VP.Version.DRAFT_24 -> "openid4vp"
-            OpenID4VP.Version.DRAFT_29 -> if (multisign) {
-                "openid4vp-v1-multisigned"
-            } else if (signRequest) {
-                "openid4vp-v1-signed"
-            } else {
-                "openid4vp-v1-unsigned"
-            }
+        val protocolName = if (multisign) {
+            "openid4vp-v1-multisigned"
+        } else if (signRequest) {
+            "openid4vp-v1-signed"
+        } else {
+            "openid4vp-v1-unsigned"
         }
 
         val credentialDatabase = calculateCredentialDatabase(
@@ -323,7 +316,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mDL_simple() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -366,7 +358,6 @@ class MatcherTest {
         )
         for ((placement, transformRequestData) in placements) {
             val matcherResult = testMatcherDcql(
-                version = OpenID4VP.Version.DRAFT_29,
                 signRequest = true,
                 encryptionKey = null,
                 harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -408,7 +399,6 @@ class MatcherTest {
     fun testMatcher_OpenID4VP_multisigned_in_request_readerIdentifiers() = runTest {
         lateinit var readerKeyTriple: Triple<ByteString, ByteString, AsymmetricKey.X509Certified>
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -436,7 +426,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_request_not_a_jws() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = false,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -464,7 +453,7 @@ class MatcherTest {
     /**
      * When a request lists several protocols as alternatives, a document must still be offered for a
      * supported protocol even if a recognized-but-unsupported protocol is listed first. Here the mDL
-     * is exported for org-iso-mdoc only, and the request lists the (draft) openid4vp protocol before
+     * is exported for org-iso-mdoc only, and the request lists openid4vp-v1-unsigned before
      * org-iso-mdoc. The matcher must fall through to org-iso-mdoc and offer the mDL, instead of
      * stopping at the first recognized protocol (which matches no credential here).
      */
@@ -473,7 +462,7 @@ class MatcherTest {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
         harness.provisionStandardDocuments()
-        // The mDL is exported for the ISO mdoc protocol only, not the (draft) openid4vp protocol.
+        // The mDL is exported for the ISO mdoc protocol only, not the openid4vp-v1-unsigned protocol.
         harness.docMdl.setAndroidCredmanExchangeProtocols(listOf("org-iso-mdoc"))
 
         val dcql =
@@ -491,9 +480,8 @@ class MatcherTest {
 
         val nonce = Random.nextBytes(16).toBase64Url()
 
-        // First alternative: the (draft) openid4vp protocol (unsigned) — not supported by the mDL.
+        // First alternative: the openid4vp-v1-unsigned protocol — not supported by the mDL.
         val openid4vpData = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_24,
             origin = ORIGIN,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -542,9 +530,9 @@ class MatcherTest {
         var result = runMatcher(
             request = buildJsonObject {
                 putJsonArray("requests") {
-                    // (draft) openid4vp FIRST — recognized but matches no credential here
+                    // openid4vp-v1-unsigned FIRST — recognized but matches no credential here
                     addJsonObject {
-                        put("protocol", "openid4vp")
+                        put("protocol", "openid4vp-v1-unsigned")
                         put("data", openid4vpData)
                     }
                     // org-iso-mdoc SECOND — the mDL supports this
@@ -575,7 +563,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_sdjwt_simple() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -652,7 +639,6 @@ class MatcherTest {
                 }
             """.trimIndent().trim()
         val openid4vpResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -713,7 +699,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mDL_no_claims() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -742,7 +727,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_sdjwt_no_claims() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -775,7 +759,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_no_claims_with_document_text() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -807,7 +790,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mDL_or_PID() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -897,7 +879,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mDL_and_PID() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -984,7 +965,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_age_mdocs() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1089,7 +1069,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_IDs_and_MovieTickets() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1243,7 +1222,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_IDs_and_MovieTickets_alternative() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1461,7 +1439,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_ClaimSet_With_AgeOver() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1485,7 +1462,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_ClaimSet_With_AgeInYears() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1509,7 +1485,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_ClaimSet_With_BirthDate() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1533,7 +1508,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_ClaimSet_With_NoAgeInfo() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1626,7 +1600,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_complex_query() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1789,7 +1762,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_value_matching_mdoc_String() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1834,7 +1806,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_value_matching_mdoc_Int() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1879,7 +1850,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_value_matching_mdoc_Bool_True() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1924,7 +1894,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_value_matching_mdoc_Bool_False() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -1969,7 +1938,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_value_matching_sdjwt_String() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -2012,7 +1980,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_value_matching_sdjwt_Int() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -2088,7 +2055,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_value_matching_sdjwt_Bool_True() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -2131,7 +2097,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_value_matching_sdjwt_Bool_False() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -2678,7 +2643,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_ExchangeProtocols() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -3426,7 +3390,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mDL_trustedAuthorities_matching() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -3478,7 +3441,6 @@ class MatcherTest {
     fun testMatcher_OpenID4VP_mDL_trustedAuthorities_nonMatching() = runTest {
         val wrongSkiBase64Url = byteArrayOf(1, 2, 3, 4, 5).toBase64Url()
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -3598,7 +3560,6 @@ class MatcherTest {
 
         // 1. Query for Issuer 1 only
         val result1 = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = initializer,
@@ -3622,7 +3583,6 @@ class MatcherTest {
 
         // 2. Query for Issuer 2 only
         val result2 = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = initializer,
@@ -3646,7 +3606,6 @@ class MatcherTest {
 
         // 3. Query for both issuers
         val resultBoth = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = initializer,
@@ -3725,7 +3684,6 @@ class MatcherTest {
 
         // Match intermediate SKI
         val resultIntermediate = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = initializer,
@@ -3748,7 +3706,6 @@ class MatcherTest {
 
         // Match root SKI
         val resultRoot = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = initializer,
@@ -3771,7 +3728,6 @@ class MatcherTest {
 
         // Non-match with unrelated SKI
         val resultUnrelated = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = initializer,
@@ -3796,7 +3752,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_sdjwt_trustedAuthorities_matching() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -3843,7 +3798,6 @@ class MatcherTest {
     fun testMatcher_OpenID4VP_sdjwt_trustedAuthorities_nonMatching() = runTest {
         val wrongSkiBase64Url = byteArrayOf(1, 2, 3, 4, 5).toBase64Url()
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -3990,7 +3944,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mdoc_readerIdentifiers_matching() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4014,7 +3967,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mdoc_readerIdentifiers_nonMatching() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4037,7 +3989,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mdoc_readerIdentifiers_unsignedBlocked() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = false,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4061,7 +4012,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mdoc_readerIdentifiers_unsignedAllowed_whenEmpty() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = false,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4084,7 +4034,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_sdjwt_readerIdentifiers_matching() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4106,7 +4055,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_sdjwt_readerIdentifiers_nonMatching() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4127,7 +4075,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_sdjwt_readerIdentifiers_unsignedBlocked() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = false,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4152,7 +4099,6 @@ class MatcherTest {
 
         // 1. Match intermediate SKI
         val resultIntermediate = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4175,7 +4121,6 @@ class MatcherTest {
 
         // 2. Match root SKI
         val resultRoot = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4198,7 +4143,6 @@ class MatcherTest {
 
         // 3. Non-matching unrelated SKI
         val resultUnrelated = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4442,7 +4386,6 @@ class MatcherTest {
 
         // 1. Signed request matching mDL-Matching -> returns mDL-Matching and mDL-Public, not mDL-OtherReader
         val signedResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = initializer,
@@ -4454,7 +4397,6 @@ class MatcherTest {
 
         // 2. Unsigned request -> returns only mDL-Public
         val unsignedResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = false,
             encryptionKey = null,
             harnessInitializer = initializer,
@@ -4655,7 +4597,6 @@ class MatcherTest {
         """.trimIndent()
 
         val result = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = false,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4873,7 +4814,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_chv1_namespaceAuthorized() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4909,7 +4849,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_chv1_dataElementAuthorized() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4947,7 +4886,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_chv1_notKeyAuthorized() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -4976,7 +4914,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_chv1_noPortraitInDocument() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -5004,7 +4941,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_chv1_docTypeWithoutPortraitEquivalence() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -5031,7 +4967,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_nonChv1In23220_5_fails() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -5058,7 +4993,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_claimSets_chv1SupportedMatchesOption0() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -5101,7 +5035,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_claimSets_fallbackToPortrait() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -5145,7 +5078,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_claimSets_neitherSupportedFails() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -5751,7 +5683,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_sdjwt_array_claims() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -5912,7 +5843,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mdoc_omitClaims() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -5960,7 +5890,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mdoc_omitClaims_claimSets() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -6007,7 +5936,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_sdjwt_omitClaims() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -6071,7 +5999,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_sdjwt_omitClaims_allClaims() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -6155,7 +6082,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_mdoc_omitClaims_wrongDocType() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -6186,7 +6112,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_sdjwt_omitClaims_wrongVct() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
@@ -6248,7 +6173,6 @@ class MatcherTest {
     @Test
     fun testMatcher_OpenID4VP_sdjwt_multiple() = runTest {
         val matcherResult = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness -> harness.provisionStandardDocuments() },
@@ -6375,7 +6299,6 @@ class MatcherTest {
         Assert.assertEquals(
             "",
             testMatcherDcql(
-                version = OpenID4VP.Version.DRAFT_29,
                 signRequest = true,
                 encryptionKey = null,
                 harnessInitializer = initKeylessMdoc,
@@ -6385,7 +6308,6 @@ class MatcherTest {
         Assert.assertEquals(
             "",
             testMatcherDcql(
-                version = OpenID4VP.Version.DRAFT_29,
                 signRequest = true,
                 encryptionKey = null,
                 harnessInitializer = initKeylessMdoc,
@@ -6395,7 +6317,6 @@ class MatcherTest {
 
         // 2. OpenID4VP: require_cryptographic_holder_binding = false matches keyless mdoc
         val openidMatch = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = initKeylessMdoc,
@@ -6409,7 +6330,6 @@ class MatcherTest {
         Assert.assertEquals(
             "",
             testMatcherDcql(
-                version = OpenID4VP.Version.DRAFT_29,
                 signRequest = true,
                 encryptionKey = null,
                 harnessInitializer = initKeylessMdoc,
@@ -6504,7 +6424,6 @@ class MatcherTest {
         Assert.assertEquals(
             "",
             testMatcherDcql(
-                version = OpenID4VP.Version.DRAFT_29,
                 signRequest = true,
                 encryptionKey = null,
                 harnessInitializer = initKeylessSdJwt,
@@ -6514,7 +6433,6 @@ class MatcherTest {
         Assert.assertEquals(
             "",
             testMatcherDcql(
-                version = OpenID4VP.Version.DRAFT_29,
                 signRequest = true,
                 encryptionKey = null,
                 harnessInitializer = initKeylessSdJwt,
@@ -6524,7 +6442,6 @@ class MatcherTest {
 
         // 2. OpenID4VP: require_cryptographic_holder_binding = false matches keyless SD-JWT
         val openidMatch = testMatcherDcql(
-            version = OpenID4VP.Version.DRAFT_29,
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = initKeylessSdJwt,
@@ -6538,7 +6455,6 @@ class MatcherTest {
         Assert.assertEquals(
             "",
             testMatcherDcql(
-                version = OpenID4VP.Version.DRAFT_29,
                 signRequest = true,
                 encryptionKey = null,
                 harnessInitializer = initKeylessSdJwt,
@@ -6772,7 +6688,6 @@ class MatcherTest {
         Assert.assertEquals(
             "",
             testMatcherDcql(
-                version = OpenID4VP.Version.DRAFT_29,
                 signRequest = true,
                 encryptionKey = null,
                 harnessInitializer = initMdlHolder30,
