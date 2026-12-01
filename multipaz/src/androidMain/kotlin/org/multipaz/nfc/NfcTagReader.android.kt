@@ -7,6 +7,7 @@ import android.nfc.tech.IsoDep
 import android.os.Bundle
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,6 +101,7 @@ internal class NfcTagReaderAndroidImpl(
     private val disableReaderModeDelay: Duration = 5.seconds,
     private val pollInterval: Duration = 100.milliseconds,
     private val backgroundScope: CoroutineScope = CoroutineScope(Dispatchers.Default),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : NfcTagReader {
     private val lock = Any()
     private var disableReaderModeJob: Job? = null
@@ -127,7 +129,7 @@ internal class NfcTagReaderAndroidImpl(
         }
         try {
             while (
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     try {
                         checkConnected()
                     } catch (e: SecurityException) {
