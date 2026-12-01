@@ -42,6 +42,7 @@ import org.multipaz.presentment.PresentmentTelemetry
 import org.multipaz.presentment.digitalCredentialsPresentment
 import org.multipaz.prompt.AndroidPromptModel
 import org.multipaz.util.Logger
+import org.multipaz.util.parseToJsonElementBounded
 
 /**
  * Base class for activity used for Android Credential Manager presentments using the W3C Digital Credentials API.
@@ -142,7 +143,7 @@ abstract class CredentialManagerPresentmentActivity: FragmentActivity() {
             val origin = callingAppInfo.getOrigin(settings.privilegedAllowList)
                 ?: getAppOrigin(callingAppInfo.signingInfoCompat.signingCertificateHistory[0].toByteArray())
             val option = credentialRequest.credentialOptions[0] as GetDigitalCredentialOption
-            val json = Json.parseToJsonElement(option.requestJson).jsonObject
+            val json = Json.parseToJsonElementBounded(option.requestJson).jsonObject
             Logger.dJson(TAG, "Request Json", json)
             val selectionInfo = getSetSelection(credentialRequest)
                 ?: getSelection(credentialRequest)

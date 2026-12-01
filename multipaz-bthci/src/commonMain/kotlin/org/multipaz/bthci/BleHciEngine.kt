@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -14,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import org.multipaz.crypto.Crypto
@@ -252,6 +254,10 @@ internal class BleHciEngine(
         private set
 
     @Volatile
+    var randomAddress: ByteArray? = null
+        private set
+
+    @Volatile
     var totalNumLeAclDataPackets: Int = 8
         private set
 
@@ -397,6 +403,7 @@ internal class BleHciEngine(
         }
         val randAddrRsp = sendCommand(BleHciConstants.HCI_OP_LE_SET_RANDOM_ADDRESS, randomAddr)
         checkCommandStatus("HCI_LE_Set_Random_Address", randAddrRsp)
+        this.randomAddress = randomAddr
     }
 
     suspend fun sendCommand(
@@ -519,7 +526,9 @@ internal class BleHciEngine(
                     throw IOException("BLE connection handle 0x${connectionHandle.toString(16)} disconnected")
                 }
                 try {
-                    packetIo.writePacket(aclPacket)
+                    withContext(NonCancellable) {
+                        packetIo.writePacket(aclPacket)
+                    }
                 } catch (e: Exception) {
                     releaseAclCredits(1)
                     throw e
@@ -832,7 +841,7 @@ internal class BleHciEngine(
     /**
      * Flushes any in-flight ACL fragments (waiting for `HCI_Number_Of_Completed_Packets`), cleanly
      * terminates any active LE connections via `HCI_Disconnect` (`0x13` Remote User Terminated
-     * Connection), and—if [packetIo] keeps its descriptor open across sessions—executes `HCI_Reset`
+     * Connection), and—if [packetIo] requires a controller reset on close—executes `HCI_Reset`
      * and awaits `HCI_Command_Complete` before [close] runs.
      */
     suspend fun flushAndDisconnect(timeout: Duration = 500.milliseconds) {
@@ -861,7 +870,7 @@ internal class BleHciEngine(
                 disconnectWaiters.remove(handle)
             }
         }
-        if (packetIo.keepsDescriptorOpenOnClose && !closed) {
+        if (packetIo.requiresControllerResetOnClose && !closed) {
             try {
                 val resetRsp = sendCommand(BleHciConstants.HCI_OP_RESET, timeout = timeout)
                 if (resetRsp.isNotEmpty() && (resetRsp[0].toInt() and 0xFF) == 0x00) {

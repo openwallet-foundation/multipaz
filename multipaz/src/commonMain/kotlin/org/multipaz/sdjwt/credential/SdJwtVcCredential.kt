@@ -3,9 +3,13 @@ package org.multipaz.sdjwt.credential
 import kotlin.concurrent.Volatile
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.claim.JsonClaim
 import org.multipaz.credential.Credential
 import org.multipaz.crypto.X509CertChain
@@ -261,6 +265,77 @@ internal suspend fun SdJwtVcCredential.getCachedClaimsImpl(
     }
     return ret
 }
+
+internal val SD_JWT_VC_PROTOCOL_CLAIMS = setOf(
+    "iss",
+    "sub",
+    "aud",
+    "exp",
+    "nbf",
+    "iat",
+    "jti",
+    "cnf",
+    "vct",
+    "vct#integrity",
+    "status",
+)
+
+/**
+ * Computes any claims revealed on the wire by filtering this SD-JWT VC to [requestedPaths] that
+ * are not already covered by [requestedPaths] and are not clear protocol envelope claims.
+ */
+internal suspend fun SdJwtVcCredential.computeAdditionalDisclosedClaims(
+    requestedPaths: List<JsonArray>,
+    documentTypeRepository: DocumentTypeRepository?,
+    locales: List<String> = emptyList(),
+): List<JsonClaim> {
+    val sdJwt = SdJwt.fromCompactSerialization(issuerProvidedData.decodeToString())
+    val filterResult = sdJwt.filterWithRevealedClaims(requestedPaths)
+    val credential = this as? Credential
+    val claimDescriptions = credential?.document?.openID4VCIClaimDescriptions ?: emptyList()
+    val dt = documentTypeRepository?.getDocumentTypeForJson(vct)
+        ?: otherVcts.firstNotNullOfOrNull { documentTypeRepository?.getDocumentTypeForJson(it) }
+        ?: credential?.document?.getDocumentType(locales)
+
+    val additional = mutableListOf<JsonClaim>()
+    for (revealed in filterResult.revealedClaims) {
+        val topKey = (revealed.path.firstOrNull() as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (!revealed.fromDisclosure && topKey in SD_JWT_VC_PROTOCOL_CLAIMS) {
+            continue
+        }
+        if (requestedPaths.any { SdJwt.requestedPathCovers(it, revealed.path) }) {
+            continue
+        }
+        val attributeIdentifier = revealed.path
+            .filter { it is JsonPrimitive && it.isString }
+            .joinToString(".") { it.jsonPrimitive.content }
+        val attribute = dt?.jsonDocumentType?.getDocumentAttribute(attributeIdentifier)
+        val displayName = attribute?.displayName
+            ?: claimDescriptions.findDisplayName(revealed.path, locales)
+            ?: claimDescriptions.findDisplayName(revealed.path.withWildcardIndices(), locales)
+            ?: revealed.path.joinToString(".") { it.jsonPrimitive.content }
+        additional.add(
+            JsonClaim(
+                displayName = displayName,
+                attribute = attribute,
+                vct = vct,
+                claimPath = revealed.path,
+                value = revealed.value,
+            )
+        )
+    }
+    return additional
+}
+
+private fun JsonArray.withWildcardIndices(): JsonArray = JsonArray(
+    map { element ->
+        if (element is JsonPrimitive && !element.isString) {
+            JsonNull
+        } else {
+            element
+        }
+    }
+)
 
 /**
  * Validates candidate issuer-provided static authentication data against this SD-JWT VC credential.

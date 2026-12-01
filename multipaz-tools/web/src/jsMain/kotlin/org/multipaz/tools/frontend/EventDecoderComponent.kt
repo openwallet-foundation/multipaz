@@ -13,6 +13,7 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
 import org.multipaz.cbor.DataItem
+import org.multipaz.claim.JsonClaim
 import org.multipaz.crypto.X509Cert
 import org.multipaz.eventlogger.Event
 import org.multipaz.eventlogger.EventPresentment
@@ -871,7 +872,33 @@ private fun react.ChildrenBuilder.renderEventPresentmentSection(ev: EventPresent
                         +"Document: ${docReq.documentName ?: docReq.documentId}"
                     }
 
-                    if (docReq.claims.isNotEmpty()) {
+                    if (docReq.disclosedClaims.isNotEmpty()) {
+                        val retainedDisclosed = docReq.retainedDisclosedClaims.toSet()
+                        val claimRows = docReq.claims.map { (requestedClaim, claim) ->
+                            Triple(
+                                if (requestedClaim is MdocRequestedClaim) {
+                                    requestedClaim.namespaceName
+                                } else {
+                                    requestedClaim.id ?: ""
+                                },
+                                if (requestedClaim is MdocRequestedClaim) {
+                                    requestedClaim.dataElementName
+                                } else {
+                                    claim.displayName
+                                },
+                                if (requestedClaim is MdocRequestedClaim) {
+                                    requestedClaim.intentToRetain
+                                } else {
+                                    false
+                                },
+                            )
+                        } + docReq.additionalDisclosedClaims.map { claim ->
+                            Triple(
+                                if (claim is JsonClaim) claim.vct else "",
+                                claim.displayName,
+                                claim in retainedDisclosed,
+                            )
+                        }
                         table {
                             css { width = 100.pct; borderCollapse = BorderCollapse.collapse }
                             thead {
@@ -882,11 +909,7 @@ private fun react.ChildrenBuilder.renderEventPresentmentSection(ev: EventPresent
                                 }
                             }
                             tbody {
-                                docReq.claims.forEach { (requestedClaim, claim) ->
-                                    val ns = if (requestedClaim is MdocRequestedClaim) requestedClaim.namespaceName else (requestedClaim.id ?: "")
-                                    val element = if (requestedClaim is MdocRequestedClaim) requestedClaim.dataElementName else claim.displayName
-                                    val retain = if (requestedClaim is MdocRequestedClaim) requestedClaim.intentToRetain else false
-
+                                claimRows.forEach { (ns, element, retain) ->
                                     tr {
                                         td { css { color = Color("#cbd5e1"); padding = 8.px; fontSize = 13.px }; +ns }
                                         td { css { color = Color("#f1f5f9"); padding = 8.px; fontSize = 13.px; fontWeight = FontWeight.bold }; +element }

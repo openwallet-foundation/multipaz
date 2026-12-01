@@ -3,6 +3,7 @@ package org.multipaz.sdjwt
 import kotlinx.coroutines.test.runTest
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -18,24 +19,37 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import org.multipaz.asn1.ASN1Integer
 import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
-import org.multipaz.crypto.AsymmetricKey
+import org.multipaz.crypto.JsonWebEncryption
+import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.RsaPublicKey
 import org.multipaz.crypto.SignatureVerificationException
+import org.multipaz.crypto.X500Name
+import org.multipaz.crypto.X509Cert
+import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.sdjwt.DisclosureMetadata.Companion.listOfArrayDisclosures
+import org.multipaz.util.DEFAULT_MAX_JSON_DEPTH
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import org.multipaz.webtoken.buildJwt
+import org.multipaz.webtoken.validateJwt
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
 
 class SdJwtTest {
     companion object {
@@ -3246,4 +3260,1038 @@ class SdJwtTest {
         }
     }
 
+    @Test
+    fun testRejectUnsupportedCritHeaderInIssuerAndKbJwt() = runTest {
+        val issuerPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val holderPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val issuerKey = AsymmetricKey.anonymous(issuerPrivKey, Algorithm.ES256)
+        val holderKey = AsymmetricKey.anonymous(holderPrivKey, Algorithm.ES256)
+        val now = Clock.System.now()
+        val nonce = "test-nonce"
+        val audience = "https://verifier.example"
+
+        val disclosure = """["salt_crit_1234567890","given_name","Erika"]"""
+            .encodeToByteArray()
+            .toBase64Url()
+        val disclosureDigest = Crypto.digest(
+            Algorithm.SHA256,
+            disclosure.encodeToByteArray()
+        ).toBase64Url()
+
+        suspend fun buildIssuerSdJwt(includeCrit: Boolean): SdJwt {
+            val jws = buildJwt(
+                type = "dc+sd-jwt",
+                key = issuerKey,
+                header = {
+                    if (includeCrit) {
+                        putJsonArray("crit") { add("urn:example:never-understood") }
+                    }
+                    put("urn:example:never-understood", true)
+                },
+                creationTime = now,
+            ) {
+                put("iss", "https://issuer.example")
+                put("_sd_alg", "sha-256")
+                putJsonArray("_sd") { add(disclosureDigest) }
+                put("cnf", buildJsonObject { put("jwk", holderPrivKey.publicKey.toJwk()) })
+            }
+            return SdJwt.fromCompactSerialization("$jws~$disclosure~")
+        }
+
+        suspend fun buildKbPresentation(sdJwt: SdJwt, includeCritInKb: Boolean): SdJwtKb {
+            val sdHash = Crypto.digest(
+                Algorithm.SHA256,
+                sdJwt.compactSerialization.encodeToByteArray()
+            ).toBase64Url()
+            val kbJwt = buildJwt(
+                type = "kb+jwt",
+                key = holderKey,
+                header = {
+                    if (includeCritInKb) {
+                        putJsonArray("crit") { add("urn:example:never-understood") }
+                    }
+                    put("urn:example:never-understood", true)
+                },
+                creationTime = now,
+            ) {
+                put("nonce", nonce)
+                put("aud", audience)
+                put("sd_hash", sdHash)
+            }
+            return SdJwtKb.fromCompactSerialization(sdJwt.compactSerialization + kbJwt)
+        }
+
+        // Control ("repaired"): same extension header present without `crit` is accepted
+        val controlSdJwt = buildIssuerSdJwt(includeCrit = false)
+        val controlKb = buildKbPresentation(controlSdJwt, includeCritInKb = false)
+        val processed = controlKb.verify(
+            issuerKey = issuerPrivKey.publicKey,
+            checkNonce = { it == nonce },
+            checkAudience = { it == audience },
+            checkCreationTime = { true },
+        )
+        assertEquals("Erika", processed["given_name"]!!.jsonPrimitive.content)
+
+        // Case 1 (`issuer-crit`): unsupported `crit` in issuer-signed JWT must be rejected
+        val issuerCritSdJwt = buildIssuerSdJwt(includeCrit = true)
+        assertFailsWith<SignatureVerificationException> {
+            issuerCritSdJwt.verify(issuerPrivKey.publicKey)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            issuerCritSdJwt.verify(null)
+        }
+        val issuerCritKb = buildKbPresentation(issuerCritSdJwt, includeCritInKb = false)
+        assertFailsWith<SignatureVerificationException> {
+            issuerCritKb.verify(
+                issuerKey = issuerPrivKey.publicKey,
+                checkNonce = { it == nonce },
+                checkAudience = { it == audience },
+                checkCreationTime = { true },
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            issuerCritKb.verify(
+                issuerKey = null,
+                checkNonce = { it == nonce },
+                checkAudience = { it == audience },
+                checkCreationTime = { true },
+            )
+        }
+
+        // Case 2 (`kb-crit`): unsupported `crit` in Key Binding JWT must be rejected
+        val kbCritPresentation = buildKbPresentation(controlSdJwt, includeCritInKb = true)
+        assertFailsWith<SignatureVerificationException> {
+            kbCritPresentation.verify(
+                issuerKey = issuerPrivKey.publicKey,
+                checkNonce = { it == nonce },
+                checkAudience = { it == audience },
+                checkCreationTime = { true },
+            )
+        }
+    }
+
+    private suspend fun signRawEs256Jws(
+        privKey: EcPrivateKey,
+        headerJson: String,
+        bodyJson: String,
+    ): String {
+        val headerB64 = headerJson.encodeToByteArray().toBase64Url()
+        val bodyB64 = bodyJson.encodeToByteArray().toBase64Url()
+        val sig = Crypto.sign(
+            key = privKey,
+            signatureAlgorithm = Algorithm.ES256,
+            message = "$headerB64.$bodyB64".encodeToByteArray(),
+        )
+        return "$headerB64.$bodyB64.${sig.toCoseEncoded().toBase64Url()}"
+    }
+
+    private fun nestedObjectJsonString(depth: Int, leaf: String = "\"ok\""): String {
+        val sb = StringBuilder()
+        repeat(depth) { sb.append("{\"a\":") }
+        sb.append(leaf)
+        repeat(depth) { sb.append('}') }
+        return sb.toString()
+    }
+
+    private fun nestedArrayJsonString(depth: Int, leaf: String = "\"ok\""): String {
+        val sb = StringBuilder()
+        repeat(depth) { sb.append('[') }
+        sb.append(leaf)
+        repeat(depth) { sb.append(']') }
+        return sb.toString()
+    }
+
+    private fun buildDeepJsonObject(depth: Int): JsonObject {
+        var current: JsonObject = buildJsonObject { put("leaf", "ok") }
+        repeat(depth - 1) {
+            val child = current
+            current = buildJsonObject { put("a", child) }
+        }
+        return current
+    }
+
+    private suspend fun buildChainedObjectDisclosures(chainLength: Int): Pair<List<String>, String> {
+        val leafSalt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+        val leafDisc = """["$leafSalt","leaf","ok"]""".encodeToByteArray().toBase64Url()
+        val disclosures = mutableListOf(leafDisc)
+        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteArray()).toBase64Url()
+        for (i in 1 until chainLength) {
+            val salt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+            val disc = """["$salt","k$i",{"_sd":["$prevDigest"]}]"""
+                .encodeToByteArray()
+                .toBase64Url()
+            disclosures.add(disc)
+            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+        }
+        return Pair(disclosures, prevDigest)
+    }
+
+    private suspend fun buildChainedArrayDisclosures(chainLength: Int): Pair<List<String>, String> {
+        val leafSalt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+        val leafDisc = """["$leafSalt","ok"]""".encodeToByteArray().toBase64Url()
+        val disclosures = mutableListOf(leafDisc)
+        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteArray()).toBase64Url()
+        for (i in 1 until chainLength) {
+            val salt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+            val disc = """["$salt",[{"...":"$prevDigest"}]]"""
+                .encodeToByteArray()
+                .toBase64Url()
+            disclosures.add(disc)
+            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+        }
+        return Pair(disclosures, prevDigest)
+    }
+
+    @Test
+    fun testShallowNestingAndChainedDisclosuresPositiveControl() = runTest {
+        val now = Clock.System.now()
+        val issuerPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val holderPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val delegatePrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val issuerCert = X509Cert.Builder(
+            publicKey = issuerPrivKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(issuerPrivKey, Algorithm.ES256),
+            serialNumber = ASN1Integer(1L),
+            subject = X500Name.fromName("CN=Shallow Issuer"),
+            issuer = X500Name.fromName("CN=Shallow Issuer"),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+        ).setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE)).build()
+        val issuerKey = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(issuerCert)),
+            privateKey = issuerPrivKey,
+        )
+
+        val (objDiscs, rootObjDigest) = buildChainedObjectDisclosures(chainLength = 5)
+        val (arrDiscs, rootArrDigest) = buildChainedArrayDisclosures(chainLength = 5)
+        val allDiscs = objDiscs + arrDiscs
+
+        val jws = buildJwt(
+            type = "dc+sd-jwt",
+            key = issuerKey,
+            creationTime = now,
+            expiresIn = 10.days,
+        ) {
+            put("iss", "https://issuer.example")
+            put("vct", "urn:example:vct")
+            put("_sd_alg", "sha-256")
+            putJsonArray("_sd") { add(rootObjDigest) }
+            putJsonArray("arr") { add(buildJsonObject { put("...", rootArrDigest) }) }
+            put("nested", buildDeepJsonObject(5))
+            put("cnf", buildJsonObject { put("jwk", holderPrivKey.publicKey.toJwk()) })
+        }
+        val compact = "$jws~${allDiscs.joinToString("~")}~"
+
+        val sdJwt = SdJwt.fromCompactSerialization(compact)
+        assertTrue(sdJwt.verify(issuerPrivKey.publicKey).containsKey("k4"))
+        assertEquals(allDiscs.size, sdJwt.filter { _, _ -> true }.disclosures.size)
+        val valResult = sdJwt.validate(now = now)
+        assertFalse(valResult.hasErrors, "Unexpected validation errors: ${valResult.errors}")
+        val vcValResult = sdJwt.validateVc(expectedVct = "urn:example:vct", now = now)
+        assertFalse(vcValResult.hasErrors, "Unexpected VC validation errors: ${vcValResult.errors}")
+        assertTrue(SdJwt.resolveDisclosures(sdJwt.jwtBody, sdJwt.disclosures).containsKey("k4"))
+
+        val kb = sdJwt.present(
+            signingKey = AsymmetricKey.anonymous(holderPrivKey, Algorithm.ES256),
+            nonce = "shallow-nonce",
+            audience = "https://verifier.example",
+            creationTime = now,
+        )
+        assertTrue(
+            kb.verify(
+                issuerKey = issuerPrivKey.publicKey,
+                checkNonce = { it == "shallow-nonce" },
+                checkAudience = { it == "https://verifier.example" },
+                checkCreationTime = { true },
+            ).containsKey("k4")
+        )
+
+        val delegated = sdJwt.delegate(
+            signingKey = AsymmetricKey.anonymous(holderPrivKey, Algorithm.ES256),
+            nonce = "del-nonce",
+            audience = "https://agent.example",
+            delegatePayloads = listOf(
+                DelegatePayload.Clear(
+                    buildJsonObject {
+                        put("scope", "read")
+                        put("cnf", buildJsonObject { put("jwk", delegatePrivKey.publicKey.toJwk()) })
+                    }
+                )
+            ),
+            creationTime = now,
+        ).present(
+            signingKey = AsymmetricKey.anonymous(delegatePrivKey, Algorithm.ES256),
+            nonce = "final-nonce",
+            audience = "https://merchant.example",
+            creationTime = now,
+        )
+        assertTrue(
+            delegated.verify(
+                issuerKey = issuerPrivKey.publicKey,
+                checkNonce = { it == "final-nonce" },
+                checkAudience = { it == "https://merchant.example" },
+                checkCreationTime = { true },
+            ).rootPayload.containsKey("k4")
+        )
+    }
+
+    @Test
+    fun testDeepJsonAndChainedDisclosuresRejected() = runTest {
+        val now = Clock.System.now()
+        val issuerPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val holderPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val issuerKey = AsymmetricKey.anonymous(issuerPrivKey, Algorithm.ES256)
+        val issuerCert = X509Cert.Builder(
+            publicKey = issuerPrivKey.publicKey,
+            signingKey = issuerKey,
+            serialNumber = ASN1Integer(2L),
+            subject = X500Name.fromName("CN=Test Issuer"),
+            issuer = X500Name.fromName("CN=Test Issuer"),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+        ).setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE)).build()
+        val x5cJson = X509CertChain(listOf(issuerCert)).toX5c(excludeRoot = false).toString()
+
+        val validIssuerHeader = """{"alg":"ES256","typ":"dc+sd-jwt","x5c":$x5cJson}"""
+        val validIssuerBody = """{"iss":"https://issuer.example","vct":"urn:example:vct"}"""
+        val validKbHeader = """{"alg":"ES256","typ":"kb+jwt"}"""
+
+        // 1. Deep JSON objects & arrays (101 and 4,000 levels) in header, payload, disclosures, and KB-JWT
+        for (depth in listOf(DEFAULT_MAX_JSON_DEPTH + 1, 4_000)) {
+            val deepObj = nestedObjectJsonString(depth)
+            val deepArr = nestedArrayJsonString(depth)
+
+            for (deepExpr in listOf(deepObj, deepArr)) {
+                // Deep payload
+                val deepPayloadJws = signRawEs256Jws(
+                    issuerPrivKey,
+                    validIssuerHeader,
+                    """{"iss":"https://issuer.example","d":$deepExpr}""",
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    SdJwt.fromCompactSerialization("$deepPayloadJws~")
+                }
+                assertTrue(SdJwt.validate("$deepPayloadJws~").hasErrors)
+
+                // Deep header (eager rejection in fromCompactSerialization)
+                val deepHeaderJws = signRawEs256Jws(
+                    issuerPrivKey,
+                    """{"alg":"ES256","typ":"dc+sd-jwt","d":$deepExpr}""",
+                    validIssuerBody,
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    SdJwt.fromCompactSerialization("$deepHeaderJws~")
+                }
+                assertTrue(SdJwt.validate("$deepHeaderJws~").hasErrors)
+
+                // Deep disclosure value
+                val deepDisc = """["salt_deep_1234567890","claim",$deepExpr]"""
+                    .encodeToByteArray()
+                    .toBase64Url()
+                val deepDiscDigest = Crypto.digest(Algorithm.SHA256, deepDisc.encodeToByteArray()).toBase64Url()
+                val sdJwtWithDeepDisc = SdJwt.fromCompactSerialization(
+                    signRawEs256Jws(
+                        issuerPrivKey,
+                        validIssuerHeader,
+                        """{"iss":"https://issuer.example","vct":"urn:example:vct","_sd_alg":"sha-256","_sd":["$deepDiscDigest"]}""",
+                    ) + "~$deepDisc~"
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    sdJwtWithDeepDisc.verify(issuerPrivKey.publicKey)
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    sdJwtWithDeepDisc.filter { _, _ -> true }
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    SdJwt.resolveDisclosures(sdJwtWithDeepDisc.jwtBody, sdJwtWithDeepDisc.disclosures)
+                }
+                assertTrue(sdJwtWithDeepDisc.validate().hasErrors)
+
+                // Deep KB-JWT header and body (eager rejection in SdJwtKb.fromCompactSerialization)
+                val baseSdJwt = SdJwt.create(
+                    issuerKey = issuerKey,
+                    kbKey = holderPrivKey.publicKey,
+                    claims = buildJsonObject { put("given_name", "Erika") },
+                    nonSdClaims = buildJsonObject { put("iss", "https://issuer.example") },
+                    creationTime = now,
+                )
+                val sdHash = Crypto.digest(
+                    Algorithm.SHA256,
+                    baseSdJwt.compactSerialization.encodeToByteArray(),
+                ).toBase64Url()
+                val deepKbHeaderJws = signRawEs256Jws(
+                    holderPrivKey,
+                    """{"alg":"ES256","typ":"kb+jwt","d":$deepExpr}""",
+                    """{"nonce":"n","aud":"a","sd_hash":"$sdHash"}""",
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    SdJwtKb.fromCompactSerialization(baseSdJwt.compactSerialization + deepKbHeaderJws)
+                }
+
+                val deepKbBodyJws = signRawEs256Jws(
+                    holderPrivKey,
+                    validKbHeader,
+                    """{"nonce":"n","aud":"a","sd_hash":"$sdHash","d":$deepExpr}""",
+                )
+                assertFailsWith<IllegalArgumentException> {
+                    SdJwtKb.fromCompactSerialization(baseSdJwt.compactSerialization + deepKbBodyJws)
+                }
+            }
+        }
+
+        // 2. Chained shallow disclosures exceeding DEFAULT_MAX_JSON_DEPTH (120 levels of depth-3)
+        val certifiedIssuer = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(issuerCert)),
+            privateKey = issuerPrivKey,
+        )
+        val (objDiscs, rootObjDigest) = buildChainedObjectDisclosures(120)
+        val chainedObjJws = buildJwt(
+            type = "dc+sd-jwt",
+            key = certifiedIssuer,
+            creationTime = now,
+            expiresIn = 10.days,
+        ) {
+            put("iss", "https://issuer.example")
+            put("vct", "urn:example:vct")
+            put("_sd_alg", "sha-256")
+            putJsonArray("_sd") { add(rootObjDigest) }
+        }
+        val chainedObjSdJwt = SdJwt.fromCompactSerialization("$chainedObjJws~${objDiscs.joinToString("~")}~")
+        assertFailsWith<IllegalArgumentException> { chainedObjSdJwt.verify(issuerPrivKey.publicKey) }
+        assertFailsWith<IllegalArgumentException> { chainedObjSdJwt.filter { _, _ -> true } }
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.resolveDisclosures(chainedObjSdJwt.jwtBody, chainedObjSdJwt.disclosures)
+        }
+        val objVal = chainedObjSdJwt.validate(now = now)
+        assertTrue(objVal.hasErrors)
+        assertEquals(1, objVal.errors.count { it.message.contains("Maximum SD-JWT nesting depth") })
+        val objVcVal = chainedObjSdJwt.validateVc(expectedVct = "urn:example:vct", now = now)
+        assertTrue(objVcVal.hasErrors)
+        assertEquals(1, objVcVal.errors.count { it.message.contains("Maximum SD-JWT nesting depth") })
+
+        val (arrDiscs, rootArrDigest) = buildChainedArrayDisclosures(120)
+        val chainedArrJws = buildJwt(
+            type = "dc+sd-jwt",
+            key = certifiedIssuer,
+            creationTime = now,
+            expiresIn = 10.days,
+        ) {
+            put("iss", "https://issuer.example")
+            put("vct", "urn:example:vct")
+            put("_sd_alg", "sha-256")
+            putJsonArray("arr") { add(buildJsonObject { put("...", rootArrDigest) }) }
+        }
+        val chainedArrSdJwt = SdJwt.fromCompactSerialization("$chainedArrJws~${arrDiscs.joinToString("~")}~")
+        assertFailsWith<IllegalArgumentException> { chainedArrSdJwt.verify(issuerPrivKey.publicKey) }
+        assertFailsWith<IllegalArgumentException> { chainedArrSdJwt.filter { _, _ -> true } }
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.resolveDisclosures(chainedArrSdJwt.jwtBody, chainedArrSdJwt.disclosures)
+        }
+        val arrVal = chainedArrSdJwt.validate(now = now)
+        assertTrue(arrVal.hasErrors)
+        assertEquals(1, arrVal.errors.count { it.message.contains("Maximum SD-JWT nesting depth") })
+        val arrVcVal = chainedArrSdJwt.validateVc(expectedVct = "urn:example:vct", now = now)
+        assertTrue(arrVcVal.hasErrors)
+        assertEquals(1, arrVcVal.errors.count { it.message.contains("Maximum SD-JWT nesting depth") })
+
+        // 3. Programmatically constructed 120-deep JsonObject rejected in resolveDisclosures / create / createFromMetadata
+        val deepProgrammaticObj = buildDeepJsonObject(120)
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.resolveDisclosures(deepProgrammaticObj, emptyList())
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.create(
+                issuerKey = issuerKey,
+                kbKey = null,
+                claims = deepProgrammaticObj,
+                nonSdClaims = buildJsonObject { put("iss", "https://issuer.example") },
+            )
+        }
+        val deepWithIss = buildJsonObject {
+            put("iss", "https://issuer.example")
+            put("a", deepProgrammaticObj)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.createFromMetadata(
+                issuerKey = issuerKey,
+                kbKey = null,
+                claims = deepWithIss,
+            )
+        }
+
+        // 4. DelegatedSdJwt.fromCompactSerialization() and verify() reject deep hop payload and chained disclosures
+        val rootDelegable = SdJwt.create(
+            issuerKey = issuerKey,
+            kbKey = holderPrivKey.publicKey,
+            claims = buildJsonObject { put("given_name", "Erika") },
+            nonSdClaims = buildJsonObject { put("iss", "https://issuer.example") },
+            creationTime = now,
+        )
+        val rootSdHash = Crypto.digest(
+            Algorithm.SHA256,
+            rootDelegable.compactSerialization.encodeToByteArray(),
+        ).toBase64Url()
+        val deepHopJws = signRawEs256Jws(
+            holderPrivKey,
+            """{"alg":"ES256","typ":"kb+sd-jwt"}""",
+            """{"nonce":"n","aud":"a","sd_hash":"$rootSdHash","iat":${now.epochSeconds},"delegate_payload":[${nestedArrayJsonString(150)}]}""",
+        )
+        assertFailsWith<IllegalArgumentException> {
+            DelegatedSdJwt.fromCompactSerialization("${rootDelegable.compactSerialization}~$deepHopJws~")
+        }
+
+        val (hopDiscs, hopRootDigest) = buildChainedObjectDisclosures(120)
+        val chainedHopJws = buildJwt(
+            type = "kb+sd-jwt",
+            key = AsymmetricKey.anonymous(holderPrivKey, Algorithm.ES256),
+            creationTime = now,
+        ) {
+            put("nonce", "n")
+            put("aud", "a")
+            put("sd_hash", rootSdHash)
+            put("_sd_alg", "sha-256")
+            putJsonArray("_sd") { add(hopRootDigest) }
+            putJsonArray("delegate_payload") { add(buildJsonObject { put("scope", "read") }) }
+        }
+        val chainedHopDelegated = DelegatedSdJwt.fromCompactSerialization(
+            "${rootDelegable.compactSerialization}~$chainedHopJws~${hopDiscs.joinToString("~")}~"
+        )
+        assertFailsWith<IllegalArgumentException> {
+            chainedHopDelegated.verify(
+                issuerKey = issuerPrivKey.publicKey,
+                checkNonce = { it == "n" },
+                checkAudience = { it == "a" },
+                checkCreationTime = { true },
+            )
+        }
+
+        // 5. JsonWebSignature, JsonWebEncryption, and validateJwt reject deep JSON arrays
+        val deepArr200 = nestedArrayJsonString(200)
+        val deepHeaderJws = signRawEs256Jws(
+            issuerPrivKey,
+            """{"alg":"ES256","typ":"JWT","d":$deepArr200}""",
+            """{"iss":"https://issuer.example"}""",
+        )
+        val deepBodyJws = signRawEs256Jws(
+            issuerPrivKey,
+            """{"alg":"ES256","typ":"JWT"}""",
+            """{"iss":"https://issuer.example","d":$deepArr200}""",
+        )
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebSignature.verify(deepHeaderJws, issuerPrivKey.publicKey)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebSignature.getInfo(deepHeaderJws)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebSignature.getInfo(deepBodyJws)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            validateJwt(deepHeaderJws, "deep-header", issuerPrivKey.publicKey, atTime = now)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            validateJwt(deepBodyJws, "deep-body", issuerPrivKey.publicKey, atTime = now)
+        }
+
+        val senderEph = Crypto.createEcPrivateKey(EcCurve.P256)
+        val deepJweHeaderB64 = """{"alg":"ECDH-ES","enc":"A128GCM","epk":${senderEph.publicKey.toJwk()},"d":$deepArr200}"""
+            .encodeToByteArray()
+            .toBase64Url()
+        val fakeIv = ByteArray(12).toBase64Url()
+        val fakeCt = byteArrayOf(1).toBase64Url()
+        val fakeTag = ByteArray(16).toBase64Url()
+        val recipientAnon = AsymmetricKey.anonymous(
+            privateKey = holderPrivKey,
+            algorithm = holderPrivKey.curve.defaultKeyAgreementAlgorithm,
+        )
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(
+                encryptedJwt = "$deepJweHeaderB64..$fakeIv.$fakeCt.$fakeTag",
+                recipientKey = recipientAnon,
+            )
+        }
+        var deepArray200Elem: JsonElement = JsonPrimitive("leaf")
+        repeat(200) {
+            val child = deepArray200Elem
+            deepArray200Elem = buildJsonArray { add(child) }
+        }
+        val jweWithDeepPlaintext = JsonWebEncryption.encrypt(
+            claimsSet = buildJsonObject { put("d", deepArray200Elem) },
+            recipientPublicKey = holderPrivKey.publicKey,
+            encAlg = Algorithm.A128GCM,
+            apu = ByteString(1, 2, 3),
+            apv = ByteString(4, 5, 6),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(jweWithDeepPlaintext, recipientAnon)
+        }
+    }
+
+    private fun pathOf(vararg parts: Any?): JsonArray = buildJsonArray {
+        for (part in parts) {
+            when (part) {
+                null -> add(JsonNull)
+                is String -> add(JsonPrimitive(part))
+                is Int -> add(JsonPrimitive(part))
+                else -> error("Unsupported path component: $part")
+            }
+        }
+    }
+
+    private fun List<SdJwtRevealedClaim>.byPathMap(): Map<JsonArray, Pair<JsonElement, Boolean>> =
+        associate { it.path to (it.value to it.fromDisclosure) }
+
+    /**
+     * Verifies [SdJwt.filterWithRevealedClaims] on flat parent object disclosures (`address` and
+     * `age_equal_or_over`) versus recursive disclosures.
+     *
+     * Under flat disclosures, requesting a leaf path (`["address", "country"]` or
+     * `["age_equal_or_over", "18"]`) retains the parent disclosure so all plain siblings are
+     * revealed alongside `fromDisclosure = false` issuer JWT claims (`iss`, `vct`). Note that
+     * the predicate overload receives disclosure paths (so a flat `age_equal_or_over` disclosure
+     * matches at `["age_equal_or_over"]`, producing the exact same revealed claim set). Under the
+     * recursive positive control, only the requested leaf disclosure is revealed.
+     */
+    @Test
+    fun filterWithRevealedClaims_flatAndRecursiveLayouts() = runTest {
+        val issuerKey = AsymmetricKey.anonymous(Crypto.createEcPrivateKey(EcCurve.P256), Algorithm.ESP256)
+
+        // 1. Flat parent object disclosure (`address` + #1742 `age_equal_or_over`).
+        val flatSdJwt = SdJwt.createFromMetadata(
+            issuerKey = issuerKey,
+            kbKey = null,
+            random = Random(1),
+            claims = buildJsonObject {
+                put("iss", "https://issuer.example")
+                put("vct", "urn:eudi:pid:1")
+                put("given_name", "Erika")
+                putJsonObject("address") {
+                    put("street_address", "Heidestraße 17")
+                    put("locality", "Berlin")
+                    put("country", "DE")
+                }
+                putJsonObject("age_equal_or_over") {
+                    put("18", true)
+                    put("21", true)
+                    put("65", false)
+                }
+                put(
+                    "_sd",
+                    DisclosureMetadata(
+                        claimNames = listOf("given_name", "address", "age_equal_or_over")
+                    ).toJsonObject(),
+                )
+            },
+        )
+
+        val addressFilter = flatSdJwt.filterWithRevealedClaims(listOf(pathOf("address", "country")))
+        val addressMap = addressFilter.revealedClaims.byPathMap()
+        assertEquals(JsonPrimitive("https://issuer.example") to false, addressMap[pathOf("iss")])
+        assertEquals(JsonPrimitive("urn:eudi:pid:1") to false, addressMap[pathOf("vct")])
+        assertEquals(JsonPrimitive("Heidestraße 17") to true, addressMap[pathOf("address", "street_address")])
+        assertEquals(JsonPrimitive("Berlin") to true, addressMap[pathOf("address", "locality")])
+        assertEquals(JsonPrimitive("DE") to true, addressMap[pathOf("address", "country")])
+        assertFalse(addressMap.containsKey(pathOf("given_name")))
+        assertFalse(addressMap.keys.any { (it[0] as? JsonPrimitive)?.content == "age_equal_or_over" })
+        assertEquals(addressFilter.revealedClaims, addressFilter.sdJwt.getRevealedClaims())
+
+        // Also test #1742 age_equal_or_over with both paths and predicate filterWithRevealedClaims overloads.
+        val ageFilterByPaths = flatSdJwt.filterWithRevealedClaims(listOf(pathOf("age_equal_or_over", "18")))
+        val ageFilterByPredicate = flatSdJwt.filterWithRevealedClaims { path, _ ->
+            path == pathOf("age_equal_or_over")
+        }
+        assertEquals(ageFilterByPaths.revealedClaims, ageFilterByPredicate.revealedClaims)
+        val ageMap = ageFilterByPredicate.revealedClaims.byPathMap()
+        assertEquals(JsonPrimitive(true) to true, ageMap[pathOf("age_equal_or_over", "18")])
+        assertEquals(JsonPrimitive(true) to true, ageMap[pathOf("age_equal_or_over", "21")])
+        assertEquals(JsonPrimitive(false) to true, ageMap[pathOf("age_equal_or_over", "65")])
+        assertFalse(ageMap.containsKey(pathOf("address", "country")))
+
+        // 2. Recursive layout positive control: requesting address.country reveals only address.country.
+        val recursiveSdJwt = SdJwt.create(
+            issuerKey = issuerKey,
+            kbKey = null,
+            random = Random(2),
+            claims = buildJsonObject {
+                putJsonObject("address") {
+                    put("street_address", "Heidestraße 17")
+                    put("locality", "Berlin")
+                    put("country", "DE")
+                }
+                putJsonObject("age_equal_or_over") {
+                    put("18", true)
+                    put("21", true)
+                    put("65", false)
+                }
+            },
+            nonSdClaims = buildJsonObject {
+                put("iss", "https://issuer.example")
+                put("vct", "urn:eudi:pid:1")
+            },
+        )
+        val recursiveResult = recursiveSdJwt.filterWithRevealedClaims(listOf(pathOf("address", "country")))
+        val recursiveDisclosedPaths = recursiveResult.revealedClaims
+            .filter { it.fromDisclosure }
+            .map { it.path }
+        assertEquals(listOf(pathOf("address", "country")), recursiveDisclosedPaths)
+        assertEquals(
+            listOf(pathOf("iss"), pathOf("vct")),
+            recursiveResult.revealedClaims.filter { !it.fromDisclosure }.map { it.path },
+        )
+    }
+
+    /**
+     * Verifies [SdJwt.getRevealedClaims] on structured, empty-container, hybrid, and deep flat
+     * SD-JWT layouts:
+     * - Structured wrappers (`address` holding only withheld child `_sd` digests) must not emit
+     *   a bogus `{}` claim, whereas genuinely empty disclosed `{}` / `[]` values are reported.
+     * - Plain user claims in `jwtBody` appear with `fromDisclosure = false`.
+     * - Hybrid parent disclosures release plain siblings (`country`) alongside requested nested
+     *   disclosures (`street_address`) while keeping withheld `_sd` siblings (`locality`) hidden.
+     * - Deeply nested flat objects (depth >= 3 inside one disclosure) enumerate every leaf.
+     */
+    @Test
+    fun getRevealedClaims_structuredEmptyHybridAndNestedLayouts() = runTest {
+        val issuerKey = AsymmetricKey.anonymous(Crypto.createEcPrivateKey(EcCurve.P256), Algorithm.ESP256)
+
+        // 3. Structured layout (clear wrapper object with child _sd digests) + non-SD clear user claim
+        //    + genuinely empty {} and [] leaf values.
+        val structuredSdJwt = SdJwt.createFromMetadata(
+            issuerKey = issuerKey,
+            kbKey = null,
+            random = Random(3),
+            claims = buildJsonObject {
+                put("iss", "https://issuer.example")
+                put("given_name", "Erika")
+                put("clear_user_claim", "plain-top-level")
+                putJsonObject("empty_obj") {}
+                putJsonArray("empty_arr") {}
+                putJsonObject("address") {
+                    put("country", "DE")
+                    put("locality", "Berlin")
+                    put("_sd", DisclosureMetadata.All.toJsonObject())
+                }
+                put(
+                    "_sd",
+                    DisclosureMetadata(
+                        claimNames = listOf("given_name", "empty_obj", "empty_arr")
+                    ).toJsonObject(),
+                )
+            },
+        )
+        val structuredOnlyGivenName = structuredSdJwt.filterWithRevealedClaims(listOf(pathOf("given_name")))
+        val structuredMap = structuredOnlyGivenName.revealedClaims.byPathMap()
+        assertEquals(JsonPrimitive("https://issuer.example") to false, structuredMap[pathOf("iss")])
+        assertEquals(JsonPrimitive("plain-top-level") to false, structuredMap[pathOf("clear_user_claim")])
+        assertEquals(JsonPrimitive("Erika") to true, structuredMap[pathOf("given_name")])
+        // Structured wrapper `address` has only undisclosed child digests -> must NOT emit empty object.
+        assertFalse(structuredMap.containsKey(pathOf("address")))
+        assertFalse(structuredMap.containsKey(pathOf("address", "country")))
+
+        // Requesting genuinely empty containers emits `{}` and `[]` as leaf revealed claims.
+        val emptyLeaves = structuredSdJwt.filterWithRevealedClaims(
+            listOf(pathOf("empty_obj"), pathOf("empty_arr"))
+        )
+        val emptyMap = emptyLeaves.revealedClaims.byPathMap()
+        assertEquals(JsonObject(emptyMap()) to true, emptyMap[pathOf("empty_obj")])
+        assertEquals(JsonArray(emptyList()) to true, emptyMap[pathOf("empty_arr")])
+
+        // 4. Hybrid parent disclosure: `address` disclosure holds plain `country` + nested _sd children.
+        val hybridSdJwt = SdJwt.createFromMetadata(
+            issuerKey = issuerKey,
+            kbKey = null,
+            random = Random(4),
+            claims = buildJsonObject {
+                put("iss", "https://issuer.example")
+                putJsonObject("address") {
+                    put("country", "DE")
+                    put("street_address", "Heidestraße 17")
+                    put("locality", "Berlin")
+                    put(
+                        "_sd",
+                        DisclosureMetadata(claimNames = listOf("street_address", "locality")).toJsonObject(),
+                    )
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("address")).toJsonObject())
+            },
+        )
+        val hybridResult = hybridSdJwt.filterWithRevealedClaims(listOf(pathOf("address", "street_address")))
+        val hybridDisclosed = hybridResult.revealedClaims.filter { it.fromDisclosure }.byPathMap()
+        assertEquals(
+            setOf(pathOf("address", "street_address"), pathOf("address", "country")),
+            hybridDisclosed.keys,
+        )
+        assertFalse(hybridDisclosed.containsKey(pathOf("address", "locality")))
+
+        // 5. Multi-level nested flat object disclosure (depth >= 3 inside a single flat disclosure).
+        val nestedFlatSdJwt = SdJwt.createFromMetadata(
+            issuerKey = issuerKey,
+            kbKey = null,
+            random = Random(5),
+            claims = buildJsonObject {
+                put("iss", "https://issuer.example")
+                putJsonObject("address") {
+                    put("country", "DE")
+                    putJsonObject("geo") {
+                        put("datum", "WGS84")
+                        putJsonObject("coordinates") {
+                            put("lat", 52.52)
+                            put("lon", 13.405)
+                        }
+                    }
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("address")).toJsonObject())
+            },
+        )
+        val nestedFlatResult = nestedFlatSdJwt.filterWithRevealedClaims(
+            listOf(pathOf("address", "geo", "coordinates", "lat"))
+        )
+        val nestedDisclosed = nestedFlatResult.revealedClaims.filter { it.fromDisclosure }.byPathMap()
+        assertEquals(
+            setOf(
+                pathOf("address", "country"),
+                pathOf("address", "geo", "datum"),
+                pathOf("address", "geo", "coordinates", "lat"),
+                pathOf("address", "geo", "coordinates", "lon"),
+            ),
+            nestedDisclosed.keys,
+        )
+    }
+
+    /**
+     * Verifies array handling, wildcard paths, [SdJwt.requestedPathCovers], and string-vs-integer
+     * path component disambiguation:
+     * - Flat array disclosures release every element even when only index `0` is requested.
+     * - Selectively disclosable arrays preserve pre-redaction indices (`1`) when index `0` is
+     *   withheld, and mixed arrays report clear plain elements (`fromDisclosure = false`).
+     * - Arrays of flat objects queried with `null` wildcard reveal unrequested object siblings.
+     * - Whole-object (`["address"]`) and whole-array (`["nationalities", null]`) requests cover
+     *   all descendant leaves via [SdJwt.requestedPathCovers], while empty request paths never do.
+     * - String key `"0"` and integer index `0` do not cross-match in either filtering or coverage.
+     */
+    @Test
+    fun getRevealedClaims_arraysWildcardsAndCoverage() = runTest {
+        val issuerKey = AsymmetricKey.anonymous(Crypto.createEcPrivateKey(EcCurve.P256), Algorithm.ESP256)
+
+        // 6. Flat array disclosure: `["nationalities", 0]` keeps whole `nationalities` disclosure.
+        val flatArraySdJwt = SdJwt.createFromMetadata(
+            issuerKey = issuerKey,
+            kbKey = null,
+            random = Random(6),
+            claims = buildJsonObject {
+                put("iss", "https://issuer.example")
+                putJsonArray("nationalities") {
+                    add("DE")
+                    add("US")
+                    add("DK")
+                }
+                put("_sd", DisclosureMetadata(claimNames = listOf("nationalities")).toJsonObject())
+            },
+        )
+        val flatArrayResult = flatArraySdJwt.filterWithRevealedClaims(listOf(pathOf("nationalities", 0)))
+        val flatArrayMap = flatArrayResult.revealedClaims.filter { it.fromDisclosure }.byPathMap()
+        assertEquals(
+            mapOf(
+                pathOf("nationalities", 0) to (JsonPrimitive("DE") to true),
+                pathOf("nationalities", 1) to (JsonPrimitive("US") to true),
+                pathOf("nationalities", 2) to (JsonPrimitive("DK") to true),
+            ),
+            flatArrayMap,
+        )
+
+        // 7. Selectively disclosable array with omitted index 0 preserves pre-redaction index 1.
+        // 8. Mixed array (plain element at index 1 + `...` elements at indices 0 and 2).
+        val sdAndMixedArraySdJwt = SdJwt.createFromMetadata(
+            issuerKey = issuerKey,
+            kbKey = null,
+            random = Random(7),
+            claims = buildJsonObject {
+                put("iss", "https://issuer.example")
+                putJsonArray("nationalities") {
+                    add("DE")
+                    add("US")
+                    add("DK")
+                }
+                putJsonArray("mixed_roles") {
+                    add("admin")
+                    add("plain_viewer")
+                    add("auditor")
+                }
+                put(
+                    "_sd",
+                    DisclosureMetadata(
+                        arrayDisclosures = listOf(
+                            DisclosureMetadata.ArrayDisclosure("nationalities"),
+                            DisclosureMetadata.ArrayDisclosure("mixed_roles", listOf(0, 2)),
+                        )
+                    ).toJsonObject(),
+                )
+            },
+        )
+        val nat1Result = sdAndMixedArraySdJwt.filterWithRevealedClaims(listOf(pathOf("nationalities", 1)))
+        val natPaths = nat1Result.revealedClaims
+            .filter { (it.path[0] as? JsonPrimitive)?.content == "nationalities" }
+            .byPathMap()
+        assertEquals(mapOf(pathOf("nationalities", 1) to (JsonPrimitive("US") to true)), natPaths)
+        // Mixed roles had plain index 1 sitting in clear jwtBody even when none of its SD items were requested.
+        val mixedOnlyPlain = nat1Result.revealedClaims
+            .filter { (it.path[0] as? JsonPrimitive)?.content == "mixed_roles" }
+            .byPathMap()
+        assertEquals(mapOf(pathOf("mixed_roles", 1) to (JsonPrimitive("plain_viewer") to false)), mixedOnlyPlain)
+
+        val mixed0Result = sdAndMixedArraySdJwt.filterWithRevealedClaims(listOf(pathOf("mixed_roles", 0)))
+        val mixedPaths = mixed0Result.revealedClaims
+            .filter { (it.path[0] as? JsonPrimitive)?.content == "mixed_roles" }
+            .byPathMap()
+        assertEquals(
+            mapOf(
+                pathOf("mixed_roles", 0) to (JsonPrimitive("admin") to true),
+                pathOf("mixed_roles", 1) to (JsonPrimitive("plain_viewer") to false),
+            ),
+            mixedPaths,
+        )
+
+        // 9. Array of flat objects with `null` wildcard reveals sibling fields on each element.
+        val degreesSdJwt = SdJwt.createFromMetadata(
+            issuerKey = issuerKey,
+            kbKey = null,
+            random = Random(8),
+            claims = buildJsonObject {
+                put("iss", "https://issuer.example")
+                putJsonArray("degrees") {
+                    add(
+                        buildJsonObject {
+                            put("type", "BSc")
+                            put("uni", "Utopia U")
+                        }
+                    )
+                    add(
+                        buildJsonObject {
+                            put("type", "MSc")
+                            put("uni", "Gotham U")
+                        }
+                    )
+                }
+                put(
+                    "_sd",
+                    DisclosureMetadata(
+                        arrayDisclosures = listOfArrayDisclosures("degrees")
+                    ).toJsonObject(),
+                )
+            },
+        )
+        val degreesResult = degreesSdJwt.filterWithRevealedClaims(listOf(pathOf("degrees", null, "type")))
+        val degreesDisclosed = degreesResult.revealedClaims.filter { it.fromDisclosure }.byPathMap()
+        assertEquals(
+            setOf(
+                pathOf("degrees", 0, "type"),
+                pathOf("degrees", 0, "uni"),
+                pathOf("degrees", 1, "type"),
+                pathOf("degrees", 1, "uni"),
+            ),
+            degreesDisclosed.keys,
+        )
+
+        // 10. Whole-object (`["address"]`) and whole-array (`["nationalities", null]`) coverage.
+        assertTrue(SdJwt.requestedPathCovers(pathOf("address"), pathOf("address", "street_address")))
+        assertTrue(SdJwt.requestedPathCovers(pathOf("address"), pathOf("address", "geo", "lat")))
+        assertTrue(SdJwt.requestedPathCovers(pathOf("nationalities", null), pathOf("nationalities", 0)))
+        assertTrue(SdJwt.requestedPathCovers(pathOf("nationalities", null), pathOf("nationalities", 2)))
+        assertFalse(SdJwt.requestedPathCovers(pathOf(), pathOf("address", "country")))
+
+        // 11. String `"0"` vs integer `0` path component disambiguation.
+        assertFalse(SdJwt.requestedPathCovers(pathOf("items", 0), pathOf("items", "0")))
+        assertFalse(SdJwt.requestedPathCovers(pathOf("items", "0"), pathOf("items", 0)))
+        assertFalse(SdJwt.requestedPathCovers(pathOf("items", null), pathOf("items", "0")))
+        assertTrue(SdJwt.requestedPathCovers(pathOf("items", "0"), pathOf("items", "0")))
+        assertTrue(SdJwt.requestedPathCovers(pathOf("items", 0), pathOf("items", 0)))
+
+        val numericKeySdJwt = SdJwt.create(
+            issuerKey = issuerKey,
+            kbKey = null,
+            random = Random(9),
+            claims = buildJsonObject {
+                putJsonObject("obj") {
+                    put("0", "zero-string-key")
+                }
+                putJsonArray("arr") {
+                    add("zero-array-elem")
+                }
+            },
+            nonSdClaims = buildJsonObject { put("iss", "https://issuer.example") },
+        )
+        // Integer index 0 must NOT match object string key "0"; string "0" must NOT match array index 0.
+        val mismatchedTypes = numericKeySdJwt.filterWithRevealedClaims(
+            listOf(pathOf("obj", 0), pathOf("arr", "0"))
+        )
+        assertTrue(mismatchedTypes.revealedClaims.none { it.fromDisclosure })
+
+        val matchedTypes = numericKeySdJwt.filterWithRevealedClaims(
+            listOf(pathOf("obj", "0"), pathOf("arr", 0))
+        )
+        assertEquals(
+            setOf(pathOf("obj", "0"), pathOf("arr", 0)),
+            matchedTypes.revealedClaims.filter { it.fromDisclosure }.map { it.path }.toSet(),
+        )
+    }
+
+    /**
+     * Verifies that [SdJwt.getRevealedClaims] enforces [DEFAULT_MAX_JSON_DEPTH] across both
+     * chained object disclosures and chained array disclosures so untrusted SD-JWT inputs cannot
+     * trigger unbounded recursion.
+     */
+    @Test
+    fun getRevealedClaims_rejectsExcessiveNestingDepth() = runTest {
+        val now = Clock.System.now()
+        val issuerPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val issuerCert = X509Cert.Builder(
+            publicKey = issuerPrivKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(issuerPrivKey, Algorithm.ES256),
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Test Issuer"),
+            issuer = X500Name.fromName("CN=Test Issuer"),
+            validFrom = now - 1.days,
+            validUntil = now + 10.days,
+        ).includeSubjectKeyIdentifier()
+            .setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            .build()
+        val certifiedIssuer = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(issuerCert)),
+            privateKey = issuerPrivKey,
+        )
+
+        val (objDiscs, rootObjDigest) = buildChainedObjectDisclosures(DEFAULT_MAX_JSON_DEPTH + 5)
+        val deepObjJws = buildJwt(
+            type = "dc+sd-jwt",
+            key = certifiedIssuer,
+            creationTime = now,
+            expiresIn = 10.days,
+        ) {
+            put("iss", "https://issuer.example")
+            put("vct", "urn:example:vct")
+            put("_sd_alg", "sha-256")
+            putJsonArray("_sd") { add(rootObjDigest) }
+        }
+        val deepObjSdJwt = SdJwt.fromCompactSerialization("$deepObjJws~${objDiscs.joinToString("~")}~")
+        assertFailsWith<IllegalArgumentException> {
+            deepObjSdJwt.getRevealedClaims()
+        }
+
+        val (arrDiscs, rootArrDigest) = buildChainedArrayDisclosures(DEFAULT_MAX_JSON_DEPTH + 5)
+        val deepArrJws = buildJwt(
+            type = "dc+sd-jwt",
+            key = certifiedIssuer,
+            creationTime = now,
+            expiresIn = 10.days,
+        ) {
+            put("iss", "https://issuer.example")
+            put("vct", "urn:example:vct")
+            put("_sd_alg", "sha-256")
+            putJsonArray("arr") { add(buildJsonObject { put("...", rootArrDigest) }) }
+        }
+        val deepArrSdJwt = SdJwt.fromCompactSerialization("$deepArrJws~${arrDiscs.joinToString("~")}~")
+        assertFailsWith<IllegalArgumentException> {
+            deepArrSdJwt.getRevealedClaims()
+        }
+    }
 }

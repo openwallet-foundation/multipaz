@@ -98,6 +98,12 @@ class ProvisioningModel(
      * @param clientPreferences configuration parameters for OpenID4VCI client
      * @param backend interface to the wallet back-end service
      * @param appData optional application-specific data to store with the document
+     * @param origin verified caller origin from a trusted platform mechanism (such as the W3C
+     *   Digital Credentials API), or `null` for untrusted sources (such as QR codes or deep
+     *   links). Out-of-spec inline `credential_issuer_metadata` and `authorization_server_metadata`
+     *   in the offer are only used when [origin] matches the issuer / authorization server origin
+     *   and are never written to the shared issuer metadata cache; otherwise standard `.well-known`
+     *   discovery is performed.
      * @return deferred [Document] value
      */
     fun launchOpenID4VCIProvisioning(
@@ -105,13 +111,14 @@ class ProvisioningModel(
         clientPreferences: OpenID4VCIClientPreferences,
         backend: OpenID4VCIBackend,
         appData: ByteString? = null,
+        origin: String? = null,
     ): Deferred<Document> =
         launch(
             coroutineContext = createCoroutineContext(clientPreferences, backend),
             appData = appData
         ) {
             targetDocument = null
-            OpenID4VCI.createClientFromOffer(offerUri, clientPreferences)
+            OpenID4VCI.createClientFromOffer(offerUri, clientPreferences, origin)
         }
 
     /**

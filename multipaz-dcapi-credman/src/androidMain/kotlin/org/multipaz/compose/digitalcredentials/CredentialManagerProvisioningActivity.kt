@@ -19,6 +19,7 @@ import org.multipaz.context.initializeApplication
 import org.multipaz.digitalcredentials.CredmanCredentialOffer
 import org.multipaz.digitalcredentials.getAppOrigin
 import org.multipaz.util.Logger
+import org.multipaz.util.parseToJsonElementBounded
 
 /**
  * Base class for the activity used for provisioning credentials offered through Android Credential
@@ -115,7 +116,7 @@ abstract class CredentialManagerProvisioningActivity : FragmentActivity() {
             val requestJson = (callingRequest as? CreateDigitalCredentialRequest)?.requestJson
                 ?: callingRequest.credentialData.getString(BUNDLE_KEY_REQUEST_JSON)
                 ?: throw IllegalStateException("Unexpected request of type ${callingRequest.type}")
-            val json = Json.parseToJsonElement(requestJson).jsonObject
+            val json = Json.parseToJsonElementBounded(requestJson).jsonObject
             Logger.dJson(TAG, "Request Json", json)
             val offer = CredmanCredentialOffer.fromRequest(json)
                 ?: throw IllegalArgumentException("No supported credential offer in request")

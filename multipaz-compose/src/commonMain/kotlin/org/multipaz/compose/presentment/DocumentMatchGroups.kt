@@ -8,7 +8,6 @@ import org.multipaz.documenttype.DocumentAttributeSensitivity
 import org.multipaz.documenttype.Icon
 import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.PresentmentUseCase
-import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.trustmanagement.TrustMetadata
 
 /**
@@ -222,25 +221,15 @@ private fun buildClaimSections(
 
     val sections = mutableListOf<ClaimSection>()
     for ((recipient, recipientMatches) in byRecipient) {
-        val notStoredClaims = recipientMatches.flatMap { match ->
-            match.claims.mapNotNull { (requestedClaim, claim) ->
-                if (requestedClaim is MdocRequestedClaim && requestedClaim.intentToRetain) {
-                    null
-                } else {
-                    claim
-                }
-            }
-        }.distinct().sortedBySensitivity()
+        val notStoredClaims = recipientMatches
+            .flatMap { it.nonRetainedDisclosedClaims }
+            .distinct()
+            .sortedBySensitivity()
 
-        val storedClaims = recipientMatches.flatMap { match ->
-            match.claims.mapNotNull { (requestedClaim, claim) ->
-                if (requestedClaim is MdocRequestedClaim && requestedClaim.intentToRetain) {
-                    claim
-                } else {
-                    null
-                }
-            }
-        }.distinct().sortedBySensitivity()
+        val storedClaims = recipientMatches
+            .flatMap { it.retainedDisclosedClaims }
+            .distinct()
+            .sortedBySensitivity()
 
         if (notStoredClaims.isNotEmpty()) {
             sections.add(

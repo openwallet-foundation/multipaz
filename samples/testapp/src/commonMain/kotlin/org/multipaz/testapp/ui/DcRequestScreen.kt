@@ -80,16 +80,6 @@ private enum class RequestProtocol(
         requestTypes = listOf(VerificationSession.RequestType.DC_OPENID4VP),
         signRequest = false,
     ),
-    W3C_DC_OPENID4VP_24(
-        displayName = "OpenID4VP Draft 24",
-        requestTypes = listOf(VerificationSession.RequestType.DC_OPENID4VP_DRAFT_24),
-        signRequest = true,
-    ),
-    W3C_DC_OPENID4VP_24_UNSIGNED(
-        displayName = "OpenID4VP Draft 24 (Unsigned)",
-        requestTypes = listOf(VerificationSession.RequestType.DC_OPENID4VP_DRAFT_24),
-        signRequest = false,
-    ),
     W3C_DC_MDOC_API(
         displayName = "ISO 18013-7 Annex C",
         requestTypes = listOf(VerificationSession.RequestType.DC_ISO_18013),
@@ -116,22 +106,6 @@ private enum class RequestProtocol(
         ),
         signRequest = false
     ),
-    W3C_DC_MDOC_API_AND_OPENID4VP_24(
-        displayName = "ISO 18013-7 Annex C + OpenID4VP Draft 24",
-        requestTypes = listOf(
-            VerificationSession.RequestType.DC_ISO_18013,
-            VerificationSession.RequestType.DC_OPENID4VP_DRAFT_24
-        ),
-        signRequest = true
-    ),
-    W3C_DC_MDOC_API_AND_OPENID4VP_24_UNSIGNED(
-        displayName = "ISO 18013-7 Annex C + OpenID4VP Draft 24 (Unsigned)",
-        requestTypes = listOf(
-            VerificationSession.RequestType.DC_ISO_18013,
-            VerificationSession.RequestType.DC_OPENID4VP_DRAFT_24
-        ),
-        signRequest = false
-    ),
     OPENID4VP_29_AND_W3C_DC_MDOC_API(
         displayName = "OpenID4VP 1.0 + ISO 18013-7 Annex C",
         requestTypes = listOf(
@@ -145,22 +119,6 @@ private enum class RequestProtocol(
         requestTypes = listOf(
             VerificationSession.RequestType.DC_OPENID4VP,
             VerificationSession.RequestType.DC_ISO_18013
-        ),
-        signRequest = false
-    ),
-    OPENID4VP_24_AND_W3C_DC_MDOC_API(
-        displayName = "OpenID4VP Draft 24 + ISO 18013-7 Annex C",
-        requestTypes = listOf(
-            VerificationSession.RequestType.DC_OPENID4VP_DRAFT_24,
-            VerificationSession.RequestType.DC_ISO_18013,
-        ),
-        signRequest = true
-    ),
-    OPENID4VP_24_UNSIGNED_AND_W3C_DC_MDOC_API(
-        displayName = "OpenID4VP Draft 24 + ISO 18013-7 Annex C (Unsigned)",
-        requestTypes = listOf(
-            VerificationSession.RequestType.DC_OPENID4VP_DRAFT_24,
-            VerificationSession.RequestType.DC_ISO_18013,
         ),
         signRequest = false
     ),
@@ -319,9 +277,7 @@ fun DcRequestScreen(
                 }
             }
         }
-        if (protocolSelected.value.requestTypes.contains(VerificationSession.RequestType.DC_OPENID4VP) ||
-            protocolSelected.value.requestTypes.contains(VerificationSession.RequestType.DC_OPENID4VP_DRAFT_24)
-        ) {
+        if (protocolSelected.value.requestTypes.contains(VerificationSession.RequestType.DC_OPENID4VP)) {
             item {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, alignment = Alignment.Start),

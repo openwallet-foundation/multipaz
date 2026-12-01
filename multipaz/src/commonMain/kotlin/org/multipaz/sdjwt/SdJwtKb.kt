@@ -7,8 +7,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.PublicKey
@@ -16,6 +14,8 @@ import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.TransactionProtocol
+import org.multipaz.util.checkJsonNestingDepth
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toNumericDateInstant
@@ -47,7 +47,7 @@ class SdJwtKb private constructor(
      * The header of the Key Binding JWT.
      */
     val jwtHeader: JsonObject by lazy {
-        Json.decodeFromString<JsonObject>(kbHeader.fromBase64Url().decodeToString())
+        Json.decodeFromStringBounded(JsonObject.serializer(), kbHeader.fromBase64Url().decodeToString())
     }
 
     /**
@@ -56,7 +56,7 @@ class SdJwtKb private constructor(
      * This contains the claims signed by the device-bound key.
      */
     val jwtBody: JsonObject by lazy {
-        Json.decodeFromString<JsonObject>(kbBody.fromBase64Url().decodeToString())
+        Json.decodeFromStringBounded(JsonObject.serializer(), kbBody.fromBase64Url().decodeToString())
     }
 
     /**
@@ -84,12 +84,33 @@ class SdJwtKb private constructor(
         checkCreationTime: (creationTime: Instant) -> Boolean,
         transactionData: List<TransactionData<*>> = listOf()
     ): JsonObject {
+        val kbKey = sdJwt.kbKey
+            ?: throw IllegalStateException("SD-JWT does not contain a key-binding key in 'cnf'")
+        verifyKbJwt(
+            kbKey = kbKey,
+            checkNonce = checkNonce,
+            checkAudience = checkAudience,
+            checkCreationTime = checkCreationTime,
+            transactionData = transactionData,
+        )
+        return sdJwt.verify(issuerKey)
+    }
+
+    /**
+     * Verifies the Key Binding JWT portion of this [SdJwtKb] against [kbKey], checking `typ`,
+     * signature, `sd_hash`, `nonce`, `aud`, `iat`, and [transactionData].
+     */
+    internal suspend fun verifyKbJwt(
+        kbKey: PublicKey,
+        checkNonce: (nonce: String) -> Boolean,
+        checkAudience: (audience: String) -> Boolean,
+        checkCreationTime: (creationTime: Instant) -> Boolean,
+        transactionData: List<TransactionData<*>> = emptyList(),
+    ) {
         val typHeader = (jwtHeader["typ"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (typHeader != "kb+jwt") {
             throw IllegalStateException("KB-JWT header 'typ' must be 'kb+jwt', got '$typHeader'")
         }
-        val kbKey = sdJwt.kbKey
-            ?: throw IllegalStateException("SD-JWT does not contain a key-binding key in 'cnf'")
         try {
             JsonWebSignature.verify("$kbHeader.$kbBody.$kbSignature", kbKey)
         } catch (e: Exception) {
@@ -99,15 +120,20 @@ class SdJwtKb private constructor(
 
         val compactSerializationWithoutKB = compactSerialization.substringBeforeLast("~") + "~"
         val expectedSdHash = Crypto.digest(sdJwt.digestAlg, compactSerializationWithoutKB.encodeToByteArray()).toBase64Url()
-        val sdHash = jwtBody["sd_hash"]!!.jsonPrimitive.content
+        val sdHash = (jwtBody["sd_hash"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: throw IllegalStateException("Missing or invalid 'sd_hash' claim in KB-JWT")
         if (expectedSdHash != sdHash) {
             throw IllegalStateException("Error validating KB body - sd_hash didn't match")
         }
 
-        if (!checkNonce(jwtBody["nonce"]!!.jsonPrimitive.content)) {
+        val nonce = (jwtBody["nonce"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: throw IllegalStateException("Missing or invalid 'nonce' claim in KB-JWT")
+        if (!checkNonce(nonce)) {
             throw IllegalStateException("Failed verification of nonce")
         }
-        if (!checkAudience(jwtBody["aud"]!!.jsonPrimitive.content)) {
+        val audience = (jwtBody["aud"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: throw IllegalStateException("Missing or invalid 'aud' claim in KB-JWT")
+        if (!checkAudience(audience)) {
             throw IllegalStateException("Failed verification of audience")
         }
         val creationTime = jwtBody["iat"]?.toNumericDateInstant("iat")
@@ -116,51 +142,7 @@ class SdJwtKb private constructor(
             throw IllegalStateException("Failed verification of creationTime")
         }
 
-        val isIso18013_5 = transactionData.any { it.protocol == TransactionProtocol.ISO_18013_5 }
-        val hashes = jwtBody["transaction_data_hashes"]
-        if (isIso18013_5) {
-            if (hashes != null) {
-                throw IllegalStateException("Unexpected 'transaction_data_hashes' in ISO 18013-5 presentation")
-            }
-            for (transaction in transactionData) {
-                val responseClaims = jwtBody[transaction.type.kbJwtResponseClaimName]?.jsonObject ?: emptyMap()
-                transaction.verifySdJwtResponse(responseClaims)
-            }
-        } else {
-            if (hashes == null) {
-                if (transactionData.isNotEmpty()) {
-                    throw IllegalStateException("Transaction data was not processed")
-                }
-            } else {
-                hashes as? JsonArray
-                    ?: throw IllegalStateException("Invalid 'transaction_data_hashes'")
-                if (hashes.size != transactionData.size) {
-                    if (transactionData.isEmpty()) {
-                        throw IllegalStateException("Unexpected 'transaction_data_hashes'")
-                    } else {
-                        throw IllegalStateException("Unexpected 'transaction_data_hashes' size")
-                    }
-                }
-                val hashAlgorithm = try {
-                    jwtBody["transaction_data_hashes_alg"]?.jsonPrimitive?.content?.let {
-                        Algorithm.fromHashAlgorithmIdentifier(it)
-                    } ?: Algorithm.SHA256
-                } catch (err: Exception) {
-                    throw IllegalStateException("Unknown or invalid transaction data hash algorithm", err)
-                }
-                transactionData.zip(hashes).forEach { (transaction, hash) ->
-                    if (hash !is JsonPrimitive || !hash.isString) {
-                        throw IllegalStateException("Invalid transaction data hash value")
-                    }
-                    val responseHash = ByteString(hash.content.fromBase64Url())
-                    if (transaction.computeHash(hashAlgorithm) != responseHash) {
-                        throw IllegalStateException("Transaction data hash mismatch")
-                    }
-                }
-            }
-        }
-
-        return sdJwt.verify(issuerKey)
+        verifySdJwtTransactionData(jwtBody, transactionData)
     }
 
     companion object {
@@ -169,6 +151,8 @@ class SdJwtKb private constructor(
          *
          * @param compactSerialization the compact serialization of the SD-JWT.
          * @return a [SdJwtKb] instance.
+         * @throws IllegalArgumentException if the compact serialization is malformed or exceeds the
+         *   maximum JSON nesting depth.
          */
         suspend fun fromCompactSerialization(compactSerialization: String): SdJwtKb {
             if (compactSerialization.endsWith('~')) {
@@ -184,6 +168,8 @@ class SdJwtKb private constructor(
             if (kbJwtSplits.size != 3) {
                 throw IllegalArgumentException("KB-JWT in SD-JWT+KB didn't consist of three parts: $kbJwt")
             }
+            checkJsonNestingDepth(kbJwtSplits[0].fromBase64Url().decodeToString())
+            checkJsonNestingDepth(kbJwtSplits[1].fromBase64Url().decodeToString())
             return SdJwtKb(
                 compactSerialization = compactSerialization,
                 sdJwt = sdJwt,
@@ -191,6 +177,78 @@ class SdJwtKb private constructor(
                 kbBody = kbJwtSplits[1],
                 kbSignature = kbJwtSplits[2]
             )
+        }
+    }
+}
+
+/**
+ * Verifies transaction data claims (either ISO/IEC 18013-5 response claims or OpenID4VP
+ * `transaction_data_hashes` / `transaction_data_hashes_alg`) in a Key Binding JWT or KB-SD-JWT
+ * body against [transactionData].
+ */
+internal suspend fun verifySdJwtTransactionData(
+    jwtBody: JsonObject,
+    transactionData: List<TransactionData<*>>,
+) {
+    val hasIso18013_5 = transactionData.any { it.protocol == TransactionProtocol.ISO_18013_5 }
+    val hasOpenId4Vp = transactionData.any { it.protocol == TransactionProtocol.OPENID4VP }
+    if (hasIso18013_5 && hasOpenId4Vp) {
+        throw IllegalStateException("Cannot mix ISO 18013-5 and OpenID4VP transaction data in one presentation")
+    }
+    if (hasIso18013_5) {
+        if (jwtBody["transaction_data_hashes"] != null) {
+            throw IllegalStateException("Unexpected 'transaction_data_hashes' in ISO 18013-5 presentation")
+        }
+        for (transaction in transactionData) {
+            val claimElem = jwtBody[transaction.type.kbJwtResponseClaimName]
+            val responseClaims = if (claimElem == null) {
+                emptyMap()
+            } else {
+                claimElem as? JsonObject
+                    ?: throw IllegalStateException(
+                        "Invalid '${transaction.type.kbJwtResponseClaimName}' claim in presentation"
+                    )
+            }
+            transaction.verifySdJwtResponse(responseClaims)
+        }
+        return
+    }
+    val hashes = jwtBody["transaction_data_hashes"]
+    if (hashes == null) {
+        if (transactionData.isNotEmpty()) {
+            throw IllegalStateException("Transaction data was not processed")
+        }
+        return
+    }
+    val hashesArray = hashes as? JsonArray
+        ?: throw IllegalStateException("Invalid 'transaction_data_hashes'")
+    if (hashesArray.size != transactionData.size) {
+        if (transactionData.isEmpty()) {
+            throw IllegalStateException("Unexpected 'transaction_data_hashes'")
+        } else {
+            throw IllegalStateException("Unexpected 'transaction_data_hashes' size")
+        }
+    }
+    val hashAlgorithm = try {
+        jwtBody["transaction_data_hashes_alg"]?.let { algElem ->
+            val algStr = (algElem as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: throw IllegalStateException("Unknown or invalid transaction data hash algorithm")
+            Algorithm.fromHashAlgorithmIdentifier(algStr)
+        } ?: Algorithm.SHA256
+    } catch (err: IllegalArgumentException) {
+        throw IllegalStateException("Unknown or invalid transaction data hash algorithm", err)
+    }
+    transactionData.zip(hashesArray).forEach { (transaction, hash) ->
+        if (hash !is JsonPrimitive || !hash.isString) {
+            throw IllegalStateException("Invalid transaction data hash value")
+        }
+        val responseHash = try {
+            ByteString(hash.content.fromBase64Url())
+        } catch (err: IllegalArgumentException) {
+            throw IllegalStateException("Invalid transaction data hash value", err)
+        }
+        if (transaction.computeHash(hashAlgorithm) != responseHash) {
+            throw IllegalStateException("Transaction data hash mismatch")
         }
     }
 }

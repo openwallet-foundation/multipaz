@@ -10,9 +10,11 @@ import org.multipaz.asn1.ASN1Sequence
 import kotlin.math.min
 import kotlin.random.Random
 import java.security.GeneralSecurityException
+import java.security.InvalidKeyException
 import java.security.KeyPairGenerator
-import java.security.SecureRandom
 import java.security.MessageDigest
+import java.security.NoSuchAlgorithmException
+import java.security.SecureRandom
 import java.security.Security
 import java.security.Signature
 import java.security.interfaces.ECPrivateKey
@@ -24,6 +26,7 @@ import java.security.spec.PSSParameterSpec
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.Mac
+import javax.crypto.NoSuchPaddingException
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -74,14 +77,30 @@ actual object Crypto {
             }
         }
 
-    actual val supportedEncryptionAlgorithms = setOf(
-        Algorithm.A128GCM,
-        Algorithm.A192GCM,
-        Algorithm.A256GCM,
-        Algorithm.A128CBC,
-        Algorithm.A192CBC,
-        Algorithm.A256CBC
-    )
+    private fun resolveChaCha20Poly1305Transformation(): String? {
+        for (transformation in listOf("ChaCha20-Poly1305", "ChaCha20/Poly1305/NoPadding")) {
+            try {
+                Cipher.getInstance(transformation)
+                return transformation
+            } catch (_: NoSuchAlgorithmException) {
+            } catch (_: NoSuchPaddingException) {
+            }
+        }
+        return null
+    }
+
+    actual val supportedEncryptionAlgorithms: Set<Algorithm>
+        get() = buildSet {
+            add(Algorithm.A128GCM)
+            add(Algorithm.A192GCM)
+            add(Algorithm.A256GCM)
+            add(Algorithm.A128CBC)
+            add(Algorithm.A192CBC)
+            add(Algorithm.A256CBC)
+            if (resolveChaCha20Poly1305Transformation() != null) {
+                add(Algorithm.CHACHA20_POLY1305)
+            }
+        }
 
     /**
      * The ML-DSA algorithms supported by the platform.
@@ -117,6 +136,15 @@ actual object Crypto {
             emptySet()
         }
 
+    actual val supportedHybridSigningAlgorithms: Set<Algorithm>
+        get() = HybridSigning.supportedAlgorithmsFor(supportedMlDsaAlgorithms, supportedCurves)
+
+    actual val supportedHybridKemAlgorithms: Set<Algorithm>
+        get() = HybridKem.supportedAlgorithmsFor(supportedMlKemAlgorithms, supportedCurves)
+
+    internal actual val supportsSeedBackedHybridKem: Boolean
+        get() = BouncyCastlePqc.isAvailable
+
     actual val provider: String
         get() {
             val sb = StringBuilder("JCA: ")
@@ -138,7 +166,9 @@ actual object Crypto {
     /**
      * Message digest function.
      *
-     * @param algorithm must one of [Algorithm.INSECURE_SHA1], [Algorithm.SHA256], [Algorithm.SHA384], [Algorithm.SHA512].
+     * @param algorithm must be one of [Algorithm.INSECURE_SHA1], [Algorithm.SHA256],
+     *   [Algorithm.SHA384], [Algorithm.SHA512], [Algorithm.SHA3_256], [Algorithm.SHA3_384],
+     *   or [Algorithm.SHA3_512].
      * @param message the message to get a digest of.
      * @return the digest.
      * @throws IllegalArgumentException if the given algorithm is not supported.
@@ -152,13 +182,25 @@ actual object Crypto {
             Algorithm.SHA256 -> "SHA-256"
             Algorithm.SHA384 -> "SHA-384"
             Algorithm.SHA512 -> "SHA-512"
+            Algorithm.SHA3_256 -> "SHA3-256"
+            Algorithm.SHA3_384 -> "SHA3-384"
+            Algorithm.SHA3_512 -> "SHA3-512"
             else -> {
                 throw IllegalArgumentException("Unsupported algorithm $algorithm")
             }
         }
-        val md = MessageDigest.getInstance(algName)
-        md.update(message)
-        return md.digest()
+        return try {
+            val md = MessageDigest.getInstance(algName)
+            md.update(message)
+            md.digest()
+        } catch (e: NoSuchAlgorithmException) {
+            when (algorithm) {
+                Algorithm.SHA3_256 -> Sha3.sha3_256(message)
+                Algorithm.SHA3_384 -> Sha3.sha3_384(message)
+                Algorithm.SHA3_512 -> Sha3.sha3_512(message)
+                else -> throw e
+            }
+        }
     }
 
     /**
@@ -200,12 +242,13 @@ actual object Crypto {
      * Message encryption.
      *
      * @param algorithm must be one of [Algorithm.A128GCM], [Algorithm.A192GCM], [Algorithm.A256GCM],
-     *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC].
+     *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], or
+     *   [Algorithm.CHACHA20_POLY1305].
      * @param key the encryption key.
      * @param nonce the nonce/IV.
      * @param messagePlaintext the message to encrypt.
-     * @return the cipher text with the tag appended to it (for GCM) or padded (for CBC).
-     * @throws IllegalArgumentException if the given algorithm is not supported.
+     * @return the cipher text with the tag appended to it (for AEAD modes) or padded (for CBC).
+     * @throws IllegalArgumentException if the given algorithm is not supported or key/nonce sizes are invalid.
      */
     actual suspend fun encrypt(
         algorithm: Algorithm,
@@ -216,12 +259,7 @@ actual object Crypto {
     ): ByteArray {
         key.checkNotDestroyed()
         val rawKey = key.data
-        when (algorithm) {
-            Algorithm.A128GCM, Algorithm.A128CBC -> require(rawKey.size == 16) { "Key size must be 16 bytes" }
-            Algorithm.A192GCM, Algorithm.A192CBC -> require(rawKey.size == 24) { "Key size must be 24 bytes" }
-            Algorithm.A256GCM, Algorithm.A256CBC -> require(rawKey.size == 32) { "Key size must be 32 bytes" }
-            else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
-        }
+        validateSymmetricParams(algorithm, rawKey, nonce)
         return when (algorithm) {
             Algorithm.A128GCM, Algorithm.A192GCM, Algorithm.A256GCM -> {
                 Cipher.getInstance("AES/GCM/NoPadding").run {
@@ -236,6 +274,15 @@ actual object Crypto {
                     doFinal(messagePlaintext)
                 }
             }
+            Algorithm.CHACHA20_POLY1305 -> {
+                val transformation = resolveChaCha20Poly1305Transformation()
+                    ?: throw UnsupportedOperationException("ChaCha20-Poly1305 is not supported in the current environment")
+                Cipher.getInstance(transformation).run {
+                    init(Cipher.ENCRYPT_MODE, SecretKeySpec(rawKey, "ChaCha20"), IvParameterSpec(nonce))
+                    aad?.let { updateAAD(it) }
+                    doFinal(messagePlaintext)
+                }
+            }
             else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
         }
     }
@@ -244,12 +291,13 @@ actual object Crypto {
      * Message decryption.
      *
      * @param algorithm must be one of [Algorithm.A128GCM], [Algorithm.A192GCM], [Algorithm.A256GCM],
-     *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC].
+     *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], or
+     *   [Algorithm.CHACHA20_POLY1305].
      * @param key the encryption key.
      * @param nonce the nonce/IV.
-     * @param messageCiphertext the message to decrypt with the tag at the end (for GCM) or padded (for CBC).
+     * @param messageCiphertext the message to decrypt with the tag at the end (for AEAD modes) or padded (for CBC).
      * @return the plaintext.
-     * @throws IllegalArgumentException if the given algorithm is not supported.
+     * @throws IllegalArgumentException if the given algorithm is not supported or key/nonce sizes are invalid.
      * @throws IllegalStateException if decryption fails
      */
     actual suspend fun decrypt(
@@ -261,6 +309,7 @@ actual object Crypto {
     ): ByteArray {
         key.checkNotDestroyed()
         val rawKey = key.data
+        validateSymmetricParams(algorithm, rawKey, nonce)
         when (algorithm) {
             Algorithm.A128GCM, Algorithm.A192GCM, Algorithm.A256GCM -> {
                 return try {
@@ -289,6 +338,20 @@ actual object Crypto {
                     throw IllegalStateException("Decryption failed", e)
                 }
             }
+            Algorithm.CHACHA20_POLY1305 -> {
+                val transformation = resolveChaCha20Poly1305Transformation()
+                    ?: throw UnsupportedOperationException("ChaCha20-Poly1305 is not supported in the current environment")
+                return try {
+                    Cipher.getInstance(transformation).run {
+                        init(Cipher.DECRYPT_MODE, SecretKeySpec(rawKey, "ChaCha20"), IvParameterSpec(nonce))
+                        aad?.let { updateAAD(it) }
+                        doFinal(messageCiphertext)
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    throw IllegalStateException("Decryption failed", e)
+                }
+            }
             else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
         }
     }
@@ -307,24 +370,19 @@ actual object Crypto {
         algorithm: Algorithm,
         signature: EcSignature
     ) {
-        val signatureAlgorithm = when (algorithm) {
-            Algorithm.UNSET -> throw IllegalArgumentException("Algorithm not set")
-            Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256 -> "SHA256withECDSA"
-            Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB320, Algorithm.ESB384 -> "SHA384withECDSA"
-            Algorithm.ES512, Algorithm.ESP512, Algorithm.ESB512 -> "SHA512withECDSA"
-            Algorithm.EDDSA -> {
-                when (publicKey.curve) {
-                    EcCurve.ED25519 -> "Ed25519"
-                    EcCurve.ED448 -> "Ed448"
-                    else -> throw IllegalArgumentException(
-                        "Algorithm $algorithm incompatible with curve ${publicKey.curve}"
-                    )
-                }
+        val digestAlgorithm = validateEcSignatureCheck(publicKey, algorithm, signature)
+        val signatureAlgorithm = when (digestAlgorithm) {
+            Algorithm.SHA256 -> "SHA256withECDSA"
+            Algorithm.SHA384 -> "SHA384withECDSA"
+            Algorithm.SHA512 -> "SHA512withECDSA"
+            null -> when (publicKey.curve) {
+                EcCurve.ED25519 -> "Ed25519"
+                EcCurve.ED448 -> "Ed448"
+                else -> throw IllegalArgumentException(
+                    "Algorithm $algorithm incompatible with curve ${publicKey.curve}"
+                )
             }
-            Algorithm.ED25519 -> "Ed25519"
-            Algorithm.ED448 -> "Ed448"
-
-            else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
+            else -> throw IllegalArgumentException("Unsupported digest algorithm $digestAlgorithm")
         }
 
         val verified = try {
@@ -390,13 +448,32 @@ actual object Crypto {
         algorithm: Algorithm,
         signature: MlDsaSignature
     ) {
+        checkSignature(publicKey, message, algorithm, signature, byteArrayOf())
+    }
+
+    actual suspend fun checkSignature(
+        publicKey: MlDsaPublicKey,
+        message: ByteArray,
+        algorithm: Algorithm,
+        signature: MlDsaSignature,
+        context: ByteArray
+    ) {
         require(algorithm == publicKey.algorithm) {
             "Signature algorithm $algorithm doesn't match key algorithm ${publicKey.algorithm}"
         }
         if (!BouncyCastlePqc.isAvailable) {
             throw UnsupportedOperationException("ML-DSA is not supported in the current environment")
         }
-        BouncyCastlePqc.checkSignature(publicKey, message, algorithm, signature)
+        BouncyCastlePqc.checkSignature(publicKey, message, algorithm, signature, context)
+    }
+
+    actual suspend fun checkSignature(
+        publicKey: HybridPublicKey,
+        message: ByteArray,
+        algorithm: Algorithm,
+        signature: HybridSignature
+    ) {
+        HybridSigning.checkSignature(publicKey, message, algorithm, signature)
     }
 
     internal fun fixupEcDsaPrivateKeyMaterial(curve: EcCurve, d: ByteArray): ByteArray {
@@ -523,6 +600,24 @@ actual object Crypto {
         return BouncyCastlePqc.createMlKemPrivateKey(algorithm)
     }
 
+    actual suspend fun createHybridPrivateKey(
+        algorithm: Algorithm
+    ): HybridPrivateKey {
+        require(algorithm in supportedHybridSigningAlgorithms) {
+            "Hybrid signing algorithm $algorithm is not supported in the current environment"
+        }
+        return HybridSigning.createPrivateKey(algorithm)
+    }
+
+    actual suspend fun createHybridKemPrivateKey(
+        algorithm: Algorithm
+    ): HybridKemPrivateKey {
+        require(algorithm in supportedHybridKemAlgorithms) {
+            "Hybrid KEM algorithm $algorithm is not supported in the current environment"
+        }
+        return HybridKem.createPrivateKey(algorithm)
+    }
+
     /**
      * Signs data with a key.
      *
@@ -535,74 +630,78 @@ actual object Crypto {
         key: EcPrivateKey,
         signatureAlgorithm: Algorithm,
         message: ByteArray
-    ): EcSignature = when (key.curve) {
-        EcCurve.P256,
-        EcCurve.P384,
-        EcCurve.P521,
-        EcCurve.BRAINPOOLP256R1,
-        EcCurve.BRAINPOOLP320R1,
-        EcCurve.BRAINPOOLP384R1,
-        EcCurve.BRAINPOOLP512R1 -> {
-            val signatureAlgorithmName = when (signatureAlgorithm) {
-                Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256 -> "SHA256withECDSA"
-                Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB320, Algorithm.ESB384 -> "SHA384withECDSA"
-                Algorithm.ES512, Algorithm.ESP512, Algorithm.ESB512 -> "SHA512withECDSA"
-                else -> throw IllegalArgumentException(
-                    "Unsupported signing algorithm $signatureAlgorithm for curve ${key.curve}"
-                )
-            }
-            try {
-                val derEncodedSignature = Signature.getInstance(signatureAlgorithmName).run {
-                    initSign(key.javaPrivateKey)
-                    update(message)
-                    sign()
-                }
-                EcSignature.fromDerEncoded(key.curve.bitSize, derEncodedSignature)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                throw IllegalStateException("Unexpected Exception", e)
-            }
-        }
-
-        EcCurve.ED25519 -> {
-            require(signatureAlgorithm in setOf(Algorithm.EDDSA, Algorithm.ED25519))
-            try {
-                val rawSignature = Signature.getInstance("Ed25519").run {
-                    initSign(key.javaPrivateKey)
-                    update(message)
-                    sign()
-                }
-                EcSignature(
-                    rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
-                    rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
-                )
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                throw IllegalStateException("Unexpected Exception", e)
-            }
-        }
-
-        EcCurve.ED448 -> {
-            require(signatureAlgorithm in setOf(Algorithm.EDDSA, Algorithm.ED448))
-            try {
-                val rawSignature = Signature.getInstance("Ed448").run {
-                    initSign(key.javaPrivateKey)
-                    update(message)
-                    sign()
-                }
-                EcSignature(
-                    rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
-                    rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
-                )
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                throw IllegalStateException("Unexpected Exception", e)
-            }
-        }
-
-        EcCurve.X25519,
-        EcCurve.X448 -> {
+    ): EcSignature {
+        if (key.curve == EcCurve.X25519 || key.curve == EcCurve.X448) {
             throw IllegalStateException("Key with curve ${key.curve} does not support signing")
+        }
+        val digestAlgorithm = resolveEcSigningDigest(key.curve, signatureAlgorithm)
+        return when (key.curve) {
+            EcCurve.P256,
+            EcCurve.P384,
+            EcCurve.P521,
+            EcCurve.BRAINPOOLP256R1,
+            EcCurve.BRAINPOOLP320R1,
+            EcCurve.BRAINPOOLP384R1,
+            EcCurve.BRAINPOOLP512R1 -> {
+                val signatureAlgorithmName = when (digestAlgorithm) {
+                    Algorithm.SHA256 -> "SHA256withECDSA"
+                    Algorithm.SHA384 -> "SHA384withECDSA"
+                    Algorithm.SHA512 -> "SHA512withECDSA"
+                    else -> throw IllegalArgumentException(
+                        "Unsupported signing algorithm $signatureAlgorithm for curve ${key.curve}"
+                    )
+                }
+                try {
+                    val derEncodedSignature = Signature.getInstance(signatureAlgorithmName).run {
+                        initSign(key.javaPrivateKey)
+                        update(message)
+                        sign()
+                    }
+                    EcSignature.fromDerEncoded(key.curve.bitSize, derEncodedSignature)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    throw IllegalStateException("Unexpected Exception", e)
+                }
+            }
+
+            EcCurve.ED25519 -> {
+                try {
+                    val rawSignature = Signature.getInstance("Ed25519").run {
+                        initSign(key.javaPrivateKey)
+                        update(message)
+                        sign()
+                    }
+                    EcSignature(
+                        rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
+                        rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
+                    )
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    throw IllegalStateException("Unexpected Exception", e)
+                }
+            }
+
+            EcCurve.ED448 -> {
+                try {
+                    val rawSignature = Signature.getInstance("Ed448").run {
+                        initSign(key.javaPrivateKey)
+                        update(message)
+                        sign()
+                    }
+                    EcSignature(
+                        rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
+                        rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
+                    )
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    throw IllegalStateException("Unexpected Exception", e)
+                }
+            }
+
+            EcCurve.X25519,
+            EcCurve.X448 -> {
+                throw IllegalStateException("Key with curve ${key.curve} does not support signing")
+            }
         }
     }
 
@@ -641,13 +740,30 @@ actual object Crypto {
         signatureAlgorithm: Algorithm,
         message: ByteArray
     ): MlDsaSignature {
+        return sign(key, signatureAlgorithm, message, byteArrayOf())
+    }
+
+    actual suspend fun sign(
+        key: MlDsaPrivateKey,
+        signatureAlgorithm: Algorithm,
+        message: ByteArray,
+        context: ByteArray
+    ): MlDsaSignature {
         require(signatureAlgorithm == key.algorithm) {
             "Signature algorithm $signatureAlgorithm doesn't match key algorithm ${key.algorithm}"
         }
         if (!BouncyCastlePqc.isAvailable) {
             throw UnsupportedOperationException("ML-DSA is not supported in the current environment")
         }
-        return BouncyCastlePqc.sign(key, signatureAlgorithm, message)
+        return BouncyCastlePqc.sign(key, signatureAlgorithm, message, context)
+    }
+
+    actual suspend fun sign(
+        key: HybridPrivateKey,
+        signatureAlgorithm: Algorithm,
+        message: ByteArray
+    ): HybridSignature {
+        return HybridSigning.sign(key, signatureAlgorithm, message)
     }
 
     actual suspend fun kemEncapsulate(
@@ -669,6 +785,55 @@ actual object Crypto {
         return BouncyCastlePqc.kemDecapsulate(key, ciphertext)
     }
 
+    actual suspend fun kemEncapsulate(
+        recipientPublicKey: HybridKemPublicKey
+    ): KemResult {
+        require(recipientPublicKey.algorithm in supportedHybridKemAlgorithms) {
+            "Hybrid KEM algorithm ${recipientPublicKey.algorithm} is not supported in the current environment"
+        }
+        return HybridKem.encapsulate(recipientPublicKey)
+    }
+
+    actual suspend fun kemDecapsulate(
+        key: HybridKemPrivateKey,
+        ciphertext: ByteArray
+    ): SecureByteString {
+        require(key.algorithm in supportedHybridKemAlgorithms) {
+            "Hybrid KEM algorithm ${key.algorithm} is not supported in the current environment"
+        }
+        return HybridKem.decapsulate(key, ciphertext)
+    }
+
+    internal actual suspend fun createMlKemPrivateKeyFromSeed(
+        algorithm: Algorithm,
+        seed: ByteArray
+    ): MlKemPrivateKey {
+        if (!BouncyCastlePqc.isAvailable) {
+            throw UnsupportedOperationException("ML-KEM is not supported in the current environment")
+        }
+        return BouncyCastlePqc.createMlKemPrivateKeyFromSeed(algorithm, seed)
+    }
+
+    internal actual suspend fun createEcPrivateKeyFromScalar(
+        curve: EcCurve,
+        scalar: ByteArray
+    ): EcPrivateKey {
+        if (!BouncyCastlePqc.isAvailable) {
+            throw UnsupportedOperationException("EC scalar derivation is not supported without Bouncy Castle")
+        }
+        return BouncyCastlePqc.createEcPrivateKeyFromScalar(curve, scalar)
+    }
+
+    internal actual suspend fun kemEncapsulateDerand(
+        recipientPublicKey: MlKemPublicKey,
+        randomness: ByteArray
+    ): KemResult {
+        if (!BouncyCastlePqc.isAvailable) {
+            throw UnsupportedOperationException("ML-KEM is not supported in the current environment")
+        }
+        return BouncyCastlePqc.kemEncapsulateDerand(recipientPublicKey, randomness)
+    }
+
     /**
      * Performs Key Agreement.
      *
@@ -688,6 +853,7 @@ actual object Crypto {
             EcCurve.BRAINPOOLP384R1,
             EcCurve.BRAINPOOLP512R1 -> {
                 require(otherKey.curve == key.curve) { "Other key for ECDH is not ${key.curve.name}" }
+                validateEcPublicKey(otherKey)
                 try {
                     val ka = KeyAgreement.getInstance("ECDH")
                     ka.init(key.javaPrivateKey)
@@ -706,11 +872,19 @@ actual object Crypto {
 
             EcCurve.X25519 -> {
                 require(otherKey.curve == EcCurve.X25519) { "Other key for ECDH is not Curve X25519" }
+                validateEcPublicKey(otherKey)
                 try {
                     val ka = KeyAgreement.getInstance("X25519")
                     ka.init(key.javaPrivateKey)
                     ka.doPhase(otherKey.javaPublicKey, true)
-                    ka.generateSecret()
+                    val secret = ka.generateSecret()
+                    if (secret.all { it == 0.toByte() }) {
+                        secret.secureZero()
+                        throw IllegalArgumentException("X25519 key agreement produced all-zero shared secret")
+                    }
+                    secret
+                } catch (e: InvalidKeyException) {
+                    throw IllegalArgumentException("Invalid public key for X25519 key agreement", e)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     throw IllegalStateException("Unexpected Exception", e)
@@ -719,11 +893,19 @@ actual object Crypto {
 
             EcCurve.X448 -> {
                 require(otherKey.curve == EcCurve.X448) { "Other key for ECDH is not Curve X448" }
+                validateEcPublicKey(otherKey)
                 try {
                     val ka = KeyAgreement.getInstance("X448")
                     ka.init(key.javaPrivateKey)
                     ka.doPhase(otherKey.javaPublicKey, true)
-                    ka.generateSecret()
+                    val secret = ka.generateSecret()
+                    if (secret.all { it == 0.toByte() }) {
+                        secret.secureZero()
+                        throw IllegalArgumentException("X448 key agreement produced all-zero shared secret")
+                    }
+                    secret
+                } catch (e: InvalidKeyException) {
+                    throw IllegalArgumentException("Invalid public key for X448 key agreement", e)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     throw IllegalStateException("Unexpected Exception", e)
@@ -733,23 +915,6 @@ actual object Crypto {
         val sharedSecret = SecureByteString(secretBytes)
         secretBytes.secureZero()
         return sharedSecret
-    }
-
-    internal actual suspend fun validateCertChainSignatures(certChain: X509CertChain): Boolean {
-        val javaCerts = certChain.javaX509Certificates
-        for (n in javaCerts.indices) {
-            if (n < javaCerts.size - 1) {
-                val cert = javaCerts[n]
-                val certSignedBy = javaCerts[n + 1]
-                try {
-                    cert.verify(certSignedBy.publicKey)
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    return false
-                }
-            }
-        }
-        return true
     }
 }
 

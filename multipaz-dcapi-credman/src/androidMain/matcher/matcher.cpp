@@ -39,8 +39,7 @@ extern "C" void matcher(void) {
             std::string protocolValue = std::string(cJSON_GetStringValue(protocol));
             cJSON *protocolData = cJSON_GetObjectItem(dcRequest, "data");
 
-            if (protocolValue == "openid4vp" ||
-                    protocolValue == "openid4vp-v1-unsigned" ||
+            if (protocolValue == "openid4vp-v1-unsigned" ||
                     protocolValue == "openid4vp-v1-signed" ||
                     protocolValue == "openid4vp-v1-multisigned") {
 

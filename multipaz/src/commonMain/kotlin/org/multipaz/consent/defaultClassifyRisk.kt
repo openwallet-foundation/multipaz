@@ -171,7 +171,7 @@ fun defaultClassifyRisk(
 
     val selection = presentmentData.toPresentmentSelection(selections)
     val hasUnknownClaim = selection.matches.any { match ->
-        match.claims.values.any { it.attribute == null }
+        match.disclosedClaims.any { it.attribute == null }
     }
     val isUnusual = hasUnknownClaim || (
         purposes.isEmpty() && (
@@ -214,10 +214,8 @@ fun defaultClassifyRisk(
             DocumentAttributeSensitivity.PORTRAIT_IMAGE
         }
         val anySensitiveRetained = selection.matches.any { match ->
-            match.claims.any { (requestedClaim, claimValue) ->
-                requestedClaim is MdocRequestedClaim &&
-                    requestedClaim.intentToRetain &&
-                    (claimValue.attribute?.sensitivity?.let { it >= minRetainSensitivity } == true)
+            match.retainedDisclosedClaims.any { claimValue ->
+                claimValue.attribute?.sensitivity?.let { it >= minRetainSensitivity } == true
             }
         }
         if (anySensitiveRetained) {

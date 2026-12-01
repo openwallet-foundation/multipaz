@@ -454,6 +454,76 @@ class CdnTests {
     }
 
     @Test
+    fun testOpportunisticCoseRawBytesDoNotDecodeAsEmbeddedCbor() {
+        // 0x81 0x18 0x2a is valid CBOR ([42]); raw cryptographic fields in COSE structures
+        // must still format as h'...' rather than << [42] >>.
+        val validCborBytes = Cbor.encode(buildCborArray { add(42) })
+        val protectedHeader = Cbor.encode(
+            buildCborMap {
+                put(1L, -7L)
+                putCborArray(34L) {
+                    add(-16L)
+                    add(validCborBytes)
+                }
+            }
+        )
+        val payload = Cbor.encode(buildCborMap { put("claim", "value") })
+        val taggedSign1 = Tagged(
+            Tagged.COSE_SIGN1,
+            buildCborArray {
+                add(protectedHeader)
+                add(buildCborMap { put(5L, validCborBytes) })
+                add(payload)
+                add(validCborBytes)
+            }
+        )
+        val untaggedMac0 = buildCborArray {
+            add(Cbor.encode(buildCborMap { put(1L, 5L) }))
+            add(buildCborMap {})
+            add(payload)
+            add(validCborBytes)
+        }
+        val ecKey = buildCborMap {
+            put(1L, 2L)
+            put(-1L, 1L)
+            put(-2L, validCborBytes)
+            put(-3L, validCborBytes)
+            put(-4L, validCborBytes)
+        }
+        val symKey = buildCborMap {
+            put(1L, 4L)
+            put(3L, 5L)
+            put(-1L, validCborBytes)
+        }
+
+        val sign1Pretty = Cdn.encode(taggedSign1, CdnGeneratorOptions.Pretty)
+        assertTrue(sign1Pretty.contains("/signature/ h'81182a'"), sign1Pretty)
+        assertTrue(sign1Pretty.contains("h'81182a'"), sign1Pretty)
+        assertFalse(sign1Pretty.contains("<< [\n    42\n  ] >>"), sign1Pretty)
+        assertEquals(taggedSign1, Cdn.parse(sign1Pretty))
+
+        val sign1Unannotated = Cdn.encode(
+            taggedSign1,
+            CdnGeneratorOptions(useEmbeddedCborOpportunistically = true, annotateCoseOpportunistically = false)
+        )
+        assertTrue(sign1Unannotated.endsWith(", h'81182a'])"), sign1Unannotated)
+
+        val mac0Pretty = Cdn.encode(untaggedMac0, CdnGeneratorOptions.Pretty)
+        assertTrue(mac0Pretty.contains("/tag/ h'81182a'"), mac0Pretty)
+        assertEquals(untaggedMac0, Cdn.parse(mac0Pretty))
+
+        val ecKeyPretty = Cdn.encode(ecKey, CdnGeneratorOptions.Pretty)
+        assertTrue(ecKeyPretty.contains("/x/ -2: h'81182a'"), ecKeyPretty)
+        assertTrue(ecKeyPretty.contains("/y/ -3: h'81182a'"), ecKeyPretty)
+        assertTrue(ecKeyPretty.contains("/d/ -4: h'81182a'"), ecKeyPretty)
+        assertEquals(ecKey, Cdn.parse(ecKeyPretty))
+
+        val symKeyPretty = Cdn.encode(symKey, CdnGeneratorOptions.Pretty)
+        assertTrue(symKeyPretty.contains("/k/ -1: h'81182a'"), symKeyPretty)
+        assertEquals(symKey, Cdn.parse(symKeyPretty))
+    }
+
+    @Test
     fun testOpportunisticCoseDisabled() {
         val ecKey = buildCborMap {
             put(1, 2)
@@ -464,5 +534,95 @@ class CdnTests {
         val text = Cdn.encode(ecKey, noCoseOptions)
         assertTrue(!text.contains("/ kty /"))
         assertTrue(!text.contains("# EC2"))
+    }
+
+    private fun buildNestedTag24Bytes(levels: Int, innerEncoded: ByteArray): ByteArray {
+        val buf = ByteArray(innerEncoded.size + levels * 7)
+        var start = buf.size - innerEncoded.size
+        innerEncoded.copyInto(buf, start)
+        repeat(levels) {
+            val payloadLen = buf.size - start
+            val headerLen = when {
+                payloadLen < 24 -> 1
+                payloadLen < 256 -> 2
+                payloadLen < 65536 -> 3
+                else -> 5
+            }
+            start -= (2 + headerLen)
+            buf[start] = 0xd8.toByte()
+            buf[start + 1] = 0x18.toByte()
+            val bstrPos = start + 2
+            when (headerLen) {
+                1 -> buf[bstrPos] = (0x40 or payloadLen).toByte()
+                2 -> {
+                    buf[bstrPos] = 0x58.toByte()
+                    buf[bstrPos + 1] = payloadLen.toByte()
+                }
+                3 -> {
+                    buf[bstrPos] = 0x59.toByte()
+                    buf[bstrPos + 1] = (payloadLen ushr 8).toByte()
+                    buf[bstrPos + 2] = payloadLen.toByte()
+                }
+                else -> {
+                    buf[bstrPos] = 0x5a.toByte()
+                    buf[bstrPos + 1] = (payloadLen ushr 24).toByte()
+                    buf[bstrPos + 2] = (payloadLen ushr 16).toByte()
+                    buf[bstrPos + 3] = (payloadLen ushr 8).toByte()
+                    buf[bstrPos + 4] = payloadLen.toByte()
+                }
+            }
+        }
+        return buf.copyOfRange(start, buf.size)
+    }
+
+    @Test
+    fun testCdnEmbeddedCborRecursionBounds() {
+        // Positive control: shallow nested tag-24 (5 levels) and opportunistic Bstr (5 levels)
+        val shallowTag24 = Cbor.decode(buildNestedTag24Bytes(5, Cbor.encode(Tstr("ok"))))
+        assertEquals("24(<< ".repeat(5) + "\"ok\"" + " >>)".repeat(5), Cdn.encode(shallowTag24))
+
+        var shallowBstr: DataItem = Uint(7UL)
+        repeat(5) {
+            shallowBstr = Bstr(Cbor.encode(buildCborArray { add(shallowBstr) }))
+        }
+        assertEquals("<< [".repeat(5) + "7" + "] >>".repeat(5), Cdn.encode(shallowBstr))
+
+        // Deep nested tag-24 (200 and 5,000 levels) in both Default and Pretty modes
+        for (depth in listOf(200, 5_000)) {
+            val deepBytes = buildNestedTag24Bytes(depth, Cbor.encode(Tstr("deep")))
+            val deepItem = Cbor.decode(deepBytes)
+            for (opts in listOf(CdnGeneratorOptions.Default, CdnGeneratorOptions.Pretty)) {
+                val cdnFromItem = Cdn.encode(deepItem, opts)
+                assertTrue(cdnFromItem.contains("..."), "Missing ellipsis for depth $depth")
+                val cdnFromBytes = Cdn.encode(deepBytes, opts)
+                assertTrue(cdnFromBytes.contains("..."), "Missing ellipsis for bytes depth $depth")
+            }
+        }
+
+        // Deep opportunistic embedded Bstr (Bstr(encode(CborArray(Bstr(...)))), 200 levels)
+        var deepOpportunistic: DataItem = Uint(1UL)
+        repeat(200) {
+            deepOpportunistic = Bstr(Cbor.encode(buildCborArray { add(deepOpportunistic) }))
+        }
+        val opportunisticCdn = Cdn.encode(deepOpportunistic)
+        assertTrue(opportunisticCdn.contains("<< ["))
+        assertTrue(opportunisticCdn.contains("h'"))
+
+        // Deep RawCbor (direct and nested) via Cdn.encode()
+        val deepArrayBytes = ByteArray(201) { 0x81.toByte() }.apply { this[200] = 0x00 }
+        assertEquals("...", Cdn.encode(RawCbor(deepArrayBytes)))
+        val sixtyArrayBytes = ByteArray(61) { 0x81.toByte() }.apply { this[60] = 0x00 }
+        var nestedRawContainer: DataItem = RawCbor(sixtyArrayBytes)
+        repeat(60) {
+            nestedRawContainer = CborArray(mutableListOf(nestedRawContainer))
+        }
+        assertTrue(Cdn.encode(nestedRawContainer).contains("..."))
+
+        // Malformed inner tag-24 inside a valid outer tag-24 falls back cleanly without double-decoding
+        val malformedNested = Tagged(
+            Tagged.ENCODED_CBOR,
+            Bstr(Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(byteArrayOf(0xff.toByte()))))),
+        )
+        assertEquals("24(<< 24(h'ff') >>)", Cdn.encode(malformedNested))
     }
 }

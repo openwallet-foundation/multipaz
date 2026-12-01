@@ -14,11 +14,6 @@ import js.typedarrays.toUint8Array
 import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
-import org.multipaz.asn1.ASN1
-import org.multipaz.asn1.ASN1BitString
-import org.multipaz.asn1.ASN1ObjectIdentifier
-import org.multipaz.asn1.ASN1Sequence
-import org.multipaz.asn1.OID
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toBufferSource
@@ -73,6 +68,19 @@ external interface RsaHashedKeyGenParams : web.crypto.Algorithm {
 external interface RsaPssParams : web.crypto.Algorithm {
     override var name: String
     var saltLength: Int
+}
+
+@OptIn(ExperimentalWasmJsInterop::class)
+external interface ContextParams : web.crypto.Algorithm {
+    override var name: String
+    var context: js.buffer.BufferSource
+}
+
+@OptIn(ExperimentalWasmJsInterop::class)
+external interface ChaCha20Poly1305Params : web.crypto.Algorithm {
+    override var name: String
+    var iv: js.buffer.BufferSource
+    var additionalData: js.buffer.BufferSource
 }
 
 @OptIn(ExperimentalWasmJsInterop::class)
@@ -186,12 +194,31 @@ actual object Crypto {
             EcCurve.X25519,
         )
 
-    actual val supportedEncryptionAlgorithms = setOf(
-        Algorithm.A128GCM,
-        Algorithm.A256GCM,
-        Algorithm.A128CBC,
-        Algorithm.A256CBC
-    )
+    @OptIn(ExperimentalWasmJsInterop::class)
+    private fun isChaCha20Poly1305Supported(): Boolean {
+        if (!hasSubtleSupports()) {
+            return false
+        }
+        return try {
+            checkSubtleSupports("encrypt".toJsString(), "ChaCha20-Poly1305".toJsString())
+        } catch (_: JsException) {
+            false
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            false
+        }
+    }
+
+    actual val supportedEncryptionAlgorithms: Set<Algorithm>
+        get() = buildSet {
+            add(Algorithm.A128GCM)
+            add(Algorithm.A256GCM)
+            add(Algorithm.A128CBC)
+            add(Algorithm.A256CBC)
+            if (isChaCha20Poly1305Supported()) {
+                add(Algorithm.CHACHA20_POLY1305)
+            }
+        }
 
     actual val supportedMlDsaAlgorithms: Set<Algorithm>
         get() = setOf(
@@ -211,12 +238,21 @@ actual object Crypto {
             .map { it.first }
             .toSet()
 
+    actual val supportedHybridSigningAlgorithms: Set<Algorithm>
+        get() = HybridSigning.supportedAlgorithmsFor(supportedMlDsaAlgorithms, supportedCurves)
+
+    actual val supportedHybridKemAlgorithms: Set<Algorithm>
+        get() = HybridKem.supportedAlgorithmsFor(supportedMlKemAlgorithms, supportedCurves)
+
+    internal actual val supportsSeedBackedHybridKem: Boolean = false
+
     actual val provider: String by lazy {
         "Web Crypto (${window.navigator.userAgent})"
     }
 
     actual val secureRandom: Random = WebSecureRandom()
 
+    @OptIn(ExperimentalWasmJsInterop::class)
     actual suspend fun digest(
         algorithm: Algorithm,
         message: ByteArray
@@ -226,9 +262,21 @@ actual object Crypto {
             Algorithm.SHA256 -> "SHA-256"
             Algorithm.SHA384 -> "SHA-384"
             Algorithm.SHA512 -> "SHA-512"
+            Algorithm.SHA3_256 -> "SHA3-256"
+            Algorithm.SHA3_384 -> "SHA3-384"
+            Algorithm.SHA3_512 -> "SHA3-512"
             else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
         }
-        return crypto.subtle.digest(algName, message.toBufferSource()).toByteArray()
+        return try {
+            crypto.subtle.digest(algName, message.toBufferSource()).toByteArray()
+        } catch (e: JsException) {
+            when (algorithm) {
+                Algorithm.SHA3_256 -> Sha3.sha3_256(message)
+                Algorithm.SHA3_384 -> Sha3.sha3_384(message)
+                Algorithm.SHA3_512 -> Sha3.sha3_512(message)
+                else -> throw e
+            }
+        }
     }
 
     actual suspend fun mac(
@@ -274,12 +322,7 @@ actual object Crypto {
     ): ByteArray {
         key.checkNotDestroyed()
         val rawKey = key.data
-        when (algorithm) {
-            Algorithm.A128GCM, Algorithm.A128CBC -> require(rawKey.size == 16) { "Key size must be 16 bytes" }
-            Algorithm.A192GCM, Algorithm.A192CBC -> require(rawKey.size == 24) { "Key size must be 24 bytes" }
-            Algorithm.A256GCM, Algorithm.A256CBC -> require(rawKey.size == 32) { "Key size must be 32 bytes" }
-            else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
-        }
+        validateSymmetricParams(algorithm, rawKey, nonce)
         val (webAlgorithm, webImportAlgorithm) = when (algorithm) {
             Algorithm.A128GCM, Algorithm.A192GCM, Algorithm.A256GCM -> {
                 val params = unsafeJso<AesGcmParams> {
@@ -296,6 +339,17 @@ actual object Crypto {
                     iv = nonce.toBufferSource()
                 }
                 Pair(params, params)
+            }
+            Algorithm.CHACHA20_POLY1305 -> {
+                val params = unsafeJso<ChaCha20Poly1305Params> {
+                    name = "ChaCha20-Poly1305"
+                    additionalData = (aad ?: byteArrayOf()).toBufferSource()
+                    iv = nonce.toBufferSource()
+                }
+                val importParams = unsafeJso<web.crypto.Algorithm> {
+                    name = "ChaCha20-Poly1305"
+                }
+                Pair(params, importParams)
             }
             else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
         }
@@ -323,6 +377,7 @@ actual object Crypto {
     ): ByteArray {
         key.checkNotDestroyed()
         val rawKey = key.data
+        validateSymmetricParams(algorithm, rawKey, nonce)
         val (webAlgorithm, webImportAlgorithm) = when (algorithm) {
             Algorithm.A128GCM, Algorithm.A192GCM, Algorithm.A256GCM -> {
                 val params = unsafeJso<AesGcmParams> {
@@ -339,6 +394,17 @@ actual object Crypto {
                     iv = nonce.toBufferSource()
                 }
                 Pair(params, params)
+            }
+            Algorithm.CHACHA20_POLY1305 -> {
+                val params = unsafeJso<ChaCha20Poly1305Params> {
+                    name = "ChaCha20-Poly1305"
+                    additionalData = (aad ?: byteArrayOf()).toBufferSource()
+                    iv = nonce.toBufferSource()
+                }
+                val importParams = unsafeJso<web.crypto.Algorithm> {
+                    name = "ChaCha20-Poly1305"
+                }
+                Pair(params, importParams)
             }
             else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
         }
@@ -370,6 +436,7 @@ actual object Crypto {
         algorithm: Algorithm,
         signature: EcSignature
     ) {
+        val digestAlgorithm = validateEcSignatureCheck(publicKey, algorithm, signature)
         when (publicKey.curve) {
             EcCurve.P256,
             EcCurve.P384,
@@ -378,10 +445,10 @@ actual object Crypto {
             EcCurve.BRAINPOOLP320R1,
             EcCurve.BRAINPOOLP384R1,
             EcCurve.BRAINPOOLP512R1 -> {
-                val hashAlgorithmName = when (algorithm) {
-                    Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256 -> "SHA-256"
-                    Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB384 -> "SHA-384"
-                    Algorithm.ES512, Algorithm.ESP512, Algorithm.ESB512 -> "SHA-512"
+                val hashAlgorithmName = when (digestAlgorithm) {
+                    Algorithm.SHA256 -> "SHA-256"
+                    Algorithm.SHA384 -> "SHA-384"
+                    Algorithm.SHA512 -> "SHA-512"
                     else -> throw IllegalArgumentException("Unsupported signature algorithm $algorithm")
                 }
                 val importedKey = crypto.subtle.importKey(
@@ -487,8 +554,22 @@ actual object Crypto {
         algorithm: Algorithm,
         signature: MlDsaSignature
     ) {
+        checkSignature(publicKey, message, algorithm, signature, byteArrayOf())
+    }
+
+    @OptIn(ExperimentalWasmJsInterop::class)
+    actual suspend fun checkSignature(
+        publicKey: MlDsaPublicKey,
+        message: ByteArray,
+        algorithm: Algorithm,
+        signature: MlDsaSignature,
+        context: ByteArray
+    ) {
         require(algorithm == publicKey.algorithm) {
             "Signature algorithm $algorithm doesn't match key algorithm ${publicKey.algorithm}"
+        }
+        require(context.size <= 255) {
+            "ML-DSA context length must be at most 255 bytes, got ${context.size}"
         }
         val algName = when (publicKey.algorithm) {
             Algorithm.ML_DSA_44 -> "ML-DSA-44"
@@ -513,8 +594,16 @@ actual object Crypto {
                 keyUsages = jsArrayOf(KeyUsage.verify)
             )
         }
+        val verifyAlgorithm: web.crypto.Algorithm = if (context.isEmpty()) {
+            unsafeJso<web.crypto.Algorithm> { this.name = algName }
+        } else {
+            unsafeJso<ContextParams> {
+                this.name = algName
+                this.context = context.toBufferSource()
+            }
+        }
         val verified = crypto.subtle.verify(
-            algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+            algorithm = verifyAlgorithm,
             key = importedKey,
             signature = signature.signature.toBufferSource(),
             data = message.toBufferSource()
@@ -522,6 +611,15 @@ actual object Crypto {
         if (!verified) {
             throw SignatureVerificationException("ML-DSA signature verification failed")
         }
+    }
+
+    actual suspend fun checkSignature(
+        publicKey: HybridPublicKey,
+        message: ByteArray,
+        algorithm: Algorithm,
+        signature: HybridSignature
+    ) {
+        HybridSigning.checkSignature(publicKey, message, algorithm, signature)
     }
 
     @OptIn(ExperimentalWasmJsInterop::class)
@@ -665,13 +763,39 @@ actual object Crypto {
             ).unsafeCast<js.buffer.ArrayBufferLike>().toByteArray()
             MlDsaPrivateKey.fromPrivateKeyInfo(pkcs8Bytes, pubKey)
         } catch (_: Throwable) {
-            val rawBytes = crypto.subtle.exportKey(
-                format = KeyFormat.Companion.raw,
-                key = key.privateKey
-            ).toByteArray()
-            MlDsaPrivateKey(algorithm, ByteString(rawBytes), pubKey)
+            try {
+                val rawSeedBytes = crypto.subtle.exportKey(
+                    format = "raw-seed".toJsString().unsafeCast<KeyFormat>(),
+                    key = key.privateKey
+                ).toByteArray()
+                MlDsaPrivateKey(algorithm, ByteString(rawSeedBytes), pubKey)
+            } catch (_: Throwable) {
+                val rawBytes = crypto.subtle.exportKey(
+                    format = KeyFormat.Companion.raw,
+                    key = key.privateKey
+                ).toByteArray()
+                MlDsaPrivateKey(algorithm, ByteString(rawBytes), pubKey)
+            }
         }
         return privKey
+    }
+
+    actual suspend fun createHybridPrivateKey(
+        algorithm: Algorithm
+    ): HybridPrivateKey {
+        require(algorithm in supportedHybridSigningAlgorithms) {
+            "Hybrid signing algorithm $algorithm is not supported in the current environment"
+        }
+        return HybridSigning.createPrivateKey(algorithm)
+    }
+
+    actual suspend fun createHybridKemPrivateKey(
+        algorithm: Algorithm
+    ): HybridKemPrivateKey {
+        require(algorithm in supportedHybridKemAlgorithms) {
+            "Hybrid KEM algorithm $algorithm is not supported in the current environment"
+        }
+        return HybridKem.createPrivateKeyFromComponents(algorithm)
     }
 
     @OptIn(ExperimentalWasmJsInterop::class)
@@ -735,6 +859,10 @@ actual object Crypto {
         signatureAlgorithm: Algorithm,
         message: ByteArray
     ): EcSignature {
+        if (key.curve == EcCurve.X25519 || key.curve == EcCurve.X448) {
+            throw IllegalStateException("Key with curve ${key.curve} does not support signing")
+        }
+        val digestAlgorithm = resolveEcSigningDigest(key.curve, signatureAlgorithm)
         val signature = when (key.curve) {
             EcCurve.P256,
             EcCurve.P384,
@@ -743,10 +871,10 @@ actual object Crypto {
             EcCurve.BRAINPOOLP320R1,
             EcCurve.BRAINPOOLP384R1,
             EcCurve.BRAINPOOLP512R1 -> {
-                val hashAlgorithmName = when (signatureAlgorithm) {
-                    Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256 -> "SHA-256"
-                    Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB384 -> "SHA-384"
-                    Algorithm.ES512, Algorithm.ESP512, Algorithm.ESB512 -> "SHA-512"
+                val hashAlgorithmName = when (digestAlgorithm) {
+                    Algorithm.SHA256 -> "SHA-256"
+                    Algorithm.SHA384 -> "SHA-384"
+                    Algorithm.SHA512 -> "SHA-512"
                     else -> throw IllegalArgumentException("Unsupported signature algorithm $signatureAlgorithm")
                 }
                 val importedKey = crypto.subtle.importKey(
@@ -844,8 +972,21 @@ actual object Crypto {
         signatureAlgorithm: Algorithm,
         message: ByteArray
     ): MlDsaSignature {
+        return sign(key, signatureAlgorithm, message, byteArrayOf())
+    }
+
+    @OptIn(ExperimentalWasmJsInterop::class)
+    actual suspend fun sign(
+        key: MlDsaPrivateKey,
+        signatureAlgorithm: Algorithm,
+        message: ByteArray,
+        context: ByteArray
+    ): MlDsaSignature {
         require(signatureAlgorithm == key.algorithm) {
             "Signature algorithm $signatureAlgorithm doesn't match key algorithm ${key.algorithm}"
+        }
+        require(context.size <= 255) {
+            "ML-DSA context length must be at most 255 bytes, got ${context.size}"
         }
         val algName = when (key.algorithm) {
             Algorithm.ML_DSA_44 -> "ML-DSA-44"
@@ -862,20 +1003,46 @@ actual object Crypto {
                 keyUsages = jsArrayOf(KeyUsage.sign)
             )
         } catch (_: Throwable) {
-            crypto.subtle.importKey(
-                format = KeyFormat.Companion.raw,
-                keyData = key.encoded.toByteArray().toBufferSource(),
-                algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
-                extractable = false,
-                keyUsages = jsArrayOf(KeyUsage.sign)
-            )
+            try {
+                crypto.subtle.importKey(
+                    format = "raw-seed".toJsString().unsafeCast<KeyFormat>(),
+                    keyData = key.encoded.toByteArray().toBufferSource(),
+                    algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+                    extractable = false,
+                    keyUsages = jsArrayOf(KeyUsage.sign)
+                )
+            } catch (_: Throwable) {
+                crypto.subtle.importKey(
+                    format = KeyFormat.Companion.raw,
+                    keyData = key.encoded.toByteArray().toBufferSource(),
+                    algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+                    extractable = false,
+                    keyUsages = jsArrayOf(KeyUsage.sign)
+                )
+            }
+        }
+        val signAlgorithm: web.crypto.Algorithm = if (context.isEmpty()) {
+            unsafeJso<web.crypto.Algorithm> { this.name = algName }
+        } else {
+            unsafeJso<ContextParams> {
+                this.name = algName
+                this.context = context.toBufferSource()
+            }
         }
         val sig = crypto.subtle.sign(
-            algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+            algorithm = signAlgorithm,
             key = importedKey,
             data = message.toBufferSource()
         ).toByteArray()
         return MlDsaSignature(sig)
+    }
+
+    actual suspend fun sign(
+        key: HybridPrivateKey,
+        signatureAlgorithm: Algorithm,
+        message: ByteArray
+    ): HybridSignature {
+        return HybridSigning.sign(key, signatureAlgorithm, message)
     }
 
     @OptIn(ExperimentalWasmJsInterop::class)
@@ -996,6 +1163,46 @@ actual object Crypto {
         return sharedSecret
     }
 
+    actual suspend fun kemEncapsulate(
+        recipientPublicKey: HybridKemPublicKey
+    ): KemResult {
+        require(recipientPublicKey.algorithm in supportedHybridKemAlgorithms) {
+            "Hybrid KEM algorithm ${recipientPublicKey.algorithm} is not supported in the current environment"
+        }
+        return HybridKem.encapsulate(recipientPublicKey)
+    }
+
+    actual suspend fun kemDecapsulate(
+        key: HybridKemPrivateKey,
+        ciphertext: ByteArray
+    ): SecureByteString {
+        require(key.algorithm in supportedHybridKemAlgorithms) {
+            "Hybrid KEM algorithm ${key.algorithm} is not supported in the current environment"
+        }
+        return HybridKem.decapsulate(key, ciphertext)
+    }
+
+    internal actual suspend fun createMlKemPrivateKeyFromSeed(
+        algorithm: Algorithm,
+        seed: ByteArray
+    ): MlKemPrivateKey {
+        throw UnsupportedOperationException("Deriving ML-KEM key from seed is not supported on Web")
+    }
+
+    internal actual suspend fun createEcPrivateKeyFromScalar(
+        curve: EcCurve,
+        scalar: ByteArray
+    ): EcPrivateKey {
+        throw UnsupportedOperationException("Deriving EC key from scalar is not supported on Web")
+    }
+
+    internal actual suspend fun kemEncapsulateDerand(
+        recipientPublicKey: MlKemPublicKey,
+        randomness: ByteArray
+    ): KemResult {
+        throw UnsupportedOperationException("Derandomized ML-KEM encapsulation is not supported on Web")
+    }
+
     actual suspend fun keyAgreement(
         key: EcPrivateKey,
         otherKey: EcPublicKey
@@ -1009,57 +1216,71 @@ actual object Crypto {
             EcCurve.BRAINPOOLP320R1,
             EcCurve.BRAINPOOLP384R1,
             EcCurve.BRAINPOOLP512R1 -> {
-                val importedKey = crypto.subtle.importKey(
-                    format = KeyFormat.Companion.jwk,
-                    keyData = key.toJsonWebKey("deriveBits"),
-                    algorithm = unsafeJso<EcKeyImportParams> {
-                        name = "ECDH"
-                        namedCurve = key.curve.jwkName.toJsString()
-                    },
-                    extractable = false,
-                    keyUsages = jsArrayOf(KeyUsage.deriveBits)
-                )
-                val importedOtherKey = crypto.subtle.importKey(
-                    format = KeyFormat.Companion.raw,
-                    keyData = (otherKey as EcPublicKeyDoubleCoordinate).asUncompressedPointEncoding.toBufferSource(),
-                    algorithm = unsafeJso<EcKeyImportParams> {
-                        name = "ECDH"
-                        namedCurve = otherKey.curve.jwkName.toJsString()
-                    },
-                    extractable = false,
-                    keyUsages = jsArrayOf()
-                )
-                crypto.subtle.deriveBits(
-                    algorithm = unsafeJso<EcdhKeyDeriveParams> {
-                        name = "ECDH"
-                        public = importedOtherKey
-                    },
-                    baseKey = importedKey
-                ).toByteArray()
+                validateEcPublicKey(otherKey)
+                try {
+                    val importedKey = crypto.subtle.importKey(
+                        format = KeyFormat.Companion.jwk,
+                        keyData = key.toJsonWebKey("deriveBits"),
+                        algorithm = unsafeJso<EcKeyImportParams> {
+                            name = "ECDH"
+                            namedCurve = key.curve.jwkName.toJsString()
+                        },
+                        extractable = false,
+                        keyUsages = jsArrayOf(KeyUsage.deriveBits)
+                    )
+                    val importedOtherKey = crypto.subtle.importKey(
+                        format = KeyFormat.Companion.raw,
+                        keyData = (otherKey as EcPublicKeyDoubleCoordinate).asUncompressedPointEncoding.toBufferSource(),
+                        algorithm = unsafeJso<EcKeyImportParams> {
+                            name = "ECDH"
+                            namedCurve = otherKey.curve.jwkName.toJsString()
+                        },
+                        extractable = false,
+                        keyUsages = jsArrayOf()
+                    )
+                    crypto.subtle.deriveBits(
+                        algorithm = unsafeJso<EcdhKeyDeriveParams> {
+                            name = "ECDH"
+                            public = importedOtherKey
+                        },
+                        baseKey = importedKey
+                    ).toByteArray()
+                } catch (e: JsException) {
+                    throw IllegalArgumentException("Key agreement failed for ${key.curve.name}", e)
+                }
             }
             EcCurve.X448,
             EcCurve.X25519 -> {
-                val importedKey = crypto.subtle.importKey(
-                    format = KeyFormat.Companion.jwk,
-                    keyData = key.toJsonWebKey("deriveBits"),
-                    algorithm = key.curve.jwkName,
-                    extractable = false,
-                    keyUsages = jsArrayOf(KeyUsage.deriveBits)
-                )
-                val importedOtherKey = crypto.subtle.importKey(
-                    format = KeyFormat.Companion.jwk,
-                    keyData = otherKey.toJsonWebKey("deriveBits"),
-                    algorithm = otherKey.curve.jwkName,
-                    extractable = false,
-                    keyUsages = jsArrayOf()
-                )
-                val foo = crypto.subtle.deriveBits(
-                    algorithm = unsafeJso<XdhKeyDeriveParams> {
-                        name = key.curve.jwkName
-                        public = importedOtherKey
-                    },
-                    baseKey = importedKey
-                ).toByteArray()
+                validateEcPublicKey(otherKey)
+                val foo = try {
+                    val importedKey = crypto.subtle.importKey(
+                        format = KeyFormat.Companion.jwk,
+                        keyData = key.toJsonWebKey("deriveBits"),
+                        algorithm = key.curve.jwkName,
+                        extractable = false,
+                        keyUsages = jsArrayOf(KeyUsage.deriveBits)
+                    )
+                    val importedOtherKey = crypto.subtle.importKey(
+                        format = KeyFormat.Companion.jwk,
+                        keyData = otherKey.toJsonWebKey("deriveBits"),
+                        algorithm = otherKey.curve.jwkName,
+                        extractable = false,
+                        keyUsages = jsArrayOf()
+                    )
+                    crypto.subtle.deriveBits(
+                        algorithm = unsafeJso<XdhKeyDeriveParams> {
+                            name = key.curve.jwkName
+                            public = importedOtherKey
+                        },
+                        baseKey = importedKey
+                    ).toByteArray()
+                } catch (e: JsException) {
+                    throw IllegalArgumentException("Key agreement failed for ${key.curve.name}", e)
+                }
+                if (foo.all { it == 0.toByte() }) {
+                    foo.secureZero()
+                    throw IllegalArgumentException("${key.curve.name} key agreement produced all-zero shared secret")
+                }
                 foo
             }
             EcCurve.ED448,
@@ -1070,171 +1291,6 @@ actual object Crypto {
         val sharedSecret = SecureByteString(secretBytes)
         secretBytes.secureZero()
         return sharedSecret
-    }
-
-    @OptIn(ExperimentalWasmJsInterop::class)
-    internal actual suspend fun validateCertChainSignatures(certChain: X509CertChain): Boolean {
-        val certificates = certChain.certificates
-        for (n in 1..certificates.lastIndex) {
-            val toVerify = certificates[n - 1]
-            val verifier = certificates[n]
-
-            val toVerifyCert = ASN1.decode(toVerify.encoded) as ASN1Sequence
-            val toVerifyTbsCert = toVerifyCert.elements[0] as ASN1Sequence
-            val toVerifySignatureAlgorithmOid =
-                ((toVerifyTbsCert.elements[2] as ASN1Sequence).elements[0] as ASN1ObjectIdentifier).oid
-
-            val verifierCert = ASN1.decode(verifier.encoded) as ASN1Sequence
-            val verifierTbsCert = verifierCert.elements[0] as ASN1Sequence
-            val verifierSubjectPublicKeyInfo = verifierTbsCert.elements[6] as ASN1Sequence
-
-            val verifierSpkiAlgorithmIdentifier =
-                verifierSubjectPublicKeyInfo.elements[0] as ASN1Sequence
-            val verifierSpkiAlgorithmOid =
-                (verifierSpkiAlgorithmIdentifier.elements[0] as ASN1ObjectIdentifier).oid
-            val verifierKeyImportParams = when (verifierSpkiAlgorithmOid) {
-                // https://datatracker.ietf.org/doc/html/rfc5480#section-2.1.1
-                OID.EC_PUBLIC_KEY.oid -> {
-                    val ecCurveString =
-                        (verifierSpkiAlgorithmIdentifier.elements[1] as ASN1ObjectIdentifier).oid
-                    when (ecCurveString) {
-                        OID.EC_CURVE_P256.oid -> unsafeJso<EcKeyImportParams> {
-                            name = "ECDSA"
-                            namedCurve = EcCurve.P256.jwkName.toJsString()
-                        }
-
-                        OID.EC_CURVE_P384.oid -> unsafeJso<EcKeyImportParams> {
-                            name = "ECDSA"
-                            namedCurve = EcCurve.P384.jwkName.toJsString()
-                        }
-
-                        OID.EC_CURVE_P521.oid -> unsafeJso<EcKeyImportParams> {
-                            name = "ECDSA"
-                            namedCurve = EcCurve.P521.jwkName.toJsString()
-                        }
-
-                        else -> throw IllegalStateException("Unexpected curve OID $ecCurveString")
-                    }
-                }
-
-                OID.ED25519.oid -> unsafeJso<EcKeyImportParams> {
-                    name = "EdDSA"
-                    namedCurve = EcCurve.ED25519.jwkName.toJsString()
-                }
-
-                OID.ED448.oid -> unsafeJso<EcKeyImportParams> {
-                    name = "EdDSA"
-                    namedCurve = EcCurve.ED448.jwkName.toJsString()
-                }
-
-                OID.ML_DSA_44.oid -> unsafeJso<web.crypto.Algorithm> {
-                    name = "ML-DSA-44"
-                }
-
-                OID.ML_DSA_65.oid -> unsafeJso<web.crypto.Algorithm> {
-                    name = "ML-DSA-65"
-                }
-
-                OID.ML_DSA_87.oid -> unsafeJso<web.crypto.Algorithm> {
-                    name = "ML-DSA-87"
-                }
-                // https://datatracker.ietf.org/doc/html/rfc8017#appendix-A.2.2
-                "1.2.840.113549.1.1.1" ->
-                    when (toVerifySignatureAlgorithmOid) {
-                        OID.SIGNATURE_RS256.oid -> unsafeJso<RsaHashedImportParams> {
-                            name = "RSASSA-PKCS1-v1_5"
-                            hash = "SHA-256".toJsString()
-                        }
-
-                        OID.SIGNATURE_RS384.oid -> unsafeJso<RsaHashedImportParams> {
-                            name = "RSASSA-PKCS1-v1_5"
-                            hash = "SHA-384".toJsString()
-                        }
-
-                        OID.SIGNATURE_RS512.oid -> unsafeJso<RsaHashedImportParams> {
-                            name = "RSASSA-PKCS1-v1_5"
-                            hash = "SHA-512".toJsString()
-                        }
-
-                        else -> throw IllegalStateException("Unexpected Signature Algorithm OID $toVerifySignatureAlgorithmOid")
-                    }
-
-                else -> throw IllegalStateException("Unexpected Algorithm OID $verifierSpkiAlgorithmOid")
-            }
-
-            val verifierPublicKey = crypto.subtle.importKey(
-                format = KeyFormat.Companion.spki,
-                keyData = ASN1.encode(verifierSubjectPublicKeyInfo).toBufferSource(),
-                algorithm = verifierKeyImportParams,
-                extractable = false,
-                keyUsages = jsArrayOf(KeyUsage.verify)
-            )
-            val signatureDerEncodedBytes = (toVerifyCert.elements[2] as ASN1BitString).value
-            val data = ASN1.encode(toVerifyTbsCert)
-            val verificationAlgorithm = when (toVerifySignatureAlgorithmOid) {
-                OID.SIGNATURE_ECDSA_SHA256.oid -> unsafeJso<EcdsaParams> {
-                    name = "ECDSA"
-                    hash = "SHA-256".toJsString()
-                }
-                OID.SIGNATURE_ECDSA_SHA384.oid -> unsafeJso<EcdsaParams> {
-                    name = "ECDSA"
-                    hash = "SHA-384".toJsString()
-                }
-                OID.SIGNATURE_ECDSA_SHA512.oid -> unsafeJso<EcdsaParams> {
-                    name = "ECDSA"
-                    hash = "SHA-512".toJsString()
-                }
-                OID.SIGNATURE_RS256.oid,
-                OID.SIGNATURE_RS384.oid,
-                OID.SIGNATURE_RS512.oid -> unsafeJso<web.crypto.Algorithm> {
-                    name = "RSASSA-PKCS1-v1_5"
-                }
-                OID.ML_DSA_44.oid -> unsafeJso<web.crypto.Algorithm> {
-                    name = "ML-DSA-44"
-                }
-                OID.ML_DSA_65.oid -> unsafeJso<web.crypto.Algorithm> {
-                    name = "ML-DSA-65"
-                }
-                OID.ML_DSA_87.oid -> unsafeJso<web.crypto.Algorithm> {
-                    name = "ML-DSA-87"
-                }
-                else -> throw IllegalStateException("Unexpected Signature Algorithm OID $toVerifySignatureAlgorithmOid")
-            }
-            val signatureBytes = when (toVerifySignatureAlgorithmOid) {
-                OID.SIGNATURE_ECDSA_SHA256.oid,
-                OID.SIGNATURE_ECDSA_SHA384.oid,
-                OID.SIGNATURE_ECDSA_SHA512.oid -> {
-                    val ecCurveString = (verifierSpkiAlgorithmIdentifier.elements[1] as ASN1ObjectIdentifier).oid
-                    val keySizeBits = when (ecCurveString) {
-                        OID.EC_CURVE_P256.oid -> 256
-                        OID.EC_CURVE_P384.oid -> 384
-                        OID.EC_CURVE_P521.oid -> 521
-                        else -> throw IllegalStateException("Unexpected curve OID $ecCurveString")
-                    }
-                    val signature = EcSignature.fromDerEncoded(keySizeBits, signatureDerEncodedBytes)
-                    signature.r + signature.s
-                }
-                OID.SIGNATURE_RS256.oid,
-                OID.SIGNATURE_RS384.oid,
-                OID.SIGNATURE_RS512.oid,
-                OID.ML_DSA_44.oid,
-                OID.ML_DSA_65.oid,
-                OID.ML_DSA_87.oid -> {
-                    signatureDerEncodedBytes
-                }
-                else -> throw IllegalStateException("Unexpected Signature Algorithm OID $toVerifySignatureAlgorithmOid")
-            }
-            if (!crypto.subtle.verify(
-                    algorithm = verificationAlgorithm,
-                    key = verifierPublicKey,
-                    signature = signatureBytes.toBufferSource(),
-                    data = data.toBufferSource(),
-                )
-            ) {
-                return false
-            }
-        }
-        return true
     }
 }
 

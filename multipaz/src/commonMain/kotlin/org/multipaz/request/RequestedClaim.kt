@@ -8,6 +8,7 @@ import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
 import org.multipaz.claim.Claim
 import org.multipaz.documenttype.DocumentAttribute
+import org.multipaz.util.decodeFromStringBounded
 
 /**
  * Base class used for representing a request for a claim.
@@ -63,7 +64,7 @@ sealed class RequestedClaim(
         fun fromDataItem(dataItem: DataItem): RequestedClaim {
             val id = dataItem.getOrNull("id")?.asTstr
             val values = dataItem.getOrNull("values")?.let {
-                Json.decodeFromString<JsonArray>(it.asTstr)
+                Json.decodeFromStringBounded(JsonArray.serializer(), it.asTstr)
             }
             when (dataItem["type"].asNumber.toInt()) {
                 TYPE_JSON_REQUESTED_CLAIM -> {
@@ -71,7 +72,10 @@ sealed class RequestedClaim(
                         id = id,
                         values = values,
                         vctValues = dataItem["vctValues"].asArray.map { it.asTstr },
-                        claimPath = Json.decodeFromString<JsonArray>(dataItem["claimPath"].asTstr)
+                        claimPath = Json.decodeFromStringBounded(
+                            JsonArray.serializer(),
+                            dataItem["claimPath"].asTstr,
+                        )
                     )
                 }
                 TYPE_MDOC_REQUESTED_CLAIM -> {

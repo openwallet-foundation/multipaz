@@ -37,23 +37,35 @@ internal fun PresentmentCredentialMatch.print(pp: PrettyPrinter) {
     pp.append("claims:")
     pp.pushIndent()
     for ((_, claim) in claims) {
-        pp.append("claim:")
+        claim.print(pp)
+    }
+    pp.popIndent()
+    if (additionalDisclosedClaims.isNotEmpty()) {
+        pp.append("additionalDisclosedClaims:")
         pp.pushIndent()
-        when (claim) {
-            is JsonClaim -> {
-                pp.append("path: ${claim.claimPath}")
-            }
-            is MdocClaim -> {
-                pp.append("nameSpace: ${claim.namespaceName}")
-                pp.append("dataElement: ${claim.dataElementName}")
-            }
+        for (claim in additionalDisclosedClaims) {
+            claim.print(pp)
         }
-        pp.append("displayName: ${claim.displayName}")
-        pp.append("value: ${claim.render()}")
         pp.popIndent()
     }
     pp.popIndent()
     pp.popIndent()
+}
+
+private fun org.multipaz.claim.Claim.print(pp: PrettyPrinter) {
+    pp.append("claim:")
+    pp.pushIndent()
+    when (this) {
+        is JsonClaim -> {
+            pp.append("path: $claimPath")
+        }
+        is MdocClaim -> {
+            pp.append("nameSpace: $namespaceName")
+            pp.append("dataElement: $dataElementName")
+        }
+    }
+    pp.append("displayName: $displayName")
+    pp.append("value: ${render()}")
     pp.popIndent()
 }
 

@@ -23,6 +23,8 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
+import org.multipaz.crypto.HybridKemPrivateKey
+import org.multipaz.crypto.HybridPrivateKey
 import org.multipaz.crypto.MlDsaPrivateKey
 import org.multipaz.crypto.MlKemPrivateKey
 import org.multipaz.crypto.PrivateKey
@@ -82,7 +84,9 @@ class SoftwareSecureArea private constructor(
                 (it.curve != null && Crypto.supportedCurves.contains(it.curve)) ||
                 (it.keySizeBits != null && it.isSigning) ||
                 (it in Crypto.supportedMlDsaAlgorithms) ||
-                (it in Crypto.supportedMlKemAlgorithms)
+                (it in Crypto.supportedHybridSigningAlgorithms) ||
+                (it in Crypto.supportedMlKemAlgorithms) ||
+                (Crypto.supportsSeedBackedHybridKem && it in Crypto.supportedHybridKemAlgorithms)
             )
         }
     }
@@ -129,8 +133,12 @@ class SoftwareSecureArea private constructor(
                 Crypto.createEcPrivateKey(settings.algorithm.curve!!)
             } else if (settings.algorithm in listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87)) {
                 Crypto.createMlDsaPrivateKey(settings.algorithm)
+            } else if (settings.algorithm.isHybridSigning) {
+                Crypto.createHybridPrivateKey(settings.algorithm)
             } else if (settings.algorithm in listOf(Algorithm.ML_KEM_512, Algorithm.ML_KEM_768, Algorithm.ML_KEM_1024)) {
                 Crypto.createMlKemPrivateKey(settings.algorithm)
+            } else if (settings.algorithm.isHybridKem) {
+                Crypto.createHybridKemPrivateKey(settings.algorithm)
             } else {
                 Crypto.createRsaPrivateKey(settings.algorithm.keySizeBits ?: 2048)
             }
@@ -244,7 +252,7 @@ class SoftwareSecureArea private constructor(
             val iv = keyMetadata.encryptedPrivateKeyIv!!.toByteArray()
             val secretKey = derivePrivateKeyEncryptionKey(encodedPublicKey, passphrase)
             val encodedPrivateKey = try {
-                Crypto.decrypt(Algorithm.A128GCM, secretKey, iv, encryptedPrivateKey)
+                Crypto.decrypt(Algorithm.A256GCM, secretKey, iv, encryptedPrivateKey)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 throw KeyLockedException("Error decrypting private key - wrong passphrase?", e)
@@ -329,7 +337,9 @@ class SoftwareSecureArea private constructor(
                 is EcPrivateKey -> Crypto.sign(privateKey, keyData.algorithm, dataToSign)
                 is RsaPrivateKey -> Crypto.sign(privateKey, keyData.algorithm, dataToSign)
                 is MlDsaPrivateKey -> Crypto.sign(privateKey, keyData.algorithm, dataToSign)
+                is HybridPrivateKey -> Crypto.sign(privateKey, keyData.algorithm, dataToSign)
                 is MlKemPrivateKey -> throw IllegalArgumentException("Cannot sign with ML-KEM key")
+                is HybridKemPrivateKey -> throw IllegalArgumentException("Cannot sign with hybrid KEM key")
             }
         }
     }
@@ -380,9 +390,11 @@ class SoftwareSecureArea private constructor(
         val keyData = loadKey(alias, keyUnlockData)
         return keyData.privateKey.use { privateKey ->
             require(keyData.algorithm.isKeyEncapsulation) { "Key algorithm is not for Key Encapsulation" }
-            val mlKemPrivateKey = privateKey as? MlKemPrivateKey
-                ?: throw IllegalArgumentException("Key is not an ML-KEM key")
-            Crypto.kemDecapsulate(mlKemPrivateKey, ciphertext)
+            when (privateKey) {
+                is MlKemPrivateKey -> Crypto.kemDecapsulate(privateKey, ciphertext)
+                is HybridKemPrivateKey -> Crypto.kemDecapsulate(privateKey, ciphertext)
+                else -> throw IllegalArgumentException("Key is not a KEM key")
+            }
         }
     }
 
@@ -496,7 +508,7 @@ class SoftwareSecureArea private constructor(
         }
     }
 
-    @CborSerializable(schemaHash = "ZQhm_YwMdgsTBNuJjP_Zv5HQL2dKaVLwMRH96nxpf8Q")
+    @CborSerializable(schemaHash = "ikaFGPSIG1sKgni9BYyyXpRk7KDkk8-lgG5S4Cpayow")
     internal data class KeyMetadata(
         val algorithm: Algorithm,
         val passphraseRequired: Boolean,

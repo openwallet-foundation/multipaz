@@ -19,6 +19,7 @@ import org.multipaz.documenttype.DocumentType
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
+import org.multipaz.util.decodeFromStringBounded
 
 /**
  * Base class used for representing a claim.
@@ -90,7 +91,10 @@ sealed class Claim(
             when (dataItem["type"].asNumber.toInt()) {
                 TYPE_JSON_CLAIM -> {
                     val vct = dataItem["vct"].asTstr
-                    val claimPath = Json.decodeFromString<JsonArray>(dataItem["claimPath"].asTstr)
+                    val claimPath = Json.decodeFromStringBounded(
+                        JsonArray.serializer(),
+                        dataItem["claimPath"].asTstr,
+                    )
                     val attributeIdentifier = claimPath
                         .filter { it.isString }
                         .joinToString(".") { it.jsonPrimitive.content }
@@ -104,7 +108,10 @@ sealed class Claim(
                         attribute = attribute,
                         vct = vct,
                         claimPath = claimPath,
-                        value = Json.decodeFromString<JsonElement>(dataItem["value"].asTstr),
+                        value = Json.decodeFromStringBounded(
+                            JsonElement.serializer(),
+                            dataItem["value"].asTstr,
+                        ),
                     )
                 }
                 TYPE_MDOC_CLAIM -> {

@@ -178,6 +178,14 @@ fun SettingsScreen(
                 enabled = nfcAvailable
             )
         }
+        if (TestAppConfiguration.platform == TestAppPlatform.ANDROID) {
+            item {
+                PlatformBluetoothAdapterSettingsSection(
+                    settingsModel = app.settingsModel,
+                    showToast = showToast,
+                )
+            }
+        }
         item {
             SettingHeadline("ISO mdoc Transports (QR and NFC Static Handover)")
         }
@@ -267,6 +275,20 @@ fun SettingsScreen(
                 onCheckedChange = { app.settingsModel.presentmentBleL2CapInEngagementEnabled.value = it },
             )
         }
+        item {
+            SettingToggle(
+                title = "Export BLE peripheral address if available",
+                isChecked = app.settingsModel.presentmentBleExportPeripheralAddress.collectAsState().value,
+                onCheckedChange = { app.settingsModel.presentmentBleExportPeripheralAddress.value = it },
+            )
+        }
+        item {
+            SettingToggle(
+                title = "Connect using BLE peripheral address if available",
+                isChecked = app.settingsModel.presentmentBleUsePeripheralAddress.collectAsState().value,
+                onCheckedChange = { app.settingsModel.presentmentBleUsePeripheralAddress.value = it },
+            )
+        }
 
         item {
             HorizontalDivider(
@@ -331,6 +353,20 @@ fun SettingsScreen(
                 title = "Use L2CAP in engagement if available",
                 isChecked = app.settingsModel.readerBleL2CapInEngagementEnabled.collectAsState().value,
                 onCheckedChange = { app.settingsModel.readerBleL2CapInEngagementEnabled.value = it },
+            )
+        }
+        item {
+            SettingToggle(
+                title = "Export BLE peripheral address if available",
+                isChecked = app.settingsModel.readerBleExportPeripheralAddress.collectAsState().value,
+                onCheckedChange = { app.settingsModel.readerBleExportPeripheralAddress.value = it },
+            )
+        }
+        item {
+            SettingToggle(
+                title = "Connect using BLE peripheral address if available",
+                isChecked = app.settingsModel.readerBleUsePeripheralAddress.collectAsState().value,
+                onCheckedChange = { app.settingsModel.readerBleUsePeripheralAddress.value = it },
             )
         }
         item {
@@ -415,6 +451,14 @@ fun SettingsScreen(
                 title = "Skip consent prompt",
                 isChecked = !app.settingsModel.presentmentShowConsentPrompt.collectAsState().value,
                 onCheckedChange = { app.settingsModel.presentmentShowConsentPrompt.value = !it },
+            )
+        }
+        item {
+            SettingToggle(
+                title = "Use EmbeddedBiometricPrompt when available",
+                isChecked = app.settingsModel.presentmentUseEmbeddedBiometricPrompt.collectAsState().value,
+                onCheckedChange = { app.settingsModel.presentmentUseEmbeddedBiometricPrompt.value = it },
+                enabled = (TestAppConfiguration.platform == TestAppPlatform.ANDROID),
             )
         }
         item {

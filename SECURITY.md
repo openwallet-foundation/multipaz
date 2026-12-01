@@ -33,6 +33,43 @@ outsiders—including both bug reporters and those looking for information on th
 project's security practices—as well as a set of rules that maintainers and
 contributors have agreed to follow.
 
+## Scope
+
+### In Scope
+
+Security vulnerability reports, advisories, and (starting with version 1.0.0)
+CVEs apply to the published Multipaz SDK libraries maintained in this
+repository:
+
+- `multipaz`
+- `multipaz-cbor-rpc`
+- `multipaz-compose`
+- `multipaz-swiftui`
+- `multipaz-doctypes`
+- `multipaz-dcapi-credman`
+- `multipaz-dcapi-ios`
+- `multipaz-bthci`
+- `multipaz-nci`
+- `multipaz-longfellow`
+- `multipaz-jpeg2000`
+- `multipaz-facenet`
+- `multipaz-android-legacy`
+
+### Out of Scope
+
+The following components are **out of scope** for security advisories and CVE
+assignment (regular bugs may still be filed as standard GitHub issues):
+
+- **`multipaz-tools`** (`tools.multipaz.org` client-side developer utility)
+- **Sample applications:** `samples/testapp`, `samples/legacytestapp`, and
+  `samples/SwiftTestApp`
+- **Test and demo data/fixtures:** `multipaz-utopia`,
+  `multipaz-facenet-test-data`, and the unpublished `multipaz-csa` test harness
+- **Reference and demo servers:** Moved to
+  [openwallet-foundation/multipaz-utopia](https://github.com/openwallet-foundation/multipaz-utopia)
+  under `legacy/`, which carries no security guarantees and is not intended for
+  production deployment
+
 ## Report Intakes
 
 This project uses the following mechanism to submit security

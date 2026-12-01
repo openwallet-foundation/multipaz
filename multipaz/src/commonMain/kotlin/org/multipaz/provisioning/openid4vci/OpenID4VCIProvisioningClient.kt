@@ -10,11 +10,13 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.authority
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.parameters
+import io.ktor.http.parseUrl
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.bytestring.ByteString
@@ -56,6 +58,7 @@ import org.multipaz.storage.Storage
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.isAndroidAttestation
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -156,7 +159,7 @@ internal class OpenID4VCIProvisioningClient(
         // A fresh DPoP nonce might or might not be given
         nonceResponse.headers["DPoP-Nonce"]?.let { issuerDPoPNonce = it }
         val responseText = nonceResponse.readRawBytes().decodeToString()
-        val json = Json.parseToJsonElement(responseText).jsonObject
+        val json = Json.parseToJsonElementBounded(responseText).jsonObject
         Logger.dJson(TAG, "Received nonce response", json)
         val cNonce = json.string("c_nonce")
         keyChallenge = cNonce
@@ -227,7 +230,7 @@ internal class OpenID4VCIProvisioningClient(
         }
         Logger.i(TAG, "Got successful response for credential request")
 
-        val response = Json.parseToJsonElement(responseText) as JsonObject
+        val response = Json.parseToJsonElementBounded(responseText) as JsonObject
         Logger.dJson(TAG, "Received credential response", response)
         response["notification_id"]?.let {
             val notificationId = (it as? JsonPrimitive)?.takeIf { value ->
@@ -379,7 +382,7 @@ internal class OpenID4VCIProvisioningClient(
             KeyBindingInfo.Keyless -> List(count) { "" }
             is KeyBindingInfo.OpenidProofOfPossession -> keyInfo.jwtList.map { jwt ->
                 val headerB64 = jwt.substringBefore('.')
-                val header = Json.parseToJsonElement(
+                val header = Json.parseToJsonElementBounded(
                     headerB64.fromBase64Url().decodeToString()
                 )
                 val headerObj = header.jsonObject
@@ -557,7 +560,7 @@ internal class OpenID4VCIProvisioningClient(
             throw IllegalStateException("Error establishing authenticated channel with issuer")
         }
         val responseText = response.readRawBytes().decodeToString()
-        val parsedResponse = Json.parseToJsonElement(responseText).jsonObject
+        val parsedResponse = Json.parseToJsonElementBounded(responseText).jsonObject
         Logger.dJson(TAG, "Received PAR response", parsedResponse)
         return parsedResponse.string("request_uri")
     }
@@ -761,7 +764,7 @@ internal class OpenID4VCIProvisioningClient(
                 val errResponseText = response.readRawBytes().decodeToString()
                 if (preauthorizedCode != null && txCode != null) {
                     // Transaction Code may be wrong
-                    val errResponse = Json.parseToJsonElement(errResponseText) as JsonObject
+                    val errResponse = Json.parseToJsonElementBounded(errResponseText) as JsonObject
                     if (errResponse.string("error") == "invalid_grant") {
                         // NB: we do not know if the pre-authorized code is wrong (or expired)
                         // or tx_code was mis-entered. Assume it is the latter
@@ -786,7 +789,7 @@ internal class OpenID4VCIProvisioningClient(
                 )
             }
             val tokenResponseString = response.readRawBytes().decodeToString()
-            val tokenResponse = Json.parseToJsonElement(tokenResponseString) as JsonObject
+            val tokenResponse = Json.parseToJsonElementBounded(tokenResponseString) as JsonObject
             Logger.dJson(TAG, "Received token response", tokenResponse)
             token = tokenResponse.string("access_token")
             val duration = tokenResponse.integer("expires_in")
@@ -853,7 +856,7 @@ internal class OpenID4VCIProvisioningClient(
                 // DPoP nonce might or might not be given; keep the one we have if not.
                 response.headers["DPoP-Nonce"]?.let { authorizationDPoPNonce = it }
                 val responseText = response.readRawBytes().decodeToString()
-                val json = Json.parseToJsonElement(responseText).jsonObject
+                val json = Json.parseToJsonElementBounded(responseText).jsonObject
                 Logger.dJson(TAG, "Received client attestation challenge response", json)
                 clientAttestationChallenge = json.string("attestation_challenge")
             }
@@ -933,8 +936,10 @@ internal class OpenID4VCIProvisioningClient(
         suspend fun createFromOffer(
             offerUri: String,
             clientPreferences: OpenID4VCIClientPreferences,
+            origin: String? = null,
         ): OpenID4VCIProvisioningClient {
-            val credentialOffer = CredentialOffer.parseCredentialOffer(offerUri)
+            val httpClient = BackendEnvironment.getInterface(HttpClient::class)!!
+            val credentialOffer = CredentialOffer.parseCredentialOffer(offerUri, httpClient)
             val secureArea = BackendEnvironment.getInterface(SecureAreaProvider::class)!!.get()
             return create(
                 secureArea = secureArea,
@@ -945,7 +950,8 @@ internal class OpenID4VCIProvisioningClient(
                     configurationId = credentialOffer.configurationId,
                     authorizationServer = credentialOffer.authorizationServer,
                     secureAreaId = secureArea.identifier
-                )
+                ),
+                origin = origin
             )
         }
 
@@ -1021,28 +1027,61 @@ internal class OpenID4VCIProvisioningClient(
             secureArea: SecureArea,
             credentialOffer: CredentialOffer,
             clientPreferences: OpenID4VCIClientPreferences,
-            authorizationData: OpenID4VCIAuthorizationData
+            authorizationData: OpenID4VCIAuthorizationData,
+            origin: String? = null,
         ): OpenID4VCIProvisioningClient {
             require(authorizationData.secureAreaId == secureArea.identifier)
             Logger.d(
                 TAG,
-                "Creating OpenID4VCIProvisioningClient: issuerUri='${credentialOffer.issuerUri}', configurationId='${credentialOffer.configurationId}'"
+                "Creating OpenID4VCIProvisioningClient: issuerUri='${credentialOffer.issuerUri}', " +
+                    "configurationId='${credentialOffer.configurationId}'"
             )
+            val httpClient = BackendEnvironment.getInterface(HttpClient::class)!!
             // TODO: credentialIssuerMetadata and authorizationServerMetadata in CredentialOffer are
             //  out-of-spec extensions from unmerged OpenID4VCI PR #476
             //  (https://github.com/openid/OpenID4VCI/pull/476). Remove once standardized/no longer needed.
+            val trustedIssuerMetadata = credentialOffer.credentialIssuerMetadata?.takeIf {
+                val allowed = origin != null && originMatchesUrl(origin, credentialOffer.issuerUri)
+                if (!allowed) {
+                    Logger.w(
+                        TAG,
+                        "Ignoring inline credential_issuer_metadata for '${credentialOffer.issuerUri}': " +
+                            "untrusted or mismatched origin '$origin'"
+                    )
+                }
+                allowed
+            }
             val issuerConfig = IssuerConfiguration.get(
                 url = credentialOffer.issuerUri,
-                httpClient = BackendEnvironment.getInterface(HttpClient::class)!!,
+                httpClient = httpClient,
                 clientPreferences = clientPreferences,
-                credentialIssuerMetadata = credentialOffer.credentialIssuerMetadata
+                credentialIssuerMetadata = trustedIssuerMetadata
             )
-            val authorizationServerUrl = credentialOffer.authorizationServer
-                ?: issuerConfig.authorizationServerUrls.first()
+            val offeredAuthServer = credentialOffer.authorizationServer
+            if (offeredAuthServer != null && offeredAuthServer !in issuerConfig.authorizationServerUrls) {
+                throw IllegalStateException(
+                    "Credential offer: 'authorization_server' ($offeredAuthServer) is not in " +
+                        "issuer metadata 'authorization_servers'"
+                )
+            }
+            val authorizationServerUrl = offeredAuthServer ?: issuerConfig.authorizationServerUrls.first()
+            val trustedAuthServerMetadata = credentialOffer.authorizationServerMetadata?.takeIf {
+                val allowed = trustedIssuerMetadata != null &&
+                    origin != null &&
+                    originMatchesUrl(origin, authorizationServerUrl)
+                if (!allowed) {
+                    Logger.w(
+                        TAG,
+                        "Ignoring inline authorization_server_metadata for '$authorizationServerUrl': " +
+                            "untrusted or mismatched origin '$origin'"
+                    )
+                }
+                allowed
+            }
             val authorizationConfiguration = AuthorizationConfiguration.get(
                 url = authorizationServerUrl,
                 clientPreferences = clientPreferences,
-                authorizationServerMetadata = credentialOffer.authorizationServerMetadata
+                authorizationServerMetadata = trustedAuthServerMetadata
             )
             return OpenID4VCIProvisioningClient(
                 clientPreferences = clientPreferences,
@@ -1054,4 +1093,34 @@ internal class OpenID4VCIProvisioningClient(
             )
         }
     }
+}
+
+internal fun originMatchesUrl(origin: String, url: String): Boolean {
+    if (origin.contains('?') || origin.contains('#')) {
+        return false
+    }
+    val originUrl = parseUrl(origin) ?: return false
+    val targetUrl = parseUrl(url) ?: return false
+    if (originUrl.protocol != URLProtocol.HTTPS && originUrl.protocol != URLProtocol.HTTP) {
+        return false
+    }
+    if (originUrl.protocol != targetUrl.protocol) {
+        return false
+    }
+    if (originUrl.user != null || originUrl.password != null ||
+        targetUrl.user != null || targetUrl.password != null
+    ) {
+        return false
+    }
+    if (originUrl.host.isEmpty() || targetUrl.host.isEmpty()) {
+        return false
+    }
+    if ((originUrl.encodedPath.isNotEmpty() && originUrl.encodedPath != "/") ||
+        originUrl.encodedQuery.isNotEmpty() ||
+        originUrl.fragment.isNotEmpty()
+    ) {
+        return false
+    }
+    return originUrl.host.lowercase() == targetUrl.host.lowercase() &&
+        originUrl.port == targetUrl.port
 }

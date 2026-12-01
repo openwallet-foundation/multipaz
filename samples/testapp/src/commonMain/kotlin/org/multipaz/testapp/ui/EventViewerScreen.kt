@@ -91,8 +91,6 @@ import org.multipaz.eventlogger.SimpleEventLogger
 import org.multipaz.eventlogger.toDataItem
 import org.multipaz.mdoc.engagement.EngagementType
 import org.multipaz.prompt.PromptModel
-import org.multipaz.request.MdocRequestedClaim
-import org.multipaz.request.RequestedClaim
 import org.multipaz.verification.MdocVerifiedPresentation
 import org.multipaz.verification.JsonVerifiedPresentation
 import org.multipaz.verification.VerifiedPresentation
@@ -573,9 +571,7 @@ private fun EventViewerPresentment(
                 )
             }
 
-            val sharedClaims = requestedDocument.claims.filter { (requestedClaim, _) ->
-                if (requestedClaim is MdocRequestedClaim) !requestedClaim.intentToRetain else true
-            }
+            val sharedClaims = requestedDocument.nonRetainedDisclosedClaims
             if (sharedClaims.isNotEmpty()) {
                 SegmentedItemList(
                     modifier = Modifier.padding(top = 10.dp, bottom = 20.dp),
@@ -585,9 +581,7 @@ private fun EventViewerPresentment(
                 }
             }
 
-            val sharedAndStoredClaims = requestedDocument.claims.filter { (requestedClaim, _) ->
-                if (requestedClaim is MdocRequestedClaim) requestedClaim.intentToRetain else false
-            }
+            val sharedAndStoredClaims = requestedDocument.retainedDisclosedClaims
             if (sharedAndStoredClaims.isNotEmpty()) {
                 SegmentedItemList(
                     modifier = Modifier.padding(top = 10.dp, bottom = 20.dp),
@@ -633,14 +627,14 @@ private fun OriginAndAppIdItem(
 
 @Composable
 private fun ExtractClaimsItems(
-    requestedClaims: Map<RequestedClaim, Claim>,
+    claims: List<Claim>,
     documentTypeRepository: DocumentTypeRepository,
     fallbackDocumentType: DocumentType? = null
 ) {
-    requestedClaims.forEach { (requestedClaim, claim) ->
+    claims.forEach { rawClaim ->
         // Make sure claim.attribute is set, if we know the document type
         val claim = Claim.fromDataItem(
-            dataItem = claim.toDataItem(),
+            dataItem = rawClaim.toDataItem(),
             documentTypeRepository = documentTypeRepository,
             fallbackDocumentType = fallbackDocumentType
         )
@@ -841,6 +835,9 @@ private fun EventViewerVerification(
                                 append("\nReceived: ${stats.numMessagesReceived} msgs (${stats.bytesReceived} B)")
                                 if (isNfcHybrid) {
                                     append(" (${stats.nfcHybridNumReceivedFirstOnNfc} NFC, ${stats.nfcHybridNumReceivedFirstOnTransport} transport)")
+                                }
+                                if (stats.bleUsedPeripheralAddress != null) {
+                                    append("\nBLE used peripheral address: ${stats.bleUsedPeripheralAddress}")
                                 }
                                 if (stats.warnings.isNotEmpty()) {
                                     append("\nWarnings: ${stats.warnings.joinToString(", ") { it.code.name }}")

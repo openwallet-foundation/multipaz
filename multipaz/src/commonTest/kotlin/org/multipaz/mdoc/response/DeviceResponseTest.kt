@@ -16,7 +16,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.asn1.ASN1ObjectIdentifier
+import org.multipaz.asn1.ASN1Sequence
+import org.multipaz.asn1.OID
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -39,6 +43,7 @@ import org.multipaz.cbor.toDataItemDateTimeString
 import org.multipaz.cbor.toDataItemFullDate
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseMac0
+import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.cose.CoseSign1
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.Algorithm
@@ -48,10 +53,13 @@ import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPrivateKeyDoubleCoordinate
 import org.multipaz.crypto.Hpke
+import org.multipaz.crypto.HybridPublicKey
+import org.multipaz.crypto.HybridSigning
 import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509CertChainValidationException
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.crypto.buildX509Cert
 import org.multipaz.document.Document
@@ -99,7 +107,9 @@ import org.multipaz.securearea.SecureAreaRepository
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.Storage
 import org.multipaz.storage.ephemeral.EphemeralStorage
+import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Logger
+import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.zlibDeflate
@@ -187,6 +197,7 @@ class DeviceResponseTest {
 
     @BeforeTest
     fun setup() = runTest {
+        testUtilSetupCryptoProvider()
         storage = EphemeralStorage()
         softwareSecureArea = SoftwareSecureArea.create(storage)
         secureAreaRepository = SecureAreaRepository.Builder()
@@ -4267,12 +4278,15 @@ class DeviceResponseTest {
         val eReaderKey = eReaderPrivateKey.publicKey
         val eReaderAsymmetricKey = AsymmetricKey.anonymous(eReaderPrivateKey)
 
+        fun isSupported(alg: Algorithm): Boolean =
+            !alg.isMlDsa || alg in Crypto.supportedMlDsaAlgorithms
+
         for ((rootAlg, leafAlg, deviceAlg) in listOf(
             Triple(Algorithm.ML_DSA_65, Algorithm.ML_DSA_44, Algorithm.ML_DSA_44),
             Triple(Algorithm.ML_DSA_87, Algorithm.ML_DSA_65, Algorithm.ML_DSA_65),
             Triple(Algorithm.RS256_2048, Algorithm.RS256_2048, Algorithm.RS256_2048),
             Triple(Algorithm.RS256_2048, Algorithm.PS256_2048, Algorithm.PS256_2048),
-        )) {
+        ).filter { (r, l, d) -> isSupported(r) && isSupported(l) && isSupported(d) }) {
             val iacaEphemeral = AsymmetricKey.ephemeral(rootAlg) as AsymmetricKey.AnonymousExplicit
             val iacaCert = MdocUtil.generateIacaCertificate(
                 iacaKey = iacaEphemeral,
@@ -4528,8 +4542,10 @@ class DeviceResponseTest {
         val validUntil = now + 30.days
         val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(4, 5, 6)) }
 
-        for ((certAlg, signingAlg) in listOf(
-            Pair(Algorithm.ML_DSA_44, Algorithm.ML_DSA_44),
+        val mlDsaAlg = listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87)
+            .firstOrNull { it in Crypto.supportedMlDsaAlgorithms }
+        for ((certAlg, signingAlg) in listOfNotNull(
+            mlDsaAlg?.let { Pair(it, it) },
             Pair(Algorithm.RS256_2048, Algorithm.RS256_2048),
             Pair(Algorithm.RS256_2048, Algorithm.PS256_2048),
         )) {
@@ -4999,5 +5015,1074 @@ class DeviceResponseTest {
                 request = optionalOnlyReq
             )
         }
+    }
+
+    @Test
+    fun hybridCompositeSignaturesIssuerReaderAndDeviceAuthMdoc() = runTest {
+        provisionDocuments()
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val validFrom = now - 1.days
+        val validUntil = now + 30.days
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(7, 8, 9)) }
+        val encodedSessionTranscript = Cbor.encode(sessionTranscript)
+        val eReaderPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val eReaderKey = eReaderPrivateKey.publicKey
+        val eReaderAsymmetricKey = AsymmetricKey.anonymous(eReaderPrivateKey)
+
+        fun isAlgorithmSupported(alg: Algorithm): Boolean = when {
+            alg.isHybridSigning -> alg in Crypto.supportedHybridSigningAlgorithms
+            alg.curve != null -> alg.curve in Crypto.supportedCurves
+            else -> true
+        }
+
+        val testTuples = listOf(
+            Triple(Algorithm.ML_DSA_65_ES256, Algorithm.ML_DSA_44_ES256, Algorithm.ML_DSA_44_ES256),
+            Triple(Algorithm.ML_DSA_87_ES384, Algorithm.ML_DSA_65_ES256, Algorithm.ML_DSA_65_ES384),
+            Triple(Algorithm.ML_DSA_65_ES384, Algorithm.ML_DSA_87_ES384, Algorithm.ML_DSA_87_ES384),
+            Triple(Algorithm.ML_DSA_65_ES256, Algorithm.ML_DSA_44_ED25519, Algorithm.ML_DSA_44_ED25519),
+            // Transitional mixed PKI chains (classical EC root <-> hybrid leaf and vice versa)
+            Triple(Algorithm.ESP384, Algorithm.ML_DSA_65_ES256, Algorithm.ML_DSA_65_ES256),
+            Triple(Algorithm.ML_DSA_87_ES384, Algorithm.ESP256, Algorithm.ML_DSA_65_ES256),
+        ).filter { (rootAlg, leafAlg, deviceAlg) ->
+            isAlgorithmSupported(rootAlg) && isAlgorithmSupported(leafAlg) && isAlgorithmSupported(deviceAlg)
+        }
+        if (Crypto.supportedHybridSigningAlgorithms.isNotEmpty()) {
+            assertTrue(testTuples.isNotEmpty())
+        }
+
+        for ((rootAlg, leafAlg, deviceAlg) in testTuples) {
+            val iacaEphemeral = AsymmetricKey.ephemeral(rootAlg) as AsymmetricKey.AnonymousExplicit
+            val iacaCert = MdocUtil.generateIacaCertificate(
+                iacaKey = iacaEphemeral,
+                subject = X500Name.fromName("CN=Hybrid TEST IACA,C=US"),
+                serial = ASN1Integer.fromRandom(128),
+                validFrom = validFrom,
+                validUntil = validUntil,
+                issuerAltNameUrl = "https://issuer.example.com",
+                crlUrl = "https://issuer.example.com/crl"
+            )
+            val iacaCertified = AsymmetricKey.X509CertifiedExplicit(
+                certChain = X509CertChain(listOf(iacaCert)),
+                privateKey = iacaEphemeral.privateKey,
+                algorithm = rootAlg
+            )
+
+            val dsEphemeral = AsymmetricKey.ephemeral(leafAlg) as AsymmetricKey.AnonymousExplicit
+            val dsCert = MdocUtil.generateDsCertificate(
+                iacaKey = iacaCertified,
+                dsKey = dsEphemeral.publicKey,
+                subject = X500Name.fromName("CN=Hybrid TEST DS,C=US"),
+                serial = ASN1Integer.fromRandom(128),
+                validFrom = validFrom,
+                validUntil = validUntil
+            )
+            val dsCertified = AsymmetricKey.X509CertifiedExplicit(
+                certChain = X509CertChain(listOf(dsCert, iacaCert)),
+                privateKey = dsEphemeral.privateKey,
+                algorithm = leafAlg
+            )
+
+            val readerRootEphemeral = AsymmetricKey.ephemeral(rootAlg) as AsymmetricKey.AnonymousExplicit
+            val readerRootCert = MdocUtil.generateReaderRootCertificate(
+                readerRootKey = readerRootEphemeral,
+                subject = X500Name.fromName("CN=Hybrid TEST Reader Root,C=US"),
+                serial = ASN1Integer.fromRandom(128),
+                validFrom = validFrom,
+                validUntil = validUntil,
+                crlUrl = "https://reader.example.com/crl"
+            )
+            val readerRootCertified = AsymmetricKey.X509CertifiedExplicit(
+                certChain = X509CertChain(listOf(readerRootCert)),
+                privateKey = readerRootEphemeral.privateKey,
+                algorithm = rootAlg
+            )
+            val readerKeyInfo = softwareSecureArea.createKey(
+                alias = null,
+                createKeySettings = CreateKeySettings(algorithm = leafAlg)
+            )
+            val readerCert = MdocUtil.generateReaderCertificate(
+                readerRootKey = readerRootCertified,
+                readerKey = readerKeyInfo.publicKey,
+                subject = X500Name.fromName("CN=Hybrid TEST Reader,C=US"),
+                dnsName = "reader.example.com",
+                serial = ASN1Integer.fromRandom(128),
+                validFrom = validFrom,
+                validUntil = validUntil
+            )
+            val readerCertified = AsymmetricKey.X509CertifiedSecureAreaBased(
+                secureArea = softwareSecureArea,
+                certChain = X509CertChain(listOf(readerCert, readerRootCert)),
+                keyInfo = readerKeyInfo
+            )
+
+            val customNs = "org.example.custom"
+            val doc = documentStore.createDocument()
+            val cred = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
+                document = doc,
+                secureArea = softwareSecureArea,
+                createKeySettings = CreateKeySettings(algorithm = deviceAlg),
+                dsKey = dsCertified,
+                signedAt = validFrom,
+                validFrom = validFrom,
+                validUntil = validUntil,
+                expectedUpdate = null,
+                domain = "mdoc_hybrid",
+                deviceKeyAuthorizedNamespaces = listOf(customNs)
+            )
+            val validation = cred.validate(now = now)
+            assertFalse(validation.hasErrors, "Unexpected validation errors for $deviceAlg: ${validation.errors}")
+            assertEquals(cred.getAttestation().publicKey, cred.mso.deviceKey)
+            val msoDeviceKey = assertIs<HybridPublicKey>(cred.mso.deviceKey)
+            assertEquals(deviceAlg, msoDeviceKey.algorithm)
+            val coseDeviceKey = msoDeviceKey.toCoseKey()
+            assertEquals(Cose.COSE_KEY_TYPE_AKP.toDataItem(), coseDeviceKey.keyType)
+            assertEquals(
+                deviceAlg.coseAlgorithmIdentifier!!.toDataItem(),
+                coseDeviceKey.labels[Cose.COSE_KEY_ALG.toCoseLabel]
+            )
+            assertEquals(cred.mso, MobileSecurityObject.fromDataItem(cred.mso.toDataItem()))
+
+            val request = buildDeviceRequest(
+                sessionTranscript = sessionTranscript,
+                deviceRequestInfo = deviceRequestInfoForIds(0)
+            ) {
+                addDocRequest(
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false, "age_over_21" to false)),
+                    docRequestInfo = DocRequestInfo(),
+                    readerKey = readerCertified
+                )
+                addReaderAuthAll(readerKey = readerCertified)
+            }
+            val parsedRequest = DeviceRequest.fromDataItem(Cbor.decode(Cbor.encode(request.toDataItem())))
+            parsedRequest.verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = now)
+
+            val expectedLeafAlg = leafAlg.curve?.defaultSigningAlgorithm ?: leafAlg
+            val response = buildDeviceResponse(
+                sessionTranscript = sessionTranscript,
+                status = DeviceResponse.STATUS_OK,
+                eReaderKey = eReaderKey
+            ) {
+                addDocument(
+                    credential = cred,
+                    requestedClaims = listOf(
+                        MdocRequestedClaim(
+                            docType = DrivingLicense.MDL_DOCTYPE,
+                            namespaceName = DrivingLicense.MDL_NAMESPACE,
+                            dataElementName = "given_name",
+                            intentToRetain = false
+                        ),
+                        MdocRequestedClaim(
+                            docType = DrivingLicense.MDL_DOCTYPE,
+                            namespaceName = DrivingLicense.MDL_NAMESPACE,
+                            dataElementName = "age_over_21",
+                            intentToRetain = false
+                        ),
+                    ),
+                    deviceNamespaces = buildDeviceNamespaces {
+                        addNamespace(customNs) {
+                            addDataElement("custom_flag", Simple.TRUE)
+                        }
+                    },
+                    docRequestIds = listOf(0)
+                )
+            }
+            val encodedResponse = Cbor.encode(response.toDataItem())
+
+            // 1. Verify via DeviceResponse.verify(...)
+            val parsedResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedResponse))
+            parsedResponse.verify(
+                sessionTranscript = sessionTranscript,
+                eReaderKey = eReaderAsymmetricKey,
+                atTime = now,
+                deviceRequest = parsedRequest
+            )
+            val verifiedDoc = parsedResponse.documents.single()
+            val deviceSig = assertIs<DeviceAuth.Signature>(verifiedDoc.deviceAuth)
+            assertEquals(
+                deviceAlg.coseAlgorithmIdentifier!!.toLong(),
+                deviceSig.signature.protectedHeaders[Cose.COSE_LABEL_ALG.toCoseLabel]!!.asNumber
+            )
+            assertEquals(
+                expectedLeafAlg.coseAlgorithmIdentifier!!.toLong(),
+                verifiedDoc.issuerAuth.protectedHeaders[Cose.COSE_LABEL_ALG.toCoseLabel]!!.asNumber
+            )
+            assertEquals(
+                Simple.TRUE,
+                verifiedDoc.deviceNamespaces.data[customNs]?.get("custom_flag")
+            )
+            verifiedDoc.issuerCertChain.validate(validateAt = now)
+
+            // 2. Verify via DeviceResponse.verifySingleDoc(...)
+            DeviceResponse.fromDataItem(Cbor.decode(encodedResponse)).verifySingleDoc(
+                sessionTranscript = sessionTranscript,
+                transactionData = emptyList(),
+                atTime = now
+            )
+
+            // 3. Verify via VerificationUtil.verifyMdocDeviceResponse(...)
+            val verifiedPresentations = VerificationUtil.verifyMdocDeviceResponse(
+                now = now,
+                deviceResponse = Cbor.decode(encodedResponse),
+                sessionTranscript = sessionTranscript,
+                eReaderKey = eReaderAsymmetricKey,
+                documentTypeRepository = null,
+                zkSystemRepository = null,
+                request = parsedRequest
+            )
+            assertEquals(1, verifiedPresentations.size)
+
+            // 4. Verify via legacy DeviceResponseParser
+            @Suppress("DEPRECATION")
+            val legacyDoc = DeviceResponseParser(encodedResponse, encodedSessionTranscript)
+                .parse().documents.single()
+            assertTrue(legacyDoc.issuerSignedAuthenticated)
+            assertTrue(legacyDoc.deviceSignedAuthenticated)
+            assertTrue(legacyDoc.deviceSignedAuthenticatedViaSignature)
+            assertEquals(cred.mso.deviceKey, legacyDoc.deviceKey)
+            assertTrue(legacyDoc.getDeviceEntryBoolean(customNs, "custom_flag"))
+
+            // 5. Verify MdocDocument.fromNamespaces with explicit hybrid SecureArea signing key
+            val directSigningKey = AsymmetricKey.AnonymousSecureAreaBased(
+                alias = cred.alias,
+                secureArea = softwareSecureArea,
+                keyInfo = softwareSecureArea.getKeyInfo(cred.alias)
+            )
+            val fromNamespacesDoc = MdocDocument.fromNamespaces(
+                issuerNamespaces = verifiedDoc.issuerNamespaces,
+                issuerAuth = verifiedDoc.issuerAuth,
+                docType = DrivingLicense.MDL_DOCTYPE,
+                sessionTranscript = sessionTranscript,
+                eReaderKey = null,
+                deviceNamespaces = verifiedDoc.deviceNamespaces,
+                deviceKey = directSigningKey
+            )
+            fromNamespacesDoc.verify(
+                sessionTranscript = sessionTranscript,
+                eReaderKey = null,
+                transactionData = emptyList(),
+                atTime = now
+            )
+
+            // Negative 1 & 2: tampered deviceSignature in ML-DSA half (byte 0) and traditional half (last byte)
+            for (flipIndex in listOf(0, deviceSig.signature.signature.lastIndex)) {
+                val rawSigBytes = deviceSig.signature.signature.copyOf()
+                rawSigBytes[flipIndex] = rawSigBytes[flipIndex] xor 0x01
+                val tamperedSig = CoseSign1(
+                    protectedHeaders = deviceSig.signature.protectedHeaders,
+                    unprotectedHeaders = deviceSig.signature.unprotectedHeaders,
+                    signature = rawSigBytes,
+                    payload = deviceSig.signature.payload
+                )
+                val tamperedSigItem = buildCborMap {
+                    put("version", "1.1")
+                    put("status", 0)
+                    putCborArray("documents") {
+                        addCborMap {
+                            put("docType", verifiedDoc.docType)
+                            putCborMap("issuerSigned") {
+                                put("nameSpaces", verifiedDoc.issuerNamespaces.toDataItem())
+                                put("issuerAuth", verifiedDoc.issuerAuth.toDataItem())
+                            }
+                            putCborMap("deviceSigned") {
+                                putCborMap("deviceAuth") {
+                                    put("deviceSignature", tamperedSig.toDataItem())
+                                }
+                                put("nameSpaces", Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(verifiedDoc.deviceNamespaces.toDataItem()))))
+                            }
+                        }
+                    }
+                }
+                val tamperedEncoded = Cbor.encode(tamperedSigItem)
+                val tamperedErr = assertFailsWith<IllegalStateException> {
+                    DeviceResponse.fromDataItem(Cbor.decode(tamperedEncoded)).verify(
+                        sessionTranscript = sessionTranscript,
+                        eReaderKey = eReaderAsymmetricKey,
+                        atTime = now
+                    )
+                }
+                assertIs<SignatureVerificationException>(tamperedErr.cause)
+                @Suppress("DEPRECATION")
+                val legacyTampered = DeviceResponseParser(tamperedEncoded, encodedSessionTranscript)
+                    .parse().documents.single()
+                assertFalse(legacyTampered.deviceSignedAuthenticated)
+            }
+
+            // Negative 3: tampered issuerAuth (traditional half / last byte)
+            val rawIssuerSig = verifiedDoc.issuerAuth.signature.copyOf()
+            rawIssuerSig[rawIssuerSig.lastIndex] = rawIssuerSig[rawIssuerSig.lastIndex] xor 0x01
+            val tamperedIssuerAuth = CoseSign1(
+                protectedHeaders = verifiedDoc.issuerAuth.protectedHeaders,
+                unprotectedHeaders = verifiedDoc.issuerAuth.unprotectedHeaders,
+                signature = rawIssuerSig,
+                payload = verifiedDoc.issuerAuth.payload
+            )
+            val tamperedIssuerItem = buildCborMap {
+                put("version", "1.0")
+                put("status", 0)
+                putCborArray("documents") {
+                    addCborMap {
+                        put("docType", verifiedDoc.docType)
+                        putCborMap("issuerSigned") {
+                            put("nameSpaces", verifiedDoc.issuerNamespaces.toDataItem())
+                            put("issuerAuth", tamperedIssuerAuth.toDataItem())
+                        }
+                        putCborMap("deviceSigned") {
+                            putCborMap("deviceAuth") {
+                                put("deviceSignature", deviceSig.signature.toDataItem())
+                            }
+                            put("nameSpaces", Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(verifiedDoc.deviceNamespaces.toDataItem()))))
+                        }
+                    }
+                }
+            }
+            val tamperedIssuerEncoded = Cbor.encode(tamperedIssuerItem)
+            val issuerTamperedErr = assertFailsWith<IllegalStateException> {
+                DeviceResponse.fromDataItem(Cbor.decode(tamperedIssuerEncoded)).verify(
+                    sessionTranscript = sessionTranscript,
+                    eReaderKey = eReaderAsymmetricKey,
+                    atTime = now
+                )
+            }
+            assertIs<SignatureVerificationException>(issuerTamperedErr.cause)
+            @Suppress("DEPRECATION")
+            val legacyBadIssuer = DeviceResponseParser(tamperedIssuerEncoded, encodedSessionTranscript)
+                .parse().documents.single()
+            assertFalse(legacyBadIssuer.issuerSignedAuthenticated)
+
+            // Negative 4: forged deviceMac with hybrid MSO deviceKey must fail cleanly
+            val forgedMac = CoseMac0(
+                protectedHeaders = mapOf(Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()),
+                unprotectedHeaders = emptyMap(),
+                tag = ByteArray(32),
+                payload = null
+            )
+            val forgedMacItem = buildCborMap {
+                put("version", "1.1")
+                put("status", 0)
+                putCborArray("documents") {
+                    addCborMap {
+                        put("docType", verifiedDoc.docType)
+                        putCborMap("issuerSigned") {
+                            put("nameSpaces", verifiedDoc.issuerNamespaces.toDataItem())
+                            put("issuerAuth", verifiedDoc.issuerAuth.toDataItem())
+                        }
+                        putCborMap("deviceSigned") {
+                            putCborMap("deviceAuth") {
+                                put("deviceMac", forgedMac.toDataItem())
+                            }
+                            put("nameSpaces", Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(verifiedDoc.deviceNamespaces.toDataItem()))))
+                        }
+                    }
+                }
+            }
+            assertFailsWith<IllegalStateException> {
+                DeviceResponse.fromDataItem(forgedMacItem).verify(
+                    sessionTranscript = sessionTranscript,
+                    eReaderKey = eReaderAsymmetricKey,
+                    atTime = now
+                )
+            }
+        }
+    }
+
+    @Test
+    fun hybridCompositeSignaturesEncryptedAndSdJwtDeviceResponse() = runTest {
+        if (Crypto.supportedHybridSigningAlgorithms.isEmpty()) {
+            return@runTest
+        }
+        provisionDocuments()
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val validFrom = now - 1.days
+        val validUntil = now + 30.days
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(4, 5, 6)) }
+
+        suspend fun createHybridIssuerDs(alg: Algorithm): AsymmetricKey.X509CertifiedExplicit {
+            val issuerRoot = AsymmetricKey.ephemeral(alg) as AsymmetricKey.AnonymousExplicit
+            val issuerRootCert = MdocUtil.generateIacaCertificate(
+                iacaKey = issuerRoot,
+                subject = X500Name.fromName("CN=Hybrid PID Root $alg,C=UT"),
+                serial = ASN1Integer.fromRandom(128),
+                validFrom = validFrom,
+                validUntil = validUntil,
+                issuerAltNameUrl = "https://pid-issuer.example.com",
+                crlUrl = "https://pid-issuer.example.com/crl"
+            )
+            val issuerDs = AsymmetricKey.ephemeral(alg) as AsymmetricKey.AnonymousExplicit
+            val issuerDsCert = MdocUtil.generateDsCertificate(
+                iacaKey = AsymmetricKey.X509CertifiedExplicit(
+                    certChain = X509CertChain(listOf(issuerRootCert)),
+                    privateKey = issuerRoot.privateKey,
+                    algorithm = alg
+                ),
+                dsKey = issuerDs.publicKey,
+                subject = X500Name.fromName("CN=Hybrid PID DS $alg,C=UT"),
+                serial = ASN1Integer.fromRandom(128),
+                validFrom = validFrom,
+                validUntil = validUntil
+            )
+            return AsymmetricKey.X509CertifiedExplicit(
+                certChain = X509CertChain(listOf(issuerDsCert, issuerRootCert)),
+                privateKey = issuerDs.privateKey,
+                algorithm = alg
+            )
+        }
+
+        suspend fun createHybridReaderKey(alg: Algorithm): AsymmetricKey.X509CertifiedExplicit {
+            val readerRoot = AsymmetricKey.ephemeral(alg) as AsymmetricKey.AnonymousExplicit
+            val readerRootCert = MdocUtil.generateReaderRootCertificate(
+                readerRootKey = readerRoot,
+                subject = X500Name.fromName("CN=Hybrid Reader Root $alg,C=UT"),
+                serial = ASN1Integer.fromRandom(128),
+                validFrom = validFrom,
+                validUntil = validUntil,
+                crlUrl = "https://reader.example.com/crl"
+            )
+            val readerLeaf = AsymmetricKey.ephemeral(alg) as AsymmetricKey.AnonymousExplicit
+            val readerCert = MdocUtil.generateReaderCertificate(
+                readerRootKey = AsymmetricKey.X509CertifiedExplicit(
+                    certChain = X509CertChain(listOf(readerRootCert)),
+                    privateKey = readerRoot.privateKey,
+                    algorithm = alg
+                ),
+                readerKey = readerLeaf.publicKey,
+                subject = X500Name.fromName("CN=Hybrid Reader $alg,C=UT"),
+                dnsName = "reader.example.com",
+                serial = ASN1Integer.fromRandom(128),
+                validFrom = validFrom,
+                validUntil = validUntil
+            )
+            return AsymmetricKey.X509CertifiedExplicit(
+                certChain = X509CertChain(listOf(readerCert, readerRootCert)),
+                privateKey = readerLeaf.privateKey,
+                algorithm = alg
+            )
+        }
+
+        // Part 1: OtherDocument (dc+sd-jwt, Annex H.2) across all supported hybrid composite algorithms
+        var sdJwtTestedCount = 0
+        for (alg in HybridSigning.specs.map { it.algorithm }) {
+            if (alg !in Crypto.supportedHybridSigningAlgorithms) {
+                continue
+            }
+            sdJwtTestedCount++
+            val dsCertified = createHybridIssuerDs(alg)
+            val readerCertified = createHybridReaderKey(alg)
+
+            val doc = documentStore.createDocument()
+            val pidCred = EUPersonalID.getDocumentType().createKeyBoundSdJwtVcCredentialWithSampleData(
+                document = doc,
+                secureArea = softwareSecureArea,
+                createKeySettings = CreateKeySettings(algorithm = alg),
+                dsKey = dsCertified,
+                signedAt = validFrom,
+                validFrom = validFrom,
+                validUntil = validUntil,
+                domain = "sdjwt_hybrid"
+            )
+            val issuedSdJwt = SdJwt.fromCompactSerialization(pidCred.issuerProvidedData.decodeToString())
+            val kbPubKey = assertIs<HybridPublicKey>(issuedSdJwt.kbKey)
+            assertEquals(alg, kbPubKey.algorithm)
+
+            val req = buildDeviceRequest(
+                sessionTranscript = sessionTranscript,
+                deviceRequestInfo = deviceRequestInfoForIds(0)
+            ) {
+                addDocRequest(
+                    docType = EUPersonalID.EUPID_VCT,
+                    nameSpaces = mapOf("_" to mapOf("c0" to false)),
+                    docRequestInfo = DocRequestInfo(
+                        docFormat = "dc+sd-jwt",
+                        dataElementIdentifierMapping = mapOf("c0" to buildJsonArray { add(JsonPrimitive("given_name")) })
+                    ),
+                    readerKey = readerCertified
+                )
+            }
+            req.verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = now)
+
+            val expectedNonce = transcriptAudience(sessionTranscript)
+            val filteredSdJwt = issuedSdJwt.filter { path, _ -> path.first().jsonPrimitive.content == "given_name" }
+            val kbSigningKey = AsymmetricKey.AnonymousSecureAreaBased(
+                alias = pidCred.alias,
+                secureArea = softwareSecureArea,
+                keyInfo = softwareSecureArea.getKeyInfo(pidCred.alias)
+            )
+            val sdJwtKb = filteredSdJwt.present(
+                signingKey = kbSigningKey,
+                nonce = expectedNonce,
+                audience = expectedNonce,
+                creationTime = now
+            )
+
+            val response = buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
+                addOtherDocument(
+                    OtherDocument(
+                        docFormat = "dc+sd-jwt",
+                        data = ByteString(sdJwtKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+                        docRequestIds = listOf(0)
+                    )
+                )
+            }
+            val parsed = DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(response.toDataItem())))
+            parsed.verify(
+                sessionTranscript = sessionTranscript,
+                atTime = now,
+                deviceRequest = req
+            )
+            assertEquals(1, parsed.otherDocuments.size)
+
+            // Tamper traditional half (last byte of KB-JWT signature) -> must fail verification
+            val tildeParts = sdJwtKb.compactSerialization.split("~").toMutableList()
+            val kbJwtParts = tildeParts.last().split(".").toMutableList()
+            val sigBytes = kbJwtParts[2].fromBase64Url()
+            sigBytes[sigBytes.lastIndex] = sigBytes[sigBytes.lastIndex] xor 0x01
+            kbJwtParts[2] = sigBytes.toBase64Url()
+            tildeParts[tildeParts.lastIndex] = kbJwtParts.joinToString(".")
+            val tamperedSdJwtResponse = buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
+                addOtherDocument(
+                    OtherDocument(
+                        docFormat = "dc+sd-jwt",
+                        data = ByteString(tildeParts.joinToString("~").encodeToByteArray().zlibDeflate()),
+                        docRequestIds = listOf(0)
+                    )
+                )
+            }
+            val tamperedParsed = DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(tamperedSdJwtResponse.toDataItem())))
+            assertFailsWith<SignatureVerificationException> {
+                tamperedParsed.verify(
+                    sessionTranscript = sessionTranscript,
+                    atTime = now,
+                    deviceRequest = req
+                )
+            }
+        }
+        assertEquals(Crypto.supportedHybridSigningAlgorithms.size, sdJwtTestedCount)
+
+        // Part 2: EncryptedDocuments (hybrid Reader Root CA certifying P-256 recipient cert,
+        // encrypted mDL + encrypted dc+sd-jwt) + unencrypted KeylessMdocCredential signed with hybrid DS
+        val alg = Crypto.supportedHybridSigningAlgorithms.first()
+        val dsCertified = createHybridIssuerDs(alg)
+
+        val readerRootEph = AsymmetricKey.ephemeral(alg) as AsymmetricKey.AnonymousExplicit
+        val readerRootCert = MdocUtil.generateReaderRootCertificate(
+            readerRootKey = readerRootEph,
+            subject = X500Name.fromName("CN=Hybrid Enc Reader Root,C=UT"),
+            serial = ASN1Integer.fromRandom(128),
+            validFrom = validFrom,
+            validUntil = validUntil,
+            crlUrl = "https://reader.example.com/crl"
+        )
+        val readerRootCertified = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(readerRootCert)),
+            privateKey = readerRootEph.privateKey,
+            algorithm = alg
+        )
+        val readerLeafEph = AsymmetricKey.ephemeral(alg) as AsymmetricKey.AnonymousExplicit
+        val readerLeafCert = MdocUtil.generateReaderCertificate(
+            readerRootKey = readerRootCertified,
+            readerKey = readerLeafEph.publicKey,
+            subject = X500Name.fromName("CN=Hybrid Enc Reader,C=UT"),
+            dnsName = "reader.example.com",
+            serial = ASN1Integer.fromRandom(128),
+            validFrom = validFrom,
+            validUntil = validUntil
+        )
+        val readerKey = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(readerLeafCert, readerRootCert)),
+            privateKey = readerLeafEph.privateKey,
+            algorithm = alg
+        )
+
+        val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val recipientCert = MdocUtil.generateReaderCertificate(
+            readerRootKey = readerRootCertified,
+            readerKey = recipientKey.publicKey,
+            subject = X500Name.fromName("CN=HPKE Recipient signed by Hybrid CA,C=UT"),
+            dnsName = "recipient.example.com",
+            serial = ASN1Integer.fromRandom(128),
+            validFrom = validFrom,
+            validUntil = validUntil
+        )
+        assertEquals(alg, recipientCert.signatureAlgorithm)
+        val encParams = EncryptionParameters.fromValues(
+            recipientPublicKey = recipientKey.publicKey,
+            recipientCertificates = listOf(recipientCert, readerRootCert)
+        )
+        encParams.validateCertificateChain(atTime = now)
+
+        val mdlDoc = documentStore.createDocument()
+        val hybridMdlCred = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
+            document = mdlDoc,
+            secureArea = softwareSecureArea,
+            createKeySettings = CreateKeySettings(algorithm = alg),
+            dsKey = dsCertified,
+            signedAt = validFrom,
+            validFrom = validFrom,
+            validUntil = validUntil,
+            domain = "mdoc_hybrid_enc"
+        )
+        val pidDoc = documentStore.createDocument()
+        val hybridPidCred = EUPersonalID.getDocumentType().createKeyBoundSdJwtVcCredentialWithSampleData(
+            document = pidDoc,
+            secureArea = softwareSecureArea,
+            createKeySettings = CreateKeySettings(algorithm = alg),
+            dsKey = dsCertified,
+            signedAt = validFrom,
+            validFrom = validFrom,
+            validUntil = validUntil,
+            domain = "sdjwt_hybrid_enc"
+        )
+        val movieDoc = documentStore.createDocument()
+        val keylessMovieCred = UtopiaMovieTicket.getDocumentType().createKeylessMdocCredentialWithSampleData(
+            document = movieDoc,
+            dsKey = dsCertified,
+            signedAt = validFrom,
+            validFrom = validFrom,
+            validUntil = validUntil,
+            domain = "mdoc_keyless_hybrid"
+        )
+
+        val combinedReq = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            deviceRequestInfo = deviceRequestInfoForIds(0, 1, 2)
+        ) {
+            addDocRequest(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
+                docRequestInfo = DocRequestInfo(docResponseEncryption = encParams)
+            )
+            addDocRequest(
+                docType = EUPersonalID.EUPID_VCT,
+                nameSpaces = mapOf("_" to mapOf("c0" to false)),
+                docRequestInfo = DocRequestInfo(
+                    docFormat = "dc+sd-jwt",
+                    dataElementIdentifierMapping = mapOf("c0" to buildJsonArray { add(JsonPrimitive("given_name")) }),
+                    docResponseEncryption = encParams
+                )
+            )
+            addDocRequest(
+                docType = UtopiaMovieTicket.MOVIE_TICKET_DOCTYPE,
+                nameSpaces = mapOf(UtopiaMovieTicket.MOVIE_TICKET_NAMESPACE to mapOf("ticket_id" to false)),
+                docRequestInfo = DocRequestInfo(nonKeyBoundSupported = true)
+            )
+            addReaderAuthAll(readerKey = readerKey)
+        }
+        val parsedReq = DeviceRequest.fromDataItem(Cbor.decode(Cbor.encode(combinedReq.toDataItem())))
+        parsedReq.verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = now)
+
+        val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
+            originalSessionTranscript = sessionTranscript,
+            encryptionParameters = encParams
+        )
+        val encAudience = transcriptAudience(encSessionTranscript)
+        val pidSdJwtKb = SdJwt.fromCompactSerialization(hybridPidCred.issuerProvidedData.decodeToString())
+            .filter { path, _ -> path.first().jsonPrimitive.content == "given_name" }
+            .present(
+                signingKey = AsymmetricKey.AnonymousSecureAreaBased(
+                    alias = hybridPidCred.alias,
+                    secureArea = softwareSecureArea,
+                    keyInfo = softwareSecureArea.getKeyInfo(hybridPidCred.alias)
+                ),
+                nonce = encAudience,
+                audience = encAudience,
+                creationTime = now
+            )
+
+        val combinedResp = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK
+        ) {
+            addEncryptedDocuments(
+                encryptionParameters = encParams,
+                docRequestIds = listOf(0, 1)
+            ) {
+                addDocument(
+                    credential = hybridMdlCred,
+                    requestedClaims = listOf(
+                        MdocRequestedClaim(
+                            docType = DrivingLicense.MDL_DOCTYPE,
+                            namespaceName = DrivingLicense.MDL_NAMESPACE,
+                            dataElementName = "given_name",
+                            intentToRetain = false
+                        )
+                    ),
+                    docRequestIds = listOf(0)
+                )
+                addOtherDocument(
+                    OtherDocument(
+                        docFormat = "dc+sd-jwt",
+                        data = ByteString(pidSdJwtKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+                        docRequestIds = listOf(1)
+                    )
+                )
+            }
+            addDocument(
+                credential = keylessMovieCred,
+                requestedClaims = listOf(
+                    MdocRequestedClaim(
+                        docType = UtopiaMovieTicket.MOVIE_TICKET_DOCTYPE,
+                        namespaceName = UtopiaMovieTicket.MOVIE_TICKET_NAMESPACE,
+                        dataElementName = "ticket_id",
+                        intentToRetain = false
+                    )
+                ),
+                docRequestIds = listOf(2)
+            )
+        }
+        val parsedResp = DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(combinedResp.toDataItem())))
+        parsedResp.verify(
+            sessionTranscript = sessionTranscript,
+            atTime = now,
+            deviceRequest = parsedReq
+        )
+        assertEquals(1, parsedResp.documents.size)
+        assertNull(parsedResp.documents.single().deviceAuth)
+        assertEquals(listOf(2), parsedResp.documents.single().docRequestIds)
+        assertEquals(1, parsedResp.encryptedDocuments.size)
+
+        val decrypted = parsedResp.encryptedDocuments.single().decrypt(
+            recipientPrivateKey = AsymmetricKey.AnonymousExplicit(recipientKey, Algorithm.ECDH_P256),
+            encryptionParameters = encParams,
+            sessionTranscript = sessionTranscript,
+            atTime = now,
+            deviceRequest = parsedReq
+        )
+        assertEquals(1, decrypted.documents.size)
+        val decryptedMdl = decrypted.documents.single()
+        assertIs<DeviceAuth.Signature>(decryptedMdl.deviceAuth)
+        val decryptedDeviceKey = assertIs<HybridPublicKey>(decryptedMdl.mso.deviceKey)
+        assertEquals(alg, decryptedDeviceKey.algorithm)
+        assertEquals(listOf(0), decryptedMdl.docRequestIds)
+        assertEquals(1, decrypted.otherDocuments.size)
+        assertEquals(listOf(1), decrypted.otherDocuments.single().docRequestIds)
+    }
+
+    @Test
+    fun otherDocumentDecompressionLimits() = runTest {
+        provisionDocuments()
+        val sessionTranscript = buildCborArray {
+            add(Simple.NULL)
+            add(Simple.NULL)
+            add(byteArrayOf(1, 2, 3))
+        }
+        val expectedSessionAudience = transcriptAudience(sessionTranscript)
+
+        // 1. Direct OtherDocument.decompressData() limit enforcement
+        val sampleBytes = "A".repeat(10_000).encodeToByteArray()
+        val sampleOtherDoc = OtherDocument(
+            docFormat = "dc+sd-jwt",
+            data = ByteString(sampleBytes.zlibDeflate())
+        )
+        assertContentEquals(sampleBytes, sampleOtherDoc.decompressData(maxSize = sampleBytes.size))
+        val directErr = assertFailsWith<IllegalArgumentException> {
+            sampleOtherDoc.decompressData(maxSize = sampleBytes.size - 1)
+        }
+        assertTrue(directErr.message!!.contains("exceeds maximum size"))
+        assertFailsWith<IllegalArgumentException> {
+            sampleOtherDoc.decompressData(maxSize = -1)
+        }
+
+        // 2. DeviceResponse.verify() enforces per-document default (1 MiB) and custom limits
+        val oversizedPayload = ByteArray(OtherDocument.DEFAULT_MAX_DECOMPRESSED_SIZE + 1024) {
+            'A'.code.toByte()
+        }
+        val oversizedResponse = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+        ) {
+            addOtherDocument(
+                OtherDocument(
+                    docFormat = "dc+sd-jwt",
+                    data = ByteString(oversizedPayload.zlibDeflate())
+                )
+            )
+        }
+        val parsedOversized = DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(oversizedResponse.toDataItem())))
+        val oversizedErr = assertFailsWith<IllegalArgumentException> {
+            parsedOversized.verify(sessionTranscript = sessionTranscript, atTime = euPidTimeSigned)
+        }
+        assertTrue(oversizedErr.message!!.contains("exceeds maximum size"))
+
+        val validOtherDoc = arbitraryAudienceOtherDocument(sessionTranscript, audience = expectedSessionAudience)
+        val validOtherDocSize = validOtherDoc.decompressData().size
+        val singleValidResponse = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+        ) {
+            addOtherDocument(validOtherDoc)
+        }
+        val parsedSingleValid = DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(singleValidResponse.toDataItem())))
+        val customPerDocErr = assertFailsWith<IllegalArgumentException> {
+            parsedSingleValid.verify(
+                sessionTranscript = sessionTranscript,
+                atTime = euPidTimeSigned,
+                maxOtherDocumentDecompressedSize = validOtherDocSize - 1,
+            )
+        }
+        assertTrue(customPerDocErr.message!!.contains("exceeds maximum size"))
+
+        // 3. DeviceResponse.verify() enforces aggregate total limit across multiple OtherDocuments
+        val multiValidResponse = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+        ) {
+            addOtherDocument(validOtherDoc)
+            addOtherDocument(validOtherDoc)
+        }
+        val parsedMultiValid = DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(multiValidResponse.toDataItem())))
+        val customTotalErr = assertFailsWith<IllegalArgumentException> {
+            parsedMultiValid.verify(
+                sessionTranscript = sessionTranscript,
+                atTime = euPidTimeSigned,
+                maxOtherDocumentDecompressedSize = validOtherDocSize,
+                maxTotalOtherDocumentsDecompressedSize = (validOtherDocSize * 2) - 1,
+            )
+        }
+        assertTrue(customTotalErr.message!!.contains("exceeds maximum size"))
+
+        // Valid ~870 KiB SD-JWT+KB passes individually under default 1 MiB limit,
+        // while 5 copies (~4.3 MiB) exceed the default 4 MiB aggregate budget.
+        val originalSdJwt = SdJwt.fromCompactSerialization(euPidCredential.issuerProvidedData.decodeToString())
+        val euPidKeyInfo = euPidCredential.secureArea.getKeyInfo(euPidCredential.alias)
+        val largeSdJwt = SdJwt.create(
+            issuerKey = AsymmetricKey.X509CertifiedExplicit(originalSdJwt.x5c!!, euPidDsKey),
+            kbKey = euPidKeyInfo.publicKey,
+            claims = buildJsonObject { put("padding", "A".repeat(650_000)) },
+            nonSdClaims = buildJsonObject {
+                put("iss", "https://example-issuer.com")
+                put("vct", EUPersonalID.EUPID_VCT)
+                put("nbf", (euPidTimeSigned - 1.days).epochSeconds)
+                put("exp", (euPidTimeSigned + 1.days).epochSeconds)
+            }
+        )
+        val largePresentation = largeSdJwt.present(
+            signingKey = AsymmetricKey.AnonymousSecureAreaBased(
+                alias = euPidCredential.alias,
+                secureArea = euPidCredential.secureArea,
+                keyInfo = euPidKeyInfo,
+            ),
+            nonce = expectedSessionAudience,
+            audience = expectedSessionAudience,
+            creationTime = euPidTimeSigned,
+        ).compactSerialization
+        val largeOtherDoc = OtherDocument(
+            docFormat = "dc+sd-jwt",
+            data = ByteString(largePresentation.encodeToByteArray().zlibDeflate())
+        )
+        val largeSize = largeOtherDoc.decompressData().size
+        assertTrue(largeSize < OtherDocument.DEFAULT_MAX_DECOMPRESSED_SIZE)
+        assertTrue(largeSize * 5 > DeviceResponse.DEFAULT_MAX_TOTAL_OTHER_DOCUMENTS_DECOMPRESSED_SIZE)
+
+        val singleLargeResponse = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+        ) {
+            addOtherDocument(largeOtherDoc)
+        }
+        DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(singleLargeResponse.toDataItem())))
+            .verify(sessionTranscript = sessionTranscript, atTime = euPidTimeSigned)
+
+        val aggregateBombResponse = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+        ) {
+            repeat(5) {
+                addOtherDocument(largeOtherDoc)
+            }
+        }
+        val parsedAggregateBomb = DeviceResponse.fromDataItem(
+            Cbor.decode(Cbor.encode(aggregateBombResponse.toDataItem()))
+        )
+        val defaultAggregateErr = assertFailsWith<IllegalArgumentException> {
+            parsedAggregateBomb.verify(sessionTranscript = sessionTranscript, atTime = euPidTimeSigned)
+        }
+        assertTrue(defaultAggregateErr.message!!.contains("exceeds maximum size"))
+
+        // 4. EncryptedDocuments.decrypt() enforces per-document and aggregate limits
+        val encryptionKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val encParams = EncryptionParameters.fromValues(encryptionKey.publicKey)
+        val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
+            originalSessionTranscript = sessionTranscript,
+            encryptionParameters = encParams
+        )
+        val expectedEncAudience = transcriptAudience(encSessionTranscript)
+        val encValidOtherDoc = arbitraryAudienceOtherDocument(encSessionTranscript, audience = expectedEncAudience)
+        val encValidDocSize = encValidOtherDoc.decompressData().size
+
+        val encSingleValidResponse = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+        ) {
+            addEncryptedDocuments(
+                encryptionParameters = encParams,
+                docRequestIds = listOf(0)
+            ) {
+                addOtherDocument(encValidOtherDoc)
+            }
+        }
+        val decryptedSingleValid = DeviceResponse.fromDataItem(
+            Cbor.decode(Cbor.encode(encSingleValidResponse.toDataItem()))
+        ).encryptedDocuments.single().decrypt(
+            recipientPrivateKey = AsymmetricKey.AnonymousExplicit(encryptionKey),
+            encryptionParameters = encParams,
+            sessionTranscript = sessionTranscript,
+            atTime = euPidTimeSigned,
+            maxOtherDocumentDecompressedSize = encValidDocSize,
+        )
+        assertEquals(1, decryptedSingleValid.otherDocuments.size)
+
+        val encOversizedResponse = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+        ) {
+            addEncryptedDocuments(
+                encryptionParameters = encParams,
+                docRequestIds = listOf(0)
+            ) {
+                addOtherDocument(
+                    OtherDocument(
+                        docFormat = "dc+sd-jwt",
+                        data = ByteString(oversizedPayload.zlibDeflate())
+                    )
+                )
+            }
+        }
+        val encOversizedError = assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(encOversizedResponse.toDataItem())))
+                .encryptedDocuments.single().decrypt(
+                    recipientPrivateKey = AsymmetricKey.AnonymousExplicit(encryptionKey),
+                    encryptionParameters = encParams,
+                    sessionTranscript = sessionTranscript,
+                    atTime = euPidTimeSigned,
+                )
+        }
+        val encOversizedCause = assertIs<IllegalArgumentException>(encOversizedError.cause)
+        assertTrue(encOversizedCause.message!!.contains("exceeds maximum size"))
+
+        val encAggregateBombResponse = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+        ) {
+            addEncryptedDocuments(
+                encryptionParameters = encParams,
+                docRequestIds = listOf(0)
+            ) {
+                addOtherDocument(encValidOtherDoc)
+                addOtherDocument(encValidOtherDoc)
+            }
+        }
+        val encAggregateError = assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(encAggregateBombResponse.toDataItem())))
+                .encryptedDocuments.single().decrypt(
+                    recipientPrivateKey = AsymmetricKey.AnonymousExplicit(encryptionKey),
+                    encryptionParameters = encParams,
+                    sessionTranscript = sessionTranscript,
+                    atTime = euPidTimeSigned,
+                    maxOtherDocumentDecompressedSize = encValidDocSize,
+                    maxTotalOtherDocumentsDecompressedSize = (encValidDocSize * 2) - 1,
+                )
+        }
+        val encAggregateCause = assertIs<IllegalArgumentException>(encAggregateError.cause)
+        assertTrue(encAggregateCause.message!!.contains("exceeds maximum size"))
+    }
+
+    @Test
+    fun singleCertDsWithUnknownCriticalExtensionRejected() = runTest {
+        provisionDocuments()
+        val unknownCriticalOid = "1.3.6.1.4.1.99999.1"
+        val dsKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val dsSigner = AsymmetricKey.anonymous(dsKey, dsKey.curve.defaultSigningAlgorithm)
+        val mdlEkuEncoded = ASN1.encode(ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.ISO_18013_5_MDL_DS.oid))))
+
+        val critDsCert = buildX509Cert(
+            publicKey = dsKey.publicKey,
+            signingKey = dsSigner,
+            serialNumber = ASN1Integer(101),
+            subject = X500Name.fromName("C=US,CN=Crit DS"),
+            issuer = X500Name.fromName("C=US,CN=Crit DS"),
+            validFrom = mdlTimeSigned,
+            validUntil = mdlTimeValidityEnd,
+        ) {
+            includeSubjectKeyIdentifier()
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            addExtension(OID.X509_EXTENSION_EXTENDED_KEY_USAGE.oid, true, mdlEkuEncoded)
+            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+        }
+        val nonCritDsCert = buildX509Cert(
+            publicKey = dsKey.publicKey,
+            signingKey = dsSigner,
+            serialNumber = ASN1Integer(102),
+            subject = X500Name.fromName("C=US,CN=NonCrit DS"),
+            issuer = X500Name.fromName("C=US,CN=NonCrit DS"),
+            validFrom = mdlTimeSigned,
+            validUntil = mdlTimeValidityEnd,
+        ) {
+            includeSubjectKeyIdentifier()
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            addExtension(OID.X509_EXTENSION_EXTENDED_KEY_USAGE.oid, true, mdlEkuEncoded)
+            addExtension(unknownCriticalOid, false, byteArrayOf(0x05, 0x00))
+        }
+
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val claimedItems = listOf(
+            MdocRequestedClaim(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                namespaceName = DrivingLicense.MDL_NAMESPACE,
+                dataElementName = "given_name",
+                intentToRetain = false,
+            )
+        )
+
+        val critDoc = documentStore.createDocument()
+        val critCred = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
+            document = critDoc,
+            secureArea = softwareSecureArea,
+            createKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256),
+            dsKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(critDsCert)), dsKey),
+            signedAt = mdlTimeSigned,
+            validFrom = mdlTimeValidityBegin,
+            validUntil = mdlTimeValidityEnd,
+            expectedUpdate = mdlTimeExpectedUpdate,
+            domain = "mdoc_crit_ext",
+            randomProvider = Random(43),
+        )
+        val critResponse = DeviceResponse.fromDataItem(
+            Cbor.decode(
+                Cbor.encode(
+                    buildDeviceResponse(sessionTranscript = sessionTranscript, status = DeviceResponse.STATUS_OK) {
+                        addDocument(credential = critCred, requestedClaims = claimedItems)
+                    }.toDataItem()
+                )
+            )
+        )
+        val error = assertFailsWith<IllegalStateException> {
+            critResponse.verify(sessionTranscript = sessionTranscript, atTime = mdlTimeSigned)
+        }
+        val cause = assertIs<X509CertChainValidationException.UnknownCriticalExtension>(error.cause)
+        assertEquals(unknownCriticalOid, cause.oid)
+
+        val nonCritDoc = documentStore.createDocument()
+        val nonCritCred = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
+            document = nonCritDoc,
+            secureArea = softwareSecureArea,
+            createKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256),
+            dsKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(nonCritDsCert)), dsKey),
+            signedAt = mdlTimeSigned,
+            validFrom = mdlTimeValidityBegin,
+            validUntil = mdlTimeValidityEnd,
+            expectedUpdate = mdlTimeExpectedUpdate,
+            domain = "mdoc_noncrit_ext",
+            randomProvider = Random(44),
+        )
+        val nonCritResponse = DeviceResponse.fromDataItem(
+            Cbor.decode(
+                Cbor.encode(
+                    buildDeviceResponse(sessionTranscript = sessionTranscript, status = DeviceResponse.STATUS_OK) {
+                        addDocument(credential = nonCritCred, requestedClaims = claimedItems)
+                    }.toDataItem()
+                )
+            )
+        )
+        nonCritResponse.verify(sessionTranscript = sessionTranscript, atTime = mdlTimeSigned)
     }
 }

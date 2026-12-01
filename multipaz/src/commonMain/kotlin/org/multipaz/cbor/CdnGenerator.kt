@@ -16,14 +16,42 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
         sb: StringBuilder,
         indent: Int,
         item: DataItem,
-        isCoseHeaderMap: Boolean = false
+        isCoseHeaderMap: Boolean = false,
+        suppressEmbeddedCbor: Boolean = false,
+        isTaggedCoseArray: Boolean = false,
+        depth: Int = 0,
     ) {
+        if (depth > Cbor.MAX_DECODE_DEPTH) {
+            sb.append("...")
+            return
+        }
+
         val pretty = options.prettyPrint
         val indentStr = if (pretty) " ".repeat(indent) else ""
 
         if (item is RawCbor) {
-            val decoded = Cbor.decode(item.encodedCbor)
-            generateItem(sb, indent, decoded, isCoseHeaderMap)
+            if (depth >= Cbor.MAX_DECODE_DEPTH) {
+                sb.append("...")
+                return
+            }
+            val decoded = try {
+                Cbor.decodeWhole(item.encodedCbor, depth + 1)
+            } catch (_: Cbor.MaxDecodeDepthExceededException) {
+                sb.append("...")
+                return
+            } catch (_: IllegalArgumentException) {
+                generateByteStringLiteral(sb, item.encodedCbor)
+                return
+            }
+            generateItem(
+                sb = sb,
+                indent = indent,
+                item = decoded,
+                isCoseHeaderMap = isCoseHeaderMap,
+                suppressEmbeddedCbor = suppressEmbeddedCbor,
+                isTaggedCoseArray = isTaggedCoseArray,
+                depth = depth + 1,
+            )
             return
         }
 
@@ -50,17 +78,27 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
             }
         }
 
-        if (item is Bstr && options.useEmbeddedCborOpportunistically) {
-            try {
-                val embedded = Cbor.decode(item.value)
-                if (embedded !is Bstr) {
-                    sb.append("<< ")
-                    generateItem(sb, indent, embedded, isCoseHeaderMap = isCoseHeaderMap)
-                    sb.append(" >>")
-                    return
-                }
-            } catch (_: Throwable) {
-                // Fallback if CBOR decode fails
+        if (item is Bstr &&
+            options.useEmbeddedCborOpportunistically &&
+            !suppressEmbeddedCbor &&
+            depth < Cbor.MAX_DECODE_DEPTH
+        ) {
+            val embedded = try {
+                Cbor.decodeWhole(item.value, depth + 1)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+            if (embedded != null && embedded !is Bstr) {
+                sb.append("<< ")
+                generateItem(
+                    sb = sb,
+                    indent = indent,
+                    item = embedded,
+                    isCoseHeaderMap = isCoseHeaderMap,
+                    depth = depth + 1,
+                )
+                sb.append(" >>")
+                return
             }
         }
 
@@ -138,7 +176,7 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
                 val openBracket = if (isIndef) "[_ " else "["
 
                 val coseStructure = if (options.annotateCoseOpportunistically) {
-                    detectCoseArrayStructure(item, isTaggedCose = false)
+                    detectCoseArrayStructure(item, isTaggedCose = false, depth = depth)
                 } else null
 
                 if (!pretty || arrayItems.isEmpty()) {
@@ -153,7 +191,18 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
                             }
                         }
                         val isHeaderElem = coseStructure != null && (idx == 0 || idx == 1)
-                        generateItem(sb, indent, elem, isCoseHeaderMap = isHeaderElem)
+                        val suppressChildEmbeddedCbor = when {
+                            coseStructure != null || isTaggedCoseArray -> idx == 3
+                            else -> suppressEmbeddedCbor
+                        }
+                        generateItem(
+                            sb = sb,
+                            indent = indent,
+                            item = elem,
+                            isCoseHeaderMap = isHeaderElem,
+                            suppressEmbeddedCbor = suppressChildEmbeddedCbor,
+                            depth = depth + 1,
+                        )
                     }
                     sb.append("]")
                 } else {
@@ -175,7 +224,18 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
                             }
                         }
                         val isHeaderElem = coseStructure != null && (idx == 0 || idx == 1)
-                        generateItem(sb, childIndent, elem, isCoseHeaderMap = isHeaderElem)
+                        val suppressChildEmbeddedCbor = when {
+                            coseStructure != null || isTaggedCoseArray -> idx == 3
+                            else -> suppressEmbeddedCbor
+                        }
+                        generateItem(
+                            sb = sb,
+                            indent = childIndent,
+                            item = elem,
+                            isCoseHeaderMap = isHeaderElem,
+                            suppressEmbeddedCbor = suppressChildEmbeddedCbor,
+                            depth = depth + 1,
+                        )
                         if (++count < arrayItems.size) {
                             sb.append(",")
                         }
@@ -195,7 +255,9 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
                 val openBrace = if (isIndef) "{_ " else "{"
 
                 val isCoseKeyMap = options.annotateCoseOpportunistically && isCoseKey(mapObj)
-                val isCoseHeaderMapToUse = options.annotateCoseOpportunistically && !isCoseKeyMap && (isCoseHeaderMap || (indent == 0 && isCoseHeaderMap(mapObj)))
+                val isCoseHeaderMapToUse = options.annotateCoseOpportunistically &&
+                    !isCoseKeyMap &&
+                    (isCoseHeaderMap || (indent == 0 && isCoseHeaderMap(mapObj)))
                 val ktyVal = if (isCoseKeyMap) getKtyValue(mapObj) else null
 
                 if (!pretty || mapEntries.isEmpty()) {
@@ -209,12 +271,23 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
                             isCoseHeaderMapToUse && keyInt != null -> getCoseHeaderLabelComment(keyInt)
                             else -> null
                         }
+                        val suppressValueEmbeddedCbor = when {
+                            isCoseKeyMap && keyInt != null -> keyInt in COSE_KEY_RAW_BSTR_LABELS
+                            isCoseHeaderMapToUse && keyInt != null -> keyInt in COSE_HEADER_RAW_BSTR_LABELS
+                            else -> false
+                        }
                         if (labelComment != null) {
                             sb.append("/").append(labelComment).append("/ ")
                         }
-                        generateItem(sb, indent, key)
+                        generateItem(sb, indent, key, depth = depth + 1)
                         sb.append(": ")
-                        generateItem(sb, indent, value)
+                        generateItem(
+                            sb = sb,
+                            indent = indent,
+                            item = value,
+                            suppressEmbeddedCbor = suppressValueEmbeddedCbor,
+                            depth = depth + 1,
+                        )
                         val valDesc = if (labelComment != null) getCoseValueDescription(labelComment, value) else null
                         if (valDesc != null) {
                             sb.append(" # ").append(valDesc)
@@ -235,12 +308,23 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
                             isCoseHeaderMapToUse && keyInt != null -> getCoseHeaderLabelComment(keyInt)
                             else -> null
                         }
+                        val suppressValueEmbeddedCbor = when {
+                            isCoseKeyMap && keyInt != null -> keyInt in COSE_KEY_RAW_BSTR_LABELS
+                            isCoseHeaderMapToUse && keyInt != null -> keyInt in COSE_HEADER_RAW_BSTR_LABELS
+                            else -> false
+                        }
                         if (labelComment != null) {
                             sb.append("/").append(labelComment).append("/ ")
                         }
-                        generateItem(sb, childIndent, key)
+                        generateItem(sb, childIndent, key, depth = depth + 1)
                         sb.append(": ")
-                        generateItem(sb, childIndent, value)
+                        generateItem(
+                            sb = sb,
+                            indent = childIndent,
+                            item = value,
+                            suppressEmbeddedCbor = suppressValueEmbeddedCbor,
+                            depth = depth + 1,
+                        )
                         val isLast = (++count == mapEntries.size)
                         if (!isLast) {
                             sb.append(",")
@@ -258,30 +342,93 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
             MajorType.TAG -> {
                 val tagged = item as Tagged
                 val tagNum = tagged.tagNumber
+                var suppressChildEmbeddedCbor = suppressEmbeddedCbor
 
                 // Embedded CBOR shorthand 24(<< item >>) for Tag 24
                 if (tagNum == Tagged.ENCODED_CBOR && options.useEmbeddedCborShorthand && tagged.taggedItem is Bstr) {
-                    try {
-                        val embedded = Cbor.decode((tagged.taggedItem as Bstr).value)
-                        sb.append("24(<< ")
-                        generateItem(sb, indent, embedded, isCoseHeaderMap)
-                        sb.append(" >>)")
+                    val bytes = (tagged.taggedItem as Bstr).value
+                    var pos = 0
+                    val end = bytes.size
+                    var currentDepth = depth + 1
+                    var peeledTags = 0
+                    while (currentDepth + 2 <= Cbor.MAX_DECODE_DEPTH) {
+                        val payloadStart = Cbor.peelTag24BstrHeader(bytes, pos, end)
+                        if (payloadStart < 0) break
+                        pos = payloadStart
+                        currentDepth += 2
+                        peeledTags++
+                    }
+                    if (currentDepth >= Cbor.MAX_DECODE_DEPTH) {
+                        repeat(peeledTags + 1) { sb.append("24(<< ") }
+                        sb.append("...")
+                        repeat(peeledTags + 1) { sb.append(" >>)") }
                         return
-                    } catch (_: Throwable) {
-                        // Fallback to tag format if CBOR decode fails
+                    }
+                    val slice = if (pos == 0 && end == bytes.size) bytes else bytes.copyOfRange(pos, end)
+                    var invalidInnerCbor = false
+                    val embedded = try {
+                        Cbor.decodeWhole(slice, currentDepth + 1)
+                    } catch (_: Cbor.MaxDecodeDepthExceededException) {
+                        repeat(peeledTags + 1) { sb.append("24(<< ") }
+                        sb.append("...")
+                        repeat(peeledTags + 1) { sb.append(" >>)") }
+                        return
+                    } catch (_: IllegalArgumentException) {
+                        invalidInnerCbor = true
+                        null
+                    }
+                    if (!invalidInnerCbor && embedded != null) {
+                        repeat(peeledTags + 1) { sb.append("24(<< ") }
+                        generateItem(sb, indent, embedded, isCoseHeaderMap, depth = currentDepth + 1)
+                        repeat(peeledTags + 1) { sb.append(" >>)") }
+                        return
+                    } else if (peeledTags > 0) {
+                        repeat(peeledTags) { sb.append("24(<< ") }
+                        sb.append("24(")
+                        generateItem(
+                            sb = sb,
+                            indent = indent,
+                            item = Bstr(slice),
+                            suppressEmbeddedCbor = true,
+                            depth = currentDepth + 1,
+                        )
+                        sb.append(")")
+                        repeat(peeledTags) { sb.append(" >>)") }
+                        return
+                    } else {
+                        suppressChildEmbeddedCbor = true
                     }
                 }
 
-                if (options.annotateCoseOpportunistically && (tagNum == Tagged.COSE_SIGN1 || tagNum == Tagged.COSE_MAC0) && tagged.taggedItem is CborArray) {
-                    val coseStructure = if (tagNum == Tagged.COSE_SIGN1) CoseStructureType.COSE_SIGN1 else CoseStructureType.COSE_MAC0
+                val isTaggedCoseSign1OrMac0 =
+                    (tagNum == Tagged.COSE_SIGN1 || tagNum == Tagged.COSE_MAC0) &&
+                        tagged.taggedItem is CborArray &&
+                        (tagged.taggedItem as CborArray).items.size == 4
+                if (options.annotateCoseOpportunistically &&
+                    (tagNum == Tagged.COSE_SIGN1 || tagNum == Tagged.COSE_MAC0) &&
+                    tagged.taggedItem is CborArray
+                ) {
+                    val coseStructure = if (tagNum == Tagged.COSE_SIGN1) {
+                        CoseStructureType.COSE_SIGN1
+                    } else {
+                        CoseStructureType.COSE_MAC0
+                    }
                     sb.append(tagNum).append("(")
-                    generateCoseArray(sb, indent, tagged.taggedItem as CborArray, coseStructure)
+                    generateCoseArray(sb, indent, tagged.taggedItem as CborArray, coseStructure, depth = depth + 1)
                     sb.append(")")
                     return
                 }
 
                 sb.append(tagNum).append("(")
-                generateItem(sb, indent, tagged.taggedItem, isCoseHeaderMap)
+                generateItem(
+                    sb = sb,
+                    indent = indent,
+                    item = tagged.taggedItem,
+                    isCoseHeaderMap = isCoseHeaderMap,
+                    suppressEmbeddedCbor = suppressChildEmbeddedCbor,
+                    isTaggedCoseArray = isTaggedCoseSign1OrMac0,
+                    depth = depth + 1,
+                )
                 sb.append(")")
             }
 
@@ -309,7 +456,8 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
         sb: StringBuilder,
         indent: Int,
         array: CborArray,
-        structure: CoseStructureType
+        structure: CoseStructureType,
+        depth: Int,
     ) {
         val arrayItems = array.items
         val isIndef = array.indefiniteLength
@@ -327,7 +475,14 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
                     sb.append("/").append(elementComment).append("/ ")
                 }
                 val isHeaderElem = (idx == 0 || idx == 1)
-                generateItem(sb, indent, elem, isCoseHeaderMap = isHeaderElem)
+                generateItem(
+                    sb = sb,
+                    indent = indent,
+                    item = elem,
+                    isCoseHeaderMap = isHeaderElem,
+                    suppressEmbeddedCbor = idx == 3,
+                    depth = depth + 1,
+                )
             }
             sb.append("]")
         } else {
@@ -343,7 +498,14 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
                     sb.append("/").append(elementComment).append("/ ")
                 }
                 val isHeaderElem = (idx == 0 || idx == 1)
-                generateItem(sb, childIndent, elem, isCoseHeaderMap = isHeaderElem)
+                generateItem(
+                    sb = sb,
+                    indent = childIndent,
+                    item = elem,
+                    isCoseHeaderMap = isHeaderElem,
+                    suppressEmbeddedCbor = idx == 3,
+                    depth = depth + 1,
+                )
                 if (++count < arrayItems.size) {
                     sb.append(",")
                 }
@@ -407,7 +569,11 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
         COSE_MAC0
     }
 
-    private fun detectCoseArrayStructure(item: DataItem, isTaggedCose: Boolean): CoseStructureType? {
+    private fun detectCoseArrayStructure(
+        item: DataItem,
+        isTaggedCose: Boolean,
+        depth: Int,
+    ): CoseStructureType? {
         if (item !is CborArray) return null
         val items = item.items
         if (items.size != 4) return null
@@ -420,11 +586,13 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
 
         val pMap: CborMap = if (p.value.isEmpty()) {
             CborMap(mutableMapOf())
+        } else if (depth >= Cbor.MAX_DECODE_DEPTH) {
+            null
         } else {
             try {
-                val decoded = Cbor.decode(p.value)
+                val decoded = Cbor.decodeWhole(p.value, depth + 1)
                 decoded as? CborMap
-            } catch (_: Throwable) {
+            } catch (_: IllegalArgumentException) {
                 null
             }
         } ?: return null
@@ -594,8 +762,10 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
     }
 
     companion object {
-        private val COSE_HEADER_LABELS = setOf(1L, 2L, 3L, 4L, 5L, 6L, 33L)
+        private val COSE_HEADER_LABELS = setOf(1L, 2L, 3L, 4L, 5L, 6L, 33L, 34L)
+        private val COSE_HEADER_RAW_BSTR_LABELS = setOf(4L, 5L, 6L, 33L, 34L)
         private val COSE_KEY_PARAM_LABELS = setOf(2L, 3L, 4L, 5L, -1L, -2L, -3L, -4L)
+        private val COSE_KEY_RAW_BSTR_LABELS = setOf(2L, 5L, -1L, -2L, -3L, -4L)
         private val COSE_MAC_ALGORITHM_IDS = setOf(4L, 5L, 6L, 7L, 14L, 15L, 25L, 26L)
     }
 }

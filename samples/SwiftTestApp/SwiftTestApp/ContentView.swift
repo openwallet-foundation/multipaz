@@ -106,7 +106,8 @@ struct ContentView: View {
                         offerUri: url.absoluteString,
                         clientPreferences: viewModel.provisioningSupport.getOpenID4VCIClientPreferences(),
                         backend: viewModel.provisioningSupport.getOpenID4VCIBackend(),
-                        appData: nil
+                        appData: nil,
+                        origin: nil
                     )
                 }
             } else {
@@ -129,7 +130,11 @@ struct ContentView: View {
             do {
                 let fileData = try Data(contentsOf: url)
                 let dataItem = try Cbor.shared.decode(encodedCbor: fileData.toByteArray())
-                let mpzPass = try await MpzPass.companion.fromDataItem(dataItem: dataItem, disableSignatureVerification: false)
+                let mpzPass = try await MpzPass.companion.fromDataItem(
+                    dataItem: dataItem,
+                    disableSignatureVerification: false,
+                    maxDecompressedSize: MpzPass.companion.DEFAULT_MAX_DECOMPRESSED_SIZE
+                )
                 let document = try await viewModel.documentStore.importMpzPass(
                     mpzPass: mpzPass,
                     isoMdocDomain: "mdoc",

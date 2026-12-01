@@ -14,6 +14,7 @@ import org.multipaz.mdoc.zkp.ZkSystemRepository
 import org.multipaz.openid.dcql.DcqlQuery
 import org.multipaz.presentment.TransactionData
 import org.multipaz.rpc.handler.InvalidRequestException
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import kotlin.time.Instant
 
@@ -37,7 +38,7 @@ class OpenID4VPPresentmentRecord(
     val expectedAudience: String? = null,
 ): PresentmentRecord() {
     override suspend fun verifyNonce(nonce: ByteString) {
-        val vpNonce = Json.parseToJsonElement(vpRequest)
+        val vpNonce = Json.parseToJsonElementBounded(vpRequest)
             .jsonObject["nonce"]!!.jsonPrimitive.content
         if (nonce.toByteArray().toBase64Url() != vpNonce) {
             throw InvalidRequestException("Nonce mismatch")
@@ -49,7 +50,7 @@ class OpenID4VPPresentmentRecord(
         documentTypeRepository: DocumentTypeRepository?,
         zkSystemRepository: ZkSystemRepository?
     ): List<VerifiedPresentation> {
-        val request = Json.parseToJsonElement(vpRequest).jsonObject
+        val request = Json.parseToJsonElementBounded(vpRequest).jsonObject
         val transactionDataMap = getTransactionData(request, documentTypeRepository)
         val nonce = request["nonce"]!!.jsonPrimitive.content
         val dcqlJson = request["dcql_query"]!!.jsonObject
@@ -66,7 +67,7 @@ class OpenID4VPPresentmentRecord(
         }
         return VerificationUtil.verifyOpenID4VPResponse(
             now = atTime,
-            vpToken = Json.parseToJsonElement(vpToken).jsonObject,
+            vpToken = Json.parseToJsonElementBounded(vpToken).jsonObject,
             sessionTranscript = mdocSessionTranscript,
             nonce = nonce,
             documentTypeRepository = documentTypeRepository,

@@ -56,6 +56,7 @@ import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
 import org.multipaz.util.Logger
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.toBase64Url
 import java.io.ByteArrayOutputStream
 import kotlin.time.Clock
@@ -633,7 +634,6 @@ class DigitalCredentialsCredman private constructor() : DigitalCredentials {
         "openid4vp-v1-unsigned",
         "openid4vp-v1-multisigned",
         "org-iso-mdoc",
-        "openid4vp",
     )
 
     private val registerLock = Mutex()
@@ -674,7 +674,7 @@ class DigitalCredentialsCredman private constructor() : DigitalCredentials {
         when (credential) {
             is DigitalCredential -> {
                 val responseJson = credential.credentialJson
-                return Json.decodeFromString<JsonObject>(responseJson)
+                return Json.decodeFromStringBounded(JsonObject.serializer(), responseJson)
             }
             else -> {
                 // Workaround to make this work with Google Wallet versions not yet switched to the new Credman API
@@ -684,7 +684,7 @@ class DigitalCredentialsCredman private constructor() : DigitalCredentials {
                     if (protocolType != null && identityToken != null) {
                         val responseJson = buildJsonObject {
                             put("protocol", protocolType)
-                            put("data", Json.decodeFromString<JsonObject>(identityToken.decodeToString()))
+                            put("data", Json.decodeFromStringBounded(JsonObject.serializer(), identityToken.decodeToString()))
                         }
                         return responseJson
                     }

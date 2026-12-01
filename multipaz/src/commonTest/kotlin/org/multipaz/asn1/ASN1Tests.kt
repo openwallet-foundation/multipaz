@@ -6,11 +6,14 @@ import org.multipaz.util.toHex
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -760,6 +763,266 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
             """.trimIndent().trim(),
             ASN1.print(authorityKeyIdentifier).trim()
         )
+    }
+
+    @Test
+    fun testRejectsNegativeAndOverflowingFourByteLengths() {
+        // GHSA-4426-vj7r-m9qq: 4-byte length with high bit set (0xfffffffa -> -6 when cast to Int)
+        // previously caused contentOffset + length to equal the element's own offset, resulting in
+        // an infinite loop in decodeMultiple() and OutOfMemoryError.
+        val malformedInputs = listOf(
+            "30060484fffffffa", // SEQUENCE { OCTET STRING len=0xfffffffa (-6) }
+            "3006048480000000", // SEQUENCE { OCTET STRING len=0x80000000 (Int.MIN_VALUE) }
+            "30060484ffffffff", // SEQUENCE { OCTET STRING len=0xffffffff (-1) }
+            "300604847fffffff", // SEQUENCE { OCTET STRING len=Int.MAX_VALUE (contentOffset+length overflows) }
+            "300604847ffffffa", // SEQUENCE { OCTET STRING len=0x7ffffffa (contentOffset+length == Int.MIN_VALUE) }
+            "31060484fffffffa", // SET { OCTET STRING len=0xfffffffa (-6) }
+            "0484fffffffa",     // Top-level OCTET STRING len=0xfffffffa
+            "048480000000",     // Top-level OCTET STRING len=0x80000000
+            "04847fffffff",     // Top-level OCTET STRING len=Int.MAX_VALUE
+        )
+        for (hex in malformedInputs) {
+            val bytes = hex.fromHex()
+            assertFailsWith<IllegalArgumentException>("Expected ASN1.decode to reject $hex") {
+                ASN1.decode(bytes)
+            }
+            assertFailsWith<IllegalArgumentException>("Expected ASN1.decodeMultiple to reject $hex") {
+                ASN1.decodeMultiple(bytes)
+            }
+        }
+
+        // Certificate entry point from GHSA-4426-vj7r-m9qq
+        assertFailsWith<IllegalArgumentException> {
+            X509Cert(ByteString("30060484fffffffa".fromHex())).subject
+        }
+    }
+
+    @Test
+    fun testRejectsMalformedLengthsAndTags() {
+        val malformedInputs = listOf(
+            "04",               // Missing length byte
+            "0480",             // Indeterminate length
+            "04ff00",           // Reserved length 0xff
+            "0485000000000100", // 5-byte length (unsupported)
+            "0481",             // Truncated 1-byte length
+            "048201",           // Truncated 2-byte length
+            "04830102",         // Truncated 3-byte length
+            "0484010203",       // Truncated 4-byte length
+            "04050102",         // Content shorter than declared length
+            "300604050102",     // Nested element content shorter than declared length
+            "1f",               // Truncated high-tag-number
+            "1f81",             // Unterminated high-tag-number
+            "1f8fffffff7f00",   // High-tag-number overflowing 31-bit signed Int
+        )
+        for (hex in malformedInputs) {
+            val bytes = hex.fromHex()
+            assertFailsWith<IllegalArgumentException>("Expected ASN1.decode to reject $hex") {
+                ASN1.decode(bytes)
+            }
+            assertFailsWith<IllegalArgumentException>("Expected ASN1.decodeMultiple to reject $hex") {
+                ASN1.decodeMultiple(bytes)
+            }
+        }
+    }
+
+    @Test
+    fun testThreeByteLengthRoundTrip() {
+        val payload = ByteArray(0x10000) { (it and 0xff).toByte() }
+        val encoded = ASN1.encode(ASN1OctetString(payload))
+        // 04 83 01 00 00 <65536 bytes>
+        assertEquals(5 + payload.size, encoded.size)
+        assertEquals("0483010000", encoded.copyOfRange(0, 5).toHex())
+        val decoded = ASN1.decode(encoded) as ASN1OctetString
+        assertContentEquals(payload, decoded.value)
+    }
+
+    @Test
+    fun testRejectsExcessiveNestingDepth() {
+        fun wrapNestedSequences(levels: Int): ByteArray {
+            var current: ASN1Object = ASN1Sequence(emptyList())
+            for (i in 1 until levels) {
+                current = ASN1Sequence(listOf(current))
+            }
+            return ASN1.encode(current)
+        }
+
+        // Depth at MAX_DECODE_DEPTH + 1 nested sequences (outer at depth 0, innermost at depth MAX_DECODE_DEPTH) succeeds
+        val atLimit = wrapNestedSequences(ASN1.MAX_DECODE_DEPTH + 1)
+        assertTrue(ASN1.decode(atLimit) is ASN1Sequence)
+
+        // One level deeper exceeds MAX_DECODE_DEPTH and must throw IllegalArgumentException (not StackOverflowError)
+        val overLimit = wrapNestedSequences(ASN1.MAX_DECODE_DEPTH + 2)
+        assertFailsWith<IllegalArgumentException> {
+            ASN1.decode(overLimit)
+        }
+    }
+
+    @Test
+    fun testPrintDeeplyNestedConstructedTaggedObjectsDoesNotOverflowStack() {
+        var current = byteArrayOf(0x05, 0x00) // ASN1Null
+        for (i in 0 until ASN1.MAX_DECODE_DEPTH + 20) {
+            current = ASN1.encode(
+                ASN1TaggedObject(ASN1TagClass.CONTEXT_SPECIFIC, ASN1Encoding.CONSTRUCTED, 0, current)
+            )
+        }
+        val decoded = ASN1.decode(current)!!
+        val printed = ASN1.print(decoded)
+        assertTrue(printed.startsWith("[0] (1 elem)"))
+    }
+
+    @Test
+    fun testRejectsNonMinimalLengthsAndTags() {
+        val nonMinimalInputs = listOf(
+            "04810100",                   // short length 1 encoded in 1-byte long form
+            "04817f" + "aa".repeat(0x7f), // short length 127 encoded in 1-byte long form
+            "3081020500",                 // SEQUENCE length 2 in 1-byte long form
+            "04820080" + "aa".repeat(0x80), // leading zero octet in 2-byte length
+            "30830000020500",             // leading zero octets in 3-byte length
+            "0483000100" + "aa".repeat(0x100), // leading zero octet in 3-byte length
+            "048400000080" + "aa".repeat(0x80), // leading zero octets in 4-byte length
+            "1f0200",                     // tag 2 encoded in high-tag-number form
+            "1f1e00",                     // tag 30 encoded in high-tag-number form
+            "1f801f00",                   // high-tag-number with leading 0x80
+            "1f80810000",                 // high-tag-number with leading 0x80
+        )
+        for (hex in nonMinimalInputs) {
+            val bytes = hex.fromHex()
+            assertFailsWith<IllegalArgumentException>("Expected ASN1.decode to reject $hex") {
+                ASN1.decode(bytes)
+            }
+            assertFailsWith<IllegalArgumentException>("Expected ASN1.decodeMultiple to reject $hex") {
+                ASN1.decodeMultiple(bytes)
+            }
+        }
+    }
+
+    @Test
+    fun testBitStringValidation() {
+        val malformed = listOf(
+            "0300",     // empty BIT STRING content (missing unused-bits octet)
+            "03020800", // numUnusedBits = 8 (> 7)
+            "0302ff00", // numUnusedBits = 255
+            "030101",   // empty bit sequence with non-zero unused bits
+            "03020101", // 1 unused bit set to 1
+            "0302077f", // 7 unused bits non-zero
+        )
+        for (hex in malformed) {
+            assertFailsWith<IllegalArgumentException>("Expected BIT STRING rejection for $hex") {
+                ASN1.decode(hex.fromHex())
+            }
+        }
+
+        // Exact 8-bit BooleanArray produces 0 unused bits rather than 8.
+        val eightBits = ASN1BitString(BooleanArray(8) { it % 2 == 0 })
+        assertEquals(0, eightBits.numUnusedBits)
+        val decodedEightBits = ASN1.decode(ASN1.encode(eightBits)) as ASN1BitString
+        assertEquals(eightBits, decodedEightBits)
+        assertContentEquals(BooleanArray(8) { it % 2 == 0 }, decodedEightBits.asBooleans())
+
+        // Equality distinguishes numUnusedBits.
+        assertNotEquals(ASN1BitString(0, byteArrayOf(0x00)), ASN1BitString(1, byteArrayOf(0x00)))
+    }
+
+    @Test
+    fun testIntegerValidation() {
+        val malformed = listOf(
+            "0200",     // empty INTEGER
+            "02020001", // redundant leading 0x00
+            "0202ff80", // redundant leading 0xff
+            "0a020001", // ENUMERATED with redundant leading 0x00
+        )
+        for (hex in malformed) {
+            assertFailsWith<IllegalArgumentException>("Expected INTEGER rejection for $hex") {
+                ASN1.decode(hex.fromHex())
+            }
+        }
+
+        // Minimal two's-complement boundary encodings still succeed.
+        assertEquals(ASN1Integer(0L), ASN1.decode("020100".fromHex()))
+        assertEquals(ASN1Integer(128L), ASN1.decode("02020080".fromHex()))
+        assertEquals(ASN1Integer(-1L), ASN1.decode("0201ff".fromHex()))
+        assertEquals(ASN1Integer(-129L), ASN1.decode("0202ff7f".fromHex()))
+    }
+
+    @Test
+    fun testObjectIdentifierEdgeCasesAndValidation() {
+        // Round-trip every constant in OID.
+        for (entry in OID.entries) {
+            assertTrue(OID.isOid(entry.oid), "OID.isOid should accept ${entry.oid}")
+            val encoded = ASN1.encode(ASN1ObjectIdentifier(entry.oid))
+            val decoded = ASN1.decode(encoded) as ASN1ObjectIdentifier
+            assertEquals(entry.oid, decoded.oid)
+        }
+
+        // Boundary and multi-octet first subidentifiers, plus 33-bit+ and 128-bit UUID arcs.
+        val validCases = listOf(
+            "0.0" to "060100",
+            "0.39" to "060127",
+            "1.0" to "060128",
+            "1.39" to "06014f",
+            "2.0" to "060150",
+            "2.47" to "06017f",
+            "2.48" to "06028100",
+            "2.999" to "06028837",
+            "2.999.3" to "0603883703",
+            "2.5.29.4294967333" to "0607551d9080808025",
+            "2.5.29.4294967315" to "0607551d9080808013",
+            "2.5.29.4294967311" to "0607551d908080800f",
+            "2.25.329800735698586629295641978511506172918" to "06146983f09da7ebcfdee0c7a1a7b2c0948cc8f9d776",
+            "2.329800735698586629295641978511506172918" to "061383f09da7ebcfdee0c7a1a7b2c0948cc8f9d846",
+        )
+        for ((oidStr, expectedHex) in validCases) {
+            assertTrue(OID.isOid(oidStr), "OID.isOid should accept $oidStr")
+            val encoded = ASN1.encode(ASN1ObjectIdentifier(oidStr))
+            assertEquals(expectedHex, encoded.toHex(), "Unexpected DER encoding for $oidStr")
+            val decoded = ASN1.decode(encoded) as ASN1ObjectIdentifier
+            assertEquals(oidStr, decoded.oid)
+        }
+
+        // Malformed, non-minimal, truncated, and oversized OID content octets must be rejected.
+        val oversizedSubid = "55" + "81".repeat(64) + "01"
+        val tooManyComponents = "55" + "01".repeat(127) // 2 + 127 = 129 components
+        val invalidOidContents = listOf(
+            "",                  // empty content
+            "2a864886",          // final byte has continuation bit set
+            "88",                // single-byte first subidentifier with continuation bit set
+            "2a80864886f70d",    // leading 0x80 in subsequent subidentifier
+            "802a",              // leading 0x80 in first subidentifier
+            "2a018001",          // leading 0x80 in middle subidentifier
+            oversizedSubid,      // exceeds MAX_SUBIDENTIFIER_OCTETS (64)
+            tooManyComponents,   // exceeds MAX_COMPONENTS (128)
+        )
+        for (contentHex in invalidOidContents) {
+            assertFailsWith<IllegalArgumentException>("ASN1ObjectIdentifier.parse should reject $contentHex") {
+                ASN1ObjectIdentifier.parse(contentHex.fromHex())
+            }
+            val contentBytes = contentHex.fromHex()
+            val tlv = encodeTLV(ASN1TagClass.UNIVERSAL, ASN1Encoding.PRIMITIVE, ASN1ObjectIdentifier.TAG_NUMBER, contentBytes.size) +
+                contentBytes
+            assertFailsWith<IllegalArgumentException>("ASN1.decode should reject OID content $contentHex") {
+                ASN1.decode(tlv)
+            }
+        }
+
+        // Invalid OID strings must be rejected by OID.isOid() and ASN1ObjectIdentifier.encode().
+        val invalidOidStrings = listOf(
+            "",
+            "1",
+            "3.1",
+            "0.40",
+            "1.40",
+            "1.-1",
+            "1.02",
+            "1.2.",
+            ".1.2",
+            "1.2." + "1.".repeat(128) + "1",
+        )
+        for (badOid in invalidOidStrings) {
+            assertFalse(OID.isOid(badOid), "OID.isOid should reject '$badOid'")
+            assertFailsWith<IllegalArgumentException>("ASN1.encode should reject '$badOid'") {
+                ASN1.encode(ASN1ObjectIdentifier(badOid))
+            }
+        }
     }
 }
 

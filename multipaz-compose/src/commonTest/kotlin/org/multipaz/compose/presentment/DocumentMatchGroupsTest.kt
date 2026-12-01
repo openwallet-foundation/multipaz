@@ -1,9 +1,13 @@
 package org.multipaz.compose.presentment
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.buildCborArray
+import org.multipaz.claim.JsonClaim
 import org.multipaz.claim.MdocClaim
 import org.multipaz.credential.Credential
 import org.multipaz.crypto.AsymmetricKey
@@ -18,12 +22,14 @@ import org.multipaz.documenttype.DocumentAttributeSensitivity
 import org.multipaz.documenttype.DocumentAttributeType
 import org.multipaz.documenttype.Icon
 import org.multipaz.documenttype.knowntypes.DrivingLicense
+import org.multipaz.documenttype.knowntypes.EUPersonalID
 import org.multipaz.mdoc.request.buildDeviceRequest
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.PresentmentCredentialMatchSourceIso18013
 import org.multipaz.presentment.PresentmentUseCase
 import org.multipaz.presentment.PresentmentUseCaseSolution
+import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.SecureAreaRepository
@@ -484,5 +490,155 @@ class DocumentMatchGroupsTest {
             listOf(DisplayClaim("Given names", Icon.PERSON, DocumentAttributeSensitivity.PII)),
             sectionSingle.displayClaims,
         )
+    }
+
+    private fun makeJsonClaim(
+        path: List<String>,
+        displayName: String,
+        value: String = "val_${path.last()}",
+        sensitivity: DocumentAttributeSensitivity = DocumentAttributeSensitivity.PII,
+        group: DocumentAttributeGroup? = null,
+    ): JsonClaim {
+        val attr = DocumentAttribute(
+            type = DocumentAttributeType.String,
+            identifier = path.joinToString("."),
+            displayName = displayName,
+            description = displayName,
+            icon = Icon.PLACE,
+            sampleValueMdoc = null,
+            sampleValueJson = JsonPrimitive(value),
+            parentAttribute = null,
+            embeddedAttributes = emptyList(),
+            sensitivity = sensitivity,
+            group = group,
+        )
+        return JsonClaim(
+            displayName = displayName,
+            attribute = attr,
+            vct = EUPersonalID.EUPID_VCT,
+            claimPath = buildJsonArray { path.forEach { add(it) } },
+            value = JsonPrimitive(value),
+        )
+    }
+
+    /**
+     * Verifies that unrequested `additionalDisclosedClaims` merge directly into the same
+     * [ClaimSection]s as requested claims (without creating a separate UI section) while
+     * preserving group collapsing and retention/recipient bucketing:
+     * 1. Widened `address.street_address` and `address.locality` merge into the same non-retained
+     *    section as `address.country` and collapse into a single `"Residential Address"`
+     *    `DisplayClaim`, while `section.claims` still contains all 3 individual claims.
+     * 2. Under mixed retention, unrequested siblings inherit their root claim's `storesData`
+     *    retention state and encrypted matches keep `additionalDisclosedClaims` inside their
+     *    corresponding encryption target section.
+     */
+    @Test
+    fun additionalDisclosedClaimsMergeIntoSameSectionsAndCollapseGroups() = runTest {
+        val creds = createTestCredentials()
+        val residentialAddressGroup = DocumentAttributeGroup(
+            identifier = "residential_address",
+            displayName = "Residential Address",
+            icon = Icon.PLACE,
+            minClaimsToGroup = 2,
+        )
+        val addressCountry = makeJsonClaim(
+            path = listOf("address", "country"),
+            displayName = "Resident Country",
+            group = residentialAddressGroup,
+        )
+        val addressStreet = makeJsonClaim(
+            path = listOf("address", "street_address"),
+            displayName = "Resident Street",
+            group = residentialAddressGroup,
+        )
+        val addressLocality = makeJsonClaim(
+            path = listOf("address", "locality"),
+            displayName = "Resident City",
+            group = residentialAddressGroup,
+        )
+
+        // 1. Additional claims merge into the single non-retained section and collapse with the requested claim.
+        val reqCountry = JsonRequestedClaim(
+            vctValues = listOf(EUPersonalID.EUPID_VCT),
+            claimPath = buildJsonArray { add("address"); add("country") },
+        )
+        val directMatch = PresentmentCredentialMatch(
+            credential = creds.credDocA1,
+            claims = mapOf(reqCountry to addressCountry),
+            source = creds.source,
+            transactionData = emptyList(),
+            additionalDisclosedClaims = listOf(addressStreet, addressLocality),
+        )
+        val directSections = groupMatchesByDocument(listOf(directMatch)).single().claimSections
+        assertEquals(1, directSections.size)
+        val directSection = directSections.single()
+        assertFalse(directSection.storesData)
+        assertFalse(directSection.encryptionRequested)
+        assertEquals(
+            listOf("Resident Country", "Resident Street", "Resident City"),
+            directSection.claims.map { it.displayName },
+        )
+        assertEquals(
+            listOf(DisplayClaim("Residential Address", Icon.PLACE, DocumentAttributeSensitivity.PII)),
+            directSection.displayClaims,
+        )
+
+        // 2. Retention propagation and recipient/encryption bucketing stay intact.
+        val pobCountry = makeJsonClaim(path = listOf("place_of_birth", "country"), displayName = "Birth Country")
+        val pobLocality = makeJsonClaim(path = listOf("place_of_birth", "locality"), displayName = "Birth City")
+        val mdocReqAddressCountry = MdocRequestedClaim(
+            docType = EUPersonalID.EUPID_VCT,
+            namespaceName = "_",
+            dataElementName = "address_country",
+            intentToRetain = true,
+        )
+        val mdocReqPobCountry = MdocRequestedClaim(
+            docType = EUPersonalID.EUPID_VCT,
+            namespaceName = "_",
+            dataElementName = "pob_country",
+            intentToRetain = false,
+        )
+        val targetA = TrustMetadata(displayName = "Target A")
+        val mixedDirectMatch = PresentmentCredentialMatch(
+            credential = creds.credDocA1,
+            claims = mapOf(
+                mdocReqAddressCountry to addressCountry,
+                mdocReqPobCountry to pobCountry,
+            ),
+            source = creds.source,
+            transactionData = emptyList(),
+            additionalDisclosedClaims = listOf(addressStreet, pobLocality),
+        )
+        val encryptedDocNum = makeJsonClaim(path = listOf("document_number"), displayName = "Document Number")
+        val encryptedExtra = makeJsonClaim(path = listOf("issuing_authority"), displayName = "Issuing Authority")
+        val reqDocNum = JsonRequestedClaim(
+            vctValues = listOf(EUPersonalID.EUPID_VCT),
+            claimPath = buildJsonArray { add("document_number") },
+        )
+        val encryptedMatch = PresentmentCredentialMatch(
+            credential = creds.credDocA2,
+            claims = mapOf(reqDocNum to encryptedDocNum),
+            source = creds.source,
+            transactionData = emptyList(),
+            encryptionRequested = true,
+            encryptionTargetTrustMetadata = targetA,
+            additionalDisclosedClaims = listOf(encryptedExtra),
+        )
+
+        val sections = groupMatchesByDocument(listOf(mixedDirectMatch, encryptedMatch)).single().claimSections
+        assertEquals(3, sections.size)
+
+        // Direct non-retained: Birth Country + unrequested Birth City
+        assertEquals(false to false, sections[0].encryptionRequested to sections[0].storesData)
+        assertEquals(listOf("Birth Country", "Birth City"), sections[0].claims.map { it.displayName })
+
+        // Direct retained: Resident Country (intentToRetain=true) + widened Resident Street
+        assertEquals(false to true, sections[1].encryptionRequested to sections[1].storesData)
+        assertEquals(listOf("Resident Country", "Resident Street"), sections[1].claims.map { it.displayName })
+
+        // Encrypted bucket for Target A: Document Number + unrequested Issuing Authority
+        assertEquals(true to false, sections[2].encryptionRequested to sections[2].storesData)
+        assertEquals(targetA, sections[2].encryptionTargetTrustMetadata)
+        assertEquals(listOf("Document Number", "Issuing Authority"), sections[2].claims.map { it.displayName })
     }
 }

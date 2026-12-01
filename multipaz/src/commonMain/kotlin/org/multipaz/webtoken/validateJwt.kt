@@ -14,6 +14,10 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.EcSignature
+import org.multipaz.crypto.HybridKemPublicKey
+import org.multipaz.crypto.HybridPublicKey
+import org.multipaz.crypto.HybridSignature
+import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.MlDsaPublicKey
 import org.multipaz.crypto.MlDsaSignature
 import org.multipaz.crypto.MlKemPublicKey
@@ -32,6 +36,7 @@ import org.multipaz.storage.KeyExistsStorageException
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.fromBase64
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.webtoken.WebTokenClaim.Companion.get
 import kotlin.collections.iterator
 import kotlin.time.Clock
@@ -101,10 +106,15 @@ suspend fun validateJwt(
     if (parts.size != 3) {
         throw InvalidRequestException("$jwtName: invalid")
     }
-    val header = Json.parseToJsonElement(
+    val header = Json.parseToJsonElementBounded(
         parts[0].fromBase64Url().decodeToString()
     ).jsonObject
-    val body = Json.parseToJsonElement(
+    try {
+        JsonWebSignature.validateCriticalHeaders(header)
+    } catch (e: IllegalArgumentException) {
+        throw InvalidRequestException("$jwtName: ${e.message}")
+    }
+    val body = Json.parseToJsonElementBounded(
         parts[1].fromBase64Url().decodeToString()
     ).jsonObject
 
@@ -240,7 +250,16 @@ suspend fun validateJwt(
                     signature = MlDsaSignature(signatureBytes)
                 )
             }
+            is HybridPublicKey -> {
+                Crypto.checkSignature(
+                    publicKey = key,
+                    message = message.encodeToByteArray(),
+                    algorithm = algorithm ?: key.algorithm,
+                    signature = HybridSignature(signatureBytes)
+                )
+            }
             is MlKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with ML-KEM key")
+            is HybridKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with hybrid KEM key")
         }
     } catch (e: SignatureVerificationException) {
         throw IllegalArgumentException("$jwtName: invalid JWT signature", e)
@@ -293,7 +312,7 @@ internal suspend fun caPublicKey(
         }
         keyCache.getOrPut(caPath) {
             val ca = configuration.getValue(caName)?.let {
-                Json.parseToJsonElement(it).jsonObject[issuer]
+                Json.parseToJsonElementBounded(it).jsonObject[issuer]
             }
             when (ca) {
                 is JsonPrimitive ->

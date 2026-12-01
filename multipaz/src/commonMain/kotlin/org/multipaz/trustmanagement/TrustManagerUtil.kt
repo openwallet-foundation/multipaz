@@ -20,6 +20,7 @@ import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509KeyUsage
 import kotlin.time.Instant
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509CertChainValidationException
 import org.multipaz.util.toHex
 import kotlin.collections.containsKey
 import kotlin.collections.get
@@ -44,25 +45,6 @@ internal object TrustManagerUtil {
     }
 
     /**
-     * Check the validity period of a certificate (based on the system date).
-     */
-    fun checkValidity(
-        certificate: X509Cert,
-        atTime: Instant
-    ) {
-        // check if the certificate is currently valid
-        // NOTE does not check if it is valid within the validity period of
-        // the issuing CA
-        check(atTime >= certificate.validityNotBefore) {
-            "Certificate is not yet valid ($atTime < ${certificate.validityNotBefore})"
-        }
-        check(atTime <= certificate.validityNotAfter) {
-            "Certificate is no longer valid ($atTime > ${certificate.validityNotAfter})"
-        }
-    }
-
-
-    /**
      * Verify the signature of the [certificate] with the public key of the
      * [caCertificate].
      */
@@ -85,6 +67,26 @@ internal object TrustManagerUtil {
         docType: String? = null
     ): TrustResult {
         // TODO: add support for customValidators similar to PKIXCertPathChecker
+        if (chain.isEmpty()) {
+            return TrustResult(
+                isTrusted = false,
+                error = X509CertChainValidationException.MalformedCertificate("certificate chain is empty")
+            )
+        }
+        try {
+            for (cert in chain) {
+                cert.validateStructure()
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            return TrustResult(
+                isTrusted = false,
+                error = X509CertChainValidationException.MalformedCertificate(
+                    reason = e.message ?: "invalid certificate encoding",
+                    cause = e
+                )
+            )
+        }
         try {
             val trustPoints = getAllTrustPointsForX509Cert(chain, skiToTrustPoint)
             val isIaca = docType != null || trustPoints.any { it.isIaca || it.trustManager is VicalTrustManager }
@@ -146,7 +148,10 @@ internal object TrustManagerUtil {
                 val trustPoint = cert.subjectKeyIdentifier?.toHex()?.let { skiToTrustPoint[it] }
                 if (trustPoint != null && cert.publicKey == trustPoint.certificate.publicKey) {
                     try {
-                        checkValidity(cert, atTime)
+                        X509CertChain(chain).validate(
+                            validateAt = atTime,
+                            validateCaValidity = validateCaValidity
+                        )
                         if (isSelfSigned(cert)) {
                             verifySignature(cert, cert)
                         }

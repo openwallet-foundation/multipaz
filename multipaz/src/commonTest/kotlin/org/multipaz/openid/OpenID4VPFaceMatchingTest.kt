@@ -361,7 +361,6 @@ class OpenID4VPFaceMatchingTest {
         val origin = "https://verifier.example.com"
         val nonce = Random.nextBytes(16).toBase64Url()
         val request = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = origin,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -373,13 +372,13 @@ class OpenID4VPFaceMatchingTest {
 
         val response = withContext(promptModel) {
             OpenID4VP.generateResponse(
-                version = OpenID4VP.Version.DRAFT_29,
-                preselectedDocuments = emptyList(),
+                    preselectedDocuments = emptyList(),
                 source = source,
                 appId = null,
                 origin = origin,
                 request = request,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 
@@ -424,7 +423,6 @@ class OpenID4VPFaceMatchingTest {
         val origin = "https://verifier.example.com"
         val nonce = Random.nextBytes(16).toBase64Url()
         val request = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = origin,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -436,13 +434,13 @@ class OpenID4VPFaceMatchingTest {
 
         val response = withContext(promptModel) {
             OpenID4VP.generateResponse(
-                version = OpenID4VP.Version.DRAFT_29,
-                preselectedDocuments = emptyList(),
+                    preselectedDocuments = emptyList(),
                 source = source,
                 appId = null,
                 origin = origin,
                 request = request,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 
@@ -486,7 +484,6 @@ class OpenID4VPFaceMatchingTest {
         val origin = "https://verifier.example.com"
         val nonce = Random.nextBytes(16).toBase64Url()
         val request = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = origin,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -499,13 +496,13 @@ class OpenID4VPFaceMatchingTest {
         assertFailsWith<FaceNotMatchedException> {
             withContext(promptModel) {
                 OpenID4VP.generateResponse(
-                    version = OpenID4VP.Version.DRAFT_29,
-                    preselectedDocuments = emptyList(),
+                            preselectedDocuments = emptyList(),
                     source = source,
                     appId = null,
                     origin = origin,
                     request = request,
                     requesterIdentities = emptyList(),
+                    expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
                 )
             }
         }
@@ -539,7 +536,6 @@ class OpenID4VPFaceMatchingTest {
         val origin = "https://verifier.example.com"
         val nonce = Random.nextBytes(16).toBase64Url()
         val request = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = origin,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -551,13 +547,13 @@ class OpenID4VPFaceMatchingTest {
 
         val response = withContext(promptModel) {
             OpenID4VP.generateResponse(
-                version = OpenID4VP.Version.DRAFT_29,
-                preselectedDocuments = emptyList(),
+                    preselectedDocuments = emptyList(),
                 source = source,
                 appId = null,
                 origin = origin,
                 request = request,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 
@@ -608,7 +604,6 @@ class OpenID4VPFaceMatchingTest {
         val origin = "https://verifier.example.com"
         val nonce = Random.nextBytes(16).toBase64Url()
         val request = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = origin,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -620,13 +615,13 @@ class OpenID4VPFaceMatchingTest {
 
         withContext(promptModel) {
             OpenID4VP.generateResponse(
-                version = OpenID4VP.Version.DRAFT_29,
-                preselectedDocuments = emptyList(),
+                    preselectedDocuments = emptyList(),
                 source = source,
                 appId = null,
                 origin = origin,
                 request = request,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 

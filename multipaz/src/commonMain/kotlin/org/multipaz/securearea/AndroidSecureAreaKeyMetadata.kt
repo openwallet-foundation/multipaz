@@ -7,7 +7,7 @@ import org.multipaz.crypto.X509CertChain
 // TODO: move this class to Android source tree once annotation processors can work across
 // multiple source trees
 @CborSerializable(
-    schemaHash = "4SRduheQu9HVr-fFNL9j8ORU1tkCoELebcFOoUbzkAk"
+    schemaHash = "w1TMKU2FMUGb2uUS39GQhGFqIkDIJZv1c3tiIWnKwks"
 )
 internal data class AndroidSecureAreaKeyMetadata(
     val algorithm: Algorithm,

@@ -2,6 +2,7 @@ package org.multipaz.compose.document
 
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -11,7 +12,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
@@ -87,6 +91,7 @@ class DocumentModel private constructor(
     private val badgeFunction: suspend (document: Document) -> List<DocumentBadge>,
 ) : AutoCloseable {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val updateMutex = Mutex()
     private val _documentInfos = MutableStateFlow<List<DocumentInfo>>(emptyList())
     private lateinit var storageData: DocumentModelStorageData
 
@@ -107,14 +112,32 @@ class DocumentModel private constructor(
             DocumentModelStorageData.fromDataItem(Cbor.decode(it.toByteArray()))
         } ?: DocumentModelStorageData()
 
-        val docIds = documentStore.listDocumentIds()
-        docIds.forEach { documentId ->
-            updateDocumentInfo(documentId, DocumentAdded(documentId))
-        }
+        updateMutex.withLock {
+            val subscribed = CompletableDeferred<Unit>()
+            // Subscribe before listing documents so events emitted right after create() or during
+            // initial loading are buffered by eventFlow instead of being dropped.
+            val eventJob = documentStore.eventFlow
+                .onSubscription { subscribed.complete(Unit) }
+                .onEach { event ->
+                    updateMutex.withLock {
+                        updateDocumentInfo(event = event)
+                    }
+                }
+                .launchIn(scope)
+            eventJob.invokeOnCompletion { cause ->
+                if (!subscribed.isCompleted) {
+                    subscribed.completeExceptionally(
+                        cause ?: CancellationException("DocumentModel event collector terminated before subscribing")
+                    )
+                }
+            }
+            subscribed.await()
 
-        documentStore.eventFlow
-            .onEach { event -> updateDocumentInfo(event = event) }
-            .launchIn(scope)
+            val docIds = documentStore.listDocumentIds()
+            docIds.forEach { documentId ->
+                updateDocumentInfo(documentId, DocumentAdded(documentId))
+            }
+        }
     }
 
     private suspend fun updateDocumentInfo(
@@ -125,11 +148,13 @@ class DocumentModel private constructor(
         when (event) {
             is DocumentAdded -> {
                 documentStore.lookupDocument(id)?.let { document ->
+                    val newDocumentInfo = document.toDocumentInfo()
                     _documentInfos.update { current ->
                         current
                             .toMutableList()
                             .apply {
-                                add(document.toDocumentInfo())
+                                removeAll { it.document.identifier == id }
+                                add(newDocumentInfo)
                             }.sorted()
                     }
                 }
@@ -147,29 +172,29 @@ class DocumentModel private constructor(
             }
             is DocumentUpdated -> {
                 documentStore.lookupDocument(id)?.let { document ->
-                    _documentInfos.update { current ->
-                        current
-                            .toMutableList()
-                            .apply {
-                                val existingDocumentInfo =
-                                    find { documentInfo -> documentInfo.document.identifier == id }
-                                if (existingDocumentInfo == null) {
-                                    Logger.w(TAG, "Didn't find DocumentInfo for document with id $id")
-                                } else {
-                                    try {
-                                        val newDocumentInfo = document.toDocumentInfo()
-                                        if (newDocumentInfo != existingDocumentInfo) {
-                                            remove(existingDocumentInfo)
+                    val existingDocumentInfo =
+                        _documentInfos.value.find { documentInfo -> documentInfo.document.identifier == id }
+                    if (existingDocumentInfo == null) {
+                        Logger.w(TAG, "Didn't find DocumentInfo for document with id $id")
+                    } else {
+                        try {
+                            val newDocumentInfo = document.toDocumentInfo()
+                            if (newDocumentInfo != existingDocumentInfo) {
+                                _documentInfos.update { current ->
+                                    current
+                                        .toMutableList()
+                                        .apply {
+                                            removeAll { it.document.identifier == id }
                                             add(newDocumentInfo)
-                                        } else {
-                                            Logger.w(TAG, "DocumentInfo for document with id $id didn't change")
-                                        }
-                                    } catch (e: Exception) {
-                                        if (e is CancellationException) throw e
-                                        Logger.w(TAG, "Error generating DocumentInfo", e)
-                                    }
+                                        }.sorted()
                                 }
-                            }.sorted()
+                            } else {
+                                Logger.w(TAG, "DocumentInfo for document with id $id didn't change")
+                            }
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            Logger.w(TAG, "Error generating DocumentInfo", e)
+                        }
                     }
                 }
             }
@@ -236,6 +261,12 @@ class DocumentModel private constructor(
      * @param documentOrder the list of document IDs in the desired order.
      */
     suspend fun setDocumentOrder(documentOrder: List<String>) {
+        updateMutex.withLock {
+            setDocumentOrderLocked(documentOrder)
+        }
+    }
+
+    private suspend fun setDocumentOrderLocked(documentOrder: List<String>) {
         val newOrder = mutableListOf<String>()
         val seen = mutableSetOf<String>()
         for (id in documentOrder) {
@@ -268,16 +299,18 @@ class DocumentModel private constructor(
         documentInfo: DocumentInfo,
         position: Int
     ) {
-        val currentOrder = documentOrder.toMutableList()
-        val id = documentInfo.document.identifier
-        if (!currentOrder.remove(id)) {
-            throw IllegalArgumentException("Passed in documentInfo is not in list")
+        updateMutex.withLock {
+            val currentOrder = documentOrder.toMutableList()
+            val id = documentInfo.document.identifier
+            if (!currentOrder.remove(id)) {
+                throw IllegalArgumentException("Passed in documentInfo is not in list")
+            }
+            if (position < 0 || position > currentOrder.size) {
+                throw IllegalArgumentException("Position $position is out of range 0..${currentOrder.size}")
+            }
+            currentOrder.add(position, id)
+            setDocumentOrderLocked(currentOrder)
         }
-        if (position < 0 || position > currentOrder.size) {
-            throw IllegalArgumentException("Position $position is out of range 0..${currentOrder.size}")
-        }
-        currentOrder.add(position, id)
-        setDocumentOrder(currentOrder)
     }
 
     // Use a simple LRU cache to avoid decoding the same cardArt over and over again
@@ -329,7 +362,12 @@ class DocumentModel private constructor(
                 documentOrderKey = documentOrderKey,
                 badgeFunction = badgeFunction
             )
-            documentModel.initialize()
+            try {
+                documentModel.initialize()
+            } catch (e: Throwable) {
+                documentModel.close()
+                throw e
+            }
             return documentModel
         }
 

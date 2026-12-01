@@ -42,6 +42,27 @@ data class X509Cert(
         NormalizedTbs.from(parsed.elements[0] as ASN1Sequence)
     }
 
+    override val tbsSignatureAlgorithmSeq: ASN1Sequence
+        get() = tbsCert.elements[2] as? ASN1Sequence
+            ?: throw IllegalArgumentException("Invalid TBS signature algorithm")
+
+    override fun validateStructure() {
+        super.validateStructure()
+        require(tbsCert.elements.size >= 7) {
+            "Expected at least 7 elements in TBSCertificate, got ${tbsCert.elements.size}"
+        }
+        val first = tbs.elements.firstOrNull()
+        if (first is ASN1TaggedObject &&
+            first.cls == ASN1TagClass.CONTEXT_SPECIFIC &&
+            first.enc == ASN1Encoding.CONSTRUCTED &&
+            first.tag == 0
+        ) {
+            require(ASN1.decode(first.content) is ASN1Integer) {
+                "X.509 version must be an ASN.1 INTEGER"
+            }
+        }
+    }
+
     /**
      * The certificate version.
      *
@@ -107,17 +128,41 @@ data class X509Cert(
             val subjectPublicKeyInfo = tbsCert.elements[6] as ASN1Sequence
             val algorithmIdentifier = subjectPublicKeyInfo.elements[0] as ASN1Sequence
             val algorithmOid = (algorithmIdentifier.elements[0] as ASN1ObjectIdentifier).oid
+            val keyBitString = subjectPublicKeyInfo.elements[1] as ASN1BitString
+            require(keyBitString.numUnusedBits == 0) {
+                "SubjectPublicKeyInfo BIT STRING must have 0 unused bits"
+            }
+            val keyMaterial = keyBitString.value
             if (algorithmOid == OID.RSA_ENCRYPTION.oid) {
-                val keyMaterial = (subjectPublicKeyInfo.elements[1] as ASN1BitString).value
                 return RsaPublicKey.fromPkcs1(keyMaterial)
             }
             when (algorithmOid) {
-                OID.ML_DSA_44.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_44, ByteString((subjectPublicKeyInfo.elements[1] as ASN1BitString).value))
-                OID.ML_DSA_65.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_65, ByteString((subjectPublicKeyInfo.elements[1] as ASN1BitString).value))
-                OID.ML_DSA_87.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_87, ByteString((subjectPublicKeyInfo.elements[1] as ASN1BitString).value))
-                OID.ML_KEM_512.oid -> return MlKemPublicKey(Algorithm.ML_KEM_512, ByteString((subjectPublicKeyInfo.elements[1] as ASN1BitString).value))
-                OID.ML_KEM_768.oid -> return MlKemPublicKey(Algorithm.ML_KEM_768, ByteString((subjectPublicKeyInfo.elements[1] as ASN1BitString).value))
-                OID.ML_KEM_1024.oid -> return MlKemPublicKey(Algorithm.ML_KEM_1024, ByteString((subjectPublicKeyInfo.elements[1] as ASN1BitString).value))
+                OID.ML_DSA_44.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_44, ByteString(keyMaterial))
+                OID.ML_DSA_65.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_65, ByteString(keyMaterial))
+                OID.ML_DSA_87.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_87, ByteString(keyMaterial))
+                OID.ML_DSA_44_ED25519_SHA512.oid -> return HybridPublicKey(
+                    Algorithm.ML_DSA_44_ED25519,
+                    ByteString(keyMaterial)
+                )
+                OID.ML_DSA_44_ECDSA_P256_SHA256.oid -> return HybridPublicKey(
+                    Algorithm.ML_DSA_44_ES256,
+                    ByteString(keyMaterial)
+                )
+                OID.ML_DSA_65_ECDSA_P256_SHA512.oid -> return HybridPublicKey(
+                    Algorithm.ML_DSA_65_ES256,
+                    ByteString(keyMaterial)
+                )
+                OID.ML_DSA_65_ECDSA_P384_SHA512.oid -> return HybridPublicKey(
+                    Algorithm.ML_DSA_65_ES384,
+                    ByteString(keyMaterial)
+                )
+                OID.ML_DSA_87_ECDSA_P384_SHA512.oid -> return HybridPublicKey(
+                    Algorithm.ML_DSA_87_ES384,
+                    ByteString(keyMaterial)
+                )
+                OID.ML_KEM_512.oid -> return MlKemPublicKey(Algorithm.ML_KEM_512, ByteString(keyMaterial))
+                OID.ML_KEM_768.oid -> return MlKemPublicKey(Algorithm.ML_KEM_768, ByteString(keyMaterial))
+                OID.ML_KEM_1024.oid -> return MlKemPublicKey(Algorithm.ML_KEM_1024, ByteString(keyMaterial))
             }
             return ecPublicKey
         }
@@ -156,7 +201,11 @@ data class X509Cert(
                 "1.3.101.113" -> EcCurve.ED448
                 else -> throw IllegalStateException("Unexpected OID $algorithmOid")
             }
-            val keyMaterial = (subjectPublicKeyInfo.elements[1] as ASN1BitString).value
+            val keyBitString = subjectPublicKeyInfo.elements[1] as ASN1BitString
+            require(keyBitString.numUnusedBits == 0) {
+                "SubjectPublicKeyInfo BIT STRING must have 0 unused bits"
+            }
+            val keyMaterial = keyBitString.value
             return when (curve) {
                 EcCurve.P256,
                 EcCurve.P384,
@@ -171,6 +220,10 @@ data class X509Cert(
                 EcCurve.X25519,
                 EcCurve.ED448,
                 EcCurve.X448 -> {
+                    val expectedSize = ecOkpPublicKeySize(curve)
+                    require(keyMaterial.size == expectedSize) {
+                        "Expected $expectedSize-byte public key for $curve, got ${keyMaterial.size}"
+                    }
                     EcPublicKeyOkp(curve, keyMaterial)
                 }
             }
@@ -210,7 +263,8 @@ data class X509Cert(
     val subjectAlternativeNameDnsNames: List<String>
         get() {
             val extVal = getExtensionValue(OID.X509_EXTENSION_SUBJECT_ALT_NAME.oid) ?: return emptyList()
-            val seq = ASN1.decode(extVal) as ASN1Sequence
+            val seq = (ASN1.decode(extVal) as? ASN1Sequence)
+                ?: throw IllegalArgumentException("Subject Alternative Name extension must be an ASN.1 SEQUENCE")
             // GeneralName ::= CHOICE { ..., dNSName [2] IA5String, ... }
             //
             // Note: tags in GeneralName are IMPLICIT b/c its definition appear in the implicitly tagged ASN.1
@@ -218,7 +272,11 @@ data class X509Cert(
             //
             return seq.elements
                 .filterIsInstance<ASN1TaggedObject>()
-                .filter { it.cls == ASN1TagClass.CONTEXT_SPECIFIC && it.tag == 2 }
+                .filter {
+                    it.cls == ASN1TagClass.CONTEXT_SPECIFIC &&
+                        it.enc == ASN1Encoding.PRIMITIVE &&
+                        it.tag == 2
+                }
                 .map { it.content.decodeToString() }
         }
 
@@ -493,6 +551,12 @@ data class X509Cert(
                         publicKey.encoded.toByteArray()
                     )
                 }
+                is HybridPublicKey -> {
+                    Pair(
+                        ASN1Sequence(listOf(ASN1ObjectIdentifier(HybridSigning.specFor(publicKey.algorithm).oid))),
+                        publicKey.encoded.toByteArray()
+                    )
+                }
                 is MlKemPublicKey -> {
                     val oid = when (publicKey.algorithm) {
                         Algorithm.ML_KEM_512 -> OID.ML_KEM_512.oid
@@ -504,6 +568,9 @@ data class X509Cert(
                         ASN1Sequence(listOf(ASN1ObjectIdentifier(oid))),
                         publicKey.encoded.toByteArray()
                     )
+                }
+                is HybridKemPublicKey -> {
+                    throw IllegalArgumentException("X.509 encoding is not supported for hybrid KEM keys")
                 }
             }
             val subjectPublicKeyInfoSeq = ASN1Sequence(listOf(

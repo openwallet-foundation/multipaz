@@ -750,7 +750,6 @@ class MdlAgeOverTest {
             """.trimIndent()
         )
         val absentOid4vpReq = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = origin,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -761,13 +760,13 @@ class MdlAgeOverTest {
         )
         assertFailsWith<PresentmentCannotSatisfyRequestException> {
             OpenID4VP.generateResponse(
-                version = OpenID4VP.Version.DRAFT_29,
-                preselectedDocuments = emptyList(),
+                    preselectedDocuments = emptyList(),
                 source = harness.presentmentSource,
                 appId = null,
                 origin = origin,
                 request = absentOid4vpReq,
                 requesterIdentities = emptyList(),
+                expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             )
         }
 
@@ -789,7 +788,6 @@ class MdlAgeOverTest {
             """.trimIndent()
         )
         val threeExactOid4vpReq = OpenID4VP.generateRequest(
-            version = OpenID4VP.Version.DRAFT_29,
             origin = origin,
             nonce = nonce,
             responseEncryptionKey = null,
@@ -799,13 +797,13 @@ class MdlAgeOverTest {
             dcqlQuery = threeExactDcql,
         )
         val oid4vpResponse = OpenID4VP.generateResponse(
-            version = OpenID4VP.Version.DRAFT_29,
             preselectedDocuments = emptyList(),
             source = harness.presentmentSource,
             appId = null,
             origin = origin,
             request = threeExactOid4vpReq,
             requesterIdentities = emptyList(),
+            expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
         )
         val vpTokenB64 = oid4vpResponse.response["vp_token"]!!.jsonObject["mdl"]!!.jsonArray[0].jsonPrimitive.content
         val oid4vpDeviceResponse = DeviceResponse.fromDataItem(Cbor.decode(vpTokenB64.fromBase64Url()))

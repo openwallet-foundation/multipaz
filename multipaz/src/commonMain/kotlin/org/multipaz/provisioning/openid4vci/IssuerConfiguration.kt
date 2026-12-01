@@ -9,14 +9,19 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.openid.wellKnown
 import org.multipaz.provisioning.CredentialFormat
 import org.multipaz.provisioning.CredentialMetadata
 import org.multipaz.provisioning.KeyBindingType
 import org.multipaz.provisioning.ProvisioningMetadata
 import org.multipaz.util.Logger
+import org.multipaz.util.parseToJsonElementBounded
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 internal data class IssuerConfiguration(
     val url: String,
@@ -27,11 +32,28 @@ internal data class IssuerConfiguration(
     val authorizationServerUrls: List<String>,
     val credentialConfigurations: Map<String, CredentialConfiguration>
 ) {
+    private data class CacheKey(
+        val url: String,
+        val clientPreferences: OpenID4VCIClientPreferences,
+    )
+
+    private data class CacheEntry(
+        val configuration: IssuerConfiguration,
+        val cachedAt: Instant,
+    )
+
     companion object: JsonParsing("Issuer metadata") {
         private const val TAG = "IssuerConfiguration"
+        internal const val MAX_CACHE_ENTRIES = 16
+        internal val CACHE_TTL: Duration = 5.minutes
         private val cacheLock = Mutex()
-        private var cachedIssuerConfiguration: IssuerConfiguration? = null
-        private var cachedClientPreferences: OpenID4VCIClientPreferences? = null
+        private val cache = LinkedHashMap<CacheKey, CacheEntry>()
+
+        internal suspend fun clearCache() {
+            cacheLock.withLock {
+                cache.clear()
+            }
+        }
 
         suspend fun get(
             url: String,
@@ -39,15 +61,22 @@ internal data class IssuerConfiguration(
             clientPreferences: OpenID4VCIClientPreferences,
             // TODO: Out-of-spec inline metadata from unmerged OpenID4VCI PR #476
             //  (https://github.com/openid/OpenID4VCI/pull/476). Remove once standardized/no longer needed.
-            credentialIssuerMetadata: JsonObject? = null
+            credentialIssuerMetadata: JsonObject? = null,
+            clock: Clock = Clock.System,
         ): IssuerConfiguration {
+            val cacheKey = CacheKey(url, clientPreferences)
             if (credentialIssuerMetadata == null) {
+                val now = clock.now()
                 cacheLock.withLock {
-                    if (cachedClientPreferences === clientPreferences) {
-                        val issuerConfiguration = cachedIssuerConfiguration
-                        if (issuerConfiguration?.url == url) {
-                            return issuerConfiguration
+                    val entry = cache[cacheKey]
+                    if (entry != null) {
+                        val elapsed = now - entry.cachedAt
+                        if (elapsed >= Duration.ZERO && elapsed < CACHE_TTL) {
+                            cache.remove(cacheKey)
+                            cache[cacheKey] = entry
+                            return entry.configuration
                         }
+                        cache.remove(cacheKey)
                     }
                 }
             }
@@ -67,16 +96,29 @@ internal data class IssuerConfiguration(
                     throw IllegalStateException("Invalid issuer, no $issuerMetadataUrl")
                 }
                 val credentialMetadataText = issuerMetadataRequest.readRawBytes().decodeToString()
-                val parsed = Json.parseToJsonElement(credentialMetadataText).jsonObject
+                val parsed = Json.parseToJsonElementBounded(credentialMetadataText).jsonObject
                 Logger.dJson(TAG, "Received issuer metadata", parsed)
                 parsed
             }
 
             val authorizationServers = credentialMetadata.arrayOrNull("authorization_servers")
-            val authorizationServerUrls =
-                authorizationServers?.map { it.jsonPrimitive.content } ?: listOf(url)
-            val issuerId = credentialMetadata.stringOrNull("credential_issuer")
-            if (issuerId != null && issuerId != url) {
+            val authorizationServerUrls = if (authorizationServers != null) {
+                if (authorizationServers.isEmpty()) {
+                    throw IllegalStateException("Issuer metadata: 'authorization_servers' must not be empty")
+                }
+                authorizationServers.map { element ->
+                    if (element !is JsonPrimitive || !element.isString || element.content.isEmpty()) {
+                        throw IllegalStateException(
+                            "Issuer metadata: 'authorization_servers' elements must be non-empty strings"
+                        )
+                    }
+                    element.content
+                }
+            } else {
+                listOf(url)
+            }
+            val issuerId = credentialMetadata.string("credential_issuer")
+            if (issuerId != url) {
                 throw IllegalStateException("Issuer metadata: 'credential_issuer' does not match server url")
             }
             val nonceEndpoint = credentialMetadata.stringOrNull("nonce_endpoint")
@@ -137,7 +179,7 @@ internal data class IssuerConfiguration(
                 display = extractDisplay(credentialMetadata, httpClient, clientPreferences),
                 credentials = credentials.toMap()
             )
-            return IssuerConfiguration(
+            val issuerConfiguration = IssuerConfiguration(
                 url = url,
                 nonceEndpoint = nonceEndpoint,
                 credentialEndpoint = credentialEndpoint,
@@ -145,12 +187,30 @@ internal data class IssuerConfiguration(
                 provisioningMetadata = provisioningMetadata,
                 authorizationServerUrls = authorizationServerUrls,
                 credentialConfigurations = credentialConfigurations.toMap()
-            ).also {
+            )
+            // Never cache inline offer metadata; only well-known metadata fetched from the issuer may be cached.
+            if (credentialIssuerMetadata == null) {
+                val cachedAt = clock.now()
                 cacheLock.withLock {
-                    cachedClientPreferences = clientPreferences
-                    cachedIssuerConfiguration = it
+                    val iterator = cache.entries.iterator()
+                    while (iterator.hasNext()) {
+                        val (_, entry) = iterator.next()
+                        val elapsed = cachedAt - entry.cachedAt
+                        if (elapsed < Duration.ZERO || elapsed >= CACHE_TTL) {
+                            iterator.remove()
+                        }
+                    }
+                    cache.remove(cacheKey)
+                    while (cache.size >= MAX_CACHE_ENTRIES) {
+                        cache.remove(cache.keys.first())
+                    }
+                    cache[cacheKey] = CacheEntry(
+                        configuration = issuerConfiguration,
+                        cachedAt = cachedAt
+                    )
                 }
             }
+            return issuerConfiguration
         }
 
         private fun extractFormat(config: JsonObject): CredentialFormat =

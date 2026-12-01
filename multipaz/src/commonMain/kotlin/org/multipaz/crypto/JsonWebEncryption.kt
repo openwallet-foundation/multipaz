@@ -5,6 +5,7 @@ import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.put
 import org.multipaz.securearea.KeyInvalidatedException
 import org.multipaz.securearea.KeyLockedException
 import org.multipaz.util.appendInt32
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.deflate
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.inflate
@@ -24,6 +26,12 @@ import kotlin.random.Random
  *  JSON Web Encryption (JWE) support routines
  */
 object JsonWebEncryption {
+    /**
+     * Default maximum allowed size in bytes for a decompressed JWE payload when the `zip`
+     * protected header parameter is present (2 MiB).
+     */
+    const val DEFAULT_MAX_DECOMPRESSED_SIZE: Int = 2 * 1024 * 1024
+
     /**
      * Encrypts a claim set using ECDH-ES.
      *
@@ -119,8 +127,14 @@ object JsonWebEncryption {
      *
      * @param encryptedJwt the compact serialization of the JWE.
      * @param recipientKey the recipients private key corresponding to the public key this was encrypted to.
+     * @param maxDecompressedSize the maximum allowed size in bytes for the decompressed payload when
+     *   the protected header specifies compression (`zip`). Defaults to
+     *   [DEFAULT_MAX_DECOMPRESSED_SIZE]. Passing `0` rejects compressed JWE payloads.
      * @return the decrypted claims set.
-     * @throws IllegalArgumentException if the JWE format or algorithm is invalid or unsupported.
+     * @throws IllegalArgumentException if [maxDecompressedSize] is negative, if the JWE format,
+     *   encrypted key, IV length, authentication tag length, `epk`, critical (`crit`) header
+     *   parameters, compression (`zip`), or algorithm is invalid or unsupported, or if the
+     *   decompressed payload exceeds [maxDecompressedSize] bytes.
      * @throws IllegalStateException if decryption fails.
      * @throws KeyLockedException if the key needs unlocking.
      * @throws KeyInvalidatedException if the key is no longer usable.
@@ -134,16 +148,37 @@ object JsonWebEncryption {
     )
     suspend fun decrypt(
         encryptedJwt: String,
-        recipientKey: AsymmetricKey
+        recipientKey: AsymmetricKey,
+        maxDecompressedSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE,
     ): JsonObject {
+        require(maxDecompressedSize >= 0) {
+            "maxDecompressedSize must be non-negative, was $maxDecompressedSize"
+        }
         val splits = encryptedJwt.split(".")
-        require(splits.size == 5)
+        require(splits.size == 5) { "Malformed JWE" }
         val (protectedHeaderB64, encryptedKeyB64, ivB64, cipherTextB64, authenticationTagB64) = splits
-        val protectedHeader = Json.decodeFromString(JsonObject.serializer(), protectedHeaderB64.fromBase64Url().decodeToString())
+        require(encryptedKeyB64.isEmpty()) {
+            "JWE encrypted key must be empty for ECDH-ES"
+        }
+        val protectedHeader = Json.decodeFromStringBounded(
+            JsonObject.serializer(),
+            protectedHeaderB64.fromBase64Url().decodeToString()
+        )
+        JsonWebSignature.validateCriticalHeaders(
+            header = protectedHeader,
+            standardParameters = JsonWebSignature.STANDARD_JWE_HEADER_PARAMETERS
+        )
 
-        require(protectedHeader["alg"]!!.jsonPrimitive.content == "ECDH-ES")
+        val algElement = protectedHeader["alg"] as? JsonPrimitive
+        require(algElement != null && algElement.isString && algElement.content == "ECDH-ES") {
+            "Unsupported JWE 'alg': ${protectedHeader["alg"]}"
+        }
 
-        val encAlg = Algorithm.fromJoseAlgorithmIdentifier(protectedHeader["enc"]!!.jsonPrimitive.content)
+        val encElement = protectedHeader["enc"] as? JsonPrimitive
+        require(encElement != null && encElement.isString) {
+            "JWE 'enc' header parameter must be a string"
+        }
+        val encAlg = Algorithm.fromJoseAlgorithmIdentifier(encElement.content)
         val keyDataLenBits = when (encAlg) {
             Algorithm.A128GCM -> 128
             Algorithm.A192GCM -> 192
@@ -151,7 +186,34 @@ object JsonWebEncryption {
             else -> throw IllegalArgumentException("encAlg $encAlg not supported")
         }
 
-        val senderEphemeralKey = EcPublicKey.fromJwk(protectedHeader["epk"]!!.jsonObject)
+        val compressionAlgorithm = protectedHeader["zip"]?.let { zipElement ->
+            require(zipElement is JsonPrimitive && zipElement.isString) {
+                "JWE 'zip' header parameter must be a string"
+            }
+            zipElement.content
+        }
+        if (compressionAlgorithm != null) {
+            if (compressionAlgorithm != "DEF") {
+                throw IllegalArgumentException("Unsupported compression algorithm $compressionAlgorithm")
+            }
+            if (maxDecompressedSize == 0) {
+                throw IllegalArgumentException("Compressed JWE payloads are not allowed")
+            }
+        }
+
+        val iv = ivB64.fromBase64Url()
+        require(iv.size == 12) {
+            "JWE AES-GCM IV must be 12 bytes, got ${iv.size}"
+        }
+        val authTag = authenticationTagB64.fromBase64Url()
+        require(authTag.size == 16) {
+            "JWE AES-GCM authentication tag must be 16 bytes, got ${authTag.size}"
+        }
+        val cipherText = cipherTextB64.fromBase64Url()
+
+        val epkElement = protectedHeader["epk"] as? JsonObject
+            ?: throw IllegalArgumentException("JWE 'epk' header parameter must be a JSON object")
+        val senderEphemeralKey = EcPublicKey.fromJwk(epkElement)
 
         val apu = ByteString(protectedHeader["apu"]?.jsonPrimitive?.content?.fromBase64Url() ?: byteArrayOf())
         val apv = ByteString(protectedHeader["apv"]?.jsonPrimitive?.content?.fromBase64Url() ?: byteArrayOf())
@@ -171,25 +233,21 @@ object JsonWebEncryption {
             Crypto.decrypt(
                 algorithm = encAlg,
                 key = cek,
-                nonce = ivB64.fromBase64Url(),
+                nonce = iv,
                 aad = protectedHeaderB64.encodeToByteArray(),
-                messageCiphertext = cipherTextB64.fromBase64Url() + authenticationTagB64.fromBase64Url()
+                messageCiphertext = cipherText + authTag
             )
         }
 
-        val compressionAlgorithm = protectedHeader["zip"]?.jsonPrimitive?.content
-        if (compressionAlgorithm == null) {
-            return Json.decodeFromString(JsonObject.serializer(), clearText.decodeToString())
+        val payloadBytes = if (compressionAlgorithm == "DEF") {
+            clearText.inflate(maxSize = maxDecompressedSize)
+        } else {
+            clearText
         }
-        when (compressionAlgorithm) {
-            "DEF" -> {
-                return Json.decodeFromString(
-                    deserializer = JsonObject.serializer(),
-                    string = clearText.inflate().decodeToString()
-                )
-            }
-            else -> throw IllegalArgumentException("Unsupported compression algorithm $compressionAlgorithm")
-        }
+        return Json.decodeFromStringBounded(
+            deserializer = JsonObject.serializer(),
+            string = payloadBytes.decodeToString()
+        )
     }
 
     /**

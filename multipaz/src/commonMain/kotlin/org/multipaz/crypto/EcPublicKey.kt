@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1BitString
@@ -144,6 +145,10 @@ sealed class EcPublicKey(
                 EcCurve.X25519,
                 EcCurve.ED448,
                 EcCurve.X448 -> {
+                    val expectedSize = ecOkpPublicKeySize(curve)
+                    require(keyMaterial.size == expectedSize) {
+                        "Expected $expectedSize-byte public key for $curve, got ${keyMaterial.size}"
+                    }
                     EcPublicKeyOkp(curve, keyMaterial)
                 }
             }
@@ -161,6 +166,7 @@ sealed class EcPublicKey(
                     val curve = EcCurve.fromInt(
                         coseKey.labels[Cose.COSE_KEY_PARAM_CRV.toCoseLabel]!!.asNumber.toInt()
                     )
+                    requireDoubleCoordinateCurve(curve)
                     val keySizeOctets = (curve.bitSize + 7) / 8
                     val x = coseKey.labels[Cose.COSE_KEY_PARAM_X.toCoseLabel]!!.asBstr
                     require(x.size == keySizeOctets) {
@@ -190,6 +196,10 @@ sealed class EcPublicKey(
                         coseKey.labels[Cose.COSE_KEY_PARAM_CRV.toCoseLabel]!!.asNumber.toInt()
                     )
                     val x = coseKey.labels[Cose.COSE_KEY_PARAM_X.toCoseLabel]!!.asBstr
+                    val expectedSize = ecOkpPublicKeySize(curve)
+                    require(x.size == expectedSize) {
+                        "Expected $expectedSize-byte x coordinate for $curve, got ${x.size}"
+                    }
                     EcPublicKeyOkp(curve, x)
                 }
 
@@ -204,21 +214,41 @@ sealed class EcPublicKey(
          *
          * @param jwk the JSON Web Key.
          * @return the public key.
+         * @throws IllegalArgumentException if the JWK is malformed, uses an unsupported key type or
+         *   curve, or contains invalid/off-curve key parameters.
          */
         fun fromJwk(jwk: JsonObject): EcPublicKey {
-            return when (val kty = jwk["kty"]!!.jsonPrimitive.content) {
+            val ktyElement = jwk["kty"] as? JsonPrimitive
+            require(ktyElement != null && ktyElement.isString) {
+                "JWK 'kty' must be a string"
+            }
+            val crvElement = jwk["crv"] as? JsonPrimitive
+            require(crvElement != null && crvElement.isString) {
+                "JWK 'crv' must be a string"
+            }
+            val xElement = jwk["x"] as? JsonPrimitive
+            require(xElement != null && xElement.isString) {
+                "JWK 'x' must be a string"
+            }
+            val curve = EcCurve.fromJwkName(crvElement.content)
+            val x = xElement.content.fromBase64Url()
+            return when (val kty = ktyElement.content) {
                 "OKP" -> {
-                    EcPublicKeyOkp(
-                        EcCurve.fromJwkName(jwk["crv"]!!.jsonPrimitive.content),
-                        jwk["x"]!!.jsonPrimitive.content.fromBase64Url()
-                    )
+                    val expectedSize = ecOkpPublicKeySize(curve)
+                    require(x.size == expectedSize) {
+                        "Expected $expectedSize-byte x coordinate for $curve, got ${x.size}"
+                    }
+                    EcPublicKeyOkp(curve, x)
                 }
                 "EC" -> {
-                    EcPublicKeyDoubleCoordinate(
-                        EcCurve.fromJwkName(jwk["crv"]!!.jsonPrimitive.content),
-                        jwk["x"]!!.jsonPrimitive.content.fromBase64Url(),
-                        jwk["y"]!!.jsonPrimitive.content.fromBase64Url()
-                    )
+                    requireDoubleCoordinateCurve(curve)
+                    val yElement = jwk["y"] as? JsonPrimitive
+                    require(yElement != null && yElement.isString) {
+                        "JWK 'y' must be a string"
+                    }
+                    val y = yElement.content.fromBase64Url()
+                    EcPointDecompression.checkPointOnCurve(curve, x, y)
+                    EcPublicKeyDoubleCoordinate(curve, x, y)
                 }
                 else -> throw IllegalArgumentException("Unsupported key type $kty")
             }

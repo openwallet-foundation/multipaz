@@ -47,6 +47,7 @@ class TestAppCredentialManagerProvisioningActivity : CredentialManagerProvisioni
             offerUri = offer.offerUri,
             clientPreferences = clientPreferences,
             backend = backend,
+            origin = origin,
         )
 
         val imageLoader = ImageLoader.Builder(applicationContext).components {

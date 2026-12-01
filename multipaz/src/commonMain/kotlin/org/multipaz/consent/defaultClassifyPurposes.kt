@@ -343,7 +343,8 @@ internal fun PresentmentPurposeHint.toPresentmentPurpose(): PresentmentPurpose? 
  * accounted for by any recognized purpose (such as an over-broad "all data elements" request).
  */
 internal fun PresentmentCredentialMatch.classifyPurposes(): Set<PresentmentPurpose> {
-    if (claims.values.any { it.attribute == null }) {
+    val allClaims = disclosedClaims
+    if (allClaims.any { it.attribute == null }) {
         return emptySet()
     }
 
@@ -355,7 +356,7 @@ internal fun PresentmentCredentialMatch.classifyPurposes(): Set<PresentmentPurpo
     val docTypeOrVct = resolveDocTypeOrVct()
 
     if (docTypeOrVct in PAYMENT_DOCTYPES_AND_VCTS) {
-        for (claim in claims.values) {
+        for (claim in allClaims) {
             val id = claim.canonicalIdentifier()
             val sensitivity = claim.attribute?.sensitivity
             if (id !in PAYMENT_CLAIM_IDENTIFIERS &&
@@ -370,7 +371,7 @@ internal fun PresentmentCredentialMatch.classifyPurposes(): Set<PresentmentPurpo
     }
 
     if (docTypeOrVct in LOYALTY_DOCTYPES_AND_VCTS) {
-        for (claim in claims.values) {
+        for (claim in allClaims) {
             val id = claim.canonicalIdentifier()
             val sensitivity = claim.attribute?.sensitivity
             if (id !in LOYALTY_CLAIM_IDENTIFIERS &&
@@ -386,7 +387,7 @@ internal fun PresentmentCredentialMatch.classifyPurposes(): Set<PresentmentPurpo
     }
 
     if (docTypeOrVct in TICKET_DOCTYPES_AND_VCTS) {
-        for (claim in claims.values) {
+        for (claim in allClaims) {
             val id = claim.canonicalIdentifier()
             val sensitivity = claim.attribute?.sensitivity
             if (id !in TICKET_CLAIM_IDENTIFIERS &&
@@ -408,7 +409,7 @@ internal fun PresentmentCredentialMatch.classifyPurposes(): Set<PresentmentPurpo
     var ageClaimCount = 0
     var hasPortrait = false
 
-    for (claim in claims.values) {
+    for (claim in allClaims) {
         val id = claim.canonicalIdentifier()
         val sensitivity = claim.attribute?.sensitivity
 
@@ -593,7 +594,7 @@ internal fun PresentmentData.hasUnusualRequest(
         for (selectionIndex in selectedIndices) {
             val solution = useCase.solutions.getOrNull(selectionIndex) ?: return true
             for (match in solution.matches) {
-                if (match.claims.values.any { it.attribute == null }) {
+                if (match.disclosedClaims.any { it.attribute == null }) {
                     return true
                 }
                 if (match.isKnownPurposeDocTypeOrVct() && match.classifyPurposes().isEmpty()) {
@@ -634,7 +635,7 @@ private fun PresentmentCredentialMatch.resolveDocTypeOrVct(): String? {
             src.credentialQuery.vctValues?.firstOrNull()?.let { return it }
         }
     }
-    claims.values.forEach { claim ->
+    disclosedClaims.forEach { claim ->
         when (claim) {
             is MdocClaim -> return claim.docType
             is JsonClaim -> return claim.vct

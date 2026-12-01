@@ -227,10 +227,7 @@ private func buildClaimSections(_ groupMatches: [PresentmentCredentialMatch]) ->
     for (recipient, recipientMatches) in byRecipient {
         var notStoredDedup: [Claim] = []
         for match in recipientMatches {
-            for (key, claim) in match.claims {
-                if let mdocReq = key as? MdocRequestedClaim, mdocReq.intentToRetain {
-                    continue
-                }
+            for claim in match.nonRetainedDisclosedClaims {
                 if !notStoredDedup.contains(claim) {
                     notStoredDedup.append(claim)
                 }
@@ -240,11 +237,9 @@ private func buildClaimSections(_ groupMatches: [PresentmentCredentialMatch]) ->
 
         var storedDedup: [Claim] = []
         for match in recipientMatches {
-            for (key, claim) in match.claims {
-                if let mdocReq = key as? MdocRequestedClaim, mdocReq.intentToRetain {
-                    if !storedDedup.contains(claim) {
-                        storedDedup.append(claim)
-                    }
+            for claim in match.retainedDisclosedClaims {
+                if !storedDedup.contains(claim) {
+                    storedDedup.append(claim)
                 }
             }
         }
@@ -1612,7 +1607,7 @@ public struct Consent: View {
                                 for match in solution.matches {
                                     let docId = match.credential.document.identifier
                                     let hasClaims = solution.matches.contains {
-                                        $0.credential.document.identifier == docId && !$0.claims.isEmpty
+                                        $0.credential.document.identifier == docId && !$0.disclosedClaims.isEmpty
                                     }
                                     let blocks = transactionDataBlocks(match.transactionData, repository: transactionDataRendererRepository)
                                     for block in blocks {

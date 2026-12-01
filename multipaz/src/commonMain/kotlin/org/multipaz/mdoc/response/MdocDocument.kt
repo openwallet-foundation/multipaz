@@ -1,5 +1,6 @@
 package org.multipaz.mdoc.response
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.io.bytestring.ByteString
@@ -167,15 +168,14 @@ class MdocDocument(
         if (issuerAuthorityCertChain.certificates.isEmpty()) {
             throw IllegalStateException("Issuer certificate chain is empty")
         }
-        if (issuerAuthorityCertChain.certificates.size > 1) {
-            try {
-                issuerAuthorityCertChain.validate(
-                    validateValidity = false,
-                    validateCaValidity = false
-                )
-            } catch (e: Exception) {
-                throw IllegalStateException("Issuer certificate chain validation failed", e)
-            }
+        try {
+            issuerAuthorityCertChain.validate(
+                validateValidity = false,
+                validateCaValidity = false
+            )
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            throw IllegalStateException("Issuer certificate chain validation failed", e)
         }
         val x5tLabel = Cose.COSE_LABEL_X5T.toCoseLabel
         if (x5tLabel in issuerAuth.protectedHeaders && x5tLabel in issuerAuth.unprotectedHeaders) {

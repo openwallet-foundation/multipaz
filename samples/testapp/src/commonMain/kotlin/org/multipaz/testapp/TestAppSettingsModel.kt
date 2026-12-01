@@ -151,6 +151,8 @@ class TestAppSettingsModel private constructor(
         bind(presentmentSessionEncryptionCurve, "presentmentSessionEncryptionCurve", EcCurve.P256)
         bind(presentmentBleL2CapEnabled, "presentmentBleL2CapEnabled", false)
         bind(presentmentBleL2CapInEngagementEnabled, "presentmentBleL2CapInEngagementEnabled", true)
+        bind(presentmentBleExportPeripheralAddress, "presentmentBleExportPeripheralAddress", true)
+        bind(presentmentBleUsePeripheralAddress, "presentmentBleUsePeripheralAddress", true)
         bind(presentmentUseNegotiatedHandover, "presentmentUseNegotiatedHandover", true)
         bind(presentmentNfcCceOnlyAllowNfc, "presentmentNfcCceOnlyAllowNfc", false)
         val legacyPrefixMigrations = mapOf(
@@ -184,6 +186,7 @@ class TestAppSettingsModel private constructor(
             presentmentNegotiatedHandoverPreferredOrder.value = finalHandoverOrder
         }
         bind(presentmentShowConsentPrompt, "presentmentShowConsentPrompt", true)
+        bind(presentmentUseEmbeddedBiometricPrompt, "presentmentUseEmbeddedBiometricPrompt", true)
         bind(presentmentUseTransactionDataRenderers, "presentmentUseTransactionDataRenderers", false)
         bind(presentmentRequireAuthentication, "presentmentRequireAuthentication", true)
         bind(presentmentPreferSignatureToKeyAgreement, "presentmentPreferSignatureToKeyAgreement", false)
@@ -195,6 +198,8 @@ class TestAppSettingsModel private constructor(
         bind(readerSessionEncryptionCurve, "readerSessionEncryptionCurve", EcCurve.P256)
         bind(readerBleL2CapEnabled, "readerBleL2CapEnabled", false)
         bind(readerBleL2CapInEngagementEnabled, "readerBleL2CapInEngagementEnabled", true)
+        bind(readerBleExportPeripheralAddress, "readerBleExportPeripheralAddress", true)
+        bind(readerBleUsePeripheralAddress, "readerBleUsePeripheralAddress", true)
         bind(readerAutomaticallySelectTransport, "readerAutomaticallySelectTransport", false)
         bind(readerAllowMultipleRequests, "readerAllowMultipleRequests", false)
         bind(readerLastSelectedRequestId, "readerLastSelectedRequestId", null)
@@ -222,6 +227,9 @@ class TestAppSettingsModel private constructor(
         bind(nciIrqGpioPin, "nciIrqGpioPin", "23")
         bind(nciVenGpioPin, "nciVenGpioPin", "24")
 
+        bind(androidBleUsbAdapterId, "androidBleUsbAdapterId", "")
+        bind(androidBleUsbAdapterName, "androidBleUsbAdapterName", "")
+
         bind(currentlyFocusedDocumentId, "currentlyFocusedDocumentId", "")
 
         bind(signRequest, "signRequest", true)
@@ -241,10 +249,13 @@ class TestAppSettingsModel private constructor(
     val presentmentSessionEncryptionCurve = MutableStateFlow<EcCurve>(EcCurve.P256)
     val presentmentBleL2CapEnabled = MutableStateFlow<Boolean>(false)
     val presentmentBleL2CapInEngagementEnabled = MutableStateFlow<Boolean>(false)
+    val presentmentBleExportPeripheralAddress = MutableStateFlow<Boolean>(true)
+    val presentmentBleUsePeripheralAddress = MutableStateFlow<Boolean>(true)
     val presentmentUseNegotiatedHandover = MutableStateFlow<Boolean>(false)
     val presentmentNfcCceOnlyAllowNfc = MutableStateFlow<Boolean>(false)
     val presentmentNegotiatedHandoverPreferredOrder = MutableStateFlow<List<String>>(listOf())
     val presentmentShowConsentPrompt = MutableStateFlow<Boolean>(false)
+    val presentmentUseEmbeddedBiometricPrompt = MutableStateFlow<Boolean>(true)
     val presentmentUseTransactionDataRenderers = MutableStateFlow<Boolean>(false)
     val presentmentRequireAuthentication = MutableStateFlow<Boolean>(false)
     val presentmentPreferSignatureToKeyAgreement = MutableStateFlow<Boolean>(false)
@@ -256,6 +267,8 @@ class TestAppSettingsModel private constructor(
     val readerSessionEncryptionCurve = MutableStateFlow<EcCurve>(EcCurve.P256)
     val readerBleL2CapEnabled = MutableStateFlow<Boolean>(false)
     val readerBleL2CapInEngagementEnabled = MutableStateFlow<Boolean>(false)
+    val readerBleExportPeripheralAddress = MutableStateFlow<Boolean>(true)
+    val readerBleUsePeripheralAddress = MutableStateFlow<Boolean>(true)
     val readerAutomaticallySelectTransport = MutableStateFlow<Boolean>(false)
     val readerAllowMultipleRequests = MutableStateFlow<Boolean>(false)
     val readerLastSelectedRequestId = MutableStateFlow<String?>(null)
@@ -282,6 +295,9 @@ class TestAppSettingsModel private constructor(
     val nciGpioChipPath = MutableStateFlow<String>("/dev/gpiochip0")
     val nciIrqGpioPin = MutableStateFlow<String>("23")
     val nciVenGpioPin = MutableStateFlow<String>("24")
+
+    val androidBleUsbAdapterId = MutableStateFlow<String>("")
+    val androidBleUsbAdapterName = MutableStateFlow<String>("")
 
     val currentlyFocusedDocumentId = MutableStateFlow<String>("")
     val signRequest = MutableStateFlow<Boolean>(true)

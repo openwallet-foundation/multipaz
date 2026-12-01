@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
@@ -347,13 +348,13 @@ class VerificationSessionTest {
 
         // Wallet-side: generate the response from the harness's test credential.
         val responseObject = OpenID4VP.generateResponse(
-            version = OpenID4VP.Version.DRAFT_29,
             preselectedDocuments = emptyList(),
             source = harness.presentmentSource,
             appId = null,
             origin = ORIGIN,
             request = jwsInfo.claimsSet,
             requesterIdentities = listOf(OpenID4VPRequesterIdentity(requesterCertChain, CLIENT_ID)),
+            expectedResponseMode = OpenID4VP.ResponseMode.DIRECT_POST,
         )
         // Encrypted direct_post.jwt: response is { "response": "<JWE compact serialization>" }.
         val jwe = responseObject.response["response"]!!.jsonPrimitive.content
@@ -420,13 +421,12 @@ class VerificationSessionTest {
     }
 
     @Test
-    fun testOpenID4VPDcApiDraft24() = runTest {
+    fun testOpenID4VPDcApiLegacyDraft24Rejected() = runTest {
         setup()
 
         val nonce = ByteString(Random.nextBytes(18))
-        // OpenID4VP DRAFT_24 does not support `transaction_data`, so this request omits it.
         val session = VerificationUtil.generateVerificationSessionForDcql(
-            requestTypes = setOf(VerificationSession.RequestType.DC_OPENID4VP_DRAFT_24),
+            requestTypes = setOf(VerificationSession.RequestType.DC_OPENID4VP),
             dcql = MDL_DCQL,
             verifierIdentities = listOf(readerIdentity),
             origin = ORIGIN,
@@ -435,10 +435,15 @@ class VerificationSessionTest {
             documentTypeRepository = harness.documentTypeRepository,
         )
 
-        val dcResponse = walletDcApiResponse(session, protocolName = "openid4vp")
-        val record = session.processDcResponse(dcResponse)
-        record.verifyNonce(nonce)
-        assertVerifiedMdl(record, expectPingTransaction = false)
+        val draft24Response = buildJsonObject {
+            put("protocol", "openid4vp")
+            putJsonObject("data") {
+                put("response", "eyJhbGciOiJub25lIn0.e30.")
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            session.processDcResponse(draft24Response)
+        }
     }
 
     @Test
@@ -1597,7 +1602,9 @@ class VerificationSessionTest {
     fun testNonEcKeysAcrossProtocols() = runTest {
         setup()
 
-        for (alg in listOf(Algorithm.ML_DSA_44, Algorithm.RS256_2048)) {
+        val mlDsaAlg = listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87)
+            .firstOrNull { it in Crypto.supportedMlDsaAlgorithms }
+        for (alg in listOfNotNull(mlDsaAlg, Algorithm.RS256_2048)) {
             val iacaRoot = AsymmetricKey.ephemeral(alg) as AsymmetricKey.AnonymousExplicit
             val iacaCert = MdocUtil.generateIacaCertificate(
                 iacaKey = iacaRoot,

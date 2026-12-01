@@ -26,7 +26,8 @@ expect object Crypto {
      * The encryption algorithms supported by the platform.
      *
      * This is a subset of [Algorithm.A128GCM], [Algorithm.A192GCM], [Algorithm.A256GCM],
-     * [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC].
+     * [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], and
+     * [Algorithm.CHACHA20_POLY1305].
      */
     val supportedEncryptionAlgorithms: Set<Algorithm>
 
@@ -47,6 +48,24 @@ expect object Crypto {
     val supportedMlKemAlgorithms: Set<Algorithm>
 
     /**
+     * The PQ/T hybrid composite signature algorithms supported by the platform.
+     *
+     * On JVM and Android, this requires the `bcprov` package (`org.bouncycastle:bcprov-jdk18on`)
+     * on the classpath in addition to platform support for the traditional curve component.
+     */
+    val supportedHybridSigningAlgorithms: Set<Algorithm>
+
+    /**
+     * The PQ/T hybrid KEM algorithms supported by the platform.
+     *
+     * On JVM and Android, this requires the `bcprov` package (`org.bouncycastle:bcprov-jdk18on`)
+     * on the classpath in addition to platform support for the traditional curve component.
+     */
+    val supportedHybridKemAlgorithms: Set<Algorithm>
+
+    internal val supportsSeedBackedHybridKem: Boolean
+
+    /**
      * A human-readable description of the underlying library used.
      */
     val provider: String
@@ -64,7 +83,8 @@ expect object Crypto {
     /**
      * Message digest function.
      *
-     * @param algorithm must one of [Algorithm.SHA256], [Algorithm.SHA384], [Algorithm.SHA512].
+     * @param algorithm must be one of [Algorithm.SHA256], [Algorithm.SHA384], [Algorithm.SHA512],
+     *   [Algorithm.SHA3_256], [Algorithm.SHA3_384], or [Algorithm.SHA3_512].
      * @param message the message to get a digest of.
      * @return the digest.
      * @throws IllegalArgumentException if the given algorithm is not supported.
@@ -94,13 +114,14 @@ expect object Crypto {
      * Message encryption.
      *
      * @param algorithm must be one of [Algorithm.A128GCM], [Algorithm.A192GCM], [Algorithm.A256GCM],
-     *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC].
+     *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], or
+     *   [Algorithm.CHACHA20_POLY1305].
      * @param key the encryption key.
-     * @param nonce the nonce/IV.
+     * @param nonce the nonce/IV (must be 12 bytes for AES-GCM and ChaCha20-Poly1305, or 16 bytes for AES-CBC).
      * @param messagePlaintext the message to encrypt.
      * @param aad additional authenticated data or `null` (not used for CBC mode).
-     * @return the cipher text with the tag appended for GCM, or padded for CBC.
-     * @throws IllegalArgumentException if the given algorithm is not supported.
+     * @return the cipher text with the tag appended for AEAD modes, or padded for CBC.
+     * @throws IllegalArgumentException if the given algorithm is not supported or key/nonce sizes are invalid.
      */
     suspend fun encrypt(
         algorithm: Algorithm,
@@ -114,13 +135,14 @@ expect object Crypto {
      * Message decryption.
      *
      * @param algorithm must be one of [Algorithm.A128GCM], [Algorithm.A192GCM], [Algorithm.A256GCM],
-     *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC].
+     *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], or
+     *   [Algorithm.CHACHA20_POLY1305].
      * @param key the encryption key.
-     * @param nonce the nonce/IV.
-     * @param messageCiphertext the message to decrypt with the tag at the end (for GCM) or padded (for CBC).
+     * @param nonce the nonce/IV (must be 12 bytes for AES-GCM and ChaCha20-Poly1305, or 16 bytes for AES-CBC).
+     * @param messageCiphertext the message to decrypt with the tag at the end (for AEAD modes) or padded (for CBC).
      * @param aad additional authenticated data or `null` (not used for CBC mode).
      * @return the plaintext.
-     * @throws IllegalArgumentException if the given algorithm is not supported.
+     * @throws IllegalArgumentException if the given algorithm is not supported or key/nonce sizes are invalid.
      * @throws IllegalStateException if decryption fails
      */
     suspend fun decrypt(
@@ -139,7 +161,8 @@ expect object Crypto {
      * @param algorithm the signature algorithm to use.
      * @param signature the signature.
      * @throws SignatureVerificationException if the signature check fails.
-     * @throws IllegalArgumentException if an error occurred during the check, for example if data is malformed.
+     * @throws IllegalArgumentException if [publicKey] is invalid/off-curve, [algorithm] is incompatible
+     *   with the key's curve, or [signature] component sizes do not match the curve.
      */
     suspend fun checkSignature(
         publicKey: EcPublicKey,
@@ -183,6 +206,42 @@ expect object Crypto {
     )
 
     /**
+     * Checks signature validity for an ML-DSA key with an explicit FIPS 204 context string.
+     *
+     * @param publicKey the public key the signature was made with.
+     * @param message the data that was signed.
+     * @param algorithm the signature algorithm to use.
+     * @param signature the signature.
+     * @param context the FIPS 204 domain separation context string (at most 255 bytes).
+     * @throws SignatureVerificationException if the signature check fails.
+     * @throws IllegalArgumentException if an error occurred during the check, for example if data is malformed.
+     */
+    suspend fun checkSignature(
+        publicKey: MlDsaPublicKey,
+        message: ByteArray,
+        algorithm: Algorithm,
+        signature: MlDsaSignature,
+        context: ByteArray
+    )
+
+    /**
+     * Checks signature validity for a PQ/T hybrid composite key.
+     *
+     * @param publicKey the composite public key the signature was made with.
+     * @param message the data that was signed.
+     * @param algorithm the composite signature algorithm to use.
+     * @param signature the composite signature.
+     * @throws SignatureVerificationException if the signature check fails.
+     * @throws IllegalArgumentException if an error occurred during the check, for example if data is malformed.
+     */
+    suspend fun checkSignature(
+        publicKey: HybridPublicKey,
+        message: ByteArray,
+        algorithm: Algorithm,
+        signature: HybridSignature
+    )
+
+    /**
      * Creates an EC private key.
      *
      * @param curve the curve to use.
@@ -218,6 +277,27 @@ expect object Crypto {
     suspend fun createMlKemPrivateKey(
         algorithm: Algorithm = Algorithm.ML_KEM_768
     ): MlKemPrivateKey
+
+    /**
+     * Creates a PQ/T hybrid composite private key.
+     *
+     * @param algorithm the composite signature algorithm to use.
+     * @return the newly created private key.
+     */
+    suspend fun createHybridPrivateKey(
+        algorithm: Algorithm = Algorithm.ML_DSA_65_ES256
+    ): HybridPrivateKey
+
+    /**
+     * Creates a PQ/T hybrid KEM private key.
+     *
+     * @param algorithm the hybrid KEM algorithm to use ([Algorithm.MLKEM768_P256],
+     *   [Algorithm.MLKEM1024_P384], or [Algorithm.MLKEM768_X25519]).
+     * @return the newly created private key.
+     */
+    suspend fun createHybridKemPrivateKey(
+        algorithm: Algorithm = Algorithm.MLKEM768_P256
+    ): HybridKemPrivateKey
 
     /**
      * Signs data with a key.
@@ -265,6 +345,36 @@ expect object Crypto {
     ): MlDsaSignature
 
     /**
+     * Signs data with an ML-DSA key using an explicit FIPS 204 context string.
+     *
+     * @param key the key to sign with.
+     * @param signatureAlgorithm the signature algorithm to use.
+     * @param message the data to sign.
+     * @param context the FIPS 204 domain separation context string (at most 255 bytes).
+     * @return the signature.
+     */
+    suspend fun sign(
+        key: MlDsaPrivateKey,
+        signatureAlgorithm: Algorithm,
+        message: ByteArray,
+        context: ByteArray
+    ): MlDsaSignature
+
+    /**
+     * Signs data with a PQ/T hybrid composite private key.
+     *
+     * @param key the composite private key to sign with.
+     * @param signatureAlgorithm the composite signature algorithm to use.
+     * @param message the data to sign.
+     * @return the composite signature.
+     */
+    suspend fun sign(
+        key: HybridPrivateKey,
+        signatureAlgorithm: Algorithm,
+        message: ByteArray
+    ): HybridSignature
+
+    /**
      * Encapsulates a shared secret using an ML-KEM recipient public key.
      *
      * @param recipientPublicKey the public key of the recipient.
@@ -287,6 +397,45 @@ expect object Crypto {
     ): SecureByteString
 
     /**
+     * Encapsulates a shared secret using a PQ/T hybrid KEM recipient public key.
+     *
+     * @param recipientPublicKey the public key of the recipient.
+     * @return the [KemResult] containing the generated shared secret and ciphertext.
+     * @throws IllegalArgumentException if [recipientPublicKey] is invalid or non-contributory.
+     */
+    suspend fun kemEncapsulate(
+        recipientPublicKey: HybridKemPublicKey
+    ): KemResult
+
+    /**
+     * Decapsulates a shared secret using a PQ/T hybrid KEM private key and ciphertext.
+     *
+     * @param key the recipient private key.
+     * @param ciphertext the ciphertext produced by encapsulation.
+     * @return the decapsulated shared secret as a [SecureByteString].
+     * @throws IllegalArgumentException if [ciphertext] is malformed, invalid, or non-contributory.
+     */
+    suspend fun kemDecapsulate(
+        key: HybridKemPrivateKey,
+        ciphertext: ByteArray
+    ): SecureByteString
+
+    internal suspend fun createMlKemPrivateKeyFromSeed(
+        algorithm: Algorithm,
+        seed: ByteArray
+    ): MlKemPrivateKey
+
+    internal suspend fun createEcPrivateKeyFromScalar(
+        curve: EcCurve,
+        scalar: ByteArray
+    ): EcPrivateKey
+
+    internal suspend fun kemEncapsulateDerand(
+        recipientPublicKey: MlKemPublicKey,
+        randomness: ByteArray
+    ): KemResult
+
+    /**
      * Performs Key Agreement.
      *
      * @param key the key to use for key agreement.
@@ -297,15 +446,6 @@ expect object Crypto {
         key: EcPrivateKey,
         otherKey: EcPublicKey
     ): SecureByteString
-
-    /**
-     * Validate that each certificate in the chain is signed by the next one.
-     *
-     * Note: some certificates may use RSA keys.
-     *
-     * TODO: replace with non-platform specific code
-     */
-    internal suspend fun validateCertChainSignatures(certChain: X509CertChain): Boolean
 }
 
 
@@ -330,7 +470,9 @@ suspend fun Crypto.sign(
     is EcPrivateKey -> sign(key, signatureAlgorithm, message)
     is RsaPrivateKey -> sign(key, signatureAlgorithm, message)
     is MlDsaPrivateKey -> sign(key, signatureAlgorithm, message)
+    is HybridPrivateKey -> sign(key, signatureAlgorithm, message)
     is MlKemPrivateKey -> throw IllegalArgumentException("Cannot sign with ML-KEM key")
+    is HybridKemPrivateKey -> throw IllegalArgumentException("Cannot sign with hybrid KEM key")
 }
 
 /**
@@ -358,6 +500,133 @@ suspend fun Crypto.checkSignature(
         is EcPublicKey -> checkSignature(publicKey, message, algorithm, signature as EcSignature)
         is RsaPublicKey -> checkSignature(publicKey, message, algorithm, signature as RsaSignature)
         is MlDsaPublicKey -> checkSignature(publicKey, message, algorithm, signature as MlDsaSignature)
+        is HybridPublicKey -> checkSignature(publicKey, message, algorithm, signature as HybridSignature)
         is MlKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with ML-KEM key")
+        is HybridKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with hybrid KEM key")
+    }
+}
+
+internal fun ecSignatureComponentSize(curve: EcCurve): Int = when (curve) {
+    EcCurve.ED448 -> 57
+    else -> (curve.bitSize + 7) / 8
+}
+
+internal fun ecOkpPublicKeySize(curve: EcCurve): Int = when (curve) {
+    EcCurve.ED25519, EcCurve.X25519 -> 32
+    EcCurve.ED448 -> 57
+    EcCurve.X448 -> 56
+    else -> throw IllegalArgumentException("Unsupported curve $curve")
+}
+
+internal fun requireDoubleCoordinateCurve(curve: EcCurve) {
+    when (curve) {
+        EcCurve.ED25519,
+        EcCurve.X25519,
+        EcCurve.X448,
+        EcCurve.ED448 -> throw IllegalArgumentException("Unsupported curve $curve")
+        else -> {}
+    }
+}
+
+internal fun validateEcPublicKey(publicKey: EcPublicKey) {
+    when (publicKey) {
+        is EcPublicKeyDoubleCoordinate ->
+            EcPointDecompression.checkPointOnCurve(publicKey.curve, publicKey.x, publicKey.y)
+        is EcPublicKeyOkp -> {
+            val expectedSize = ecOkpPublicKeySize(publicKey.curve)
+            require(publicKey.x.size == expectedSize) {
+                "Expected $expectedSize-byte public key for ${publicKey.curve}, got ${publicKey.x.size}"
+            }
+        }
+    }
+}
+
+internal fun resolveEcSigningDigest(curve: EcCurve, algorithm: Algorithm): Algorithm? = when (curve) {
+    EcCurve.P256,
+    EcCurve.P384,
+    EcCurve.P521,
+    EcCurve.BRAINPOOLP256R1,
+    EcCurve.BRAINPOOLP320R1,
+    EcCurve.BRAINPOOLP384R1,
+    EcCurve.BRAINPOOLP512R1 -> when (algorithm) {
+        Algorithm.ES256 -> Algorithm.SHA256
+        Algorithm.ES384 -> Algorithm.SHA384
+        Algorithm.ES512 -> Algorithm.SHA512
+        Algorithm.ESP256,
+        Algorithm.ESP384,
+        Algorithm.ESP512,
+        Algorithm.ESB256,
+        Algorithm.ESB320,
+        Algorithm.ESB384,
+        Algorithm.ESB512 -> {
+            require(algorithm.curve == curve) {
+                "Algorithm $algorithm is incompatible with curve $curve"
+            }
+            algorithm.hashAlgorithm!!
+        }
+        else -> throw IllegalArgumentException("Algorithm $algorithm is incompatible with curve $curve")
+    }
+    EcCurve.ED25519 -> {
+        require(algorithm == Algorithm.EDDSA || algorithm == Algorithm.ED25519) {
+            "Algorithm $algorithm is incompatible with curve $curve"
+        }
+        null
+    }
+    EcCurve.ED448 -> {
+        require(algorithm == Algorithm.EDDSA || algorithm == Algorithm.ED448) {
+            "Algorithm $algorithm is incompatible with curve $curve"
+        }
+        null
+    }
+    EcCurve.X25519, EcCurve.X448 ->
+        throw IllegalArgumentException("Curve $curve does not support signing or verification")
+}
+
+internal fun validateEcSignatureCheck(
+    publicKey: EcPublicKey,
+    algorithm: Algorithm,
+    signature: EcSignature
+): Algorithm? {
+    val digestAlgorithm = resolveEcSigningDigest(publicKey.curve, algorithm)
+    validateEcPublicKey(publicKey)
+    val expectedSize = ecSignatureComponentSize(publicKey.curve)
+    require(signature.r.size == expectedSize && signature.s.size == expectedSize) {
+        "Expected signature components of $expectedSize bytes each for ${publicKey.curve}, " +
+            "got r=${signature.r.size}, s=${signature.s.size}"
+    }
+    return digestAlgorithm
+}
+
+internal fun validateSymmetricParams(algorithm: Algorithm, rawKey: ByteArray, nonce: ByteArray) {
+    when (algorithm) {
+        Algorithm.A128GCM -> {
+            require(rawKey.size == 16) { "Key size must be 16 bytes" }
+            require(nonce.size == 12) { "Nonce size must be 12 bytes" }
+        }
+        Algorithm.A192GCM -> {
+            require(rawKey.size == 24) { "Key size must be 24 bytes" }
+            require(nonce.size == 12) { "Nonce size must be 12 bytes" }
+        }
+        Algorithm.A256GCM -> {
+            require(rawKey.size == 32) { "Key size must be 32 bytes" }
+            require(nonce.size == 12) { "Nonce size must be 12 bytes" }
+        }
+        Algorithm.A128CBC -> {
+            require(rawKey.size == 16) { "Key size must be 16 bytes" }
+            require(nonce.size == 16) { "IV size must be 16 bytes" }
+        }
+        Algorithm.A192CBC -> {
+            require(rawKey.size == 24) { "Key size must be 24 bytes" }
+            require(nonce.size == 16) { "IV size must be 16 bytes" }
+        }
+        Algorithm.A256CBC -> {
+            require(rawKey.size == 32) { "Key size must be 32 bytes" }
+            require(nonce.size == 16) { "IV size must be 16 bytes" }
+        }
+        Algorithm.CHACHA20_POLY1305 -> {
+            require(rawKey.size == 32) { "Key size must be 32 bytes" }
+            require(nonce.size == 12) { "Nonce size must be 12 bytes" }
+        }
+        else -> throw IllegalArgumentException("Unsupported algorithm $algorithm")
     }
 }

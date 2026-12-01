@@ -2,6 +2,7 @@ package org.multipaz.mdoc.request
 
 import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -80,7 +81,9 @@ import org.multipaz.request.RequesterIdentity
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
+import org.multipaz.sdjwt.credential.computeAdditionalDisclosedClaims
 import org.multipaz.util.Logger
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.generateAllPaths
 import org.multipaz.util.toBase64Url
 import kotlin.coroutines.cancellation.CancellationException
@@ -286,8 +289,8 @@ data class DeviceRequest private constructor(
     /**
      * Compares two [DeviceRequest] instances and checks if they are similar in structure,
      * including signing structure (protected headers, unprotected headers, and certificate
-     * chain except for single-use leaf certificate rotation under the same CA), ignoring
-     * session-transcript-dependent signatures.
+     * chain except for single-use leaf certificate rotation and its `x5t` digest under the
+     * same CA), ignoring session-transcript-dependent signatures.
      *
      * This is used to check if two requests from different sessions (either 18013-5 proximity
      * or 18013-7 Annex A or C) are the same.
@@ -318,25 +321,28 @@ data class DeviceRequest private constructor(
         source: PresentmentSource,
     ): Boolean {
         if (!isStructurallyEquivalent(otherDeviceRequest)) {
+            Logger.w(TAG, "DeviceRequest instances are not structurally equivalent")
             return false
         }
         suspend fun checkChainPair(
             chain1: X509CertChain?,
             chain2: X509CertChain?,
+            context: String,
         ): Boolean {
             if (chain1 == chain2) {
                 return true
             }
             if (chain1 == null || chain2 == null) {
+                Logger.w(TAG, "Reader auth certificate chain presence mismatch for $context")
                 return false
             }
-            if (chain1.certificates.size > 1) {
-                try {
-                    chain1.validate()
-                    chain2.validate()
-                } catch (_: Exception) {
-                    return false
-                }
+            try {
+                chain1.validate()
+                chain2.validate()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Logger.w(TAG, "Reader auth certificate chain validation failed for $context", e)
+                return false
             }
             val trust1 = source.resolveTrust(
                 Requester(requesterIdentities = listOf(Iso18013RequesterIdentity(certChain = chain1)))
@@ -345,19 +351,40 @@ data class DeviceRequest private constructor(
                 Requester(requesterIdentities = listOf(Iso18013RequesterIdentity(certChain = chain2)))
             )
             if ((trust1 != null) != (trust2 != null)) {
+                Logger.w(
+                    TAG,
+                    "Reader trust mismatch for $context (trusted=${trust1 != null} vs ${trust2 != null})"
+                )
                 return false
             }
             if (trust1 != null && trust2 != null && trust1.trustMetadata != trust2.trustMetadata) {
+                Logger.w(
+                    TAG,
+                    "Reader trust metadata mismatch for $context " +
+                        "('${trust1.trustMetadata.displayName}' vs '${trust2.trustMetadata.displayName}')"
+                )
                 return false
             }
             if (chain1.certificates.size <= 1 && trust1 == null) {
+                val subject = chain1.certificates.firstOrNull()?.subject?.name
+                Logger.w(
+                    TAG,
+                    "Reader rotated single-use leaf certificate for $context (subject=$subject) " +
+                        "with a single-certificate x5chain from an untrusted CA; cannot verify " +
+                        "both certificates were issued by the same CA"
+                )
                 return false
             }
             return true
         }
 
         for (i in docRequests.indices) {
-            if (!checkChainPair(docRequests[i].readerAuthCertChain, otherDeviceRequest.docRequests[i].readerAuthCertChain)) {
+            if (!checkChainPair(
+                    docRequests[i].readerAuthCertChain,
+                    otherDeviceRequest.docRequests[i].readerAuthCertChain,
+                    "docRequests[$i]"
+                )
+            ) {
                 return false
             }
         }
@@ -367,7 +394,7 @@ data class DeviceRequest private constructor(
                 ?: readerAuthAll_[i].unprotectedHeaders[x5chainLabel])?.asX509CertChain
             val chain2 = (otherDeviceRequest.readerAuthAll_[i].protectedHeaders[x5chainLabel]
                 ?: otherDeviceRequest.readerAuthAll_[i].unprotectedHeaders[x5chainLabel])?.asX509CertChain
-            if (!checkChainPair(chain1, chain2)) {
+            if (!checkChainPair(chain1, chain2, "readerAuthAll[$i]")) {
                 return false
             }
         }
@@ -767,6 +794,7 @@ data class DeviceRequest private constructor(
         val docRequest: DocRequest,
         val transactionData: List<TransactionData<*>>,
         val faceMatchNeeded: Boolean = false,
+        val chv1Requested: Boolean = false,
     )
 
     private data class DocRequestResult(
@@ -842,15 +870,30 @@ data class DeviceRequest private constructor(
                 )
                 presentmentSource.resolveTrust(requester)?.trustMetadata
             }
+            val additionalDisclosedClaims = if (credential is SdJwtVcCredential) {
+                val requestedPaths = claims.keys.mapNotNull { requestedClaim ->
+                    (requestedClaim as? MdocRequestedClaim)?.let {
+                        docRequestInfo?.dataElementIdentifierMapping?.get(it.dataElementName)
+                    }
+                }
+                credential.computeAdditionalDisclosedClaims(
+                    requestedPaths = requestedPaths,
+                    documentTypeRepository = presentmentSource.documentTypeRepository,
+                )
+            } else {
+                emptyList()
+            }
             return PresentmentCredentialMatch(
                 credential = credential,
                 claims = claims,
                 source = PresentmentCredentialMatchSourceIso18013(docRequest = docRequest),
                 transactionData = transactionData,
                 faceMatchNeeded = faceMatchNeeded,
+                chv1Requested = chv1Requested,
                 encryptionRequested = docRequestInfo?.docResponseEncryption != null,
                 encryptionTargetCertificationChain = encryptionTargetCertificationChain,
                 encryptionTargetTrustMetadata = encryptionTargetTrustMetadata,
+                additionalDisclosedClaims = additionalDisclosedClaims,
             )
         }
 
@@ -1301,6 +1344,7 @@ data class DeviceRequest private constructor(
                         docRequest = docRequest,
                         transactionData = selectedTransactions,
                         faceMatchNeeded = faceMatchNeeded,
+                        chv1Requested = chv1Matched,
                     ),
                     failureReason = null
                 )
@@ -1475,6 +1519,7 @@ data class DeviceRequest private constructor(
                             docRequest = docRequest,
                             transactionData = selectedTransactions,
                             faceMatchNeeded = faceMatchNeeded,
+                            chv1Requested = chv1Matched,
                         ),
                         failureReason = null
                     )
@@ -1945,7 +1990,7 @@ inline fun buildDeviceRequestFromDcql(
 ): DeviceRequest {
     return buildDeviceRequestFromDcql(
         sessionTranscript = sessionTranscript,
-        dcql = Json.decodeFromString<JsonObject>(dcqlString),
+        dcql = Json.decodeFromStringBounded(JsonObject.serializer(), dcqlString),
         otherInfo = otherInfo,
         transactions = transactions,
         defaultIntentToRetain = defaultIntentToRetain,
@@ -2039,7 +2084,12 @@ internal fun deviceRequestAddQueries(
         // as the primary.
 
         val nameSpaces = mutableMapOf<String, MutableMap<String, Boolean>>()
-        val dataElementIdentifierMapping = mutableMapOf<String, kotlinx.serialization.json.JsonArray>()
+        val dataElementIdentifierMapping = mutableMapOf<String, JsonArray>()
+
+        fun sdJwtElementId(claimPath: JsonArray): String =
+            "sdjwtkb_" + claimPath.joinToString("_") {
+                if (it is JsonNull) "null" else it.jsonPrimitive.content
+            }
 
         // Identify which claims are 'base' (primary).
         // If claim_sets exists, the first set usually represents the primary preference.
@@ -2062,9 +2112,7 @@ internal fun deviceRequestAddQueries(
                     }
                     is JsonRequestedClaim -> {
                         val nsMap = nameSpaces.getOrPut("_") { mutableMapOf() }
-                        val elementId = "sdjwtkb_" + requestedClaim.claimPath.joinToString("_") {
-                            if (it is JsonNull) "null" else it.jsonPrimitive.content
-                        }
+                        val elementId = sdJwtElementId(requestedClaim.claimPath)
                         nsMap[elementId] = false
                         dataElementIdentifierMapping[elementId] = requestedClaim.claimPath
                     }
@@ -2118,9 +2166,7 @@ internal fun deviceRequestAddQueries(
                                     ElementReference(claim.namespaceName, claim.dataElementName)
                                 }
                                 is JsonRequestedClaim -> {
-                                    val elementId = claim.claimPath.joinToString(".") {
-                                        if (it is JsonNull) "null" else it.jsonPrimitive.content
-                                    }
+                                    val elementId = sdJwtElementId(claim.claimPath)
                                     dataElementIdentifierMapping[elementId] = claim.claimPath
                                     ElementReference("_", elementId)
                                 }
@@ -2142,9 +2188,7 @@ internal fun deviceRequestAddQueries(
                             )
                         }
                         is JsonRequestedClaim -> {
-                            val elementId = primaryClaim.claimPath.joinToString(".") {
-                                if (it is JsonNull) "null" else it.jsonPrimitive.content
-                            }
+                            val elementId = sdJwtElementId(primaryClaim.claimPath)
                             dataElementIdentifierMapping[elementId] = primaryClaim.claimPath
                             ElementReference("_", elementId)
                         }

@@ -1,6 +1,7 @@
 package org.multipaz.nfc
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -26,6 +27,7 @@ private const val TAG = "NfcTagReaderUsb"
 
 private class NfcIsoTagUsb(
     private val driver: CcidDriverOps,
+    private val ioDispatcher: CoroutineDispatcher = nfcIoDispatcher,
     private val updateMessage: (message: String) -> Unit,
     private val onClose: suspend () -> Unit,
 ) : NfcIsoTag() {
@@ -43,7 +45,7 @@ private class NfcIsoTagUsb(
     override suspend fun transceive(command: CommandApdu): ResponseApdu {
         val commandApduBytes = command.encode()
         try {
-            val responseApduBytes = withContext(nfcIoDispatcher) {
+            val responseApduBytes = withContext(ioDispatcher) {
                 driver.transceive(commandApduBytes)
             }
             return ResponseApdu.decode(responseApduBytes)
@@ -82,6 +84,7 @@ class NfcTagReaderUsb internal constructor(
     private val openTagDisconnectDelay: Duration = 30.seconds,
     private val pollInterval: Duration = 100.milliseconds,
     backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + nfcIoDispatcher),
+    private val ioDispatcher: CoroutineDispatcher = nfcIoDispatcher,
     private val createDriver: (pollingFrameData: ByteArray?) -> CcidDriverOps,
 ) : NfcTagReader {
 
@@ -165,7 +168,7 @@ class NfcTagReaderUsb internal constructor(
         }
         session?.isCardPresent = false
         readerJob.cancel()
-        withContext(NonCancellable + nfcIoDispatcher) {
+        withContext(NonCancellable + ioDispatcher) {
             if (session != null) {
                 disconnectDriver(session.driver)
             } else {
@@ -199,7 +202,7 @@ class NfcTagReaderUsb internal constructor(
                 }
             }
             if (shouldDisconnect) {
-                withContext(nfcIoDispatcher) {
+                withContext(ioDispatcher) {
                     disconnectDriver(session.driver)
                 }
             }
@@ -221,7 +224,7 @@ class NfcTagReaderUsb internal constructor(
         }
         try {
             while (session.isCardPresent) {
-                val status = withContext(nfcIoDispatcher) {
+                val status = withContext(ioDispatcher) {
                     try {
                         session.driver.getCardStatus()
                     } catch (e: IOException) {
@@ -251,7 +254,7 @@ class NfcTagReaderUsb internal constructor(
                 }
             }
             if (shouldDisconnect) {
-                withContext(NonCancellable + nfcIoDispatcher) {
+                withContext(NonCancellable + ioDispatcher) {
                     disconnectDriver(session.driver)
                 }
             }
@@ -288,7 +291,7 @@ class NfcTagReaderUsb internal constructor(
         previousSession?.isCardPresent = false
 
         val driver = createDriver(options.pollingFrameData?.toByteArray())
-        withContext(nfcIoDispatcher) {
+        withContext(ioDispatcher) {
             connectDriver(driver)
         }
         val session = DriverSession(driver = driver)
@@ -299,7 +302,7 @@ class NfcTagReaderUsb internal constructor(
         var scanCancelled = false
         try {
             return scanNfcWithPromptDialog(message) { updateMessage, resetMessage ->
-                val initialStatus = withContext(nfcIoDispatcher) {
+                val initialStatus = withContext(ioDispatcher) {
                     try {
                         driver.getCardStatus()
                     } catch (e: IOException) {
@@ -324,6 +327,7 @@ class NfcTagReaderUsb internal constructor(
                                 readJob = interactionScope.launch {
                                     val tag = NfcIsoTagUsb(
                                         driver = driver,
+                                        ioDispatcher = ioDispatcher,
                                         updateMessage = updateMessage,
                                         onClose = {
                                             if (session.scanCompleted) {
@@ -348,7 +352,7 @@ class NfcTagReaderUsb internal constructor(
                                                     }
                                                 }
                                                 if (shouldDisconnect) {
-                                                    withContext(nfcIoDispatcher) {
+                                                    withContext(ioDispatcher) {
                                                         disconnectDriver(driver)
                                                     }
                                                 }
@@ -425,7 +429,7 @@ class NfcTagReaderUsb internal constructor(
                         }
                         // Avoid blocking the cancelling thread (e.g. UI thread on prompt dismissal)
                         // with synchronous USB transfers; scan()'s finally also awaits disconnect.
-                        readerScope.launch(nfcIoDispatcher) {
+                        readerScope.launch(ioDispatcher) {
                             disconnectDriver(driver)
                         }
                     }
@@ -452,7 +456,7 @@ class NfcTagReaderUsb internal constructor(
                             activeSession = null
                         }
                     }
-                    withContext(nfcIoDispatcher) {
+                    withContext(ioDispatcher) {
                         disconnectDriver(driver)
                     }
                 } else {
@@ -506,7 +510,7 @@ class NfcTagReaderUsb internal constructor(
                         }
                     }
                     if (shouldDisconnectNow) {
-                        withContext(nfcIoDispatcher) {
+                        withContext(ioDispatcher) {
                             disconnectDriver(driver)
                         }
                     }

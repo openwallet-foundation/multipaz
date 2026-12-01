@@ -1,8 +1,18 @@
 package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonArray
+import org.multipaz.asn1.ASN1
+import org.multipaz.asn1.ASN1BitString
+import org.multipaz.asn1.ASN1Boolean
+import org.multipaz.asn1.ASN1Encoding
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.asn1.ASN1ObjectIdentifier
+import org.multipaz.asn1.ASN1OctetString
+import org.multipaz.asn1.ASN1Sequence
+import org.multipaz.asn1.ASN1TagClass
+import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.OID
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.toHex
@@ -823,4 +833,377 @@ class X509CertChainTests {
         )
         assertEquals(Pair(false, null), builtCert.basicConstraints)
     }
+
+    @Test
+    fun testRejectsEmptyChainAndMalformedEncodings() = runTest {
+        initKeys()
+        assertFailsWith<X509CertChainValidationException.MalformedCertificate> {
+            X509CertChain(emptyList()).validate(validateAt = validFrom + 1.hours)
+        }
+
+        val rootCert = buildX509Cert(
+            publicKey = rootKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Root"),
+            issuer = X500Name.fromName("CN=Root"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+            setBasicConstraints(ca = true, pathLenConstraint = null)
+        }
+        val leafCert = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(2),
+            subject = X500Name.fromName("CN=Leaf"),
+            issuer = X500Name.fromName("CN=Root"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }
+        X509CertChain(listOf(leafCert, rootCert)).validate(validateAt = validFrom + 1.hours)
+
+        val nonMinimalLeaf = X509Cert(ByteString(reencodeTbsWithNonMinimalLength(leafCert.encoded.toByteArray())))
+        assertFailsWith<X509CertChainValidationException.MalformedCertificate> {
+            X509CertChain(listOf(nonMinimalLeaf, rootCert)).validate(validateAt = validFrom + 1.hours)
+        }
+
+        // Re-sign leaf where TBS declares ES384 while outer signatureAlgorithm declares ES256.
+        val outerSeq = ASN1.decode(leafCert.encoded.toByteArray()) as ASN1Sequence
+        val tbsElements = (outerSeq.elements[0] as ASN1Sequence).elements.toMutableList()
+        tbsElements[2] = ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.SIGNATURE_ECDSA_SHA384.oid)))
+        val modifiedTbsSeq = ASN1Sequence(tbsElements)
+        val encodedTbs = ASN1.encode(modifiedTbsSeq)
+        val validEs256Sig = rootKey.sign(encodedTbs).toDerEncoded()
+        val mismatchedAlgCert = X509Cert(
+            ByteString(
+                ASN1.encode(
+                    ASN1Sequence(
+                        listOf(
+                            modifiedTbsSeq,
+                            outerSeq.elements[1],
+                            ASN1BitString(0, validEs256Sig),
+                        )
+                    )
+                )
+            )
+        )
+        assertFailsWith<X509CertChainValidationException.MalformedCertificate> {
+            X509CertChain(listOf(mismatchedAlgCert, rootCert)).validate(validateAt = validFrom + 1.hours)
+        }
+    }
+
+    @Test
+    fun testRejectsUnknownCriticalAndDuplicateExtensions() = runTest {
+        initKeys()
+        val unknownCriticalOid = "1.3.6.1.4.1.99999.1"
+        val nameConstraintsOid = "2.5.29.30"
+        val certPoliciesOid = "2.5.29.32"
+
+        val rootCert = buildX509Cert(
+            publicKey = rootKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Root"),
+            issuer = X500Name.fromName("CN=Root"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+            setBasicConstraints(ca = true, pathLenConstraint = null)
+        }
+
+        val leafWithUnknownCritical = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(2),
+            subject = X500Name.fromName("CN=Leaf"),
+            issuer = X500Name.fromName("CN=Root"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+        }
+        val exLeaf = assertFailsWith<X509CertChainValidationException.UnknownCriticalExtension> {
+            X509CertChain(listOf(leafWithUnknownCritical, rootCert)).validate(validateAt = validFrom + 1.hours)
+        }
+        assertEquals(unknownCriticalOid, exLeaf.oid)
+        // Single-cert chain validation must also enforce critical extension checks.
+        assertFailsWith<X509CertChainValidationException.UnknownCriticalExtension> {
+            X509CertChain(listOf(leafWithUnknownCritical)).validate(validateAt = validFrom + 1.hours)
+        }
+        // Explicitly opting into the OID succeeds once handled by caller.
+        X509CertChain(listOf(leafWithUnknownCritical, rootCert)).validate(
+            validateAt = validFrom + 1.hours,
+            recognizedCriticalExtensions = X509CertChain.DEFAULT_RECOGNIZED_CRITICAL_EXTENSIONS + unknownCriticalOid,
+        )
+
+        val leafWithNonCritical = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(3),
+            subject = X500Name.fromName("CN=Leaf NonCrit"),
+            issuer = X500Name.fromName("CN=Root"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            addExtension(unknownCriticalOid, false, byteArrayOf(0x05, 0x00))
+        }
+        X509CertChain(listOf(leafWithNonCritical, rootCert)).validate(validateAt = validFrom + 1.hours)
+
+        val caWithUnknownCritical = buildX509Cert(
+            publicKey = rootKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(4),
+            subject = X500Name.fromName("CN=Root Crit"),
+            issuer = X500Name.fromName("CN=Root Crit"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+            setBasicConstraints(ca = true, pathLenConstraint = null)
+            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+        }
+        val leafUnderCritCa = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(5),
+            subject = X500Name.fromName("CN=Leaf Under Crit CA"),
+            issuer = X500Name.fromName("CN=Root Crit"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }
+        assertFailsWith<X509CertChainValidationException.UnknownCriticalExtension> {
+            X509CertChain(listOf(leafUnderCritCa, caWithUnknownCritical)).validate(validateAt = validFrom + 1.hours)
+        }
+
+        for (unsupportedCriticalOid in listOf(nameConstraintsOid, certPoliciesOid)) {
+            val unsupportedLeaf = buildX509Cert(
+                publicKey = leafKey.publicKey,
+                signingKey = rootKey,
+                serialNumber = ASN1Integer(6),
+                subject = X500Name.fromName("CN=Leaf"),
+                issuer = X500Name.fromName("CN=Root"),
+                validFrom = validFrom,
+                validUntil = validUntil,
+            ) {
+                setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+                addExtension(unsupportedCriticalOid, true, ASN1.encode(ASN1Sequence(emptyList())))
+            }
+            val ex = assertFailsWith<X509CertChainValidationException.UnknownCriticalExtension> {
+                X509CertChain(listOf(unsupportedLeaf, rootCert)).validate(validateAt = validFrom + 1.hours)
+            }
+            assertEquals(unsupportedCriticalOid, ex.oid)
+        }
+
+        // All four standard critical extensions in DEFAULT_RECOGNIZED_CRITICAL_EXTENSIONS are accepted.
+        val leafWithAllStandardCritical = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(7),
+            subject = X500Name.fromName("CN=Leaf StandardCrit"),
+            issuer = X500Name.fromName("CN=Root"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            setBasicConstraints(ca = false, pathLenConstraint = null)
+            addExtension(
+                OID.X509_EXTENSION_EXTENDED_KEY_USAGE.oid,
+                true,
+                ASN1.encode(ASN1Sequence(listOf(ASN1ObjectIdentifier("1.3.6.1.5.5.7.3.2"))))
+            )
+            addExtension(
+                OID.X509_EXTENSION_SUBJECT_ALT_NAME.oid,
+                true,
+                ASN1.encode(
+                    ASN1Sequence(
+                        listOf(
+                            ASN1TaggedObject(
+                                ASN1TagClass.CONTEXT_SPECIFIC,
+                                ASN1Encoding.PRIMITIVE,
+                                2,
+                                "leaf.example.com".encodeToByteArray()
+                            )
+                        )
+                    )
+                )
+            )
+        }
+        X509CertChain(listOf(leafWithAllStandardCritical, rootCert)).validate(validateAt = validFrom + 1.hours)
+
+        // Duplicate extension OID (non-critical SKIP duplicated) must be rejected.
+        val dupLeaf = resignCertWithDuplicateExtension(
+            baseCert = leafWithNonCritical,
+            signingKey = rootKey,
+            duplicateOid = OID.X509_EXTENSION_SUBJECT_KEY_IDENTIFIER.oid
+        )
+        val dupEx = assertFailsWith<X509CertChainValidationException.DuplicateExtension> {
+            X509CertChain(listOf(dupLeaf, rootCert)).validate(validateAt = validFrom + 1.hours)
+        }
+        assertEquals(OID.X509_EXTENSION_SUBJECT_KEY_IDENTIFIER.oid, dupEx.oid)
+        assertFailsWith<X509CertChainValidationException.DuplicateExtension> {
+            X509CertChain(listOf(dupLeaf)).validate(validateAt = validFrom + 1.hours)
+        }
+    }
+
+    @Test
+    fun testRejectsWrappedOidIntermediateCaEscalation() = runTest {
+        initKeys()
+        // Attack PoC: subscriber cert carries non-critical wrapped OIDs whose mod-2^32 values
+        // used to collide with basicConstraints (2.5.29.19) and keyUsage (2.5.29.15).
+        val wrappedBasicConstraintsOid = "2.5.29.4294967315"
+        val wrappedKeyUsageOid = "2.5.29.4294967311"
+
+        val rootCert = buildX509Cert(
+            publicKey = rootKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Root"),
+            issuer = X500Name.fromName("CN=Root"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+            setBasicConstraints(ca = true, pathLenConstraint = null)
+        }
+
+        val wrappedOnlySub = buildX509Cert(
+            publicKey = intermediateKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(2),
+            subject = X500Name.fromName("CN=Subscriber As CA"),
+            issuer = X500Name.fromName("CN=Root"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            addExtension(
+                wrappedBasicConstraintsOid,
+                false,
+                ASN1.encode(ASN1Sequence(listOf(ASN1Boolean(true))))
+            )
+            addExtension(
+                wrappedKeyUsageOid,
+                false,
+                ASN1.encode(X509KeyUsage.encodeSet(setOf(X509KeyUsage.KEY_CERT_SIGN)))
+            )
+        }
+        val leafUnderWrappedOnly = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = intermediateKey,
+            serialNumber = ASN1Integer(3),
+            subject = X500Name.fromName("CN=Forged Leaf"),
+            issuer = X500Name.fromName("CN=Subscriber As CA"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }
+        assertFailsWith<X509CertChainValidationException.KeyUsageMissing> {
+            X509CertChain(listOf(leafUnderWrappedOnly, wrappedOnlySub, rootCert))
+                .validate(validateAt = validFrom + 1.hours)
+        }
+
+        val realKeyUsageWrappedBcSub = buildX509Cert(
+            publicKey = intermediateKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(4),
+            subject = X500Name.fromName("CN=Subscriber Wrapped BC"),
+            issuer = X500Name.fromName("CN=Root"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+            addExtension(
+                wrappedBasicConstraintsOid,
+                false,
+                ASN1.encode(ASN1Sequence(listOf(ASN1Boolean(true))))
+            )
+        }
+        val leafUnderWrappedBc = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = intermediateKey,
+            serialNumber = ASN1Integer(5),
+            subject = X500Name.fromName("CN=Forged Leaf 2"),
+            issuer = X500Name.fromName("CN=Subscriber Wrapped BC"),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }
+        assertFailsWith<X509CertChainValidationException.BasicConstraintsMissing> {
+            X509CertChain(listOf(leafUnderWrappedBc, realKeyUsageWrappedBcSub, rootCert))
+                .validate(validateAt = validFrom + 1.hours)
+        }
+    }
+}
+
+private suspend fun resignCertWithDuplicateExtension(
+    baseCert: X509Cert,
+    signingKey: AsymmetricKey,
+    duplicateOid: String,
+): X509Cert {
+    val outerSeq = ASN1.decode(baseCert.encoded.toByteArray()) as ASN1Sequence
+    val tbsSeq = outerSeq.elements[0] as ASN1Sequence
+    val sigAlgSeq = outerSeq.elements[1] as ASN1Sequence
+    val newTbsElements = tbsSeq.elements.map { elem ->
+        if (elem is ASN1TaggedObject && elem.tag == 3) {
+            val extSeq = ASN1.decode(elem.content) as ASN1Sequence
+            val extra = ASN1Sequence(
+                listOf(
+                    ASN1ObjectIdentifier(duplicateOid),
+                    ASN1OctetString(byteArrayOf(0x01, 0x02, 0x03, 0x04)),
+                )
+            )
+            ASN1TaggedObject(
+                elem.cls,
+                elem.enc,
+                elem.tag,
+                ASN1.encode(ASN1Sequence(extSeq.elements + extra + extra))
+            )
+        } else {
+            elem
+        }
+    }
+    val newTbsSeq = ASN1Sequence(newTbsElements)
+    val sigBytes = signingKey.sign(ASN1.encode(newTbsSeq)).toDerEncoded()
+    return X509Cert(
+        ByteString(ASN1.encode(ASN1Sequence(listOf(newTbsSeq, sigAlgSeq, ASN1BitString(0, sigBytes)))))
+    )
+}
+
+private fun reencodeTbsWithNonMinimalLength(signedDer: ByteArray): ByteArray {
+    val outerSeq = ASN1.decode(signedDer) as ASN1Sequence
+    val tbsContent = ASN1.encode(outerSeq.elements[0] as ASN1Sequence)
+    val sigAlgEncoded = ASN1.encode(outerSeq.elements[1])
+    val sigBitStringEncoded = ASN1.encode(outerSeq.elements[2])
+    val tbsHeaderLen = when {
+        (tbsContent[1].toInt() and 0x80) == 0 -> 2
+        else -> 2 + (tbsContent[1].toInt() and 0x7f)
+    }
+    val tbsValue = tbsContent.copyOfRange(tbsHeaderLen, tbsContent.size)
+    val patchedTbs = byteArrayOf(
+        0x30.toByte(),
+        0x83.toByte(),
+        0x00,
+        ((tbsValue.size ushr 8) and 0xff).toByte(),
+        (tbsValue.size and 0xff).toByte(),
+    ) + tbsValue
+    val outerValue = patchedTbs + sigAlgEncoded + sigBitStringEncoded
+    val outerLen = outerValue.size
+    val outerHeader = if (outerLen < 0x80) {
+        byteArrayOf(0x30, outerLen.toByte())
+    } else if (outerLen <= 0xff) {
+        byteArrayOf(0x30, 0x81.toByte(), outerLen.toByte())
+    } else {
+        byteArrayOf(0x30, 0x82.toByte(), (outerLen ushr 8).toByte(), outerLen.toByte())
+    }
+    return outerHeader + outerValue
 }

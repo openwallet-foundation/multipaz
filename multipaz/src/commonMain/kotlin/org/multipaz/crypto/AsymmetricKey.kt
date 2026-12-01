@@ -11,6 +11,7 @@ import org.multipaz.securearea.KeyLockedException
 import org.multipaz.prompt.Reason
 import org.multipaz.securearea.SecureArea
 import org.multipaz.securearea.SecureAreaRepository
+import org.multipaz.util.parseToJsonElementBounded
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -56,6 +57,21 @@ sealed class AsymmetricKey : AutoCloseable {
     val mlDsaPublicKey: MlDsaPublicKey
         get() = publicKey as? MlDsaPublicKey
             ?: throw IllegalStateException("Key is not an ML-DSA key")
+
+    /** Public key as [HybridPublicKey] */
+    val hybridPublicKey: HybridPublicKey
+        get() = publicKey as? HybridPublicKey
+            ?: throw IllegalStateException("Key is not a hybrid key")
+
+    /** Public key as [MlKemPublicKey] */
+    val mlKemPublicKey: MlKemPublicKey
+        get() = publicKey as? MlKemPublicKey
+            ?: throw IllegalStateException("Key is not an ML-KEM key")
+
+    /** Public key as [HybridKemPublicKey] */
+    val hybridKemPublicKey: HybridKemPublicKey
+        get() = publicKey as? HybridKemPublicKey
+            ?: throw IllegalStateException("Key is not a hybrid KEM key")
 
     /**
      * Entity to which the key belongs; key id for named key, common name for the keys with
@@ -149,6 +165,26 @@ sealed class AsymmetricKey : AutoCloseable {
         sign(message) as? MlDsaSignature ?: throw IllegalStateException("Not an ML-DSA signature")
 
     /**
+     * Signs [message] with this PQ/T hybrid composite key.
+     *
+     * @param message the data to sign.
+     * @return the [HybridSignature].
+     * @throws IllegalStateException if the signature is not a [HybridSignature].
+     * @throws IllegalArgumentException if [message] cannot be signed with this key.
+     * @throws KeyLockedException if the key needs unlocking.
+     * @throws KeyInvalidatedException if the key is no longer usable.
+     */
+    @Throws(
+        IllegalStateException::class,
+        IllegalArgumentException::class,
+        KeyLockedException::class,
+        KeyInvalidatedException::class,
+        CancellationException::class
+    )
+    suspend fun signHybrid(message: ByteArray): HybridSignature =
+        sign(message) as? HybridSignature ?: throw IllegalStateException("Not a hybrid signature")
+
+    /**
      * Performs Key Agreement using this key and [otherKey].
      *
      * If the key needs unlocking before use (for example user authentication
@@ -191,8 +227,35 @@ sealed class AsymmetricKey : AutoCloseable {
             is EcPublicKey -> keyAgreement(otherKey)
             is RsaPublicKey -> throw IllegalArgumentException("Key agreement is not supported with RSA public key")
             is MlDsaPublicKey -> throw IllegalArgumentException("Key agreement is not supported with ML-DSA public key")
+            is HybridPublicKey ->
+                throw IllegalArgumentException("Key agreement is not supported with hybrid signing public key")
             is MlKemPublicKey -> throw IllegalArgumentException("Key agreement is not supported with ML-KEM public key")
+            is HybridKemPublicKey ->
+                throw IllegalArgumentException("Key agreement is not supported with hybrid KEM public key")
         }
+
+    /**
+     * Decapsulates a shared secret from [ciphertext] using this KEM private key.
+     *
+     * If the key needs unlocking before use (for example user authentication
+     * in any shape or form) and `keyUnlockData` isn't set or doesn't contain
+     * what's needed, [KeyLockedException] is thrown.
+     *
+     * @param ciphertext the encapsulated ciphertext received from the sender.
+     * @return the decapsulated shared secret as a [SecureByteString].
+     * @throws IllegalArgumentException if [ciphertext] is invalid for this key.
+     * @throws UnsupportedOperationException if this key does not support key decapsulation.
+     * @throws KeyLockedException if the key needs unlocking.
+     * @throws KeyInvalidatedException if the key is no longer usable.
+     */
+    @Throws(
+        IllegalArgumentException::class,
+        UnsupportedOperationException::class,
+        KeyLockedException::class,
+        KeyInvalidatedException::class,
+        CancellationException::class
+    )
+    abstract suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString
 
     /**
      * Implemented by [AsymmetricKey] where the private key is explicitly given.
@@ -219,6 +282,21 @@ sealed class AsymmetricKey : AutoCloseable {
         val mlDsaPrivateKey: MlDsaPrivateKey
             get() = privateKey as? MlDsaPrivateKey
                 ?: throw IllegalStateException("Key is not an ML-DSA key")
+
+        /** Private key as [HybridPrivateKey] */
+        val hybridPrivateKey: HybridPrivateKey
+            get() = privateKey as? HybridPrivateKey
+                ?: throw IllegalStateException("Key is not a hybrid key")
+
+        /** Private key as [MlKemPrivateKey] */
+        val mlKemPrivateKey: MlKemPrivateKey
+            get() = privateKey as? MlKemPrivateKey
+                ?: throw IllegalStateException("Key is not an ML-KEM key")
+
+        /** Private key as [HybridKemPrivateKey] */
+        val hybridKemPrivateKey: HybridKemPrivateKey
+            get() = privateKey as? HybridKemPrivateKey
+                ?: throw IllegalStateException("Key is not a hybrid KEM key")
     }
 
     /** Implemented by [AsymmetricKey] where the private key resides in [SecureArea] */
@@ -293,7 +371,9 @@ sealed class AsymmetricKey : AutoCloseable {
             is EcPrivateKey -> privateKey.curve.defaultSigningAlgorithmFullySpecified
             is RsaPrivateKey -> Algorithm.RS256
             is MlDsaPrivateKey -> privateKey.algorithm
+            is HybridPrivateKey -> privateKey.algorithm
             is MlKemPrivateKey -> privateKey.algorithm
+            is HybridKemPrivateKey -> privateKey.algorithm
         }
     ): X509Certified(), Explicit {
         override val publicKey: PublicKey get() = privateKey.publicKey
@@ -311,6 +391,15 @@ sealed class AsymmetricKey : AutoCloseable {
             CancellationException::class
         )
         override suspend fun keyAgreement(otherKey: EcPublicKey): SecureByteString = keyAgreement(this, otherKey)
+        @Throws(
+            IllegalArgumentException::class,
+            UnsupportedOperationException::class,
+            KeyLockedException::class,
+            KeyInvalidatedException::class,
+            CancellationException::class
+        )
+        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+            kemDecapsulate(this, ciphertext)
     }
 
     /** [AsymmetricKey] which is both [AsymmetricKey.Named] and [AsymmetricKey.Explicit]. */
@@ -321,7 +410,9 @@ sealed class AsymmetricKey : AutoCloseable {
             is EcPrivateKey -> privateKey.curve.defaultSigningAlgorithmFullySpecified
             is RsaPrivateKey -> Algorithm.RS256
             is MlDsaPrivateKey -> privateKey.algorithm
+            is HybridPrivateKey -> privateKey.algorithm
             is MlKemPrivateKey -> privateKey.algorithm
+            is HybridKemPrivateKey -> privateKey.algorithm
         }
     ): Named(), Explicit {
         override val publicKey: PublicKey get() = privateKey.publicKey
@@ -339,6 +430,15 @@ sealed class AsymmetricKey : AutoCloseable {
             CancellationException::class
         )
         override suspend fun keyAgreement(otherKey: EcPublicKey): SecureByteString = keyAgreement(this, otherKey)
+        @Throws(
+            IllegalArgumentException::class,
+            UnsupportedOperationException::class,
+            KeyLockedException::class,
+            KeyInvalidatedException::class,
+            CancellationException::class
+        )
+        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+            kemDecapsulate(this, ciphertext)
     }
 
     /** [AsymmetricKey] which is both [AsymmetricKey.Anonymous] and [AsymmetricKey.Explicit]. */
@@ -348,7 +448,9 @@ sealed class AsymmetricKey : AutoCloseable {
             is EcPrivateKey -> privateKey.curve.defaultSigningAlgorithmFullySpecified
             is RsaPrivateKey -> Algorithm.RS256
             is MlDsaPrivateKey -> privateKey.algorithm
+            is HybridPrivateKey -> privateKey.algorithm
             is MlKemPrivateKey -> privateKey.algorithm
+            is HybridKemPrivateKey -> privateKey.algorithm
         }
     ): Anonymous(), Explicit {
         override val publicKey: PublicKey get() = privateKey.publicKey
@@ -366,6 +468,15 @@ sealed class AsymmetricKey : AutoCloseable {
             CancellationException::class
         )
         override suspend fun keyAgreement(otherKey: EcPublicKey): SecureByteString = keyAgreement(this, otherKey)
+        @Throws(
+            IllegalArgumentException::class,
+            UnsupportedOperationException::class,
+            KeyLockedException::class,
+            KeyInvalidatedException::class,
+            CancellationException::class
+        )
+        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+            kemDecapsulate(this, ciphertext)
     }
 
     /** [AsymmetricKey] which is both [AsymmetricKey.X509Certified] and [AsymmetricKey.SecureAreaBased]. */
@@ -393,6 +504,15 @@ sealed class AsymmetricKey : AutoCloseable {
             CancellationException::class
         )
         override suspend fun keyAgreement(otherKey: EcPublicKey): SecureByteString = keyAgreement(this, otherKey)
+        @Throws(
+            IllegalArgumentException::class,
+            UnsupportedOperationException::class,
+            KeyLockedException::class,
+            KeyInvalidatedException::class,
+            CancellationException::class
+        )
+        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+            kemDecapsulate(this, ciphertext)
     }
 
     /** [AsymmetricKey] which is both [AsymmetricKey.Named] and [AsymmetricKey.SecureAreaBased]. */
@@ -419,6 +539,15 @@ sealed class AsymmetricKey : AutoCloseable {
             CancellationException::class
         )
         override suspend fun keyAgreement(otherKey: EcPublicKey): SecureByteString = keyAgreement(this, otherKey)
+        @Throws(
+            IllegalArgumentException::class,
+            UnsupportedOperationException::class,
+            KeyLockedException::class,
+            KeyInvalidatedException::class,
+            CancellationException::class
+        )
+        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+            kemDecapsulate(this, ciphertext)
     }
 
     /**
@@ -446,6 +575,15 @@ sealed class AsymmetricKey : AutoCloseable {
             CancellationException::class
         )
         override suspend fun keyAgreement(otherKey: EcPublicKey): SecureByteString = keyAgreement(this, otherKey)
+        @Throws(
+            IllegalArgumentException::class,
+            UnsupportedOperationException::class,
+            KeyLockedException::class,
+            KeyInvalidatedException::class,
+            CancellationException::class
+        )
+        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+            kemDecapsulate(this, ciphertext)
     }
 
     companion object Companion {
@@ -467,7 +605,11 @@ sealed class AsymmetricKey : AutoCloseable {
                 is EcPrivateKey -> Crypto.keyAgreement(key = priv, otherKey = otherKey)
                 is RsaPrivateKey -> throw UnsupportedOperationException("RSA keys do not support key agreement")
                 is MlDsaPrivateKey -> throw UnsupportedOperationException("ML-DSA keys do not support key agreement")
+                is HybridPrivateKey ->
+                    throw UnsupportedOperationException("Hybrid signing keys do not support key agreement")
                 is MlKemPrivateKey -> throw UnsupportedOperationException("ML-KEM keys do not support key agreement")
+                is HybridKemPrivateKey ->
+                    throw UnsupportedOperationException("Hybrid KEM keys do not support key agreement")
             }
 
         private suspend fun keyAgreement(
@@ -477,6 +619,27 @@ sealed class AsymmetricKey : AutoCloseable {
             secureAreaBased.secureArea.keyAgreement(
                 alias = secureAreaBased.alias,
                 otherKey = otherKey,
+                unlockReason = secureAreaBased.unlockReason
+            )
+
+        private suspend fun kemDecapsulate(explicit: Explicit, ciphertext: ByteArray): SecureByteString =
+            when (val priv = explicit.privateKey) {
+                is MlKemPrivateKey -> Crypto.kemDecapsulate(key = priv, ciphertext = ciphertext)
+                is HybridKemPrivateKey -> Crypto.kemDecapsulate(key = priv, ciphertext = ciphertext)
+                is EcPrivateKey,
+                is RsaPrivateKey,
+                is MlDsaPrivateKey,
+                is HybridPrivateKey ->
+                    throw UnsupportedOperationException("Key does not support key decapsulation")
+            }
+
+        private suspend fun kemDecapsulate(
+            secureAreaBased: SecureAreaBased,
+            ciphertext: ByteArray
+        ): SecureByteString =
+            secureAreaBased.secureArea.kemDecapsulate(
+                alias = secureAreaBased.alias,
+                ciphertext = ciphertext,
                 unlockReason = secureAreaBased.unlockReason
             )
 
@@ -497,7 +660,7 @@ sealed class AsymmetricKey : AutoCloseable {
             secureAreaRepository: SecureAreaRepository?,
             unlockReason: Reason = Reason.Unspecified
         ): AsymmetricKey = parse(
-            json = Json.parseToJsonElement(json),
+            json = Json.parseToJsonElementBounded(json),
             secureAreaRepository = secureAreaRepository,
             unlockReason = unlockReason
         )
@@ -545,7 +708,7 @@ sealed class AsymmetricKey : AutoCloseable {
          */
         @Throws(IllegalArgumentException::class)
         fun parseExplicit(json: String): AsymmetricKey =
-            parseExplicit(Json.parseToJsonElement(json))
+            parseExplicit(Json.parseToJsonElementBounded(json))
 
         /**
          * Parses json object that describes the private key for software-based private key.
@@ -609,7 +772,9 @@ sealed class AsymmetricKey : AutoCloseable {
                 is EcPrivateKey -> privateKey.curve.defaultSigningAlgorithmFullySpecified
                 is RsaPrivateKey -> Algorithm.RS256
                 is MlDsaPrivateKey -> privateKey.algorithm
+                is HybridPrivateKey -> privateKey.algorithm
                 is MlKemPrivateKey -> privateKey.algorithm
+                is HybridKemPrivateKey -> privateKey.algorithm
             }
         ): AsymmetricKey = AnonymousExplicit(privateKey, algorithm)
 
@@ -636,8 +801,12 @@ sealed class AsymmetricKey : AutoCloseable {
                     AnonymousExplicit(Crypto.createRsaPrivateKey(keySizeBits), algorithm)
                 algorithm in listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87) ->
                     AnonymousExplicit(Crypto.createMlDsaPrivateKey(algorithm), algorithm)
+                algorithm.isHybridSigning ->
+                    AnonymousExplicit(Crypto.createHybridPrivateKey(algorithm), algorithm)
                 algorithm in listOf(Algorithm.ML_KEM_512, Algorithm.ML_KEM_768, Algorithm.ML_KEM_1024) ->
                     AnonymousExplicit(Crypto.createMlKemPrivateKey(algorithm), algorithm)
+                algorithm.isHybridKem ->
+                    AnonymousExplicit(Crypto.createHybridKemPrivateKey(algorithm), algorithm)
                 else ->
                     AnonymousExplicit(Crypto.createEcPrivateKey(algorithm.curve!!), algorithm)
             }

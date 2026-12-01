@@ -30,6 +30,30 @@ import AuthenticationServices
         return Data(hashed)
     }
 
+    @objc(sha3_256:) public class func sha3_256(data: Data) -> Data? {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            let hashed = SHA3_256.hash(data: data)
+            return Data(hashed)
+        }
+        return nil
+    }
+
+    @objc(sha3_384:) public class func sha3_384(data: Data) -> Data? {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            let hashed = SHA3_384.hash(data: data)
+            return Data(hashed)
+        }
+        return nil
+    }
+
+    @objc(sha3_512:) public class func sha3_512(data: Data) -> Data? {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            let hashed = SHA3_512.hash(data: data)
+            return Data(hashed)
+        }
+        return nil
+    }
+
     @objc(hmacSha1: :) public class func hmacSha1(key: Data, data: Data) -> Data {
         var hmac = [UInt8](repeating: 0, count: Int(20))
         data.withUnsafeBytes { messageBytes in
@@ -61,27 +85,37 @@ import AuthenticationServices
         return Data(mac)
     }
     
-    @objc(aesGcmEncrypt: : : :) public class func aesGcmEncrypt(key: Data, plainText: Data, nonce: Data, aad: Data?) -> Data {
+    @objc(aesGcmEncrypt: : : :) public class func aesGcmEncrypt(key: Data, plainText: Data, nonce: Data, aad: Data?) -> Data? {
+        guard (key.count == 16 || key.count == 24 || key.count == 32), nonce.count == 12 else {
+            return nil
+        }
         let symmetricKey = SymmetricKey(data: key)
-        if (aad != nil) {
-            let sealedBox = try! AES.GCM.seal(plainText, using: symmetricKey, nonce: AES.GCM.Nonce(data: nonce), authenticating: aad!)
+        do {
+            let gcmNonce = try AES.GCM.Nonce(data: nonce)
+            let sealedBox: AES.GCM.SealedBox
+            if let aad = aad {
+                sealedBox = try AES.GCM.seal(plainText, using: symmetricKey, nonce: gcmNonce, authenticating: aad)
+            } else {
+                sealedBox = try AES.GCM.seal(plainText, using: symmetricKey, nonce: gcmNonce)
+            }
             var ret = sealedBox.ciphertext
             ret.append(sealedBox.tag)
             return ret
-        } else {
-            let sealedBox = try! AES.GCM.seal(plainText, using: symmetricKey, nonce: AES.GCM.Nonce(data: nonce))
-            var ret = sealedBox.ciphertext
-            ret.append(sealedBox.tag)
-            return ret
+        } catch {
+            return nil
         }
     }
     
     @objc(aesGcmDecrypt: : : : :) public class func aesGcmDecrypt(key: Data, cipherText: Data, tag: Data, nonce: Data, aad: Data?) -> Data? {
+        guard (key.count == 16 || key.count == 24 || key.count == 32), nonce.count == 12, tag.count == 16 else {
+            return nil
+        }
         let symmetricKey = SymmetricKey(data: key)
-        let sealedBox = try! AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: nonce), ciphertext: cipherText, tag: tag)
         do {
-            if (aad != nil) {
-                return try AES.GCM.open(sealedBox, using: symmetricKey, authenticating: aad!)
+            let gcmNonce = try AES.GCM.Nonce(data: nonce)
+            let sealedBox = try AES.GCM.SealedBox(nonce: gcmNonce, ciphertext: cipherText, tag: tag)
+            if let aad = aad {
+                return try AES.GCM.open(sealedBox, using: symmetricKey, authenticating: aad)
             } else {
                 return try AES.GCM.open(sealedBox, using: symmetricKey)
             }
@@ -90,28 +124,80 @@ import AuthenticationServices
         }
     }
 
-    @objc(aesCbcEncrypt: : :) public class func aesCbcEncrypt(key: Data, plainText: Data, iv: Data) -> Data {
+    @objc(chaChaPolyEncrypt: : : :) public class func chaChaPolyEncrypt(key: Data, plainText: Data, nonce: Data, aad: Data?) -> Data? {
+        guard key.count == 32, nonce.count == 12 else {
+            return nil
+        }
+        let symmetricKey = SymmetricKey(data: key)
+        do {
+            let polyNonce = try ChaChaPoly.Nonce(data: nonce)
+            let sealedBox: ChaChaPoly.SealedBox
+            if let aad = aad {
+                sealedBox = try ChaChaPoly.seal(plainText, using: symmetricKey, nonce: polyNonce, authenticating: aad)
+            } else {
+                sealedBox = try ChaChaPoly.seal(plainText, using: symmetricKey, nonce: polyNonce)
+            }
+            var ret = sealedBox.ciphertext
+            ret.append(sealedBox.tag)
+            return ret
+        } catch {
+            return nil
+        }
+    }
+
+    @objc(chaChaPolyDecrypt: : : : :) public class func chaChaPolyDecrypt(key: Data, cipherText: Data, tag: Data, nonce: Data, aad: Data?) -> Data? {
+        guard key.count == 32, nonce.count == 12, tag.count == 16 else {
+            return nil
+        }
+        let symmetricKey = SymmetricKey(data: key)
+        do {
+            let polyNonce = try ChaChaPoly.Nonce(data: nonce)
+            let sealedBox = try ChaChaPoly.SealedBox(nonce: polyNonce, ciphertext: cipherText, tag: tag)
+            if let aad = aad {
+                return try ChaChaPoly.open(sealedBox, using: symmetricKey, authenticating: aad)
+            } else {
+                return try ChaChaPoly.open(sealedBox, using: symmetricKey)
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    @objc(aesCbcEncrypt: : :) public class func aesCbcEncrypt(key: Data, plainText: Data, iv: Data) -> Data? {
+        guard (key.count == 16 || key.count == 24 || key.count == 32), iv.count == kCCBlockSizeAES128 else {
+            return nil
+        }
         var outLength: Int = 0
         let bufferSize = plainText.count + kCCBlockSizeAES128
         var buffer = [UInt8](repeating: 0, count: bufferSize)
+        var status: CCCryptorStatus = CCCryptorStatus(kCCSuccess)
         key.withUnsafeBytes { keyBytes in
             iv.withUnsafeBytes { ivBytes in
                 plainText.withUnsafeBytes { dataBytes in
-                    CCCrypt(CCOperation(kCCEncrypt),
-                            CCAlgorithm(kCCAlgorithmAES),
-                            CCOptions(kCCOptionPKCS7Padding),
-                            keyBytes.baseAddress, key.count,
-                            ivBytes.baseAddress,
-                            dataBytes.baseAddress, plainText.count,
-                            &buffer, bufferSize,
-                            &outLength)
+                    status = CCCrypt(CCOperation(kCCEncrypt),
+                                     CCAlgorithm(kCCAlgorithmAES),
+                                     CCOptions(kCCOptionPKCS7Padding),
+                                     keyBytes.baseAddress, key.count,
+                                     ivBytes.baseAddress,
+                                     dataBytes.baseAddress, plainText.count,
+                                     &buffer, bufferSize,
+                                     &outLength)
                 }
             }
+        }
+        guard status == kCCSuccess else {
+            return nil
         }
         return Data(buffer.prefix(outLength))
     }
 
     @objc(aesCbcDecrypt: : :) public class func aesCbcDecrypt(key: Data, cipherText: Data, iv: Data) -> Data? {
+        guard (key.count == 16 || key.count == 24 || key.count == 32),
+              iv.count == kCCBlockSizeAES128,
+              cipherText.count >= kCCBlockSizeAES128,
+              cipherText.count % kCCBlockSizeAES128 == 0 else {
+            return nil
+        }
         var outLength: Int = 0
         let bufferSize = cipherText.count
         var buffer = [UInt8](repeating: 0, count: bufferSize)
@@ -139,6 +225,7 @@ import AuthenticationServices
     static let CURVE_P256 = 1
     static let CURVE_P384 = 2
     static let CURVE_P521 = 3
+    static let CURVE_X25519 = 4
     
     @objc(createEcPrivateKey:) public class func createEcPrivateKey(curve: Int) -> Array<Data> {
         switch (curve) {
@@ -151,8 +238,38 @@ import AuthenticationServices
         case CURVE_P521:
             let key = P521.Signing.PrivateKey.init(compactRepresentable: false)
             return [Data(key.rawRepresentation), Data(key.publicKey.rawRepresentation)]
+        case CURVE_X25519:
+            let key = Curve25519.KeyAgreement.PrivateKey()
+            return [Data(key.rawRepresentation), Data(key.publicKey.rawRepresentation)]
         default:
             return []
+        }
+    }
+
+    @objc(ecPrivateKeyFromScalar: :) public class func ecPrivateKeyFromScalar(curve: Int, scalar: Data) -> Data? {
+        switch (curve) {
+        case CURVE_P256:
+            guard let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: scalar) else {
+                return nil
+            }
+            return Data(key.publicKey.rawRepresentation)
+        case CURVE_P384:
+            guard let key = try? P384.KeyAgreement.PrivateKey(rawRepresentation: scalar) else {
+                return nil
+            }
+            return Data(key.publicKey.rawRepresentation)
+        case CURVE_P521:
+            guard let key = try? P521.KeyAgreement.PrivateKey(rawRepresentation: scalar) else {
+                return nil
+            }
+            return Data(key.publicKey.rawRepresentation)
+        case CURVE_X25519:
+            guard let key = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: scalar) else {
+                return nil
+            }
+            return Data(key.publicKey.rawRepresentation)
+        default:
+            return nil
         }
     }
     
@@ -212,26 +329,24 @@ import AuthenticationServices
     
     @objc(secureEnclaveEcSign: : :) public class func secureEnclaveEcSign(
         keyBlob: Data, dataToSign: Data, authContext: LAContext?) -> Data? {
-            
-            let key = try! SecureEnclave.P256.Signing.PrivateKey(
+        do {
+            let key = try SecureEnclave.P256.Signing.PrivateKey(
                 dataRepresentation: keyBlob,
                 authenticationContext: authContext)
-            do {
-                let signature = try key.signature(for: dataToSign)
-                return Data(signature.rawRepresentation)
-            } catch {
-                return nil
-            }
+            let signature = try key.signature(for: dataToSign)
+            return Data(signature.rawRepresentation)
+        } catch {
+            return nil
         }
+    }
     
     @objc(secureEnclaveEcKeyAgreement: : :) public class func secureEnclaveEcKeyAgreement(
         keyBlob: Data, otherPublicKeyRepresentation: Data, authContext: LAContext?) -> Data? {
-            
-        let key = try! SecureEnclave.P256.KeyAgreement.PrivateKey(
-            dataRepresentation: keyBlob,
-            authenticationContext: authContext)
-        let otherKey = try! P256.KeyAgreement.PublicKey(rawRepresentation: otherPublicKeyRepresentation)
         do {
+            let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(
+                dataRepresentation: keyBlob,
+                authenticationContext: authContext)
+            let otherKey = try P256.KeyAgreement.PublicKey(rawRepresentation: otherPublicKeyRepresentation)
             let sharedSecret = try key.sharedSecretFromKeyAgreement(with: otherKey)
             return sharedSecret.withUnsafeBytes { return Data(Array($0)) }
         } catch {
@@ -269,6 +384,17 @@ import AuthenticationServices
 
     @objc(secureEnclaveMlDsaSign: : : :) public class func secureEnclaveMlDsaSign(
         algorithm: String, keyBlob: Data, dataToSign: Data, authContext: LAContext?) -> Data? {
+        return secureEnclaveMlDsaSignWithContext(
+            algorithm: algorithm,
+            keyBlob: keyBlob,
+            dataToSign: dataToSign,
+            context: Data(),
+            authContext: authContext
+        )
+    }
+
+    @objc(secureEnclaveMlDsaSignWithContext:::::) public class func secureEnclaveMlDsaSignWithContext(
+        algorithm: String, keyBlob: Data, dataToSign: Data, context: Data, authContext: LAContext?) -> Data? {
         if #available(iOS 26.0, macOS 26.0, *) {
             if algorithm == "ML-DSA-65" {
                 guard let key = try? SecureEnclave.MLDSA65.PrivateKey(
@@ -277,7 +403,11 @@ import AuthenticationServices
                 ) else {
                     return nil
                 }
-                return try? key.signature(for: dataToSign)
+                if context.isEmpty {
+                    return try? key.signature(for: dataToSign)
+                } else {
+                    return try? key.signature(for: dataToSign, context: context)
+                }
             } else if algorithm == "ML-DSA-87" {
                 guard let key = try? SecureEnclave.MLDSA87.PrivateKey(
                     dataRepresentation: keyBlob,
@@ -285,7 +415,11 @@ import AuthenticationServices
                 ) else {
                     return nil
                 }
-                return try? key.signature(for: dataToSign)
+                if context.isEmpty {
+                    return try? key.signature(for: dataToSign)
+                } else {
+                    return try? key.signature(for: dataToSign, context: context)
+                }
             }
         }
         return nil
@@ -352,138 +486,147 @@ import AuthenticationServices
         return false
     }
 
-    @objc(ecPublicKeyToPem: :) public class func ecPublicKeyToPem(curve: Int, rawRepresentation: Data) -> String? {
-        guard #available(iOS 14.0, *) else {
-            return nil
-        }
-        switch (curve) {
-        case CURVE_P256:
-            let key = try! P256.Signing.PublicKey(rawRepresentation: rawRepresentation)
-            return key.pemRepresentation
-        case CURVE_P384:
-            let key = try! P384.Signing.PublicKey(rawRepresentation: rawRepresentation)
-            return key.pemRepresentation
-        case CURVE_P521:
-            let key = try! P521.Signing.PublicKey(rawRepresentation: rawRepresentation)
-            return key.pemRepresentation
-        default:
-            return ""
-        }
-    }
-
-    @objc(ecPublicKeyFromPem: :) public class func ecPublicKeyFromPem(curve: Int, pemRepresentation: String) -> Data? {
-        guard #available(iOS 14.0, *) else {
-            return nil
-        }
-        switch (curve) {
-        case CURVE_P256:
-            let key = try! P256.Signing.PublicKey(pemRepresentation: pemRepresentation)
-            return Data(key.rawRepresentation)
-        case CURVE_P384:
-            let key = try! P384.Signing.PublicKey(pemRepresentation: pemRepresentation)
-            return Data(key.rawRepresentation)
-        case CURVE_P521:
-            let key = try! P521.Signing.PublicKey(pemRepresentation: pemRepresentation)
-            return Data(key.rawRepresentation)
-        default:
-            return nil
-        }
-    }
-
-    @objc(ecPrivateKeyToPem: :) public class func ecPrivateKeyToPem(curve: Int, rawRepresentation: Data) -> String? {
-        guard #available(iOS 14.0, *) else {
-            return nil
-        }
-        switch (curve) {
-        case CURVE_P256:
-            let key = try! P256.Signing.PrivateKey(rawRepresentation: rawRepresentation)
-            return key.pemRepresentation
-        case CURVE_P384:
-            let key = try! P384.Signing.PrivateKey(rawRepresentation: rawRepresentation)
-            return key.pemRepresentation
-        case CURVE_P521:
-            let key = try! P521.Signing.PrivateKey(rawRepresentation: rawRepresentation)
-            return key.pemRepresentation
-        default:
-            return ""
-        }
-    }
-
-    @objc(ecPrivateKeyFromPem: :) public class func ecPrivateKeyFromPem(curve: Int, pemRepresentation: String) -> Data? {
-        guard #available(iOS 14.0, *) else {
-            return nil
-        }
-        switch (curve) {
-        case CURVE_P256:
-            let key = try! P256.Signing.PrivateKey(pemRepresentation: pemRepresentation)
-            return Data(key.rawRepresentation)
-        case CURVE_P384:
-            let key = try! P384.Signing.PrivateKey(pemRepresentation: pemRepresentation)
-            return Data(key.rawRepresentation)
-        case CURVE_P521:
-            let key = try! P521.Signing.PrivateKey(pemRepresentation: pemRepresentation)
-            return Data(key.rawRepresentation)
-        default:
+    @objc(ecSign: : : :) public class func ecSign(
+        privateKeyCurve: Int,
+        privateKeyRepresentation: Data,
+        digestAlgorithm: String,
+        dataToSign: Data
+    ) -> Data? {
+        do {
+            switch (privateKeyCurve) {
+            case CURVE_P256:
+                let key = try P256.Signing.PrivateKey(rawRepresentation: privateKeyRepresentation)
+                let signature: P256.Signing.ECDSASignature
+                switch digestAlgorithm {
+                case "SHA256":
+                    signature = try key.signature(for: SHA256.hash(data: dataToSign))
+                case "SHA384":
+                    signature = try key.signature(for: SHA384.hash(data: dataToSign))
+                case "SHA512":
+                    signature = try key.signature(for: SHA512.hash(data: dataToSign))
+                default:
+                    return nil
+                }
+                return Data(signature.rawRepresentation)
+            case CURVE_P384:
+                let key = try P384.Signing.PrivateKey(rawRepresentation: privateKeyRepresentation)
+                let signature: P384.Signing.ECDSASignature
+                switch digestAlgorithm {
+                case "SHA256":
+                    signature = try key.signature(for: SHA256.hash(data: dataToSign))
+                case "SHA384":
+                    signature = try key.signature(for: SHA384.hash(data: dataToSign))
+                case "SHA512":
+                    signature = try key.signature(for: SHA512.hash(data: dataToSign))
+                default:
+                    return nil
+                }
+                return Data(signature.rawRepresentation)
+            case CURVE_P521:
+                let key = try P521.Signing.PrivateKey(rawRepresentation: privateKeyRepresentation)
+                let signature: P521.Signing.ECDSASignature
+                switch digestAlgorithm {
+                case "SHA256":
+                    signature = try key.signature(for: SHA256.hash(data: dataToSign))
+                case "SHA384":
+                    signature = try key.signature(for: SHA384.hash(data: dataToSign))
+                case "SHA512":
+                    signature = try key.signature(for: SHA512.hash(data: dataToSign))
+                default:
+                    return nil
+                }
+                return Data(signature.rawRepresentation)
+            default:
+                return nil
+            }
+        } catch {
             return nil
         }
     }
 
-    @objc(ecSign: : :) public class func ecSign(privateKeyCurve: Int, privateKeyRepresentation: Data, dataToSign: Data) -> Data? {
-        switch (privateKeyCurve) {
-        case CURVE_P256:
-            let key = try! P256.Signing.PrivateKey(rawRepresentation: privateKeyRepresentation)
-            let signature = try! key.signature(for: dataToSign)
-            return Data(signature.rawRepresentation)
-        case CURVE_P384:
-            let key = try! P384.Signing.PrivateKey(rawRepresentation: privateKeyRepresentation)
-            let signature = try! key.signature(for: dataToSign)
-            return Data(signature.rawRepresentation)
-        case CURVE_P521:
-            let key = try! P521.Signing.PrivateKey(rawRepresentation: privateKeyRepresentation)
-            let signature = try! key.signature(for: dataToSign)
-            return Data(signature.rawRepresentation)
-        default:
-            return nil
-        }
-    }
-
-    @objc(ecVerifySignature: : : :) public class func ecVerifySignature(publicKeyCurve: Int, publicKeyRepresentation: Data, dataThatWasSigned: Data, signature: Data) -> Bool {
-        switch (publicKeyCurve) {
-        case CURVE_P256:
-            let key = try! P256.Signing.PublicKey(rawRepresentation: publicKeyRepresentation)
-            let ecdsaSignature = try! P256.Signing.ECDSASignature(rawRepresentation: signature)
-            return key.isValidSignature(ecdsaSignature, for: dataThatWasSigned)
-        case CURVE_P384:
-            let key = try! P384.Signing.PublicKey(rawRepresentation: publicKeyRepresentation)
-            let ecdsaSignature = try! P384.Signing.ECDSASignature(rawRepresentation: signature)
-            return key.isValidSignature(ecdsaSignature, for: dataThatWasSigned)
-        case CURVE_P521:
-            let key = try! P521.Signing.PublicKey(rawRepresentation: publicKeyRepresentation)
-            let ecdsaSignature = try! P521.Signing.ECDSASignature(rawRepresentation: signature)
-            return key.isValidSignature(ecdsaSignature, for: dataThatWasSigned)
-        default:
+    @objc(ecVerifySignature: : : : :) public class func ecVerifySignature(
+        publicKeyCurve: Int,
+        publicKeyRepresentation: Data,
+        digestAlgorithm: String,
+        dataThatWasSigned: Data,
+        signature: Data
+    ) -> Bool {
+        do {
+            switch (publicKeyCurve) {
+            case CURVE_P256:
+                let key = try P256.Signing.PublicKey(rawRepresentation: publicKeyRepresentation)
+                let ecdsaSignature = try P256.Signing.ECDSASignature(rawRepresentation: signature)
+                switch digestAlgorithm {
+                case "SHA256":
+                    return key.isValidSignature(ecdsaSignature, for: SHA256.hash(data: dataThatWasSigned))
+                case "SHA384":
+                    return key.isValidSignature(ecdsaSignature, for: SHA384.hash(data: dataThatWasSigned))
+                case "SHA512":
+                    return key.isValidSignature(ecdsaSignature, for: SHA512.hash(data: dataThatWasSigned))
+                default:
+                    return false
+                }
+            case CURVE_P384:
+                let key = try P384.Signing.PublicKey(rawRepresentation: publicKeyRepresentation)
+                let ecdsaSignature = try P384.Signing.ECDSASignature(rawRepresentation: signature)
+                switch digestAlgorithm {
+                case "SHA256":
+                    return key.isValidSignature(ecdsaSignature, for: SHA256.hash(data: dataThatWasSigned))
+                case "SHA384":
+                    return key.isValidSignature(ecdsaSignature, for: SHA384.hash(data: dataThatWasSigned))
+                case "SHA512":
+                    return key.isValidSignature(ecdsaSignature, for: SHA512.hash(data: dataThatWasSigned))
+                default:
+                    return false
+                }
+            case CURVE_P521:
+                let key = try P521.Signing.PublicKey(rawRepresentation: publicKeyRepresentation)
+                let ecdsaSignature = try P521.Signing.ECDSASignature(rawRepresentation: signature)
+                switch digestAlgorithm {
+                case "SHA256":
+                    return key.isValidSignature(ecdsaSignature, for: SHA256.hash(data: dataThatWasSigned))
+                case "SHA384":
+                    return key.isValidSignature(ecdsaSignature, for: SHA384.hash(data: dataThatWasSigned))
+                case "SHA512":
+                    return key.isValidSignature(ecdsaSignature, for: SHA512.hash(data: dataThatWasSigned))
+                default:
+                    return false
+                }
+            default:
+                return false
+            }
+        } catch {
             return false
         }
     }
 
     @objc(ecKeyAgreement: : :) public class func ecKeyAgreement(privateKeyCurve: Int, privateKeyRepresentation: Data, otherPublicKeyRepresentation: Data) -> Data? {
-        switch (privateKeyCurve) {
-        case CURVE_P256:
-            let key = try! P256.KeyAgreement.PrivateKey(rawRepresentation: privateKeyRepresentation)
-            let otherKey = try! P256.KeyAgreement.PublicKey(rawRepresentation: otherPublicKeyRepresentation)
-            let sharedSecret = try! key.sharedSecretFromKeyAgreement(with: otherKey)
-            return sharedSecret.withUnsafeBytes { return Data(Array($0)) }
-        case CURVE_P384:
-            let key = try! P384.KeyAgreement.PrivateKey(rawRepresentation: privateKeyRepresentation)
-            let otherKey = try! P384.KeyAgreement.PublicKey(rawRepresentation: otherPublicKeyRepresentation)
-            let sharedSecret = try! key.sharedSecretFromKeyAgreement(with: otherKey)
-            return sharedSecret.withUnsafeBytes { return Data(Array($0)) }
-        case CURVE_P521:
-            let key = try! P521.KeyAgreement.PrivateKey(rawRepresentation: privateKeyRepresentation)
-            let otherKey = try! P521.KeyAgreement.PublicKey(rawRepresentation: otherPublicKeyRepresentation)
-            let sharedSecret = try! key.sharedSecretFromKeyAgreement(with: otherKey)
-            return sharedSecret.withUnsafeBytes { return Data(Array($0)) }
-        default:
+        do {
+            switch (privateKeyCurve) {
+            case CURVE_P256:
+                let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: privateKeyRepresentation)
+                let otherKey = try P256.KeyAgreement.PublicKey(rawRepresentation: otherPublicKeyRepresentation)
+                let sharedSecret = try key.sharedSecretFromKeyAgreement(with: otherKey)
+                return sharedSecret.withUnsafeBytes { return Data(Array($0)) }
+            case CURVE_P384:
+                let key = try P384.KeyAgreement.PrivateKey(rawRepresentation: privateKeyRepresentation)
+                let otherKey = try P384.KeyAgreement.PublicKey(rawRepresentation: otherPublicKeyRepresentation)
+                let sharedSecret = try key.sharedSecretFromKeyAgreement(with: otherKey)
+                return sharedSecret.withUnsafeBytes { return Data(Array($0)) }
+            case CURVE_P521:
+                let key = try P521.KeyAgreement.PrivateKey(rawRepresentation: privateKeyRepresentation)
+                let otherKey = try P521.KeyAgreement.PublicKey(rawRepresentation: otherPublicKeyRepresentation)
+                let sharedSecret = try key.sharedSecretFromKeyAgreement(with: otherKey)
+                return sharedSecret.withUnsafeBytes { return Data(Array($0)) }
+            case CURVE_X25519:
+                let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: privateKeyRepresentation)
+                let otherKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: otherPublicKeyRepresentation)
+                let sharedSecret = try key.sharedSecretFromKeyAgreement(with: otherKey)
+                return sharedSecret.withUnsafeBytes { return Data(Array($0)) }
+            default:
+                return nil
+            }
+        } catch {
             return nil
         }
     }
@@ -584,15 +727,11 @@ import AuthenticationServices
     }
 
     @objc(x509CertGetKey:) public class func x509CertGetKey(encodedX509Cert: Data) -> Data? {
-        let certificate = SecCertificateCreateWithData(nil, encodedX509Cert as CFData)
-        if (certificate == nil) {
+        guard let certificate = SecCertificateCreateWithData(nil, encodedX509Cert as CFData),
+              let key = SecCertificateCopyKey(certificate) else {
             return nil
         }
-        let key = SecCertificateCopyKey(certificate!)
-        if (key == nil) {
-            return nil
-        }
-        let data = SecKeyCopyExternalRepresentation(key!, nil)
+        let data = SecKeyCopyExternalRepresentation(key, nil)
         return data as Data?
     }
 
@@ -612,16 +751,28 @@ import AuthenticationServices
     }
 
     @objc(mldsaSign::::) public class func mldsaSign(algorithm: String, seed: Data, pubKey: Data, message: Data) -> Data? {
+        return mldsaSignWithContext(algorithm: algorithm, seed: seed, pubKey: pubKey, message: message, context: Data())
+    }
+
+    @objc(mldsaSignWithContext:::::) public class func mldsaSignWithContext(algorithm: String, seed: Data, pubKey: Data, message: Data, context: Data) -> Data? {
         if #available(iOS 26.0, macOS 26.0, *) {
             if algorithm == "ML-DSA-65" {
                 if let pub = try? MLDSA65.PublicKey(rawRepresentation: pubKey),
                    let priv = try? MLDSA65.PrivateKey(seedRepresentation: seed, publicKey: pub) {
-                    return try? priv.signature(for: message)
+                    if context.isEmpty {
+                        return try? priv.signature(for: message)
+                    } else {
+                        return try? priv.signature(for: message, context: context)
+                    }
                 }
             } else if algorithm == "ML-DSA-87" {
                 if let pub = try? MLDSA87.PublicKey(rawRepresentation: pubKey),
                    let priv = try? MLDSA87.PrivateKey(seedRepresentation: seed, publicKey: pub) {
-                    return try? priv.signature(for: message)
+                    if context.isEmpty {
+                        return try? priv.signature(for: message)
+                    } else {
+                        return try? priv.signature(for: message, context: context)
+                    }
                 }
             }
         }
@@ -629,14 +780,26 @@ import AuthenticationServices
     }
 
     @objc(mldsaVerifySignature::::) public class func mldsaVerifySignature(algorithm: String, pubKey: Data, message: Data, signature: Data) -> Bool {
+        return mldsaVerifySignatureWithContext(algorithm: algorithm, pubKey: pubKey, message: message, signature: signature, context: Data())
+    }
+
+    @objc(mldsaVerifySignatureWithContext:::::) public class func mldsaVerifySignatureWithContext(algorithm: String, pubKey: Data, message: Data, signature: Data, context: Data) -> Bool {
         if #available(iOS 26.0, macOS 26.0, *) {
             if algorithm == "ML-DSA-65" {
                 if let pub = try? MLDSA65.PublicKey(rawRepresentation: pubKey) {
-                    return pub.isValidSignature(signature, for: message)
+                    if context.isEmpty {
+                        return pub.isValidSignature(signature, for: message)
+                    } else {
+                        return pub.isValidSignature(signature, for: message, context: context)
+                    }
                 }
             } else if algorithm == "ML-DSA-87" {
                 if let pub = try? MLDSA87.PublicKey(rawRepresentation: pubKey) {
-                    return pub.isValidSignature(signature, for: message)
+                    if context.isEmpty {
+                        return pub.isValidSignature(signature, for: message)
+                    } else {
+                        return pub.isValidSignature(signature, for: message, context: context)
+                    }
                 }
             }
         }
@@ -656,6 +819,21 @@ import AuthenticationServices
             }
         }
         return []
+    }
+
+    @objc(mlkemPrivateKeyFromSeed::) public class func mlkemPrivateKeyFromSeed(algorithm: String, seed: Data) -> Data? {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            if algorithm == "ML-KEM-768" {
+                if let key = try? MLKEM768.PrivateKey(seedRepresentation: seed, publicKey: nil) {
+                    return key.publicKey.rawRepresentation
+                }
+            } else if algorithm == "ML-KEM-1024" {
+                if let key = try? MLKEM1024.PrivateKey(seedRepresentation: seed, publicKey: nil) {
+                    return key.publicKey.rawRepresentation
+                }
+            }
+        }
+        return nil
     }
 
     @objc(mlkemEncapsulate::) public class func mlkemEncapsulate(algorithm: String, pubKey: Data) -> Array<Data>? {
@@ -717,17 +895,19 @@ import AuthenticationServices
         }
         
         attestService.generateKey { keyId, err in
-            guard err == nil else {
-                completionHandler(nil, nil, err)
+            guard err == nil, let keyId = keyId else {
+                completionHandler(nil, nil, err ?? NSError(domain: "org.multipaz", code: 3, userInfo: [
+                    "message": "Missing keyId from DCAppAttestService"
+                ]))
                 return
             }
-                        
-            attestService.attestKey(keyId!, clientDataHash: dataHash) { attestation, err in
+
+            attestService.attestKey(keyId, clientDataHash: dataHash) { attestation, err in
                 guard err == nil else {
                     completionHandler(nil, nil, err)
                     return
                 }
-                completionHandler(keyId!, attestation, nil)
+                completionHandler(keyId, attestation, nil)
             }
         }
     }
@@ -750,14 +930,12 @@ import AuthenticationServices
         signatureAlgorithmOid: String,
         signature: Data
     ) -> Error? {
-        let certificate = SecCertificateCreateWithData(nil, encodedCertificate as CFData)
-        if (certificate == nil) {
+        guard let certificate = SecCertificateCreateWithData(nil, encodedCertificate as CFData) else {
             return NSError(domain: "org.multipaz", code: 2, userInfo: [
                 "message": "error parsing certificate"
             ])
         }
-        let key = SecCertificateCopyKey(certificate!)
-        if (key == nil) {
+        guard let key = SecCertificateCopyKey(certificate) else {
             return NSError(domain: "org.multipaz", code: 2, userInfo: [
                 "message": "error extracting certificate key"
             ])
@@ -783,8 +961,10 @@ import AuthenticationServices
             ])
         }
         var error: Unmanaged<CFError>? = nil
-        guard SecKeyVerifySignature(key!, algorithm, message as CFData, signature as CFData, &error) else {
-            return error!.takeRetainedValue() as Error
+        guard SecKeyVerifySignature(key, algorithm, message as CFData, signature as CFData, &error) else {
+            return error?.takeRetainedValue() as Error? ?? NSError(domain: "org.multipaz", code: 2, userInfo: [
+                "message": "signature verification failed"
+            ])
         }
         return nil
     }
@@ -801,7 +981,7 @@ import AuthenticationServices
                 //
                 let quietZonePadding = 4*scalingFactor
                 let context = CIContext()
-                let cgImage = context.createCGImage(
+                guard let cgImage = context.createCGImage(
                     output,
                     from: CGRect(
                         x: -quietZonePadding,
@@ -809,8 +989,10 @@ import AuthenticationServices
                         width: output.extent.width + 2*quietZonePadding,
                         height: output.extent.height + 2*quietZonePadding
                     )
-                )
-                return UIImage(cgImage: cgImage!)
+                ) else {
+                    return nil
+                }
+                return UIImage(cgImage: cgImage)
             }
         }
         return nil

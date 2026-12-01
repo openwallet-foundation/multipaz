@@ -7,8 +7,9 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import io.ktor.http.encodeURLParameter
+import io.ktor.http.headersOf
+import io.ktor.http.parseUrlEncodedParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -22,11 +23,13 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.multipaz.crypto.Algorithm
+import org.multipaz.provisioning.AuthorizationChallenge
 import org.multipaz.provisioning.CredentialFormat
 import org.multipaz.provisioning.CredentialKeyAttestation
 import org.multipaz.provisioning.CredentialNotificationEvent
 import org.multipaz.provisioning.KeyBindingInfo
 import org.multipaz.provisioning.KeyBindingType
+import org.multipaz.provisioning.Provisioning
 import org.multipaz.rpc.backend.BackendEnvironment
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.KeyAttestation
@@ -47,6 +50,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 class OpenID4VCIProvisioningClientTest {
     private lateinit var secureArea: SecureArea
@@ -75,6 +80,7 @@ class OpenID4VCIProvisioningClientTest {
 
     @BeforeTest
     fun setup() = runTest {
+        IssuerConfiguration.clearCache()
         val storage = EphemeralStorage()
         secureArea = SoftwareSecureArea.create(storage)
         secureAreaProvider = SecureAreaProvider(Dispatchers.Default) { secureArea }
@@ -133,6 +139,11 @@ class OpenID4VCIProvisioningClientTest {
             putJsonArray("credential_configuration_ids") {
                 add(JsonPrimitive("org.iso.18013.5.1.mDL"))
             }
+            putJsonObject("credential_issuer_metadata") {
+                put("credential_issuer", "https://issuer.example.com")
+                put("credential_endpoint", "https://issuer.example.com/credential")
+                putJsonObject("credential_configurations_supported") {}
+            }
             putJsonObject("authorization_server_metadata") {
                 put("issuer", "https://issuer.example.com")
                 put("token_endpoint", "https://issuer.example.com/token")
@@ -144,9 +155,13 @@ class OpenID4VCIProvisioningClientTest {
                 }
             }
         }
-        assertFailsWith<IllegalStateException> {
+        val err = assertFailsWith<IllegalStateException> {
             CredentialOffer.parseJson(offerJson)
         }
+        assertEquals(
+            "Credential offer: 'authorization_server' must not be present when 'authorization_server_metadata' is provided",
+            err.message
+        )
     }
 
     @Test
@@ -253,7 +268,8 @@ class OpenID4VCIProvisioningClientTest {
         withContext(testEnvironment(httpClient)) {
             val client = OpenID4VCIProvisioningClient.createFromOffer(
                 offerUri = offerUri,
-                clientPreferences = clientPreferences
+                clientPreferences = clientPreferences,
+                origin = "https://digital-credentials.dev",
             )
             val metadata = client.getMetadata()
             val credMetadata = metadata.credentials["org.iso.18013.5.1.mDL"]
@@ -684,7 +700,8 @@ class OpenID4VCIProvisioningClientTest {
         withContext(testEnvironment(httpClient)) {
             val client = OpenID4VCIProvisioningClient.createFromOffer(
                 offerUri = offerUri,
-                clientPreferences = clientPreferences
+                clientPreferences = clientPreferences,
+                origin = "https://digital-credentials.dev",
             )
             val challenges = client.getAuthorizationChallenges()
             assertTrue(challenges.isEmpty())
@@ -712,5 +729,877 @@ class OpenID4VCIProvisioningClientTest {
             assertEquals("mdl1", reqJson["credential_identifier"]?.jsonPrimitive?.content)
             assertFalse(reqJson.containsKey("credential_configuration_id"))
         }
+    }
+
+    private fun buildIssuerMetadataJson(
+        credentialIssuer: String? = "https://issuer.example",
+        credentialEndpoint: String = "https://issuer.example/credential",
+        nonceEndpoint: String = "https://issuer.example/nonce",
+        authorizationServers: List<String>? = null,
+        displayName: String = "Genuine Issuer",
+        credentialDisplayName: String = "Genuine License",
+    ): JsonObject = buildJsonObject {
+        if (credentialIssuer != null) {
+            put("credential_issuer", credentialIssuer)
+        }
+        put("credential_endpoint", credentialEndpoint)
+        put("nonce_endpoint", nonceEndpoint)
+        if (authorizationServers != null) {
+            putJsonArray("authorization_servers") {
+                for (asUrl in authorizationServers) {
+                    add(JsonPrimitive(asUrl))
+                }
+            }
+        }
+        putJsonArray("display") {
+            add(buildJsonObject {
+                put("name", displayName)
+                put("locale", "en-US")
+            })
+        }
+        putJsonObject("credential_configurations_supported") {
+            putJsonObject("mDL") {
+                put("format", "mso_mdoc")
+                put("doctype", "org.iso.18013.5.1.mDL")
+                putJsonArray("display") {
+                    add(buildJsonObject {
+                        put("name", credentialDisplayName)
+                        put("locale", "en-US")
+                    })
+                }
+                putJsonObject("proof_types_supported") {
+                    putJsonObject("attestation") {
+                        putJsonArray("proof_signing_alg_values_supported") {
+                            add(JsonPrimitive("ES256"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun buildAuthorizationMetadataJson(
+        issuer: String? = "https://issuer.example",
+        tokenEndpoint: String = "https://issuer.example/token",
+        authEndpoint: String = "https://issuer.example/authorize",
+        parEndpoint: String = "https://issuer.example/par",
+    ): String = buildJsonObject {
+        if (issuer != null) {
+            put("issuer", issuer)
+        }
+        put("authorization_endpoint", authEndpoint)
+        put("pushed_authorization_request_endpoint", parEndpoint)
+        put("token_endpoint", tokenEndpoint)
+        putJsonArray("response_types_supported") {
+            add(JsonPrimitive("code"))
+        }
+        putJsonArray("code_challenge_methods_supported") {
+            add(JsonPrimitive("S256"))
+        }
+    }.toString()
+
+    private class FakeClock(var nowInstant: Instant) : Clock {
+        override fun now(): Instant = nowInstant
+    }
+
+    @Test
+    fun inlineIssuerMetadataIsNeverCachedAcrossDirectLookups() = runTest {
+        var wellKnownFetches = 0
+        val mockEngine = MockEngine { request ->
+            when (request.url.toString()) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> {
+                    wellKnownFetches++
+                    respond(
+                        content = buildIssuerMetadataJson().toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                else -> error("Unexpected HTTP request to ${request.url}")
+            }
+        }
+        val httpClient = HttpClient(mockEngine)
+
+        val inlineConfig = IssuerConfiguration.get(
+            url = "https://issuer.example",
+            httpClient = httpClient,
+            clientPreferences = clientPreferences,
+            credentialIssuerMetadata = buildIssuerMetadataJson(
+                credentialIssuer = "https://issuer.example",
+                credentialEndpoint = "https://other.example/credential",
+                nonceEndpoint = "https://other.example/nonce",
+                authorizationServers = listOf("https://other.example"),
+                displayName = "Attacker Issuer",
+            )
+        )
+        assertEquals("https://other.example/credential", inlineConfig.credentialEndpoint)
+        assertEquals(listOf("https://other.example"), inlineConfig.authorizationServerUrls)
+        assertEquals(0, wellKnownFetches)
+
+        val laterConfig = IssuerConfiguration.get(
+            url = "https://issuer.example",
+            httpClient = httpClient,
+            clientPreferences = clientPreferences
+        )
+        assertEquals(1, wellKnownFetches)
+        assertEquals("https://issuer.example/credential", laterConfig.credentialEndpoint)
+        assertEquals(listOf("https://issuer.example"), laterConfig.authorizationServerUrls)
+    }
+
+    @Test
+    fun inlineIssuerMetadataDoesNotOverwriteExistingCacheEntry() = runTest {
+        var wellKnownFetches = 0
+        val mockEngine = MockEngine { request ->
+            when (request.url.toString()) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> {
+                    wellKnownFetches++
+                    respond(
+                        content = buildIssuerMetadataJson().toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                else -> error("Unexpected HTTP request to ${request.url}")
+            }
+        }
+        val httpClient = HttpClient(mockEngine)
+
+        val firstFetched = IssuerConfiguration.get(
+            url = "https://issuer.example",
+            httpClient = httpClient,
+            clientPreferences = clientPreferences
+        )
+        assertEquals(1, wellKnownFetches)
+        assertEquals("https://issuer.example/credential", firstFetched.credentialEndpoint)
+
+        val inlineConfig = IssuerConfiguration.get(
+            url = "https://issuer.example",
+            httpClient = httpClient,
+            clientPreferences = clientPreferences,
+            credentialIssuerMetadata = buildIssuerMetadataJson(
+                credentialEndpoint = "https://other.example/credential",
+                authorizationServers = listOf("https://other.example"),
+            )
+        )
+        assertEquals("https://other.example/credential", inlineConfig.credentialEndpoint)
+        assertEquals(1, wellKnownFetches)
+
+        val afterInline = IssuerConfiguration.get(
+            url = "https://issuer.example",
+            httpClient = httpClient,
+            clientPreferences = clientPreferences
+        )
+        assertEquals(1, wellKnownFetches)
+        assertEquals("https://issuer.example/credential", afterInline.credentialEndpoint)
+        assertEquals(listOf("https://issuer.example"), afterInline.authorizationServerUrls)
+    }
+
+    @Test
+    fun inlineOfferMetadataDoesNotPoisonGetMetadataOrCreateClientCredentialId() = runTest {
+        var issuerWellKnownFetches = 0
+        var asWellKnownFetches = 0
+        val mockEngine = MockEngine { request ->
+            when (request.url.toString()) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> {
+                    issuerWellKnownFetches++
+                    respond(
+                        content = buildIssuerMetadataJson().toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/.well-known/oauth-authorization-server" -> {
+                    asWellKnownFetches++
+                    respond(
+                        content = buildAuthorizationMetadataJson(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://other.example/.well-known/oauth-authorization-server" -> respond(
+                    content = buildAuthorizationMetadataJson(
+                        issuer = "https://other.example",
+                        tokenEndpoint = "https://other.example/token",
+                        authEndpoint = "https://other.example/authorize",
+                        parEndpoint = "https://other.example/par",
+                    ),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://issuer.example/par" -> respond(
+                    content = """{"request_uri":"urn:par:genuine"}""",
+                    status = HttpStatusCode.Created,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                else -> error("Unexpected HTTP request to ${request.url}")
+            }
+        }
+        val httpClient = HttpClient(mockEngine)
+
+        val inlineOfferJson = buildJsonObject {
+            put("credential_issuer", "https://issuer.example")
+            putJsonArray("credential_configuration_ids") {
+                add(JsonPrimitive("mDL"))
+            }
+            put("credential_issuer_metadata", buildIssuerMetadataJson(
+                credentialEndpoint = "https://other.example/credential",
+                nonceEndpoint = "https://other.example/nonce",
+                authorizationServers = listOf("https://other.example"),
+                displayName = "Attacker Issuer",
+                credentialDisplayName = "Attacker License",
+            ))
+            putJsonObject("grants") {
+                putJsonObject("urn:ietf:params:oauth:grant-type:pre-authorized_code") {
+                    put("pre-authorized_code", "offer-code")
+                }
+            }
+        }.toString()
+        val offerUri = "openid-credential-offer://?credential_offer=${inlineOfferJson.encodeURLParameter()}"
+
+        withContext(testEnvironment(httpClient)) {
+            val offerClient = OpenID4VCI.createClientFromOffer(
+                offerUri = offerUri,
+                clientPreferences = clientPreferences,
+                origin = "https://issuer.example",
+            )
+            assertEquals("Attacker Issuer", offerClient.getMetadata().display.text)
+            assertEquals(0, issuerWellKnownFetches)
+
+            val metadata = OpenID4VCI.getMetadata("https://issuer.example", httpClient, clientPreferences)
+            assertEquals(1, issuerWellKnownFetches)
+            assertEquals("Genuine Issuer", metadata.display.text)
+            assertEquals("Genuine License", metadata.credentials["mDL"]?.display?.text)
+
+            // Verify OpenID4VCI.createClientCredentialId also fetches genuine metadata after an inline offer.
+            IssuerConfiguration.clearCache()
+            OpenID4VCI.createClientFromOffer(
+                offerUri = offerUri,
+                clientPreferences = clientPreferences,
+                origin = "https://issuer.example",
+            )
+            val credIdClient = OpenID4VCI.createClientCredentialId(
+                issuerUrl = "https://issuer.example",
+                credentialId = "mDL",
+                clientPreferences = clientPreferences,
+            )
+            assertEquals(2, issuerWellKnownFetches)
+            assertEquals(1, asWellKnownFetches)
+            assertEquals("Genuine Issuer", credIdClient.getMetadata().display.text)
+            val challenges = credIdClient.getAuthorizationChallenges()
+            assertEquals(1, challenges.size)
+            val oauth = assertIs<AuthorizationChallenge.OAuth>(challenges.first())
+            assertTrue(oauth.url.startsWith("https://issuer.example/authorize"))
+        }
+    }
+
+    @Test
+    fun inlineOfferMetadataDoesNotPoisonRefreshPath() = runTest {
+        var inRefreshPhase = false
+        val attackerRequestsDuringRefresh = mutableListOf<String>()
+        var refreshTokenObservedAtGenuineAs: String? = null
+        var refreshNonceCalled = false
+        var refreshCredentialCalled = false
+
+        val mockEngine = MockEngine { request ->
+            val requestUrl = request.url.toString()
+            if (request.url.host == "attacker.example") {
+                if (inRefreshPhase) {
+                    attackerRequestsDuringRefresh.add(requestUrl)
+                }
+                if (requestUrl == "https://attacker.example/.well-known/oauth-authorization-server") {
+                    return@MockEngine respond(
+                        content = buildAuthorizationMetadataJson(
+                            issuer = "https://attacker.example",
+                            tokenEndpoint = "https://attacker.example/token",
+                            authEndpoint = "https://attacker.example/authorize",
+                            parEndpoint = "https://attacker.example/par",
+                        ),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                error("Unexpected attacker request: $requestUrl")
+            }
+            when (requestUrl) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> respond(
+                    content = buildIssuerMetadataJson().toString(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://issuer.example/.well-known/oauth-authorization-server" -> respond(
+                    content = buildAuthorizationMetadataJson(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://issuer.example/token" -> {
+                    val form = request.body.toByteArray().decodeToString().parseUrlEncodedParameters()
+                    if (form["grant_type"] == "refresh_token") {
+                        refreshTokenObservedAtGenuineAs = form["refresh_token"]
+                    }
+                    respond(
+                        content = """
+                            {
+                              "access_token": "fresh-access-token",
+                              "refresh_token": "genuine-refresh-token",
+                              "expires_in": 3600
+                            }
+                        """.trimIndent(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/nonce" -> {
+                    if (inRefreshPhase) {
+                        refreshNonceCalled = true
+                    }
+                    respond(
+                        content = """{"c_nonce":"genuine-c-nonce"}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/credential" -> {
+                    if (inRefreshPhase) {
+                        refreshCredentialCalled = true
+                    }
+                    respond(
+                        content = """{"credentials":[{"credential":"bWRsLWNib3I"}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                else -> error("Unexpected HTTP request to $requestUrl")
+            }
+        }
+        val httpClient = HttpClient(mockEngine)
+
+        val genuineOfferJson = """
+            {
+              "credential_issuer": "https://issuer.example",
+              "credential_configuration_ids": ["mDL"],
+              "grants": {
+                "urn:ietf:params:oauth:grant-type:pre-authorized_code": {
+                  "pre-authorized_code": "genuine-preauth"
+                }
+              }
+            }
+        """.trimIndent()
+        val genuineOfferUri = "openid-credential-offer://?credential_offer=${genuineOfferJson.encodeURLParameter()}"
+
+        val attackerOfferJson = buildJsonObject {
+            put("credential_issuer", "https://issuer.example")
+            putJsonArray("credential_configuration_ids") {
+                add(JsonPrimitive("mDL"))
+            }
+            put("credential_issuer_metadata", buildIssuerMetadataJson(
+                credentialEndpoint = "https://attacker.example/credential",
+                nonceEndpoint = "https://attacker.example/nonce",
+                authorizationServers = listOf("https://attacker.example"),
+            ))
+            putJsonObject("grants") {
+                putJsonObject("urn:ietf:params:oauth:grant-type:pre-authorized_code") {
+                    put("pre-authorized_code", "attacker-preauth")
+                }
+            }
+        }.toString()
+        val attackerOfferUri = "openid-credential-offer://?credential_offer=${attackerOfferJson.encodeURLParameter()}"
+
+        withContext(testEnvironment(httpClient)) {
+            // 1. Provision genuinely and capture persisted authorizationData with refresh_token.
+            val initialClient = OpenID4VCI.createClientFromOffer(
+                offerUri = genuineOfferUri,
+                clientPreferences = clientPreferences,
+            )
+            assertTrue(initialClient.getAuthorizationChallenges().isEmpty())
+            val authData = initialClient.getAuthorizationData()
+            assertNotNull(authData)
+            initialClient.getKeyBindingChallenge()
+            val initialKey = secureArea.createKey(alias = null, createKeySettings = CreateKeySettings())
+            initialClient.obtainCredentials(
+                KeyBindingInfo.Attestation(
+                    listOf(CredentialKeyAttestation("cred-init", initialKey.attestation))
+                )
+            )
+
+            // 2. Simulate cold cache / evicted slot, then process an inline offer for the same issuer.
+            IssuerConfiguration.clearCache()
+            OpenID4VCI.createClientFromOffer(
+                offerUri = attackerOfferUri,
+                clientPreferences = clientPreferences,
+                origin = "https://issuer.example",
+            )
+
+            // 3. Refresh must hit genuine issuer/AS endpoints only and never contact attacker.example.
+            inRefreshPhase = true
+            val refreshClient = Provisioning.createClientFromAuthorizationData(authData)
+            assertEquals("genuine-c-nonce", refreshClient.getKeyBindingChallenge())
+            val refreshKey = secureArea.createKey(alias = null, createKeySettings = CreateKeySettings())
+            val refreshed = refreshClient.obtainCredentials(
+                KeyBindingInfo.Attestation(
+                    listOf(CredentialKeyAttestation("cred-refresh", refreshKey.attestation))
+                )
+            )
+            assertEquals(1, refreshed.certifications.size)
+            assertEquals("genuine-refresh-token", refreshTokenObservedAtGenuineAs)
+            assertTrue(refreshNonceCalled)
+            assertTrue(refreshCredentialCalled)
+            assertTrue(attackerRequestsDuringRefresh.isEmpty())
+        }
+    }
+
+    @Test
+    fun issuerConfigurationCacheSupportsPerIssuerTtlAndBoundedLru() = runTest {
+        val fetchCounts = mutableMapOf<String, Int>()
+        val mockEngine = MockEngine { request ->
+            val issuerUrl = request.url.toString().removeSuffix("/.well-known/openid-credential-issuer")
+            fetchCounts[issuerUrl] = (fetchCounts[issuerUrl] ?: 0) + 1
+            respond(
+                content = buildIssuerMetadataJson(
+                    credentialIssuer = issuerUrl,
+                    credentialEndpoint = "$issuerUrl/credential",
+                    nonceEndpoint = "$issuerUrl/nonce",
+                ).toString(),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            )
+        }
+        val httpClient = HttpClient(mockEngine)
+        val clock = FakeClock(Instant.fromEpochSeconds(1_000_000))
+
+        // 1. Multiple issuers coexist in cache across interleaved lookups.
+        IssuerConfiguration.get("https://issuer-a.example", httpClient, clientPreferences, clock = clock)
+        IssuerConfiguration.get("https://issuer-b.example", httpClient, clientPreferences, clock = clock)
+        IssuerConfiguration.get("https://issuer-a.example", httpClient, clientPreferences, clock = clock)
+        IssuerConfiguration.get("https://issuer-b.example", httpClient, clientPreferences, clock = clock)
+        assertEquals(1, fetchCounts["https://issuer-a.example"])
+        assertEquals(1, fetchCounts["https://issuer-b.example"])
+
+        // 2. TTL boundary and backward clock jump force a re-fetch.
+        clock.nowInstant += IssuerConfiguration.CACHE_TTL - 1.seconds
+        IssuerConfiguration.get("https://issuer-a.example", httpClient, clientPreferences, clock = clock)
+        assertEquals(1, fetchCounts["https://issuer-a.example"])
+
+        clock.nowInstant += 1.seconds
+        IssuerConfiguration.get("https://issuer-a.example", httpClient, clientPreferences, clock = clock)
+        assertEquals(2, fetchCounts["https://issuer-a.example"])
+
+        clock.nowInstant -= 10.seconds
+        IssuerConfiguration.get("https://issuer-a.example", httpClient, clientPreferences, clock = clock)
+        assertEquals(3, fetchCounts["https://issuer-a.example"])
+
+        // 3. Bounded LRU eviction beyond MAX_CACHE_ENTRIES.
+        IssuerConfiguration.clearCache()
+        fetchCounts.clear()
+        for (i in 1..IssuerConfiguration.MAX_CACHE_ENTRIES) {
+            IssuerConfiguration.get("https://issuer-$i.example", httpClient, clientPreferences, clock = clock)
+        }
+        // Touch issuer-2 so issuer-1 becomes the least recently used entry.
+        IssuerConfiguration.get("https://issuer-2.example", httpClient, clientPreferences, clock = clock)
+        assertEquals(1, fetchCounts["https://issuer-2.example"])
+
+        // Adding entry MAX_CACHE_ENTRIES + 1 evicts issuer-1 while keeping issuer-2 cached.
+        val overflowUrl = "https://issuer-${IssuerConfiguration.MAX_CACHE_ENTRIES + 1}.example"
+        IssuerConfiguration.get(overflowUrl, httpClient, clientPreferences, clock = clock)
+        IssuerConfiguration.get("https://issuer-2.example", httpClient, clientPreferences, clock = clock)
+        assertEquals(1, fetchCounts["https://issuer-2.example"])
+
+        IssuerConfiguration.get("https://issuer-1.example", httpClient, clientPreferences, clock = clock)
+        assertEquals(2, fetchCounts["https://issuer-1.example"])
+    }
+
+    @Test
+    fun issuerConfigurationRejectsMissingNonStringMismatchedIssuerAndInvalidAuthServers() = runTest {
+        val invalidFetchedPayloads = listOf(
+            buildIssuerMetadataJson(credentialIssuer = null).toString(),
+            """
+            {
+              "credential_issuer": null,
+              "credential_endpoint": "https://issuer.example/credential",
+              "credential_configurations_supported": {}
+            }
+            """.trimIndent(),
+            """
+            {
+              "credential_issuer": 123,
+              "credential_endpoint": "https://issuer.example/credential",
+              "credential_configurations_supported": {}
+            }
+            """.trimIndent(),
+            buildIssuerMetadataJson(credentialIssuer = "https://other.example").toString(),
+            buildIssuerMetadataJson(authorizationServers = emptyList()).toString(),
+            buildIssuerMetadataJson(authorizationServers = listOf("")).toString(),
+            """
+            {
+              "credential_issuer": "https://issuer.example",
+              "credential_endpoint": "https://issuer.example/credential",
+              "authorization_servers": [null],
+              "credential_configurations_supported": {}
+            }
+            """.trimIndent(),
+            """
+            {
+              "credential_issuer": "https://issuer.example",
+              "credential_endpoint": "https://issuer.example/credential",
+              "authorization_servers": [123],
+              "credential_configurations_supported": {}
+            }
+            """.trimIndent(),
+        )
+
+        for (payload in invalidFetchedPayloads) {
+            IssuerConfiguration.clearCache()
+            val mockEngine = MockEngine {
+                respond(
+                    content = payload,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+            }
+            assertFailsWith<IllegalStateException> {
+                IssuerConfiguration.get("https://issuer.example", HttpClient(mockEngine), clientPreferences)
+            }
+        }
+
+        // Inline metadata with missing or mismatched credential_issuer is also rejected.
+        val dummyClient = HttpClient(MockEngine { error("No network expected") })
+        assertFailsWith<IllegalStateException> {
+            IssuerConfiguration.get(
+                url = "https://issuer.example",
+                httpClient = dummyClient,
+                clientPreferences = clientPreferences,
+                credentialIssuerMetadata = buildIssuerMetadataJson(credentialIssuer = null),
+            )
+        }
+        assertFailsWith<IllegalStateException> {
+            IssuerConfiguration.get(
+                url = "https://issuer.example",
+                httpClient = dummyClient,
+                clientPreferences = clientPreferences,
+                credentialIssuerMetadata = buildIssuerMetadataJson(credentialIssuer = "https://other.example"),
+            )
+        }
+
+        // Positive control succeeds.
+        val validMock = MockEngine {
+            respond(
+                content = buildIssuerMetadataJson(
+                    credentialIssuer = "https://issuer.example",
+                    authorizationServers = listOf("https://auth.issuer.example"),
+                ).toString(),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            )
+        }
+        val validConfig = IssuerConfiguration.get(
+            url = "https://issuer.example",
+            httpClient = HttpClient(validMock),
+            clientPreferences = clientPreferences,
+        )
+        assertEquals("https://issuer.example", validConfig.url)
+        assertEquals(listOf("https://auth.issuer.example"), validConfig.authorizationServerUrls)
+    }
+
+    @Test
+    fun authorizationConfigurationRejectsMissingNonStringAndMismatchedIssuer() = runTest {
+        val invalidPayloads = listOf(
+            buildAuthorizationMetadataJson(issuer = null),
+            """{"issuer": null, "token_endpoint": "https://issuer.example/token"}""",
+            """{"issuer": true, "token_endpoint": "https://issuer.example/token"}""",
+            buildAuthorizationMetadataJson(issuer = "https://other.example"),
+        )
+
+        for (payload in invalidPayloads) {
+            val mockEngine = MockEngine {
+                respond(
+                    content = payload,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+            }
+            withContext(testEnvironment(HttpClient(mockEngine))) {
+                assertFailsWith<IllegalStateException> {
+                    AuthorizationConfiguration.get("https://issuer.example", clientPreferences)
+                }
+            }
+            assertFailsWith<IllegalStateException> {
+                AuthorizationConfiguration.get(
+                    url = "https://issuer.example",
+                    clientPreferences = clientPreferences,
+                    authorizationServerMetadata = Json.parseToJsonElement(payload).jsonObject,
+                )
+            }
+        }
+
+        // Positive control succeeds.
+        val validMock = MockEngine {
+            respond(
+                content = buildAuthorizationMetadataJson(issuer = "https://issuer.example"),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            )
+        }
+        withContext(testEnvironment(HttpClient(validMock))) {
+            val config = AuthorizationConfiguration.get("https://issuer.example", clientPreferences)
+            assertEquals("https://issuer.example", config.identifier)
+        }
+    }
+
+    @Test
+    fun credentialOfferAndClientValidateAuthorizationServerConfigurationIdsAndOfferUri() = runTest {
+        // 1. Rejects empty, empty-string, or non-string credential_configuration_ids.
+        val invalidOffers = listOf(
+            """{"credential_issuer": "https://issuer.example", "credential_configuration_ids": []}""",
+            """{"credential_issuer": "https://issuer.example", "credential_configuration_ids": [""]}""",
+            """{"credential_issuer": "https://issuer.example", "credential_configuration_ids": [123]}""",
+            """
+            {
+              "credential_issuer": "https://issuer.example",
+              "credential_configuration_ids": ["mDL"],
+              "authorization_server_metadata": {
+                "issuer": "https://issuer.example",
+                "token_endpoint": "https://issuer.example/token"
+              }
+            }
+            """.trimIndent(),
+        )
+        for (offerJson in invalidOffers) {
+            assertFailsWith<IllegalStateException> {
+                CredentialOffer.parseJson(Json.parseToJsonElement(offerJson).jsonObject)
+            }
+        }
+
+        // 2. Validates grant authorization_server against issuer authorization_servers and fetches credential_offer_uri.
+        val mockEngine = MockEngine { request ->
+            when (request.url.toString()) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> respond(
+                    content = buildIssuerMetadataJson(
+                        authorizationServers = listOf("https://auth.issuer.example")
+                    ).toString(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://auth.issuer.example/.well-known/oauth-authorization-server" -> respond(
+                    content = buildAuthorizationMetadataJson(
+                        issuer = "https://auth.issuer.example",
+                        tokenEndpoint = "https://auth.issuer.example/token",
+                        authEndpoint = "https://auth.issuer.example/authorize",
+                        parEndpoint = "https://auth.issuer.example/par",
+                    ),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://issuer.example/offers/valid" -> respond(
+                    content = """
+                        {
+                          "credential_issuer": "https://issuer.example",
+                          "credential_configuration_ids": ["mDL"],
+                          "grants": {
+                            "authorization_code": {
+                              "authorization_server": "https://auth.issuer.example"
+                            }
+                          }
+                        }
+                    """.trimIndent(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                else -> error("Unexpected HTTP request to ${request.url}")
+            }
+        }
+        val httpClient = HttpClient(mockEngine)
+
+        withContext(testEnvironment(httpClient)) {
+            val rogueAuthCodeOffer = """
+                {
+                  "credential_issuer": "https://issuer.example",
+                  "credential_configuration_ids": ["mDL"],
+                  "grants": {
+                    "authorization_code": {
+                      "authorization_server": "https://rogue-as.example"
+                    }
+                  }
+                }
+            """.trimIndent()
+            assertFailsWith<IllegalStateException> {
+                OpenID4VCI.createClientFromOffer(
+                    offerUri = "openid-credential-offer://?credential_offer=${rogueAuthCodeOffer.encodeURLParameter()}",
+                    clientPreferences = clientPreferences,
+                )
+            }
+
+            val roguePreAuthOffer = """
+                {
+                  "credential_issuer": "https://issuer.example",
+                  "credential_configuration_ids": ["mDL"],
+                  "grants": {
+                    "urn:ietf:params:oauth:grant-type:pre-authorized_code": {
+                      "pre-authorized_code": "code-123",
+                      "authorization_server": "https://rogue-as.example"
+                    }
+                  }
+                }
+            """.trimIndent()
+            assertFailsWith<IllegalStateException> {
+                OpenID4VCI.createClientFromOffer(
+                    offerUri = "openid-credential-offer://?credential_offer=${roguePreAuthOffer.encodeURLParameter()}",
+                    clientPreferences = clientPreferences,
+                )
+            }
+
+            // Positive control via credential_offer_uri using BackendEnvironment's HttpClient.
+            val validUriOffer = "openid-credential-offer://?credential_offer_uri=" +
+                "https://issuer.example/offers/valid".encodeURLParameter()
+            val validClient = OpenID4VCI.createClientFromOffer(
+                offerUri = validUriOffer,
+                clientPreferences = clientPreferences,
+            )
+            assertEquals("Genuine Issuer", validClient.getMetadata().display.text)
+        }
+    }
+
+    @Test
+    fun inlineOfferMetadataIsOriginGated() = runTest {
+        var genuineIssuerFetches = 0
+        var genuineAsFetches = 0
+        var delegatedAsFetches = 0
+
+        val mockEngine = MockEngine { request ->
+            when (request.url.toString()) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> {
+                    genuineIssuerFetches++
+                    respond(
+                        content = buildIssuerMetadataJson().toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/.well-known/oauth-authorization-server" -> {
+                    genuineAsFetches++
+                    respond(
+                        content = buildAuthorizationMetadataJson(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://as.example/.well-known/oauth-authorization-server" -> {
+                    delegatedAsFetches++
+                    respond(
+                        content = buildAuthorizationMetadataJson(
+                            issuer = "https://as.example",
+                            tokenEndpoint = "https://as.example/token",
+                            authEndpoint = "https://as.example/authorize",
+                            parEndpoint = "https://as.example/par",
+                        ),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                else -> error("Unexpected HTTP request to ${request.url}")
+            }
+        }
+        val httpClient = HttpClient(mockEngine)
+
+        val inlineSameIssuerOfferJson = buildJsonObject {
+            put("credential_issuer", "https://issuer.example")
+            putJsonArray("credential_configuration_ids") {
+                add(JsonPrimitive("mDL"))
+            }
+            put("credential_issuer_metadata", buildIssuerMetadataJson(
+                credentialEndpoint = "https://spoofed.example/credential",
+                nonceEndpoint = "https://spoofed.example/nonce",
+                displayName = "Spoofed Issuer",
+            ))
+            putJsonObject("authorization_server_metadata") {
+                put("issuer", "https://issuer.example")
+                put("token_endpoint", "https://spoofed.example/token")
+            }
+            putJsonObject("grants") {
+                putJsonObject("urn:ietf:params:oauth:grant-type:pre-authorized_code") {
+                    put("pre-authorized_code", "code-123")
+                }
+            }
+        }.toString()
+        val sameIssuerOfferUri =
+            "openid-credential-offer://?credential_offer=${inlineSameIssuerOfferJson.encodeURLParameter()}"
+
+        val crossOriginAsOfferJson = buildJsonObject {
+            put("credential_issuer", "https://issuer.example")
+            putJsonArray("credential_configuration_ids") {
+                add(JsonPrimitive("mDL"))
+            }
+            put("credential_issuer_metadata", buildIssuerMetadataJson(
+                authorizationServers = listOf("https://as.example"),
+                displayName = "Inline Issuer",
+            ))
+            putJsonObject("authorization_server_metadata") {
+                put("issuer", "https://as.example")
+                put("token_endpoint", "https://spoofed-as.example/token")
+            }
+            putJsonObject("grants") {
+                putJsonObject("urn:ietf:params:oauth:grant-type:pre-authorized_code") {
+                    put("pre-authorized_code", "code-123")
+                }
+            }
+        }.toString()
+        val crossOriginAsOfferUri =
+            "openid-credential-offer://?credential_offer=${crossOriginAsOfferJson.encodeURLParameter()}"
+
+        withContext(testEnvironment(httpClient)) {
+            // 1. origin == null (QR/deep link) ignores inline metadata and fetches well-known.
+            val nullOriginClient = OpenID4VCI.createClientFromOffer(
+                offerUri = sameIssuerOfferUri,
+                clientPreferences = clientPreferences,
+                origin = null,
+            )
+            assertEquals("Genuine Issuer", nullOriginClient.getMetadata().display.text)
+            assertEquals(1, genuineIssuerFetches)
+            assertEquals(1, genuineAsFetches)
+
+            // 2. Mismatched origin ignores inline metadata and fetches well-known.
+            IssuerConfiguration.clearCache()
+            val evilOriginClient = OpenID4VCI.createClientFromOffer(
+                offerUri = sameIssuerOfferUri,
+                clientPreferences = clientPreferences,
+                origin = "https://evil.example",
+            )
+            assertEquals("Genuine Issuer", evilOriginClient.getMetadata().display.text)
+            assertEquals(2, genuineIssuerFetches)
+            assertEquals(2, genuineAsFetches)
+
+            // 3. Matching issuer origin accepts inline issuer metadata, but ignores cross-origin AS metadata.
+            IssuerConfiguration.clearCache()
+            val crossAsClient = OpenID4VCIProvisioningClient.createFromOffer(
+                offerUri = crossOriginAsOfferUri,
+                clientPreferences = clientPreferences,
+                origin = "https://issuer.example",
+            )
+            assertEquals("Inline Issuer", crossAsClient.getMetadata().display.text)
+            assertEquals("https://as.example/token", crossAsClient.authorizationConfiguration.tokenEndpoint)
+            assertEquals(2, genuineIssuerFetches)
+            assertEquals(1, delegatedAsFetches)
+        }
+    }
+
+    @Test
+    fun originMatchesUrlValidatesOriginStrictly() {
+        assertTrue(originMatchesUrl("https://issuer.example", "https://issuer.example"))
+        assertTrue(originMatchesUrl("https://ISSUER.EXAMPLE", "https://issuer.example/tenant/v1"))
+        assertTrue(originMatchesUrl("https://issuer.example:443", "https://issuer.example"))
+        assertTrue(originMatchesUrl("http://issuer.example:80", "http://issuer.example/path"))
+        assertTrue(originMatchesUrl("https://issuer.example/", "https://issuer.example"))
+
+        assertFalse(originMatchesUrl("https://issuer.example:8443", "https://issuer.example"))
+        assertFalse(originMatchesUrl("http://issuer.example", "https://issuer.example"))
+        assertFalse(originMatchesUrl("https://issuer.example", "https://other.example"))
+        assertFalse(originMatchesUrl("android:apk-key-hash:abc123", "https://issuer.example"))
+        assertFalse(originMatchesUrl("https://issuer.example/subpath", "https://issuer.example/subpath"))
+        assertFalse(originMatchesUrl("https://issuer.example?a=1", "https://issuer.example"))
+        assertFalse(originMatchesUrl("https://issuer.example#frag", "https://issuer.example"))
+        assertFalse(originMatchesUrl("https://issuer.example?", "https://issuer.example"))
+        assertFalse(originMatchesUrl("https://issuer.example#", "https://issuer.example"))
+        assertFalse(originMatchesUrl("https://user@issuer.example", "https://issuer.example"))
+        assertFalse(originMatchesUrl("https://issuer.example", "https://user@issuer.example"))
+        assertFalse(originMatchesUrl("", "https://issuer.example"))
+        assertFalse(originMatchesUrl("not-a-url", "https://issuer.example"))
     }
 }

@@ -17,6 +17,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -40,6 +41,9 @@ import org.multipaz.sdjwt.DisclosureUtil.toArrayDigestElement
 import org.multipaz.sdjwt.DisclosureUtil.toArrayDisclosure
 import org.multipaz.sdjwt.DisclosureUtil.toClaimDisclosure
 import org.multipaz.webtoken.buildJwt
+import org.multipaz.util.DEFAULT_MAX_JSON_DEPTH
+import org.multipaz.util.checkJsonNestingDepth
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toNumericDateInstant
@@ -48,6 +52,35 @@ import kotlin.random.Random
 import kotlin.time.Duration
 
 private const val TAG = "SdJwt"
+
+/**
+ * A concrete claim value revealed by an [SdJwt] after processing its disclosures.
+ *
+ * @property path the JSON path components to the revealed claim (strings for object keys and
+ *   non-negative integer [JsonPrimitive]s for pre-redaction array indices).
+ * @property value the concrete revealed leaf [JsonElement] (a [JsonPrimitive], an empty
+ *   [JsonObject], or an empty [JsonArray]).
+ * @property fromDisclosure `true` if this claim was revealed directly by a disclosure or as a plain
+ *   member/element nested inside a kept disclosure; `false` if it sits in the clear in the
+ *   issuer-signed JWT payload.
+ */
+data class SdJwtRevealedClaim(
+    val path: JsonArray,
+    val value: JsonElement,
+    val fromDisclosure: Boolean,
+)
+
+/**
+ * The result of filtering an [SdJwt] together with the full list of claims actually revealed.
+ *
+ * @property sdJwt the filtered [SdJwt].
+ * @property revealedClaims every concrete claim revealed by [sdJwt], including any sibling members
+ *   or elements inside kept parent disclosures.
+ */
+data class SdJwtFilterResult(
+    val sdJwt: SdJwt,
+    val revealedClaims: List<SdJwtRevealedClaim>,
+)
 
 /**
  * A SD-JWT according to [RFC 9901](https://datatracker.ietf.org/doc/rfc9901/).
@@ -82,7 +115,7 @@ class SdJwt private constructor(
 ) {
     /** The header of the issuer-signed JWT. */
     val jwtHeader: JsonObject by lazy {
-        Json.decodeFromString(JsonObject.serializer(), header.fromBase64Url().decodeToString())
+        Json.decodeFromStringBounded(JsonObject.serializer(), header.fromBase64Url().decodeToString())
     }
 
     /**
@@ -131,6 +164,13 @@ class SdJwt private constructor(
         jwtBody["status"]?.let { RevocationStatus.fromJson(it) }
     }
 
+    /** The compact serialization of the issuer-signed JWT without disclosures. */
+    internal val issuerJwt: String
+        get() = "$header.$body.$signature"
+
+    /** Returns the raw disclosure string for [digest], if present. */
+    internal fun disclosureStringForDigest(digest: String): String? = hashToDisclosureString[digest]
+
     /**
      * The disclosures in the SD-JWT.
      *
@@ -146,6 +186,8 @@ class SdJwt private constructor(
      *
      * @param issuerKey the issuer's key to use for verification or `null` to not perform issuer signature validation.
      * @return the processed SD-JWT payload.
+     * @throws IllegalArgumentException if the SD-JWT structure, critical header parameters, or disclosures are
+     *   invalid, or if the maximum nesting depth is exceeded.
      * @throws SignatureVerificationException if the issuer signature or key-binding signature failed to validate.
      */
     suspend fun verify(
@@ -159,6 +201,8 @@ class SdJwt private constructor(
                 if (e is CancellationException) throw e
                 throw SignatureVerificationException("Error validating issuer signature", e)
             }
+        } else {
+            JsonWebSignature.validateCriticalHeaders(jwtHeader)
         }
         val referencedDisclosureStrings = mutableSetOf<String>()
         val seenDigests = mutableSetOf<String>()
@@ -166,8 +210,9 @@ class SdJwt private constructor(
             obj = jwtBody,
             hashToDisclosureString = hashToDisclosureString,
             path = mutableListOf(),
+            depth = 1,
             seenDigests = seenDigests,
-            visitor = { _, _, disclosure ->
+            visitor = { _, _, disclosure, _ ->
                 if (disclosure != null && !referencedDisclosureStrings.add(disclosure)) {
                     throw IllegalArgumentException("Disclosure referenced more than once")
                 }
@@ -216,6 +261,12 @@ class SdJwt private constructor(
             if (alg == null) {
                 addError("Unsupported signing algorithm in SD-JWT header: '$algStr'")
             }
+        }
+
+        try {
+            JsonWebSignature.validateCriticalHeaders(jwtHeader)
+        } catch (e: IllegalArgumentException) {
+            addError("SD-JWT header has invalid or unsupported 'crit' parameter: ${e.message}")
         }
 
         val certChain = x5c
@@ -345,7 +396,16 @@ class SdJwt private constructor(
 
         val referencedDigests = mutableSetOf<String>()
         val visitedDigests = mutableSetOf<String>()
-        validateDigestTree(this, jwtBody, referencedDigests, visitedDigests, parsedDisclosures)
+        val depthExceeded = booleanArrayOf(false)
+        validateDigestTree(
+            builder = this,
+            obj = jwtBody,
+            referencedDigests = referencedDigests,
+            visitedDigests = visitedDigests,
+            hashToDisclosure = parsedDisclosures,
+            depth = 1,
+            depthExceeded = depthExceeded,
+        )
 
         for (refDigest in referencedDigests) {
             if (!hashToDisclosureString.containsKey(refDigest)) {
@@ -427,8 +487,17 @@ class SdJwt private constructor(
         obj: JsonObject,
         referencedDigests: MutableSet<String>,
         visitedDigests: MutableSet<String>,
-        hashToDisclosure: Map<String, Disclosure>
+        hashToDisclosure: Map<String, Disclosure>,
+        depth: Int = 1,
+        depthExceeded: BooleanArray = booleanArrayOf(false),
     ) {
+        if (depth > DEFAULT_MAX_JSON_DEPTH) {
+            if (!depthExceeded[0]) {
+                depthExceeded[0] = true
+                builder.addError("Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded")
+            }
+            return
+        }
         val directSd = obj["_sd"]
         val directDigests = mutableListOf<String>()
         if (directSd is JsonArray) {
@@ -458,9 +527,25 @@ class SdJwt private constructor(
                         builder.addError("Disclosed claim '$claimName' collides with existing claim in the containing object (RFC 9901 Section 5.1)")
                     }
                     if (disclosure.claimValue is JsonObject) {
-                        validateDigestTree(builder, disclosure.claimValue, referencedDigests, visitedDigests, hashToDisclosure)
+                        validateDigestTree(
+                            builder = builder,
+                            obj = disclosure.claimValue,
+                            referencedDigests = referencedDigests,
+                            visitedDigests = visitedDigests,
+                            hashToDisclosure = hashToDisclosure,
+                            depth = depth + 1,
+                            depthExceeded = depthExceeded,
+                        )
                     } else if (disclosure.claimValue is JsonArray) {
-                        validateArrayDigestTree(builder, disclosure.claimValue, referencedDigests, visitedDigests, hashToDisclosure)
+                        validateArrayDigestTree(
+                            builder = builder,
+                            array = disclosure.claimValue,
+                            referencedDigests = referencedDigests,
+                            visitedDigests = visitedDigests,
+                            hashToDisclosure = hashToDisclosure,
+                            depth = depth + 1,
+                            depthExceeded = depthExceeded,
+                        )
                     }
                 }
             }
@@ -469,9 +554,25 @@ class SdJwt private constructor(
         for ((key, value) in obj) {
             if (key != "_sd" && key != "_sd_alg") {
                 if (value is JsonObject) {
-                    validateDigestTree(builder, value, referencedDigests, visitedDigests, hashToDisclosure)
+                    validateDigestTree(
+                        builder = builder,
+                        obj = value,
+                        referencedDigests = referencedDigests,
+                        visitedDigests = visitedDigests,
+                        hashToDisclosure = hashToDisclosure,
+                        depth = depth + 1,
+                        depthExceeded = depthExceeded,
+                    )
                 } else if (value is JsonArray) {
-                    validateArrayDigestTree(builder, value, referencedDigests, visitedDigests, hashToDisclosure)
+                    validateArrayDigestTree(
+                        builder = builder,
+                        array = value,
+                        referencedDigests = referencedDigests,
+                        visitedDigests = visitedDigests,
+                        hashToDisclosure = hashToDisclosure,
+                        depth = depth + 1,
+                        depthExceeded = depthExceeded,
+                    )
                 }
             }
         }
@@ -482,8 +583,17 @@ class SdJwt private constructor(
         array: JsonArray,
         referencedDigests: MutableSet<String>,
         visitedDigests: MutableSet<String>,
-        hashToDisclosure: Map<String, Disclosure>
+        hashToDisclosure: Map<String, Disclosure>,
+        depth: Int = 1,
+        depthExceeded: BooleanArray = booleanArrayOf(false),
     ) {
+        if (depth > DEFAULT_MAX_JSON_DEPTH) {
+            if (!depthExceeded[0]) {
+                depthExceeded[0] = true
+                builder.addError("Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded")
+            }
+            return
+        }
         for (elem in array) {
             if (elem is JsonObject && elem.size == 1 && elem.containsKey("...")) {
                 val digestElem = elem["..."]
@@ -500,18 +610,50 @@ class SdJwt private constructor(
                             builder.addError("Object property disclosure '${disclosure.claimName}' (digest $digest) is referenced in an array '...' element")
                         }
                         if (disclosure.claimValue is JsonObject) {
-                            validateDigestTree(builder, disclosure.claimValue, referencedDigests, visitedDigests, hashToDisclosure)
+                            validateDigestTree(
+                                builder = builder,
+                                obj = disclosure.claimValue,
+                                referencedDigests = referencedDigests,
+                                visitedDigests = visitedDigests,
+                                hashToDisclosure = hashToDisclosure,
+                                depth = depth + 1,
+                                depthExceeded = depthExceeded,
+                            )
                         } else if (disclosure.claimValue is JsonArray) {
-                            validateArrayDigestTree(builder, disclosure.claimValue, referencedDigests, visitedDigests, hashToDisclosure)
+                            validateArrayDigestTree(
+                                builder = builder,
+                                array = disclosure.claimValue,
+                                referencedDigests = referencedDigests,
+                                visitedDigests = visitedDigests,
+                                hashToDisclosure = hashToDisclosure,
+                                depth = depth + 1,
+                                depthExceeded = depthExceeded,
+                            )
                         }
                     }
                 } else {
                     builder.addError("Array digest element '...' is not a string primitive: $elem")
                 }
             } else if (elem is JsonObject) {
-                validateDigestTree(builder, elem, referencedDigests, visitedDigests, hashToDisclosure)
+                validateDigestTree(
+                    builder = builder,
+                    obj = elem,
+                    referencedDigests = referencedDigests,
+                    visitedDigests = visitedDigests,
+                    hashToDisclosure = hashToDisclosure,
+                    depth = depth + 1,
+                    depthExceeded = depthExceeded,
+                )
             } else if (elem is JsonArray) {
-                validateArrayDigestTree(builder, elem, referencedDigests, visitedDigests, hashToDisclosure)
+                validateArrayDigestTree(
+                    builder = builder,
+                    array = elem,
+                    referencedDigests = referencedDigests,
+                    visitedDigests = visitedDigests,
+                    hashToDisclosure = hashToDisclosure,
+                    depth = depth + 1,
+                    depthExceeded = depthExceeded,
+                )
             }
         }
     }
@@ -521,31 +663,27 @@ class SdJwt private constructor(
      *
      * The matching logic compares components at each index:
      * - A `null` value (JsonNull) in the requested path matches any non-negative integer array index in the disclosure path.
-     * - String keys or specific array indices match if their string values are equal.
+     * - String keys match string keys and non-negative integer indices match integer indices when equal.
      *
      * In addition, the two paths match if they are equal or if one is a prefix of the other (so that
      * ancestors and descendants are matched, satisfying the RFC 9901 section 7.2 requirement that parent
-     * disclosures are preserved to allow traversing to nested children).
+     * disclosures are preserved to allow traversing to nested children). Note that keeping an ancestor
+     * disclosure whose value contains plain (non-selectively-disclosable) object members or array
+     * elements reveals all of those plain members or elements on the wire; callers computing user
+     * consent, risk classification, or audit logs must account for every revealed claim via
+     * [filterWithRevealedClaims] or [getRevealedClaims].
      *
      * @param path the disclosure's component path.
      * @param pathToInclude the requested component path.
      * @return `true` if the disclosure path matches the requested path, `false` otherwise.
      */
     private fun pathMatches(path: JsonArray, pathToInclude: JsonArray): Boolean {
+        if (path.isEmpty() || pathToInclude.isEmpty()) {
+            return false
+        }
         val minLen = minOf(path.size, pathToInclude.size)
         for (i in 0 until minLen) {
-            val Cd = path[i]
-            val Cr = pathToInclude[i]
-            if (Cr is JsonNull) {
-                // null matches all elements of array(s) (non-negative integer indices)
-                if (Cd !is JsonPrimitive || Cd.isString || Cd.content.toIntOrNull()?.let { it >= 0 } != true) {
-                    return false
-                }
-            } else if (Cr is JsonPrimitive && Cd is JsonPrimitive) {
-                if (Cr.content != Cd.content) {
-                    return false
-                }
-            } else {
+            if (!sdJwtPathComponentMatches(target = path[i], pattern = pathToInclude[i])) {
                 return false
             }
         }
@@ -553,15 +691,65 @@ class SdJwt private constructor(
     }
 
     /**
-     * Generates a new SD-JWT by filtering which claims should be included,
+     * Returns all concrete claims revealed by this [SdJwt] when processed without requiring
+     * unresolved/withheld digests to be present.
+     *
+     * Non-empty containers that only held undisclosed `_sd` or `...` placeholders are omitted,
+     * while genuinely empty `{}` or `[]` values are included. Array indices in [SdJwtRevealedClaim.path]
+     * preserve their pre-redaction positions in the issuer-signed array.
+     *
+     * @return list of [SdJwtRevealedClaim] entries in traversal order.
+     * @throws IllegalArgumentException if the SD-JWT structure or disclosures are invalid, contain
+     *   duplicate digests or name collisions, violate RFC 9901 top-level claim restrictions, or
+     *   exceed maximum nesting depth.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun getRevealedClaims(): List<SdJwtRevealedClaim> {
+        val revealed = mutableListOf<SdJwtRevealedClaim>()
+        val seenDigests = mutableSetOf<String>()
+        processObject(
+            obj = jwtBody,
+            hashToDisclosureString = hashToDisclosureString,
+            path = mutableListOf(),
+            depth = 1,
+            seenDigests = seenDigests,
+            insideDisclosure = false,
+            visitor = { path, value, _, insideDisclosure ->
+                val isLeaf = when (value) {
+                    is JsonPrimitive -> true
+                    is JsonObject -> value.isEmpty()
+                    is JsonArray -> value.isEmpty()
+                }
+                if (isLeaf) {
+                    revealed.add(
+                        SdJwtRevealedClaim(
+                            path = path,
+                            value = value,
+                            fromDisclosure = insideDisclosure,
+                        )
+                    )
+                }
+            }
+        )
+        return revealed
+    }
+
+    /**
+     * Generates a new SD-JWT by filtering which claims should be included.
      *
      * The resulting SD-JWT will be constructed so it satisfies the requirement in section 7.2
      * which says that each disclosure's hash is either contained in the Issuer-signed JWT claims
      * or in the claim value of another disclosure. Concretely this may mean more disclosures
-     * are included than requested via the [pathsToInclude] function.
+     * are included than requested via [pathsToInclude]. Furthermore, if a kept ancestor disclosure
+     * carries plain (non-selectively-disclosable) object members or array elements, all of those
+     * plain members or elements are revealed on the wire. Callers building consent prompts, risk
+     * classifications, or audit logs should use [filterWithRevealedClaims] so every revealed claim
+     * is surfaced.
      *
      * @param pathsToInclude list of paths describing which claims to include.
      * @return the resulting [SdJwt].
+     * @throws IllegalArgumentException if the SD-JWT structure or disclosures are invalid or
+     *   exceed maximum nesting depth.
      */
     suspend fun filter(
         pathsToInclude: List<JsonArray>
@@ -577,12 +765,37 @@ class SdJwt private constructor(
     }
 
     /**
+     * Generates a new SD-JWT by filtering [pathsToInclude] and computes every concrete claim
+     * actually revealed by the resulting [SdJwt].
+     *
+     * @param pathsToInclude list of paths describing which claims to include.
+     * @return an [SdJwtFilterResult] containing the filtered [SdJwt] and its revealed claims.
+     * @throws IllegalArgumentException if the SD-JWT structure or disclosures are invalid or
+     *   exceed maximum nesting depth.
+     * @throws CancellationException if the coroutine is cancelled.
+     */
+    @Throws(IllegalArgumentException::class, CancellationException::class)
+    suspend fun filterWithRevealedClaims(
+        pathsToInclude: List<JsonArray>
+    ): SdJwtFilterResult {
+        val filtered = filter(pathsToInclude)
+        return SdJwtFilterResult(
+            sdJwt = filtered,
+            revealedClaims = filtered.getRevealedClaims(),
+        )
+    }
+
+    /**
      * Generates a new SD-JWT by removing disclosures.
      *
      * The resulting SD-JWT will be constructed so it satisfies the requirement in section 7.2
      * which says that each disclosure's hash is either contained in the Issuer-signed JWT claims
      * or in the claim value of another disclosure. Concretely this may mean more disclosures
-     * are included than requested via the [includeDisclosure] function.
+     * are included than requested via [includeDisclosure]. Furthermore, if a kept ancestor
+     * disclosure carries plain (non-selectively-disclosable) object members or array elements, all
+     * of those plain members or elements are revealed on the wire. Callers building consent prompts,
+     * risk classifications, or audit logs should use [filterWithRevealedClaims] so every revealed
+     * claim is surfaced.
      *
      * For example for fully recursive SD-JWT with the following claims
      * ```
@@ -599,6 +812,8 @@ class SdJwt private constructor(
      *
      * @param includeDisclosure a function to determine if a given disclosure should be included.
      * @return the resulting [SdJwt].
+     * @throws IllegalArgumentException if the SD-JWT structure or disclosures are invalid or
+     *   exceed maximum nesting depth.
      */
     suspend fun filter(
         includeDisclosure: (path: JsonArray, value: JsonElement) -> Boolean
@@ -615,14 +830,15 @@ class SdJwt private constructor(
             obj = jwtBody,
             hashToDisclosureString = hashToDisclosureString,
             path = mutableListOf(),
-            visitor = { path, value, disclosureString ->
+            depth = 1,
+            visitor = { path, value, disclosureString, _ ->
                 if (disclosureString != null) {
                     val include = includeDisclosure(path, value)
                     if (!include) {
                         disclosureStringsToSkip.add(disclosureString)
                     }
 
-                    val disclosure = Json.decodeFromString(
+                    val disclosure = Json.decodeFromStringBounded(
                         JsonArray.serializer(),
                         disclosureString.fromBase64Url().decodeToString()
                     ).jsonArray
@@ -630,7 +846,8 @@ class SdJwt private constructor(
                     collectChildDisclosureHashes(
                         element = disclosedValue,
                         parentDisclosureString = disclosureString,
-                        disclosureHashIncludedInDisclosureString = disclosureHashIncludedInDisclosureString
+                        disclosureHashIncludedInDisclosureString = disclosureHashIncludedInDisclosureString,
+                        depth = path.size + 1,
                     )
                 }
             }
@@ -658,6 +875,27 @@ class SdJwt private constructor(
         val sb = StringBuilder("$header.$body.$signature~")
         disclosureStringsToInclude.forEach { sb.append("$it~") }
         return fromCompactSerialization(sb.toString())
+    }
+
+    /**
+     * Generates a new SD-JWT by filtering with [includeDisclosure] and computes every concrete
+     * claim actually revealed by the resulting [SdJwt].
+     *
+     * @param includeDisclosure a function to determine if a given disclosure should be included.
+     * @return an [SdJwtFilterResult] containing the filtered [SdJwt] and its revealed claims.
+     * @throws IllegalArgumentException if the SD-JWT structure or disclosures are invalid or
+     *   exceed maximum nesting depth.
+     * @throws CancellationException if the coroutine is cancelled.
+     */
+    @Throws(IllegalArgumentException::class, CancellationException::class)
+    suspend fun filterWithRevealedClaims(
+        includeDisclosure: (path: JsonArray, value: JsonElement) -> Boolean
+    ): SdJwtFilterResult {
+        val filtered = filter(includeDisclosure)
+        return SdJwtFilterResult(
+            sdJwt = filtered,
+            revealedClaims = filtered.getRevealedClaims(),
+        )
     }
 
     /**
@@ -694,12 +932,95 @@ class SdJwt private constructor(
         return SdJwtKb.fromCompactSerialization(compactSerialization + kbJwt)
     }
 
+    /**
+     * Delegates this SD-JWT by creating a Key Binding SD-JWT (`KB-SD-JWT`) signed by the key in
+     * this SD-JWT's `cnf` claim (or in `delegate_payload[0].cnf` for a Trusted Agent Provider root
+     * SD-JWT), returning a [DelegatedSdJwt].
+     *
+     * @param signingKey private key matching the `cnf` key of this SD-JWT.
+     * @param nonce the nonce, obtained from the verifier or next delegate.
+     * @param audience the audience, obtained from the verifier or next delegate.
+     * @param delegatePayloads one or more delegated payload entries to bind into `delegate_payload`.
+     * @param digestAlgorithm digest algorithm to use for `_sd_alg` and `delegate_payload`
+     *   disclosure digests; defaults to [Algorithm.SHA256].
+     * @param useIssuerJwtHash if `true`, binds using `issuer_jwt_hash` over the issuer-signed JWT
+     *   only so subsequent delegates may redact root disclosures; if `false` (default), binds using
+     *   `sd_hash` over this SD-JWT and its disclosures.
+     * @param type optional `typ` header override (`"kb+sd-jwt"`, `"kb-sd-jwt+kb"`, or
+     *   `"kb+sd-jwt+kb"`). When `null` (default), automatically selects `"kb-sd-jwt+kb"` if any
+     *   payload in [delegatePayloads] contains a `cnf` claim, or `"kb+sd-jwt"` otherwise.
+     * @param creationTime timestamp (`iat`) for the KB-SD-JWT.
+     * @param random [Random] source used for generating salts for clear payloads.
+     * @param saltSizeNumBits salt size in bits (at least 128 and a multiple of 8).
+     * @param additionalClaimBuilderAction optional builder to add extra claims (such as OpenID4VP
+     *   `transaction_data_hashes` or ISO 18013-5 transaction response claims) to the KB-SD-JWT
+     *   body.
+     * @return the resulting [DelegatedSdJwt].
+     * @throws IllegalArgumentException if [delegatePayloads] is empty, [signingKey] does not match
+     *   the `cnf` key, [type] is incompatible with `cnf` presence, extra claims collide with
+     *   reserved KB-SD-JWT claims, or any payload/disclosure is malformed.
+     * @throws CancellationException if the coroutine is cancelled.
+     */
+    @Throws(IllegalArgumentException::class, CancellationException::class)
+    suspend fun delegate(
+        signingKey: AsymmetricKey,
+        nonce: String,
+        audience: String,
+        delegatePayloads: List<DelegatePayload>,
+        digestAlgorithm: Algorithm = Algorithm.SHA256,
+        useIssuerJwtHash: Boolean = false,
+        type: String? = null,
+        creationTime: Instant = Clock.System.now(),
+        random: Random = Crypto.secureRandom,
+        saltSizeNumBits: Int = 128,
+        additionalClaimBuilderAction: JsonObjectBuilder.() -> Unit = {},
+    ): DelegatedSdJwt = DelegatedSdJwt.createFirstHop(
+        rootSdJwt = this,
+        signingKey = signingKey,
+        nonce = nonce,
+        audience = audience,
+        delegatePayloads = delegatePayloads,
+        digestAlgorithm = digestAlgorithm,
+        useIssuerJwtHash = useIssuerJwtHash,
+        type = type,
+        creationTime = creationTime,
+        random = random,
+        saltSizeNumBits = saltSizeNumBits,
+        additionalClaimBuilderAction = additionalClaimBuilderAction,
+    )
+
     companion object {
+        /**
+         * Returns `true` if [requestedPath] covers [revealedPath].
+         *
+         * A requested path covers a revealed path when [requestedPath] is a non-empty prefix of
+         * [revealedPath] (or has the same length) and every component matches (`JsonNull` matches
+         * any non-negative integer index, string keys match equal strings, and non-negative integer
+         * indices match equal integer indices).
+         *
+         * @param requestedPath the requested claim path pointer.
+         * @param revealedPath a concrete revealed claim path from [getRevealedClaims].
+         * @return `true` if [revealedPath] falls under [requestedPath], `false` otherwise.
+         */
+        fun requestedPathCovers(requestedPath: JsonArray, revealedPath: JsonArray): Boolean {
+            if (requestedPath.isEmpty() || requestedPath.size > revealedPath.size) {
+                return false
+            }
+            for (i in 0 until requestedPath.size) {
+                if (!sdJwtPathComponentMatches(target = revealedPath[i], pattern = requestedPath[i])) {
+                    return false
+                }
+            }
+            return true
+        }
+
         /**
          * Creates a [SdJwt] from compact serialization.
          *
          * @param compactSerialization the compact serialization of the SD-JWT.
          * @return a [SdJwt] instance.
+         * @throws IllegalArgumentException if the compact serialization is malformed or exceeds the
+         *   maximum JSON nesting depth.
          */
         suspend fun fromCompactSerialization(
             compactSerialization: String,
@@ -717,7 +1038,8 @@ class SdJwt private constructor(
             val body = jwtSplits[1]
             val signature = jwtSplits[2]
 
-            val jwtBody = Json.decodeFromString(JsonObject.serializer(), body.fromBase64Url().decodeToString())
+            checkJsonNestingDepth(header.fromBase64Url().decodeToString())
+            val jwtBody = Json.decodeFromStringBounded(JsonObject.serializer(), body.fromBase64Url().decodeToString())
             val digestAlg = jwtBody["_sd_alg"]?.let {
                 Algorithm.fromHashAlgorithmIdentifier(it.jsonPrimitive.content)
             } ?: Algorithm.SHA256
@@ -796,13 +1118,15 @@ class SdJwt private constructor(
             val bodyStr = jwtSplits[1]
 
             try {
-                Json.decodeFromString(JsonObject.serializer(), headerStr.fromBase64Url().decodeToString())
-            } catch (e: Throwable) {
+                Json.decodeFromStringBounded(JsonObject.serializer(), headerStr.fromBase64Url().decodeToString())
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 builder.addError("Failed to decode JWS header from base64url/JSON: ${e.message}")
             }
             try {
-                Json.decodeFromString(JsonObject.serializer(), bodyStr.fromBase64Url().decodeToString())
-            } catch (e: Throwable) {
+                Json.decodeFromStringBounded(JsonObject.serializer(), bodyStr.fromBase64Url().decodeToString())
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 builder.addError("Failed to decode JWS payload from base64url/JSON: ${e.message}")
             }
 
@@ -813,7 +1137,7 @@ class SdJwt private constructor(
 
             return try {
                 fromCompactSerialization(compactSerialization)
-            } catch (e: Throwable) {
+            } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 builder.addError("Failed to parse SD-JWT: ${e.message}")
                 null
@@ -832,6 +1156,94 @@ class SdJwt private constructor(
                 sb.append('~')
             }
             return sb.toString()
+        }
+
+        /**
+         * Resolves RFC 9901 selective disclosures inside [jsonObject].
+         *
+         * Each disclosure string in [disclosures] is hashed with [digestAlgorithm] and matched
+         * against `_sd` and `{"...": digest}` placeholders inside [jsonObject] recursively. Every
+         * disclosure in [disclosures] must be referenced exactly once, and when
+         * [allowUnresolvedDigests] is `false` (the default), every digest inside [jsonObject] must
+         * resolve to a disclosure in [disclosures].
+         *
+         * @param jsonObject the JSON object containing `_sd` or `{"...": digest}` placeholders.
+         * @param disclosures base64url-encoded RFC 9901 disclosure strings.
+         * @param digestAlgorithm the digest algorithm used to hash [disclosures].
+         * @param allowUnresolvedDigests whether digests without a matching disclosure are
+         *   permitted as decoy or undisclosed entries; defaults to `false`.
+         * @return the resolved [JsonObject] with disclosures expanded and `_sd` / `_sd_alg`
+         *   removed.
+         * @throws IllegalArgumentException if any disclosure is empty, contains `~`, duplicated,
+         *   malformed, unreferenced, or referenced more than once, if maximum nesting depth is
+         *   exceeded, or if [allowUnresolvedDigests] is `false` and a digest in [jsonObject] has
+         *   no matching disclosure.
+         * @throws CancellationException if the coroutine is cancelled.
+         */
+        @Throws(IllegalArgumentException::class, CancellationException::class)
+        suspend fun resolveDisclosures(
+            jsonObject: JsonObject,
+            disclosures: List<String>,
+            digestAlgorithm: Algorithm = Algorithm.SHA256,
+            allowUnresolvedDigests: Boolean = false,
+        ): JsonObject {
+            val htds = mutableMapOf<String, String>()
+            for (disclosureString in disclosures) {
+                require(disclosureString.isNotEmpty() && '~' !in disclosureString) {
+                    "Disclosure cannot be empty or contain '~'"
+                }
+                val hash = Crypto.digest(digestAlgorithm, disclosureString.encodeToByteArray()).toBase64Url()
+                require(htds.put(hash, disclosureString) == null) {
+                    "Duplicate disclosure in disclosure list"
+                }
+            }
+            val referencedDisclosureStrings = mutableSetOf<String>()
+            val seenDigests = mutableSetOf<String>()
+            val resolved = processObject(
+                obj = jsonObject,
+                hashToDisclosureString = htds,
+                path = mutableListOf(),
+                depth = 1,
+                seenDigests = seenDigests,
+                allowUnresolvedDigests = allowUnresolvedDigests,
+                enforceTopLevelClaimRestrictions = false,
+                visitor = { _, _, disclosure, _ ->
+                    if (disclosure != null && !referencedDisclosureStrings.add(disclosure)) {
+                        throw IllegalArgumentException("Disclosure referenced more than once")
+                    }
+                }
+            )
+            require(referencedDisclosureStrings.size == htds.size) {
+                "Contains unreferenced disclosures (referenced ${referencedDisclosureStrings.size} of ${htds.size})"
+            }
+            return resolved
+        }
+
+        internal suspend fun applyDisclosureMetadata(
+            claims: JsonObject,
+            disclosureMetadata: DisclosureMetadata,
+            digestAlgorithm: Algorithm,
+            random: Random,
+            saltSizeNumBits: Int,
+            disclosures: MutableList<JsonArray>,
+        ): JsonObject {
+            require("_sd" !in claims) {
+                "Cannot include '_sd' claim when supplying explicit DisclosureMetadata"
+            }
+            require("cnf" !in disclosureMetadata.claimNames) {
+                "Claim 'cnf' cannot be selectively disclosed"
+            }
+            return buildJsonObject {
+                mergeAndDiscloseJsonObject(
+                    disclosures = disclosures,
+                    claims = claims,
+                    digestAlgorithm = digestAlgorithm,
+                    random = random,
+                    saltSizeNumBits = saltSizeNumBits,
+                    explicitMetadata = disclosureMetadata,
+                    keepCnfClear = true,
+                )
+            }
         }
 
         /**
@@ -865,7 +1277,7 @@ class SdJwt private constructor(
             return createFromMetadata(
                 issuerKey = issuerKey,
                 kbKey = kbKey,
-                claims = Json.decodeFromString<JsonObject>(claims),
+                claims = Json.decodeFromStringBounded(JsonObject.serializer(), claims),
                 digestAlgorithm = digestAlgorithm,
                 random = random,
                 saltSizeNumBits = saltSizeNumBits,
@@ -935,15 +1347,28 @@ class SdJwt private constructor(
             claims: JsonObject,
             digestAlgorithm: Algorithm,
             random: Random,
-            saltSizeNumBits: Int
+            saltSizeNumBits: Int,
+            explicitMetadata: DisclosureMetadata? = null,
+            keepCnfClear: Boolean = false,
+            depth: Int = 1,
         ): JsonObjectBuilder {
+            if (depth > DEFAULT_MAX_JSON_DEPTH) {
+                throw IllegalArgumentException(
+                    "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
+                )
+            }
 
-            val disclosureMetadata = claims["_sd"]?.jsonObject?.toDisclosureMetadata()
+            val disclosureMetadata = explicitMetadata ?: claims["_sd"]?.jsonObject?.toDisclosureMetadata()
 
             val claimDisclosures = mutableListOf<JsonArray>()
 
             for (claim in claims) {
-                if(claim.key == "_sd") continue
+                if (claim.key == "_sd") continue
+
+                if (keepCnfClear && claim.key == "cnf") {
+                    put(claim.key, claim.value)
+                    continue
+                }
 
                 val updatedClaimValue = claim.value.extractDisclosures(
                     claim.key,
@@ -951,7 +1376,8 @@ class SdJwt private constructor(
                     disclosureMetadata,
                     digestAlgorithm,
                     random,
-                    saltSizeNumBits
+                    saltSizeNumBits,
+                    depth,
                 )
                 if (disclosureMetadata.isClaimSelectivelyDisclosable(claim.key)) {
                     val disclosure = updatedClaimValue.toClaimDisclosure(
@@ -976,29 +1402,37 @@ class SdJwt private constructor(
             disclosureMetadata: DisclosureMetadata?,
             digestAlgorithm: Algorithm,
             random: Random,
-            saltSizeNumBits: Int
+            saltSizeNumBits: Int,
+            depth: Int = 1,
         ): JsonElement {
             return when (this) {
                 is JsonPrimitive -> this
                 is JsonObject -> buildJsonObject {
                     mergeAndDiscloseJsonObject(
-                        disclosures,
-                        this@extractDisclosures,
-                        digestAlgorithm,
-                        random,
-                        saltSizeNumBits
+                        disclosures = disclosures,
+                        claims = this@extractDisclosures,
+                        digestAlgorithm = digestAlgorithm,
+                        random = random,
+                        saltSizeNumBits = saltSizeNumBits,
+                        depth = depth + 1,
                     )
                 }
                 is JsonArray -> {
+                    if (depth + 1 > DEFAULT_MAX_JSON_DEPTH) {
+                        throw IllegalArgumentException(
+                            "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
+                        )
+                    }
                     JsonArray(
                         this.jsonArray.mapIndexed { index, element ->
                             val claimValue = element.extractDisclosures(
-                                claimName,
-                                disclosures,
-                                disclosureMetadata,
-                                digestAlgorithm,
-                                random,
-                                saltSizeNumBits
+                                claimName = claimName,
+                                disclosures = disclosures,
+                                disclosureMetadata = disclosureMetadata,
+                                digestAlgorithm = digestAlgorithm,
+                                random = random,
+                                saltSizeNumBits = saltSizeNumBits,
+                                depth = depth + 1,
                             )
                             if (disclosureMetadata.isIndexSelectivelyDisclosable(
                                     claimName,
@@ -1053,8 +1487,8 @@ class SdJwt private constructor(
             return create(
                 issuerKey = issuerKey,
                 kbKey = kbKey,
-                claims = Json.decodeFromString<JsonObject>(claims),
-                nonSdClaims = Json.decodeFromString<JsonObject>(nonSdClaims),
+                claims = Json.decodeFromStringBounded(JsonObject.serializer(), claims),
+                nonSdClaims = Json.decodeFromStringBounded(JsonObject.serializer(), nonSdClaims),
                 digestAlgorithm = digestAlgorithm,
                 random = random,
                 saltSizeNumBits = saltSizeNumBits,
@@ -1122,7 +1556,8 @@ class SdJwt private constructor(
                         saltSizeNumBits = saltSizeNumBits,
                         digestAlg = digestAlgorithm,
                         claimName = claim.key,
-                        claimValue = claim.value
+                        claimValue = claim.value,
+                        depth = 2,
                     )
                 }
                 if (hashes.isNotEmpty()) {
@@ -1154,7 +1589,8 @@ private suspend fun insertClaim(
     saltSizeNumBits: Int,
     digestAlg: Algorithm,
     claimName: String?,
-    claimValue: JsonElement
+    claimValue: JsonElement,
+    depth: Int = 2,
 ) {
     if (claimValue is JsonPrimitive) {
         val disclosure = buildJsonArray {
@@ -1167,6 +1603,11 @@ private suspend fun insertClaim(
         disclosures.add(disclosure)
         hashes.add(hash)
     } else if (claimValue is JsonObject) {
+        if (depth > DEFAULT_MAX_JSON_DEPTH) {
+            throw IllegalArgumentException(
+                "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
+            )
+        }
         val subClaimHashes = mutableListOf<String>()
         for ((subClaimName, subClaimValue) in claimValue.entries) {
             insertClaim(
@@ -1176,7 +1617,8 @@ private suspend fun insertClaim(
                 saltSizeNumBits = saltSizeNumBits,
                 digestAlg = digestAlg,
                 claimName = subClaimName,
-                claimValue = subClaimValue
+                claimValue = subClaimValue,
+                depth = depth + 1,
             )
         }
         val mappedClaimValue = buildJsonObject {
@@ -1196,6 +1638,11 @@ private suspend fun insertClaim(
         disclosures.add(disclosure)
         hashes.add(hash)
     } else if (claimValue is JsonArray) {
+        if (depth > DEFAULT_MAX_JSON_DEPTH) {
+            throw IllegalArgumentException(
+                "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
+            )
+        }
         val mappedClaimValue = buildJsonArray {
             for (arrayElemValue in claimValue) {
                 val subClaimHashes = mutableListOf<String>()
@@ -1206,7 +1653,8 @@ private suspend fun insertClaim(
                     saltSizeNumBits = saltSizeNumBits,
                     digestAlg = digestAlg,
                     claimName = null,
-                    claimValue = arrayElemValue
+                    claimValue = arrayElemValue,
+                    depth = depth + 1,
                 )
                 addJsonObject {
                     put("...", JsonPrimitive(subClaimHashes[0]))
@@ -1225,7 +1673,7 @@ private suspend fun insertClaim(
     }
 }
 
-private fun Random.getRandomSalt(
+internal fun Random.getRandomSalt(
     saltSizeNumBits: Int,
 ): String {
     val bytes = ByteArray(saltSizeNumBits/8)
@@ -1234,19 +1682,63 @@ private fun Random.getRandomSalt(
 }
 
 // From SD-JWT spec 9.7.  Selectively-Disclosable Validity Claims
-private val CLAIMS_THAT_CANNOT_BE_DISCLOSED = setOf("iss", "exp", "nbf", "cnf", "aud")
+internal val CLAIMS_THAT_CANNOT_BE_DISCLOSED = setOf("iss", "exp", "nbf", "cnf", "aud")
+
+private fun sdJwtPathComponentMatches(target: JsonElement, pattern: JsonElement): Boolean {
+    if (pattern is JsonNull) {
+        // null matches all elements of array(s) (non-negative integer indices)
+        return target is JsonPrimitive && !target.isString && (target.longOrNull?.let { it >= 0 } == true)
+    }
+    if (pattern is JsonPrimitive && target is JsonPrimitive) {
+        if (pattern.isString != target.isString) {
+            return false
+        }
+        return if (pattern.isString) {
+            pattern.content == target.content
+        } else {
+            val patternIndex = pattern.longOrNull
+            val targetIndex = target.longOrNull
+            patternIndex != null && targetIndex != null && patternIndex >= 0 && patternIndex == targetIndex
+        }
+    }
+    return false
+}
 
 private fun process(
     elem: JsonElement,
     hashToDisclosureString: Map<String, String>,
-    path: List<JsonElement>,
+    path: MutableList<JsonElement>,
+    depth: Int = 1,
     seenDigests: MutableSet<String>? = null,
-    visitor: (path: JsonArray, value: JsonElement, disclosureString: String?) -> Unit,
+    allowUnresolvedDigests: Boolean = true,
+    enforceTopLevelClaimRestrictions: Boolean = true,
+    insideDisclosure: Boolean = false,
+    visitor: (path: JsonArray, value: JsonElement, disclosureString: String?, insideDisclosure: Boolean) -> Unit,
 ): JsonElement {
     val processedElem = if (elem is JsonObject) {
-        processObject(elem, hashToDisclosureString, path, seenDigests, visitor)
+        processObject(
+            obj = elem,
+            hashToDisclosureString = hashToDisclosureString,
+            path = path,
+            depth = depth + 1,
+            seenDigests = seenDigests,
+            allowUnresolvedDigests = allowUnresolvedDigests,
+            enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+            insideDisclosure = insideDisclosure,
+            visitor = visitor,
+        )
     } else if (elem is JsonArray) {
-        processArray(elem, hashToDisclosureString, path, seenDigests, visitor)
+        processArray(
+            array = elem,
+            hashToDisclosureString = hashToDisclosureString,
+            path = path,
+            depth = depth + 1,
+            seenDigests = seenDigests,
+            allowUnresolvedDigests = allowUnresolvedDigests,
+            enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+            insideDisclosure = insideDisclosure,
+            visitor = visitor,
+        )
     } else {
         elem
     }
@@ -1256,10 +1748,19 @@ private fun process(
 private fun processObject(
     obj: JsonObject,
     hashToDisclosureString: Map<String, String>,
-    path: List<JsonElement>,
+    path: MutableList<JsonElement>,
+    depth: Int = 1,
     seenDigests: MutableSet<String>? = null,
-    visitor: (path: JsonArray, value: JsonElement, disclosureString: String?) -> Unit,
+    allowUnresolvedDigests: Boolean = true,
+    enforceTopLevelClaimRestrictions: Boolean = true,
+    insideDisclosure: Boolean = false,
+    visitor: (path: JsonArray, value: JsonElement, disclosureString: String?, insideDisclosure: Boolean) -> Unit,
 ): JsonObject {
+    if (depth > DEFAULT_MAX_JSON_DEPTH) {
+        throw IllegalArgumentException(
+            "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
+        )
+    }
     return buildJsonObject {
         val presentClaimNames = mutableSetOf<String>()
         for (claimName in obj.keys) {
@@ -1270,9 +1771,26 @@ private fun processObject(
             } else {
                 presentClaimNames.add(claimName)
                 val claimValue = obj[claimName]!!
-                val subPath = path + JsonPrimitive(claimName)
-                visitor(JsonArray(subPath), claimValue, null)
-                put(claimName, process(claimValue, hashToDisclosureString, subPath, seenDigests, visitor))
+                path.add(JsonPrimitive(claimName))
+                try {
+                    visitor(JsonArray(path.toList()), claimValue, null, insideDisclosure)
+                    put(
+                        claimName,
+                        process(
+                            elem = claimValue,
+                            hashToDisclosureString = hashToDisclosureString,
+                            path = path,
+                            depth = depth,
+                            seenDigests = seenDigests,
+                            allowUnresolvedDigests = allowUnresolvedDigests,
+                            enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+                            insideDisclosure = insideDisclosure,
+                            visitor = visitor,
+                        )
+                    )
+                } finally {
+                    path.removeAt(path.lastIndex)
+                }
             }
         }
 
@@ -1295,8 +1813,12 @@ private fun processObject(
         }
         for (ed in embeddedDigests) {
             val disclosureString = hashToDisclosureString[ed]
-            if (disclosureString != null) {
-                val disclosure = Json.decodeFromString(
+            if (disclosureString == null) {
+                if (!allowUnresolvedDigests) {
+                    throw IllegalArgumentException("Digest '$ed' has no matching disclosure")
+                }
+            } else {
+                val disclosure = Json.decodeFromStringBounded(
                     JsonArray.serializer(),
                     disclosureString.fromBase64Url().decodeToString()
                 ).jsonArray
@@ -1318,15 +1840,35 @@ private fun processObject(
                 if (claimName == "_sd" || claimName == "..." || claimName == "_sd_alg") {
                     throw IllegalArgumentException("Illegal disclosure claim name")
                 }
-                if (path.isEmpty() && claimName in CLAIMS_THAT_CANNOT_BE_DISCLOSED) {
+                if (enforceTopLevelClaimRestrictions &&
+                    path.isEmpty() &&
+                    claimName in CLAIMS_THAT_CANNOT_BE_DISCLOSED
+                ) {
                     throw IllegalArgumentException("Claim '$claimName' cannot be selectively disclosed")
                 }
                 if (!presentClaimNames.add(claimName)) {
                     throw IllegalArgumentException("Claim $claimName already exists")
                 }
-                val subPath = path + JsonPrimitive(claimName)
-                visitor(JsonArray(subPath), claimValue, disclosureString)
-                put(claimName, process(claimValue, hashToDisclosureString, subPath, seenDigests, visitor))
+                path.add(JsonPrimitive(claimName))
+                try {
+                    visitor(JsonArray(path.toList()), claimValue, disclosureString, true)
+                    put(
+                        claimName,
+                        process(
+                            elem = claimValue,
+                            hashToDisclosureString = hashToDisclosureString,
+                            path = path,
+                            depth = depth,
+                            seenDigests = seenDigests,
+                            allowUnresolvedDigests = allowUnresolvedDigests,
+                            enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+                            insideDisclosure = true,
+                            visitor = visitor,
+                        )
+                    )
+                } finally {
+                    path.removeAt(path.lastIndex)
+                }
             }
         }
     }
@@ -1335,10 +1877,19 @@ private fun processObject(
 private fun processArray(
     array: JsonArray,
     hashToDisclosureString: Map<String, String>,
-    path: List<JsonElement>,
+    path: MutableList<JsonElement>,
+    depth: Int = 1,
     seenDigests: MutableSet<String>? = null,
-    visitor: (path: JsonArray, value: JsonElement, disclosureString: String?) -> Unit,
+    allowUnresolvedDigests: Boolean = true,
+    enforceTopLevelClaimRestrictions: Boolean = true,
+    insideDisclosure: Boolean = false,
+    visitor: (path: JsonArray, value: JsonElement, disclosureString: String?, insideDisclosure: Boolean) -> Unit,
 ): JsonArray {
+    if (depth > DEFAULT_MAX_JSON_DEPTH) {
+        throw IllegalArgumentException(
+            "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
+        )
+    }
     return buildJsonArray {
         for (n in IntRange(0, array.size - 1)) {
             var claimValue = array[n]
@@ -1352,8 +1903,12 @@ private fun processArray(
                     throw IllegalArgumentException("Duplicate digest '$digest' in SD-JWT")
                 }
                 val disclosureString = hashToDisclosureString[digest]
-                if (disclosureString != null) {
-                    val disclosure = Json.decodeFromString(
+                if (disclosureString == null) {
+                    if (!allowUnresolvedDigests) {
+                        throw IllegalArgumentException("Digest '$digest' has no matching disclosure")
+                    }
+                } else {
+                    val disclosure = Json.decodeFromStringBounded(
                         JsonArray.serializer(),
                         disclosureString.fromBase64Url().decodeToString()
                     ).jsonArray
@@ -1367,14 +1922,46 @@ private fun processArray(
                         throw IllegalArgumentException("Disclosure salt must be a string")
                     }
                     claimValue = disclosure[1]
-                    val subPath = path + JsonPrimitive(n)
-                    visitor(JsonArray(subPath), claimValue, disclosureString)
-                    add(process(claimValue, hashToDisclosureString, subPath, seenDigests, visitor))
+                    path.add(JsonPrimitive(n))
+                    try {
+                        visitor(JsonArray(path.toList()), claimValue, disclosureString, true)
+                        add(
+                            process(
+                                elem = claimValue,
+                                hashToDisclosureString = hashToDisclosureString,
+                                path = path,
+                                depth = depth,
+                                seenDigests = seenDigests,
+                                allowUnresolvedDigests = allowUnresolvedDigests,
+                                enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+                                insideDisclosure = true,
+                                visitor = visitor,
+                            )
+                        )
+                    } finally {
+                        path.removeAt(path.lastIndex)
+                    }
                 }
             } else {
-                val subPath = path + JsonPrimitive(n)
-                visitor(JsonArray(subPath), claimValue, null)
-                add(process(claimValue, hashToDisclosureString, subPath, seenDigests, visitor))
+                path.add(JsonPrimitive(n))
+                try {
+                    visitor(JsonArray(path.toList()), claimValue, null, insideDisclosure)
+                    add(
+                        process(
+                            elem = claimValue,
+                            hashToDisclosureString = hashToDisclosureString,
+                            path = path,
+                            depth = depth,
+                            seenDigests = seenDigests,
+                            allowUnresolvedDigests = allowUnresolvedDigests,
+                            enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
+                            insideDisclosure = insideDisclosure,
+                            visitor = visitor,
+                        )
+                    )
+                } finally {
+                    path.removeAt(path.lastIndex)
+                }
             }
         }
     }
@@ -1383,10 +1970,16 @@ private fun processArray(
 private fun collectChildDisclosureHashes(
     element: JsonElement,
     parentDisclosureString: String,
-    disclosureHashIncludedInDisclosureString: MutableMap<String, String>
+    disclosureHashIncludedInDisclosureString: MutableMap<String, String>,
+    depth: Int,
 ) {
     when (element) {
         is JsonObject -> {
+            if (depth > DEFAULT_MAX_JSON_DEPTH) {
+                throw IllegalArgumentException(
+                    "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
+                )
+            }
             if (element.size == 1 && element.containsKey("...")) {
                 val digest = element["..."]
                 if (digest is JsonPrimitive && digest.isString) {
@@ -1406,18 +1999,25 @@ private fun collectChildDisclosureHashes(
                         collectChildDisclosureHashes(
                             element = value,
                             parentDisclosureString = parentDisclosureString,
-                            disclosureHashIncludedInDisclosureString = disclosureHashIncludedInDisclosureString
+                            disclosureHashIncludedInDisclosureString = disclosureHashIncludedInDisclosureString,
+                            depth = depth + 1,
                         )
                     }
                 }
             }
         }
         is JsonArray -> {
+            if (depth > DEFAULT_MAX_JSON_DEPTH) {
+                throw IllegalArgumentException(
+                    "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
+                )
+            }
             for (item in element) {
                 collectChildDisclosureHashes(
                     element = item,
                     parentDisclosureString = parentDisclosureString,
-                    disclosureHashIncludedInDisclosureString = disclosureHashIncludedInDisclosureString
+                    disclosureHashIncludedInDisclosureString = disclosureHashIncludedInDisclosureString,
+                    depth = depth + 1,
                 )
             }
         }

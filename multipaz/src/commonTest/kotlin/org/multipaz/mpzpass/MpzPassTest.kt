@@ -1306,7 +1306,9 @@ class MpzPassTest {
         harness.initialize()
         val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(9, 9, 9)) }
 
-        for (alg in listOf(Algorithm.ML_DSA_44, Algorithm.RS256_2048)) {
+        val mlDsaAlg = listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87)
+            .firstOrNull { it in Crypto.supportedMlDsaAlgorithms }
+        for (alg in listOfNotNull(mlDsaAlg, Algorithm.RS256_2048)) {
             // 1. Key-bound ISO mdoc export + CBOR round-trip + import + presentation
             val mdocDoc = harness.documentStore.createDocument(
                 displayName = "Driving license ($alg)",
@@ -1407,6 +1409,41 @@ class MpzPassTest {
                 checkAudience = { it == "https://verifier.example.com" },
                 checkCreationTime = { true }
             )
+        }
+    }
+
+    @Test
+    fun testFromDataItemMaxDecompressedSize() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+
+        val mdocDoc = harness.documentStore.createDocument(
+            displayName = "Driving license specimen",
+            typeDisplayName = "Utopia driving license",
+        )
+        val mdocCred = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
+            document = mdocDoc,
+            secureArea = harness.softwareSecureArea,
+            createKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256),
+            dsKey = harness.dsKey,
+            signedAt = harness.signedAt,
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil,
+            expectedUpdate = null,
+            domain = "mdoc",
+        )
+        mdocDoc.edit { provisioned = true }
+
+        val pass = mdocCred.exportToMpzPass()
+        val encoded = Cbor.decode(Cbor.encode(pass.toDataItem()))
+        val decompressedSize = encoded.asArray[1].asBstr.inflate().size
+
+        assertEquals(pass, MpzPass.fromDataItem(encoded, maxDecompressedSize = decompressedSize))
+        assertFailsWith<IllegalArgumentException> {
+            MpzPass.fromDataItem(encoded, maxDecompressedSize = decompressedSize - 1)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            MpzPass.fromDataItem(encoded, maxDecompressedSize = -1)
         }
     }
 }

@@ -54,7 +54,8 @@ data class EventPresentmentData(
                 requestedDocuments.add(EventPresentmentDataDocument(
                     documentId = match.credential.document.identifier,
                     documentName = match.credential.document.displayName,
-                    claims = match.claims
+                    claims = match.claims,
+                    additionalDisclosedClaims = match.additionalDisclosedClaims,
                 ))
             }
 

@@ -17,6 +17,7 @@ import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.openid.dcql.DcqlCredentialQuery
 import org.multipaz.openid.dcql.DcqlQuery
 import org.multipaz.request.JsonRequestedClaim
+import org.multipaz.util.parseToJsonElementBounded
 
 /**
  * Helper object that organizes verified presentation response, so that presentation
@@ -50,7 +51,7 @@ class DcqlProcessedResponse(
     val credentials: Map<String, Credential>
 
     init {
-        val dcqlJson = Json.parseToJsonElement(dcql).jsonObject
+        val dcqlJson = Json.parseToJsonElementBounded(dcql).jsonObject
         val dcqlQuery = DcqlQuery.fromJson(dcqlJson)
         val credQueryById = dcqlQuery.credentialQueries.associateBy { it.id }
         multipleQueryIds = dcqlQuery.credentialQueries.filter { it.multiple }.map { it.id }.toSet()

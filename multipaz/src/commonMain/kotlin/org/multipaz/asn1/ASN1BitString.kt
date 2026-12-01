@@ -11,7 +11,7 @@ class ASN1BitString(
 
     constructor(booleanValues: BooleanArray):
             this(
-                if (booleanValues.size == 0) 0 else (8 - (booleanValues.size % 8)),
+                if (booleanValues.isEmpty()) 0 else (8 - (booleanValues.size % 8)) % 8,
                 encodeBooleans(booleanValues)
             )
 
@@ -21,9 +21,10 @@ class ASN1BitString(
         builder.appendByteArray(value)
     }
 
-    override fun equals(other: Any?): Boolean = other is ASN1BitString && other.value contentEquals value
+    override fun equals(other: Any?): Boolean =
+        other is ASN1BitString && other.numUnusedBits == numUnusedBits && other.value contentEquals value
 
-    override fun hashCode(): Int = value.contentHashCode()
+    override fun hashCode(): Int = 31 * numUnusedBits + value.contentHashCode()
 
     override fun toString(): String {
         return "ASN1BitString(${renderBitString()})"
@@ -86,8 +87,22 @@ class ASN1BitString(
         }
 
         fun parse(content: ByteArray): ASN1BitString {
-            val numUnusedBits = content[0].toInt()
-            val encodedBits = content.sliceArray(IntRange(1, content.size - 1))
+            require(content.isNotEmpty()) { "BIT STRING content must not be empty" }
+            val numUnusedBits = content[0].toInt() and 0xff
+            require(numUnusedBits in 0..7) {
+                "BIT STRING unused bits must be in 0..7, got $numUnusedBits"
+            }
+            val encodedBits = content.copyOfRange(1, content.size)
+            if (encodedBits.isEmpty()) {
+                require(numUnusedBits == 0) {
+                    "Empty BIT STRING must have 0 unused bits, got $numUnusedBits"
+                }
+            } else if (numUnusedBits > 0) {
+                val unusedMask = (1 shl numUnusedBits) - 1
+                require((encodedBits.last().toInt() and unusedMask) == 0) {
+                    "BIT STRING has non-zero unused trailing bits"
+                }
+            }
             return ASN1BitString(numUnusedBits, encodedBits)
         }
     }
