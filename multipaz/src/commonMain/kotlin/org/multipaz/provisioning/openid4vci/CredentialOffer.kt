@@ -9,8 +9,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.provisioning.SecretCodeRequest
 import org.multipaz.util.Logger
 import org.multipaz.util.parseToJsonElementBounded
@@ -75,7 +75,8 @@ internal sealed class CredentialOffer {
          * a [CredentialOffer].
          */
         suspend fun parseCredentialOffer(
-            offerUri: String
+            offerUri: String,
+            httpClient: HttpClient,
         ): CredentialOffer {
             try {
                 Logger.d(TAG, "Parsing credential offer from URI: $offerUri")
@@ -85,7 +86,7 @@ internal sealed class CredentialOffer {
                     val url = params["credential_offer_uri"]
                         ?: throw IllegalStateException("Neither 'credential_offer' nor 'credential_offer_uri' are given")
                     Logger.d(TAG, "Fetching credential offer from URI: $url")
-                    val response = HttpClient().get(url) {}
+                    val response = httpClient.get(url) {}
                     if (response.status != HttpStatusCode.OK) {
                         throw IllegalStateException("Error retrieving '$url'")
                     }
@@ -105,13 +106,29 @@ internal sealed class CredentialOffer {
         fun parseJson(json: JsonObject): CredentialOffer {
             val credentialIssuerUri = json.string("credential_issuer")
             val credentialConfigurationIds = json.array("credential_configuration_ids")
+            if (credentialConfigurationIds.isEmpty()) {
+                throw IllegalStateException("Credential offer: 'credential_configuration_ids' must not be empty")
+            }
+            for (element in credentialConfigurationIds) {
+                if (element !is JsonPrimitive || !element.isString || element.content.isEmpty()) {
+                    throw IllegalStateException(
+                        "Credential offer: 'credential_configuration_ids' elements must be non-empty strings"
+                    )
+                }
+            }
             // Right now only use the first configuration id
-            val credentialConfigurationId = credentialConfigurationIds[0].jsonPrimitive.content
+            val credentialConfigurationId = (credentialConfigurationIds[0] as JsonPrimitive).content
             // TODO: Out-of-spec extension from unmerged OpenID4VCI PR #476
             //  (https://github.com/openid/OpenID4VCI/pull/476) used by https://digital-credentials.dev.
             //  Remove or update once OpenID4VCI over Digital Credentials API is standardized.
             val credentialIssuerMetadata = json.objOrNull("credential_issuer_metadata")
             val authorizationServerMetadata = json.objOrNull("authorization_server_metadata")
+            if (authorizationServerMetadata != null && credentialIssuerMetadata == null) {
+                throw IllegalStateException(
+                    "Credential offer: 'authorization_server_metadata' must not be present without " +
+                        "'credential_issuer_metadata'"
+                )
+            }
             if (!json.containsKey("grants")) {
                 return Grantless(
                     issuerUri = credentialIssuerUri,

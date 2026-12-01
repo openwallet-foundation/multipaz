@@ -10,11 +10,26 @@ import org.multipaz.provisioning.ProvisioningMetadata
 object OpenID4VCI {
     /**
      * Creates [ProvisioningClient] for Openid4Vci from a credential offer.
+     *
+     * @param offerUri credential offer URI (e.g. `openid-credential-offer://...`).
+     * @param clientPreferences OpenID4VCI client parameters.
+     * @param origin verified caller origin from a trusted platform mechanism (such as the W3C
+     *   Digital Credentials API), or `null` for untrusted sources (such as QR codes or deep
+     *   links). Out-of-spec inline `credential_issuer_metadata` and `authorization_server_metadata`
+     *   in the offer are only used when [origin] matches the issuer / authorization server origin
+     *   and are never written to the shared issuer metadata cache; otherwise standard `.well-known`
+     *   discovery is performed.
+     * @return new [ProvisioningClient].
      */
     suspend fun createClientFromOffer(
         offerUri: String,
-        clientPreferences: OpenID4VCIClientPreferences
-    ): ProvisioningClient = OpenID4VCIProvisioningClient.createFromOffer(offerUri, clientPreferences)
+        clientPreferences: OpenID4VCIClientPreferences,
+        origin: String? = null,
+    ): ProvisioningClient = OpenID4VCIProvisioningClient.createFromOffer(
+        offerUri = offerUri,
+        clientPreferences = clientPreferences,
+        origin = origin,
+    )
 
     /**
      * Creates [ProvisioningClient] for Openid4Vci from the issuer configuration.

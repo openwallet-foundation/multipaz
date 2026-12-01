@@ -12,7 +12,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import org.multipaz.crypto.Algorithm
 import org.multipaz.openid.claim.OpenID4VCIClaimDescription
@@ -41,7 +40,7 @@ internal open class JsonParsing(val source: String) {
         val availableCoseSet = available
             .filterIsInstance<JsonPrimitive>()
             .filter { !it.isString }
-            .map { it.content.toInt() }
+            .mapNotNull { it.intOrNull }
             .toSet()
         return clientPreferences.signingAlgorithms.firstOrNull {
             val cose = it.coseAlgorithmIdentifier
@@ -53,7 +52,7 @@ internal open class JsonParsing(val source: String) {
 
     fun JsonObject.string(name: String): String {
         val value = this[name]
-        if (value !is JsonPrimitive) {
+        if (value !is JsonPrimitive || !value.isString) {
             throw IllegalStateException("$source: $name must be a string")
         }
         return value.content
@@ -61,7 +60,10 @@ internal open class JsonParsing(val source: String) {
 
     fun JsonObject.stringOrNull(name: String): String? {
         val value = this[name] ?: return null
-        if (value !is JsonPrimitive) {
+        if (value is JsonNull) {
+            return null
+        }
+        if (value !is JsonPrimitive || !value.isString) {
             throw IllegalStateException("$source: $name must be a string")
         }
         return value.content
@@ -193,10 +195,10 @@ internal open class JsonParsing(val source: String) {
             val localeText = if (locale == null) {
                 "unknown"
             } else {
-                if (locale !is JsonPrimitive) {
+                if (locale !is JsonPrimitive || !locale.isString) {
                     throw IllegalStateException("Invalid display object in metadata")
                 }
-                locale.jsonPrimitive.content
+                locale.content
             }
             // TODO: we only do exact locale matches now, that's too restrictive
             val index = clientPreferences.locales.indexOf(localeText)
