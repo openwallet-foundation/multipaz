@@ -20,7 +20,13 @@ abstract class BaseStorage(val clock: Clock): Storage {
     // and others are not). Otherwise we keep original table case for clarity.
     private val tableMap = mutableMapOf<String, TableEntry>()
 
-    override suspend fun getTable(spec: StorageTableSpec): StorageTable {
+    override suspend fun getTable(spec: StorageTableSpec): StorageTable =
+        getTable(spec) { it }
+
+    internal suspend fun getTable(
+        spec: StorageTableSpec,
+        wrapOldTableForUpgrade: (BaseStorageTable) -> BaseStorageTable
+    ): StorageTable {
         if (spec.name.length > MAX_TABLE_NAME_LENGTH) {
             throw IllegalArgumentException("Table name is too long")
         }
@@ -47,7 +53,7 @@ abstract class BaseStorage(val clock: Clock): Storage {
                 existing.table
             } else {
                 // Known table that needs to be upgraded
-                spec.schemaUpgrade(existing.table)
+                spec.schemaUpgrade(wrapOldTableForUpgrade(existing.table))
                 val upgradedTable = createTable(spec)
                 tableMap[spec.name.lowercase()] = TableEntry(upgradedTable, spec)
                 schemaTable!!.update(key = spec.name, data = spec.encodeToByteString())
@@ -66,6 +72,19 @@ abstract class BaseStorage(val clock: Clock): Storage {
             tableMap.values.map { it.table }
         }
     }
+
+    /**
+     * Returns the names of all user tables currently registered in this [BaseStorage] instance,
+     * excluding the internal [SchemaTableSpec] table.
+     */
+    internal suspend fun userTableNames(): Set<String> =
+        enumerateTables().map { it.spec.name }.filter { it != SchemaTableSpec.name }.toSet()
+
+    /**
+     * Best-effort hook allowing SQLite-backed implementations to overwrite or vacuum deleted pages
+     * and truncate WAL files after sensitive plaintext data has been migrated or purged.
+     */
+    internal open suspend fun scrubDeletedData() {}
 
     /**
      * API for the derived classes to be able to initialize newly created [BaseStorage] with
