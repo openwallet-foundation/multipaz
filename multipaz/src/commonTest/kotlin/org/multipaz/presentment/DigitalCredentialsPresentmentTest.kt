@@ -53,11 +53,14 @@ import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.RsaPublicKey
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509KeyUsage
+import org.multipaz.crypto.buildX509Cert
 import org.multipaz.document.Document
 import org.multipaz.document.DocumentBadge
 import org.multipaz.document.DocumentStore
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
+import org.multipaz.documenttype.SdJwtDelegation
 import org.multipaz.documenttype.TransactionType
 import org.multipaz.documenttype.TransactionUserInput
 import org.multipaz.documenttype.knowntypes.PaymentTransaction
@@ -74,7 +77,11 @@ import org.multipaz.mdoc.request.DocumentSet
 import org.multipaz.mdoc.request.TransactionsInfo
 import org.multipaz.mdoc.request.UseCase
 import org.multipaz.mdoc.request.buildDeviceRequest
+import org.multipaz.mdoc.request.DeviceRequest
+import org.multipaz.mdoc.request.EncryptionParameters
 import org.multipaz.mdoc.response.DeviceResponse
+import org.multipaz.mdoc.response.EncryptedDocumentsPlaintext
+import org.multipaz.mdoc.response.OtherDocument
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.prompt.FaceMatcherPromptDialogModel
@@ -85,7 +92,10 @@ import org.multipaz.prompt.promptModelSilentConsent
 import org.multipaz.request.RequestedClaim
 import org.multipaz.request.Requester
 import org.multipaz.request.TrustedRequesterIdentity
+import org.multipaz.sdjwt.DelegatePayload
+import org.multipaz.sdjwt.DelegatedSdJwt
 import org.multipaz.sdjwt.SdJwtKb
+import org.multipaz.sdjwt.VerifiedDelegatedSdJwt
 import org.multipaz.securearea.KeyLockedException
 import org.multipaz.securearea.KeyUnlockData
 import org.multipaz.securearea.KeyUnlockDataProvider
@@ -98,8 +108,11 @@ import org.multipaz.trustmanagement.TrustPoint
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.truncateToWholeSeconds
 import org.multipaz.util.toHex
 import org.multipaz.util.zlibInflate
+import org.multipaz.verification.JsonVerifiedPresentation
+import org.multipaz.verification.VerificationUtil
 import org.multipaz.verification.VerifierIdentity
 import kotlin.collections.iterator
 import kotlin.random.Random
@@ -108,9 +121,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 class DigitalCredentialsPresentmentTest {
     internal abstract class BooleanTransaction(
@@ -1151,6 +1167,773 @@ class DigitalCredentialsPresentmentTest {
                 }
             }
         }.toString()
+
+    /**
+     * A transaction type which asks for the given mandate to be delegated.
+     *
+     * @param declared whether the type declares that it delegates, see [TransactionType.delegates]
+     */
+    private class DelegatingTransactionType(
+        identifier: String,
+        private val mandate: JsonObject,
+        declared: Boolean = true,
+        private val digestAlgorithm: Algorithm = Algorithm.SHA256,
+    ) : BooleanTransaction(displayName = "Delegating $identifier", identifier = identifier) {
+        override val delegates: Boolean = declared
+
+        override suspend fun generateSdJwtDelegation(
+            transactionData: TransactionData<Boolean>,
+            credential: Credential,
+            userInput: TransactionUserInput?
+        ): SdJwtDelegation = SdJwtDelegation(
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate)),
+            digestAlgorithm = digestAlgorithm
+        )
+    }
+
+    private class DelegationResponse(
+        val compactSerialization: String,
+        val nonce: String,
+        val jsonTransactionData: List<String>,
+    )
+
+    /** Presents the payment card SD-JWT over OpenID4VP with the given transaction types. */
+    private suspend fun presentWithTransactions(
+        transactionTypes: List<TransactionType<Boolean>>
+    ): DelegationResponse {
+        val transactionData = transactionTypes.map { makeTransactionData(it, "card") }
+        val response = testOpenID4VP(
+            version = OpenID4VP.Version.DRAFT_29,
+            signRequest = false,
+            encryptionKey = null,
+            dcql = Json.decodeFromString(
+                JsonObject.serializer(),
+                """
+                    {
+                      "credentials": [{
+                          "id": "card",
+                          "format": "dc+sd-jwt",
+                          "meta": { "vct_values": [ "org.multipaz.payment.sca.1" ] },
+                          "claims": [ { "path": ["account_id"] } ]
+                      }]
+                    }
+                """.trimIndent()
+            ),
+            transactionData = transactionData
+        )
+        assertEquals(setOf("card"), response.vpToken.keys)
+        return DelegationResponse(
+            compactSerialization = response.vpToken["card"]!!.single(),
+            nonce = response.nonce,
+            jsonTransactionData = transactionData
+        )
+    }
+
+    private suspend fun verifyDelegation(
+        response: DelegationResponse,
+        allowOpenDelegation: Boolean = false,
+        allowMultipleDelegatePayloads: Boolean = false,
+    ): VerifiedDelegatedSdJwt = DelegatedSdJwt.fromCompactSerialization(
+        response.compactSerialization
+    ).verify(
+        issuerKey = documentStoreTestHarness.dsKey.publicKey,
+        checkNonce = { nonce -> nonce == response.nonce },
+        checkAudience = { audience -> audience == "origin:$ORIGIN" },
+        checkCreationTime = { true },
+        transactionData = documentStoreTestHarness.documentTypeRepository.parseJsonTransactions(
+            base64UrlEncodedJson = response.jsonTransactionData.map {
+                it.encodeToByteArray().toBase64Url()
+            }
+        ).values.first(),
+        allowOpenDelegation = allowOpenDelegation,
+        allowMultipleDelegatePayloads = allowMultipleDelegatePayloads
+    )
+
+    private fun closedMandate() = buildJsonObject {
+        put("vct", "mandate.payment.closed.1")
+        put("amount", 15000)
+    }
+
+    @Test
+    fun OID4VP_SDJWT_delegation_closedMandate() = runTestWithSetup {
+        val mandate = closedMandate()
+        val type = DelegatingTransactionType("delegate_closed", mandate)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+
+        val response = presentWithTransactions(listOf(type))
+
+        // A Delegated SD-JWT, not an ordinary SD-JWT+KB.
+        assertTrue(response.compactSerialization.contains("~~"))
+        val verified = verifyDelegation(response)
+        assertEquals(1, verified.delegations.size)
+        assertEquals(DelegatedSdJwt.TYPE_KB_SD_JWT, verified.delegations[0].type)
+        assertEquals(listOf(mandate), verified.finalDelegatePayloads)
+        assertNull(verified.keyBindingBody)
+        // The hop is bound to the transaction data the verifier asked for.
+        assertTrue(verified.delegations[0].kbSdJwt.jwtBody.containsKey("transaction_data_hashes"))
+        // SHA-256 unless the type asks for another algorithm.
+        assertEquals(
+            JsonPrimitive(Algorithm.SHA256.hashAlgorithmName),
+            verified.delegations[0].kbSdJwt.jwtBody["_sd_alg"]
+        )
+    }
+
+    @Test
+    fun OID4VP_SDJWT_delegation_digestAlgorithmIsUsed() = runTestWithSetup {
+        val mandate = closedMandate()
+        val type = DelegatingTransactionType(
+            "delegate_sha384", mandate, digestAlgorithm = Algorithm.SHA384
+        )
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+
+        val response = presentWithTransactions(listOf(type))
+
+        val verified = verifyDelegation(response)
+        assertEquals(
+            JsonPrimitive(Algorithm.SHA384.hashAlgorithmName),
+            verified.delegations[0].kbSdJwt.jwtBody["_sd_alg"]
+        )
+        assertEquals(listOf(mandate), verified.finalDelegatePayloads)
+    }
+
+    @Test
+    fun OID4VP_SDJWT_delegation_openMandate() = runTestWithSetup {
+        val agentKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val mandate = buildJsonObject {
+            put("vct", "mandate.checkout.open.1")
+            put("cnf", buildJsonObject {
+                put("jwk", agentKey.publicKey.toJwk(additionalClaims = null))
+            })
+        }
+        val type = DelegatingTransactionType("delegate_open", mandate)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+
+        val response = presentWithTransactions(listOf(type))
+
+        // An open mandate delegates further, so the verifier has to opt in to accepting it.
+        assertFailsWith<IllegalStateException> { verifyDelegation(response) }
+        val verified = verifyDelegation(response, allowOpenDelegation = true)
+        assertEquals(DelegatedSdJwt.TYPE_KB_SD_JWT_KB, verified.delegations.single().type)
+        assertEquals(agentKey.publicKey,
+            PublicKey.fromJwk(
+                verified.finalDelegatePayloads.single()["cnf"]!!.jsonObject["jwk"]!!.jsonObject
+            )
+        )
+    }
+
+    @Test
+    fun OID4VP_SDJWT_delegation_atMostOneDelegatingTransaction() = runTestWithSetup {
+        val first = DelegatingTransactionType("delegate_first", closedMandate())
+        val second = DelegatingTransactionType("delegate_second", closedMandate())
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(first)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(second)
+
+        // Both declare that they delegate, so the request is refused before any consent.
+        val error = assertFailsWith<IllegalStateException> {
+            presentWithTransactions(listOf(first, second))
+        }
+        assertTrue(error.message!!.contains("Problem processing transaction(s)"))
+        assertEquals(
+            "At most one transaction type may request a delegation",
+            assertIs<IllegalArgumentException>(error.cause).message
+        )
+    }
+
+    // Delegate SD-JWT §7.1 sends one item per mandate, so a request for several mandates holds
+    // several items of the one type, answered by one Delegated SD-JWT.
+    @Test
+    fun OID4VP_SDJWT_delegation_itemsOfOneTypeAreAnsweredTogether() = runTestWithSetup {
+        val type = DelegatingTransactionType("delegate_same", closedMandate())
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+
+        val response = presentWithTransactions(listOf(type, type))
+
+        val verified = verifyDelegation(response, allowMultipleDelegatePayloads = true)
+        assertEquals(1, verified.delegations.size)
+        assertEquals(2, verified.finalDelegatePayloads.size)
+        assertEquals(1, paymentCardSdJwtUsageCount())
+    }
+
+    /** A type whose items ask for different digest algorithms, which one hop cannot carry. */
+    private class MixedDigestTransactionType :
+        BooleanTransaction(displayName = "Mixed digests", identifier = "delegate_mixed") {
+        private var calls = 0
+
+        override val delegates: Boolean
+            get() = true
+
+        override suspend fun generateSdJwtDelegation(
+            transactionData: TransactionData<Boolean>,
+            credential: Credential,
+            userInput: TransactionUserInput?
+        ): SdJwtDelegation = SdJwtDelegation(
+            delegatePayloads = listOf(
+                DelegatePayload.fromJsonObject(buildJsonObject {
+                    put("vct", "mandate.payment.closed.1")
+                    put("n", calls)
+                })
+            ),
+            digestAlgorithm = if (calls++ == 0) Algorithm.SHA256 else Algorithm.SHA384
+        )
+    }
+
+    @Test
+    fun OID4VP_SDJWT_delegation_itemsWithDifferentDigestAlgorithmsAreRefused() = runTestWithSetup {
+        val type = MixedDigestTransactionType()
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+
+        val error = assertFailsWith<IllegalStateException> {
+            presentWithTransactions(listOf(type, type))
+        }
+        assertTrue(error.message!!.contains("different digest algorithms"))
+        // Refused before the credential was used up.
+        assertEquals(0, paymentCardSdJwtUsageCount())
+    }
+
+    @Test
+    fun OID4VP_SDJWT_delegation_undeclaredDelegationsCaughtWhenResponding() = runTestWithSetup {
+        // These return a delegation without declaring it, so only the check made when the
+        // response is generated can catch them.
+        val first = DelegatingTransactionType("delegate_first", closedMandate(), declared = false)
+        val second = DelegatingTransactionType("delegate_second", closedMandate(), declared = false)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(first)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(second)
+
+        val error = assertFailsWith<IllegalStateException> {
+            presentWithTransactions(listOf(first, second))
+        }
+        assertTrue(error.message!!.contains("At most one transaction type may request a delegation"))
+    }
+
+    /** A transaction type which refuses every request it is asked to validate. */
+    private class RejectingTransactionType(
+        identifier: String
+    ) : BooleanTransaction(displayName = "Rejecting $identifier", identifier = identifier) {
+        override suspend fun validateTransactionRequest(
+            items: List<TransactionData<Boolean>>
+        ): List<TransactionData<Boolean>> {
+            throw IllegalArgumentException("Rejected by test")
+        }
+    }
+
+    /** A transaction type which records how many items each validation call received. */
+    private class RecordingTransactionType(
+        identifier: String
+    ) : BooleanTransaction(displayName = "Recording $identifier", identifier = identifier) {
+        val itemCountPerCall = mutableListOf<Int>()
+
+        override suspend fun validateTransactionRequest(
+            items: List<TransactionData<Boolean>>
+        ): List<TransactionData<Boolean>> {
+            itemCountPerCall.add(items.size)
+            return items
+        }
+    }
+
+    @Test
+    fun OID4VP_validateTransactionRequest_rejectionAbortsRequest() = runTestWithSetup {
+        val type = RejectingTransactionType("rejecting")
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+
+        val error = assertFailsWith<IllegalStateException> {
+            presentWithTransactions(listOf(type))
+        }
+        assertTrue(error.message!!.contains("Problem processing transaction(s)"))
+        val cause = assertIs<IllegalArgumentException>(error.cause)
+        assertEquals("Rejected by test", cause.message)
+    }
+
+    /** A type which returns copies of its items from validation, as one that resolved something would. */
+    private class ReplacingTransactionType(
+        private val returnTooFew: Boolean = false,
+    ) : BooleanTransaction(displayName = "Replacing", identifier = "delegate_replacing") {
+        private val returned = mutableListOf<TransactionData<Boolean>>()
+        var delegationSawReturnedItem = false
+
+        override val delegates: Boolean
+            get() = true
+
+        override suspend fun validateTransactionRequest(
+            items: List<TransactionData<Boolean>>
+        ): List<TransactionData<Boolean>> {
+            val copies = items.map {
+                TransactionData(
+                    type = it.type,
+                    payload = it.payload,
+                    protocol = it.protocol,
+                    rawBytes = it.rawBytes,
+                    hashAlgorithms = it.hashAlgorithms
+                )
+            }
+            returned.addAll(copies)
+            return if (returnTooFew) copies.drop(1) else copies
+        }
+
+        override suspend fun generateSdJwtDelegation(
+            transactionData: TransactionData<Boolean>,
+            credential: Credential,
+            userInput: TransactionUserInput?
+        ): SdJwtDelegation {
+            delegationSawReturnedItem = returned.any { it === transactionData }
+            return SdJwtDelegation(
+                delegatePayloads = listOf(
+                    DelegatePayload.fromJsonObject(buildJsonObject { put("vct", "mandate.payment.closed.1") })
+                )
+            )
+        }
+    }
+
+    @Test
+    fun OID4VP_validateTransactionRequest_returnedItemsAreTheOnesUsed() = runTestWithSetup {
+        val type = ReplacingTransactionType()
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+
+        val response = presentWithTransactions(listOf(type))
+
+        assertTrue(type.delegationSawReturnedItem)
+        // Same raw bytes, so the hash the response carries is still the one the verifier expects.
+        verifyDelegation(response)
+    }
+
+    @Test
+    fun OID4VP_validateTransactionRequest_wrongNumberOfItemsIsRefused() = runTestWithSetup {
+        val type = ReplacingTransactionType(returnTooFew = true)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+
+        val error = assertFailsWith<IllegalStateException> {
+            presentWithTransactions(listOf(type))
+        }
+        assertTrue(error.message!!.contains("Problem processing transaction(s)"))
+        assertEquals(0, paymentCardSdJwtUsageCount())
+    }
+
+    @Test
+    fun OID4VP_validateTransactionRequest_calledOncePerCredentialAndType() = runTestWithSetup {
+        val first = RecordingTransactionType("recording_first")
+        val second = RecordingTransactionType("recording_second")
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(first)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(second)
+
+        // Two items of the first type and one of the second, all for the same credential.
+        presentWithTransactions(listOf(first, first, second))
+
+        // Each type is validated once and only sees the items of its own type.
+        assertEquals(listOf(2), first.itemCountPerCall)
+        assertEquals(listOf(1), second.itemCountPerCall)
+    }
+
+    private suspend fun verifyPresentation(
+        response: DelegationResponse,
+        allowDelegation: Boolean,
+        nonce: String = response.nonce,
+        allowOpenDelegation: Boolean = false,
+        allowMultipleDelegatePayloads: Boolean = false,
+    ): JsonVerifiedPresentation = VerificationUtil.verifySdJwtPresentation(
+        compactSerialization = response.compactSerialization,
+        nonce = nonce,
+        documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
+        transactionData = documentStoreTestHarness.documentTypeRepository.parseJsonTransactions(
+            base64UrlEncodedJson = response.jsonTransactionData.map {
+                it.encodeToByteArray().toBase64Url()
+            }
+        ).values.first(),
+        expectedAudience = "origin:$ORIGIN",
+        allowDelegation = allowDelegation,
+        allowOpenDelegation = allowOpenDelegation,
+        allowMultipleDelegatePayloads = allowMultipleDelegatePayloads
+    ) as JsonVerifiedPresentation
+
+    @Test
+    fun verifier_delegatedSdJwt_refusedUnlessExpected() = runTestWithSetup {
+        val type = DelegatingTransactionType("delegate_closed", closedMandate())
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+        val response = presentWithTransactions(listOf(type))
+
+        val error = assertFailsWith<IllegalStateException> {
+            verifyPresentation(response, allowDelegation = false)
+        }
+        assertTrue(error.message!!.contains("Delegated SD-JWT presentation was not expected"))
+    }
+
+    @Test
+    fun verifier_delegatedSdJwt_closedMandate() = runTestWithSetup {
+        val mandate = closedMandate()
+        val type = DelegatingTransactionType("delegate_closed", mandate)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+        val response = presentWithTransactions(listOf(type))
+
+        val presentation = verifyPresentation(response, allowDelegation = true)
+
+        val delegation = assertNotNull(presentation.delegation)
+        assertEquals(listOf(mandate), delegation.finalDelegatePayloads)
+        assertEquals("org.multipaz.payment.sca.1", presentation.vct)
+        assertTrue(presentation.keyBound)
+        // The issuer's claims come from the initial SD-JWT, the holder's from the final hop.
+        assertEquals(
+            JsonPrimitive("acc-12345"),
+            presentation.issuerSignedClaims.first { it.claimPath[0] == JsonPrimitive("account_id") }.value
+        )
+        assertTrue(presentation.deviceSignedClaims.any {
+            it.claimPath[0] == JsonPrimitive("transaction_data_hashes")
+        })
+    }
+
+    @Test
+    fun verifier_delegatedSdJwt_openMandate() = runTestWithSetup {
+        val agentKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val mandate = buildJsonObject {
+            put("vct", "mandate.checkout.open.1")
+            put("cnf", buildJsonObject {
+                put("jwk", agentKey.publicKey.toJwk(additionalClaims = null))
+            })
+        }
+        val type = DelegatingTransactionType("delegate_open", mandate)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+        val response = presentWithTransactions(listOf(type))
+
+        // A verifier which expects the chain to end with a key binding does not accept one that ends open,
+        // even when it accepts delegation and the nonce is its own.
+        val refused = assertFailsWith<IllegalStateException> {
+            verifyPresentation(response, allowDelegation = true)
+        }
+        assertTrue(refused.message!!.contains("open delegation"))
+
+        val presentation = verifyPresentation(response, allowDelegation = true, allowOpenDelegation = true)
+
+        val delegation = assertNotNull(presentation.delegation)
+        assertEquals(DelegatedSdJwt.TYPE_KB_SD_JWT_KB, delegation.delegations.single().type)
+    }
+
+    @Test
+    fun verifier_delegatedSdJwt_severalMandatesNeedTheirOwnFlag() = runTestWithSetup {
+        val type = DelegatingTransactionType("delegate_same", closedMandate())
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+        // Two items of the one type: one hop carrying two mandates.
+        val response = presentWithTransactions(listOf(type, type))
+
+        assertFailsWith<IllegalStateException> {
+            verifyPresentation(response, allowDelegation = true)
+        }
+        // Accepting open delegation is not accepting several mandates.
+        assertFailsWith<IllegalStateException> {
+            verifyPresentation(response, allowDelegation = true, allowOpenDelegation = true)
+        }
+        val presentation = verifyPresentation(
+            response, allowDelegation = true, allowMultipleDelegatePayloads = true
+        )
+        assertEquals(2, assertNotNull(presentation.delegation).finalDelegatePayloads.size)
+    }
+
+    @Test
+    fun verifier_delegatedSdJwt_wrongNonceIsRefused() = runTestWithSetup {
+        val type = DelegatingTransactionType("delegate_closed", closedMandate())
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+        val response = presentWithTransactions(listOf(type))
+
+        assertFailsWith<IllegalStateException> {
+            verifyPresentation(response, allowDelegation = true, nonce = "not-the-nonce")
+        }
+    }
+
+    @Test
+    fun verifier_ordinarySdJwt_hasNoDelegation() = runTestWithSetup {
+        // A transaction type which doesn't delegate gives an ordinary SD-JWT+KB.
+        val type = RecordingTransactionType("recording")
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+        val response = presentWithTransactions(listOf(type))
+
+        val presentation = verifyPresentation(response, allowDelegation = false)
+
+        assertNull(presentation.delegation)
+    }
+
+    private suspend fun paymentCardSdJwtUsageCount(): Int = documentStoreTestHarness.documentStore
+        .listDocuments()
+        .first { it.displayName == "Payment Card SD-JWT" }
+        .getCredentials()
+        .single()
+        .usageCount
+
+    @Test
+    fun OID4VP_SDJWT_refusedTransactionDoesNotUseUpCredential() = runTestWithSetup {
+        // Undeclared, so the refusal happens when the response is generated, the case where the
+        // credential could be wrongly used up.
+        val first = DelegatingTransactionType("delegate_first", closedMandate(), declared = false)
+        val second = DelegatingTransactionType("delegate_second", closedMandate(), declared = false)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(first)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(second)
+        assertEquals(0, paymentCardSdJwtUsageCount())
+
+        assertFailsWith<IllegalStateException> {
+            presentWithTransactions(listOf(first, second))
+        }
+
+        // The request was refused, so the credential must not have been used up.
+        assertEquals(0, paymentCardSdJwtUsageCount())
+    }
+
+    @Test
+    fun OID4VP_SDJWT_delegationUsesUpCredentialOnce() = runTestWithSetup {
+        val type = DelegatingTransactionType("delegate_once", closedMandate())
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+        assertEquals(0, paymentCardSdJwtUsageCount())
+
+        presentWithTransactions(listOf(type))
+
+        assertEquals(1, paymentCardSdJwtUsageCount())
+    }
+
+    private class IsoDelegationResponse(
+        val deviceRequest: DeviceRequest,
+        val sessionTranscript: DataItem,
+        val deviceResponse: DeviceResponse,
+        val creationTime: Instant,
+        val encryptionKey: EcPrivateKey? = null,
+        val encryptionParameters: EncryptionParameters? = null,
+    )
+
+    /** Presents the payment card SD-JWT over ISO/IEC 18013-5 with the given transaction types. */
+    private suspend fun presentOverIso(
+        transactionTypes: List<TransactionType<Boolean>>,
+        encrypted: Boolean = false,
+    ): IsoDelegationResponse {
+        val encryptionKey = if (encrypted) Crypto.createEcPrivateKey(EcCurve.P256) else null
+        val encryptionParameters = encryptionKey?.let {
+            val now = Clock.System.now()
+            val certificate = buildX509Cert(
+                publicKey = it.publicKey,
+                signingKey = AsymmetricKey.anonymous(it, it.curve.defaultSigningAlgorithm),
+                serialNumber = ASN1Integer(1L),
+                subject = X500Name.fromName("CN=Encrypted Document Receiver"),
+                issuer = X500Name.fromName("CN=Encrypted Document Receiver"),
+                validFrom = (now - 1.hours).truncateToWholeSeconds(),
+                validUntil = (now + 1.hours).truncateToWholeSeconds()
+            ) {
+                includeSubjectKeyIdentifier()
+                setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+                setBasicConstraints(true, null)
+            }
+            EncryptionParameters.fromValues(
+                recipientPublicKey = it.publicKey,
+                recipientCertificates = listOf(certificate)
+            )
+        }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val source = TipPresentmentSource(
+            documentStore = documentStoreTestHarness.documentStore,
+            documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
+        )
+        val deviceRequest = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            deviceRequestInfo = DeviceRequestInfo.fromValues(
+                useCases = listOf(
+                    UseCase(
+                        mandatory = true,
+                        documentSets = listOf(DocumentSet(listOf(0))),
+                        purposeHints = emptyMap()
+                    )
+                )
+            )
+        ) {
+            addDocRequest(
+                docType = "org.multipaz.payment.sca.1",
+                nameSpaces = mapOf(
+                    "_" to mapOf("sdjwtvc_account_id" to false),
+                    ISO_18013_TRANSACTION_DATA_NAMESPACE to transactionTypes.associate { it.identifier to true }
+                ),
+                docRequestInfo = DocRequestInfo(
+                    docFormat = "dc+sd-jwt",
+                    dataElementIdentifierMapping = mapOf(
+                        "sdjwtvc_account_id" to buildJsonArray { add("account_id") }
+                    ),
+                    transactionData = TransactionsInfo(
+                        data = transactionTypes.associate { it.identifier to it.serializeIso18013Request(true) }
+                    ),
+                    docResponseEncryption = encryptionParameters
+                )
+            )
+        }
+        val creationTime = Clock.System.now()
+        val isoResponse = mdocPresentment(
+            deviceRequest = deviceRequest,
+            eReaderKey = null,
+            sessionTranscript = sessionTranscript,
+            source = source,
+            keyAgreementPossible = emptyList(),
+            requesterAppId = null,
+            requesterOrigin = ORIGIN,
+            creationTime = creationTime,
+            preselectedDocuments = emptyList(),
+            onWaitingForUserInput = {},
+            onDocumentsInFocus = {}
+        )
+        return IsoDelegationResponse(
+            deviceRequest, sessionTranscript, isoResponse.deviceResponse, creationTime,
+            encryptionKey, encryptionParameters
+        )
+    }
+
+    private suspend fun IsoDelegationResponse.verifyDeviceResponse(
+        allowDelegation: Boolean = false,
+        allowOpenDelegation: Boolean = false,
+        allowMultipleDelegatePayloads: Boolean = false,
+    ) = deviceResponse.verify(
+        sessionTranscript = sessionTranscript,
+        eReaderKey = null,
+        deviceRequest = deviceRequest,
+        documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
+        atTime = creationTime,
+        allowDelegation = allowDelegation,
+        allowOpenDelegation = allowOpenDelegation,
+        allowMultipleDelegatePayloads = allowMultipleDelegatePayloads,
+    )
+
+    private suspend fun OtherDocument.delegatedSdJwt(): DelegatedSdJwt = DelegatedSdJwt.fromCompactSerialization(
+        data.toByteArray().zlibInflate().decodeToString()
+    )
+
+    private suspend fun IsoDelegationResponse.delegatedSdJwt(): DelegatedSdJwt =
+        deviceResponse.otherDocuments.single().delegatedSdJwt()
+
+    private suspend fun IsoDelegationResponse.decryptDocuments(
+        allowDelegation: Boolean = false,
+        allowOpenDelegation: Boolean = false,
+        allowMultipleDelegatePayloads: Boolean = false,
+    ): EncryptedDocumentsPlaintext = deviceResponse.encryptedDocuments.single().decrypt(
+        recipientPrivateKey = AsymmetricKey.AnonymousExplicit(encryptionKey!!, Algorithm.ECDH_P256),
+        encryptionParameters = encryptionParameters!!,
+        sessionTranscript = sessionTranscript,
+        atTime = creationTime,
+        deviceRequest = deviceRequest,
+        documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
+        allowDelegation = allowDelegation,
+        allowOpenDelegation = allowOpenDelegation,
+        allowMultipleDelegatePayloads = allowMultipleDelegatePayloads,
+    )
+
+    @Test
+    fun Iso18013_SdJwtVc_delegation_closedMandate() = runTestWithSetup {
+        val mandate = closedMandate()
+        val type = DelegatingTransactionType("delegate_iso", mandate)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+
+        val response = presentOverIso(listOf(type))
+
+        response.verifyDeviceResponse(allowDelegation = true)
+        val otherDocument = response.deviceResponse.otherDocuments.single()
+        assertEquals("dc+sd-jwt", otherDocument.docFormat)
+        assertEquals(listOf(0), otherDocument.docRequestIds)
+        assertEquals(type, otherDocument.transactionData.single().type)
+        // A Delegated SD-JWT, with the transaction's response, naming its DocRequest, in the signed hop.
+        val delegated = response.delegatedSdJwt()
+        assertEquals(1, delegated.delegations.size)
+        assertEquals(DelegatedSdJwt.TYPE_KB_SD_JWT, delegated.delegations[0].jwtHeader["typ"]?.jsonPrimitive?.content)
+        val transactionResponse = delegated.delegations[0].jwtBody[type.kbJwtResponseClaimName]?.jsonObject
+        assertEquals(JsonPrimitive(0), transactionResponse?.get("doc_request_id"))
+        // ISO/IEC 18013-5 carries no transaction_data_hashes.
+        assertNull(delegated.delegations[0].jwtBody["transaction_data_hashes"])
+    }
+
+    @Test
+    fun Iso18013_SdJwtVc_delegation_encryptedDocuments() = runTestWithSetup {
+        val mandate = closedMandate()
+        val type = DelegatingTransactionType("delegate_iso_enc", mandate)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+
+        val response = presentOverIso(listOf(type), encrypted = true)
+
+        // The Delegated SD-JWT is in the encrypted documents, not in the clear ones.
+        assertEquals(0, response.deviceResponse.otherDocuments.size)
+        val reasons = generateSequence<Throwable>(
+            assertFailsWith<IllegalStateException> { response.decryptDocuments() }
+        ) { it.cause }.mapNotNull { it.message }.toList()
+        assertTrue(reasons.any { it.contains("Delegated SD-JWT presentation was not expected") }, reasons.toString())
+
+        val plaintext = response.decryptDocuments(allowDelegation = true)
+        val otherDocument = plaintext.otherDocuments.single()
+        assertEquals(type, otherDocument.transactionData.single().type)
+        val delegated = otherDocument.delegatedSdJwt()
+        assertEquals(DelegatedSdJwt.TYPE_KB_SD_JWT, delegated.delegations.single().jwtHeader["typ"]?.jsonPrimitive?.content)
+        assertEquals(
+            JsonPrimitive(0),
+            delegated.delegations.single().jwtBody[type.kbJwtResponseClaimName]?.jsonObject?.get("doc_request_id")
+        )
+    }
+
+    @Test
+    fun Iso18013_SdJwtVc_delegation_refusedUnlessExpected() = runTestWithSetup {
+        val type = DelegatingTransactionType("delegate_iso", closedMandate())
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+        val response = presentOverIso(listOf(type))
+
+        val error = assertFailsWith<IllegalStateException> { response.verifyDeviceResponse() }
+        // Wrapped by the verification of the document, so the cause carries the reason.
+        val reasons = generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }.toList()
+        assertTrue(reasons.any { it.contains("Delegated SD-JWT presentation was not expected") }, reasons.toString())
+    }
+
+    @Test
+    fun Iso18013_SdJwtVc_delegation_openMandateNeedsItsOwnFlag() = runTestWithSetup {
+        val agentKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val mandate = buildJsonObject {
+            put("vct", "mandate.checkout.open.1")
+            put("cnf", buildJsonObject {
+                put("jwk", agentKey.publicKey.toJwk(additionalClaims = null))
+            })
+        }
+        val type = DelegatingTransactionType("delegate_iso_open", mandate)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+        val response = presentOverIso(listOf(type))
+
+        assertFailsWith<IllegalStateException> { response.verifyDeviceResponse(allowDelegation = true) }
+        response.verifyDeviceResponse(allowDelegation = true, allowOpenDelegation = true)
+        assertEquals(
+            DelegatedSdJwt.TYPE_KB_SD_JWT_KB,
+            response.delegatedSdJwt().delegations.single().jwtHeader["typ"]?.jsonPrimitive?.content
+        )
+    }
+
+    @Test
+    fun Iso18013_SdJwtVc_delegation_verifiedPresentation() = runTestWithSetup {
+        val mandate = closedMandate()
+        val type = DelegatingTransactionType("delegate_iso", mandate)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
+        val response = presentOverIso(listOf(type))
+
+        val presentations = VerificationUtil.verifyMdocDeviceResponse(
+            now = response.creationTime,
+            deviceResponse = response.deviceResponse.toDataItem(),
+            sessionTranscript = response.sessionTranscript,
+            eReaderKey = null,
+            documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
+            zkSystemRepository = null,
+            request = response.deviceRequest,
+            allowDelegation = true,
+        )
+
+        val presentation = assertIs<JsonVerifiedPresentation>(presentations.single())
+        assertEquals(listOf(mandate), assertNotNull(presentation.delegation).finalDelegatePayloads)
+        assertEquals("org.multipaz.payment.sca.1", presentation.vct)
+        assertTrue(presentation.keyBound)
+        assertEquals(listOf(0), presentation.docRequestIds)
+    }
+
+    @Test
+    fun Iso18013_SdJwtVc_delegation_twoDelegatingTypesAreRefusedBeforeConsent() = runTestWithSetup {
+        val first = DelegatingTransactionType("delegate_iso_first", closedMandate())
+        val second = DelegatingTransactionType("delegate_iso_second", closedMandate())
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(first)
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(second)
+
+        // Refused while the request is matched, before the consent prompt, not when answering it.
+        val error = assertFailsWith<IllegalStateException> { presentOverIso(listOf(first, second)) }
+        assertEquals("Error satisfying request", error.message)
+        assertEquals(
+            "At most one transaction type may request a delegation",
+            assertIs<IllegalArgumentException>(error.cause).message
+        )
+        assertEquals(0, paymentCardSdJwtUsageCount())
+    }
 
     @Test fun OID4VP_24_NoSignedRequest_NoEncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(24, false, false) }
     @Test fun OID4VP_24_NoSignedRequest_EncryptedResponse_mDL() = runTestWithSetup { test_OID4VP_mDL(24, false, true) }

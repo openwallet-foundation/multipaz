@@ -72,6 +72,7 @@ import org.multipaz.presentment.PresentmentUseCaseSolution
 import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.canSatisfyChv1
 import org.multipaz.presentment.isChv1Claim
+import org.multipaz.presentment.validatedTransactions
 import org.multipaz.request.Iso18013RequesterIdentity
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
@@ -1342,7 +1343,7 @@ data class DeviceRequest private constructor(
                         credential = selectedCred,
                         claims = matchingClaimValues,
                         docRequest = docRequest,
-                        transactionData = selectedTransactions,
+                        transactionData = validatedTransactions(selectedTransactions),
                         faceMatchNeeded = faceMatchNeeded,
                         chv1Requested = chv1Matched,
                     ),
@@ -1517,7 +1518,7 @@ data class DeviceRequest private constructor(
                             credential = selectedCred,
                             claims = matchingClaimValues,
                             docRequest = docRequest,
-                            transactionData = selectedTransactions,
+                            transactionData = validatedTransactions(selectedTransactions),
                             faceMatchNeeded = faceMatchNeeded,
                             chv1Requested = chv1Matched,
                         ),

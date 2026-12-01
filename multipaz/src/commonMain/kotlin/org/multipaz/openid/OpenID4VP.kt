@@ -58,6 +58,9 @@ import org.multipaz.presentment.TransactionProtocol
 import org.multipaz.presentment.computeDeviceNamespaces
 import org.multipaz.presentment.mdocPerformFaceMatching
 import org.multipaz.presentment.mdocPresentmentAuthenticateUser
+import org.multipaz.presentment.presentOrDelegate
+import org.multipaz.presentment.requestedSdJwtDelegation
+import org.multipaz.presentment.validateTransactionRequests
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.OpenID4VPRequesterIdentity
@@ -474,7 +477,10 @@ object OpenID4VP {
             try {
                 source.documentTypeRepository.parseJsonTransactions(list.map {
                     it.jsonPrimitive.content
-                }).also { requireSingleHashAlgorithmForSdJwtQueries(it, dcqlQuery) }
+                }).let {
+                    requireSingleHashAlgorithmForSdJwtQueries(it, dcqlQuery)
+                    validateTransactionRequests(it)
+                }
             } catch (err: IllegalArgumentException) {
                 throw IllegalStateException("Problem processing transaction(s)", err)
             }
@@ -886,45 +892,64 @@ object OpenID4VP {
         val pathsToDisclose = claims.map { claim: JsonRequestedClaim -> claim.claimPath }
         val filteredSdJwt = sdJwt.filter(pathsToDisclose)
 
-        (sdjwtVcCredential as Credential).increaseUsageCount()
-
         return if (sdjwtVcCredential is SecureAreaBoundCredential) {
+            val delegation = requestedSdJwtDelegation(
+                sdjwtVcCredential,
+                match.transactionData,
+                match.transactionUserInput
+            )
+
             val transactionResponse = processTransactions(
                 sdjwtVcCredential,
                 match.transactionData,
                 match.transactionUserInput
             )
-            filteredSdJwt.present(
-                signingKey = AsymmetricKey.anonymous(
-                    alias = sdjwtVcCredential.alias,
-                    secureArea = sdjwtVcCredential.secureArea,
-                    unlockReason = PresentmentUnlockReason(sdjwtVcCredential),
-                ),
-                nonce = nonce,
-                audience = if (version == Version.DRAFT_29) {
-                    // From B.3.6. Presentation Response:
-                    //
-                    // the aud claim MUST be the value of the Client Identifier, except for requests over the DC API
-                    // where it MUST be the Origin prefixed with origin:, as described in Appendix A.4.
-                    when(responseMode) {
-                        ResponseMode.DIRECT_POST -> clientId
-                        ResponseMode.DC_API -> "origin:$origin"
-                    }
-                } else {
-                    clientId
-                },
-                creationTime = Clock.System.now()
-            ) {
-                if (!match.transactionData.isEmpty()) {
+
+            // A transaction type's refusals above must not use up the credential.
+            (sdjwtVcCredential as Credential).increaseUsageCount()
+
+            val signingKey = AsymmetricKey.anonymous(
+                alias = sdjwtVcCredential.alias,
+                secureArea = sdjwtVcCredential.secureArea,
+                unlockReason = PresentmentUnlockReason(sdjwtVcCredential),
+            )
+
+            val audience = if (version == Version.DRAFT_29) {
+                // From B.3.6. Presentation Response:
+                //
+                // the aud claim MUST be the value of the Client Identifier, except for requests over the DC API
+                // where it MUST be the Origin prefixed with origin:, as described in Appendix A.4.
+                when (responseMode) {
+                    ResponseMode.DIRECT_POST -> clientId
+                    ResponseMode.DC_API -> "origin:$origin"
+                }
+            } else {
+                clientId
+            }
+
+            val creationTime = Clock.System.now()
+
+            val transactionClaims: JsonObjectBuilder.() -> Unit = {
+                if (match.transactionData.isNotEmpty()) {
                     for ((key, response) in transactionResponse) {
                         put(key, response)
                     }
                 }
-            }.compactSerialization
+            }
+
+            filteredSdJwt.presentOrDelegate(
+                delegation = delegation,
+                signingKey = signingKey,
+                nonce = nonce,
+                audience = audience,
+                creationTime = creationTime,
+                additionalClaimBuilderAction = transactionClaims
+            )
         } else {
             check(match.transactionData.isEmpty()) {
                 "Transaction data is not supported for keyless SD-JWT credentials"
             }
+            (sdjwtVcCredential as Credential).increaseUsageCount()
             filteredSdJwt.compactSerialization
         }
     }

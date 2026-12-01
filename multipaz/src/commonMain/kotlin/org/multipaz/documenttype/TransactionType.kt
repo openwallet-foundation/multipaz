@@ -91,6 +91,32 @@ const val ISO_18013_TRANSACTION_DATA_NAMESPACE = "org.iso.transactiondata"
  *  all [TransactionType] objects must have distinct values.
  * @param openId4VpMdocResponseNamespace namespace to use in `deviceSigned` namespace map in
  *  OpenID4VP response; defaults to [identifier].
+ * @param requiresRenderer whether the consent prompt must be able to draw this transaction data with
+ *  a [org.multipaz.prompt.TransactionDataRenderer] made for its UI toolkit, and refuses to show the
+ *  prompt when it can't. The built-in rendering shows only a heading and what the type's own
+ *  specification may require the person to read before approving is left out, so a type whose data
+ *  the person must see to give informed consent sets this. Defaults to `false` because most types
+ *  are drawn fully by the built-in screen; a type it cannot draw fully has to set this, as one that
+ *  forgets to is drawn as a heading only. The whole prompt is refused when any alternative offered to the person holds such
+ *  data without a usable renderer, also when they would have picked another one. A prompt that
+ *  shows nothing, such as [org.multipaz.prompt.promptModelSilentConsent], refuses such data too.
+ *
+ * Using it takes three steps, the last two in the wallet:
+ * ```
+ * // 1. The type sets the flag.
+ * object MyTransaction : TransactionType<MyPayload>("My transaction", "urn:example:tx", requiresRenderer = true)
+ * // 2. A renderer made for the UI toolkit in use is registered under the type's identifier.
+ * val renderers = TransactionDataRendererRepository().apply {
+ *     addRenderer(MyTransaction.identifier, MyTransactionRendererCompose())
+ * }
+ * // 3. The repository is passed to the presentment source, which hands it to the consent prompt.
+ * val source = SimplePresentmentSource(
+ *     documentStore = documentStore,
+ *     documentTypeRepository = documentTypeRepository,
+ *     transactionDataRendererRepository = renderers,
+ * )
+ * ```
+ * The testapp in #2196 has a complete example.
  */
 abstract class TransactionType<PayloadT: Any>(
     val displayName: String,
@@ -98,6 +124,7 @@ abstract class TransactionType<PayloadT: Any>(
     val kbJwtResponseClaimName: String = identifier,
     val iso18013RequestInfoIdentifier: String = identifier,
     val openId4VpMdocResponseNamespace: String = identifier,
+    val requiresRenderer: Boolean = false,
 ) {
     /**
      * Returns the DeviceSigned namespace to use for the given presentment protocol.
@@ -300,6 +327,37 @@ abstract class TransactionType<PayloadT: Any>(
     }
 
     /**
+     * Whether this transaction type asks for a delegation, see [generateSdJwtDelegation].
+     *
+     * Unlike [generateSdJwtDelegation] this needs neither a credential nor user input, so it
+     * is known before any consent is shown. It is used to refuse a request in which more than
+     * one transaction type delegates; several items of one type are answered together. A type
+     * which returns a delegation from [generateSdJwtDelegation] should return `true` here.
+     */
+    open val delegates: Boolean
+        get() = false
+
+    /**
+     * Generates a delegation for an SD-JWT credential.
+     *
+     * If this returns non-`null`, the response is a Delegated SD-JWT where the returned
+     * mandates are appended as a new `KB-SD-JWT` hop, instead of an ordinary SD-JWT+KB.
+     * Types that don't delegate keep the default and use [generateSdJwtResponseClaims].
+     *
+     * Only applicable to OpenID4VP, delegation is not supported for ISO/IEC 18013-5.
+     *
+     * @param transactionData transaction data
+     * @param credential credential being presented
+     * @param userInput additional data specified by the user
+     * @return the delegation to perform or `null` if this transaction doesn't delegate
+     */
+    open suspend fun generateSdJwtDelegation(
+        transactionData: TransactionData<PayloadT>,
+        credential: Credential,
+        userInput: TransactionUserInput?,
+    ): SdJwtDelegation? = null
+
+    /**
      * Verifies transaction response returned in an Mdoc presentation.
      */
     open suspend fun verifyMdocResponse(
@@ -327,6 +385,25 @@ abstract class TransactionType<PayloadT: Any>(
         responseClaims: Map<String, JsonElement>
     ) {
     }
+
+    /**
+     * Validates the transaction data items of this type in a request, before any consent is
+     * shown, whether it is an OpenID4VP or an ISO/IEC 18013-5 one.
+     *
+     * Called once per credential query, with every item of this type that targets that
+     * credential. Unlike [parseOpenId4VpRequest] this is `suspend`, so it can do work such as
+     * hashing disclosures. A type that resolves something here, to show it to the person, can
+     * return items holding it, and those are the ones the rest of the presentment uses.
+     *
+     * @param items the transaction data items of this type for one credential query
+     * @return the items to go on with, one for each of [items] in the same order, each with the
+     *   same [TransactionData.type] and [TransactionData.rawBytes], which the hash the response
+     *   carries is made from; [items] itself by default
+     * @throws IllegalArgumentException if the request is malformed, which aborts it
+     */
+    open suspend fun validateTransactionRequest(
+        items: List<TransactionData<PayloadT>>
+    ): List<TransactionData<PayloadT>> = items
 
     companion object {
         private const val TAG = "TransactionType"

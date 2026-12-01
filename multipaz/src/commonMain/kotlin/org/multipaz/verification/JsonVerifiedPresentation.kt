@@ -6,6 +6,7 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.documenttype.TransactionType
 import org.multipaz.presentment.TransactionData
 import org.multipaz.revocation.RevocationStatus
+import org.multipaz.sdjwt.VerifiedDelegatedSdJwt
 import kotlin.time.Instant
 
 /**
@@ -14,6 +15,10 @@ import kotlin.time.Instant
  * @property vct the Verifiable Credential Type.
  * @property transactionResponses response to transaction data associated with the presented
  *   credential, indexed by [TransactionType.identifier]
+ * @property delegation the verified delegation chain if the presentation is a Delegated SD-JWT
+ *   (`draft-ietf-oauth-delegate-sd-jwt`), `null` otherwise. In that case [issuerSignedClaims] are
+ *   the claims of the initial issuer-signed SD-JWT and [deviceSignedClaims] are the claims signed
+ *   by the holder in the final hop.
  */
 data class JsonVerifiedPresentation(
     override val documentSignerCertChain: X509CertChain,
@@ -31,4 +36,5 @@ data class JsonVerifiedPresentation(
     override val revocationStatus: RevocationStatus? = null,
     override val docRequestIds: List<Int>? = null,
     override val keyBound: Boolean = true,
+    val delegation: VerifiedDelegatedSdJwt? = null,
 ): VerifiedPresentation()
