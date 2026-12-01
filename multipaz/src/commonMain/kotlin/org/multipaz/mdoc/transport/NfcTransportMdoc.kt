@@ -175,7 +175,7 @@ class NfcTransportMdoc(
             check(_state.value == State.CONNECTED) { "Expected state CONNECTED, got ${_state.value}" }
             Logger.i(TAG, "sendMessage")
 
-            if (leReceived == 0) {
+            if (leReceived <= 0) {
                 val e = IllegalStateException("Trying to send a message before having received one (leReceived is 0)")
                 failTransport(e)
                 throw e
@@ -293,12 +293,18 @@ class NfcTransportMdoc(
     }
 
     private var currentIncomingEncapsulatedMessage = ByteStringBuilder()
-    private val incomingMessages = Channel<ByteString>(Channel.UNLIMITED)
+    private val incomingMessages = Channel<ByteString>(MAX_NFC_INCOMING_MESSAGES)
 
     private suspend fun processEnvelope(command: CommandApdu): ResponseApdu {
         Logger.i(TAG, "processEnvelope")
         val deferred = mutex.withLock {
             check(applicationSelected) { "Application not selected" }
+            if (currentIncomingEncapsulatedMessage.size + command.payload.size > MAX_NFC_MESSAGE_BYTES) {
+                currentIncomingEncapsulatedMessage = ByteStringBuilder()
+                throw IllegalStateException(
+                    "Incoming NFC message exceeds maximum size of $MAX_NFC_MESSAGE_BYTES bytes"
+                )
+            }
             currentIncomingEncapsulatedMessage.append(command.payload)
             if (command.cla == Nfc.CLA_CHAIN_LAST) {
                 // For the last ENVELOPE command in a chain, Le shall be set to the maximum length
@@ -306,6 +312,9 @@ class NfcTransportMdoc(
                 //
                 // We'll need this for later.
                 if (leReceived == 0) {
+                    require(command.le > 0) {
+                        "Expected positive LE in last ENVELOPE, got ${command.le}"
+                    }
                     leReceived = command.le
                     Logger.i(TAG, "LE in last ENVELOPE is $leReceived")
                 }
@@ -313,7 +322,9 @@ class NfcTransportMdoc(
                 // No more data coming.
                 val message = extractFromDo53(currentIncomingEncapsulatedMessage.toByteString())
                 currentIncomingEncapsulatedMessage = ByteStringBuilder()
-                incomingMessages.trySend(message)
+                check(incomingMessages.trySend(message).isSuccess) {
+                    "Incoming NFC message queue is full"
+                }
 
                 val chunkResponse = getNextOutgoingChunkResponse()
                 if (chunkResponse != null) {

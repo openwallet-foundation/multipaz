@@ -1,4 +1,22 @@
+import ImageIO
 import SwiftUI
+import UIKit
+
+internal func decodeBoundedUIImage(data: Data, maxPixels: Int64 = 16_777_216) -> UIImage? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.int64Value,
+          let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.int64Value,
+          width > 0,
+          height > 0 else {
+        return nil
+    }
+    let (pixelCount, overflow) = width.multipliedReportingOverflow(by: height)
+    if overflow || pixelCount > maxPixels {
+        return nil
+    }
+    return UIImage(data: data)
+}
 
 extension MultipazDocument {
     /// Renders card art for a ``MultipazDocument``.
@@ -8,7 +26,7 @@ extension MultipazDocument {
     ///
     /// - Returns: A ``UIImage``.
     public func renderCardArt() -> UIImage {
-        if let cardArt, let image = UIImage(data: cardArt.toNSData()) {
+        if let cardArt, let image = decodeBoundedUIImage(data: cardArt.toNSData()) {
             return image
         }
 

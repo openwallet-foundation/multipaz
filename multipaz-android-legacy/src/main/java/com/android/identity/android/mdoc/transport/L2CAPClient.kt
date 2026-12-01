@@ -32,6 +32,9 @@ import java.util.concurrent.BlockingQueue
 import java.util.concurrent.LinkedTransferQueue
 import java.util.concurrent.TimeUnit
 
+internal const val MAX_L2CAP_MESSAGE_BYTES = 16_777_216U
+private const val READ_CHUNK_SIZE_BYTES = 16 * 1024
+
 internal class L2CAPClient(private val context: Context, val listener: Listener) {
     
     private var socket: BluetoothSocket? = null
@@ -140,6 +143,10 @@ internal class L2CAPClient(private val context: Context, val listener: Listener)
                     reportPeerDisconnected()
                     break
                 }
+                if (length == 0U || length > MAX_L2CAP_MESSAGE_BYTES) {
+                    reportError(Error("Rejected L2CAP message length $length"))
+                    break
+                }
                 val message = inputStream.readNOctets(length)
                 reportMessageReceived(message)
             } catch (e: IOException) {
@@ -192,15 +199,22 @@ internal class L2CAPClient(private val context: Context, val listener: Listener)
 // Cannot call it readNBytes() b/c that's taken on API >= 33
 //
 internal fun InputStream.readNOctets(len: UInt): ByteArray {
+    if (len == 0U) {
+        return ByteArray(0)
+    }
+    require(len <= MAX_L2CAP_MESSAGE_BYTES) {
+        "Rejected L2CAP read length $len"
+    }
     val bsb = ByteStringBuilder()
     var remaining = len
+    val buf = ByteArray(minOf(remaining.toInt(), READ_CHUNK_SIZE_BYTES))
     while (remaining > 0U) {
-        val buf = ByteArray(remaining.toInt())
-        val numBytesRead = this.read(buf, 0, remaining.toInt())
+        val toRead = minOf(remaining.toInt(), buf.size)
+        val numBytesRead = this.read(buf, 0, toRead)
         if (numBytesRead == -1) {
             throw IllegalStateException("Failed reading from input stream")
         }
-        bsb.append(buf)
+        bsb.append(buf, 0, numBytesRead)
         remaining -= numBytesRead.toUInt()
     }
     return bsb.toByteString().toByteArray()

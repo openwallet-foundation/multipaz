@@ -306,7 +306,7 @@ internal class GattServer(
                 reportError(Error("Invalid byte ${value[0]} for state characteristic"))
             }
         } else if (charUuid == characteristicClient2ServerUuid) {
-            if (value.size < 1) {
+            if (value.isEmpty()) {
                 reportError(Error("Invalid value with length ${value.size}"))
                 return
             }
@@ -316,10 +316,16 @@ internal class GattServer(
                 reportError(Error("Write on Client2Server but not connected yet"))
                 return
             }
-            incomingMessage.write(value, 1, value.size - 1)
+            val payloadSize = value.size - 1
+            if (incomingMessage.size().toLong() + payloadSize > MAX_GATT_MESSAGE_BYTES) {
+                incomingMessage.reset()
+                reportError(Error("Incoming message exceeds maximum size ($MAX_GATT_MESSAGE_BYTES bytes)"))
+                return
+            }
+            incomingMessage.write(value, 1, payloadSize)
             val isLast = (value[0].toInt() == 0x00)
             Logger.dHex(TAG, "Received chunk with ${value.size} bytes " +
-                    "(last=$isLast), incomingMessage.length=${incomingMessage.toByteArray().size}", value)
+                    "(last=$isLast), incomingMessage.length=${incomingMessage.size()}", value)
             if (value[0].toInt() == 0x00) {
                 // Last message.
                 val entireMessage = incomingMessage.toByteArray()
@@ -570,5 +576,6 @@ internal class GattServer(
 
     companion object {
         private const val TAG = "GattServer"
+        private const val MAX_GATT_MESSAGE_BYTES = 16 * 1024 * 1024
     }
 }

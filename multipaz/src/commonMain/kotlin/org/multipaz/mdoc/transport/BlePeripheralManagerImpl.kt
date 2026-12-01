@@ -173,7 +173,7 @@ internal class BlePeripheralManagerImpl(
         return true
     }
 
-    override val incomingMessages = Channel<ByteArray>(Channel.UNLIMITED)
+    override val incomingMessages = Channel<ByteArray>(BleTransportConstants.MAX_INCOMING_MESSAGES)
 
     private var incomingMessage = ByteStringBuilder()
     @Volatile
@@ -290,7 +290,9 @@ internal class BlePeripheralManagerImpl(
                     }
                 } else if (value contentEquals byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte())) {
                     Logger.i(TAG, "Received transport-specific termination message")
-                    incomingMessages.trySend(byteArrayOf())
+                    if (!incomingMessages.trySend(byteArrayOf()).isSuccess && !isClosed) {
+                        onError(IllegalStateException("Incoming BLE message queue is full"))
+                    }
                 } else {
                     if (waitFor.value?.state == WaitState.STATE_CHARACTERISTIC_WRITTEN_OR_L2CAP_CLIENT) {
                         Logger.w(TAG, "Ignoring unexpected write ${value.toHex()} to state characteristic")
@@ -370,6 +372,13 @@ internal class BlePeripheralManagerImpl(
         if (chunk.isEmpty()) {
             throw IllegalStateException("Invalid data length ${chunk.size} for Client2Server characteristic")
         }
+        val payloadSize = chunk.size - 1
+        if (incomingMessage.size + payloadSize > BleTransportConstants.MAX_GATT_MESSAGE_BYTES) {
+            incomingMessage = ByteStringBuilder()
+            throw IllegalStateException(
+                "Incoming GATT message exceeds maximum size of ${BleTransportConstants.MAX_GATT_MESSAGE_BYTES} bytes"
+            )
+        }
         _numChunksReceived += 1
         // In Android's Bluetooth stack (com.android.bluetooth), ATT MTU is shared per LE ACL link,
         // and BluetoothGattServerCallback.onMtuChanged() is only invoked when the remote peer's
@@ -401,7 +410,9 @@ internal class BlePeripheralManagerImpl(
             0x00 -> {
                 val newMessage = incomingMessage.toByteString().toByteArray()
                 incomingMessage = ByteStringBuilder()
-                incomingMessages.trySend(newMessage)
+                if (!incomingMessages.trySend(newMessage).isSuccess && !isClosed) {
+                    throw IllegalStateException("Incoming BLE message queue is full")
+                }
             }
             0x01 -> {
                 if (chunk.size != maxCharacteristicSize) {

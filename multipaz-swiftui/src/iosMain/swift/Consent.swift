@@ -727,7 +727,7 @@ private struct RelyingPartySection: View {
         VStack(spacing: 4) {
             Group {
                 if let iconData = requesterDisplayData.iconData,
-                   let uiImage = UIImage(data: iconData.toNSData()) {
+                   let uiImage = decodeBoundedUIImage(data: iconData.toNSData()) {
                     Image(uiImage: uiImage)
                         .resizable()
                         .scaledToFit()
@@ -1134,7 +1134,7 @@ private struct RenderClaimValueView: View {
                 }
                 return nil
             }()
-            if let data = imageData, let uiImage = UIImage(data: data) {
+            if let data = imageData, let uiImage = decodeBoundedUIImage(data: data) {
                 Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFit()
@@ -1845,7 +1845,7 @@ private struct ShowRequesterInfo: View {
                     SegmentedItemContainer(index: 0, count: topGroupCount) {
                         HStack(alignment: .center, spacing: 16) {
                             if let iconData = requesterDisplayData.iconData,
-                               let uiImage = UIImage(data: iconData.toNSData()) {
+                               let uiImage = decodeBoundedUIImage(data: iconData.toNSData()) {
                                 Image(uiImage: uiImage)
                                     .resizable()
                                     .scaledToFit()
@@ -2098,7 +2098,7 @@ private struct EncryptionTargetTrustGroupView: View {
             SegmentedItemContainer(index: 0, count: groupCount) {
                 HStack(alignment: .center, spacing: 16) {
                     if let iconData = trustMetadata?.displayIcon,
-                       let uiImage = UIImage(data: iconData.toNSData()) {
+                       let uiImage = decodeBoundedUIImage(data: iconData.toNSData()) {
                         Image(uiImage: uiImage)
                             .resizable()
                             .scaledToFit()

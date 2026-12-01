@@ -21,6 +21,7 @@
 #include "openjpeg.h"
 
 #define MAX_IMAGE_DIMENSION 16384
+#define MAX_IMAGE_PIXELS 16777216ULL
 
 typedef struct {
     const OPJ_BYTE *data;
@@ -188,9 +189,14 @@ Java_org_multipaz_jpeg2000_OpenJpegJni_decodeNative(
     if (image->numcomps == 0) {
         goto cleanup;
     }
-    if (image->comps[0].w == 0 || image->comps[0].h == 0 ||
-        image->comps[0].w > MAX_IMAGE_DIMENSION || image->comps[0].h > MAX_IMAGE_DIMENSION) {
-        goto cleanup;
+    for (OPJ_UINT32 c = 0; c < image->numcomps; c++) {
+        uint32_t cw = image->comps[c].w;
+        uint32_t ch = image->comps[c].h;
+        if (cw == 0 || ch == 0 ||
+            cw > MAX_IMAGE_DIMENSION || ch > MAX_IMAGE_DIMENSION ||
+            (uint64_t)cw * (uint64_t)ch > MAX_IMAGE_PIXELS) {
+            goto cleanup;
+        }
     }
     if (!opj_decode(codec, stream, image)) {
         goto cleanup;
@@ -212,6 +218,11 @@ Java_org_multipaz_jpeg2000_OpenJpegJni_decodeNative(
         }
     }
 
+    if (width == 0 || height == 0 ||
+        width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION ||
+        (uint64_t)width * (uint64_t)height > MAX_IMAGE_PIXELS) {
+        goto cleanup;
+    }
     size_t num_pixels = (size_t)width * (size_t)height;
     jint *pixels = (jint *)malloc(num_pixels * sizeof(jint));
     if (pixels == NULL) {

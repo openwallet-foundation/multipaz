@@ -218,7 +218,7 @@ internal class BleCentralManagerImpl(
         return true
     }
 
-    override val incomingMessages = Channel<ByteArray>(Channel.UNLIMITED)
+    override val incomingMessages = Channel<ByteArray>(BleTransportConstants.MAX_INCOMING_MESSAGES)
 
     private var incomingMessage = ByteStringBuilder()
     @Volatile
@@ -607,7 +607,9 @@ internal class BleCentralManagerImpl(
                 } else if (uuid == stateCharacteristicUuid) {
                     if (value contentEquals byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte())) {
                         Logger.i(TAG, "Received transport-specific termination message")
-                        incomingMessages.trySend(byteArrayOf())
+                        if (!incomingMessages.trySend(byteArrayOf()).isSuccess && !isClosed) {
+                            throw IllegalStateException("Incoming BLE message queue is full")
+                        }
                     } else {
                         Logger.w(TAG, "Ignoring unexpected write to state characteristic")
                         addWarning(TransportWarning(TransportWarningCode.BLE_UNEXPECTED_CALLBACK))
@@ -648,13 +650,22 @@ internal class BleCentralManagerImpl(
         if (chunk.isEmpty()) {
             throw IllegalStateException("Invalid data length ${chunk.size} for Server2Client characteristic")
         }
+        val payloadSize = chunk.size - 1
+        if (incomingMessage.size + payloadSize > BleTransportConstants.MAX_GATT_MESSAGE_BYTES) {
+            incomingMessage = ByteStringBuilder()
+            throw IllegalStateException(
+                "Incoming GATT message exceeds maximum size of ${BleTransportConstants.MAX_GATT_MESSAGE_BYTES} bytes"
+            )
+        }
         _numChunksReceived += 1
         incomingMessage.append(chunk, 1, chunk.size)
         when (chunk[0].toInt()) {
             0x00 -> {
                 val newMessage = incomingMessage.toByteString().toByteArray()
                 incomingMessage = ByteStringBuilder()
-                incomingMessages.trySend(newMessage)
+                if (!incomingMessages.trySend(newMessage).isSuccess && !isClosed) {
+                    throw IllegalStateException("Incoming BLE message queue is full")
+                }
             }
             0x01 -> {
                 if (chunk.size != maxCharacteristicSize) {

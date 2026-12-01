@@ -36,6 +36,22 @@ class Jpeg2000Test {
             "972f7d5f4a921b7df8080125c074b597d96665366bcef74c36b6effd9"
         ).fromHex()
 
+        private fun withPatchedJ2kDimensions(width: Int, height: Int): ByteArray {
+            val patched = RGB_J2K.copyOf()
+            fun writeBe32(offset: Int, value: Int) {
+                patched[offset] = (value ushr 24).toByte()
+                patched[offset + 1] = (value ushr 16).toByte()
+                patched[offset + 2] = (value ushr 8).toByte()
+                patched[offset + 3] = value.toByte()
+            }
+            // SIZ marker fields: Xsiz (8), Ysiz (12), XTsiz (24), YTsiz (28)
+            writeBe32(8, width)
+            writeBe32(12, height)
+            writeBe32(24, width)
+            writeBe32(28, height)
+            return patched
+        }
+
         // 4x4 lossless Grayscale JP2 image where pixel i has intensity i * 16
         private val GRAY_JP2 = (
             "0000000c6a5020200d0a870a00000014667479706a703220000000006a703220" +
@@ -104,5 +120,13 @@ class Jpeg2000Test {
         // Truncated JP2 header with no valid codestream
         val truncated = RGB_JP2.copyOfRange(0, 32)
         assertNull(decodeJpeg2000(truncated))
+    }
+
+    @Test
+    fun testDecodeRejectsOversizedPixelCountJ2k() {
+        // 5000 x 5000 = 25 MP exceeds MAX_IMAGE_PIXELS (16 MP) while each dimension <= 16384.
+        val oversized = withPatchedJ2kDimensions(5000, 5000)
+        assertTrue(isJpeg2000(oversized))
+        assertNull(decodeJpeg2000(oversized))
     }
 }

@@ -59,13 +59,44 @@ actual fun getApplicationInfo(appId: String): ApplicationInfo {
 }
 
 actual fun decodeImage(encodedData: ByteArray): ImageBitmap {
-    val bitmap = BitmapFactory.decodeByteArray(encodedData, 0, encodedData.size)
-    if (bitmap != null) {
-        return bitmap.asImageBitmap()
+    val boundsOptions = BitmapFactory.Options().apply {
+        inJustDecodeBounds = true
+    }
+    BitmapFactory.decodeByteArray(encodedData, 0, encodedData.size, boundsOptions)
+    if (boundsOptions.outWidth > 0 && boundsOptions.outHeight > 0) {
+        val pixels = boundsOptions.outWidth.toLong() * boundsOptions.outHeight.toLong()
+        if (pixels > MAX_DECODED_IMAGE_PIXELS) {
+            Logger.e(
+                TAG,
+                "Rejected oversized image (${boundsOptions.outWidth}x${boundsOptions.outHeight}, " +
+                    "${encodedData.size} bytes)"
+            )
+            return ImageBitmap(1, 1)
+        }
+        val bitmap = BitmapFactory.decodeByteArray(encodedData, 0, encodedData.size)
+        if (bitmap != null) {
+            if (bitmap.width.toLong() * bitmap.height.toLong() > MAX_DECODED_IMAGE_PIXELS) {
+                bitmap.recycle()
+                Logger.e(
+                    TAG,
+                    "Rejected oversized decoded image (${bitmap.width}x${bitmap.height})"
+                )
+                return ImageBitmap(1, 1)
+            }
+            return bitmap.asImageBitmap()
+        }
     }
     try {
         val j2kBitmap = decodeJpeg2000ToBitmap(encodedData)
         if (j2kBitmap != null) {
+            if (j2kBitmap.width.toLong() * j2kBitmap.height.toLong() > MAX_DECODED_IMAGE_PIXELS) {
+                j2kBitmap.recycle()
+                Logger.e(
+                    TAG,
+                    "Rejected oversized J2K image (${j2kBitmap.width}x${j2kBitmap.height})"
+                )
+                return ImageBitmap(1, 1)
+            }
             return j2kBitmap.asImageBitmap()
         }
     } catch (e: Exception) {
