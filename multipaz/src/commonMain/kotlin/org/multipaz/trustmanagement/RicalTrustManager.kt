@@ -93,6 +93,7 @@ class RicalTrustManager(
             if (!isSatisfied) {
                 return result.copy(
                     isTrusted = false,
+                    trustChain = null,
                     error = IllegalStateException(
                         "None of the RICAL trustConstraints were satisfied for CA " +
                             "'${firstMatchingCertInfo.certificate.subject.name}'"

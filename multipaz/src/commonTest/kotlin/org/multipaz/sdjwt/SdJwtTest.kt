@@ -36,7 +36,13 @@ import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
+import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.sdjwt.DisclosureMetadata.Companion.listOfArrayDisclosures
+import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
+import org.multipaz.document.DocumentStore
+import org.multipaz.securearea.SecureAreaRepository
+import org.multipaz.storage.ephemeral.EphemeralStorage
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.util.DEFAULT_MAX_JSON_DEPTH
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
@@ -3338,20 +3344,12 @@ class SdJwtTest {
             issuerCritSdJwt.verify(issuerPrivKey.publicKey)
         }
         assertFailsWith<IllegalArgumentException> {
-            issuerCritSdJwt.verify(null)
+            issuerCritSdJwt.parseUnverifiedClaims()
         }
         val issuerCritKb = buildKbPresentation(issuerCritSdJwt, includeCritInKb = false)
         assertFailsWith<SignatureVerificationException> {
             issuerCritKb.verify(
                 issuerKey = issuerPrivKey.publicKey,
-                checkNonce = { it == nonce },
-                checkAudience = { it == audience },
-                checkCreationTime = { true },
-            )
-        }
-        assertFailsWith<IllegalArgumentException> {
-            issuerCritKb.verify(
-                issuerKey = null,
                 checkNonce = { it == nonce },
                 checkAudience = { it == audience },
                 checkCreationTime = { true },
@@ -4292,6 +4290,122 @@ class SdJwtTest {
         val deepArrSdJwt = SdJwt.fromCompactSerialization("$deepArrJws~${arrDiscs.joinToString("~")}~")
         assertFailsWith<IllegalArgumentException> {
             deepArrSdJwt.getRevealedClaims()
+        }
+    }
+
+    @Test
+    fun enforcesDisclosureCapAndRejectsDagExpansionWithoutHanging() = runTest {
+        val now = Clock.System.now()
+        val issuerPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val issuerCert = X509Cert.Builder(
+            publicKey = issuerPrivKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(issuerPrivKey, Algorithm.ES256),
+            serialNumber = ASN1Integer(10),
+            subject = X500Name.fromName("CN=DAG Test Issuer"),
+            issuer = X500Name.fromName("CN=DAG Test Issuer"),
+            validFrom = now - 1.days,
+            validUntil = now + 10.days,
+        ).includeSubjectKeyIdentifier()
+            .setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            .build()
+        val certifiedIssuer = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(issuerCert)),
+            privateKey = issuerPrivKey,
+        )
+
+        // 1. > MAX_DISCLOSURES is rejected by fromCompactSerialization
+        val baseJwt = buildJwt(
+            type = "dc+sd-jwt",
+            key = certifiedIssuer,
+            creationTime = now,
+            expiresIn = 10.days,
+        ) {
+            put("iss", "https://issuer.example")
+            put("vct", "urn:example:vct")
+            put("_sd_alg", "sha-256")
+        }
+        val manyDisclosures = (0..SdJwt.MAX_DISCLOSURES).joinToString("~") { idx ->
+            "[\"salt$idx\",\"k$idx\",\"v$idx\"]".encodeToByteArray().toBase64Url()
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.fromCompactSerialization("$baseJwt~$manyDisclosures~")
+        }
+
+        // 2. Repeated array disclosure references form a branching DAG of depth 30 (2^30 paths if unguarded)
+        val leafDisc = "[\"leaf\",\"terminal\"]".encodeToByteArray().toBase64Url()
+        var childDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteArray()).toBase64Url()
+        val dagDisclosures = mutableListOf(leafDisc)
+        for (level in 1..30) {
+            val discStr = """["salt$level",[{"...":"$childDigest"},{"...":"$childDigest"}]]"""
+                .encodeToByteArray().toBase64Url()
+            dagDisclosures.add(discStr)
+            childDigest = Crypto.digest(Algorithm.SHA256, discStr.encodeToByteArray()).toBase64Url()
+        }
+        val dagJws = buildJwt(
+            type = "dc+sd-jwt",
+            key = certifiedIssuer,
+            creationTime = now,
+            expiresIn = 10.days,
+        ) {
+            put("iss", "https://issuer.example")
+            put("vct", "urn:example:vct")
+            put("_sd_alg", "sha-256")
+            putJsonArray("dag") { add(buildJsonObject { put("...", childDigest) }) }
+        }
+        val dagSdJwt = SdJwt.fromCompactSerialization("$dagJws~${dagDisclosures.joinToString("~")}~")
+        assertFailsWith<IllegalArgumentException> {
+            dagSdJwt.filter { _, _ -> true }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            dagSdJwt.verify(issuerPrivKey.publicKey)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            dagSdJwt.parseUnverifiedClaims()
+        }
+
+        // 3. Positive & negative verify vs parseUnverifiedClaims
+        val validSdJwt = SdJwt.create(
+            issuerKey = certifiedIssuer,
+            kbKey = null,
+            claims = buildJsonObject { put("given_name", "Erika") },
+            nonSdClaims = buildJsonObject {
+                put("iss", "https://issuer.example")
+                put("vct", "urn:example:vct")
+                put("iat", now.epochSeconds)
+                put("exp", (now + 5.days).epochSeconds)
+            },
+        )
+        val wrongKey = Crypto.createEcPrivateKey(EcCurve.P256).publicKey
+        assertFailsWith<SignatureVerificationException> {
+            validSdJwt.verify(wrongKey)
+        }
+        assertEquals("Erika", validSdJwt.verify(issuerPrivKey.publicKey)["given_name"]!!.jsonPrimitive.content)
+        assertEquals("Erika", validSdJwt.parseUnverifiedClaims()["given_name"]!!.jsonPrimitive.content)
+
+        // 4. Empty x5c array fails with controlled IllegalStateException rather than NoSuchElementException
+        val emptyX5cJwt = buildJwt(
+            type = "dc+sd-jwt",
+            key = AsymmetricKey.anonymous(issuerPrivKey, Algorithm.ES256),
+            header = { putJsonArray("x5c") {} },
+            creationTime = now,
+            expiresIn = 5.days,
+        ) {
+            put("iss", "https://issuer.example")
+            put("vct", "urn:example:vct")
+        } + "~"
+        val store = DocumentStore.Builder(
+            storage = EphemeralStorage(),
+            secureAreaRepository = SecureAreaRepository.Builder().build(),
+        ).build()
+        val cred = KeylessSdJwtVcCredential.create(
+            document = store.createDocument(),
+            asReplacementForIdentifier = null,
+            domain = "sdjwt",
+            vct = "urn:example:vct",
+        )
+        cred.certify(emptyX5cJwt.encodeToByteString())
+        assertFailsWith<IllegalStateException> {
+            cred.getClaims(null)
         }
     }
 }

@@ -12,7 +12,10 @@ import io.ktor.http.etag
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.annotation.CborSerializable
+import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.X509Cert
+import org.multipaz.crypto.X509CertChain
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.storage.KeyExistsStorageException
 import org.multipaz.storage.NoRecordStorageException
@@ -20,6 +23,7 @@ import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.Logger
+import org.multipaz.util.toBase64Url
 import org.multipaz.webtoken.WebTokenCheck
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -34,13 +38,12 @@ import kotlin.time.Instant
  * Revocation data is validated at download time, when loaded from cache it is not re-validated.
  * When revocation data is found in cache, it is checked for freshness in the following manner:
  * - if revocation data server has used `ETag` or `Last-Modified` headers, a conditional HTTP GET
- *   request is sent to the server; HTTP status `304 Not Modified` means that cached data is
+ *   request is sent to the server; HTTP status `304 Not Modified` means that non-expired cached data is
  *   fresh to be used, otherwise fresh data is sent from the server and replaces cached one.
  * - if revocation data server has not sent these headers, cached data is assumed fresh for its
- *   specified TTL time, or, absent that, expiration time.
- * - if HTTP update fails, cached data is used, even if it is expired; stale data is assumed
- *   to be better than no data; cache entries are purged after the time specified by
- *   [cachingDuration], which should be longer than a typical credential validity period.
+ *   specified TTL / expiration time relative to the requested check time.
+ * - if HTTP update fails or returns `304 Not Modified` for expired cached data, expired cached data is
+ *   rejected (`UNKNOWN`); cache entries are purged after [cachingDuration].
  *
  * @param storage Storage instance used to persist revocation list caches.
  * @param httpClient Ktor [HttpClient] used to fetch revocation status and identifier lists over HTTP/HTTPS.
@@ -94,8 +97,57 @@ class CachingRevocationChecker(
         }
     }
 
+    private suspend fun buildCacheKey(
+        uri: String,
+        issuerCert: X509Cert?,
+        statusCert: X509Cert?,
+        onlyTrusted: Boolean,
+    ): String {
+        val issuerFp = issuerCert?.let {
+            Crypto.digest(Algorithm.SHA256, it.encoded.toByteArray()).toBase64Url()
+        } ?: "none"
+        val statusCertFp = statusCert?.let {
+            Crypto.digest(Algorithm.SHA256, it.encoded.toByteArray()).toBase64Url()
+        } ?: "none"
+        return "$uri|$issuerFp|$statusCertFp|$onlyTrusted"
+    }
+
+    private suspend fun resolveTrustedRootCert(
+        statusCert: X509Cert?,
+        issuerCert: X509Cert?,
+        onlyTrusted: Boolean,
+        atTime: Instant,
+    ): X509Cert? {
+        if (issuerCert == null) {
+            if (statusCert != null) {
+                val message = "Embedded revocation certificate cannot be trusted without a caller-supplied issuerCert"
+                if (onlyTrusted) {
+                    throw InvalidRequestException(message)
+                }
+                Logger.w(TAG, message)
+            }
+            return null
+        }
+        if (statusCert != null && statusCert != issuerCert) {
+            try {
+                X509CertChain(listOf(statusCert, issuerCert)).validate(validateAt = atTime)
+            } catch (err: Exception) {
+                if (err is CancellationException) throw err
+                val message = "Embedded revocation certificate does not chain to issuerCert: ${err.message}"
+                if (onlyTrusted) {
+                    throw InvalidRequestException(message)
+                }
+                Logger.w(TAG, message)
+                return null
+            }
+        }
+        return issuerCert
+    }
+
     private suspend fun fetchOrGetCached(
         uri: String,
+        cacheKey: String,
+        atTime: Instant,
         acceptHeader: String? = null,
         bypassCache: Boolean = false,
         parser: suspend (bytes: ByteArray, contentType: ContentType?) -> Pair<RevocationData, Boolean>
@@ -105,7 +157,7 @@ class CachingRevocationChecker(
             null
         } else {
             try {
-                table.get(uri)
+                table.get(cacheKey)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -122,16 +174,15 @@ class CachingRevocationChecker(
                 null
             }
         }
+        val freshCachedData = cachedData?.takeIf { it.data.expirationTime > atTime }
 
-        if (cachedData != null
-            && (!useLastModified || cachedData.lastModified == null)
-            && (!useETag || cachedData.etag == null)) {
+        if (freshCachedData != null
+            && (!useLastModified || freshCachedData.lastModified == null)
+            && (!useETag || freshCachedData.etag == null)) {
             // We have cached data, but the server does not support conditional fetches or they
             // are disabled in settings. Unconditional fetch on every check can be too expensive,
             // so just work off the expiration/ttl time in the revocation data.
-            if (cachedData.data.expirationTime > Clock.System.now()) {
-                return Pair(cachedData, null)
-            }
+            return Pair(freshCachedData, null)
         }
 
         val response = try {
@@ -153,19 +204,21 @@ class CachingRevocationChecker(
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
-            return Pair(cachedData, err)
+            return Pair(freshCachedData, err)
         }
 
         if (response.status == HttpStatusCode.NotModified) {
-            return if (cachedData != null) {
-                Pair(cachedData, null)
+            return if (freshCachedData != null) {
+                Pair(freshCachedData, null)
+            } else if (cachedData != null) {
+                Pair(null, IllegalStateException("Cached revocation data is expired at $atTime"))
             } else {
                 Pair(null, IllegalStateException("Unexpected HTTP Status ${response.status}"))
             }
         }
 
         if (response.status != HttpStatusCode.OK) {
-            return Pair(cachedData, IllegalStateException("HTTP Status ${response.status}"))
+            return Pair(freshCachedData, IllegalStateException("HTTP Status ${response.status}"))
         }
 
         try {
@@ -180,14 +233,14 @@ class CachingRevocationChecker(
             val expiration = Clock.System.now() + cachingDuration
             if (rawCachedData == null) {
                 try {
-                    table.insert(uri, serialized, expiration = expiration)
+                    table.insert(cacheKey, serialized, expiration = expiration)
                 } catch (err: KeyExistsStorageException) {
                     // another thread might have written it meanwhile
                     Logger.w(TAG, "Cache entry already exists: possible access from multiple coroutines", err)
                 }
             } else {
                 try {
-                    table.update(uri, serialized, expiration = expiration)
+                    table.update(cacheKey, serialized, expiration = expiration)
                 } catch (err: NoRecordStorageException) {
                     // cache might have been cleared
                     Logger.w(TAG, "Cache entry was cleared from a different coroutine", err)
@@ -197,7 +250,7 @@ class CachingRevocationChecker(
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
-            return Pair(cachedData, err)
+            return Pair(freshCachedData, err)
         }
     }
 
@@ -209,9 +262,21 @@ class CachingRevocationChecker(
         bypassCache: Boolean,
         preferJwt: Boolean
     ): RevocationCheckResult {
-        val cert = status.certificate ?: issuerCert
+        val cert = try {
+            resolveTrustedRootCert(
+                statusCert = status.certificate,
+                issuerCert = issuerCert,
+                onlyTrusted = onlyTrusted,
+                atTime = atTime,
+            )
+        } catch (err: InvalidRequestException) {
+            return RevocationCheckResult(RevocationCheckState.UNKNOWN, false, err)
+        }
+        val cacheKey = buildCacheKey(status.uri, issuerCert, status.certificate, onlyTrusted)
         return fetchOrGetCached(
             uri = status.uri,
+            cacheKey = cacheKey,
+            atTime = atTime,
             acceptHeader = if (preferJwt) {
                 "$STATUSLIST_JWT, $STATUSLIST_CWT;q=0.9"
             } else {
@@ -228,7 +293,8 @@ class CachingRevocationChecker(
                                 cwt = bytes,
                                 trustedRootCert = cert,
                                 checks = mapOf(WebTokenCheck.SUB to status.uri),
-                                atTime = atTime
+                                atTime = atTime,
+                                fetchedAt = atTime,
                             ),
                             second = true
                         )
@@ -237,7 +303,7 @@ class CachingRevocationChecker(
                     } else {
                         Logger.w(TAG, "Status list (CWT) could not be validated, attempt using it anyway")
                         Pair(
-                            first = CompressedStatusList.fromCwtNoTrust(bytes),
+                            first = CompressedStatusList.fromCwtNoTrust(bytes, fetchedAt = atTime),
                             second = false
                         )
                     }
@@ -247,7 +313,7 @@ class CachingRevocationChecker(
                     }
                     Logger.w(TAG, "Status list (CWT) could not be validated, attempt using it anyway", err)
                     return@fetchOrGetCached Pair(
-                        first = CompressedStatusList.fromCwtNoTrust(bytes),
+                        first = CompressedStatusList.fromCwtNoTrust(bytes, fetchedAt = atTime),
                         second = false
                     )
                 } catch (err: IllegalArgumentException) {
@@ -265,7 +331,8 @@ class CachingRevocationChecker(
                             jwt = jwtString,
                             trustedRootCert = cert,
                             checks = mapOf(WebTokenCheck.SUB to status.uri),
-                            atTime = atTime
+                            atTime = atTime,
+                            fetchedAt = atTime,
                         ),
                         second = true
                     )
@@ -274,7 +341,7 @@ class CachingRevocationChecker(
                 } else {
                     Logger.w(TAG, "Status list (JWT) could not be validated, attempt using it anyway")
                     Pair(
-                        first = CompressedStatusList.fromJwtNoTrust(jwtString),
+                        first = CompressedStatusList.fromJwtNoTrust(jwtString, fetchedAt = atTime),
                         second = false
                     )
                 }
@@ -284,11 +351,20 @@ class CachingRevocationChecker(
                 }
                 // Untrusted path
                 Logger.w(TAG, "Status list (JWT) could not be validated, attempt using it anyway", err)
-                Pair(first = CompressedStatusList.fromJwtNoTrust(jwtString), second = false)
+                Pair(
+                    first = CompressedStatusList.fromJwtNoTrust(jwtString, fetchedAt = atTime),
+                    second = false,
+                )
             }
         }.let { (item, error) ->
             if (item == null) {
                 RevocationCheckResult(RevocationCheckState.UNKNOWN, false, error)
+            } else if (item.data.expirationTime <= atTime) {
+                RevocationCheckResult(
+                    state = RevocationCheckState.UNKNOWN,
+                    isTrusted = false,
+                    error = error ?: IllegalStateException("Status list is expired at $atTime")
+                )
             } else if (onlyTrusted && !item.isTrusted) {
                 RevocationCheckResult(
                     state = RevocationCheckState.UNKNOWN,
@@ -325,13 +401,23 @@ class CachingRevocationChecker(
         bypassCache: Boolean
     ): RevocationCheckResult {
         if (onlyTrusted && issuerCert == null) {
-            // This call can only succeed for credentials that carry certificate in their identifier
-            // list, which is not common and should not be relied upon.
             Logger.e(TAG, "suspicious checkIdentifierList")
         }
-        val cert = status.certificate ?: issuerCert
+        val cert = try {
+            resolveTrustedRootCert(
+                statusCert = status.certificate,
+                issuerCert = issuerCert,
+                onlyTrusted = onlyTrusted,
+                atTime = atTime,
+            )
+        } catch (err: InvalidRequestException) {
+            return RevocationCheckResult(RevocationCheckState.UNKNOWN, false, err)
+        }
+        val cacheKey = buildCacheKey(status.uri, issuerCert, status.certificate, onlyTrusted)
         return fetchOrGetCached(
             uri = status.uri,
+            cacheKey = cacheKey,
+            atTime = atTime,
             bypassCache = bypassCache
         ) { bytes, _ ->
             Logger.dCbor(TAG, "Identifier list (CWT) for ${status.uri}", bytes)
@@ -342,7 +428,8 @@ class CachingRevocationChecker(
                             cwt = bytes,
                             trustedRootCert = cert,
                             checks = mapOf(WebTokenCheck.SUB to status.uri),
-                            atTime = atTime
+                            atTime = atTime,
+                            fetchedAt = atTime,
                         ),
                         second = true
                     )
@@ -351,18 +438,24 @@ class CachingRevocationChecker(
                 } else {
                     Logger.w(TAG, "Identifier list could not be validated, attempt using it anyway")
                     // Trust cannot be verified
-                    Pair(first = IdentifierList.fromCwtNoTrust(bytes), second = false)
+                    Pair(first = IdentifierList.fromCwtNoTrust(bytes, fetchedAt = atTime), second = false)
                 }
             } catch (err: InvalidRequestException) {
                 if (onlyTrusted) {
                     throw err
                 }
                 Logger.w(TAG, "Identifier list could not be validated, attempt using it anyway", err)
-                Pair(first = IdentifierList.fromCwtNoTrust(bytes), second = false)
+                Pair(first = IdentifierList.fromCwtNoTrust(bytes, fetchedAt = atTime), second = false)
             }
         }.let { (item, error) ->
             if (item == null) {
                 RevocationCheckResult(RevocationCheckState.UNKNOWN, false, error)
+            } else if (item.data.expirationTime <= atTime) {
+                RevocationCheckResult(
+                    state = RevocationCheckState.UNKNOWN,
+                    isTrusted = false,
+                    error = error ?: IllegalStateException("Identifier list is expired at $atTime")
+                )
             } else if (onlyTrusted && !item.isTrusted) {
                 RevocationCheckResult(
                     state = RevocationCheckState.UNKNOWN,

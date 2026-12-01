@@ -73,7 +73,8 @@ interface TrustManagerInterface {
      *   must not exceed `notAfter`.
      * - In accordance with ISO/IEC 18013-5 Second Edition clause 12.8.1:
      *   - If [docType] is provided and trust is established via a VICAL, [docType] must be in the list of
-     *     authorized document types for that certificate.
+     *     authorized document types for that certificate. When [docType] is `null`, per-docType VICAL
+     *     authorization is not enforced; callers verifying ISO mdoc credentials must supply [docType].
      *
      * Note: This method does not perform X.509 CRL or OCSP revocation checking (such as IACA CRL
      * checks on DS certificates or Reader CA CRL checks on reader certificates per ISO/IEC 18013-5

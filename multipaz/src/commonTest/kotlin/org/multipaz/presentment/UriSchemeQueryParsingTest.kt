@@ -14,6 +14,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
@@ -24,13 +25,21 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import org.multipaz.asn1.ASN1
+import org.multipaz.asn1.ASN1Encoding
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.asn1.ASN1Sequence
+import org.multipaz.asn1.ASN1TagClass
+import org.multipaz.asn1.ASN1TaggedObject
+import org.multipaz.asn1.OID
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509KeyUsage
+import org.multipaz.crypto.buildX509Cert
 import org.multipaz.documenttype.knowntypes.DrivingLicense
 import org.multipaz.documenttype.knowntypes.EUPersonalID
 import org.multipaz.eventlogger.Event
@@ -802,17 +811,60 @@ class UriSchemeQueryParsingTest {
         }
     }
 
+    private suspend fun createMultiSanUriReaderKey(
+        harness: DocumentStoreTestHarness,
+        dnsNames: List<String>,
+    ): AsymmetricKey.X509Certified {
+        val readerPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val sanSequence = ASN1Sequence(
+            dnsNames.map { dns ->
+                ASN1TaggedObject(
+                    ASN1TagClass.CONTEXT_SPECIFIC,
+                    ASN1Encoding.PRIMITIVE,
+                    2,
+                    dns.encodeToByteArray(),
+                )
+            }
+        )
+        val readerCert = buildX509Cert(
+            publicKey = readerPrivateKey.publicKey,
+            signingKey = harness.readerRootKey,
+            serialNumber = ASN1Integer.fromRandom(128),
+            subject = X500Name.fromName("CN=Multipaz Multi-SAN Reader"),
+            issuer = harness.readerRootKey.certChain.certificates.first().subject,
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(harness.readerRootKey.certChain.certificates.first())
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+            addExtension(
+                oid = OID.X509_EXTENSION_SUBJECT_ALT_NAME.oid,
+                critical = false,
+                value = ASN1.encode(sanSequence),
+            )
+        }
+        return AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(readerCert) + harness.readerRootKey.certChain.certificates),
+            privateKey = readerPrivateKey,
+        )
+    }
+
     @Test
-    fun trustedX509SanDnsAllowsDifferentResponseUriHost() = runTest {
+    fun trustedX509SanDnsEnforcesLeafSanMatch() = runTest {
         val harness = DocumentStoreTestHarness()
         harness.provisionStandardDocuments()
-        val readerKey = createUriReaderKey(harness)
+        val singleSanKey = createUriReaderKey(harness)
+        val multiSanKey = createMultiSanUriReaderKey(
+            harness = harness,
+            dnsNames = listOf("verifier.example", "cb.verifier.example"),
+        )
         val requestUri = "https://verifier.example/oid4vp/request/abc"
-        val collectorResponseUri = "https://collector.example/cb"
+
+        // 1. Even with a trusted chain, x509_san_dns: rejects a response_uri host not in leaf SANs
         var consentCalls = 0
         var responseSent = false
-
-        val source = SimplePresentmentSource(
+        val trustedSource = SimplePresentmentSource(
             documentStore = harness.documentStore,
             documentTypeRepository = harness.documentTypeRepository,
             resolveTrustFn = { requester ->
@@ -828,21 +880,55 @@ class UriSchemeQueryParsingTest {
             },
             domainsMdocSignature = listOf("mdoc"),
         )
-        val requestJwt = buildSignedUriRequestJwt(
-            readerKey = readerKey,
+        val mismatchedJwt = buildSignedUriRequestJwt(
+            readerKey = singleSanKey,
             clientId = "x509_san_dns:verifier.example",
             responseMode = "direct_post",
-            responseUri = collectorResponseUri,
+            responseUri = "https://collector.example/cb",
         )
-        val factory = mockEngineFactory { request ->
+        val mismatchFactory = mockEngineFactory { request ->
             when (request.url.toString()) {
                 requestUri -> respond(
-                    content = requestJwt,
+                    content = mismatchedJwt,
                     status = HttpStatusCode.OK,
                     headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt")
                 )
-                collectorResponseUri -> {
+                else -> {
                     responseSent = true
+                    error("Unexpected URL: ${request.url}")
+                }
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            uriSchemePresentment(
+                source = trustedSource,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = mismatchFactory
+            )
+        }
+        assertEquals(0, consentCalls)
+        assertTrue(!responseSent)
+
+        // 2. Trusted chain succeeds when response_uri host matches another leaf dNSName SAN
+        var multiSanResponseSent = false
+        val callbackUri = "https://cb.verifier.example/cb"
+        val multiSanJwt = buildSignedUriRequestJwt(
+            readerKey = multiSanKey,
+            clientId = "x509_san_dns:verifier.example",
+            responseMode = "direct_post",
+            responseUri = callbackUri,
+        )
+        val multiSanFactory = mockEngineFactory { request ->
+            when (request.url.toString()) {
+                requestUri -> respond(
+                    content = multiSanJwt,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt")
+                )
+                callbackUri -> {
+                    multiSanResponseSent = true
                     respond(
                         content = """{"redirect_uri":"https://verifier.example/done"}""",
                         status = HttpStatusCode.OK,
@@ -852,17 +938,151 @@ class UriSchemeQueryParsingTest {
                 else -> error("Unexpected URL: ${request.url}")
             }
         }
-
         val redirectUri = uriSchemePresentment(
-            source = source,
+            source = trustedSource,
             uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
             appId = null,
             origin = null,
-            httpClientEngineFactory = factory
+            httpClientEngineFactory = multiSanFactory
         )
         assertEquals("https://verifier.example/done", redirectUri)
         assertEquals(1, consentCalls)
-        assertTrue(responseSent)
+        assertTrue(multiSanResponseSent)
+    }
+
+    @Test
+    fun rejectsUnsafeRequestRedirectAndNonHttpsX509HashResponseUri() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.provisionStandardDocuments()
+        val readerKey = createUriReaderKey(harness)
+        val leafHash = Crypto.digest(
+            Algorithm.SHA256,
+            readerKey.certChain.certificates.first().encoded.toByteArray()
+        ).toBase64Url()
+        val hashClientId = "x509_hash:$leafHash"
+        val requestUri = "https://verifier.example/oid4vp/request/abc"
+
+        val source = SimplePresentmentSource(
+            documentStore = harness.documentStore,
+            documentTypeRepository = harness.documentTypeRepository,
+            resolveTrustFn = { requester ->
+                val identity = requester.requesterIdentities.single() as OpenID4VPRequesterIdentity
+                TrustedRequesterIdentity(
+                    identity = identity,
+                    trustMetadata = TrustMetadata(displayName = "Trusted Verifier"),
+                )
+            },
+            showConsentPromptFn = ::promptModelSilentConsent,
+            domainsMdocSignature = listOf("mdoc"),
+        )
+
+        // 1. Cleartext http:// request_uri is rejected before HTTP fetch
+        var networkCalled = false
+        val unusedFactory = mockEngineFactory {
+            networkCalled = true
+            error("Unexpected fetch")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            uriSchemePresentment(
+                source = source,
+                uri = "openid4vp://?request_uri=http%3A%2F%2Fverifier.example%2Freq",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = unusedFactory,
+            )
+        }
+        assertTrue(!networkCalled)
+
+        // 2. HTTP 302 redirect on request_uri is not followed
+        var redirectTargetHit = false
+        val redirectFactory = mockEngineFactory { request ->
+            when (request.url.toString()) {
+                requestUri -> respond(
+                    content = "",
+                    status = HttpStatusCode.Found,
+                    headers = headersOf(HttpHeaders.Location, "https://evil.example/req"),
+                )
+                else -> {
+                    redirectTargetHit = true
+                    error("Should not follow redirect to ${request.url}")
+                }
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = source,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = redirectFactory,
+            )
+        }
+        assertTrue(!redirectTargetHit)
+
+        // 3. Trusted x509_hash: with http:// response_uri is rejected before consent
+        val cleartextHashJwt = buildSignedUriRequestJwt(
+            readerKey = readerKey,
+            clientId = hashClientId,
+            responseMode = "direct_post",
+            responseUri = "http://collector.example/cb",
+        )
+        val cleartextHashFactory = mockEngineFactory { request ->
+            when (request.url.toString()) {
+                requestUri -> respond(
+                    content = cleartextHashJwt,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt"),
+                )
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            uriSchemePresentment(
+                source = source,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = cleartextHashFactory,
+            )
+        }
+
+        // 4. Non-https redirect_uri or JsonNull redirect_uri in direct_post response is rejected
+        val validJwt = buildSignedUriRequestJwt(
+            readerKey = readerKey,
+            clientId = hashClientId,
+            responseMode = "direct_post",
+            responseUri = "https://collector.example/cb",
+        )
+        for (badBody in listOf(
+            """{"redirect_uri":"javascript:alert(1)"}""",
+            """{"redirect_uri":"http://verifier.example/done"}""",
+            """{"redirect_uri":null}""",
+        )) {
+            val badRedirectFactory = mockEngineFactory { request ->
+                when (request.url.toString()) {
+                    requestUri -> respond(
+                        content = validJwt,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt"),
+                    )
+                    "https://collector.example/cb" -> respond(
+                        content = badBody,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                    else -> error("Unexpected URL: ${request.url}")
+                }
+            }
+            assertFailsWith<IllegalArgumentException>("Expected rejection for $badBody") {
+                uriSchemePresentment(
+                    source = source,
+                    uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
+                    appId = null,
+                    origin = null,
+                    httpClientEngineFactory = badRedirectFactory,
+                )
+            }
+        }
     }
 
     @Test

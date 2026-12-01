@@ -158,6 +158,8 @@ data class OtherDocument(
 
         val issuerCertChain = sdJwt.x5c
             ?: throw IllegalStateException("Issuer-signed key not in `x5c` in header")
+        val issuerLeafCert = issuerCertChain.certificates.firstOrNull()
+            ?: throw IllegalStateException("Certificate chain in `x5c` header is empty")
 
         val expectedAudience: String?
         if (sdJwtKb != null) {
@@ -172,7 +174,7 @@ data class OtherDocument(
             expectedAudience = expectedSessionTranscriptHash
 
             sdJwtKb.verify(
-                issuerKey = issuerCertChain.certificates.first().publicKey,
+                issuerKey = issuerLeafCert.publicKey,
                 checkNonce = { nonce ->
                     expectedSessionTranscriptHash == nonce
                 },
@@ -196,7 +198,7 @@ data class OtherDocument(
             if (transactionData.isNotEmpty()) {
                 throw IllegalStateException("Transaction data is not supported with keyless SD-JWT VC")
             }
-            val processedPayload = sdJwt.verify(issuerCertChain.certificates.first().publicKey)
+            val processedPayload = sdJwt.verify(issuerLeafCert.publicKey)
             if (processedPayload.containsKey("cnf")) {
                 throw IllegalStateException("Key-bound SD-JWT VC presented without Key Binding JWT")
             }

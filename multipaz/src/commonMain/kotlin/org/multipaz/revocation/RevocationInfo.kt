@@ -44,13 +44,23 @@ suspend fun Credential.getRevocationInfo(trustManager: TrustManagerInterface): R
                 ?: throw IllegalArgumentException("No x5chain in issuerAuth headers")
             val certChain = x5chainHeader.asX509CertChain.certificates
             val trustResult = trustManager.verify(certChain, mso.validFrom, docType = docType)
-            mso.revocationStatus?.let { RevocationInfo(it, trustResult.trustChain?.certificates?.last()) }
+            val trustedRoot = if (trustResult.isTrusted) {
+                trustResult.trustChain?.certificates?.lastOrNull()
+            } else {
+                null
+            }
+            mso.revocationStatus?.let { RevocationInfo(it, trustedRoot) }
         }
         is SdJwtVcCredential -> {
             val sdjwt = SdJwt.fromCompactSerialization(issuerProvidedData.decodeToString())
             val certChain = sdjwt.x5c ?: return null
             val trustResult = trustManager.verify(certChain.certificates, sdjwt.validFrom ?: Clock.System.now())
-            sdjwt.revocationStatus?.let { RevocationInfo(it, trustResult.trustChain?.certificates?.last()) }
+            val trustedRoot = if (trustResult.isTrusted) {
+                trustResult.trustChain?.certificates?.lastOrNull()
+            } else {
+                null
+            }
+            sdjwt.revocationStatus?.let { RevocationInfo(it, trustedRoot) }
         }
         else -> null
     }
