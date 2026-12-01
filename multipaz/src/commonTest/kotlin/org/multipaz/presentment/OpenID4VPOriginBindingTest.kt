@@ -291,8 +291,14 @@ class OpenID4VPOriginBindingTest {
         assertEquals(expectedProtocol, responseEnvelope["protocol"]?.jsonPrimitive?.content)
         val rawData = responseEnvelope["data"]!!.jsonObject
         val payload = if (encKey != null) {
+            val encryptedJwt = rawData["response"]!!.jsonPrimitive.content
+            val headerObj = Json.parseToJsonElement(encryptedJwt.split('.')[0].fromBase64Url().decodeToString()).jsonObject
+            val apvBytes = JsonWebEncryption.extractProtectedHeaderApvBytes(encryptedJwt)
+            assertEquals(NONCE.encodeToByteArray().toList(), apvBytes?.toByteArray()?.toList())
+            val apuStr = headerObj["apu"]!!.jsonPrimitive.content.fromBase64Url().decodeToString()
+            assertTrue(apuStr.isNotEmpty() && apuStr != NONCE)
             JsonWebEncryption.decrypt(
-                encryptedJwt = rawData["response"]!!.jsonPrimitive.content,
+                encryptedJwt = encryptedJwt,
                 recipientKey = AsymmetricKey.anonymous(encKey, encKey.curve.defaultKeyAgreementAlgorithm),
             )
         } else {

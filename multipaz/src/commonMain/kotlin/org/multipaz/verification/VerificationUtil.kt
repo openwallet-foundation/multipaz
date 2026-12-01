@@ -830,11 +830,18 @@ object VerificationUtil {
                 val responseObj = if (responseEncryptionKey != null) {
                     val encryptedResponse = dataObj["response"]?.jsonPrimitive?.content
                         ?: throw IllegalStateException("Expected encrypted 'response' parameter")
-                    JsonWebEncryption.decrypt(
+                    val decrypted = JsonWebEncryption.decrypt(
                         encryptedJwt = encryptedResponse,
                         recipientKey = responseEncryptionKey,
                         maxDecompressedSize = maxDecompressedSize,
                     )
+                    JsonWebEncryption.extractProtectedHeaderApvBytes(encryptedResponse)?.let { apvBytes ->
+                        val expectedApv = nonce.toByteArray().toBase64Url().encodeToByteArray()
+                        require(apvBytes.toByteArray().contentEquals(expectedApv)) {
+                            "JWE 'apv' does not match expected nonce"
+                        }
+                    }
+                    decrypted
                 } else {
                     if (dataObj.containsKey("response")) {
                         throw IllegalStateException("Response is encrypted but no key was provided for decryption")

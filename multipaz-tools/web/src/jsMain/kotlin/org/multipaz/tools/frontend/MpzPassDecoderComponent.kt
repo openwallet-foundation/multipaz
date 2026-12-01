@@ -293,7 +293,7 @@ val MpzPassDecoderComponent = FC {
                         null
                     }
                     val processed = try {
-                        sdjwt?.verify(issuerKey = null)
+                        sdjwt?.parseUnverifiedClaims()
                     } catch (e: Throwable) {
                         null
                     }

@@ -265,9 +265,9 @@ object OpenID4VP {
      * @return the generated response according to OpenID4VP Section 8 Response.
      * @throws IllegalArgumentException if [request] or [requesterIdentities] violates OpenID4VP 1.0
      *   parameters for [expectedResponseMode], including invalid/mismatched `response_mode`,
-     *   missing/forbidden/mismatched `response_uri` (including untrusted `x509_san_dns:` HTTPS host
-     *   binding), blank `origin` on DC API, missing/invalid/non-matching `expected_origins`, or
-     *   disallowed/unbound `client_id` prefixes.
+     *   missing/forbidden/mismatched `response_uri` (including `https://` requirements and
+     *   `x509_san_dns:` leaf certificate SAN matching), blank `origin` on DC API,
+     *   missing/invalid/non-matching `expected_origins`, or disallowed/unbound `client_id` prefixes.
      * @throws AuthenticationFailedException if user authentication failed or was canceled.
      * @throws FaceNotMatchedException if face matching failed or was canceled.
      * @throws PresentmentCanceledException if the user canceled in a consent prompt.
@@ -379,18 +379,19 @@ object OpenID4VP {
         //
         //   The client_id parameter MUST be omitted in unsigned requests defined in Appendix A.3.1.
         //   The Wallet MUST ignore any client_id parameter that is present in an unsigned request.
-        val clientId: String? = (trustedRequesterIdentity?.identity as? OpenID4VPRequesterIdentity)?.clientId
-            ?: (requester.requesterIdentities.firstOrNull() as? OpenID4VPRequesterIdentity)?.clientId
+        val activeIdentity = (trustedRequesterIdentity?.identity as? OpenID4VPRequesterIdentity)
+            ?: (requester.requesterIdentities.firstOrNull() as? OpenID4VPRequesterIdentity)
+        val clientId: String? = activeIdentity?.clientId
         if (clientId == null && request.containsKey("client_id")) {
             Logger.w(
                 TAG,
                 "Ignoring client_id value of ${request["client_id"]} for an unsigned request"
             )
         }
-        validateUntrustedResponseUri(
+        validateResponseUri(
             responseMode = responseMode,
             responseUri = responseUri,
-            clientId = clientId,
+            requesterIdentity = activeIdentity,
             trustedRequesterIdentity = trustedRequesterIdentity,
         )
 
@@ -486,8 +487,8 @@ object OpenID4VP {
                         claimsSet = vpToken.jsonObject,
                         recipientPublicKey = reReaderPublicKey,
                         encAlg = reEncAlg,
-                        apu = nonce.encodeToByteString(),
-                        apv = walletGeneratedNonce.encodeToByteString(),
+                        apu = walletGeneratedNonce.encodeToByteString(),
+                        apv = nonce.encodeToByteString(),
                         random = random,
                         kid = reKid,
                         compressionLevel = compressionLevel
@@ -798,40 +799,58 @@ object OpenID4VP {
         }
     }
 
-    private fun validateUntrustedResponseUri(
+    private fun validateResponseUri(
         responseMode: ResponseMode,
         responseUri: String?,
-        clientId: String?,
+        requesterIdentity: OpenID4VPRequesterIdentity?,
         trustedRequesterIdentity: TrustedRequesterIdentity?,
     ) {
-        if (responseMode != ResponseMode.DIRECT_POST || trustedRequesterIdentity != null) {
+        if (responseMode != ResponseMode.DIRECT_POST) {
             return
+        }
+        val clientId = requesterIdentity?.clientId
+        requireNotNull(responseUri) {
+            "invalid_request: response_uri is required for direct_post client_id '$clientId'"
+        }
+        require(responseUri.startsWith("https://", ignoreCase = true)) {
+            "invalid_request: response_uri must use https for client_id '$clientId'"
+        }
+        val rawAuthority = responseUri.substringAfter("://")
+            .substringBefore("/")
+            .substringBefore("?")
+            .substringBefore("#")
+        require(!rawAuthority.contains('@') && !rawAuthority.contains('\\')) {
+            "invalid_request: response_uri must not contain userinfo or backslashes for " +
+                "client_id '$clientId'"
+        }
+        val parsedUrl = parseUrl(responseUri)
+            ?: throw IllegalArgumentException("invalid_request: invalid response_uri '$responseUri'")
+        require(parsedUrl.protocol == URLProtocol.HTTPS) {
+            "invalid_request: response_uri must use https for client_id '$clientId'"
+        }
+        require(parsedUrl.user == null && parsedUrl.password == null) {
+            "invalid_request: response_uri must not contain userinfo for client_id '$clientId'"
+        }
+        require(parsedUrl.host.isNotEmpty()) {
+            "invalid_request: response_uri must have a non-empty host for client_id '$clientId'"
         }
         if (clientId != null && clientId.startsWith("x509_san_dns:")) {
             val dnsName = clientId.removePrefix("x509_san_dns:")
-            require(responseUri!!.startsWith("https://", ignoreCase = true)) {
-                "invalid_request: response_uri must use https for untrusted x509_san_dns client_id '$clientId'"
-            }
-            val rawAuthority = responseUri.substringAfter("://")
-                .substringBefore("/")
-                .substringBefore("?")
-                .substringBefore("#")
-            require(!rawAuthority.contains('@') && !rawAuthority.contains('\\')) {
-                "invalid_request: response_uri must not contain userinfo or backslashes for untrusted " +
-                    "x509_san_dns client_id '$clientId'"
-            }
-            val parsedUrl = parseUrl(responseUri)
-                ?: throw IllegalArgumentException("invalid_request: invalid response_uri '$responseUri'")
-            require(parsedUrl.protocol == URLProtocol.HTTPS) {
-                "invalid_request: response_uri must use https for untrusted x509_san_dns client_id '$clientId'"
-            }
-            require(parsedUrl.user == null && parsedUrl.password == null) {
-                "invalid_request: response_uri must not contain userinfo for untrusted x509_san_dns client_id " +
-                    "'$clientId'"
-            }
-            require(parsedUrl.host.isNotEmpty() && parsedUrl.host.equals(dnsName, ignoreCase = true)) {
-                "invalid_request: response_uri host '${parsedUrl.host}' does not match untrusted " +
-                    "x509_san_dns client_id '$clientId'"
+            if (trustedRequesterIdentity == null) {
+                require(parsedUrl.host.equals(dnsName, ignoreCase = true)) {
+                    "invalid_request: response_uri host '${parsedUrl.host}' does not match untrusted " +
+                        "x509_san_dns client_id '$clientId'"
+                }
+            } else {
+                // OpenID4VP 1.0 Section 5.9.3: even when the verifier certificate chain is
+                // trusted, response_uri host must match a leaf certificate dNSName SAN.
+                val leafDnsNames = requesterIdentity.certChain.certificates.first().subjectAlternativeNameDnsNames
+                require(
+                    leafDnsNames.any { !it.contains('*') && it.equals(parsedUrl.host, ignoreCase = true) }
+                ) {
+                    "invalid_request: response_uri host '${parsedUrl.host}' does not match a dNSName " +
+                        "subject alternative name of the leaf certificate: $leafDnsNames"
+                }
             }
         }
     }

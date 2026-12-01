@@ -57,12 +57,20 @@ val SdJwtInspectorComponent = FC {
 
     suspend fun calculateProcessedPayload(sdjwt: SdJwt): JsonObject? {
         val issuerKey = sdjwt.x5c?.certificates?.firstOrNull()?.publicKey
-        return try {
-            sdjwt.verify(issuerKey = issuerKey)
-        } catch (e: Throwable) {
+        return if (issuerKey != null) {
             try {
-                sdjwt.verify(issuerKey = null)
-            } catch (e2: Throwable) {
+                sdjwt.verify(issuerKey = issuerKey)
+            } catch (_: Throwable) {
+                try {
+                    sdjwt.parseUnverifiedClaims()
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+        } else {
+            try {
+                sdjwt.parseUnverifiedClaims()
+            } catch (_: Throwable) {
                 null
             }
         }

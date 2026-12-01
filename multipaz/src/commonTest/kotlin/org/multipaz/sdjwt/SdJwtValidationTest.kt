@@ -61,9 +61,9 @@ class SdJwtValidationTest {
         // Validate with now around iat (1683000000)
         val now = Instant.fromEpochSeconds(1683001000)
         val result = SdJwt.validate(compact, now)
-        assertFalse(result.hasErrors, "RFC vector should have no errors: ${result.errors}")
-        assertTrue(result.hasWarnings)
-        assertTrue(result.warnings.any { it.message.contains("x5c") })
+        assertTrue(result.hasErrors)
+        assertTrue(result.errors.any { it.message.contains("x5c") })
+        assertTrue(result.errors.all { it.message.contains("x5c") }, "Unexpected errors: ${result.errors}")
     }
 
     @Test

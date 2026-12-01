@@ -363,10 +363,28 @@ class VerificationSession(
         })
     }
 
+    private fun extractJsonRequest(request: OpenID4VPRequest): JsonObject {
+        val parsedRequest = Json.parseToJsonElementBounded(request.openID4VPRequest).jsonObject
+        val isSigned = OpenID4VPRequest.isSignedRequest(parsedRequest)
+        return if (!isSigned) {
+            parsedRequest
+        } else {
+            val payload = if (OpenID4VPRequest.isMultisignedRequest(parsedRequest)) {
+                parsedRequest["payload"]!!.jsonPrimitive.content
+            } else {
+                // Single-signed request, extract JWT body
+                parsedRequest["request"]!!.jsonPrimitive.content.split('.')[1]
+            }
+            Json.parseToJsonElementBounded(payload.fromBase64Url().decodeToString()).jsonObject
+        }
+    }
+
     private suspend fun processOpenID4VPResponse(
         request: OpenID4VPRequest,
         dcData: Map<String, String>
     ): PresentmentRecord {
+        val jsonRequest = extractJsonRequest(request)
+        val nonceFromRequest = jsonRequest["nonce"]!!.jsonPrimitive.content
         val responseEncryptionKey = request.responseEncryptionKey
         val vpToken = if (responseEncryptionKey != null) {
             val encryptedData = dcData["response"]
@@ -378,6 +396,11 @@ class VerificationSession(
                     algorithm = responseEncryptionKey.curve.defaultKeyAgreementAlgorithm
                 )
             ).jsonObject
+            JsonWebEncryption.extractProtectedHeaderApvBytes(encryptedData)?.let { apvBytes ->
+                require(apvBytes.toByteArray().contentEquals(nonceFromRequest.encodeToByteArray())) {
+                    "JWE 'apv' does not match expected nonce"
+                }
+            }
             decryptedResponse["vp_token"]?.toString()
                 ?: throw IllegalArgumentException("'vp_token' is missing or invalid")
         } else {
@@ -387,7 +410,7 @@ class VerificationSession(
                 decodedResponse["vp_token"]?.toString()
             } ?: throw IllegalArgumentException("'vp_token' is missing or invalid")
         }
-        return processOpenID4VPToken(request, vpToken)
+        return processOpenID4VPToken(request, vpToken, jsonRequest)
     }
 
     private suspend fun processDcIso18013Response(dcData: JsonObject): PresentmentRecord {
@@ -423,21 +446,9 @@ class VerificationSession(
 
     private suspend fun processOpenID4VPToken(
         request: OpenID4VPRequest,
-        vpToken: String
+        vpToken: String,
+        jsonRequest: JsonObject,
     ): PresentmentRecord {
-        val parsedRequest = Json.parseToJsonElementBounded(request.openID4VPRequest).jsonObject
-        val isSigned = OpenID4VPRequest.isSignedRequest(parsedRequest)
-        val jsonRequest = if (!isSigned) {
-            parsedRequest
-        } else {
-            val payload = if (OpenID4VPRequest.isMultisignedRequest(parsedRequest)) {
-                parsedRequest["payload"]!!.jsonPrimitive.content
-            } else {
-                // This got to be single-signed request, extract JWT body
-                parsedRequest["request"]!!.jsonPrimitive.content.split('.')[1]
-            }
-            Json.parseToJsonElementBounded(payload.fromBase64Url().decodeToString()).jsonObject
-        }
         val queryData = QueryData.fromDcql(jsonRequest["dcql_query"]!!.jsonObject)
         val nonceFromRequest = jsonRequest["nonce"]!!.jsonPrimitive.content
         val sessionTranscript = if (queryData.find { it is MdocQueryData } == null) {

@@ -202,8 +202,7 @@ class TrustManagerTest {
         trustManager.verify(listOf(dsValidInThePastCertificate)).let {
             assertIs<X509CertChainValidationException.Expired>(it.error)
             assertFalse(it.isTrusted)
-            assertEquals(3, it.trustChain!!.certificates.size)
-            assertEquals(caCertificate, it.trustChain.certificates.last())
+            assertNull(it.trustChain)
         }
     }
 
@@ -217,8 +216,7 @@ class TrustManagerTest {
         trustManager.verify(listOf(dsValidInTheFutureCertificate)).let {
             assertIs<X509CertChainValidationException.NotYetValid>(it.error)
             assertFalse(it.isTrusted)
-            assertEquals(3, it.trustChain!!.certificates.size)
-            assertEquals(caCertificate, it.trustChain.certificates.last())
+            assertNull(it.trustChain)
         }
     }
 
@@ -1058,8 +1056,7 @@ class TrustManagerTest {
         trustManager.verify(listOf(dsValidInThePastCertificate, intermediateCertificate)).let {
             assertIs<X509CertChainValidationException.Expired>(it.error)
             assertFalse(it.isTrusted)
-            assertEquals(3, it.trustChain!!.certificates.size)
-            assertEquals(caCertificate, it.trustChain.certificates.last())
+            assertNull(it.trustChain)
         }
 
         // Valid in the future
@@ -1067,8 +1064,7 @@ class TrustManagerTest {
         trustManager.verify(listOf(dsValidInTheFutureCertificate, intermediateCertificate)).let {
             assertIs<X509CertChainValidationException.NotYetValid>(it.error)
             assertFalse(it.isTrusted)
-            assertEquals(3, it.trustChain!!.certificates.size)
-            assertEquals(caCertificate, it.trustChain.certificates.last())
+            assertNull(it.trustChain)
         }
 
         // No trust point
@@ -2582,18 +2578,22 @@ class TrustManagerTest {
 
             val wrappedRes = tm.verify(listOf(forgedLeafCert, wrappedSubCert), atTime = now)
             assertFalse(wrappedRes.isTrusted)
+            assertNull(wrappedRes.trustChain)
             assertIs<X509CertChainValidationException.KeyUsageMissing>(wrappedRes.error)
 
             val critRes = tm.verify(listOf(critLeafCert), atTime = now)
             assertFalse(critRes.isTrusted)
+            assertNull(critRes.trustChain)
             assertIs<X509CertChainValidationException.UnknownCriticalExtension>(critRes.error)
 
             val nonMinRes = tm.verify(listOf(nonMinimalLeafCert), atTime = now)
             assertFalse(nonMinRes.isTrusted)
+            assertNull(nonMinRes.trustChain)
             assertIs<X509CertChainValidationException.MalformedCertificate>(nonMinRes.error)
 
             val singleCritRes = tm.verify(listOf(critRootCert), atTime = now)
             assertFalse(singleCritRes.isTrusted)
+            assertNull(singleCritRes.trustChain)
             assertIs<X509CertChainValidationException.UnknownCriticalExtension>(singleCritRes.error)
         }
     }

@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.multipaz.cbor.Bstr
@@ -144,6 +144,7 @@ class CompressedStatusList(
          * @param checks additional checks for JWT validation
          * @param atTime time instant to check for expiration
          * @param maxValidity maximum JWT validity duration to accept
+         * @param fetchedAt retrieval time used to compute TTL-based expiration when `ttl` is present
          * @return parsed [CompressedStatusList]
          * @throws IllegalArgumentException when [jwt] cannot be parsed as JWT status list
          * @throws InvalidRequestException when JWT validation fails
@@ -153,7 +154,8 @@ class CompressedStatusList(
             trustedRootCert: X509Cert,
             checks: Map<WebTokenCheck, String> = mapOf(),
             atTime: Instant = Clock.System.now(),
-            maxValidity: Duration = 365.days
+            maxValidity: Duration = 365.days,
+            fetchedAt: Instant = atTime,
         ): CompressedStatusList {
             val body = validateJwt(
                 jwt = jwt,
@@ -167,17 +169,21 @@ class CompressedStatusList(
                 atTime = atTime,
                 maxValidity = maxValidity
             )
-            return fromJwtBody(body)
+            return fromJwtBody(body, fetchedAt)
         }
 
         /**
          * Parses and validates JWT that holds the status list without validating its signature.
          *
          * @param jwt status list JWT representation
+         * @param fetchedAt retrieval time used to compute TTL-based expiration when `ttl` is present
          * @return parsed [CompressedStatusList]
          * @throws IllegalArgumentException when [jwt] cannot be parsed as JWT status list
          */
-        fun fromJwtNoTrust(jwt: String): CompressedStatusList {
+        fun fromJwtNoTrust(
+            jwt: String,
+            fetchedAt: Instant = Clock.System.now(),
+        ): CompressedStatusList {
             val parts = jwt.split('.')
             if (parts.size != 3) {
                 throw InvalidRequestException("Status List: invalid")
@@ -185,17 +191,25 @@ class CompressedStatusList(
             val body = Json.parseToJsonElementBounded(
                 parts[1].fromBase64Url().decodeToString()
             ).jsonObject
-            return fromJwtBody(body)
+            return fromJwtBody(body, fetchedAt)
         }
 
-        private fun fromJwtBody(body: JsonObject): CompressedStatusList {
-            val expirationTime = body["exp"]?.let {
-                Instant.fromEpochSeconds(it.jsonPrimitive.long)
-            } ?: body["ttl"]?.let { ttl ->
-                val issuedAt = body["iat"]?.let { Instant.fromEpochSeconds(it.jsonPrimitive.long) }
-                    ?: Clock.System.now()
-                issuedAt + ttl.jsonPrimitive.long.seconds
-            } ?: (Clock.System.now() + 20.minutes)
+        private fun fromJwtBody(
+            body: JsonObject,
+            fetchedAt: Instant = Clock.System.now(),
+        ): CompressedStatusList {
+            val exp = body["exp"]?.let { element ->
+                val epochSec = element.jsonPrimitive.longOrNull
+                    ?: throw IllegalArgumentException("Status List: 'exp' must be a number")
+                Instant.fromEpochSeconds(epochSec)
+            }
+            val ttlExpiration = body["ttl"]?.let { element ->
+                val ttlSeconds = element.jsonPrimitive.longOrNull
+                    ?: throw IllegalArgumentException("Status List: 'ttl' must be a number")
+                require(ttlSeconds >= 0) { "Status List: 'ttl' must be non-negative" }
+                fetchedAt + ttlSeconds.seconds
+            }
+            val expirationTime = resolveExpirationTime(exp, ttlExpiration, fetchedAt)
             return fromJson(
                 json = body["status_list"]?.jsonObject
                     ?: throw IllegalArgumentException("missing required 'status_list' claim"),
@@ -232,6 +246,7 @@ class CompressedStatusList(
          * @param checks additional checks for CWT validation
          * @param atTime time instant to check for expiration
          * @param maxValidity maximum CWT validity duration to accept
+         * @param fetchedAt retrieval time used to compute TTL-based expiration when `ttl` is present
          * @return parsed [CompressedStatusList]
          * @throws IllegalArgumentException when [cwt] cannot be parsed as CWT status list
          * @throws InvalidRequestException when CWT validation fails
@@ -241,7 +256,8 @@ class CompressedStatusList(
             trustedRootCert: X509Cert,
             checks: Map<WebTokenCheck, String> = mapOf(),
             atTime: Instant = Clock.System.now(),
-            maxValidity: Duration = 365.days
+            maxValidity: Duration = 365.days,
+            fetchedAt: Instant = atTime,
         ): CompressedStatusList {
             val body = validateCwt(
                 cwt = cwt,
@@ -255,17 +271,21 @@ class CompressedStatusList(
                 atTime = atTime,
                 maxValidity = maxValidity
             )
-            return fromCborMap(body)
+            return fromCborMap(body, fetchedAt)
         }
 
         /**
          * Parses and validates CWT that holds the status list without validating its signature.
          *
          * @param cwt status list CWT representation
+         * @param fetchedAt retrieval time used to compute TTL-based expiration when `ttl` is present
          * @return parsed [CompressedStatusList]
          * @throws IllegalArgumentException when [cwt] cannot be parsed as CWT status list
          */
-        fun fromCwtNoTrust(cwt: ByteArray): CompressedStatusList {
+        fun fromCwtNoTrust(
+            cwt: ByteArray,
+            fetchedAt: Instant = Clock.System.now(),
+        ): CompressedStatusList {
             val cbor = Cbor.decode(cwt)
             val unwrapped = if (cbor is Tagged && cbor.tagNumber == Tagged.COSE_SIGN1) {
                 cbor.taggedItem
@@ -277,21 +297,41 @@ class CompressedStatusList(
             val body = Cbor.decode(sign1.payload!!) as? CborMap
                 ?: throw IllegalArgumentException("Status List: not a valid CWT")
 
-            return fromCborMap(body)
+            return fromCborMap(body, fetchedAt)
         }
 
-        private fun fromCborMap(body: CborMap): CompressedStatusList {
+        private fun fromCborMap(
+            body: CborMap,
+            fetchedAt: Instant = Clock.System.now(),
+        ): CompressedStatusList {
             if (!body.hasKey(STATUS_LIST_CLAIM)) {
                 throw IllegalArgumentException("not a valid status list CWT")
             }
-            val expirationTime = if (body.hasKey(WebTokenClaim.Exp.numKey!!)) {
-                body[WebTokenClaim.Exp]!!
-            } else if (body.hasKey(TTL_CLAIM)) {
-                (body[WebTokenClaim.Iat] ?: Clock.System.now()) + body[TTL_CLAIM].asNumber.seconds
+            val exp = if (body.hasKey(WebTokenClaim.Exp.numKey!!)) {
+                body[WebTokenClaim.Exp]
             } else {
-                Clock.System.now() + 20.minutes
+                null
             }
+            val ttlExpiration = if (body.hasKey(TTL_CLAIM)) {
+                val ttlSeconds = body[TTL_CLAIM].asNumber
+                require(ttlSeconds >= 0) { "Status List: 'ttl' must be non-negative" }
+                fetchedAt + ttlSeconds.seconds
+            } else {
+                null
+            }
+            val expirationTime = resolveExpirationTime(exp, ttlExpiration, fetchedAt)
             return fromStatusListClaim(body[STATUS_LIST_CLAIM], expirationTime)
+        }
+
+        private fun resolveExpirationTime(
+            exp: Instant?,
+            ttlExpiration: Instant?,
+            fetchedAt: Instant,
+        ): Instant = when {
+            exp != null && ttlExpiration != null -> minOf(exp, ttlExpiration)
+            exp != null -> exp
+            ttlExpiration != null -> ttlExpiration
+            else -> fetchedAt + 20.minutes
         }
 
         /**

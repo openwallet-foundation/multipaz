@@ -215,8 +215,8 @@ object JsonWebEncryption {
             ?: throw IllegalArgumentException("JWE 'epk' header parameter must be a JSON object")
         val senderEphemeralKey = EcPublicKey.fromJwk(epkElement)
 
-        val apu = ByteString(protectedHeader["apu"]?.jsonPrimitive?.content?.fromBase64Url() ?: byteArrayOf())
-        val apv = ByteString(protectedHeader["apv"]?.jsonPrimitive?.content?.fromBase64Url() ?: byteArrayOf())
+        val apu = extractOptionalBase64UrlHeaderParam(protectedHeader, "apu")
+        val apv = extractOptionalBase64UrlHeaderParam(protectedHeader, "apv")
 
         val algId = encAlg.joseAlgorithmIdentifier!!.encodeToByteArray()
         val contentEncryptionKey = recipientKey.keyAgreement(senderEphemeralKey).use { sharedSecret ->
@@ -248,6 +248,34 @@ object JsonWebEncryption {
             deserializer = JsonObject.serializer(),
             string = payloadBytes.decodeToString()
         )
+    }
+
+    private fun extractOptionalBase64UrlHeaderParam(
+        protectedHeader: JsonObject,
+        paramName: String,
+    ): ByteString {
+        val element = protectedHeader[paramName] ?: return ByteString()
+        val primitive = element as? JsonPrimitive
+        require(primitive != null && primitive.isString) {
+            "JWE '$paramName' header parameter must be a string"
+        }
+        return ByteString(primitive.content.fromBase64Url())
+    }
+
+    internal fun extractProtectedHeaderApvBytes(encryptedJwt: String): ByteString? {
+        val splits = encryptedJwt.split(".")
+        require(splits.size == 5) { "Malformed JWE" }
+        val protectedHeader = Json.decodeFromStringBounded(
+            JsonObject.serializer(),
+            splits[0].fromBase64Url().decodeToString()
+        )
+        return protectedHeader["apv"]?.let { element ->
+            val primitive = element as? JsonPrimitive
+            require(primitive != null && primitive.isString) {
+                "JWE 'apv' header parameter must be a string"
+            }
+            ByteString(primitive.content.fromBase64Url())
+        }
     }
 
     /**
