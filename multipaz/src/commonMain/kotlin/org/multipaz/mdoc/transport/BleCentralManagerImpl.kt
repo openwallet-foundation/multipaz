@@ -5,10 +5,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -68,6 +70,7 @@ import kotlin.time.Duration.Companion.seconds
  *   [connectL2cap]; doubles after each failed attempt up to [l2capRetryMaxDelay].
  * @param l2capRetryMaxDelay Maximum backoff delay between L2CAP connection retry attempts in
  *   [connectL2cap].
+ * @param partialMessageTimeout Idle timeout for incomplete multi-chunk GATT messages, or `null` to disable.
  */
 internal class BleCentralManagerImpl(
     private val hal: BleCentralHal,
@@ -84,6 +87,7 @@ internal class BleCentralManagerImpl(
     private val maxL2capConnectRetries: Int = 10,
     private val l2capRetryInitialDelay: Duration = 500.milliseconds,
     private val l2capRetryMaxDelay: Duration = 4.seconds,
+    private val partialMessageTimeout: Duration? = BleTransportConstants.DEFAULT_PARTIAL_GATT_MESSAGE_TIMEOUT,
 ) : BleCentralManager {
     companion object {
         private const val TAG = "BleCentralManagerImpl"
@@ -218,9 +222,37 @@ internal class BleCentralManagerImpl(
         return true
     }
 
-    override val incomingMessages = Channel<ByteArray>(BleTransportConstants.MAX_INCOMING_MESSAGES)
+    override val incomingMessages = BoundedIncomingMessageQueue(
+        maxMessages = BleTransportConstants.MAX_INCOMING_MESSAGES,
+        maxTotalBytes = BleTransportConstants.MAX_QUEUED_INCOMING_BYTES,
+    )
 
     private var incomingMessage = ByteStringBuilder()
+    private val timeoutScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val partialMessageGeneration = MutableStateFlow(0L)
+    @Volatile
+    private var partialMessageTimerJob: Job? = null
+
+    private fun resetPartialMessageTimer() {
+        partialMessageGeneration.update { it + 1 }
+        partialMessageTimerJob?.cancel()
+        partialMessageTimerJob = null
+    }
+
+    private fun armPartialMessageTimer() {
+        val timeout = partialMessageTimeout ?: return
+        if (isClosed) {
+            return
+        }
+        val gen = partialMessageGeneration.updateAndGet { it + 1 }
+        partialMessageTimerJob?.cancel()
+        partialMessageTimerJob = timeoutScope.launch {
+            delay(timeout)
+            if (!isClosed && partialMessageGeneration.compareAndSet(gen, gen + 1)) {
+                onError(IllegalStateException("Timed out waiting for remaining GATT message chunks"))
+            }
+        }
+    }
     @Volatile
     internal var maxCharacteristicSize = -1
     @Volatile
@@ -403,6 +435,8 @@ internal class BleCentralManagerImpl(
                     return
                 }
                 if (inGattHandshake) {
+                    resetPartialMessageTimer()
+                    incomingMessage = ByteStringBuilder()
                     needsReconnectDelay = true
                     val claimed = claimAnyWaitCondition()
                     if (claimed != null) {
@@ -415,6 +449,8 @@ internal class BleCentralManagerImpl(
                     }
                     return
                 }
+                resetPartialMessageTimer()
+                incomingMessage = ByteStringBuilder()
                 throw IllegalStateException("Peripheral unexpectedly disconnected")
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -607,7 +643,7 @@ internal class BleCentralManagerImpl(
                 } else if (uuid == stateCharacteristicUuid) {
                     if (value contentEquals byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte())) {
                         Logger.i(TAG, "Received transport-specific termination message")
-                        if (!incomingMessages.trySend(byteArrayOf()).isSuccess && !isClosed) {
+                        if (!incomingMessages.tryEnqueue(byteArrayOf()) && !isClosed) {
                             throw IllegalStateException("Incoming BLE message queue is full")
                         }
                     } else {
@@ -647,12 +683,17 @@ internal class BleCentralManagerImpl(
     }
 
     private fun handleIncomingData(chunk: ByteArray) {
+        if (isClosed) {
+            return
+        }
         if (chunk.isEmpty()) {
+            resetPartialMessageTimer()
             throw IllegalStateException("Invalid data length ${chunk.size} for Server2Client characteristic")
         }
         val payloadSize = chunk.size - 1
         if (incomingMessage.size + payloadSize > BleTransportConstants.MAX_GATT_MESSAGE_BYTES) {
             incomingMessage = ByteStringBuilder()
+            resetPartialMessageTimer()
             throw IllegalStateException(
                 "Incoming GATT message exceeds maximum size of ${BleTransportConstants.MAX_GATT_MESSAGE_BYTES} bytes"
             )
@@ -661,13 +702,15 @@ internal class BleCentralManagerImpl(
         incomingMessage.append(chunk, 1, chunk.size)
         when (chunk[0].toInt()) {
             0x00 -> {
+                resetPartialMessageTimer()
                 val newMessage = incomingMessage.toByteString().toByteArray()
                 incomingMessage = ByteStringBuilder()
-                if (!incomingMessages.trySend(newMessage).isSuccess && !isClosed) {
+                if (!incomingMessages.tryEnqueue(newMessage) && !isClosed) {
                     throw IllegalStateException("Incoming BLE message queue is full")
                 }
             }
             0x01 -> {
+                armPartialMessageTimer()
                 if (chunk.size != maxCharacteristicSize) {
                     Logger.w(
                         TAG,
@@ -678,6 +721,7 @@ internal class BleCentralManagerImpl(
                 }
             }
             else -> {
+                resetPartialMessageTimer()
                 throw IllegalStateException(
                     "Invalid first byte ${chunk[0]} in Server2Client data chunk, expected 0 or 1"
                 )
@@ -1199,6 +1243,9 @@ internal class BleCentralManagerImpl(
     override fun close() {
         isClosed = true
         inGattHandshake = false
+        resetPartialMessageTimer()
+        timeoutScope.cancel()
+        incomingMessage = ByteStringBuilder()
         l2capReaderJob?.cancel()
         l2capReaderJob = null
         l2capChannel?.close()
@@ -1270,7 +1317,7 @@ internal suspend fun BleL2capChannel.readNOctets(len: UInt): ByteArray {
 
 internal suspend fun readFromL2capChannel(
     channel: BleL2capChannel,
-    incomingMessages: Channel<ByteArray>,
+    incomingMessages: BoundedIncomingMessageQueue,
     onError: (Throwable) -> Unit
 ) {
     try {
@@ -1280,8 +1327,18 @@ internal suspend fun readFromL2capChannel(
             if (length == 0U || length > MAX_L2CAP_MESSAGE_BYTES) {
                 throw IOException("Invalid L2CAP framed message length: $length")
             }
-            val message = channel.readNOctets(length)
-            incomingMessages.send(message)
+            val lenLong = length.toLong()
+            incomingMessages.reserveForSend(lenLong)
+            var sent = false
+            try {
+                val message = channel.readNOctets(length)
+                incomingMessages.sendReserved(message)
+                sent = true
+            } finally {
+                if (!sent) {
+                    incomingMessages.releaseReservation(lenLong)
+                }
+            }
         }
     } catch (e: Exception) {
         if (e is CancellationException) throw e

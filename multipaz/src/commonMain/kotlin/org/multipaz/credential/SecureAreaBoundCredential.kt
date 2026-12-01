@@ -15,6 +15,8 @@
  */
 package org.multipaz.credential
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.multipaz.cbor.CborBuilder
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.MapBuilder
@@ -60,8 +62,20 @@ abstract class SecureAreaBoundCredential : Credential {
      * @param createKeySettings [CreateKeySettings] that are used to create the key.
      */
     protected suspend fun generateKey(createKeySettings: CreateKeySettings) {
-        alias = secureArea.createKey(null, createKeySettings).alias
-        addToDocument()
+        val createdAlias = secureArea.createKey(null, createKeySettings).alias
+        alias = createdAlias
+        try {
+            addToDocument()
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                try {
+                    secureArea.deleteKey(createdAlias)
+                } catch (cleanupError: Throwable) {
+                    t.addSuppressed(cleanupError)
+                }
+            }
+            throw t
+        }
     }
 
     /**

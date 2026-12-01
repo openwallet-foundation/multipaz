@@ -15,6 +15,8 @@
  */
 package org.multipaz.mdoc.credential
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlin.time.Instant
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.CborBuilder
@@ -51,7 +53,10 @@ class KeyBoundMdocCredential : SecureAreaBoundCredential, MdocCredential {
         /**
          * Creates a batch of [KeyBoundMdocCredential] instances with keys created in a single batch operation.
          *
-         * @param numberOfCredentials The number of credentials to create in the batch.
+         * On failure or cancellation while attaching credentials to [document], any credentials already
+         * attached and any keys created in the batch are rolled back on a best-effort basis before rethrowing.
+         *
+         * @param numberOfCredentials The number of credentials to create in the batch (must be non-negative).
          * @param document The document to add the credentials to.
          * @param domain The domain for all credentials in the batch.
          * @param secureArea The secure area to use for creating keys.
@@ -70,11 +75,15 @@ class KeyBoundMdocCredential : SecureAreaBoundCredential, MdocCredential {
             docType: String,
             createKeySettings: CreateKeySettings
         ): Pair<List<KeyBoundMdocCredential>, String?> {
+            require(numberOfCredentials >= 0) {
+                "numberOfCredentials must be non-negative: $numberOfCredentials"
+            }
             val batchResult = secureArea.batchCreateKey(numberOfCredentials, createKeySettings)
-            val credentials = batchResult.keyInfos
-                .map { it.alias }
-                .map { keyAlias ->
-                    KeyBoundMdocCredential(
+            val keyAliases = batchResult.keyInfos.map { it.alias }
+            val credentials = mutableListOf<KeyBoundMdocCredential>()
+            try {
+                for (keyAlias in keyAliases) {
+                    val credential = KeyBoundMdocCredential(
                         document = document,
                         asReplacementForIdentifier = null,
                         domain = domain,
@@ -83,7 +92,31 @@ class KeyBoundMdocCredential : SecureAreaBoundCredential, MdocCredential {
                     ).apply {
                         useExistingKey(keyAlias)
                     }
+                    credentials.add(credential)
                 }
+            } catch (t: Throwable) {
+                withContext(NonCancellable) {
+                    val deletedKeyAliases = mutableSetOf<String>()
+                    for (credential in credentials) {
+                        try {
+                            document.deleteCredential(credential.identifier)
+                            deletedKeyAliases.add(credential.alias)
+                        } catch (cleanupError: Throwable) {
+                            t.addSuppressed(cleanupError)
+                        }
+                    }
+                    for (keyAlias in keyAliases) {
+                        if (keyAlias !in deletedKeyAliases) {
+                            try {
+                                secureArea.deleteKey(keyAlias)
+                            } catch (cleanupError: Throwable) {
+                                t.addSuppressed(cleanupError)
+                            }
+                        }
+                    }
+                }
+                throw t
+            }
             return Pair(credentials, batchResult.openid4vciKeyAttestationJws)
         }
 

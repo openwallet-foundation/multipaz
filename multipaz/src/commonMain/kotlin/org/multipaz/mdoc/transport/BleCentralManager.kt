@@ -1,12 +1,11 @@
 package org.multipaz.mdoc.transport
 
-import kotlinx.coroutines.channels.Channel
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.util.UUID
 
 internal interface BleCentralManager {
-    val incomingMessages: Channel<ByteArray>
+    val incomingMessages: BoundedIncomingMessageQueue
 
     fun setUuids(
         stateCharacteristicUuid: UUID,
