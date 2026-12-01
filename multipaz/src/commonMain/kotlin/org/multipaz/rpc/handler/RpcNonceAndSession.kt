@@ -82,12 +82,13 @@ class RpcNonceAndSession(
                 }
                 throw RpcAuthNonceException(newNonce)
             }
-            val expectedNonce = table.get(key = sessionId, partitionId = clientId)
             val nextNonce = nonceTableLock.withLock {
+                val expectedNonce = table.get(key = sessionId, partitionId = clientId)
+                if (expectedNonce == null || expectedNonce != nonce) {
+                    val freshNonce = newSession(table, cipher, clientId, expiration)
+                    throw RpcAuthNonceException(freshNonce)
+                }
                 sessionNonce(table, cipher, clientId, sessionId, expiration)
-            }
-            if (expectedNonce != nonce) {
-                throw RpcAuthNonceException(nextNonce)
             }
             return RpcNonceAndSession(
                 nextNonce,
@@ -164,8 +165,15 @@ class RpcNonceAndSession(
                     rpcAuthError = RpcAuthError.REQUEST_URL_MISMATCH
                 )
             }
+            val now = Clock.System.now()
+            if (assertion.timestamp > now + MAX_FUTURE_CLOCK_SKEW) {
+                throw RpcAuthException(
+                    message = "Message timestamp is too far in the future",
+                    rpcAuthError = RpcAuthError.STALE
+                )
+            }
             val expiration = assertion.timestamp + timeout
-            if (expiration <= Clock.System.now()) {
+            if (expiration <= now) {
                 throw RpcAuthException(
                     message = "Message is expired",
                     rpcAuthError = RpcAuthError.STALE
@@ -195,6 +203,8 @@ class RpcNonceAndSession(
                 return nonceCipher!!
             }
         }
+
+        private val MAX_FUTURE_CLOCK_SKEW = 5.minutes
 
         internal fun resetForTesting() {
             nonceCipher = null

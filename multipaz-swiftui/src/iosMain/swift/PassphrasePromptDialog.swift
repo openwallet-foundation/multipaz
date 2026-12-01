@@ -26,9 +26,9 @@ struct PassphrasePromptDialog: View {
             for await state in model.dialogState {
                 if state is PromptDialogModelNoDialogState<PassphrasePromptDialogModel.PassphraseRequest, NSString> {
                     data = nil
-                } else if state is PromptDialogModelDialogShownState<PassphrasePromptDialogModel.PassphraseRequest, NSString> {
-                    data = PassphrasePromptDialogData(state: state as!
-                        PromptDialogModelDialogShownState<PassphrasePromptDialogModel.PassphraseRequest,NSString>)
+                } else if let shownState = state as?
+                    PromptDialogModelDialogShownState<PassphrasePromptDialogModel.PassphraseRequest, NSString> {
+                    data = PassphrasePromptDialogData(state: shownState)
                 }
             }
         }
@@ -38,10 +38,10 @@ struct PassphrasePromptDialog: View {
             }
         }
         .task(id: data?.id) {
-            if let data {
+            if let data, let params = data.state.parameters {
                 humanReadableReason = await toHumanReadable(
-                    data.state.parameters!.reason,
-                    data.state.parameters!.passphraseConstraints
+                    params.reason,
+                    params.passphraseConstraints
                 )
             } else {
                 humanReadableReason = nil
@@ -62,14 +62,17 @@ struct PassphrasePromptDialog: View {
                     }
                 }
             } content: {
-                if let humanReadableReason {
+                if let humanReadableReason, let params = data.state.parameters {
                     PassphraseInputView(
                         title: humanReadableReason.title,
                         subtitle: humanReadableReason.subtitle,
-                        constraints: data.state.parameters!.passphraseConstraints,
+                        constraints: params.passphraseConstraints,
                     passphraseEvaluator: { enteredPassphrase in
-                        let evaluation = try! await data.state.parameters?.passphraseEvaluator?.invoke(p1: enteredPassphrase)
-                        let kfType = if data.state.parameters!.passphraseConstraints.requireNumerical {
+                        guard let evaluator = params.passphraseEvaluator else {
+                            return nil
+                        }
+                        let evaluation = try? await evaluator.invoke(p1: enteredPassphrase)
+                        let kfType = if params.passphraseConstraints.requireNumerical {
                             "PIN"
                         } else {
                             "passphrase"
@@ -82,8 +85,8 @@ struct PassphrasePromptDialog: View {
                             return "Too many attempts"
                         } else if (evaluation is PassphraseEvaluation.TryAgain) {
                             return "Wrong \(kfType), try again"
-                        } else if (evaluation is PassphraseEvaluation.TryAgainAttemptsRemain) {
-                            let remaining = (evaluation as! PassphraseEvaluation.TryAgainAttemptsRemain).remainingAttempts
+                        } else if let remainingEval = evaluation as? PassphraseEvaluation.TryAgainAttemptsRemain {
+                            let remaining = remainingEval.remainingAttempts
                             if remaining > 1 {
                                 return "Wrong \(kfType), try again, \(remaining) attempts left"
                             } else {
@@ -95,7 +98,7 @@ struct PassphrasePromptDialog: View {
                     },
                     onSuccess: { enteredPassphrase in
                         Task {
-                            try! await data.state.resultChannel.send(element: enteredPassphrase)
+                            try? await data.state.resultChannel.send(element: enteredPassphrase)
                             self.data = nil
                         }
                     }

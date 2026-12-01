@@ -155,9 +155,14 @@ final class RequestAuthorizationViewModel: ObservableObject {
                         self.consentContinuation = continuation
                     }
                 }
+                guard let requestString = String(data: requestContext.requestData, encoding: .utf8) else {
+                    throw NSError(domain: "org.multipaz", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "Request data is not valid UTF-8"
+                    ])
+                }
                 let responseString = try await digitalCredentialsPresentment(
                     protocol: "org-iso-mdoc",
-                    data: String(data: requestContext.requestData, encoding: .utf8)!,
+                    data: requestString,
                     appId: nil,
                     origin: requestContext.requestingWebsiteOrigin?.getOrigin() ?? "",
                     preselectedDocuments: [],
@@ -165,9 +170,14 @@ final class RequestAuthorizationViewModel: ObservableObject {
                     onDocumentsInFocus: { _ in },
                     onTelemetry: { _ in }
                 )
-                let responseJson = try JSONSerialization.jsonObject(with: responseString.data(using: .utf8)!) as! [String: Any]
-                let responseData = responseJson["data"] as! [String: Any]
-                let responseBase64 = responseData["response"] as! String
+                guard let responseUtf8 = responseString.data(using: .utf8),
+                      let responseJson = try JSONSerialization.jsonObject(with: responseUtf8) as? [String: Any],
+                      let responseData = responseJson["data"] as? [String: Any],
+                      let responseBase64 = responseData["response"] as? String else {
+                    throw NSError(domain: "org.multipaz", code: 2, userInfo: [
+                        NSLocalizedDescriptionKey: "Invalid presentment response JSON"
+                    ])
+                }
                 let response = responseBase64.fromBase64Url().toNSData()
                 requestContext.sendResponse(ISO18013MobileDocumentResponse(responseData: response))
             } catch {
@@ -217,9 +227,14 @@ final class RequestAuthorizationViewModel: ObservableObject {
                         self.consentContinuation = continuation
                     }
                 }
+                guard let requestString = String(data: requestContext.requestData, encoding: .utf8) else {
+                    throw NSError(domain: "org.multipaz", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "Request data is not valid UTF-8"
+                    ])
+                }
                 let responseString = try await digitalCredentialsPresentment(
                     protocol: protocolString,
-                    data: String(data: requestContext.requestData, encoding: .utf8)!,
+                    data: requestString,
                     appId: nil,
                     origin: requestContext.requestingWebsiteOrigin?.getOrigin() ?? "",
                     preselectedDocuments: [],
@@ -227,8 +242,13 @@ final class RequestAuthorizationViewModel: ObservableObject {
                     onDocumentsInFocus: { _ in },
                     onTelemetry: { _ in }
                 )
-                let responseJson = try JSONSerialization.jsonObject(with: responseString.data(using: .utf8)!) as! [String: Any]
-                let responseDataDict = responseJson["data"] as! [String: Any]
+                guard let responseUtf8 = responseString.data(using: .utf8),
+                      let responseJson = try JSONSerialization.jsonObject(with: responseUtf8) as? [String: Any],
+                      let responseDataDict = responseJson["data"] as? [String: Any] else {
+                    throw NSError(domain: "org.multipaz", code: 2, userInfo: [
+                        NSLocalizedDescriptionKey: "Invalid OpenID4VP response JSON"
+                    ])
+                }
                 let responseData = try JSONSerialization.data(withJSONObject: responseDataDict)
                 requestContext.sendResponse(OpenID4VPRawRequestContext.Response(responseData: responseData))
             } catch {
@@ -301,9 +321,14 @@ public struct RequestAuthorizationView : View {
             Task {
                 do {
                     try await requestContext.sendResponse { rawRequest in
+                        guard let requestString = String(data: rawRequest.requestData, encoding: .utf8) else {
+                            throw NSError(domain: "org.multipaz", code: 1, userInfo: [
+                                NSLocalizedDescriptionKey: "Request data is not valid UTF-8"
+                            ])
+                        }
                         let responseString = try await digitalCredentialsPresentment(
                             protocol: "org-iso-mdoc",
-                            data: String(data: rawRequest.requestData, encoding: .utf8)!,
+                            data: requestString,
                             appId: nil,
                             origin: requestContext.requestingWebsiteOrigin?.getOrigin() ?? "",
                             preselectedDocuments: [],
@@ -311,9 +336,14 @@ public struct RequestAuthorizationView : View {
                             onDocumentsInFocus: { _ in },
                             onTelemetry: { _ in }
                         )
-                        let responseJson = try JSONSerialization.jsonObject(with: responseString.data(using: .utf8)!) as! [String: Any]
-                        let responseData = responseJson["data"] as! [String: Any]
-                        let responseBase64 = responseData["response"] as! String
+                        guard let responseUtf8 = responseString.data(using: .utf8),
+                              let responseJson = try JSONSerialization.jsonObject(with: responseUtf8) as? [String: Any],
+                              let responseData = responseJson["data"] as? [String: Any],
+                              let responseBase64 = responseData["response"] as? String else {
+                            throw NSError(domain: "org.multipaz", code: 2, userInfo: [
+                                NSLocalizedDescriptionKey: "Invalid presentment response JSON"
+                            ])
+                        }
                         let response = responseBase64.fromBase64Url().toNSData()
                         return ISO18013MobileDocumentResponse(responseData: response)
                     }

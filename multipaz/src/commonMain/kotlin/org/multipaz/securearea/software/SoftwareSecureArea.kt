@@ -68,6 +68,12 @@ import kotlin.random.Random
  *
  * On JVM and Android this is using [Crypto] and the algorithms and curves it implements.
  *
+ * Security note: passphrase-protected keys are wrapped locally using HKDF rather than a
+ * memory-hard or high-iteration key derivation function, so passphrases do not protect key
+ * material against offline brute-force guessing if persistent device storage is extracted.
+ * For high-value keys or assets requiring resistance to offline attacks, use a hardware-backed
+ * [SecureArea] implementation or [org.multipaz.securearea.cloud.CloudSecureArea].
+ *
  * Use [SoftwareSecureArea.create] to create an instance of SoftwareSecureArea.
  */
 class SoftwareSecureArea private constructor(

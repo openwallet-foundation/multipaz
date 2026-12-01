@@ -8,8 +8,8 @@ extension MultipazDocument {
     ///
     /// - Returns: A ``UIImage``.
     public func renderCardArt() -> UIImage {
-        if cardArt != nil {
-            return UIImage(data: cardArt!.toNSData())!
+        if let cardArt, let image = UIImage(data: cardArt.toNSData()) {
+            return image
         }
 
         guard let data = Data(base64Encoded: defaultCardArtBase64, options: .ignoreUnknownCharacters),

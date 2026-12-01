@@ -11,27 +11,33 @@ import UIKit
 ///   - uri: the URI to generate a QR code for.
 /// - Returns: a ``UIImage`` with the QR code.
 public func generateQrCode(uri: String) -> UIImage {
-    let data = uri.data(using: String.Encoding.ascii)
-    let filter = CIFilter(name: "CIQRCodeGenerator")!
+    guard let data = uri.data(using: String.Encoding.ascii),
+          let filter = CIFilter(name: "CIQRCodeGenerator") else {
+        return UIImage()
+    }
     filter.setValue(data, forKey: "inputMessage")
     let scalingFactor = 4.0
     let transform = CGAffineTransform(scaleX: scalingFactor, y: scalingFactor)
-    let output = filter.outputImage?.transformed(by: transform)
+    guard let output = filter.outputImage?.transformed(by: transform) else {
+        return UIImage()
+    }
     // iOS QR Code generator doesn't add the proper Quiet Zone so we need
     // to do this ourselves. Add four modules as required by the standard.
     //
     let quietZonePadding = 4*scalingFactor
     let context = CIContext()
-    let cgImage = context.createCGImage(
-        output!,
+    guard let cgImage = context.createCGImage(
+        output,
         from: CGRect(
             x: -quietZonePadding,
             y: -quietZonePadding,
-            width: output!.extent.width + 2*quietZonePadding,
-            height: output!.extent.height + 2*quietZonePadding
+            width: output.extent.width + 2*quietZonePadding,
+            height: output.extent.height + 2*quietZonePadding
         )
-    )
-    return UIImage(cgImage: cgImage!)
+    ) else {
+        return UIImage()
+    }
+    return UIImage(cgImage: cgImage)
 }
 
 /// A SwiftUI view that scans QR codes using the back camera.

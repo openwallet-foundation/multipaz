@@ -1196,13 +1196,21 @@ import AuthenticationServices
         ephemeral: Bool,
         completionHandler: @escaping (String?, Error?) -> Void
     ) -> Void {
-        NSLog("In launchOAuthSession: \(urlString), \(callbackHost), \(callbackPath)")
-        
+        let sanitizedUrl: String
+        if var components = URLComponents(string: urlString) {
+            components.query = nil
+            components.fragment = nil
+            sanitizedUrl = components.string ?? "<redacted>"
+        } else {
+            sanitizedUrl = "<invalid URL>"
+        }
+        NSLog("In launchOAuthSession: \(sanitizedUrl), \(callbackHost), \(callbackPath)")
+
         guard let url = URL(string: urlString) else {
             completionHandler(nil, NSError(
                 domain: "org.multipaz",
                 code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Invalid URL: \(urlString)"]
+                userInfo: [NSLocalizedDescriptionKey: "Invalid OAuth URL"]
             ))
             return
         }

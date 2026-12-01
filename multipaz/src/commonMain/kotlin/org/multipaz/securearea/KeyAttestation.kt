@@ -23,6 +23,16 @@ data class KeyAttestation(
     val publicKey: PublicKey,
     val certChain: X509CertChain?
 ) {
+    init {
+        if (certChain != null) {
+            require(certChain.certificates.isNotEmpty()) {
+                "Attestation certificate chain must not be empty"
+            }
+            require(certChain.certificates.first().publicKey == publicKey) {
+                "Attestation public key does not match leaf certificate public key"
+            }
+        }
+    }
     /**
      * The public key as an [EcPublicKey] if it is an EC key.
      *
