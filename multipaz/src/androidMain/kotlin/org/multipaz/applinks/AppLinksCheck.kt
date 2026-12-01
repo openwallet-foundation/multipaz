@@ -148,7 +148,7 @@ object AppLinksCheck {
             Logger.e(TAG, "in the list of app_signature_certificate_digests in this file:")
             Logger.e(
                 TAG,
-                "multipaz-backend-server/src/main/resources/resources/default_configuration.txt"
+                "legacy/multipaz-backend-server/src/main/resources/resources/default_configuration.txt in the multipaz-utopia repository"
             )
             Logger.e(TAG, "The other way is to use your own HTTPS server. Replace apps.multipaz.org")
             Logger.e(TAG, "where it is referenced in the code with your server URL (in particular")

@@ -22,17 +22,16 @@ You should also be familiar with the project's [README.md](README.md) and [CODIN
 *   **Data Types & ZKP (`multipaz-doctypes/`, `multipaz-utopia/`, `multipaz-longfellow/`)**:
     *   **Tech:** Kotlin Multiplatform.
     *   **Rule:** Standardized credentials (e.g. mDL, EU PID) in `multipaz-doctypes/`, custom Utopia formats in `multipaz-utopia/`, and Zero-Knowledge Proof (ZKP) integrations using Google's Longfellow in `multipaz-longfellow/`.
-*   **Client Protocols & RPC (`multipaz-csa/`, `multipaz-openid4vci/`, `multipaz-verifier/`, `multipaz-cbor-rpc/`, `multipaz-dcapi-credman/`, `multipaz-dcapi-ios/`)**:
+*   **Client Protocols & RPC (`multipaz-csa/`, `multipaz-cbor-rpc/`, `multipaz-dcapi-credman/`, `multipaz-dcapi-ios/`)**:
     *   **Tech:** Kotlin Multiplatform / Android / iOS.
-    *   **Rule:** Implementations of Cloud Secure Area (CSA), OpenID4VCI, OpenID4VP/Verifier client protocols, multiplatform CBOR-RPC, and Android/iOS Digital Credentials API.
+    *   **Rule:** Implementations of Cloud Secure Area (CSA) test harness, multiplatform CBOR-RPC, and Android/iOS Digital Credentials API.
 
 ### Command-line Tool (`multipazctl/`)
 *   **Tech:** Kotlin JVM.
 *   **Rule:** Command-line tool used for certificate generation, format debugging, and other utilities.
 
-### Server Infrastructure (`multipaz-server/`, `multipaz-backend-server/`, `multipaz-csa-server/`, `multipaz-openid4vci-server/`, `multipaz-verifier-server/`, `multipaz-upay-server/`, `multipaz-records-server/`, `multipaz-server-frontend/`, `multipaz-server-deployment/`)
-*   **Tech:** Kotlin JVM / Ktor.
-*   **Rule:** Server-side logic for Cloud Secure Area (CSA), Issuer, Verifier, Records, UPay, and associated frontends/deployment configurations. Prioritize security, stateless verification where possible, and compliance with specifications. Never expose internal database IDs; use secure UUIDs or standardized identifiers.
+### Reference / Demo Servers
+*   The reference and demo servers (`multipaz-server/`, `multipaz-backend-server/`, `multipaz-csa-server/`, `multipaz-openid4vci/`, `multipaz-openid4vci-server/`, `multipaz-verifier/`, `multipaz-verifier-server/`, `multipaz-records/`, `multipaz-records-server/`, `multipaz-server-frontend/`, `multipaz-server-deployment/`) live in [`openwallet-foundation/multipaz-utopia`](https://github.com/openwallet-foundation/multipaz-utopia) under `legacy/`.
 
 ### Sample Applications (`samples/`)
 *   **`samples/testapp`**: Kotlin Multiplatform application using Compose Multiplatform for Android and iOS (`iosApp/TestApp.xcodeproj`). Used extensively for SDK manual/automated integration testing.
@@ -87,10 +86,6 @@ Do not automatically create a commit when implementing the code, only create one
 ### Command-line Tool (`multipazctl/`)
 *   **Compile:** `./gradlew :multipazctl:assemble`
 *   **Build Fat JAR:** `./gradlew :multipazctl:buildFatJar`
-
-### Server Components (`multipaz-backend-server/`, etc.)
-*   **Compile:** `./gradlew :multipaz-backend-server:assemble`
-*   **Test:** `./gradlew :multipaz-backend-server:test` (adjust project names like `:multipaz-verifier-server:test` as needed)
 
 ### Sample Applications (`samples/`)
 *   **Compile Android Test App:** `./gradlew :samples:testapp:assembleDebug`

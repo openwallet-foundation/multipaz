@@ -30,8 +30,8 @@ The images in `testfaces/` constitute a lightweight, curated test corpus used ac
 | `synthetic_senator_2.jpg` | Person 2 (Synthetic Senator) | Synthetic frontal portrait of a woman senator (Set 2) | 687x1024 | 80.9 KB | CC0 / Public Domain | AI-generated test sample |
 | `erika_mustermann.jpg` | Person 3 (Erika 2010) | Official German identity card sample portrait (2010) | 420x540 | 117.0 KB | Public Domain | Wikimedia Commons (`File:Erika_Mustermann_2010.jpg`, Bundesdruckerei) |
 | `erika_mustermann_2001.jpg` | Person 4 (Erika 2001) | Official German identity card sample portrait (2001) | 709x924 | 74.7 KB | Public Domain | Wikimedia Commons (`File:Erika_Mustermann_2001.jpg`, Bundesdruckerei) |
-| `male_portrait.jpg` | Person 5 (Male) | OpenID4VCI credential portrait | 312x312 | 12.9 KB | Apache-2.0 | `multipaz-openid4vci` resources |
-| `female_portrait.jpg`| Person 6 (Female) | OpenID4VCI credential portrait | 319x319 | 15.7 KB | Apache-2.0 | `multipaz-openid4vci` resources |
+| `male_portrait.jpg` | Person 5 (Male) | OpenID4VCI credential portrait | 312x312 | 12.9 KB | Apache-2.0 | `multipaz-utopia` `legacy/multipaz-openid4vci` resources |
+| `female_portrait.jpg`| Person 6 (Female) | OpenID4VCI credential portrait | 319x319 | 15.7 KB | Apache-2.0 | `multipaz-utopia` `legacy/multipaz-openid4vci` resources |
 | `bob_with_glasses_1.jpg` | Person 7 (Bob) | Synthetic frontal portrait with dark-rimmed glasses (Set A) | 282x384 | 51.0 KB | CC0 / Public Domain | AI-generated test sample |
 | `bob_with_glasses_2.jpg` | Person 7 (Bob) | Synthetic frontal portrait with dark-rimmed glasses (Set B) | 281x384 | 40.7 KB | CC0 / Public Domain | AI-generated test sample |
 | `bob_without_glasses_1.jpg` | Person 7 (Bob) | Synthetic frontal portrait without glasses (Set A) | 282x384 | 46.2 KB | CC0 / Public Domain | AI-generated test sample |
