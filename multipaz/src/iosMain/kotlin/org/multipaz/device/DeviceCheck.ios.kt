@@ -44,12 +44,22 @@ actual object DeviceCheck {
                         continuation.resumeWithException(Exception())
                     }
                 } else {
-                    continuation.resume(DeviceAttestationResult(
-                        keyId!!,
-                        DeviceAttestationIos(
-                            blob = blob!!.toByteString()
+                    val resolvedKeyId = keyId
+                    val resolvedBlob = blob
+                    if (resolvedKeyId == null || resolvedBlob == null) {
+                        continuation.resumeWithException(
+                            IllegalStateException("Missing device attestation data from native bridge")
                         )
-                    ))
+                    } else {
+                        continuation.resume(
+                            DeviceAttestationResult(
+                                resolvedKeyId,
+                                DeviceAttestationIos(
+                                    blob = resolvedBlob.toByteString()
+                                )
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -76,12 +86,19 @@ actual object DeviceCheck {
                 if (err != null) {
                     continuation.resume(null)
                 } else {
-                    continuation.resume(
-                        DeviceAssertion(
-                            assertionData = ByteString(assertionData),
-                            platformAssertion = blob!!.toByteString()
+                    val resolvedBlob = blob
+                    if (resolvedBlob == null) {
+                        continuation.resumeWithException(
+                            IllegalStateException("Missing device assertion data from native bridge")
                         )
-                    )
+                    } else {
+                        continuation.resume(
+                            DeviceAssertion(
+                                assertionData = ByteString(assertionData),
+                                platformAssertion = resolvedBlob.toByteString()
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -104,9 +121,13 @@ private fun ByteArray.toNSData(): NSData = memScoped {
 
 @OptIn(ExperimentalForeignApi::class)
 internal fun NSData.toByteString(): ByteString {
+    if (length == 0UL) {
+        return ByteString()
+    }
+    val srcBytes = bytes ?: return ByteString()
     return ByteString(ByteArray(length.toInt()).apply {
         usePinned {
-            memcpy(it.addressOf(0), bytes, length)
+            memcpy(it.addressOf(0), srcBytes, length)
         }
     })
 }

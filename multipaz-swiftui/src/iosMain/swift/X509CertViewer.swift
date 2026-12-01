@@ -148,11 +148,12 @@ private struct SubjectView: View {
                 ForEach(0..<oids.count, id: \.self) { oidIdx in
                     let componentOid = oids[oidIdx]
                     let componentName = oidToPrettyName[componentOid] ?? "Other name (OID \(componentOid))"
-                    let componentValue = data.subject.components[componentOid]!
-                    SegmentedItemHeadingAndText(
-                        heading: componentName,
-                        text: componentValue.value
-                    )
+                    if let componentValue = data.subject.components[componentOid] {
+                        SegmentedItemHeadingAndText(
+                            heading: componentName,
+                            text: componentValue.value
+                        )
+                    }
                 }
             }
         }
@@ -169,11 +170,12 @@ private struct IssuerView: View {
                 ForEach(0..<oids.count, id: \.self) { oidIdx in
                     let componentOid = oids[oidIdx]
                     let componentName = oidToPrettyName[componentOid] ?? "Other name (OID \(componentOid))"
-                    let componentValue = data.issuer.components[componentOid]!
-                    SegmentedItemHeadingAndText(
-                        heading: componentName,
-                        text: componentValue.value
-                    )
+                    if let componentValue = data.issuer.components[componentOid] {
+                        SegmentedItemHeadingAndText(
+                            heading: componentName,
+                            text: componentValue.value
+                        )
+                    }
                 }
             }
         }
@@ -254,9 +256,14 @@ fileprivate struct CertificateViewData {
         self.pkAlgorithm = cert.signatureAlgorithm.description_
         self.pkNamedCurve = cert.signatureAlgorithm.curve?.name
         do {
-            self.pkValue = try ASN1.shared.encode(
-                obj: (ASN1.shared.decode(derEncoded: cert.tbsCertificate) as! ASN1Sequence).elements[6]
-            ).toHex(upperCase: false, byteDivider: " ", decodeAsString: false)
+            if let tbsSeq = try ASN1.shared.decode(derEncoded: cert.tbsCertificate) as? ASN1Sequence,
+               tbsSeq.elements.count > 6 {
+                self.pkValue = try ASN1.shared.encode(
+                    obj: tbsSeq.elements[6]
+                ).toHex(upperCase: false, byteDivider: " ", decodeAsString: false)
+            } else {
+                self.pkValue = "Error getting public key: invalid TBS certificate"
+            }
         } catch {
             self.pkValue = "Error getting public key: \(error)"
         }
@@ -369,8 +376,12 @@ extension X509Cert {
 
     private func tryParseAsn1OrDefault(data: ByteString) -> String {
         do {
-            let decoded = try ASN1.shared.decode(derEncoded: data.toByteArray(startIndex: 0, endIndex: data.size))
-            return ASN1.shared.print(obj: decoded!)
+            guard let decoded = try ASN1.shared.decode(
+                derEncoded: data.toByteArray(startIndex: 0, endIndex: data.size)
+            ) else {
+                return data.toHex(upperCase: false, byteDivider: " ", decodeAsString: false)
+            }
+            return ASN1.shared.print(obj: decoded)
         } catch {
             return data.toHex(upperCase: false, byteDivider: " ", decodeAsString: false)
         }

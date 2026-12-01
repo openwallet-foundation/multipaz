@@ -4,6 +4,8 @@ import kotlin.random.Random
 import kotlin.reflect.KClass
 import kotlin.reflect.cast
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -32,6 +34,7 @@ import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.crypto.secureZero
 import org.multipaz.device.AndroidKeystoreSecurityLevel
 import org.multipaz.device.DeviceAttestation
+import org.multipaz.device.DeviceAttestationAndroid
 import org.multipaz.device.DeviceAttestationIos
 import org.multipaz.device.DeviceAttestationSoftware
 import org.multipaz.device.DeviceAttestationValidationData
@@ -188,25 +191,27 @@ class CloudSecureAreaState(
         onWrongPassphrase: () -> Unit = {}
     ) {
         val server = BackendEnvironment.getInterface(CloudSecureAreaServer::class)!!
-        val lockedOutDuration = server.passphraseFailureEnforcer.isLockedOut(currentClientId)
-        if (lockedOutDuration != null) {
-            throw CloudTooManyPassphraseAttemptsException(lockedOutDuration)
-        }
-        if (givenPassphrase == null) {
-            server.passphraseFailureEnforcer.recordFailedPassphraseAttempt(currentClientId)
-            onWrongPassphrase()
-            throw CloudWrongPassphraseException("Passphrase required but none was supplied")
-        }
-        val saltedPassphrase = ByteString(
-            Crypto.digest(
-                Algorithm.SHA256,
-                clientPassphraseSalt.toByteArray() + givenPassphrase.encodeToByteArray()
+        server.withPassphraseLock(currentClientId) {
+            val lockedOutDuration = server.passphraseFailureEnforcer.isLockedOut(currentClientId)
+            if (lockedOutDuration != null) {
+                throw CloudTooManyPassphraseAttemptsException(lockedOutDuration)
+            }
+            if (givenPassphrase == null) {
+                server.passphraseFailureEnforcer.recordFailedPassphraseAttempt(currentClientId)
+                onWrongPassphrase()
+                throw CloudWrongPassphraseException("Passphrase required but none was supplied")
+            }
+            val saltedPassphrase = ByteString(
+                Crypto.digest(
+                    Algorithm.SHA256,
+                    clientPassphraseSalt.toByteArray() + givenPassphrase.encodeToByteArray()
+                )
             )
-        )
-        if (saltedPassphrase != clientSaltedPassphrase) {
-            server.passphraseFailureEnforcer.recordFailedPassphraseAttempt(currentClientId)
-            onWrongPassphrase()
-            throw CloudWrongPassphraseException("Wrong passphrase supplied")
+            if (saltedPassphrase != clientSaltedPassphrase) {
+                server.passphraseFailureEnforcer.recordFailedPassphraseAttempt(currentClientId)
+                onWrongPassphrase()
+                throw CloudWrongPassphraseException("Wrong passphrase supplied")
+            }
         }
     }
 
@@ -557,6 +562,12 @@ class CloudSecureAreaServer(
     private val storage: Storage = EphemeralStorage(),
 ) : AutoCloseable {
     internal val cipher: SimpleCipher = AesGcmCipher(serverSecureAreaBoundKey)
+    private val passphraseLocks = Array(64) { Mutex() }
+
+    internal suspend fun <T> withPassphraseLock(clientId: String, block: suspend () -> T): T {
+        val index = (clientId.hashCode() and 0x7fffffff) % passphraseLocks.size
+        return passphraseLocks[index].withLock { block() }
+    }
 
     val environment: BackendEnvironment = object : BackendEnvironment {
         override fun <T : Any> getInterface(clazz: KClass<T>): T? {
@@ -605,36 +616,50 @@ class CloudSecureAreaServer(
         val deviceAttestation = RpcAuthInspectorAssertion.getClientDeviceAttestation(clientId)
             ?: throw InvalidRequestException("Unknown client '$clientId'")
 
-        // iOS devices don't have key attestation for the locally created key but other platforms do, including
-        // Android. So we check that the attestation is valid and matches what we requested.
-        if (deviceAttestation !is DeviceAttestationIos &&
-            !(allowSoftwareAttestation && deviceAttestation is DeviceAttestationSoftware)
-        ) {
-            try {
-                val chain = localKeyAttestation.certChain!!
-                validateAndroidKeyAttestation(
-                    chain = chain,
-                    challenge = cloudChallenge,
-                    requireGmsAttestation = androidGmsAttestation,
-                    requireVerifiedBootGreen = androidVerifiedBootGreen,
-                    requireAppSignatureCertificateDigests = androidAppSignatureCertificateDigests.toSet(),
-                    requireAppPackages = androidAppPackageNames.toSet(),
-                    requireKeyMintSecurityLevel = androidKeystoreSecurityLevel
-                )
-                val attestation = AndroidAttestationExtensionParser(chain.certificates[0])
-                val expectedUserAuthTypes = CloudUserAuthType.encodeSet(config.userAuthenticationTypes)
-                if (config.userAuthenticationRequired) {
-                    val attestationExtensionUserAuthType = attestation.getUserAuthenticationType()
-                    check(attestationExtensionUserAuthType == expectedUserAuthTypes) {
-                        "Requested userAuthType $expectedUserAuthTypes for the local key but the Android " +
-                            "attestation extension contains $attestationExtensionUserAuthType"
+        // iOS does not provide key attestation for locally created keys; Android does, and
+        // software attestation is only permitted when explicitly enabled on the server.
+        when (deviceAttestation) {
+            is DeviceAttestationAndroid -> {
+                try {
+                    val chain = localKeyAttestation.certChain
+                        ?: throw IllegalStateException("Missing Android Keystore attestation certificate chain")
+                    if (chain.certificates.isEmpty() ||
+                        localKeyAttestation.publicKey != chain.certificates.first().publicKey
+                    ) {
+                        throw IllegalStateException(
+                            "Local key attestation public key does not match leaf certificate public key"
+                        )
                     }
-                } else {
-                    check(attestation.getUserAuthenticationType() == 0L)
+                    validateAndroidKeyAttestation(
+                        chain = chain,
+                        challenge = cloudChallenge,
+                        requireGmsAttestation = androidGmsAttestation,
+                        requireVerifiedBootGreen = androidVerifiedBootGreen,
+                        requireAppSignatureCertificateDigests = androidAppSignatureCertificateDigests.toSet(),
+                        requireAppPackages = androidAppPackageNames.toSet(),
+                        requireKeyMintSecurityLevel = androidKeystoreSecurityLevel
+                    )
+                    val attestation = AndroidAttestationExtensionParser(chain.certificates[0])
+                    val expectedUserAuthTypes = CloudUserAuthType.encodeSet(config.userAuthenticationTypes)
+                    if (config.userAuthenticationRequired) {
+                        val attestationExtensionUserAuthType = attestation.getUserAuthenticationType()
+                        check(attestationExtensionUserAuthType == expectedUserAuthTypes) {
+                            "Requested userAuthType $expectedUserAuthTypes for the local key but the Android " +
+                                "attestation extension contains $attestationExtensionUserAuthType"
+                        }
+                    } else {
+                        check(attestation.getUserAuthenticationType() == 0L)
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    throw IllegalStateException("Android Keystore attestation did not validate", e)
                 }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                throw IllegalStateException("Android Keystore attestation did not validate", e)
+            }
+            is DeviceAttestationIos -> Unit
+            is DeviceAttestationSoftware -> {
+                if (!allowSoftwareAttestation) {
+                    throw IllegalStateException("Software device attestation is not allowed")
+                }
             }
         }
     }

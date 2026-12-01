@@ -10,6 +10,7 @@ import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.storage.sqlite.SqliteStorage
+import org.multipaz.util.Logger
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 import kotlin.time.Clock
@@ -67,18 +68,24 @@ class IosStorage(
     )
 
     companion object {
+        private const val TAG = "IosStorage"
+
         private fun getConnection(
             storageFileUrl: NSURL,
             excludeFromBackup: Boolean = true
         ): SQLiteConnection {
+            val connection = NativeSQLiteDriver().open(storageFileUrl.path!!)
             if (excludeFromBackup) {
-                storageFileUrl.setResourceValue(
+                val excluded = storageFileUrl.setResourceValue(
                     value = true,
                     forKey = NSURLIsExcludedFromBackupKey,
                     error = null,
                 )
+                if (!excluded) {
+                    Logger.w(TAG, "Failed to exclude SQLite storage file from iOS backup")
+                }
             }
-            return NativeSQLiteDriver().open(storageFileUrl.path!!)
+            return connection
         }
     }
 }
