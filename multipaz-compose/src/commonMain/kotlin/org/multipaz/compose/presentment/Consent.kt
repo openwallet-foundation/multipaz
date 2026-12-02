@@ -79,7 +79,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.decodeToImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
@@ -478,7 +477,7 @@ fun Consent(
     val requesterDisplayData = if (trustMetadata != null) {
         RequesterDisplayData(
             name = trustMetadata.displayName,
-            icon = trustMetadata.displayIcon?.let { remember(it) { it.toByteArray().decodeToImageBitmap() } },
+            icon = trustMetadata.displayIcon?.let { remember(it) { decodeImage(it.toByteArray()) } },
             iconUrl = trustMetadata.displayIconUrl,
             disclaimer = trustMetadata.disclaimer,
         )
@@ -1107,7 +1106,7 @@ private fun EncryptionTargetTrustGroup(
             stringResource(Res.string.credential_presentment_headline_share_with_unknown_requester)
         }
     val targetIcon = trustMetadata?.displayIcon?.let {
-        remember(it) { it.toByteArray().decodeToImageBitmap() }
+        remember(it) { decodeImage(it.toByteArray()) }
     }
     val targetIconUrl = trustMetadata?.displayIconUrl
     val privacyPolicyUrl = trustMetadata?.privacyPolicyUrl

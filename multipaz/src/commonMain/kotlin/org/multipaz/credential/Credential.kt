@@ -314,15 +314,30 @@ abstract class Credential {
     open suspend fun certify(issuerProvidedAuthenticationData: ByteString) {
         check(!isCertified) { "Credential is already certified" }
 
-        _issuerProvidedData = issuerProvidedAuthenticationData
-        val validity = extractValidityFromIssuerData()
-        _validFrom = validity.first
-        _validUntil = validity.second
-        val replacementForIdentifier = lock.withLock {
-            val replacementForIdentifier = this.replacementForIdentifier
-            this.replacementForIdentifier = null
-            save()
-            replacementForIdentifier
+        val previousIssuerData = _issuerProvidedData
+        val previousValidFrom = _validFrom
+        val previousValidUntil = _validUntil
+        val replacementForIdentifier = try {
+            _issuerProvidedData = issuerProvidedAuthenticationData
+            val validity = extractValidityFromIssuerData()
+            _validFrom = validity.first
+            _validUntil = validity.second
+            lock.withLock {
+                val previousReplacement = this.replacementForIdentifier
+                this.replacementForIdentifier = null
+                try {
+                    save()
+                } catch (e: Throwable) {
+                    this.replacementForIdentifier = previousReplacement
+                    throw e
+                }
+                previousReplacement
+            }
+        } catch (e: Throwable) {
+            _issuerProvidedData = previousIssuerData
+            _validFrom = previousValidFrom
+            _validUntil = previousValidUntil
+            throw e
         }
 
         if (replacementForIdentifier != null) {

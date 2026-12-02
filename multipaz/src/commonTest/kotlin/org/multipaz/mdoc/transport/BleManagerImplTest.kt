@@ -1,21 +1,27 @@
 package org.multipaz.mdoc.transport
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.buildByteString
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.util.UUID
+import org.multipaz.util.appendByteArray
+import org.multipaz.util.appendUInt32
 import kotlin.math.min
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -1265,6 +1271,331 @@ class BleManagerImplTest {
 
         mdoc.close()
         reader.close()
+    }
+
+    @Test
+    fun gattIncomingMessageExceedingMaxBytesFailsCentralAndPeripheral() = runTest {
+        val stateUuid = UUID(1UL, 1UL)
+        val c2sUuid = UUID(1UL, 2UL)
+        val s2cUuid = UUID(1UL, 3UL)
+
+        val centralBridge = PairedBleHalBridge()
+        var centralError: Throwable? = null
+        val centralManager = BleCentralManagerImpl(hal = centralBridge.centralHal, postScanDelay = Duration.ZERO)
+        centralManager.setCallbacks(onError = { centralError = it }, onClosed = {})
+        centralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
+
+        val oneMibContinuationChunk = ByteArray(1024 * 1024 + 1) { 0x01 }
+        repeat(16) {
+            centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, oneMibContinuationChunk)
+        }
+        assertNull(centralError)
+        centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, byteArrayOf(0x01, 0x02))
+        assertNotNull(centralError)
+        centralManager.close()
+
+        val peripheralBridge = PairedBleHalBridge()
+        var peripheralError: Throwable? = null
+        val peripheralManager = BlePeripheralManagerImpl(hal = peripheralBridge.peripheralHal)
+        peripheralManager.setCallbacks(onError = { peripheralError = it }, onClosed = {})
+        peripheralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
+        peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = stateUuid,
+            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            maxWriteSizeForCentral = 512,
+        )
+        repeat(16) {
+            peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = oneMibContinuationChunk,
+                maxWriteSizeForCentral = null,
+            )
+        }
+        assertNull(peripheralError)
+        peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = c2sUuid,
+            value = byteArrayOf(0x01, 0x02),
+            maxWriteSizeForCentral = null,
+        )
+        assertNotNull(peripheralError)
+        peripheralManager.close()
+    }
+
+    @Test
+    fun gattIncomingQueueOverflowTriggersErrorOnCentralAndPeripheral() = runTest {
+        val stateUuid = UUID(1UL, 1UL)
+        val c2sUuid = UUID(1UL, 2UL)
+        val s2cUuid = UUID(1UL, 3UL)
+
+        val centralBridge = PairedBleHalBridge()
+        var centralError: Throwable? = null
+        val centralManager = BleCentralManagerImpl(hal = centralBridge.centralHal, postScanDelay = Duration.ZERO)
+        centralManager.setCallbacks(onError = { centralError = it }, onClosed = {})
+        centralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
+
+        val smallFinalChunk = byteArrayOf(0x00, 0x42)
+        repeat(BleTransportConstants.MAX_INCOMING_MESSAGES) {
+            centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, smallFinalChunk)
+        }
+        assertNull(centralError)
+        centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, smallFinalChunk)
+        assertNotNull(centralError)
+        centralManager.close()
+
+        val peripheralBridge = PairedBleHalBridge()
+        var peripheralError: Throwable? = null
+        val peripheralManager = BlePeripheralManagerImpl(hal = peripheralBridge.peripheralHal)
+        peripheralManager.setCallbacks(onError = { peripheralError = it }, onClosed = {})
+        peripheralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
+        peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = stateUuid,
+            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            maxWriteSizeForCentral = 512,
+        )
+        repeat(BleTransportConstants.MAX_INCOMING_MESSAGES) {
+            peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = smallFinalChunk,
+                maxWriteSizeForCentral = null,
+            )
+        }
+        assertNull(peripheralError)
+        peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = c2sUuid,
+            value = smallFinalChunk,
+            maxWriteSizeForCentral = null,
+        )
+        assertNotNull(peripheralError)
+        peripheralManager.close()
+    }
+
+    @Test
+    fun gattIncomingQueueByteBudgetOverflowTriggersErrorOnCentralAndPeripheral() = runTest {
+        val stateUuid = UUID(1UL, 1UL)
+        val c2sUuid = UUID(1UL, 2UL)
+        val s2cUuid = UUID(1UL, 3UL)
+        val nineMibFinalChunk = ByteArray(1 + 9 * 1024 * 1024).apply {
+            this[0] = 0x00
+        }
+
+        // Positive control: draining the first 9 MiB message allows a second 9 MiB message on central.
+        val centralBridgePositive = PairedBleHalBridge()
+        var centralPositiveError: Throwable? = null
+        val centralPositive = BleCentralManagerImpl(
+            hal = centralBridgePositive.centralHal,
+            postScanDelay = Duration.ZERO
+        )
+        centralPositive.setCallbacks(onError = { centralPositiveError = it }, onClosed = {})
+        centralPositive.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
+        centralBridgePositive.centralHal.halCallback.onCharacteristicChanged(s2cUuid, nineMibFinalChunk)
+        assertEquals(9 * 1024 * 1024, centralPositive.incomingMessages.receive().size)
+        centralBridgePositive.centralHal.halCallback.onCharacteristicChanged(s2cUuid, nineMibFinalChunk)
+        assertEquals(9 * 1024 * 1024, centralPositive.incomingMessages.receive().size)
+        assertNull(centralPositiveError)
+        centralPositive.close()
+
+        // Negative test on central: two unconsumed 9 MiB messages (> 16 MiB budget) trigger onError.
+        val centralBridge = PairedBleHalBridge()
+        var centralError: Throwable? = null
+        val centralManager = BleCentralManagerImpl(hal = centralBridge.centralHal, postScanDelay = Duration.ZERO)
+        centralManager.setCallbacks(onError = { centralError = it }, onClosed = {})
+        centralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
+        centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, nineMibFinalChunk)
+        assertNull(centralError)
+        centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, nineMibFinalChunk)
+        assertNotNull(centralError)
+        centralManager.close()
+
+        // Positive control on peripheral: draining between 9 MiB messages succeeds.
+        val peripheralBridgePositive = PairedBleHalBridge()
+        var peripheralPositiveError: Throwable? = null
+        val peripheralPositive = BlePeripheralManagerImpl(hal = peripheralBridgePositive.peripheralHal)
+        peripheralPositive.setCallbacks(onError = { peripheralPositiveError = it }, onClosed = {})
+        peripheralPositive.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
+        peripheralBridgePositive.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = stateUuid,
+            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            maxWriteSizeForCentral = 512,
+        )
+        peripheralBridgePositive.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = c2sUuid,
+            value = nineMibFinalChunk,
+            maxWriteSizeForCentral = null,
+        )
+        assertEquals(9 * 1024 * 1024, peripheralPositive.incomingMessages.receive().size)
+        peripheralBridgePositive.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = c2sUuid,
+            value = nineMibFinalChunk,
+            maxWriteSizeForCentral = null,
+        )
+        assertEquals(9 * 1024 * 1024, peripheralPositive.incomingMessages.receive().size)
+        assertNull(peripheralPositiveError)
+        peripheralPositive.close()
+
+        // Negative test on peripheral: two unconsumed 9 MiB messages (> 16 MiB budget) trigger onError.
+        val peripheralBridge = PairedBleHalBridge()
+        var peripheralError: Throwable? = null
+        val peripheralManager = BlePeripheralManagerImpl(hal = peripheralBridge.peripheralHal)
+        peripheralManager.setCallbacks(onError = { peripheralError = it }, onClosed = {})
+        peripheralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
+        peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = stateUuid,
+            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            maxWriteSizeForCentral = 512,
+        )
+        peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = c2sUuid,
+            value = nineMibFinalChunk,
+            maxWriteSizeForCentral = null,
+        )
+        assertNull(peripheralError)
+        peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = c2sUuid,
+            value = nineMibFinalChunk,
+            maxWriteSizeForCentral = null,
+        )
+        assertNotNull(peripheralError)
+        peripheralManager.close()
+    }
+
+    @Test
+    fun l2capBackpressureRespectsByteBudget() = runTest {
+        val queue = BoundedIncomingMessageQueue(maxMessages = 64, maxTotalBytes = 1024L)
+        val firstPayload = ByteArray(700) { 0x11 }
+        val secondPayload = ByteArray(700) { 0x22 }
+
+        // Direct queue reservation backpressure check.
+        assertTrue(queue.tryEnqueue(firstPayload))
+        assertFalse(queue.tryEnqueue(secondPayload))
+        val reserveDeferred = async { queue.reserveForSend(secondPayload.size.toLong()) }
+        runCurrent()
+        assertFalse(reserveDeferred.isCompleted)
+        assertContentEquals(firstPayload, queue.receive())
+        reserveDeferred.await()
+        queue.sendReserved(secondPayload)
+        assertContentEquals(secondPayload, queue.receive())
+        queue.close()
+
+        // End-to-end L2CAP reader backpressure check.
+        val incoming = Channel<ByteArray>(Channel.UNLIMITED)
+        val outgoing = Channel<ByteArray>(Channel.UNLIMITED)
+        val l2capChannel = InMemoryBleL2capChannel(incoming, outgoing, maxBytesPerRead = 4096)
+        val l2capQueue = BoundedIncomingMessageQueue(maxMessages = 64, maxTotalBytes = 1024L)
+        var readerError: Throwable? = null
+        val readerJob = backgroundScope.launch {
+            readFromL2capChannel(l2capChannel, l2capQueue) { readerError = it }
+        }
+
+        fun frameMessage(payload: ByteArray): ByteArray = buildByteString {
+            appendUInt32(payload.size)
+            appendByteArray(payload)
+        }.toByteArray()
+
+        incoming.send(frameMessage(firstPayload))
+        incoming.send(frameMessage(secondPayload))
+
+        val receivedFirst = withTimeout(5.seconds) { l2capQueue.receive() }
+        assertContentEquals(firstPayload, receivedFirst)
+        val receivedSecond = withTimeout(5.seconds) { l2capQueue.receive() }
+        assertContentEquals(secondPayload, receivedSecond)
+        assertNull(readerError)
+
+        readerJob.cancel()
+        l2capQueue.close()
+        l2capChannel.close()
+    }
+
+    @Test
+    fun gattPartialMessageIdleTimeoutTriggersErrorOnCentralAndPeripheral() = runTest {
+        withContext(Dispatchers.Default) {
+            val stateUuid = UUID(1UL, 1UL)
+            val c2sUuid = UUID(1UL, 2UL)
+            val s2cUuid = UUID(1UL, 3UL)
+
+            // Central positive control: final chunk arrives before timeout -> message succeeds.
+            val centralPosBridge = PairedBleHalBridge()
+            val centralPosError = CompletableDeferred<Throwable>()
+            val centralPosManager = BleCentralManagerImpl(
+                hal = centralPosBridge.centralHal,
+                postScanDelay = Duration.ZERO,
+                partialMessageTimeout = 50.milliseconds,
+            )
+            centralPosManager.setCallbacks(onError = { centralPosError.complete(it) }, onClosed = {})
+            centralPosManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
+            centralPosBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, byteArrayOf(0x01, 0x10, 0x20))
+            centralPosBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, byteArrayOf(0x00, 0x30))
+            delay(120.milliseconds)
+            assertFalse(centralPosError.isCompleted)
+            assertContentEquals(byteArrayOf(0x10, 0x20, 0x30), centralPosManager.incomingMessages.receive())
+            centralPosManager.close()
+
+            // Central negative test: stalled continuation chunk triggers idle timeout.
+            val centralNegBridge = PairedBleHalBridge()
+            val centralNegError = CompletableDeferred<Throwable>()
+            val centralNegManager = BleCentralManagerImpl(
+                hal = centralNegBridge.centralHal,
+                postScanDelay = Duration.ZERO,
+                partialMessageTimeout = 50.milliseconds,
+            )
+            centralNegManager.setCallbacks(onError = { centralNegError.complete(it) }, onClosed = {})
+            centralNegManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
+            centralNegBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, byteArrayOf(0x01, 0x10, 0x20))
+            val centralTimeoutError = withTimeout(5.seconds) { centralNegError.await() }
+            assertTrue(centralTimeoutError.message?.contains("Timed out") == true)
+            centralNegManager.close()
+
+            // Peripheral positive control: final chunk arrives before timeout -> message succeeds.
+            val peripheralPosBridge = PairedBleHalBridge()
+            val peripheralPosError = CompletableDeferred<Throwable>()
+            val peripheralPosManager = BlePeripheralManagerImpl(
+                hal = peripheralPosBridge.peripheralHal,
+                partialMessageTimeout = 50.milliseconds,
+            )
+            peripheralPosManager.setCallbacks(onError = { peripheralPosError.complete(it) }, onClosed = {})
+            peripheralPosManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
+            peripheralPosBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = stateUuid,
+                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+                maxWriteSizeForCentral = 512,
+            )
+            peripheralPosBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = byteArrayOf(0x01, 0x40, 0x50),
+                maxWriteSizeForCentral = null,
+            )
+            peripheralPosBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = byteArrayOf(0x00, 0x60),
+                maxWriteSizeForCentral = null,
+            )
+            delay(120.milliseconds)
+            assertFalse(peripheralPosError.isCompleted)
+            assertContentEquals(byteArrayOf(0x40, 0x50, 0x60), peripheralPosManager.incomingMessages.receive())
+            peripheralPosManager.close()
+
+            // Peripheral negative test: stalled continuation chunk triggers idle timeout.
+            val peripheralNegBridge = PairedBleHalBridge()
+            val peripheralNegError = CompletableDeferred<Throwable>()
+            val peripheralNegManager = BlePeripheralManagerImpl(
+                hal = peripheralNegBridge.peripheralHal,
+                partialMessageTimeout = 50.milliseconds,
+            )
+            peripheralNegManager.setCallbacks(onError = { peripheralNegError.complete(it) }, onClosed = {})
+            peripheralNegManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
+            peripheralNegBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = stateUuid,
+                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+                maxWriteSizeForCentral = 512,
+            )
+            peripheralNegBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = byteArrayOf(0x01, 0x40, 0x50),
+                maxWriteSizeForCentral = null,
+            )
+            val peripheralTimeoutError = withTimeout(5.seconds) { peripheralNegError.await() }
+            assertTrue(peripheralTimeoutError.message?.contains("Timed out") == true)
+            peripheralNegManager.close()
+        }
     }
 
     /**

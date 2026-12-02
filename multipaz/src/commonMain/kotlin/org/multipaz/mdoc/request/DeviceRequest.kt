@@ -430,6 +430,7 @@ data class DeviceRequest private constructor(
 
     companion object {
         private const val TAG = "DeviceRequest"
+        private const val MAX_CLAIM_PERMUTATIONS = 1024L
 
         /**
          * Parses CBOR compliant with the CDDL for `DeviceRequest` according to ISO 18013-5.
@@ -823,17 +824,42 @@ data class DeviceRequest private constructor(
      *   its private key is using one of the given curves.
      * @param requesterIdentities additional identities of the requester used for matching reader identifiers, if any.
      * @param atTime the point in time at which to validate `docResponseEncryption` certificate chains.
+     * @param appId optional application identifier of the caller.
+     * @param origin optional origin of the caller.
      * @return the resulting [PresentmentData] if the query was successful.
      * @throws [Iso18015ResponseException] if it's not possible satisfy the query.
+     * @throws [IllegalStateException] if reader authentication signatures have not been verified.
      */
-    @Throws(Iso18015ResponseException::class, CancellationException::class)
+    @Throws(Iso18015ResponseException::class, CancellationException::class, IllegalStateException::class)
     suspend fun execute(
         presentmentSource: PresentmentSource,
         keyAgreementPossible: List<EcCurve> = emptyList(),
         requesterIdentities: List<RequesterIdentity> = emptyList(),
         atTime: Instant = Clock.System.now(),
+        appId: String? = null,
+        origin: String? = null,
     ): PresentmentData {
+        for (docRequest in docRequests) {
+            if (docRequest.readerAuth_ != null && !docRequest.readerAuthVerified) {
+                throw IllegalStateException("DocRequest readerAuth not verified")
+            }
+        }
+        if (readerAuthAll_.isNotEmpty() && !readerAuthAllVerified) {
+            throw IllegalStateException("DeviceRequest readerAuthAll not verified")
+        }
         val effectiveRequesterIdentities = requesterIdentities.ifEmpty { getRequesterIdentities() }
+        val trustedIdentityCache = mutableMapOf<RequesterIdentity, Boolean>()
+        suspend fun isTrustedIdentity(identity: RequesterIdentity): Boolean {
+            return trustedIdentityCache.getOrPut(identity) {
+                presentmentSource.resolveTrust(
+                    Requester(
+                        requesterIdentities = listOf(identity),
+                        appId = appId,
+                        origin = origin,
+                    )
+                ) != null
+            }
+        }
         val faceMatchingModeCache = mutableMapOf<String, FaceMatchingMode>()
         suspend fun getOrComputeFaceMatchingMode(credential: Credential): FaceMatchingMode {
             return faceMatchingModeCache.getOrPut(credential.document.identifier) {
@@ -905,6 +931,7 @@ data class DeviceRequest private constructor(
                 keyAgreementPossible = keyAgreementPossible,
                 requesterIdentities = requesterIdentities,
                 getFaceMatchingMode = ::getOrComputeFaceMatchingMode,
+                isTrustedIdentity = ::isTrustedIdentity,
             )
         }
 
@@ -948,7 +975,11 @@ data class DeviceRequest private constructor(
                     }
 
                     if (allRequestsSatisfied) {
-                        val paths = docRequestIds.map { id -> docRequestResults[id].matches.size }.generateAllPaths()
+                        val paths = try {
+                            docRequestIds.map { id -> docRequestResults[id].matches.size }.generateAllPaths()
+                        } catch (e: IllegalArgumentException) {
+                            throw Iso18015ResponseException("Too many credential combinations for UseCase", e)
+                        }
                         for (path in paths) {
                             val matches = path.mapIndexed { index, n ->
                                 val id = docRequestIds[index]
@@ -1015,6 +1046,7 @@ data class DeviceRequest private constructor(
         keyAgreementPossible: List<EcCurve>,
         requesterIdentities: List<RequesterIdentity>,
         getFaceMatchingMode: suspend (Credential) -> FaceMatchingMode,
+        isTrustedIdentity: suspend (RequesterIdentity) -> Boolean,
     ): DocRequestResult {
         val allowKeyless = docRequest.allowsKeyless(this) &&
             docRequest.docRequestInfo?.zkRequest?.zkRequired != true &&
@@ -1080,6 +1112,7 @@ data class DeviceRequest private constructor(
                 keyAgreementPossible = effectiveKeyAgreementPossible,
                 requesterIdentities = requesterIdentities,
                 getFaceMatchingMode = getFaceMatchingMode,
+                isTrustedIdentity = isTrustedIdentity,
             )
             if (result.match != null) {
                 matches.add(result.match)
@@ -1147,16 +1180,19 @@ data class DeviceRequest private constructor(
         keyAgreementPossible: List<EcCurve>,
         requesterIdentities: List<RequesterIdentity>,
         getFaceMatchingMode: suspend (Credential) -> FaceMatchingMode,
+        isTrustedIdentity: suspend (RequesterIdentity) -> Boolean,
     ): ClaimMatchResult {
         val readerIdentifiers = cred.document.readerIdentifiers
         if (readerIdentifiers.isNotEmpty()) {
-            val readerCertChains = getReaderCertChains(docRequest, requesterIdentities)
-            if (readerCertChains.isEmpty()) {
+            val trustedIdentities = getReaderIdentities(docRequest, requesterIdentities).filter {
+                isTrustedIdentity(it)
+            }
+            if (trustedIdentities.isEmpty()) {
                 return ClaimMatchResult(null, null)
             }
             val requiredReaderIdentifiers = readerIdentifiers.toSet()
-            val matchFound = readerCertChains.any { certChain ->
-                certChain.certificates.any { cert ->
+            val matchFound = trustedIdentities.any { identity ->
+                identity.certChain.certificates.any { cert ->
                     cert.authorityKeyIdentifier?.let { aki ->
                         requiredReaderIdentifiers.contains(ByteString(aki))
                     } ?: false
@@ -1394,6 +1430,16 @@ data class DeviceRequest private constructor(
         // 2. Generate Permutations (Cartesian Product of Options)
         // Score = Sum of indices of chosen options. Lower is better.
         // Result is Pair<List<RequestedClaim>, Score>
+        var totalPermutations = 1L
+        for (fieldOptions in logicalRequirements) {
+            totalPermutations *= fieldOptions.size.toLong()
+            if (totalPermutations > MAX_CLAIM_PERMUTATIONS) {
+                throw Iso18015ResponseException(
+                    "Alternative data element combinations exceed maximum of $MAX_CLAIM_PERMUTATIONS"
+                )
+            }
+        }
+
         fun generatePermutations(
             depth: Int,
             currentClaims: List<MdocRequestedClaim>,
@@ -1633,19 +1679,25 @@ data class DeviceRequest private constructor(
         }
     }
 
-    private fun getReaderCertChains(
+    private fun getReaderIdentities(
         docRequest: DocRequest,
         requesterIdentities: List<RequesterIdentity>
-    ): List<X509CertChain> = buildList {
-        docRequest.readerAuthCertChain?.let { add(it) }
-        readerAuthAll_.forEach { coseSign1 ->
+    ): List<RequesterIdentity> = buildList {
+        docRequest.readerAuth?.let { coseSign1 ->
             val certChain = (coseSign1.protectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
                 ?: coseSign1.unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel])?.asX509CertChain
             if (certChain != null) {
-                add(certChain)
+                add(Iso18013RequesterIdentity(certChain = certChain))
             }
         }
-        requesterIdentities.forEach { add(it.certChain) }
+        readerAuthAll.forEach { coseSign1 ->
+            val certChain = (coseSign1.protectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
+                ?: coseSign1.unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel])?.asX509CertChain
+            if (certChain != null) {
+                add(Iso18013RequesterIdentity(certChain = certChain))
+            }
+        }
+        addAll(requesterIdentities)
     }
 
     /**

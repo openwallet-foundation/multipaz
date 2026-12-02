@@ -5,9 +5,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.io.bytestring.ByteString
@@ -20,14 +23,17 @@ import kotlin.concurrent.Volatile
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.min
+import kotlin.time.Duration
 
 /**
  * Shared multiplatform implementation of [BlePeripheralManager] backed by a platform-specific [BlePeripheralHal].
  *
  * @param hal The platform-specific [BlePeripheralHal] implementation.
+ * @param partialMessageTimeout Idle timeout for incomplete multi-chunk GATT messages, or `null` to disable.
  */
 internal class BlePeripheralManagerImpl(
     private val hal: BlePeripheralHal,
+    private val partialMessageTimeout: Duration? = BleTransportConstants.DEFAULT_PARTIAL_GATT_MESSAGE_TIMEOUT,
 ) : BlePeripheralManager {
     companion object {
         private const val TAG = "BlePeripheralManagerImpl"
@@ -173,9 +179,37 @@ internal class BlePeripheralManagerImpl(
         return true
     }
 
-    override val incomingMessages = Channel<ByteArray>(Channel.UNLIMITED)
+    override val incomingMessages = BoundedIncomingMessageQueue(
+        maxMessages = BleTransportConstants.MAX_INCOMING_MESSAGES,
+        maxTotalBytes = BleTransportConstants.MAX_QUEUED_INCOMING_BYTES,
+    )
 
     private var incomingMessage = ByteStringBuilder()
+    private val timeoutScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val partialMessageGeneration = MutableStateFlow(0L)
+    @Volatile
+    private var partialMessageTimerJob: Job? = null
+
+    private fun resetPartialMessageTimer() {
+        partialMessageGeneration.update { it + 1 }
+        partialMessageTimerJob?.cancel()
+        partialMessageTimerJob = null
+    }
+
+    private fun armPartialMessageTimer() {
+        val timeout = partialMessageTimeout ?: return
+        if (isClosed) {
+            return
+        }
+        val gen = partialMessageGeneration.updateAndGet { it + 1 }
+        partialMessageTimerJob?.cancel()
+        partialMessageTimerJob = timeoutScope.launch {
+            delay(timeout)
+            if (!isClosed && partialMessageGeneration.compareAndSet(gen, gen + 1)) {
+                onError(IllegalStateException("Timed out waiting for remaining GATT message chunks"))
+            }
+        }
+    }
     @Volatile
     private var identValue: ByteArray? = null
     @Volatile
@@ -290,7 +324,9 @@ internal class BlePeripheralManagerImpl(
                     }
                 } else if (value contentEquals byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte())) {
                     Logger.i(TAG, "Received transport-specific termination message")
-                    incomingMessages.trySend(byteArrayOf())
+                    if (!incomingMessages.tryEnqueue(byteArrayOf()) && !isClosed) {
+                        onError(IllegalStateException("Incoming BLE message queue is full"))
+                    }
                 } else {
                     if (waitFor.value?.state == WaitState.STATE_CHARACTERISTIC_WRITTEN_OR_L2CAP_CLIENT) {
                         Logger.w(TAG, "Ignoring unexpected write ${value.toHex()} to state characteristic")
@@ -346,6 +382,7 @@ internal class BlePeripheralManagerImpl(
         }
 
         override fun onCentralDisconnected() {
+            resetPartialMessageTimer()
             if (!clientConnected) {
                 Logger.w(TAG, "Central disconnected before completing handshake; resetting per-connection state")
                 _negotiatedMtu = -1
@@ -367,8 +404,20 @@ internal class BlePeripheralManagerImpl(
     }
 
     private fun handleIncomingData(chunk: ByteArray) {
+        if (isClosed) {
+            return
+        }
         if (chunk.isEmpty()) {
+            resetPartialMessageTimer()
             throw IllegalStateException("Invalid data length ${chunk.size} for Client2Server characteristic")
+        }
+        val payloadSize = chunk.size - 1
+        if (incomingMessage.size + payloadSize > BleTransportConstants.MAX_GATT_MESSAGE_BYTES) {
+            incomingMessage = ByteStringBuilder()
+            resetPartialMessageTimer()
+            throw IllegalStateException(
+                "Incoming GATT message exceeds maximum size of ${BleTransportConstants.MAX_GATT_MESSAGE_BYTES} bytes"
+            )
         }
         _numChunksReceived += 1
         // In Android's Bluetooth stack (com.android.bluetooth), ATT MTU is shared per LE ACL link,
@@ -399,11 +448,15 @@ internal class BlePeripheralManagerImpl(
         incomingMessage.append(chunk, 1, chunk.size)
         when (chunk[0].toInt()) {
             0x00 -> {
+                resetPartialMessageTimer()
                 val newMessage = incomingMessage.toByteString().toByteArray()
                 incomingMessage = ByteStringBuilder()
-                incomingMessages.trySend(newMessage)
+                if (!incomingMessages.tryEnqueue(newMessage) && !isClosed) {
+                    throw IllegalStateException("Incoming BLE message queue is full")
+                }
             }
             0x01 -> {
+                armPartialMessageTimer()
                 if (chunk.size != maxCharacteristicSize) {
                     Logger.w(
                         TAG,
@@ -414,6 +467,7 @@ internal class BlePeripheralManagerImpl(
                 }
             }
             else -> {
+                resetPartialMessageTimer()
                 throw IllegalStateException(
                     "Invalid first byte ${chunk[0]} in Client2Server data chunk, expected 0 or 1"
                 )
@@ -534,6 +588,9 @@ internal class BlePeripheralManagerImpl(
     override fun close() {
         isClosed = true
         clientConnected = false
+        resetPartialMessageTimer()
+        timeoutScope.cancel()
+        incomingMessage = ByteStringBuilder()
         l2capReaderJob?.cancel()
         l2capReaderJob = null
         l2capChannel?.close()

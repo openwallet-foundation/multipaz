@@ -11,4 +11,9 @@ class SecureAreaConfigurationAndroidKeystore(
     val userAuthenticationTimeoutMillis: Long,
     /** number like in [UserAuthenticationType.encodeSet] */
     val userAuthenticationTypes: Long,
+    /**
+     * Whether the key is invalidated if a new biometric is enrolled. Defaults to `false`; see
+     * `AndroidKeystoreCreateKeySettings.Builder.setInvalidatedByBiometricEnrollment` for caveats.
+     */
+    val invalidatedByBiometricEnrollment: Boolean = false,
 ) : SecureAreaConfiguration(algorithm)

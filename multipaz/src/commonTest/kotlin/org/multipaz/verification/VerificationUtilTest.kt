@@ -925,6 +925,30 @@ class VerificationUtilTest {
                 verifierIdentities = listOf(identity),
             )
         }
+
+        // 6. JWE with apv bound to a different nonce is rejected by decryptDcResponse
+        val wrongNonceJwe = org.multipaz.crypto.JsonWebEncryption.encrypt(
+            claimsSet = buildJsonObject {
+                putJsonObject("vp_token") {
+                    put("my_mdl", JsonArray(listOf(JsonPrimitive("abc"))))
+                }
+            },
+            recipientPublicKey = encryptionPrivateKey.publicKey,
+            encAlg = org.multipaz.crypto.Algorithm.A128GCM,
+            apu = ByteString(Random.nextBytes(16)),
+            apv = ByteString("wrong-nonce".encodeToByteArray()),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            VerificationUtil.decryptDcResponse(
+                response = buildJsonObject {
+                    put("protocol", "openid4vp-v1-signed")
+                    putJsonObject("data") { put("response", wrongNonceJwe) }
+                },
+                nonce = nonce,
+                origin = origin,
+                responseEncryptionKey = responseEncryptionKey,
+            )
+        }
     }
 
     @Test

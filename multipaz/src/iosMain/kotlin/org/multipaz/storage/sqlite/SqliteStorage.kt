@@ -68,4 +68,12 @@ open class SqliteStorage(
             block(connection)
         }
     }
+
+    override suspend fun scrubDeletedData() {
+        withConnection { conn ->
+            conn.execSQL("PRAGMA secure_delete = ON")
+            conn.execSQL("VACUUM")
+            conn.prepare("PRAGMA wal_checkpoint(TRUNCATE)").use { it.step() }
+        }
+    }
 }

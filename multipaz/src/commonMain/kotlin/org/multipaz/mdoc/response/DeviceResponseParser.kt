@@ -143,15 +143,20 @@ class DeviceResponseParser(
             val issuerAuthorityCertChain =
                 issuerAuth.unprotectedHeaders[
                     CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)
-                ]!!.asX509CertChain
-            val signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
-                issuerAuth.protectedHeaders[
-                    CoseNumberLabel(Cose.COSE_LABEL_ALG)
-                ]!!.asNumber.toInt()
-            )
-            val issuerSignedAuthenticated = if (issuerAuthorityCertChain.certificates.size > 0) {
+                ]?.asX509CertChain
+                    ?: X509CertChain(emptyList())
+            val algDataItem =
+                issuerAuth.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)]
+            val payload = issuerAuth.payload
+                ?: throw IllegalArgumentException("Unexpected null payload for issuerAuth")
+            val issuerSignedAuthenticated = if (
+                issuerAuthorityCertChain.certificates.isNotEmpty() && algDataItem != null
+            ) {
+                val signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
+                    algDataItem.asNumber.toInt()
+                )
                 val documentSigningKey = issuerAuthorityCertChain.certificates[0].publicKey
-                 try {
+                try {
                     Cose.coseSign1Check(
                         documentSigningKey,
                         null,
@@ -159,14 +164,14 @@ class DeviceResponseParser(
                         signatureAlgorithm
                     )
                     true
-                 } catch (e: Exception) {
-                     if (e is CancellationException) throw e
-                     false
-                 }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    false
+                }
             } else {
                 false
             }
-            val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!).asTagged.asBstr
+            val encodedMobileSecurityObject = Cbor.decode(payload).asTagged.asBstr
             val parsedMso = MobileSecurityObjectParser(encodedMobileSecurityObject).parse()
 
             builder.apply {
@@ -268,21 +273,27 @@ class DeviceResponseParser(
                 // 18013-5 clause "9.1.3.6 mdoc ECDSA / EdDSA Authentication" guarantees
                 // that alg is in the protected header
                 //
-                val signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
-                    deviceSignatureCoseSign1.protectedHeaders[
-                        CoseNumberLabel(Cose.COSE_LABEL_ALG)
-                    ]!!.asNumber.toInt()
-                )
-                deviceSignedAuthenticated = try {
-                    Cose.coseSign1Check(
-                        deviceKey,
-                        deviceAuthenticationBytes,
-                        deviceSignatureCoseSign1,
-                        signatureAlgorithm
-                    )
-                    true
-                } catch (_: SignatureVerificationException) {
+                val signatureAlgorithmDataItem =
+                    deviceSignatureCoseSign1.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)]
+                deviceSignedAuthenticated = if (
+                    deviceSignatureCoseSign1.payload != null || signatureAlgorithmDataItem == null
+                ) {
                     false
+                } else {
+                    val signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
+                        signatureAlgorithmDataItem.asNumber.toInt()
+                    )
+                    try {
+                        Cose.coseSign1Check(
+                            deviceKey,
+                            deviceAuthenticationBytes,
+                            deviceSignatureCoseSign1,
+                            signatureAlgorithm
+                        )
+                        true
+                    } catch (_: SignatureVerificationException) {
+                        false
+                    }
                 }
                 builder.setDeviceSignedAuthenticatedViaSignature(true)
             } else {
@@ -290,37 +301,47 @@ class DeviceResponseParser(
                     ?: throw IllegalArgumentException(
                         "Neither deviceSignature nor deviceMac in deviceAuth"
                     )
-                val tagInResponse = deviceMacDataItem.asCoseMac0.tag
-                val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript)))
-                val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
-                val info = "EMacKey".encodeToByteArray()
-                val ecDeviceKey = deviceKey as? EcPublicKey
-                    ?: throw IllegalArgumentException("Device authentication MAC requires an EC deviceKey")
-                val expectedTag = eReaderKey!!.keyAgreement(ecDeviceKey).use { sharedSecret ->
-                    Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, info, 32).use { eMacKey ->
-                        Cose.coseMac0(
-                            Algorithm.HMAC_SHA256,
-                            eMacKey,
-                            deviceAuthenticationBytes,
-                            false,
-                            mapOf(
-                                Pair(
-                                    CoseNumberLabel(Cose.COSE_LABEL_ALG),
-                                    Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
-                                )
-                            ),
-                            mapOf()
-                        ).tag
-                    }
-                }
-                deviceSignedAuthenticated = expectedTag contentEquals tagInResponse
-                if (deviceSignedAuthenticated) {
-                    Logger.d(TAG, "Verified DeviceSigned using MAC")
+                val deviceMac = deviceMacDataItem.asCoseMac0
+                val deviceMacAlg =
+                    deviceMac.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)]?.asNumber?.toInt()
+                if (deviceMac.payload != null ||
+                    deviceMacAlg != Algorithm.HMAC_SHA256.coseAlgorithmIdentifier ||
+                    deviceMac.unprotectedHeaders.isNotEmpty()
+                ) {
+                    deviceSignedAuthenticated = false
                 } else {
-                    Logger.d(
-                        TAG, "Device MAC mismatch, got ${tagInResponse.toHex()}"
-                                + " expected ${expectedTag.toHex()}"
-                    )
+                    val tagInResponse = deviceMac.tag
+                    val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript)))
+                    val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
+                    val info = "EMacKey".encodeToByteArray()
+                    val ecDeviceKey = deviceKey as? EcPublicKey
+                        ?: throw IllegalArgumentException("Device authentication MAC requires an EC deviceKey")
+                    val expectedTag = eReaderKey!!.keyAgreement(ecDeviceKey).use { sharedSecret ->
+                        Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, info, 32).use { eMacKey ->
+                            Cose.coseMac0(
+                                Algorithm.HMAC_SHA256,
+                                eMacKey,
+                                deviceAuthenticationBytes,
+                                false,
+                                mapOf(
+                                    Pair(
+                                        CoseNumberLabel(Cose.COSE_LABEL_ALG),
+                                        Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
+                                    )
+                                ),
+                                mapOf()
+                            ).tag
+                        }
+                    }
+                    deviceSignedAuthenticated = constantTimeEquals(expectedTag, tagInResponse)
+                    if (deviceSignedAuthenticated) {
+                        Logger.d(TAG, "Verified DeviceSigned using MAC")
+                    } else {
+                        Logger.d(
+                            TAG, "Device MAC mismatch, got ${tagInResponse.toHex()}"
+                                    + " expected ${expectedTag.toHex()}"
+                        )
+                    }
                 }
             }
             for (nameSpaceDataItem in nameSpaces.asMap.keys) {
@@ -345,6 +366,17 @@ class DeviceResponseParser(
                 }
             }
             builder.setDeviceSignedAuthenticated(deviceSignedAuthenticated)
+        }
+
+        private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
+            if (a.size != b.size) {
+                return false
+            }
+            var diff = 0
+            for (i in a.indices) {
+                diff = diff or (a[i].toInt() xor b[i].toInt())
+            }
+            return diff == 0
         }
 
         internal suspend fun parse(

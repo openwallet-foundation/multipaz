@@ -184,34 +184,53 @@ class SdJwt private constructor(
     /**
      * Verifies a SD-JWT according to Section 7.1 of the SD-JWT specification.
      *
-     * @param issuerKey the issuer's key to use for verification or `null` to not perform issuer signature validation.
+     * @param issuerKey the issuer's key to use for verification.
      * @return the processed SD-JWT payload.
      * @throws IllegalArgumentException if the SD-JWT structure, critical header parameters, or disclosures are
-     *   invalid, or if the maximum nesting depth is exceeded.
-     * @throws SignatureVerificationException if the issuer signature or key-binding signature failed to validate.
+     *   invalid, or if the maximum nesting depth or traversal limit is exceeded.
+     * @throws SignatureVerificationException if the issuer signature failed to validate.
      */
     suspend fun verify(
-        issuerKey: PublicKey?,
+        issuerKey: PublicKey,
     ): JsonObject {
         // TODO: make sure we perform all checks in Section 7.1
-        if (issuerKey != null) {
-            try {
-                JsonWebSignature.verify("$header.$body.$signature", issuerKey)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                throw SignatureVerificationException("Error validating issuer signature", e)
-            }
-        } else {
-            JsonWebSignature.validateCriticalHeaders(jwtHeader)
+        try {
+            JsonWebSignature.verify("$header.$body.$signature", issuerKey)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            throw SignatureVerificationException("Error validating issuer signature", e)
         }
+        return resolveProcessedClaims()
+    }
+
+    /**
+     * Resolves the selectively disclosed claims in this [SdJwt] **without** verifying the issuer's
+     * cryptographic signature.
+     *
+     * Callers must not treat the returned payload as authentic or trusted. Prefer [verify]
+     * whenever an issuer public key is available.
+     *
+     * @return the processed SD-JWT payload with disclosures resolved.
+     * @throws IllegalArgumentException if the SD-JWT structure, critical header parameters, or
+     *   disclosures are invalid, or if the maximum nesting depth or traversal limit is exceeded.
+     */
+    @Throws(IllegalArgumentException::class, CancellationException::class)
+    suspend fun parseUnverifiedClaims(): JsonObject {
+        JsonWebSignature.validateCriticalHeaders(jwtHeader)
+        return resolveProcessedClaims()
+    }
+
+    private fun resolveProcessedClaims(): JsonObject {
         val referencedDisclosureStrings = mutableSetOf<String>()
         val seenDigests = mutableSetOf<String>()
+        val visitedNodes = intArrayOf(0)
         val processedPayload = processObject(
             obj = jwtBody,
             hashToDisclosureString = hashToDisclosureString,
             path = mutableListOf(),
             depth = 1,
             seenDigests = seenDigests,
+            visitedNodes = visitedNodes,
             visitor = { _, _, disclosure, _ ->
                 if (disclosure != null && !referencedDisclosureStrings.add(disclosure)) {
                     throw IllegalArgumentException("Disclosure referenced more than once")
@@ -271,7 +290,7 @@ class SdJwt private constructor(
 
         val certChain = x5c
         if (certChain == null) {
-            addWarning("SD-JWT header does not contain 'x5c' certificate chain")
+            addError("SD-JWT header does not contain 'x5c' certificate chain")
         } else {
             if (certChain.certificates.isEmpty()) {
                 addError("SD-JWT 'x5c' certificate chain is empty")
@@ -397,6 +416,8 @@ class SdJwt private constructor(
         val referencedDigests = mutableSetOf<String>()
         val visitedDigests = mutableSetOf<String>()
         val depthExceeded = booleanArrayOf(false)
+        val visitedNodes = intArrayOf(0)
+        val nodeBudgetExceeded = booleanArrayOf(false)
         validateDigestTree(
             builder = this,
             obj = jwtBody,
@@ -405,6 +426,8 @@ class SdJwt private constructor(
             hashToDisclosure = parsedDisclosures,
             depth = 1,
             depthExceeded = depthExceeded,
+            visitedNodes = visitedNodes,
+            nodeBudgetExceeded = nodeBudgetExceeded,
         )
 
         for (refDigest in referencedDigests) {
@@ -490,7 +513,16 @@ class SdJwt private constructor(
         hashToDisclosure: Map<String, Disclosure>,
         depth: Int = 1,
         depthExceeded: BooleanArray = booleanArrayOf(false),
+        visitedNodes: IntArray = intArrayOf(0),
+        nodeBudgetExceeded: BooleanArray = booleanArrayOf(false),
     ) {
+        if (++visitedNodes[0] > MAX_TRAVERSAL_NODES) {
+            if (!nodeBudgetExceeded[0]) {
+                nodeBudgetExceeded[0] = true
+                builder.addError("Maximum SD-JWT traversal node count ($MAX_TRAVERSAL_NODES) exceeded")
+            }
+            return
+        }
         if (depth > DEFAULT_MAX_JSON_DEPTH) {
             if (!depthExceeded[0]) {
                 depthExceeded[0] = true
@@ -535,6 +567,8 @@ class SdJwt private constructor(
                             hashToDisclosure = hashToDisclosure,
                             depth = depth + 1,
                             depthExceeded = depthExceeded,
+                            visitedNodes = visitedNodes,
+                            nodeBudgetExceeded = nodeBudgetExceeded,
                         )
                     } else if (disclosure.claimValue is JsonArray) {
                         validateArrayDigestTree(
@@ -545,6 +579,8 @@ class SdJwt private constructor(
                             hashToDisclosure = hashToDisclosure,
                             depth = depth + 1,
                             depthExceeded = depthExceeded,
+                            visitedNodes = visitedNodes,
+                            nodeBudgetExceeded = nodeBudgetExceeded,
                         )
                     }
                 }
@@ -562,6 +598,8 @@ class SdJwt private constructor(
                         hashToDisclosure = hashToDisclosure,
                         depth = depth + 1,
                         depthExceeded = depthExceeded,
+                        visitedNodes = visitedNodes,
+                        nodeBudgetExceeded = nodeBudgetExceeded,
                     )
                 } else if (value is JsonArray) {
                     validateArrayDigestTree(
@@ -572,6 +610,8 @@ class SdJwt private constructor(
                         hashToDisclosure = hashToDisclosure,
                         depth = depth + 1,
                         depthExceeded = depthExceeded,
+                        visitedNodes = visitedNodes,
+                        nodeBudgetExceeded = nodeBudgetExceeded,
                     )
                 }
             }
@@ -586,7 +626,16 @@ class SdJwt private constructor(
         hashToDisclosure: Map<String, Disclosure>,
         depth: Int = 1,
         depthExceeded: BooleanArray = booleanArrayOf(false),
+        visitedNodes: IntArray = intArrayOf(0),
+        nodeBudgetExceeded: BooleanArray = booleanArrayOf(false),
     ) {
+        if (++visitedNodes[0] > MAX_TRAVERSAL_NODES) {
+            if (!nodeBudgetExceeded[0]) {
+                nodeBudgetExceeded[0] = true
+                builder.addError("Maximum SD-JWT traversal node count ($MAX_TRAVERSAL_NODES) exceeded")
+            }
+            return
+        }
         if (depth > DEFAULT_MAX_JSON_DEPTH) {
             if (!depthExceeded[0]) {
                 depthExceeded[0] = true
@@ -618,6 +667,8 @@ class SdJwt private constructor(
                                 hashToDisclosure = hashToDisclosure,
                                 depth = depth + 1,
                                 depthExceeded = depthExceeded,
+                                visitedNodes = visitedNodes,
+                                nodeBudgetExceeded = nodeBudgetExceeded,
                             )
                         } else if (disclosure.claimValue is JsonArray) {
                             validateArrayDigestTree(
@@ -628,6 +679,8 @@ class SdJwt private constructor(
                                 hashToDisclosure = hashToDisclosure,
                                 depth = depth + 1,
                                 depthExceeded = depthExceeded,
+                                visitedNodes = visitedNodes,
+                                nodeBudgetExceeded = nodeBudgetExceeded,
                             )
                         }
                     }
@@ -643,6 +696,8 @@ class SdJwt private constructor(
                     hashToDisclosure = hashToDisclosure,
                     depth = depth + 1,
                     depthExceeded = depthExceeded,
+                    visitedNodes = visitedNodes,
+                    nodeBudgetExceeded = nodeBudgetExceeded,
                 )
             } else if (elem is JsonArray) {
                 validateArrayDigestTree(
@@ -653,6 +708,8 @@ class SdJwt private constructor(
                     hashToDisclosure = hashToDisclosure,
                     depth = depth + 1,
                     depthExceeded = depthExceeded,
+                    visitedNodes = visitedNodes,
+                    nodeBudgetExceeded = nodeBudgetExceeded,
                 )
             }
         }
@@ -707,12 +764,14 @@ class SdJwt private constructor(
     fun getRevealedClaims(): List<SdJwtRevealedClaim> {
         val revealed = mutableListOf<SdJwtRevealedClaim>()
         val seenDigests = mutableSetOf<String>()
+        val visitedNodes = intArrayOf(0)
         processObject(
             obj = jwtBody,
             hashToDisclosureString = hashToDisclosureString,
             path = mutableListOf(),
             depth = 1,
             seenDigests = seenDigests,
+            visitedNodes = visitedNodes,
             insideDisclosure = false,
             visitor = { path, value, _, insideDisclosure ->
                 val isLeaf = when (value) {
@@ -826,11 +885,16 @@ class SdJwt private constructor(
         // is used to top-off disclosureStringsToInclude with missing disclosures below.
         //
         val disclosureStringsToSkip = mutableSetOf<String>()
+        val seenDigests = mutableSetOf<String>()
+        val processNodes = intArrayOf(0)
+        val collectNodes = intArrayOf(0)
         processObject(
             obj = jwtBody,
             hashToDisclosureString = hashToDisclosureString,
             path = mutableListOf(),
             depth = 1,
+            seenDigests = seenDigests,
+            visitedNodes = processNodes,
             visitor = { path, value, disclosureString, _ ->
                 if (disclosureString != null) {
                     val include = includeDisclosure(path, value)
@@ -848,29 +912,32 @@ class SdJwt private constructor(
                         parentDisclosureString = disclosureString,
                         disclosureHashIncludedInDisclosureString = disclosureHashIncludedInDisclosureString,
                         depth = path.size + 1,
+                        visitedNodes = collectNodes,
                     )
                 }
             }
         )
-        val disclosureStringsToInclude = disclosures.filter { !disclosureStringsToSkip.contains(it) }.toMutableList()
+        val includedSet = HashSet<String>(disclosures.size)
+        val disclosureStringsToInclude = mutableListOf<String>()
+        val queue = ArrayDeque<String>()
+        for (disclosureString in disclosures) {
+            if (disclosureString !in disclosureStringsToSkip && includedSet.add(disclosureString)) {
+                disclosureStringsToInclude.add(disclosureString)
+                queue.addLast(disclosureString)
+            }
+        }
 
         // It's possible that the user selected disclosures that aren't referenced in the top-level "_sd"
-        // array of hashes. Check this by going through each disclosure and top off as needed.
-        var restartTopOff = false
-        do {
-            restartTopOff = false
-            for (disclosureString in disclosureStringsToInclude) {
-                val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteArray()).toBase64Url()
-                val disclosureIncludingThisHash = disclosureHashIncludedInDisclosureString[hash]
-                if (disclosureIncludingThisHash != null &&
-                    !disclosureStringsToInclude.contains(disclosureIncludingThisHash)
-                ) {
-                    disclosureStringsToInclude.add(disclosureIncludingThisHash)
-                    restartTopOff = true
-                    break
-                }
+        // array of hashes. Propagate parent requirements in linear time.
+        while (queue.isNotEmpty()) {
+            val disclosureString = queue.removeFirst()
+            val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteArray()).toBase64Url()
+            val parentDisclosure = disclosureHashIncludedInDisclosureString[hash]
+            if (parentDisclosure != null && includedSet.add(parentDisclosure)) {
+                disclosureStringsToInclude.add(parentDisclosure)
+                queue.addLast(parentDisclosure)
             }
-        } while (restartTopOff)
+        }
 
         val sb = StringBuilder("$header.$body.$signature~")
         disclosureStringsToInclude.forEach { sb.append("$it~") }
@@ -1014,13 +1081,16 @@ class SdJwt private constructor(
             return true
         }
 
+        internal const val MAX_DISCLOSURES = 1024
+        internal const val MAX_TRAVERSAL_NODES = 10_000
+
         /**
          * Creates a [SdJwt] from compact serialization.
          *
          * @param compactSerialization the compact serialization of the SD-JWT.
          * @return a [SdJwt] instance.
          * @throws IllegalArgumentException if the compact serialization is malformed or exceeds the
-         *   maximum JSON nesting depth.
+         *   maximum JSON nesting depth or disclosure limit.
          */
         suspend fun fromCompactSerialization(
             compactSerialization: String,
@@ -1030,6 +1100,9 @@ class SdJwt private constructor(
             }
 
             val splits = compactSerialization.split("~")
+            require(splits.size - 2 <= MAX_DISCLOSURES) {
+                "SD-JWT exceeds maximum number of disclosures ($MAX_DISCLOSURES)"
+            }
             val jwtSplits = splits[0].split(".")
             if (jwtSplits.size != 3) {
                 throw IllegalArgumentException("JWT in SD-JWT didn't consist of three parts: ${splits[0]}")
@@ -1109,6 +1182,10 @@ class SdJwt private constructor(
                 return null
             }
             val splits = compactSerialization.split("~")
+            if (splits.size - 2 > MAX_DISCLOSURES) {
+                builder.addError("SD-JWT exceeds maximum number of disclosures ($MAX_DISCLOSURES)")
+                return null
+            }
             val jwtSplits = splits[0].split(".")
             if (jwtSplits.size != 3) {
                 builder.addError("JWS in SD-JWT does not consist of three parts (header, body, signature)")
@@ -1187,6 +1264,9 @@ class SdJwt private constructor(
             digestAlgorithm: Algorithm = Algorithm.SHA256,
             allowUnresolvedDigests: Boolean = false,
         ): JsonObject {
+            require(disclosures.size <= MAX_DISCLOSURES) {
+                "SD-JWT exceeds maximum number of disclosures ($MAX_DISCLOSURES)"
+            }
             val htds = mutableMapOf<String, String>()
             for (disclosureString in disclosures) {
                 require(disclosureString.isNotEmpty() && '~' !in disclosureString) {
@@ -1199,12 +1279,14 @@ class SdJwt private constructor(
             }
             val referencedDisclosureStrings = mutableSetOf<String>()
             val seenDigests = mutableSetOf<String>()
+            val visitedNodes = intArrayOf(0)
             val resolved = processObject(
                 obj = jsonObject,
                 hashToDisclosureString = htds,
                 path = mutableListOf(),
                 depth = 1,
                 seenDigests = seenDigests,
+                visitedNodes = visitedNodes,
                 allowUnresolvedDigests = allowUnresolvedDigests,
                 enforceTopLevelClaimRestrictions = false,
                 visitor = { _, _, disclosure, _ ->
@@ -1710,6 +1792,7 @@ private fun process(
     path: MutableList<JsonElement>,
     depth: Int = 1,
     seenDigests: MutableSet<String>? = null,
+    visitedNodes: IntArray = intArrayOf(0),
     allowUnresolvedDigests: Boolean = true,
     enforceTopLevelClaimRestrictions: Boolean = true,
     insideDisclosure: Boolean = false,
@@ -1722,6 +1805,7 @@ private fun process(
             path = path,
             depth = depth + 1,
             seenDigests = seenDigests,
+            visitedNodes = visitedNodes,
             allowUnresolvedDigests = allowUnresolvedDigests,
             enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
             insideDisclosure = insideDisclosure,
@@ -1734,6 +1818,7 @@ private fun process(
             path = path,
             depth = depth + 1,
             seenDigests = seenDigests,
+            visitedNodes = visitedNodes,
             allowUnresolvedDigests = allowUnresolvedDigests,
             enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
             insideDisclosure = insideDisclosure,
@@ -1751,11 +1836,17 @@ private fun processObject(
     path: MutableList<JsonElement>,
     depth: Int = 1,
     seenDigests: MutableSet<String>? = null,
+    visitedNodes: IntArray = intArrayOf(0),
     allowUnresolvedDigests: Boolean = true,
     enforceTopLevelClaimRestrictions: Boolean = true,
     insideDisclosure: Boolean = false,
     visitor: (path: JsonArray, value: JsonElement, disclosureString: String?, insideDisclosure: Boolean) -> Unit,
 ): JsonObject {
+    if (++visitedNodes[0] > SdJwt.MAX_TRAVERSAL_NODES) {
+        throw IllegalArgumentException(
+            "Maximum SD-JWT traversal node count (${SdJwt.MAX_TRAVERSAL_NODES}) exceeded"
+        )
+    }
     if (depth > DEFAULT_MAX_JSON_DEPTH) {
         throw IllegalArgumentException(
             "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
@@ -1782,6 +1873,7 @@ private fun processObject(
                             path = path,
                             depth = depth,
                             seenDigests = seenDigests,
+                            visitedNodes = visitedNodes,
                             allowUnresolvedDigests = allowUnresolvedDigests,
                             enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
                             insideDisclosure = insideDisclosure,
@@ -1860,6 +1952,7 @@ private fun processObject(
                             path = path,
                             depth = depth,
                             seenDigests = seenDigests,
+                            visitedNodes = visitedNodes,
                             allowUnresolvedDigests = allowUnresolvedDigests,
                             enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
                             insideDisclosure = true,
@@ -1880,11 +1973,17 @@ private fun processArray(
     path: MutableList<JsonElement>,
     depth: Int = 1,
     seenDigests: MutableSet<String>? = null,
+    visitedNodes: IntArray = intArrayOf(0),
     allowUnresolvedDigests: Boolean = true,
     enforceTopLevelClaimRestrictions: Boolean = true,
     insideDisclosure: Boolean = false,
     visitor: (path: JsonArray, value: JsonElement, disclosureString: String?, insideDisclosure: Boolean) -> Unit,
 ): JsonArray {
+    if (++visitedNodes[0] > SdJwt.MAX_TRAVERSAL_NODES) {
+        throw IllegalArgumentException(
+            "Maximum SD-JWT traversal node count (${SdJwt.MAX_TRAVERSAL_NODES}) exceeded"
+        )
+    }
     if (depth > DEFAULT_MAX_JSON_DEPTH) {
         throw IllegalArgumentException(
             "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
@@ -1932,6 +2031,7 @@ private fun processArray(
                                 path = path,
                                 depth = depth,
                                 seenDigests = seenDigests,
+                                visitedNodes = visitedNodes,
                                 allowUnresolvedDigests = allowUnresolvedDigests,
                                 enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
                                 insideDisclosure = true,
@@ -1953,6 +2053,7 @@ private fun processArray(
                             path = path,
                             depth = depth,
                             seenDigests = seenDigests,
+                            visitedNodes = visitedNodes,
                             allowUnresolvedDigests = allowUnresolvedDigests,
                             enforceTopLevelClaimRestrictions = enforceTopLevelClaimRestrictions,
                             insideDisclosure = insideDisclosure,
@@ -1972,9 +2073,15 @@ private fun collectChildDisclosureHashes(
     parentDisclosureString: String,
     disclosureHashIncludedInDisclosureString: MutableMap<String, String>,
     depth: Int,
+    visitedNodes: IntArray = intArrayOf(0),
 ) {
     when (element) {
         is JsonObject -> {
+            if (++visitedNodes[0] > SdJwt.MAX_TRAVERSAL_NODES) {
+                throw IllegalArgumentException(
+                    "Maximum SD-JWT traversal node count (${SdJwt.MAX_TRAVERSAL_NODES}) exceeded"
+                )
+            }
             if (depth > DEFAULT_MAX_JSON_DEPTH) {
                 throw IllegalArgumentException(
                     "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
@@ -2001,12 +2108,18 @@ private fun collectChildDisclosureHashes(
                             parentDisclosureString = parentDisclosureString,
                             disclosureHashIncludedInDisclosureString = disclosureHashIncludedInDisclosureString,
                             depth = depth + 1,
+                            visitedNodes = visitedNodes,
                         )
                     }
                 }
             }
         }
         is JsonArray -> {
+            if (++visitedNodes[0] > SdJwt.MAX_TRAVERSAL_NODES) {
+                throw IllegalArgumentException(
+                    "Maximum SD-JWT traversal node count (${SdJwt.MAX_TRAVERSAL_NODES}) exceeded"
+                )
+            }
             if (depth > DEFAULT_MAX_JSON_DEPTH) {
                 throw IllegalArgumentException(
                     "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
@@ -2018,6 +2131,7 @@ private fun collectChildDisclosureHashes(
                     parentDisclosureString = parentDisclosureString,
                     disclosureHashIncludedInDisclosureString = disclosureHashIncludedInDisclosureString,
                     depth = depth + 1,
+                    visitedNodes = visitedNodes,
                 )
             }
         }

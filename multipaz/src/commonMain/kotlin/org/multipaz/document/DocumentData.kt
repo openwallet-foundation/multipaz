@@ -31,6 +31,7 @@ internal data class DocumentData(
     val tagsData: ByteString? = null,  // serialized Tags
     val openID4VCIClaimDescriptions: ByteString? = null,  // serialized List<OpenID4VCIClaimDescription>
     val portraitEquivalenceData: MdocPortraitEquivalenceData? = null,
+    val mpzPassSignerCertChain: ByteString? = null,  // encoded X509CertChain
 ) {
     companion object
 }

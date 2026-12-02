@@ -7,7 +7,9 @@ import kotlinx.cinterop.get
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import platform.CoreFoundation.CFDataCreate
+import platform.CoreFoundation.CFDictionaryGetValue
 import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.CoreFoundation.kCFAllocatorDefault
 import platform.CoreGraphics.CGBitmapContextCreate
 import platform.CoreGraphics.CGBitmapContextGetData
@@ -20,8 +22,15 @@ import platform.CoreGraphics.CGImageGetHeight
 import platform.CoreGraphics.CGImageGetWidth
 import platform.CoreGraphics.CGImageRelease
 import platform.CoreGraphics.CGRectMake
+import platform.Foundation.CFBridgingRelease
+import platform.Foundation.NSNumber
+import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
 import platform.ImageIO.CGImageSourceCreateImageAtIndex
 import platform.ImageIO.CGImageSourceCreateWithData
+import platform.ImageIO.kCGImagePropertyPixelHeight
+import platform.ImageIO.kCGImagePropertyPixelWidth
+
+private const val MAX_IMAGE_PIXELS: Long = 16_777_216L
 
 @OptIn(ExperimentalForeignApi::class)
 actual fun decodeJpeg2000(encodedData: ByteArray): DecodedJpeg2000Image? {
@@ -38,14 +47,38 @@ actual fun decodeJpeg2000(encodedData: ByteArray): DecodedJpeg2000Image? {
     val source = CGImageSourceCreateWithData(data = cfData, options = null)
     CFRelease(cfData)
     if (source == null) return null
-    val cgImage = CGImageSourceCreateImageAtIndex(isrc = source, index = 0u, options = null)
-    CFRelease(source)
-    if (cgImage == null) return null
+
+    val cgImage = try {
+        val props = CGImageSourceCopyPropertiesAtIndex(isrc = source, index = 0u, options = null)
+            ?: return null
+        val preWidth: Long
+        val preHeight: Long
+        try {
+            val widthPtr = CFDictionaryGetValue(props, kCGImagePropertyPixelWidth) ?: return null
+            val heightPtr = CFDictionaryGetValue(props, kCGImagePropertyPixelHeight) ?: return null
+            val widthNum = CFBridgingRelease(CFRetain(widthPtr)) as? NSNumber ?: return null
+            val heightNum = CFBridgingRelease(CFRetain(heightPtr)) as? NSNumber ?: return null
+            preWidth = widthNum.longLongValue
+            preHeight = heightNum.longLongValue
+        } finally {
+            CFRelease(props)
+        }
+        if (preWidth <= 0L || preHeight <= 0L || preWidth > MAX_IMAGE_PIXELS / preHeight) {
+            return null
+        }
+        CGImageSourceCreateImageAtIndex(isrc = source, index = 0u, options = null) ?: return null
+    } finally {
+        CFRelease(source)
+    }
 
     try {
-        val width = CGImageGetWidth(cgImage).toInt()
-        val height = CGImageGetHeight(cgImage).toInt()
-        if (width <= 0 || height <= 0) return null
+        val widthLong = CGImageGetWidth(cgImage).toLong()
+        val heightLong = CGImageGetHeight(cgImage).toLong()
+        if (widthLong <= 0L || heightLong <= 0L || widthLong > MAX_IMAGE_PIXELS / heightLong) {
+            return null
+        }
+        val width = widthLong.toInt()
+        val height = heightLong.toInt()
 
         val colorSpace = CGColorSpaceCreateDeviceRGB()
         val bitmapContext = CGBitmapContextCreate(

@@ -26,6 +26,7 @@ import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.document.DocumentStore
 import org.multipaz.document.ImportMpzPassException
 import org.multipaz.documenttype.DocumentAttributeSensitivity
@@ -1445,5 +1446,236 @@ class MpzPassTest {
         assertFailsWith<IllegalArgumentException> {
             MpzPass.fromDataItem(encoded, maxDecompressedSize = -1)
         }
+    }
+
+    @Test
+    fun testSignedPassNonEmptyUnprotectedHeadersFails() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+
+        val doc = harness.documentStore.createDocument(
+            displayName = "Driving license specimen",
+            typeDisplayName = "Utopia driving license",
+            cardArt = ByteString(1, 2, 3),
+        )
+        val credential = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
+            document = doc,
+            secureArea = harness.softwareSecureArea,
+            createKeySettings = CreateKeySettings(),
+            dsKey = harness.dsKey,
+            signedAt = harness.signedAt,
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil,
+            expectedUpdate = null,
+            domain = "mdoc",
+        )
+        doc.edit { provisioned = true }
+
+        val pass = credential.exportToMpzPass()
+        val issuerKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val issuerCert = X509Cert.Builder(
+            publicKey = issuerKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(issuerKey),
+            serialNumber = ASN1Integer.fromRandom(128),
+            subject = X500Name.fromName("CN=Test Issuer"),
+            issuer = X500Name.fromName("CN=Test Issuer"),
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil
+        ).build()
+        val certChain = X509CertChain(listOf(issuerCert))
+
+        val signedDataItem = pass.toDataItem(
+            signingKey = AsymmetricKey.anonymous(issuerKey),
+            issuerCertificateChain = certChain
+        )
+        val cose = CoseSign1.fromDataItem((signedDataItem.asArray[1] as Tagged).taggedItem)
+        val injectedCose = cose.copy(
+            unprotectedHeaders = mapOf(CoseNumberLabel(99) to "extra".toDataItem())
+        )
+        val injectedDataItem = buildCborArray {
+            add("MpzPass")
+            add(Tagged(Tagged.COSE_SIGN1, injectedCose.toDataItem()))
+        }
+
+        assertFailsWith<IllegalArgumentException> {
+            MpzPass.fromDataItem(injectedDataItem)
+        }
+    }
+
+    @Test
+    fun testSignedPassUpdateRulesAndAtomicity() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+
+        val sourceDoc = harness.documentStore.createDocument(
+            displayName = "Source DL",
+            typeDisplayName = "Utopia driving license",
+            cardArt = ByteString(1, 2, 3),
+        )
+        val sourceCred = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
+            document = sourceDoc,
+            secureArea = harness.softwareSecureArea,
+            createKeySettings = CreateKeySettings(),
+            dsKey = harness.dsKey,
+            signedAt = harness.signedAt,
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil,
+            expectedUpdate = null,
+            domain = "mdoc",
+        )
+        sourceDoc.edit { provisioned = true }
+        val basePass = sourceCred.exportToMpzPass()
+        harness.documentStore.deleteDocument(sourceDoc.identifier)
+
+        val rootCaKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val rootCaCert = X509Cert.Builder(
+            publicKey = rootCaKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(rootCaKey),
+            serialNumber = ASN1Integer.fromRandom(128),
+            subject = X500Name.fromName("CN=Pass Root CA"),
+            issuer = X500Name.fromName("CN=Pass Root CA"),
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil,
+        ).apply {
+            includeSubjectKeyIdentifier()
+            setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+            setBasicConstraints(true, null)
+        }.build()
+
+        val leafKey1 = Crypto.createEcPrivateKey(EcCurve.P256)
+        val leafCert1 = X509Cert.Builder(
+            publicKey = leafKey1.publicKey,
+            signingKey = AsymmetricKey.anonymous(rootCaKey),
+            serialNumber = ASN1Integer.fromRandom(128),
+            subject = X500Name.fromName("CN=Pass Signer 1"),
+            issuer = X500Name.fromName("CN=Pass Root CA"),
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil,
+        ).apply {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(rootCaCert)
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }.build()
+        val chain1 = X509CertChain(listOf(leafCert1, rootCaCert))
+
+        // Import signed v1
+        val v1Pass = MpzPass.fromDataItem(
+            basePass.copy(version = 1).toDataItem(
+                signingKey = AsymmetricKey.anonymous(leafKey1),
+                issuerCertificateChain = chain1
+            )
+        )
+        val importedDoc = harness.documentStore.importMpzPass(
+            mpzPass = v1Pass,
+            isoMdocDomain = "mdoc",
+            sdJwtVcDomain = "sdjwt",
+            keylessSdJwtVcDomain = "sdjwt-keyless"
+        )
+        assertEquals(1, importedDoc.mpzPassVersion)
+        val v1CredId = importedDoc.getCredentials().single().identifier
+
+        // Unsigned downgrade must fail
+        val unsignedV2 = basePass.copy(version = 2)
+        assertFailsWith<ImportMpzPassException> {
+            harness.documentStore.importMpzPass(
+                mpzPass = unsignedV2,
+                isoMdocDomain = "mdoc",
+                sdJwtVcDomain = "sdjwt",
+                keylessSdJwtVcDomain = "sdjwt-keyless"
+            )
+        }
+        assertEquals(1, importedDoc.mpzPassVersion)
+        assertEquals(v1CredId, importedDoc.getCredentials().single().identifier)
+
+        // Unrelated signer must fail
+        val otherRootKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val otherRootCert = X509Cert.Builder(
+            publicKey = otherRootKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(otherRootKey),
+            serialNumber = ASN1Integer.fromRandom(128),
+            subject = X500Name.fromName("CN=Other CA"),
+            issuer = X500Name.fromName("CN=Other CA"),
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil,
+        ).build()
+        val rogueV2 = MpzPass.fromDataItem(
+            basePass.copy(version = 2).toDataItem(
+                signingKey = AsymmetricKey.anonymous(otherRootKey),
+                issuerCertificateChain = X509CertChain(listOf(otherRootCert))
+            )
+        )
+        assertFailsWith<ImportMpzPassException> {
+            harness.documentStore.importMpzPass(
+                mpzPass = rogueV2,
+                isoMdocDomain = "mdoc",
+                sdJwtVcDomain = "sdjwt",
+                keylessSdJwtVcDomain = "sdjwt-keyless"
+            )
+        }
+        assertEquals(1, importedDoc.mpzPassVersion)
+        assertEquals(v1CredId, importedDoc.getCredentials().single().identifier)
+
+        // Update v2 with rotated leaf key under the same root CA succeeds
+        val leafKey2 = Crypto.createEcPrivateKey(EcCurve.P256)
+        val leafCert2 = X509Cert.Builder(
+            publicKey = leafKey2.publicKey,
+            signingKey = AsymmetricKey.anonymous(rootCaKey),
+            serialNumber = ASN1Integer.fromRandom(128),
+            subject = X500Name.fromName("CN=Pass Signer 2"),
+            issuer = X500Name.fromName("CN=Pass Root CA"),
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil,
+        ).apply {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(rootCaCert)
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }.build()
+        val chain2 = X509CertChain(listOf(leafCert2, rootCaCert))
+        val validV2 = MpzPass.fromDataItem(
+            basePass.copy(version = 2, name = "Updated DL").toDataItem(
+                signingKey = AsymmetricKey.anonymous(leafKey2),
+                issuerCertificateChain = chain2
+            )
+        )
+        val updatedDoc = harness.documentStore.importMpzPass(
+            mpzPass = validV2,
+            isoMdocDomain = "mdoc",
+            sdJwtVcDomain = "sdjwt",
+            keylessSdJwtVcDomain = "sdjwt-keyless"
+        )
+        assertEquals(importedDoc.identifier, updatedDoc.identifier)
+        assertEquals(2, updatedDoc.mpzPassVersion)
+        assertEquals("Updated DL", updatedDoc.displayName)
+        val v2Cred = updatedDoc.getCredentials().single()
+        assertNotEquals(v1CredId, v2Cred.identifier)
+
+        // Invalid credential inside a validly signed v3 update preserves v2 document and credentials
+        val origMdoc = basePass.isoMdoc.single()
+        val badSig = origMdoc.issuerAuth.signature.copyOf().also {
+            it[0] = (it[0].toInt() xor 0xff).toByte()
+        }
+        val badV3 = MpzPass.fromDataItem(
+            basePass.copy(
+                version = 3,
+                name = "Broken Update",
+                isoMdoc = listOf(origMdoc.copy(issuerAuth = origMdoc.issuerAuth.copy(signature = badSig)))
+            ).toDataItem(
+                signingKey = AsymmetricKey.anonymous(leafKey2),
+                issuerCertificateChain = chain2
+            )
+        )
+        assertFailsWith<ImportMpzPassException> {
+            harness.documentStore.importMpzPass(
+                mpzPass = badV3,
+                isoMdocDomain = "mdoc",
+                sdJwtVcDomain = "sdjwt",
+                keylessSdJwtVcDomain = "sdjwt-keyless"
+            )
+        }
+        assertEquals(2, updatedDoc.mpzPassVersion)
+        assertEquals("Updated DL", updatedDoc.displayName)
+        val remainingCreds = updatedDoc.getCredentials()
+        assertEquals(1, remainingCreds.size)
+        assertEquals(v2Cred.identifier, remainingCreds.single().identifier)
     }
 }

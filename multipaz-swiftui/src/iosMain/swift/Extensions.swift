@@ -11,9 +11,12 @@ extension URL {
     ///
     /// - Returns: The serialized origin.
     public func getOrigin() -> String {
-        var origin = "\(scheme!)://\(host!)"
-        if port != nil && ((scheme == "http" && port != 80) || (scheme == "https" && port != 443)) {
-            origin += ":\(port!)"
+        guard let scheme, let host else {
+            return ""
+        }
+        var origin = "\(scheme)://\(host)"
+        if let port, (scheme == "http" && port != 80) || (scheme == "https" && port != 443) {
+            origin += ":\(port)"
         }
         return origin
     }

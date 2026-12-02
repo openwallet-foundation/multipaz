@@ -494,8 +494,7 @@ class DelegatedSdJwt private constructor(
      * 3. Freshness (`nonce`, `aud`, `iat`) and [transactionData] on either the terminal
      *    `KB-SD-JWT` (for `dSD-JWT`) or the final `KB-JWT` (for `dSD-JWT+KB`).
      *
-     * @param issuerKey the issuer's key to verify [rootSdJwt], or `null` to skip issuer signature
-     *   validation.
+     * @param issuerKey the issuer's key to verify [rootSdJwt].
      * @param checkNonce predicate checking the `nonce` claim of the terminal signed presentation.
      * @param checkAudience predicate checking the `aud` claim of the terminal signed presentation.
      * @param checkCreationTime predicate checking the `iat` claim of the terminal signed
@@ -523,7 +522,7 @@ class DelegatedSdJwt private constructor(
         CancellationException::class,
     )
     suspend fun verify(
-        issuerKey: PublicKey?,
+        issuerKey: PublicKey,
         checkNonce: (nonce: String) -> Boolean,
         checkAudience: (audience: String) -> Boolean,
         checkCreationTime: (creationTime: Instant) -> Boolean,
@@ -966,7 +965,7 @@ class DelegatedSdJwt private constructor(
                 return extractCnfPublicKey(rootSdJwt.jwtBody, asIllegalArgument = true)
             }
             if ("delegate_payload" in rootSdJwt.jwtBody) {
-                val rootPayload = rootSdJwt.verify(issuerKey = null)
+                val rootPayload = rootSdJwt.parseUnverifiedClaims()
                 val payloads = extractVerifiedDelegatePayloads(
                     sdJwt = rootSdJwt,
                     processedPayload = rootPayload,
@@ -1005,7 +1004,7 @@ class DelegatedSdJwt private constructor(
             require(typ in KB_SD_JWT_KB_TYPES) {
                 "KB-SD-JWT must have 'typ' in ${KB_SD_JWT_KB_TYPES.joinToString()}, got '$typ'"
             }
-            val payload = sdJwt.verify(issuerKey = null)
+            val payload = sdJwt.parseUnverifiedClaims()
             val payloads = extractVerifiedDelegatePayloads(
                 sdJwt = sdJwt,
                 processedPayload = payload,

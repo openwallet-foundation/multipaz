@@ -125,11 +125,11 @@ internal object TrustManagerUtil {
                 )
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                // there are validation errors, but the trust chain could be built.
+                // Do not expose an unvalidated/untrusted certificate chain on failed verification.
                 return TrustResult(
                     isTrusted = false,
                     trustPoints = trustPoints,
-                    trustChain = X509CertChain(completeChain),
+                    trustChain = null,
                     error = e,
                     authorizedDocTypes = authorizedDocTypes
                 )
@@ -174,7 +174,7 @@ internal object TrustManagerUtil {
                         if (validationException is CancellationException) throw validationException
                         return TrustResult(
                             isTrusted = false,
-                            trustChain = X509CertChain(chain),
+                            trustChain = null,
                             trustPoints = listOf(trustPoint),
                             error = validationException,
                             authorizedDocTypes = trustPoint.docTypes

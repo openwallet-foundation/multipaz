@@ -291,8 +291,14 @@ class OpenID4VPOriginBindingTest {
         assertEquals(expectedProtocol, responseEnvelope["protocol"]?.jsonPrimitive?.content)
         val rawData = responseEnvelope["data"]!!.jsonObject
         val payload = if (encKey != null) {
+            val encryptedJwt = rawData["response"]!!.jsonPrimitive.content
+            val headerObj = Json.parseToJsonElement(encryptedJwt.split('.')[0].fromBase64Url().decodeToString()).jsonObject
+            val apvBytes = JsonWebEncryption.extractProtectedHeaderApvBytes(encryptedJwt)
+            assertEquals(NONCE.encodeToByteArray().toList(), apvBytes?.toByteArray()?.toList())
+            val apuStr = headerObj["apu"]!!.jsonPrimitive.content.fromBase64Url().decodeToString()
+            assertTrue(apuStr.isNotEmpty() && apuStr != NONCE)
             JsonWebEncryption.decrypt(
-                encryptedJwt = rawData["response"]!!.jsonPrimitive.content,
+                encryptedJwt = encryptedJwt,
                 recipientKey = AsymmetricKey.anonymous(encKey, encKey.curve.defaultKeyAgreementAlgorithm),
             )
         } else {
@@ -707,11 +713,16 @@ class OpenID4VPOriginBindingTest {
         )
         val multisignedWrapped = buildJsonObject { put("request", multisignedBare) }
         val unsignedPlain = buildRequestClaims(responseMode = "dc_api", clientId = null)
+        val unsignedWithPayload = buildJsonObject {
+            put("payload", buildRequestClaims(responseMode = "dc_api", clientId = null).toString().encodeToByteArray().toBase64Url())
+            put("dcql_query", unsignedPlain["dcql_query"]!!)
+        }
 
         // Signed / multisigned shapes passed under openid4vp-v1-unsigned
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-unsigned", signedCompact, BANK_ORIGIN)
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-unsigned", multisignedBare, BANK_ORIGIN)
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-unsigned", multisignedWrapped, BANK_ORIGIN)
+        assertRejectedBeforeConsent(fixture, "openid4vp-v1-unsigned", unsignedWithPayload, BANK_ORIGIN)
 
         // Unsigned / multisigned shapes passed under openid4vp-v1-signed
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-signed", unsignedPlain, BANK_ORIGIN)

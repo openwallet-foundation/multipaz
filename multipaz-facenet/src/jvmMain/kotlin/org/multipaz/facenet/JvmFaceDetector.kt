@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 
 private const val TAG = "JvmFaceDetector"
+private const val MAX_FACE_IMAGE_PIXELS: Long = 16_777_216L
 
 /**
  * Cross-platform face detector for JVM based on Google MediaPipe BlazeFace short-range TFLite model.
@@ -210,12 +211,37 @@ internal class JvmFaceDetector(
     }
 
     private fun decodeImageBytesToBufferedImage(imageBytes: ByteArray): BufferedImage? {
-        val image = ImageIO.read(ByteArrayInputStream(imageBytes))
-        if (image != null) {
-            return image
+        ImageIO.createImageInputStream(ByteArrayInputStream(imageBytes))?.use { iis ->
+            val readers = ImageIO.getImageReaders(iis)
+            if (readers.hasNext()) {
+                val reader = readers.next()
+                try {
+                    reader.input = iis
+                    val width = reader.getWidth(0)
+                    val height = reader.getHeight(0)
+                    if (width <= 0 || height <= 0 ||
+                        width.toLong() * height.toLong() > MAX_FACE_IMAGE_PIXELS
+                    ) {
+                        Logger.w(TAG, "Rejected oversized image ($width x $height)")
+                        return null
+                    }
+                    val image = reader.read(0)
+                    if (image != null) {
+                        return image
+                    }
+                } finally {
+                    reader.dispose()
+                }
+            }
         }
         return try {
-            decodeJpeg2000ToBufferedImage(imageBytes)
+            val j2k = decodeJpeg2000ToBufferedImage(imageBytes) ?: return null
+            if (j2k.width.toLong() * j2k.height.toLong() > MAX_FACE_IMAGE_PIXELS) {
+                Logger.w(TAG, "Rejected oversized J2K image (${j2k.width} x ${j2k.height})")
+                null
+            } else {
+                j2k
+            }
         } catch (e: Throwable) {
             Logger.w(TAG, "Failed to decode image as JPEG 2000", e)
             null

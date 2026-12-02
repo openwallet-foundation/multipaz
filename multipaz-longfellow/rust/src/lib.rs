@@ -13,12 +13,63 @@
 // limitations under the License.
 
 use std::ffi::{c_char, CStr};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
 
 use mdoc_zk_runtime::{
     MdocProverErrorCode, MdocVerifierErrorCode, RequestedAttribute,
     CURRENT_VERSION, CURRENT_ZK_SPECS, ZK_SPECS,
 };
+
+const MIN_MDOC_PROOF_BYTES: usize = 160;
+const MAX_MDOC_PROOF_BYTES: usize = 16 * 1024 * 1024;
+
+fn cbor_tstr_encoded_len(payload_len: usize) -> usize {
+    if payload_len <= 23 {
+        1 + payload_len
+    } else if payload_len <= 255 {
+        2 + payload_len
+    } else {
+        3 + payload_len
+    }
+}
+
+fn bounded_cstr_from_array(buf: &[c_char]) -> &str {
+    let bytes: &[u8] = unsafe { slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len()) };
+    let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    std::str::from_utf8(&bytes[..len]).unwrap_or("")
+}
+
+fn extract_requested_attributes(
+    c_attrs: &[RequestedAttributeC],
+    spec_version: usize,
+) -> Option<Vec<RequestedAttribute>> {
+    let mut rust_attrs = Vec::with_capacity(c_attrs.len());
+    for a in c_attrs {
+        if a.namespace_len == 0
+            || a.namespace_len > a.namespace_id.len()
+            || a.id_len == 0
+            || a.id_len > a.id.len()
+            || a.cbor_value_len == 0
+            || a.cbor_value_len > a.cbor_value.len()
+        {
+            return None;
+        }
+        let cbor_id_len = cbor_tstr_encoded_len(a.id_len);
+        if spec_version == 7 && cbor_id_len > 32 {
+            return None;
+        }
+        if spec_version < 7 && cbor_id_len + 13 + a.cbor_value_len > 96 {
+            return None;
+        }
+        rust_attrs.push(RequestedAttribute {
+            namespace_id: a.namespace_id[..a.namespace_len].to_vec(),
+            id: a.id[..a.id_len].to_vec(),
+            cbor_value: a.cbor_value[..a.cbor_value_len].to_vec(),
+        });
+    }
+    Some(rust_attrs)
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -57,8 +108,7 @@ fn find_spec_from_c(zk_spec_c: *const ZkSpecStructC) -> Option<mdoc_zk_runtime::
     }
     unsafe {
         let c_spec = &*zk_spec_c;
-        let hash_cstr = CStr::from_ptr(c_spec.circuit_hash.as_ptr());
-        let hash_str = hash_cstr.to_str().unwrap_or("");
+        let hash_str = bounded_cstr_from_array(&c_spec.circuit_hash);
 
         // First attempt to match by circuit_hash
         if !hash_str.is_empty() {
@@ -103,75 +153,79 @@ pub unsafe extern "C" fn run_mdoc_prover(
     doc_type: *const c_char,
     zk_spec: *const ZkSpecStructC,
 ) -> i32 {
-    if bcp.is_null() || mdoc.is_null() || pkx.is_null() || pky.is_null()
-        || transcript.is_null() || attrs.is_null() || now.is_null()
-        || prf.is_null() || proof_len.is_null() || doc_type.is_null() || zk_spec.is_null() {
-        return MdocProverErrorCode::NullInput as i32;
-    }
-
-    let spec = match find_spec_from_c(zk_spec) {
-        Some(s) => s,
-        None => return MdocProverErrorCode::InvalidZkSpecVersion as i32,
-    };
-
-    let pkx_str = match CStr::from_ptr(pkx).to_str() {
-        Ok(s) => s,
-        Err(_) => return MdocProverErrorCode::InvalidInput as i32,
-    };
-    let pky_str = match CStr::from_ptr(pky).to_str() {
-        Ok(s) => s,
-        Err(_) => return MdocProverErrorCode::InvalidInput as i32,
-    };
-    let now_str = match CStr::from_ptr(now).to_str() {
-        Ok(s) => s,
-        Err(_) => return MdocProverErrorCode::InvalidInput as i32,
-    };
-    let doc_type_str = match CStr::from_ptr(doc_type).to_str() {
-        Ok(s) => s,
-        Err(_) => return MdocProverErrorCode::InvalidInput as i32,
-    };
-
-    let circuit_slice = slice::from_raw_parts(bcp, bcsz);
-    let mdoc_slice = slice::from_raw_parts(mdoc, mdoc_len);
-    let transcript_slice = slice::from_raw_parts(transcript, tr_len);
-    let c_attrs = slice::from_raw_parts(attrs, attrs_len);
-
-    let mut rust_attrs = Vec::with_capacity(attrs_len);
-    for a in c_attrs {
-        let ns_len = a.namespace_len.min(64);
-        let id_len = a.id_len.min(32);
-        let val_len = a.cbor_value_len.min(64);
-        rust_attrs.push(RequestedAttribute {
-            namespace_id: a.namespace_id[..ns_len].to_vec(),
-            id: a.id[..id_len].to_vec(),
-            cbor_value: a.cbor_value[..val_len].to_vec(),
-        });
-    }
-
-    match mdoc_zk_runtime::run_mdoc_prover(
-        &spec,
-        circuit_slice,
-        mdoc_slice,
-        pkx_str,
-        pky_str,
-        transcript_slice,
-        &rust_attrs,
-        now_str,
-        doc_type_str,
-    ) {
-        Ok(proof_vec) => {
-            let len = proof_vec.len();
-            let dest = libc::malloc(len) as *mut u8;
-            if dest.is_null() {
-                return MdocProverErrorCode::MemoryAllocationFailure as i32;
-            }
-            std::ptr::copy_nonoverlapping(proof_vec.as_ptr(), dest, len);
-            *prf = dest;
-            *proof_len = len;
-            MdocProverErrorCode::Success as i32
+    catch_unwind(AssertUnwindSafe(|| {
+        if bcp.is_null() || mdoc.is_null() || pkx.is_null() || pky.is_null()
+            || transcript.is_null() || attrs.is_null() || now.is_null()
+            || prf.is_null() || proof_len.is_null() || doc_type.is_null() || zk_spec.is_null() {
+            return MdocProverErrorCode::NullInput as i32;
         }
-        Err(err) => err as i32,
-    }
+        if bcsz == 0 || mdoc_len == 0 || tr_len == 0 || attrs_len == 0 {
+            return MdocProverErrorCode::InvalidInput as i32;
+        }
+
+        let spec = match find_spec_from_c(zk_spec) {
+            Some(s) => s,
+            None => return MdocProverErrorCode::InvalidZkSpecVersion as i32,
+        };
+        if attrs_len != spec.num_attributes {
+            return MdocProverErrorCode::InvalidInput as i32;
+        }
+
+        let pkx_str = match CStr::from_ptr(pkx).to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return MdocProverErrorCode::InvalidInput as i32,
+        };
+        let pky_str = match CStr::from_ptr(pky).to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return MdocProverErrorCode::InvalidInput as i32,
+        };
+        let now_str = match CStr::from_ptr(now).to_str() {
+            Ok(s) if s.len() == 20 && s.is_ascii() => s,
+            _ => return MdocProverErrorCode::InvalidInput as i32,
+        };
+        let doc_type_str = match CStr::from_ptr(doc_type).to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return MdocProverErrorCode::InvalidInput as i32,
+        };
+
+        let circuit_slice = slice::from_raw_parts(bcp, bcsz);
+        let mdoc_slice = slice::from_raw_parts(mdoc, mdoc_len);
+        let transcript_slice = slice::from_raw_parts(transcript, tr_len);
+        let c_attrs = slice::from_raw_parts(attrs, attrs_len);
+
+        let rust_attrs = match extract_requested_attributes(c_attrs, spec.version) {
+            Some(v) => v,
+            None => return MdocProverErrorCode::AttributeTooLong as i32,
+        };
+
+        match mdoc_zk_runtime::run_mdoc_prover(
+            &spec,
+            circuit_slice,
+            mdoc_slice,
+            pkx_str,
+            pky_str,
+            transcript_slice,
+            &rust_attrs,
+            now_str,
+            doc_type_str,
+        ) {
+            Ok(proof_vec) => {
+                let len = proof_vec.len();
+                if len == 0 {
+                    return MdocProverErrorCode::GeneralFailure as i32;
+                }
+                let dest = libc::malloc(len) as *mut u8;
+                if dest.is_null() {
+                    return MdocProverErrorCode::MemoryAllocationFailure as i32;
+                }
+                std::ptr::copy_nonoverlapping(proof_vec.as_ptr(), dest, len);
+                *prf = dest;
+                *proof_len = len;
+                MdocProverErrorCode::Success as i32
+            }
+            Err(err) => err as i32,
+        }
+    })).unwrap_or(MdocProverErrorCode::GeneralFailure as i32)
 }
 
 #[no_mangle]
@@ -190,65 +244,69 @@ pub unsafe extern "C" fn run_mdoc_verifier(
     doc_type: *const c_char,
     zk_spec: *const ZkSpecStructC,
 ) -> i32 {
-    if bcp.is_null() || pkx.is_null() || pky.is_null()
-        || transcript.is_null() || attrs.is_null() || now.is_null()
-        || zkproof.is_null() || doc_type.is_null() || zk_spec.is_null() {
-        return MdocVerifierErrorCode::NullInput as i32;
-    }
+    catch_unwind(AssertUnwindSafe(|| {
+        if bcp.is_null() || pkx.is_null() || pky.is_null()
+            || transcript.is_null() || attrs.is_null() || now.is_null()
+            || zkproof.is_null() || doc_type.is_null() || zk_spec.is_null() {
+            return MdocVerifierErrorCode::NullInput as i32;
+        }
+        if bcsz == 0 || tr_len == 0 || attrs_len == 0 {
+            return MdocVerifierErrorCode::InvalidInput as i32;
+        }
+        if proof_len < MIN_MDOC_PROOF_BYTES || proof_len > MAX_MDOC_PROOF_BYTES {
+            return MdocVerifierErrorCode::ProofTooSmall as i32;
+        }
 
-    let spec = match find_spec_from_c(zk_spec) {
-        Some(s) => s,
-        None => return MdocVerifierErrorCode::InvalidZkSpecVersion as i32,
-    };
+        let spec = match find_spec_from_c(zk_spec) {
+            Some(s) => s,
+            None => return MdocVerifierErrorCode::InvalidZkSpecVersion as i32,
+        };
+        if attrs_len != spec.num_attributes {
+            return MdocVerifierErrorCode::AttributeNumberMismatch as i32;
+        }
 
-    let pkx_str = match CStr::from_ptr(pkx).to_str() {
-        Ok(s) => s,
-        Err(_) => return MdocVerifierErrorCode::InvalidInput as i32,
-    };
-    let pky_str = match CStr::from_ptr(pky).to_str() {
-        Ok(s) => s,
-        Err(_) => return MdocVerifierErrorCode::InvalidInput as i32,
-    };
-    let now_str = match CStr::from_ptr(now).to_str() {
-        Ok(s) => s,
-        Err(_) => return MdocVerifierErrorCode::InvalidInput as i32,
-    };
-    let doc_type_str = match CStr::from_ptr(doc_type).to_str() {
-        Ok(s) => s,
-        Err(_) => return MdocVerifierErrorCode::InvalidInput as i32,
-    };
+        let pkx_str = match CStr::from_ptr(pkx).to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return MdocVerifierErrorCode::InvalidInput as i32,
+        };
+        let pky_str = match CStr::from_ptr(pky).to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return MdocVerifierErrorCode::InvalidInput as i32,
+        };
+        let now_str = match CStr::from_ptr(now).to_str() {
+            Ok(s) if s.len() == 20 && s.is_ascii() => s,
+            _ => return MdocVerifierErrorCode::InvalidInput as i32,
+        };
+        let doc_type_str = match CStr::from_ptr(doc_type).to_str() {
+            Ok(s) if !s.is_empty() => s,
+            _ => return MdocVerifierErrorCode::InvalidInput as i32,
+        };
 
-    let circuit_slice = slice::from_raw_parts(bcp, bcsz);
-    let transcript_slice = slice::from_raw_parts(transcript, tr_len);
-    let proof_slice = slice::from_raw_parts(zkproof, proof_len);
-    let c_attrs = slice::from_raw_parts(attrs, attrs_len);
+        let circuit_slice = slice::from_raw_parts(bcp, bcsz);
+        let transcript_slice = slice::from_raw_parts(transcript, tr_len);
+        let proof_slice = slice::from_raw_parts(zkproof, proof_len);
+        let c_attrs = slice::from_raw_parts(attrs, attrs_len);
 
-    let mut rust_attrs = Vec::with_capacity(attrs_len);
-    for a in c_attrs {
-        let ns_len = a.namespace_len.min(64);
-        let id_len = a.id_len.min(32);
-        let val_len = a.cbor_value_len.min(64);
-        rust_attrs.push(RequestedAttribute {
-            namespace_id: a.namespace_id[..ns_len].to_vec(),
-            id: a.id[..id_len].to_vec(),
-            cbor_value: a.cbor_value[..val_len].to_vec(),
-        });
-    }
+        let rust_attrs = match extract_requested_attributes(c_attrs, spec.version) {
+            Some(v) => v,
+            None => return MdocVerifierErrorCode::InvalidInput as i32,
+        };
 
-    match mdoc_zk_runtime::run_mdoc_verifier(
-        &spec,
-        circuit_slice,
-        pkx_str,
-        pky_str,
-        transcript_slice,
-        &rust_attrs,
-        now_str,
-        doc_type_str,
-        proof_slice,
-    ) {
-        Ok(()) => MdocVerifierErrorCode::Success as i32,
-        Err(err) => err as i32,
-    }
+        match mdoc_zk_runtime::run_mdoc_verifier(
+            &spec,
+            circuit_slice,
+            pkx_str,
+            pky_str,
+            transcript_slice,
+            &rust_attrs,
+            now_str,
+            doc_type_str,
+            proof_slice,
+        ) {
+            Ok(()) => MdocVerifierErrorCode::Success as i32,
+            Err(err) => err as i32,
+        }
+    })).unwrap_or(MdocVerifierErrorCode::GeneralFailure as i32)
 }
 
 #[no_mangle]
@@ -257,28 +315,33 @@ pub unsafe extern "C" fn generate_circuit(
     cb: *mut *mut u8,
     clen: *mut usize,
 ) -> i32 {
-    if zk_spec.is_null() || cb.is_null() || clen.is_null() {
-        return CircuitGenerationErrorCode::NullInput as i32;
-    }
-
-    let c_spec = &*zk_spec;
-    let version = c_spec.version;
-    let num_attributes = c_spec.num_attributes;
-
-    match mdoc_zk_runtime::materialize(version, num_attributes) {
-        Ok(provided) => {
-            let len = provided.compressed.len();
-            let dest = libc::malloc(len) as *mut u8;
-            if dest.is_null() {
-                return CircuitGenerationErrorCode::GeneralFailure as i32;
-            }
-            std::ptr::copy_nonoverlapping(provided.compressed.as_ptr(), dest, len);
-            *cb = dest;
-            *clen = len;
-            CircuitGenerationErrorCode::Success as i32
+    catch_unwind(AssertUnwindSafe(|| {
+        if zk_spec.is_null() || cb.is_null() || clen.is_null() {
+            return CircuitGenerationErrorCode::NullInput as i32;
         }
-        Err(_) => CircuitGenerationErrorCode::InvalidZkSpecVersion as i32,
-    }
+
+        let c_spec = &*zk_spec;
+        let version = c_spec.version;
+        let num_attributes = c_spec.num_attributes;
+
+        match mdoc_zk_runtime::materialize(version, num_attributes) {
+            Ok(provided) => {
+                let len = provided.compressed.len();
+                if len == 0 {
+                    return CircuitGenerationErrorCode::GeneralFailure as i32;
+                }
+                let dest = libc::malloc(len) as *mut u8;
+                if dest.is_null() {
+                    return CircuitGenerationErrorCode::GeneralFailure as i32;
+                }
+                std::ptr::copy_nonoverlapping(provided.compressed.as_ptr(), dest, len);
+                *cb = dest;
+                *clen = len;
+                CircuitGenerationErrorCode::Success as i32
+            }
+            Err(_) => CircuitGenerationErrorCode::InvalidZkSpecVersion as i32,
+        }
+    })).unwrap_or(CircuitGenerationErrorCode::GeneralFailure as i32)
 }
 
 #[no_mangle]
@@ -301,37 +364,39 @@ pub unsafe extern "C" fn find_zk_spec_by_attributes(
     version: usize,
     out: *mut ZkSpecStructC,
 ) -> i32 {
-    if out.is_null() {
-        return -1;
-    }
-
-    let spec_opt = if version == 0 {
-        // Find latest version with matching num_attributes
-        ZK_SPECS.iter().filter(|s| s.num_attributes == num_attributes).max_by_key(|s| s.version)
-    } else {
-        ZK_SPECS.iter().find(|s| s.num_attributes == num_attributes && s.version == version)
-    };
-
-    if let Some(spec) = spec_opt {
-        let hex = spec.combined_hash_hex();
-        let mut hash_arr = [0 as c_char; 65];
-        for (i, b) in hex.bytes().enumerate().take(64) {
-            hash_arr[i] = b as c_char;
+    catch_unwind(AssertUnwindSafe(|| {
+        if out.is_null() {
+            return -1;
         }
 
-        // Static system string
-        static SYSTEM_STR: &[u8] = b"longfellow-libzk-v1\0";
-
-        *out = ZkSpecStructC {
-            system: SYSTEM_STR.as_ptr() as *const c_char,
-            circuit_hash: hash_arr,
-            num_attributes: spec.num_attributes,
-            version: spec.version,
-            block_enc_hash: spec.ligero_hash.block_enc,
-            block_enc_sig: spec.ligero_sig.block_enc,
+        let spec_opt = if version == 0 {
+            // Find latest version with matching num_attributes
+            ZK_SPECS.iter().filter(|s| s.num_attributes == num_attributes).max_by_key(|s| s.version)
+        } else {
+            ZK_SPECS.iter().find(|s| s.num_attributes == num_attributes && s.version == version)
         };
-        0
-    } else {
-        -1
-    }
+
+        if let Some(spec) = spec_opt {
+            let hex = spec.combined_hash_hex();
+            let mut hash_arr = [0 as c_char; 65];
+            for (i, b) in hex.bytes().enumerate().take(64) {
+                hash_arr[i] = b as c_char;
+            }
+
+            // Static system string
+            static SYSTEM_STR: &[u8] = b"longfellow-libzk-v1\0";
+
+            *out = ZkSpecStructC {
+                system: SYSTEM_STR.as_ptr() as *const c_char,
+                circuit_hash: hash_arr,
+                num_attributes: spec.num_attributes,
+                version: spec.version,
+                block_enc_hash: spec.ligero_hash.block_enc,
+                block_enc_sig: spec.ligero_sig.block_enc,
+            };
+            0
+        } else {
+            -1
+        }
+    })).unwrap_or(-1)
 }

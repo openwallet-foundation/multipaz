@@ -11,9 +11,11 @@ import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
+import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.contentType
 import io.ktor.http.formUrlEncode
+import io.ktor.http.parseUrl
 import io.ktor.http.parseUrlEncodedParameters
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -55,6 +57,30 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 
 private const val TAG = "uriSchemePresentment"
+
+private fun requireHttpsUri(uri: String, label: String) {
+    require(uri.startsWith("https://", ignoreCase = true)) {
+        "$label must use https"
+    }
+    val rawAuthority = uri.substringAfter("://")
+        .substringBefore("/")
+        .substringBefore("?")
+        .substringBefore("#")
+    require(!rawAuthority.contains('@') && !rawAuthority.contains('\\')) {
+        "$label must not contain userinfo or backslashes"
+    }
+    val parsedUrl = parseUrl(uri)
+        ?: throw IllegalArgumentException("Invalid $label '$uri'")
+    require(parsedUrl.protocol == URLProtocol.HTTPS) {
+        "$label must use https"
+    }
+    require(parsedUrl.user == null && parsedUrl.password == null) {
+        "$label must not contain userinfo"
+    }
+    require(parsedUrl.host.isNotEmpty()) {
+        "$label must have a non-empty host"
+    }
+}
 
 /**
  * Parses the query component of [uri] into parameters.
@@ -134,9 +160,11 @@ suspend fun uriSchemePresentment(
         // TODO: maybe also support `request` in addition to `request_uri`, that is, the case
         //   where the request is passed by value instead of reference
         val requestUri = parameters["request_uri"] ?: throw IllegalStateException("No request_uri")
+        requireHttpsUri(requestUri, "request_uri")
         val requestUriMethod = parameters["request_uri_method"] ?: "get"
 
         val httpClient = HttpClient(httpClientEngineFactory) {
+            followRedirects = false
             install(HttpTimeout)
         }
         val requestObjectMediaType = ContentType("application", "oauth-authz-req+jwt")
@@ -247,7 +275,14 @@ suspend fun uriSchemePresentment(
             "Expected ${ContentType.Application.Json}, got $contentType"
         }
         val postResponseBody = Json.decodeFromStringBounded(JsonObject.serializer(), bodyText)
-        redirectUri = postResponseBody["redirect_uri"]?.jsonPrimitive?.content
+        redirectUri = postResponseBody["redirect_uri"]?.let { element ->
+            val primitive = element as? JsonPrimitive
+            require(primitive != null && primitive.isString && primitive.content.isNotEmpty()) {
+                "redirect_uri must be a non-empty string"
+            }
+            requireHttpsUri(primitive.content, "redirect_uri")
+            primitive.content
+        }
     } catch (e: Throwable) {
         outcome = classifyPresentmentException(e)
         throw e
@@ -334,6 +369,7 @@ private suspend fun mdocUriSchemePresentment(
             .firstOrNull()
             ?: throw IllegalArgumentException("No MdocConnectionMethod.Http method found")
         val readerUrl = httpRetrievalMethod.uri
+        requireHttpsUri(readerUrl, "reader_url")
 
         // TODO: handle this curve not being supported...
         val eDeviceKey = Crypto.createEcPrivateKey(eReaderKey.curve)
@@ -355,6 +391,7 @@ private suspend fun mdocUriSchemePresentment(
         }
 
         val httpClient = HttpClient(httpClientEngineFactory) {
+            followRedirects = false
             install(HttpTimeout)
         }
         val deviceEngagementBytesDataItem = Tagged(

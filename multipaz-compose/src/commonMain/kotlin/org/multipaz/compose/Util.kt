@@ -15,6 +15,8 @@ data class ApplicationInfo(
     val icon: ImageBitmap
 )
 
+internal const val MAX_DECODED_IMAGE_PIXELS: Long = 16_777_216L
+
 /**
  * Gets information about an application.
  *

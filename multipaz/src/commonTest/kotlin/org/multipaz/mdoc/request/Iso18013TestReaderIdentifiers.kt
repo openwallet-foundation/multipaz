@@ -8,6 +8,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.OID
+import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.crypto.Algorithm
@@ -25,6 +26,7 @@ import org.multipaz.mdoc.response.Iso18015ResponseException
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.presentment.DocumentStoreTestHarness
 import org.multipaz.presentment.prettyPrint
+import org.multipaz.trustmanagement.TrustMetadata
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -50,6 +52,7 @@ class Iso18013TestReaderIdentifiers {
                 validUntil = harness.validUntil,
                 crlUrl = "https://example.com/reader/crl"
             )
+            harness.readerTrustManager.addX509Cert(rootCert, TrustMetadata())
             val rootKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(rootCert)), rootPrivateKey)
 
             val readerPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
@@ -74,14 +77,33 @@ class Iso18013TestReaderIdentifiers {
             harness: DocumentStoreTestHarness
         ): Triple<ByteString, ByteString, AsymmetricKey.X509Certified> {
             val rootKey = Crypto.createEcPrivateKey(EcCurve.P256)
-            val rootCert = MdocUtil.generateReaderRootCertificate(
-                readerRootKey = AsymmetricKey.anonymous(rootKey),
+            val rootCert = buildX509Cert(
+                publicKey = rootKey.publicKey,
+                signingKey = AsymmetricKey.anonymous(rootKey, rootKey.curve.defaultSigningAlgorithm),
+                serialNumber = ASN1Integer(10),
                 subject = X500Name.fromName("C=US,CN=3-Tier Reader Root"),
-                serial = ASN1Integer(10),
+                issuer = X500Name.fromName("C=US,CN=3-Tier Reader Root"),
                 validFrom = harness.validFrom,
-                validUntil = harness.validUntil,
-                crlUrl = "https://example.com/reader/root/crl"
-            )
+                validUntil = harness.validUntil
+            ) {
+                includeSubjectKeyIdentifier()
+                includeAuthorityKeyIdentifierAsSubjectKeyIdentifier()
+                setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN, X509KeyUsage.CRL_SIGN))
+                setBasicConstraints(true, 1)
+                addExtension(
+                    OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid,
+                    false,
+                    MdocUtil.generateReaderRootCertificate(
+                        readerRootKey = AsymmetricKey.anonymous(rootKey),
+                        subject = X500Name.fromName("C=US,CN=3-Tier Reader Root"),
+                        serial = ASN1Integer(10),
+                        validFrom = harness.validFrom,
+                        validUntil = harness.validUntil,
+                        crlUrl = "https://example.com/reader/root/crl"
+                    ).getExtensionValue(OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid)!!
+                )
+            }
+            harness.readerTrustManager.addX509Cert(rootCert, TrustMetadata())
 
             val intermediateKey = Crypto.createEcPrivateKey(EcCurve.P256)
             val intermediateCert = buildX509Cert(
@@ -588,5 +610,64 @@ class Iso18013TestReaderIdentifiers {
         val matches = result.useCases[0].solutions[0].matches
         assertEquals(1, matches.size)
         assertEquals("my-mDL-Reader1", matches[0].credential.document.displayName)
+    }
+
+    @Test
+    fun untrustedReaderWithSpoofedAkiRejected_Iso18013() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+        val (trustedAki, trustedReaderKey) = createReader(harness, "Trusted Reader", serial = 1)
+        val trustedRootCert = trustedReaderKey.certChain.certificates.last()
+        addMdl(harness, "my-mDL-Restricted", readerIdentifiers = listOf(trustedAki))
+
+        val attackerKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val attackerCert = buildX509Cert(
+            publicKey = attackerKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(attackerKey, attackerKey.curve.defaultSigningAlgorithm),
+            serialNumber = ASN1Integer(999),
+            subject = X500Name.fromName("C=US,CN=Untrusted Spoofed Reader"),
+            issuer = X500Name.fromName("C=US,CN=Untrusted Spoofed Reader"),
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil
+        ) {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(trustedRootCert)
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }
+        val attackerReaderKey = AsymmetricKey.X509CertifiedExplicit(
+            X509CertChain(listOf(attackerCert)),
+            attackerKey
+        )
+
+        assertFailsWith<Iso18015ResponseException> {
+            mdlQuery(readerKey = attackerReaderKey).execute(
+                presentmentSource = harness.presentmentSource
+            )
+        }
+        assertFailsWith<Iso18015ResponseException> {
+            mdlQueryReaderAuthAll(readerKey = attackerReaderKey).execute(
+                presentmentSource = harness.presentmentSource
+            )
+        }
+    }
+
+    @Test
+    fun unverifiedDeviceRequestExecuteRejected() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+        val (aki1, readerKey1) = createReader(harness, "Reader 1", serial = 1)
+        addMdl(harness, "my-mDL-Restricted", readerIdentifiers = listOf(aki1))
+
+        val encoded = Cbor.encode(mdlQuery(readerKey = readerKey1).toDataItem())
+        val unverified = DeviceRequest.fromDataItem(Cbor.decode(encoded))
+        assertFailsWith<IllegalStateException> {
+            unverified.execute(presentmentSource = harness.presentmentSource)
+        }
+
+        val encodedAll = Cbor.encode(mdlQueryReaderAuthAll(readerKey = readerKey1).toDataItem())
+        val unverifiedAll = DeviceRequest.fromDataItem(Cbor.decode(encodedAll))
+        assertFailsWith<IllegalStateException> {
+            unverifiedAll.execute(presentmentSource = harness.presentmentSource)
+        }
     }
 }

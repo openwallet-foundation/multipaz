@@ -87,7 +87,9 @@ interface SdJwtVcCredential {
         // if the future goal is to support (offline) proximity presentment).
         val x5c = sdJwt.x5c
             ?: throw IllegalStateException("Only X509-certified keys are supported in SD-JWT")
-        val issuerKey = x5c.certificates.first().publicKey
+        val issuerLeafCert = x5c.certificates.firstOrNull()
+            ?: throw IllegalStateException("SD-JWT 'x5c' certificate chain is empty")
+        val issuerKey = issuerLeafCert.publicKey
         val processedJwt = sdJwt.verify(issuerKey)
 
         // By design, we only include the top-level claims.
@@ -236,7 +238,9 @@ internal suspend fun SdJwtVcCredential.getCachedClaimsImpl(
         val sdJwt = SdJwt.fromCompactSerialization(data.decodeToString())
         val x5c = sdJwt.x5c
             ?: throw IllegalStateException("Only X509-certified keys are supported in SD-JWT")
-        val issuerKey = x5c.certificates.first().publicKey
+        val issuerLeafCert = x5c.certificates.firstOrNull()
+            ?: throw IllegalStateException("SD-JWT 'x5c' certificate chain is empty")
+        val issuerKey = issuerLeafCert.publicKey
         val verified = sdJwt.verify(issuerKey)
         if (credential == null || credential.isCertified) {
             cache.verifiedPayload = Pair(data, verified)

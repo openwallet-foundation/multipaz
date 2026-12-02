@@ -90,10 +90,16 @@ internal class OpenID4VCIProvisioningClient(
     override suspend fun getMetadata(): ProvisioningMetadata {
         val fullMetadata = issuerConfiguration.provisioningMetadata
         val credentialId = configurationId
+        val httpClient = BackendEnvironment.getInterface(HttpClient::class)!!
+        val credentialMetadata = issuerConfiguration.getCredentialMetadata(
+            credentialId,
+            httpClient,
+            clientPreferences
+        )
         return ProvisioningMetadata(
             url = issuerConfiguration.url,
             display = fullMetadata.display,
-            credentials = mapOf(credentialId to fullMetadata.credentials[credentialId]!!)
+            credentials = mapOf(credentialId to credentialMetadata)
         )
     }
 
@@ -114,6 +120,7 @@ internal class OpenID4VCIProvisioningClient(
         }
         val authorizationEndpoint = authorizationConfiguration.authorizationEndpoint
             ?: throw IllegalStateException("Authorization server metadata: authorization_endpoint must be a string")
+        validateHttpsUrl(authorizationEndpoint, "Authorization server 'authorization_endpoint'")
         val requestUri = performPushedAuthorizationRequest()
         return listOf(AuthorizationChallenge.OAuth(
             id = "oauth",
@@ -254,8 +261,10 @@ internal class OpenID4VCIProvisioningClient(
             null
         }
         val ids = extractCredentialIds(keyInfo, serializedCredentials.size)
-        check(serializedCredentials.size <= ids.size) {
-            "Credential response contains more credentials than requested keys"
+        if (serializedCredentials.isEmpty() || serializedCredentials.size != ids.size) {
+            throw IllegalStateException(
+                "Issuer returned ${serializedCredentials.size} credentials, expected ${ids.size}"
+            )
         }
         val idAndData = serializedCredentials.zip(ids).map { (data, id) ->
             CredentialCertification(id, data)
@@ -468,9 +477,13 @@ internal class OpenID4VCIProvisioningClient(
                         addJsonObject {
                             put("type", "openid_credential")
                             put("credential_configuration_id", configurationId)
+                            putJsonArray("locations") {
+                                add(issuerConfiguration.url)
+                            }
                         }
                     })
                 }
+                put("resource", issuerConfiguration.url)
                 if (credentialOffer is CredentialOffer.AuthorizationCode) {
                     val issuerState = credentialOffer.issuerState
                     if (issuerState != null) {
@@ -512,9 +525,13 @@ internal class OpenID4VCIProvisioningClient(
                             addJsonObject {
                                 put("type", "openid_credential")
                                 put("credential_configuration_id", configurationId)
+                                putJsonArray("locations") {
+                                    add(issuerConfiguration.url)
+                                }
                             }
                         }.toString())
                     }
+                    append("resource", issuerConfiguration.url)
                     if (credentialOffer is CredentialOffer.AuthorizationCode) {
                         val issuerState = credentialOffer.issuerState
                         if (issuerState != null) {
@@ -599,6 +616,18 @@ internal class OpenID4VCIProvisioningClient(
         }
         releaseStateValue(redirectState!!)
         redirectState = null
+        val iss = navigatedUrl.parameters["iss"]
+        if (authorizationConfiguration.authorizationResponseIssParameterSupported && iss == null) {
+            throw IllegalStateException(
+                "Openid4Vci: missing required 'iss' parameter in authorization response"
+            )
+        }
+        if (iss != null && iss != authorizationConfiguration.identifier) {
+            throw IllegalStateException(
+                "Openid4Vci: authorization response 'iss' mismatch (expected " +
+                    "'${authorizationConfiguration.identifier}', got '$iss')"
+            )
+        }
         val error = navigatedUrl.parameters["error"]
         if (error != null) {
             val description = navigatedUrl.parameters["error_description"]
@@ -686,9 +715,13 @@ internal class OpenID4VCIProvisioningClient(
                         addJsonObject {
                             put("type", "openid_credential")
                             put("credential_configuration_id", configurationId)
+                            putJsonArray("locations") {
+                                add(issuerConfiguration.url)
+                            }
                         }
                     })
                 }
+                put("resource", issuerConfiguration.url)
                 if (codeVerifier != null) {
                     put("code_verifier", codeVerifier)
                 }
@@ -732,9 +765,13 @@ internal class OpenID4VCIProvisioningClient(
                             addJsonObject {
                                 put("type", "openid_credential")
                                 put("credential_configuration_id", configurationId)
+                                putJsonArray("locations") {
+                                    add(issuerConfiguration.url)
+                                }
                             }
                         }.toString())
                     }
+                    append("resource", issuerConfiguration.url)
                     if (codeVerifier != null) {
                         append("code_verifier", codeVerifier)
                     }
@@ -807,8 +844,31 @@ internal class OpenID4VCIProvisioningClient(
                 it.stringOrNull("credential_configuration_id") == configurationId
             } ?: openIdCredentialDetails.firstOrNull()
             if (matchedDetail != null) {
+                val locations = matchedDetail.arrayOrNull("locations")
+                if (locations != null) {
+                    val locationStrings = locations.map {
+                        if (it !is JsonPrimitive || !it.isString) {
+                            throw IllegalStateException(
+                                "Token response authorization_details: 'locations' elements must be strings"
+                            )
+                        }
+                        it.content
+                    }
+                    if (issuerConfiguration.url !in locationStrings) {
+                        throw IllegalStateException(
+                            "Token response authorization_details 'locations' $locationStrings " +
+                                "does not include issuer '${issuerConfiguration.url}'"
+                        )
+                    }
+                }
                 val respConfigId = matchedDetail.string("credential_configuration_id")
                 if (respConfigId != configurationId) {
+                    if (refreshToken != null) {
+                        throw IllegalStateException(
+                            "Token refresh response authorization_details switched " +
+                                "credential_configuration_id from '$configurationId' to '$respConfigId'"
+                        )
+                    }
                     if (!issuerConfiguration.credentialConfigurations.containsKey(respConfigId)) {
                         throw IllegalStateException(
                             "Token response authorization_details specifies unknown credential_configuration_id '$respConfigId'"
@@ -1055,8 +1115,14 @@ internal class OpenID4VCIProvisioningClient(
                 url = credentialOffer.issuerUri,
                 httpClient = httpClient,
                 clientPreferences = clientPreferences,
-                credentialIssuerMetadata = trustedIssuerMetadata
+                credentialIssuerMetadata = trustedIssuerMetadata,
+                selectedConfigurationId = credentialOffer.configurationId
             )
+            if (!issuerConfig.credentialConfigurations.containsKey(credentialOffer.configurationId)) {
+                throw IllegalStateException(
+                    "Credential offer references unknown configurationId '${credentialOffer.configurationId}'"
+                )
+            }
             val offeredAuthServer = credentialOffer.authorizationServer
             if (offeredAuthServer != null && offeredAuthServer !in issuerConfig.authorizationServerUrls) {
                 throw IllegalStateException(
@@ -1101,7 +1167,7 @@ internal fun originMatchesUrl(origin: String, url: String): Boolean {
     }
     val originUrl = parseUrl(origin) ?: return false
     val targetUrl = parseUrl(url) ?: return false
-    if (originUrl.protocol != URLProtocol.HTTPS && originUrl.protocol != URLProtocol.HTTP) {
+    if (originUrl.protocol != URLProtocol.HTTPS) {
         return false
     }
     if (originUrl.protocol != targetUrl.protocol) {

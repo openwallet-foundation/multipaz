@@ -1196,13 +1196,21 @@ import AuthenticationServices
         ephemeral: Bool,
         completionHandler: @escaping (String?, Error?) -> Void
     ) -> Void {
-        NSLog("In launchOAuthSession: \(urlString), \(callbackHost), \(callbackPath)")
-        
+        let sanitizedUrl: String
+        if var components = URLComponents(string: urlString) {
+            components.query = nil
+            components.fragment = nil
+            sanitizedUrl = components.string ?? "<redacted>"
+        } else {
+            sanitizedUrl = "<invalid URL>"
+        }
+        NSLog("In launchOAuthSession: \(sanitizedUrl), \(callbackHost), \(callbackPath)")
+
         guard let url = URL(string: urlString) else {
             completionHandler(nil, NSError(
                 domain: "org.multipaz",
                 code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Invalid URL: \(urlString)"]
+                userInfo: [NSLocalizedDescriptionKey: "Invalid OAuth URL"]
             ))
             return
         }
@@ -1243,6 +1251,190 @@ import AuthenticationServices
                 code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "HTTPS callback requires iOS 17.4+"]
             ))
+        }
+    }
+
+    @objc(keychainGetGenericPassword::::) public class func keychainGetGenericPassword(
+        service: String,
+        account: String,
+        accessGroup: String?,
+        completionHandler: @escaping (Data?, Error?) -> Void
+    ) -> Void {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        if let accessGroup = accessGroup {
+            query[kSecAttrAccessGroup as String] = accessGroup
+        }
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecSuccess {
+            guard let data = result as? Data else {
+                completionHandler(
+                    nil,
+                    NSError(
+                        domain: "org.multipaz",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Unexpected Keychain result type"]
+                    )
+                )
+                return
+            }
+            completionHandler(data, nil)
+        } else if status == errSecItemNotFound {
+            completionHandler(nil, nil)
+        } else {
+            completionHandler(
+                nil,
+                NSError(
+                    domain: NSOSStatusErrorDomain,
+                    code: Int(status),
+                    userInfo: [NSLocalizedDescriptionKey: "Keychain read failed with OSStatus \(status)"]
+                )
+            )
+        }
+    }
+
+    @objc(keychainAddGenericPassword::::::) public class func keychainAddGenericPassword(
+        service: String,
+        account: String,
+        accessGroup: String?,
+        accessibility: String,
+        data: Data,
+        completionHandler: @escaping (Bool, Error?) -> Void
+    ) -> Void {
+        let accessibleAttr: CFString
+        switch accessibility {
+        case "afterFirstUnlockThisDeviceOnly":
+            accessibleAttr = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        case "whenUnlockedThisDeviceOnly":
+            accessibleAttr = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        case "whenPasscodeSetThisDeviceOnly":
+            accessibleAttr = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+        default:
+            completionHandler(
+                false,
+                NSError(
+                    domain: "org.multipaz",
+                    code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "Unsupported Keychain accessibility: \(accessibility)"]
+                )
+            )
+            return
+        }
+        var attributes: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessible as String: accessibleAttr,
+            kSecAttrSynchronizable as String: false,
+            kSecValueData as String: data
+        ]
+        if let accessGroup = accessGroup {
+            attributes[kSecAttrAccessGroup as String] = accessGroup
+        }
+        let status = SecItemAdd(attributes as CFDictionary, nil)
+        if status == errSecSuccess {
+            completionHandler(true, nil)
+        } else if status == errSecDuplicateItem {
+            completionHandler(false, nil)
+        } else {
+            completionHandler(
+                false,
+                NSError(
+                    domain: NSOSStatusErrorDomain,
+                    code: Int(status),
+                    userInfo: [NSLocalizedDescriptionKey: "Keychain write failed with OSStatus \(status)"]
+                )
+            )
+        }
+    }
+
+    @objc(keychainDeleteGenericPassword::::) public class func keychainDeleteGenericPassword(
+        service: String,
+        account: String,
+        accessGroup: String?,
+        completionHandler: @escaping (Bool, Error?) -> Void
+    ) -> Void {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false
+        ]
+        if let accessGroup = accessGroup {
+            query[kSecAttrAccessGroup as String] = accessGroup
+        }
+        let status = SecItemDelete(query as CFDictionary)
+        if status == errSecSuccess {
+            completionHandler(true, nil)
+        } else if status == errSecItemNotFound {
+            completionHandler(false, nil)
+        } else {
+            completionHandler(
+                false,
+                NSError(
+                    domain: NSOSStatusErrorDomain,
+                    code: Int(status),
+                    userInfo: [NSLocalizedDescriptionKey: "Keychain delete failed with OSStatus \(status)"]
+                )
+            )
+        }
+    }
+
+    @objc(prepareNonBackedUpDatabasePath:::) public class func prepareNonBackedUpDatabasePath(
+        documentsPath: String,
+        filename: String,
+        completionHandler: @escaping (String?, Error?) -> Void
+    ) -> Void {
+        guard !filename.isEmpty,
+              filename != ".",
+              !filename.contains(".."),
+              !filename.contains("/"),
+              !filename.contains("\\"),
+              !filename.contains("\0") else {
+            completionHandler(
+                nil,
+                NSError(
+                    domain: NSCocoaErrorDomain,
+                    code: NSFileReadInvalidFileNameError,
+                    userInfo: [NSLocalizedDescriptionKey: "Invalid database filename: \(filename)"]
+                )
+            )
+            return
+        }
+
+        let fileManager = FileManager.default
+        let docsUrl = URL(fileURLWithPath: documentsPath, isDirectory: true)
+        var noBackupDirUrl = docsUrl.appendingPathComponent("NoBackup", isDirectory: true)
+        do {
+            try fileManager.createDirectory(at: noBackupDirUrl, withIntermediateDirectories: true)
+            var resourceValues = URLResourceValues()
+            resourceValues.isExcludedFromBackup = true
+            try noBackupDirUrl.setResourceValues(resourceValues)
+
+            let targetDbUrl = noBackupDirUrl.appendingPathComponent(filename, isDirectory: false)
+            let legacyDbUrl = docsUrl.appendingPathComponent(filename, isDirectory: false)
+            if fileManager.fileExists(atPath: legacyDbUrl.path) && !fileManager.fileExists(atPath: targetDbUrl.path) {
+                // Move sidecar files before the main database file so that if any move fails or the
+                // process terminates mid-migration, legacyDbUrl still exists on the next launch and
+                // all remaining files are moved together before SQLite opens targetDbUrl.
+                for suffix in ["-wal", "-shm", "-journal", ""] {
+                    let srcUrl = docsUrl.appendingPathComponent("\(filename)\(suffix)", isDirectory: false)
+                    let dstUrl = noBackupDirUrl.appendingPathComponent("\(filename)\(suffix)", isDirectory: false)
+                    if fileManager.fileExists(atPath: srcUrl.path) {
+                        try fileManager.moveItem(at: srcUrl, to: dstUrl)
+                    }
+                }
+            }
+            completionHandler(targetDbUrl.path, nil)
+        } catch {
+            completionHandler(nil, error)
         }
     }
 }

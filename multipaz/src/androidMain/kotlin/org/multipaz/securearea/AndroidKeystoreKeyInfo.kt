@@ -44,6 +44,11 @@ class AndroidKeystoreKeyInfo internal constructor(
     val isStrongBoxBacked: Boolean,
 
     /**
+     * Whether the key is invalidated if a new biometric is enrolled on the device.
+     */
+    val isInvalidatedByBiometricEnrollment: Boolean,
+
+    /**
      * The point in time before which the key is not valid, if set.
      */
     val validFrom: Instant?,

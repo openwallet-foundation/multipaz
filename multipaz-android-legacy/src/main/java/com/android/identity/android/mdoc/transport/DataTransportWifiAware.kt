@@ -521,11 +521,20 @@ Content-Type: application/CBOR
         val dis = DataInputStream(inputStream)
         val keepGoing = true
         var contentLength = -1
+        var headerLines = 0
+        var headerBytes = 0
         try {
             while (keepGoing) {
-                Logger.d(TAG, "Calling readLine()...")
-                val line = dis.readLine()
+                Logger.d(TAG, "Calling readBoundedHeaderLine()...")
+                val line = DataTransportHttp.readBoundedHeaderLine(
+                    inputStream,
+                    MAX_HTTP_HEADER_BYTES - headerBytes
+                )
                 if (line == null) {
+                    if (headerLines > 0) {
+                        reportError(Error("Unexpected end of HTTP headers"))
+                        return
+                    }
                     // End of stream...
                     if (isListener) {
                         reportDisconnected()
@@ -534,24 +543,35 @@ Content-Type: application/CBOR
                     }
                     return
                 }
+                headerLines += 1
+                headerBytes += line.length + 2
+                if (headerLines > MAX_HTTP_HEADER_LINES || headerBytes > MAX_HTTP_HEADER_BYTES) {
+                    reportError(Error("HTTP headers exceed maximum allowed size"))
+                    return
+                }
                 Logger.d(TAG, "read line '$line'")
                 if (line.lowercase().startsWith("content-length:")) {
-                    contentLength = try {
+                    val parsedLength = try {
                         line.substring(15).trim { it <= ' ' }.toInt()
                     } catch (e: NumberFormatException) {
                         Logger.w(TAG, "Error parsing Content-Length line '$line'")
                         reportError(e)
                         return
                     }
+                    if (parsedLength <= 0 || parsedLength > MAX_MESSAGE_SIZE) {
+                        reportError(Error("Content-Length $parsedLength rejected"))
+                        return
+                    }
+                    if (contentLength != -1 && contentLength != parsedLength) {
+                        reportError(Error("Conflicting Content-Length headers"))
+                        return
+                    }
+                    contentLength = parsedLength
                 }
                 if (line.length == 0) {
                     // End of headers...
-                    if (contentLength == -1) {
-                        reportError(Error("No Content-Length header"))
-                        return
-                    }
-                    if (contentLength > 1024 * 1024) {
-                        reportError(Error("Content-Length $contentLength rejected"))
+                    if (contentLength <= 0 || contentLength > MAX_MESSAGE_SIZE) {
+                        reportError(Error("Invalid or missing Content-Length header"))
                         return
                     }
                     Logger.d(
@@ -562,6 +582,8 @@ Content-Type: application/CBOR
                     dis.readFully(data)
                     reportMessageReceived(data)
                     contentLength = -1
+                    headerLines = 0
+                    headerBytes = 0
                 }
             }
         } catch (e: IOException) {
@@ -593,6 +615,9 @@ Content-Type: application/CBOR
 
     companion object {
         private const val TAG = "DataTransportWifiAware"
+        private const val MAX_MESSAGE_SIZE = 16 * 1024 * 1024
+        private const val MAX_HTTP_HEADER_LINES = 128
+        private const val MAX_HTTP_HEADER_BYTES = 16 * 1024
         @JvmStatic
         fun fromNdefRecord(
             record: NdefRecord,

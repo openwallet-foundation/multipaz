@@ -19,7 +19,11 @@ import kotlinx.coroutines.test.runTest
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.CborArray
+import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Tstr
+import org.multipaz.cbor.buildCborArray
+import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.Crypto
@@ -37,7 +41,9 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DeviceRequestParserTest {
@@ -235,6 +241,104 @@ class DeviceRequestParserTest {
     //   fails gracefully.. that is, should successfully parse the request message but the
     //   getReaderAuthenticated() method should return false.
     //
+
+    @Test
+    fun testDeviceRequestParserReaderAuthHardening() = runTest {
+        val encodedSessionTranscriptBytes =
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
+        val encodedSessionTranscript =
+            Cbor.encode(Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor)
+
+        fun rebuildWithReaderAuth(transform: (List<DataItem>) -> DataItem): ByteArray {
+            val root = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex())
+            val origDocReq = root["docRequests"].asArray[0]
+            val origReaderAuth = origDocReq["readerAuth"].asArray
+            val modifiedDocReq = buildCborMap {
+                for ((k, v) in origDocReq.asMap) {
+                    if (k == Tstr("readerAuth")) {
+                        put(k, transform(origReaderAuth))
+                    } else {
+                        put(k, v)
+                    }
+                }
+            }
+            val modifiedRoot = buildCborMap {
+                for ((k, v) in root.asMap) {
+                    if (k == Tstr("docRequests")) {
+                        put(k, buildCborArray { add(modifiedDocReq) })
+                    } else {
+                        put(k, v)
+                    }
+                }
+            }
+            return Cbor.encode(modifiedRoot)
+        }
+
+        // Duplicate text header key across protected and unprotected maps must throw
+        val dupTextHeaderReq = rebuildWithReaderAuth { orig ->
+            val prot = Cbor.encode(buildCborMap {
+                put(1L, -7L)
+                put("dup", 1L)
+            })
+            val unprot = buildCborMap {
+                for ((k, v) in orig[1].asMap) {
+                    put(k, v)
+                }
+                put("dup", 2L)
+            }
+            buildCborArray {
+                add(Bstr(prot))
+                add(unprot)
+                add(orig[2])
+                add(orig[3])
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DeviceRequestParser(dupTextHeaderReq, encodedSessionTranscript).parse()
+        }
+
+        // Empty protected headers bstr must not crash and must fail reader authentication
+        val emptyProtectedReq = rebuildWithReaderAuth { orig ->
+            buildCborArray {
+                add(Bstr(ByteArray(0)))
+                add(orig[1])
+                add(orig[2])
+                add(orig[3])
+            }
+        }
+        assertFalse(
+            DeviceRequestParser(emptyProtectedReq, encodedSessionTranscript)
+                .parse().docRequests[0].readerAuthenticated
+        )
+
+        // Non-null attached payload in COSE_Sign1 must fail reader authentication
+        val attachedPayloadReq = rebuildWithReaderAuth { orig ->
+            buildCborArray {
+                add(orig[0])
+                add(orig[1])
+                add(Bstr(byteArrayOf(1, 2, 3)))
+                add(orig[3])
+            }
+        }
+        assertFalse(
+            DeviceRequestParser(attachedPayloadReq, encodedSessionTranscript)
+                .parse().docRequests[0].readerAuthenticated
+        )
+
+        // Missing x5chain in unprotected headers must not NPE and must fail reader authentication
+        val missingX5ChainReq = rebuildWithReaderAuth { orig ->
+            buildCborArray {
+                add(orig[0])
+                add(buildCborMap {})
+                add(orig[2])
+                add(orig[3])
+            }
+        }
+        val parsedMissingChain = DeviceRequestParser(missingX5ChainReq, encodedSessionTranscript)
+            .parse().docRequests[0]
+        assertNull(parsedMissingChain.readerCertificateChain)
+        assertFalse(parsedMissingChain.readerAuthenticated)
+    }
 
     companion object {
         private const val MDL_DOCTYPE = "org.iso.18013.5.1.mDL"

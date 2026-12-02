@@ -121,6 +121,7 @@ class IdentifierList(
          * @param checks additional checks for JWT validation
          * @param atTime time instant to check for expiration
          * @param maxValidity maximum CWT validity duration to accept
+         * @param fetchedAt retrieval time used to compute TTL-based expiration when `ttl` is present
          * @return parsed [IdentifierList]
          * @throws IllegalArgumentException when [cwt] cannot be parsed as CWT identifier list
          * @throws InvalidRequestException when CWT validation fails
@@ -130,7 +131,8 @@ class IdentifierList(
             trustedRootCert: X509Cert,
             checks: Map<WebTokenCheck, String> = mapOf(),
             atTime: Instant = Clock.System.now(),
-            maxValidity: Duration = 365.days
+            maxValidity: Duration = 365.days,
+            fetchedAt: Instant = atTime,
         ): IdentifierList {
             val body = validateCwt(
                 cwt = cwt,
@@ -144,17 +146,21 @@ class IdentifierList(
                 atTime = atTime,
                 maxValidity = maxValidity
             )
-            return fromCwtBody(body)
+            return fromCwtBody(body, fetchedAt)
         }
 
         /**
          * Parses and validates CWT that holds the identifier list without validating its signature.
          *
          * @param cwt identifier list CWT representation
+         * @param fetchedAt retrieval time used to compute TTL-based expiration when `ttl` is present
          * @return parsed [IdentifierList]
          * @throws IllegalArgumentException when [cwt] cannot be parsed as CWT identifier list
          */
-        fun fromCwtNoTrust(cwt: ByteArray): IdentifierList {
+        fun fromCwtNoTrust(
+            cwt: ByteArray,
+            fetchedAt: Instant = Clock.System.now(),
+        ): IdentifierList {
             val cbor = Cbor.decode(cwt)
             val unwrapped = if (cbor is Tagged && cbor.tagNumber == Tagged.COSE_SIGN1) {
                 cbor.taggedItem
@@ -166,10 +172,13 @@ class IdentifierList(
             val body = Cbor.decode(sign1.payload!!) as? CborMap
                 ?: throw IllegalArgumentException("Identifier List: not a valid CWT")
 
-            return fromCwtBody(body)
+            return fromCwtBody(body, fetchedAt)
         }
 
-        private fun fromCwtBody(body: CborMap): IdentifierList {
+        private fun fromCwtBody(
+            body: CborMap,
+            fetchedAt: Instant = Clock.System.now(),
+        ): IdentifierList {
             if (!body.hasKey(IDENTIFIER_LIST_CLAIM)) {
                 throw IllegalArgumentException("not a valid identifier list CWT")
             }
@@ -183,12 +192,21 @@ class IdentifierList(
             val issuedAt = body.getOrNull(IAT_CLAIM)?.let {
                 Instant.fromEpochSeconds(it.asNumber)
             }
-            val creationTime = issuedAt ?: Clock.System.now()
-            val expirationTime = body.getOrNull(EXP_CLAIM)?.let {
+            val creationTime = issuedAt ?: fetchedAt
+            val exp = body.getOrNull(EXP_CLAIM)?.let {
                 Instant.fromEpochSeconds(it.asNumber)
-            } ?: body.getOrNull(TTL_CLAIM)?.let { ttl ->
-                creationTime + ttl.asNumber.seconds
-            } ?: (creationTime + 20.minutes)
+            }
+            val ttlExpiration = body.getOrNull(TTL_CLAIM)?.let { ttl ->
+                val ttlSeconds = ttl.asNumber
+                require(ttlSeconds >= 0) { "Identifier List: 'ttl' must be non-negative" }
+                fetchedAt + ttlSeconds.seconds
+            }
+            val expirationTime = when {
+                exp != null && ttlExpiration != null -> minOf(exp, ttlExpiration)
+                exp != null -> exp
+                ttlExpiration != null -> ttlExpiration
+                else -> fetchedAt + 20.minutes
+            }
             val parsedIdentifiers = buildSet {
                 for (identifier in identifiers.items.keys) {
                     if (identifier is Bstr) {

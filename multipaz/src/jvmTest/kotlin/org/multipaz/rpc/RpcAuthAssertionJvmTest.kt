@@ -5,7 +5,11 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
+import org.multipaz.cbor.Bstr
+import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.SecretKey
+import org.multipaz.device.AssertionRpcAuth
 import org.multipaz.device.DeviceCheck
 import org.multipaz.device.toCbor
 import org.multipaz.rpc.backend.BackendEnvironment
@@ -16,6 +20,7 @@ import org.multipaz.rpc.handler.RpcAuthException
 import org.multipaz.rpc.handler.RpcAuthInspector
 import org.multipaz.rpc.handler.RpcAuthInspectorAssertion
 import org.multipaz.rpc.handler.RpcAuthIssuerAssertion
+import org.multipaz.rpc.handler.RpcAuthNonceException
 import org.multipaz.rpc.handler.RpcDispatcher
 import org.multipaz.rpc.handler.RpcDispatcherAuth
 import org.multipaz.rpc.handler.RpcDispatcherLocal
@@ -36,9 +41,12 @@ import kotlin.reflect.cast
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 
 class JvmTestBackendEnvironment(
     val storage: Storage = EphemeralStorage()
@@ -292,5 +300,76 @@ class RpcAuthAssertionJvmTest {
                 assertEquals(RpcAuthError.REQUIRED, err.rpcAuthError)
             }
         }
+    }
+
+    @Test
+    fun testMismatchedNoncePreservesActiveSessionAndDoesNotLeak() = runTest {
+        val environment = JvmTestBackendEnvironment()
+        val dispatcher = buildDispatcher(environment)
+        val target = TestInterfaceStub("test", dispatcher, RpcNotifier.SILENT)
+        val sessionA = RpcAuthClientSession()
+
+        val staleNonce = withContext(sessionA) {
+            val res1 = target.test("msg1")
+            assertTrue(res1.startsWith("msg1@clientId."))
+            val nonceBeforeSecondCall = sessionA.nonce
+            val res2 = target.test("msg2")
+            assertTrue(res2.startsWith("msg2@clientId."))
+            nonceBeforeSecondCall
+        }
+
+        val sessionAId = withContext(sessionA) {
+            target.test("msg3").substringAfter("msg3@clientId.")
+        }
+
+        // Replaying the stale nonce must fail without clobbering or leaking sessionA's next nonce.
+        val mismatchException = withContext(environment) {
+            assertFailsWith<RpcAuthNonceException> {
+                RpcNonceAndSession.checkNonce(
+                    clientId = "clientId",
+                    nonce = staleNonce,
+                    expiration = Clock.System.now() + 5.minutes
+                )
+            }
+        }
+        assertNotEquals(sessionA.nonce, mismatchException.nonce)
+
+        // Legitimate holder of sessionA continues with the same sessionId without interruption.
+        val sessionAIdAfterReplay = withContext(sessionA) {
+            target.test("msg4").substringAfter("msg4@clientId.")
+        }
+        assertEquals(sessionAId, sessionAIdAfterReplay)
+
+        // The recovery nonce returned on mismatch opens a separate session rather than hijacking sessionA.
+        val recoverySession = RpcAuthClientSession().apply {
+            nonce = mismatchException.nonce
+        }
+        val recoverySessionId = withContext(recoverySession) {
+            target.test("msg5").substringAfter("msg5@clientId.")
+        }
+        assertNotEquals(sessionAId, recoverySessionId)
+    }
+
+    @Test
+    fun testFutureTimestampRejected() = runTest {
+        val payload = Bstr(byteArrayOf(1, 2, 3, 4))
+        val payloadHash = ByteString(Crypto.digest(Algorithm.SHA256, payload.value))
+        val assertion = AssertionRpcAuth(
+            target = "testTarget",
+            method = "testMethod",
+            clientId = "clientId",
+            timestamp = Clock.System.now() + 10.minutes,
+            nonce = ByteString(),
+            payloadHash = payloadHash
+        )
+        val err = assertFailsWith<RpcAuthException> {
+            RpcNonceAndSession.validateAndExtractNonceAndSession(
+                assertion = assertion,
+                target = "testTarget",
+                method = "testMethod",
+                payload = payload
+            )
+        }
+        assertEquals(RpcAuthError.STALE, err.rpcAuthError)
     }
 }

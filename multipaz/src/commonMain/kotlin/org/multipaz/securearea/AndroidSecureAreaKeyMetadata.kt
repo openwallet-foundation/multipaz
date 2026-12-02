@@ -7,7 +7,7 @@ import org.multipaz.crypto.X509CertChain
 // TODO: move this class to Android source tree once annotation processors can work across
 // multiple source trees
 @CborSerializable(
-    schemaHash = "w1TMKU2FMUGb2uUS39GQhGFqIkDIJZv1c3tiIWnKwks"
+    schemaHash = "nWvNZdE3AVnNvmhGAvWKD7Mz9ed4aEXCsSjb0ak-K6k"
 )
 internal data class AndroidSecureAreaKeyMetadata(
     val algorithm: Algorithm,
@@ -15,7 +15,8 @@ internal data class AndroidSecureAreaKeyMetadata(
     val userAuthenticationRequired: Boolean,
     val userAuthenticationTimeoutMillis: Long,
     val useStrongBox: Boolean,
-    val attestation: X509CertChain
+    val attestation: X509CertChain,
+    val invalidatedByBiometricEnrollment: Boolean = false,
 ) {
     companion object
 }

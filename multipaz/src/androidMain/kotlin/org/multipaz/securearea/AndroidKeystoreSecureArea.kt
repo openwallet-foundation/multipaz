@@ -197,213 +197,224 @@ class AndroidKeystoreSecureArea private constructor(
         // This will throw an exception if an already-used alias is given.
         val newKeyAlias = storageTable.insert(alias, ByteString(), partitionId)
 
-        val aSettings = if (createKeySettings is AndroidKeystoreCreateKeySettings) {
-            createKeySettings
-        } else {
-            // If user passed in a generic SecureArea.CreateKeySettings, honor them.
-            val builder = AndroidKeystoreCreateKeySettings.Builder(createKeySettings.nonce)
-                .setAlgorithm(createKeySettings.algorithm)
-                .setUserAuthenticationRequired(
-                    required = createKeySettings.userAuthenticationRequired,
-                    timeout = createKeySettings.userAuthenticationTimeout,
-                    userAuthenticationTypes = setOf(
-                        UserAuthenticationType.LSKF,
-                        UserAuthenticationType.BIOMETRIC
-                    )
-                )
-            if (createKeySettings.validFrom != null && createKeySettings.validUntil != null) {
-                builder.setValidityPeriod(
-                    validFrom = createKeySettings.validFrom,
-                    validUntil = createKeySettings.validUntil
-                )
-            }
-            builder.build()
-        }
-
         try {
-            val isRsa = aSettings.algorithm.keySizeBits != null
-            val isMlDsa = aSettings.algorithm.isMlDsa
-            val kpgAlgorithm = when {
-                isMlDsa -> when (aSettings.algorithm) {
-                    Algorithm.ML_DSA_44 -> "ML-DSA-44"
-                    Algorithm.ML_DSA_65 -> "ML-DSA-65"
-                    Algorithm.ML_DSA_87 -> "ML-DSA-87"
-                    else -> throw IllegalArgumentException("Unsupported ML-DSA algorithm ${aSettings.algorithm}")
-                }
-                isRsa -> KeyProperties.KEY_ALGORITHM_RSA
-                else -> KeyProperties.KEY_ALGORITHM_EC
-            }
-            val kpg = KeyPairGenerator.getInstance(
-                kpgAlgorithm,
-                "AndroidKeyStore"
-            )
-            var purposes = 0
-            if (aSettings.algorithm == Algorithm.ANDROID_KEYSTORE_ATTEST_KEY) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    purposes = KeyProperties.PURPOSE_ATTEST_KEY
-                } else {
-                    throw IllegalArgumentException(
-                        "PURPOSE_AGREE_KEY not supported on this device"
+            val aSettings = if (createKeySettings is AndroidKeystoreCreateKeySettings) {
+                createKeySettings
+            } else {
+                // If user passed in a generic SecureArea.CreateKeySettings, honor them.
+                val builder = AndroidKeystoreCreateKeySettings.Builder(createKeySettings.nonce)
+                    .setAlgorithm(createKeySettings.algorithm)
+                    .setUserAuthenticationRequired(
+                        required = createKeySettings.userAuthenticationRequired,
+                        timeout = createKeySettings.userAuthenticationTimeout,
+                        userAuthenticationTypes = setOf(
+                            UserAuthenticationType.LSKF,
+                            UserAuthenticationType.BIOMETRIC
+                        )
+                    )
+                if (createKeySettings.validFrom != null && createKeySettings.validUntil != null) {
+                    builder.setValidityPeriod(
+                        validFrom = createKeySettings.validFrom,
+                        validUntil = createKeySettings.validUntil
                     )
                 }
-            } else {
-                if (aSettings.algorithm.isSigning) {
-                    purposes = purposes or KeyProperties.PURPOSE_SIGN
+                builder.build()
+            }
+
+            try {
+                val isRsa = aSettings.algorithm.keySizeBits != null
+                val isMlDsa = aSettings.algorithm.isMlDsa
+                val kpgAlgorithm = when {
+                    isMlDsa -> when (aSettings.algorithm) {
+                        Algorithm.ML_DSA_44 -> "ML-DSA-44"
+                        Algorithm.ML_DSA_65 -> "ML-DSA-65"
+                        Algorithm.ML_DSA_87 -> "ML-DSA-87"
+                        else -> throw IllegalArgumentException("Unsupported ML-DSA algorithm ${aSettings.algorithm}")
+                    }
+                    isRsa -> KeyProperties.KEY_ALGORITHM_RSA
+                    else -> KeyProperties.KEY_ALGORITHM_EC
                 }
-                if (aSettings.algorithm.isKeyAgreement) {
-                    purposes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        purposes or KeyProperties.PURPOSE_AGREE_KEY
+                val kpg = KeyPairGenerator.getInstance(
+                    kpgAlgorithm,
+                    "AndroidKeyStore"
+                )
+                var purposes = 0
+                if (aSettings.algorithm == Algorithm.ANDROID_KEYSTORE_ATTEST_KEY) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        purposes = KeyProperties.PURPOSE_ATTEST_KEY
                     } else {
                         throw IllegalArgumentException(
                             "PURPOSE_AGREE_KEY not supported on this device"
                         )
                     }
-
-                    // Android KeyStore tries to be "helpful" by creating keys in Software if
-                    // the Secure World (Keymint) lacks support for the requested feature, for
-                    // example ECDH. This will never work (for RWI, the document issuer will
-                    // detect it when examining the attestation) so just bail early if this
-                    // is the case.
-                    if (aSettings.useStrongBox) {
-                        require(keymintSbFeatureLevel >= 100) {
-                            "PURPOSE_AGREE_KEY not supported on " +
-                                    "this StrongBox KeyMint version"
-                        }
-                    } else {
-                        require(keymintTeeFeatureLevel >= 100) {
-                            "PURPOSE_AGREE_KEY not supported on " +
-                                    "this KeyMint version"
-                        }
-                    }
-                }
-                if (isMlDsa) {
-                    if (aSettings.useStrongBox) {
-                        require(keymintSbFeatureLevel >= 500) {
-                            "ML-DSA not supported on this StrongBox KeyMint version"
-                        }
-                    } else {
-                        require(keymintTeeFeatureLevel >= 500) {
-                            "ML-DSA not supported on this KeyMint version"
-                        }
-                    }
-                }
-            }
-            val builder = KeyGenParameterSpec.Builder(newKeyAlias, purposes)
-            if (aSettings.algorithm != Algorithm.ANDROID_KEYSTORE_ATTEST_KEY) {
-                if (isRsa) {
-                    builder.setKeySize(aSettings.algorithm.keySizeBits!!)
-                    val digest = when (aSettings.algorithm.hashAlgorithm) {
-                        Algorithm.SHA256 -> KeyProperties.DIGEST_SHA256
-                        Algorithm.SHA384 -> KeyProperties.DIGEST_SHA384
-                        Algorithm.SHA512 -> KeyProperties.DIGEST_SHA512
-                        else -> throw IllegalArgumentException("Unsupported hash algorithm ${aSettings.algorithm.hashAlgorithm}")
-                    }
-                    builder.setDigests(digest)
-                    val padding = when (aSettings.algorithm) {
-                        Algorithm.RS256_2048, Algorithm.RS256_3072, Algorithm.RS256_4096,
-                        Algorithm.RS384_3072, Algorithm.RS384_4096,
-                        Algorithm.RS512_4096 -> KeyProperties.SIGNATURE_PADDING_RSA_PKCS1
-                        Algorithm.PS256_2048, Algorithm.PS256_3072, Algorithm.PS256_4096,
-                        Algorithm.PS384_3072, Algorithm.PS384_4096,
-                        Algorithm.PS512_4096 -> KeyProperties.SIGNATURE_PADDING_RSA_PSS
-                        else -> throw IllegalArgumentException("Unsupported RSA algorithm ${aSettings.algorithm}")
-                    }
-                    builder.setSignaturePaddings(padding)
-                } else if (isMlDsa) {
-                    builder.setDigests(KeyProperties.DIGEST_NONE)
                 } else {
-                    when (aSettings.algorithm.curve) {
-                        EcCurve.P256 -> builder.setDigests(KeyProperties.DIGEST_SHA256)
-                        EcCurve.ED25519 -> {
-                            builder.setAlgorithmParameterSpec(ECGenParameterSpec("ed25519"))
-                            // Ed25519 hashes internally; the keystore op must be authorized for
-                            // DIGEST_NONE or signing fails with "Keystore operation failed".
-                            builder.setDigests(KeyProperties.DIGEST_NONE)
+                    if (aSettings.algorithm.isSigning) {
+                        purposes = purposes or KeyProperties.PURPOSE_SIGN
+                    }
+                    if (aSettings.algorithm.isKeyAgreement) {
+                        purposes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            purposes or KeyProperties.PURPOSE_AGREE_KEY
+                        } else {
+                            throw IllegalArgumentException(
+                                "PURPOSE_AGREE_KEY not supported on this device"
+                            )
                         }
-                        EcCurve.X25519 -> builder.setAlgorithmParameterSpec(ECGenParameterSpec("x25519"))
-                        else -> throw IllegalArgumentException("Curve is not supported")
-                    }
-                }
-            }
-            if (aSettings.userAuthenticationRequired) {
-                val keyguardManager =
-                    applicationContext.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                if (!keyguardManager.isDeviceSecure) {
-                    throw ScreenLockRequiredException(
-                        "Screen lock must be set up to create keys with user authentication"
-                    )
-                }
-                builder.setUserAuthenticationRequired(true)
-                val timeoutMillis = aSettings.userAuthenticationTimeout.inWholeMilliseconds
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    val userAuthenticationTypes = aSettings.userAuthenticationTypes
-                    var type = 0
-                    if (userAuthenticationTypes.contains(UserAuthenticationType.LSKF)) {
-                        type = type or KeyProperties.AUTH_DEVICE_CREDENTIAL
-                    }
-                    if (userAuthenticationTypes.contains(UserAuthenticationType.BIOMETRIC)) {
-                        type = type or KeyProperties.AUTH_BIOMETRIC_STRONG
-                    }
-                    if (timeoutMillis == 0L) {
-                        builder.setUserAuthenticationParameters(0, type)
-                    } else {
-                        val timeoutSeconds = (timeoutMillis / 1000).coerceAtLeast(1).toInt()
-                        builder.setUserAuthenticationParameters(timeoutSeconds, type)
-                    }
-                } else {
-                    if (timeoutMillis == 0L) {
-                        @Suppress("DEPRECATION")
-                        builder.setUserAuthenticationValidityDurationSeconds(-1)
-                    } else {
-                        val timeoutSeconds = (timeoutMillis / 1000).coerceAtLeast(1).toInt()
-                        @Suppress("DEPRECATION")
-                        builder.setUserAuthenticationValidityDurationSeconds(timeoutSeconds)
-                    }
-                }
-                builder.setInvalidatedByBiometricEnrollment(false)
-            }
-            if (aSettings.useStrongBox) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    builder.setIsStrongBoxBacked(true)
-                }
-            }
-            if (aSettings.attestKeyAlias != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    builder.setAttestKeyAlias(aSettings.attestKeyAlias)
-                }
-            }
-            builder.setAttestationChallenge(aSettings.attestationChallenge.toByteArray())
-            if (aSettings.validFrom != null) {
-                val notBefore = Date(aSettings.validFrom.toEpochMilliseconds())
-                val notAfter = Date(aSettings.validUntil!!.toEpochMilliseconds())
-                builder.setKeyValidityStart(notBefore)
-                builder.setCertificateNotBefore(notBefore)
-                builder.setKeyValidityEnd(notAfter)
-                builder.setCertificateNotAfter(notAfter)
-            }
-            kpg.initialize(builder.build())
-            kpg.generateKeyPair()
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            throw IllegalStateException("Error creating key", e)
-        }
 
-        val attestationCerts = mutableListOf<X509Cert>()
-        try {
-            val ks = KeyStore.getInstance("AndroidKeyStore")
-            withContext(Dispatchers.IO) {
-                ks.load(null)
+                        // Android KeyStore tries to be "helpful" by creating keys in Software if
+                        // the Secure World (Keymint) lacks support for the requested feature, for
+                        // example ECDH. This will never work (for RWI, the document issuer will
+                        // detect it when examining the attestation) so just bail early if this
+                        // is the case.
+                        if (aSettings.useStrongBox) {
+                            require(keymintSbFeatureLevel >= 100) {
+                                "PURPOSE_AGREE_KEY not supported on " +
+                                        "this StrongBox KeyMint version"
+                            }
+                        } else {
+                            require(keymintTeeFeatureLevel >= 100) {
+                                "PURPOSE_AGREE_KEY not supported on " +
+                                        "this KeyMint version"
+                            }
+                        }
+                    }
+                    if (isMlDsa) {
+                        if (aSettings.useStrongBox) {
+                            require(keymintSbFeatureLevel >= 500) {
+                                "ML-DSA not supported on this StrongBox KeyMint version"
+                            }
+                        } else {
+                            require(keymintTeeFeatureLevel >= 500) {
+                                "ML-DSA not supported on this KeyMint version"
+                            }
+                        }
+                    }
+                }
+                val builder = KeyGenParameterSpec.Builder(newKeyAlias, purposes)
+                if (aSettings.algorithm != Algorithm.ANDROID_KEYSTORE_ATTEST_KEY) {
+                    if (isRsa) {
+                        builder.setKeySize(aSettings.algorithm.keySizeBits!!)
+                        val digest = when (aSettings.algorithm.hashAlgorithm) {
+                            Algorithm.SHA256 -> KeyProperties.DIGEST_SHA256
+                            Algorithm.SHA384 -> KeyProperties.DIGEST_SHA384
+                            Algorithm.SHA512 -> KeyProperties.DIGEST_SHA512
+                            else -> throw IllegalArgumentException("Unsupported hash algorithm ${aSettings.algorithm.hashAlgorithm}")
+                        }
+                        builder.setDigests(digest)
+                        val padding = when (aSettings.algorithm) {
+                            Algorithm.RS256_2048, Algorithm.RS256_3072, Algorithm.RS256_4096,
+                            Algorithm.RS384_3072, Algorithm.RS384_4096,
+                            Algorithm.RS512_4096 -> KeyProperties.SIGNATURE_PADDING_RSA_PKCS1
+                            Algorithm.PS256_2048, Algorithm.PS256_3072, Algorithm.PS256_4096,
+                            Algorithm.PS384_3072, Algorithm.PS384_4096,
+                            Algorithm.PS512_4096 -> KeyProperties.SIGNATURE_PADDING_RSA_PSS
+                            else -> throw IllegalArgumentException("Unsupported RSA algorithm ${aSettings.algorithm}")
+                        }
+                        builder.setSignaturePaddings(padding)
+                    } else if (isMlDsa) {
+                        builder.setDigests(KeyProperties.DIGEST_NONE)
+                    } else {
+                        when (aSettings.algorithm.curve) {
+                            EcCurve.P256 -> builder.setDigests(KeyProperties.DIGEST_SHA256)
+                            EcCurve.ED25519 -> {
+                                builder.setAlgorithmParameterSpec(ECGenParameterSpec("ed25519"))
+                                // Ed25519 hashes internally; the keystore op must be authorized for
+                                // DIGEST_NONE or signing fails with "Keystore operation failed".
+                                builder.setDigests(KeyProperties.DIGEST_NONE)
+                            }
+                            EcCurve.X25519 -> builder.setAlgorithmParameterSpec(ECGenParameterSpec("x25519"))
+                            else -> throw IllegalArgumentException("Curve is not supported")
+                        }
+                    }
+                }
+                if (aSettings.userAuthenticationRequired) {
+                    val keyguardManager =
+                        applicationContext.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                    if (!keyguardManager.isDeviceSecure) {
+                        throw ScreenLockRequiredException(
+                            "Screen lock must be set up to create keys with user authentication"
+                        )
+                    }
+                    builder.setUserAuthenticationRequired(true)
+                    val timeoutMillis = aSettings.userAuthenticationTimeout.inWholeMilliseconds
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val userAuthenticationTypes = aSettings.userAuthenticationTypes
+                        var type = 0
+                        if (userAuthenticationTypes.contains(UserAuthenticationType.LSKF)) {
+                            type = type or KeyProperties.AUTH_DEVICE_CREDENTIAL
+                        }
+                        if (userAuthenticationTypes.contains(UserAuthenticationType.BIOMETRIC)) {
+                            type = type or KeyProperties.AUTH_BIOMETRIC_STRONG
+                        }
+                        if (timeoutMillis == 0L) {
+                            builder.setUserAuthenticationParameters(0, type)
+                        } else {
+                            val timeoutSeconds = (timeoutMillis / 1000).coerceAtLeast(1).toInt()
+                            builder.setUserAuthenticationParameters(timeoutSeconds, type)
+                        }
+                    } else {
+                        if (timeoutMillis == 0L) {
+                            @Suppress("DEPRECATION")
+                            builder.setUserAuthenticationValidityDurationSeconds(-1)
+                        } else {
+                            val timeoutSeconds = (timeoutMillis / 1000).coerceAtLeast(1).toInt()
+                            @Suppress("DEPRECATION")
+                            builder.setUserAuthenticationValidityDurationSeconds(timeoutSeconds)
+                        }
+                    }
+                    builder.setInvalidatedByBiometricEnrollment(aSettings.invalidatedByBiometricEnrollment)
+                }
+                if (aSettings.useStrongBox) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        builder.setIsStrongBoxBacked(true)
+                    }
+                }
+                if (aSettings.attestKeyAlias != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        builder.setAttestKeyAlias(aSettings.attestKeyAlias)
+                    }
+                }
+                builder.setAttestationChallenge(aSettings.attestationChallenge.toByteArray())
+                if (aSettings.validFrom != null) {
+                    val notBefore = Date(aSettings.validFrom.toEpochMilliseconds())
+                    val notAfter = Date(aSettings.validUntil!!.toEpochMilliseconds())
+                    builder.setKeyValidityStart(notBefore)
+                    builder.setCertificateNotBefore(notBefore)
+                    builder.setKeyValidityEnd(notAfter)
+                    builder.setCertificateNotAfter(notAfter)
+                }
+                kpg.initialize(builder.build())
+                kpg.generateKeyPair()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                throw IllegalStateException("Error creating key", e)
             }
-            ks.getCertificateChain(newKeyAlias).forEach { certificate ->
-                attestationCerts.add(X509Cert(ByteString(certificate.encoded)))
+
+            val attestationCerts = mutableListOf<X509Cert>()
+            try {
+                val ks = KeyStore.getInstance("AndroidKeyStore")
+                withContext(Dispatchers.IO) {
+                    ks.load(null)
+                }
+                ks.getCertificateChain(newKeyAlias).forEach { certificate ->
+                    attestationCerts.add(X509Cert(ByteString(certificate.encoded)))
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                throw IllegalStateException(e)
             }
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            throw IllegalStateException(e)
+            //Logger.d(TAG, "EC key with alias '$alias' created")
+            saveKeyMetadata(newKeyAlias, aSettings, X509CertChain(attestationCerts))
+            return getKeyInfo(newKeyAlias)
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                try {
+                    deleteKey(newKeyAlias)
+                } catch (cleanupError: Throwable) {
+                    t.addSuppressed(cleanupError)
+                }
+            }
+            throw t
         }
-        //Logger.d(TAG, "EC key with alias '$alias' created")
-        saveKeyMetadata(newKeyAlias, aSettings, X509CertChain(attestationCerts))
-        return getKeyInfo(newKeyAlias)
     }
 
     /**
@@ -425,101 +436,116 @@ class AndroidKeystoreSecureArea private constructor(
         storageTable.delete(existingAlias, partitionId)
         storageTable.insert(existingAlias, ByteString(), partitionId)
 
-        val ks = KeyStore.getInstance("AndroidKeyStore")
-        withContext(Dispatchers.IO) {
-            ks.load(null)
-        }
-        // getKey() rather than getEntry(): getEntry() builds a PrivateKeyEntry that rejects
-        // Curve25519 keys on some devices (b/282063229); see loadKeyIgnoreKeyInvalidated.
-        val privateKey = (ks.getKey(existingAlias, null) as? PrivateKey)
-            ?: throw IllegalArgumentException("A key with this alias doesn't exist")
-
-        val keyInfo = try {
-            // "EdDSA" has no dedicated AndroidKeyStore factory; fall back to "EC" for Curve25519.
-            val factory = try {
-                KeyFactory.getInstance(privateKey.algorithm, "AndroidKeyStore")
-            } catch (e: NoSuchAlgorithmException) {
-                KeyFactory.getInstance("EC", "AndroidKeyStore")
-            }
-            factory.getKeySpec(privateKey, KeyInfo::class.java)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            throw IllegalStateException("Given key is not an Android Keystore key", e)
-        }
-
-        // Need to generate the data which getKeyInfo() reads from disk.
-        val settingsBuilder =
-            AndroidKeystoreCreateKeySettings.Builder(buildByteString {})
-
-        // attestation
-        val attestationCerts = mutableListOf<X509Cert>()
         try {
-            val keyStore = KeyStore.getInstance("AndroidKeyStore")
+            val ks = KeyStore.getInstance("AndroidKeyStore")
             withContext(Dispatchers.IO) {
-                keyStore.load(null)
+                ks.load(null)
             }
-            keyStore.getCertificateChain(existingAlias).forEach { certificate ->
-                attestationCerts.add(X509Cert(ByteString(certificate.encoded)))
-            }
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            throw IllegalStateException(e)
-        }
+            // getKey() rather than getEntry(): getEntry() builds a PrivateKeyEntry that rejects
+            // Curve25519 keys on some devices (b/282063229); see loadKeyIgnoreKeyInvalidated.
+            val privateKey = (ks.getKey(existingAlias, null) as? PrivateKey)
+                ?: throw IllegalArgumentException("A key with this alias doesn't exist")
 
-        // algorithm
-        if (privateKey.algorithm == "RSA") {
-            val keySize = keyInfo.keySize
-            val isPss = keyInfo.signaturePaddings.contains(KeyProperties.SIGNATURE_PADDING_RSA_PSS)
-            val alg = when (keySize) {
-                3072 -> if (isPss) Algorithm.PS256_3072 else Algorithm.RS256_3072
-                4096 -> if (isPss) Algorithm.PS256_4096 else Algorithm.RS256_4096
-                else -> if (isPss) Algorithm.PS256_2048 else Algorithm.RS256_2048
+            val keyInfo = try {
+                // "EdDSA" has no dedicated AndroidKeyStore factory; fall back to "EC" for Curve25519.
+                val factory = try {
+                    KeyFactory.getInstance(privateKey.algorithm, "AndroidKeyStore")
+                } catch (e: NoSuchAlgorithmException) {
+                    KeyFactory.getInstance("EC", "AndroidKeyStore")
+                }
+                factory.getKeySpec(privateKey, KeyInfo::class.java)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                throw IllegalStateException("Given key is not an Android Keystore key", e)
             }
-            settingsBuilder.setAlgorithm(alg)
-        } else if (privateKey.algorithm == "ML-DSA-65") {
-            settingsBuilder.setAlgorithm(Algorithm.ML_DSA_65)
-        } else if (privateKey.algorithm == "ML-DSA-87") {
-            settingsBuilder.setAlgorithm(Algorithm.ML_DSA_87)
-        } else if (privateKey.algorithm == "ML-DSA-44") {
-            settingsBuilder.setAlgorithm(Algorithm.ML_DSA_44)
-        } else {
-            val ksPurposes = keyInfo.purposes
-            if (ksPurposes and KeyProperties.PURPOSE_SIGN != 0) {
-                settingsBuilder.setAlgorithm(Algorithm.ESP256)
+
+            // Need to generate the data which getKeyInfo() reads from disk.
+            val settingsBuilder =
+                AndroidKeystoreCreateKeySettings.Builder(buildByteString {})
+
+            // attestation
+            val attestationCerts = mutableListOf<X509Cert>()
+            try {
+                val keyStore = KeyStore.getInstance("AndroidKeyStore")
+                withContext(Dispatchers.IO) {
+                    keyStore.load(null)
+                }
+                keyStore.getCertificateChain(existingAlias).forEach { certificate ->
+                    attestationCerts.add(X509Cert(ByteString(certificate.encoded)))
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                throw IllegalStateException(e)
             }
-            if (ksPurposes and KeyProperties.PURPOSE_AGREE_KEY != 0) {
-                settingsBuilder.setAlgorithm(Algorithm.ECDH_P256)
+
+            // algorithm
+            if (privateKey.algorithm == "RSA") {
+                val keySize = keyInfo.keySize
+                val isPss = keyInfo.signaturePaddings.contains(KeyProperties.SIGNATURE_PADDING_RSA_PSS)
+                val alg = when (keySize) {
+                    3072 -> if (isPss) Algorithm.PS256_3072 else Algorithm.RS256_3072
+                    4096 -> if (isPss) Algorithm.PS256_4096 else Algorithm.RS256_4096
+                    else -> if (isPss) Algorithm.PS256_2048 else Algorithm.RS256_2048
+                }
+                settingsBuilder.setAlgorithm(alg)
+            } else if (privateKey.algorithm == "ML-DSA-65") {
+                settingsBuilder.setAlgorithm(Algorithm.ML_DSA_65)
+            } else if (privateKey.algorithm == "ML-DSA-87") {
+                settingsBuilder.setAlgorithm(Algorithm.ML_DSA_87)
+            } else if (privateKey.algorithm == "ML-DSA-44") {
+                settingsBuilder.setAlgorithm(Algorithm.ML_DSA_44)
+            } else {
+                val ksPurposes = keyInfo.purposes
+                if (ksPurposes and KeyProperties.PURPOSE_SIGN != 0) {
+                    settingsBuilder.setAlgorithm(Algorithm.ESP256)
+                }
+                if (ksPurposes and KeyProperties.PURPOSE_AGREE_KEY != 0) {
+                    settingsBuilder.setAlgorithm(Algorithm.ECDH_P256)
+                }
             }
-        }
 
-        // useStrongBox
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            settingsBuilder.setUseStrongBox(keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX)
-        }
+            // useStrongBox
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                settingsBuilder.setUseStrongBox(keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX)
+            }
 
-        // attestKeyAlias - not available in KeyInfo
+            // attestKeyAlias - not available in KeyInfo
 
-        // userAuthentication*
-        val userAuthenticationTypes = mutableSetOf<UserAuthenticationType>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val ksAuthType = keyInfo.userAuthenticationType
-            if (ksAuthType and KeyProperties.AUTH_DEVICE_CREDENTIAL != 0) {
+            // userAuthentication*
+            val userAuthenticationTypes = mutableSetOf<UserAuthenticationType>()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val ksAuthType = keyInfo.userAuthenticationType
+                if (ksAuthType and KeyProperties.AUTH_DEVICE_CREDENTIAL != 0) {
+                    userAuthenticationTypes.add(UserAuthenticationType.LSKF)
+                }
+                if (ksAuthType and KeyProperties.AUTH_BIOMETRIC_STRONG != 0) {
+                    userAuthenticationTypes.add(UserAuthenticationType.BIOMETRIC)
+                }
+            } else {
                 userAuthenticationTypes.add(UserAuthenticationType.LSKF)
-            }
-            if (ksAuthType and KeyProperties.AUTH_BIOMETRIC_STRONG != 0) {
                 userAuthenticationTypes.add(UserAuthenticationType.BIOMETRIC)
             }
-        } else {
-            userAuthenticationTypes.add(UserAuthenticationType.LSKF)
-            userAuthenticationTypes.add(UserAuthenticationType.BIOMETRIC)
+            settingsBuilder.setUserAuthenticationRequired(
+                keyInfo.isUserAuthenticationRequired,
+                keyInfo.userAuthenticationValidityDurationSeconds.seconds,
+                userAuthenticationTypes
+            )
+            settingsBuilder.setInvalidatedByBiometricEnrollment(
+                keyInfo.isUserAuthenticationRequired && keyInfo.isInvalidatedByBiometricEnrollment
+            )
+            saveKeyMetadata(existingAlias, settingsBuilder.build(), X509CertChain(attestationCerts))
+            Logger.d(TAG, "Existing key with alias '$existingAlias' created")
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                keyCache.remove(existingAlias)
+                try {
+                    storageTable.delete(existingAlias, partitionId)
+                } catch (cleanupError: Throwable) {
+                    t.addSuppressed(cleanupError)
+                }
+            }
+            throw t
         }
-        settingsBuilder.setUserAuthenticationRequired(
-            keyInfo.isUserAuthenticationRequired,
-            keyInfo.userAuthenticationValidityDurationSeconds.seconds,
-            userAuthenticationTypes
-        )
-        saveKeyMetadata(existingAlias, settingsBuilder.build(), X509CertChain(attestationCerts))
-        Logger.d(TAG, "Existing key with alias '$existingAlias' created")
     }
 
     private data class CachedKeyEntry(
@@ -538,15 +564,15 @@ class AndroidKeystoreSecureArea private constructor(
             withContext(Dispatchers.IO) {
                 ks.load(null)
             }
-            if (!ks.containsAlias(alias)) {
+            if (ks.containsAlias(alias)) {
+                ks.deleteEntry(alias)
+            } else {
                 Logger.w(TAG, "Key with alias '$alias' doesn't exist")
-                return
             }
-            ks.deleteEntry(alias)
             storageTable.delete(alias, partitionId)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            throw IllegalStateException( e)
+            throw IllegalStateException(e)
         }
         Logger.d(TAG, "EC key with alias '$alias' deleted")
     }
@@ -750,6 +776,28 @@ class AndroidKeystoreSecureArea private constructor(
             keyCache.computeIfPresent(alias) { _, existing -> existing.copy(privateKey = null) }
             return true
         }
+        if (entry.metadata.userAuthenticationRequired && entry.metadata.invalidatedByBiometricEnrollment) {
+            try {
+                if (entry.metadata.algorithm.isSigning) {
+                    val s = JavaSignature.getInstance(getSignatureAlgorithmName(entry.metadata.algorithm))
+                    s.initSign(livePrivateKey)
+                } else if (entry.metadata.algorithm.isKeyAgreement) {
+                    val ka = KeyAgreement.getInstance("ECDH", "AndroidKeyStore")
+                    ka.init(livePrivateKey)
+                }
+            } catch (_: KeyPermanentlyInvalidatedException) {
+                keyCache.computeIfPresent(alias) { _, existing -> existing.copy(privateKey = null) }
+                return true
+            } catch (_: UserNotAuthenticatedException) {
+                return false
+            } catch (e: InvalidKeyException) {
+                if (e.cause is KeyPermanentlyInvalidatedException) {
+                    keyCache.computeIfPresent(alias) { _, existing -> existing.copy(privateKey = null) }
+                    return true
+                }
+                return false
+            }
+        }
         return false
     }
 
@@ -839,6 +887,7 @@ class AndroidKeystoreSecureArea private constructor(
                 keyMetadata.userAuthenticationTimeoutMillis.milliseconds,
                 userAuthenticationTypes,
                 keyMetadata.useStrongBox,
+                keyMetadata.invalidatedByBiometricEnrollment,
                 validFrom,
                 validUntil
             )
@@ -867,7 +916,8 @@ class AndroidKeystoreSecureArea private constructor(
             userAuthenticationRequired = settings.userAuthenticationRequired,
             userAuthenticationTimeoutMillis = settings.userAuthenticationTimeout.inWholeMilliseconds,
             useStrongBox = settings.useStrongBox,
-            attestation = attestation
+            attestation = attestation,
+            invalidatedByBiometricEnrollment = settings.invalidatedByBiometricEnrollment,
         )
         storageTable.update(alias, ByteString(keyMetadata.toCbor()), partitionId)
     }

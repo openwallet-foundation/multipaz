@@ -152,6 +152,10 @@ internal class L2CAPServer(val listener: Listener) {
                     reportPeerDisconnected()
                     break
                 }
+                if (length == 0U || length > MAX_L2CAP_MESSAGE_BYTES) {
+                    reportError(Error("Rejected L2CAP message length $length"))
+                    break
+                }
                 val message = inputStream.readNOctets(length)
                 reportMessageReceived(message)
             } catch (e: IOException) {

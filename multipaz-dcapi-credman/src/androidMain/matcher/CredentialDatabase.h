@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <set>
 
 //#include "Request.h"
 struct Request;
@@ -69,6 +70,10 @@ struct Credential {
     // Maps from claimName to displayName when omitClaims is true.
     std::map<std::string, std::string> claimDisplayNames;
 
+    // Array wildcard paths (e.g. "nationalities.null") exported for JSON credentials.
+    std::set<std::string> wildcardPaths;
+    bool hasWildcardPathsMetadata = false;
+
     // The text of the one field shown when a request names no claim to show, or the empty
     // string to use the default text.
     std::string noClaimsRequestedText;
@@ -97,7 +102,9 @@ struct Credential {
         bool omitClaims_ = false,
         std::map<std::string, std::string> claimDisplayNames_ = {},
         std::string noClaimsRequestedText_ = "",
-        bool keyBound_ = true
+        bool keyBound_ = true,
+        std::set<std::string> wildcardPaths_ = {},
+        bool hasWildcardPathsMetadata_ = false
     ) : title(std::move(title_)),
         subtitle(std::move(subtitle_)),
         bitmap(std::move(bitmap_)),
@@ -115,9 +122,14 @@ struct Credential {
         omitClaims(omitClaims_),
         keyBound(keyBound_),
         claimDisplayNames(std::move(claimDisplayNames_)),
+        wildcardPaths(std::move(wildcardPaths_)),
+        hasWildcardPathsMetadata(hasWildcardPathsMetadata_),
         noClaimsRequestedText(std::move(noClaimsRequestedText_)) {}
 
-    std::string lookupClaimDisplayName(const std::vector<std::string>& path) const;
+    std::string lookupClaimDisplayName(
+        const std::vector<std::string>& path,
+        const std::vector<bool>& pathIsWildcard = {}
+    ) const;
 
     Claim* findMatchingClaim(const DcqlRequestedClaim& claim);
 

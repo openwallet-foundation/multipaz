@@ -1,5 +1,9 @@
 package org.multipaz.securearea.cloud
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.DateTimePeriod
@@ -38,17 +42,23 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.crypto.buildX509Cert
 import org.multipaz.device.AndroidKeystoreSecurityLevel
+import org.multipaz.device.DeviceAttestationAndroid
+import org.multipaz.device.DeviceAttestationSoftware
 import org.multipaz.device.DeviceCheck
+import org.multipaz.device.toCbor
 import org.multipaz.rpc.auth.ClientRegistrationStub
 import org.multipaz.rpc.handler.RpcAuthClientSession
+import org.multipaz.rpc.handler.RpcAuthInspectorAssertion
 import org.multipaz.rpc.handler.RpcAuthIssuerAssertion
 import org.multipaz.rpc.handler.RpcDispatcher
 import org.multipaz.rpc.handler.RpcDispatcherAuth
 import org.multipaz.rpc.handler.RpcNotifier
 import org.multipaz.securearea.KeyAttestation
 import org.multipaz.securearea.software.SoftwareSecureArea
+import org.multipaz.storage.Storage
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import java.security.Security
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
@@ -470,5 +480,165 @@ class CloudSecureAreaProtocolTest {
         assertArrayEquals(sharedSecret2.encoded, sharedSecret1.toByteArray())
         sharedSecret2.close()
         otherKeyPair.close()
+    }
+
+    @Test
+    fun testValidateLocalKeyAttestationFailClosedAndBinding() = runTest {
+        val server = createServer()
+        val now = Clock.System.now()
+        val key = Crypto.createEcPrivateKey(EcCurve.P256)
+        val dummyCert = X509Cert.Builder(
+            publicKey = key.publicKey,
+            signingKey = AsymmetricKey.anonymous(key),
+            serialNumber = ASN1Integer(1L),
+            subject = X500Name.fromName("CN=Test"),
+            issuer = X500Name.fromName("CN=Test"),
+            validFrom = now,
+            validUntil = now + 30.days
+        ).build()
+        val storage = server.environment.getInterface(Storage::class)!!
+        val clientTable = storage.getTable(RpcAuthInspectorAssertion.rpcClientTableSpec)
+        clientTable.insert(
+            key = "android-client",
+            data = ByteString(DeviceAttestationAndroid(X509CertChain(listOf(dummyCert))).toCbor())
+        )
+        clientTable.insert(
+            key = "software-client",
+            data = ByteString(DeviceAttestationSoftware(key.publicKey).toCbor())
+        )
+
+        val config = CloudKeyConfiguration(
+            algorithm = Algorithm.ESP256,
+            validFrom = now,
+            validUntil = now + 30.days,
+            passphraseRequired = false,
+            userAuthenticationRequired = false,
+            userAuthenticationTypes = emptySet(),
+            challenge = ByteString(1, 2, 3)
+        )
+
+        // Android client without certChain is rejected
+        try {
+            withContext(server.environment) {
+                server.validateLocalKeyAttestation(
+                    clientId = "android-client",
+                    localKeyAttestation = KeyAttestation(key.publicKey, null),
+                    cloudChallenge = ByteString(4, 5, 6),
+                    config = config
+                )
+            }
+            fail("Expected IllegalStateException")
+        } catch (_: IllegalStateException) {
+            // Expected
+        }
+
+        // Software client is rejected when allowSoftwareAttestation == false
+        val strictServer = CloudSecureAreaServer(
+            serverSecureAreaBoundKey = SecretKey(Crypto.secureRandom.nextBytes(32)),
+            attestationKey = server.attestationKey,
+            allowSoftwareAttestation = false,
+            storage = storage
+        )
+        try {
+            withContext(strictServer.environment) {
+                strictServer.validateLocalKeyAttestation(
+                    clientId = "software-client",
+                    localKeyAttestation = KeyAttestation(key.publicKey, null),
+                    cloudChallenge = ByteString(4, 5, 6),
+                    config = config
+                )
+            }
+            fail("Expected IllegalStateException")
+        } catch (_: IllegalStateException) {
+            // Expected
+        }
+    }
+
+    @Test
+    fun testConcurrentPassphraseAttemptsSerialized() = runTest {
+        val delegate = SimplePassphraseFailureEnforcer(
+            lockoutNumFailedAttempts = 3,
+            lockoutDuration = 1.minutes,
+            clockFunction = { Instant.fromEpochMilliseconds(50_000) }
+        )
+        val slowEnforcer = object : PassphraseFailureEnforcer {
+            override fun recordFailedPassphraseAttempt(clientId: String) {
+                Thread.sleep(20)
+                delegate.recordFailedPassphraseAttempt(clientId)
+            }
+
+            override fun isLockedOut(clientId: String): Duration? = delegate.isLockedOut(clientId)
+        }
+        val now = Clock.System.now()
+        val rootPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val rootKey = AsymmetricKey.anonymous(rootPrivateKey)
+        val rootCert = buildX509Cert(
+            publicKey = rootKey.publicKey,
+            signingKey = rootKey,
+            serialNumber = ASN1Integer(1L),
+            subject = X500Name.fromName("CN=CSA Root"),
+            issuer = X500Name.fromName("CN=CSA Root"),
+            validFrom = now,
+            validUntil = now + 30.days
+        ) {
+            includeSubjectKeyIdentifier()
+            setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
+            setBasicConstraints(true, 1)
+        }
+        val signingKey = AsymmetricKey.X509CertifiedExplicit(
+            privateKey = rootPrivateKey,
+            certChain = X509CertChain(listOf(rootCert))
+        )
+        val server = CloudSecureAreaServer(
+            serverSecureAreaBoundKey = SecretKey(Crypto.secureRandom.nextBytes(32)),
+            attestationKey = signingKey,
+            passphraseFailureEnforcer = slowEnforcer,
+            allowSoftwareAttestation = true
+        )
+
+        val secureArea = SoftwareSecureArea.create(EphemeralStorage())
+        val regStub = ClientRegistrationStub("client_registration", server.dispatcher, RpcNotifier.SILENT)
+        val challenge = regStub.challenge()
+        val devAttest = DeviceCheck.generateAttestation(secureArea, challenge)
+        val clientId = regStub.register(devAttest.deviceAttestation)
+        val authDispatcher = RpcDispatcherAuth(
+            server.dispatcher,
+            RpcAuthIssuerAssertion(clientId, secureArea, devAttest.deviceAttestationId)
+        )
+        val registeredStubCbor = withContext(RpcAuthClientSession()) {
+            val stub = CloudSecureAreaProtocolStub("cloud_secure_area", authDispatcher, RpcNotifier.SILENT)
+            stub.register("correct-passphrase")
+            stub.toCbor()
+        }
+
+        val wrongCount = AtomicInteger(0)
+        val lockoutCount = AtomicInteger(0)
+        withContext(Dispatchers.Default) {
+            coroutineScope {
+                List(10) {
+                    async {
+                        val session = RpcAuthClientSession()
+                        withContext(session) {
+                            val stub = CloudSecureAreaProtocolStub.fromCbor(
+                                registeredStubCbor,
+                                authDispatcher,
+                                RpcNotifier.SILENT
+                            )
+                            try {
+                                stub.checkPassphrase("wrong-passphrase")
+                                fail("Expected wrong passphrase or lockout exception")
+                            } catch (_: CloudWrongPassphraseException) {
+                                wrongCount.incrementAndGet()
+                            } catch (_: CloudTooManyPassphraseAttemptsException) {
+                                lockoutCount.incrementAndGet()
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+
+        assertEquals(3, wrongCount.get())
+        assertEquals(7, lockoutCount.get())
     }
 }

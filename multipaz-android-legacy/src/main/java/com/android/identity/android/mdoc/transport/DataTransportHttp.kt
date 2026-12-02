@@ -28,10 +28,9 @@ import com.android.volley.Response
 import com.android.volley.toolbox.HttpHeaderParser
 import com.android.volley.toolbox.Volley
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodHttp
-import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
@@ -77,30 +76,52 @@ class DataTransportHttp(
             throw IllegalArgumentException("inputStream cannot be null")
         }
 
-        val reader = BufferedReader(InputStreamReader(inputStream))
         var contentLength = -1
+        var headerLines = 0
+        var headerBytes = 0
 
         try {
             while (true) {
-                val line = reader.readLine() ?: break
+                val line = readBoundedHeaderLine(inputStream, MAX_HTTP_HEADER_BYTES - headerBytes)
+                    ?: if (headerLines == 0) {
+                        return ByteArray(0)
+                    } else {
+                        throw IOException("Unexpected end of HTTP headers")
+                    }
+                headerLines += 1
+                headerBytes += line.length + 2
+                if (headerLines > MAX_HTTP_HEADER_LINES || headerBytes > MAX_HTTP_HEADER_BYTES) {
+                    throw IOException("HTTP headers exceed maximum allowed size")
+                }
                 if (line.lowercase().startsWith("content-length:")) {
                     val lengthStr = line.substring(15).trim()
-                    contentLength = lengthStr.toIntOrNull() ?: continue
+                    val parsedLength = lengthStr.toIntOrNull()
+                        ?: throw IOException("Invalid Content-Length header")
+                    if (parsedLength < 0 || parsedLength > MAX_MESSAGE_SIZE) {
+                        throw IOException("Content-Length out of range: $parsedLength")
+                    }
+                    if (contentLength != -1 && contentLength != parsedLength) {
+                        throw IOException("Conflicting Content-Length headers")
+                    }
+                    contentLength = parsedLength
                 }
-                if (line.isEmpty() && contentLength >= 0) {
+                if (line.isEmpty()) {
+                    if (contentLength < 0) {
+                        throw IOException("Missing Content-Length header")
+                    }
                     if (contentLength > MAX_MESSAGE_SIZE) {
                         throw IOException("Content length exceeds MAX_MESSAGE_SIZE")
                     }
-                    val charArray = CharArray(contentLength)
-                    var charsRead = 0
-                    while (charsRead < contentLength) {
-                        val readChars = reader.read(charArray, charsRead, contentLength - charsRead)
-                        if (readChars == -1) { // End of stream reached before reading all characters
+                    val data = ByteArray(contentLength)
+                    var bytesRead = 0
+                    while (bytesRead < contentLength) {
+                        val readBytes = inputStream.read(data, bytesRead, contentLength - bytesRead)
+                        if (readBytes == -1) {
                             throw IOException("Unexpected end of stream")
                         }
-                        charsRead += readChars
+                        bytesRead += readBytes
                     }
-                    return String(charArray, 0, charsRead).toByteArray()
+                    return data
                 }
             }
         } catch (e: IOException) {
@@ -369,6 +390,45 @@ Content-Type: application/cbor
 
         // The maximum message size we support.
         private const val MAX_MESSAGE_SIZE = 16 * 1024 * 1024
+        private const val MAX_HTTP_HEADER_LINES = 128
+        private const val MAX_HTTP_HEADER_BYTES = 16 * 1024
+
+        internal fun readBoundedHeaderLine(inputStream: InputStream, maxBytes: Int): String? {
+            if (maxBytes <= 0) {
+                throw IOException("HTTP header exceeds maximum allowed size")
+            }
+            val bytes = ByteArrayOutputStream()
+            var totalRead = 0
+            while (true) {
+                val b = inputStream.read()
+                if (b == -1) {
+                    if (totalRead == 0) {
+                        return null
+                    }
+                    val raw = bytes.toByteArray()
+                    val len = if (raw.isNotEmpty() && raw[raw.size - 1] == '\r'.code.toByte()) {
+                        raw.size - 1
+                    } else {
+                        raw.size
+                    }
+                    return String(raw, 0, len, Charsets.US_ASCII)
+                }
+                totalRead += 1
+                if (totalRead > maxBytes) {
+                    throw IOException("HTTP header exceeds maximum allowed size")
+                }
+                if (b == '\n'.code) {
+                    val raw = bytes.toByteArray()
+                    val len = if (raw.isNotEmpty() && raw[raw.size - 1] == '\r'.code.toByte()) {
+                        raw.size - 1
+                    } else {
+                        raw.size
+                    }
+                    return String(raw, 0, len, Charsets.US_ASCII)
+                }
+                bytes.write(b)
+            }
+        }
         @Suppress("deprecation")
         private fun getWifiIpAddress(context: Context): String {
             val wifiManager = context.getSystemService(

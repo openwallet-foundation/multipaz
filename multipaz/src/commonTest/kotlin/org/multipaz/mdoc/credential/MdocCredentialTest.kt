@@ -16,6 +16,7 @@
 package org.multipaz.mdoc.credential
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.credential.CredentialLoader
 import org.multipaz.crypto.Algorithm
 import org.multipaz.document.DocumentStore
@@ -26,12 +27,17 @@ import org.multipaz.securearea.SecureArea
 import org.multipaz.securearea.SecureAreaRepository
 import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.securearea.software.SoftwareSecureArea
+import org.multipaz.storage.Storage
+import org.multipaz.storage.StorageTable
+import org.multipaz.storage.StorageTableSpec
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 class MdocCredentialTest {
     private lateinit var credentialLoader: CredentialLoader
@@ -86,6 +92,84 @@ class MdocCredentialTest {
         val credentials = document.getCredentials()
         // assert that document credentials contain all original credentials
         assertTrue(credentials.containsAll(originalCredentials))
+    }
+
+    private class FailOnNthCredentialInsertStorage(
+        private val delegate: Storage,
+        private val failOnInsertNumber: Int,
+    ) : Storage by delegate {
+        private var credentialInsertCount = 0
+        var keyTable: StorageTable? = null
+            private set
+
+        override suspend fun getTable(spec: StorageTableSpec): StorageTable {
+            val table = delegate.getTable(spec)
+            if (spec.name == "SoftwareSecureArea") {
+                keyTable = table
+            }
+            if (spec.name != "Credentials") {
+                return table
+            }
+            return object : StorageTable by table {
+                override suspend fun insert(
+                    key: String?,
+                    data: ByteString,
+                    partitionId: String?,
+                    expiration: Instant
+                ): String {
+                    credentialInsertCount += 1
+                    if (credentialInsertCount == failOnInsertNumber) {
+                        throw IllegalStateException("Simulated credential storage failure")
+                    }
+                    return table.insert(key, data, partitionId, expiration)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun testCreateAndCreateBatchRollBackKeysOnFailure() = runTest {
+        // Single credential create() rollback when addToDocument() fails.
+        val singleFailStorage = FailOnNthCredentialInsertStorage(EphemeralStorage(), failOnInsertNumber = 1)
+        val singleSa = SoftwareSecureArea.create(singleFailStorage)
+        val singleStore = buildDocumentStore(
+            storage = singleFailStorage,
+            secureAreaRepository = SecureAreaRepository.Builder().add(singleSa).build(),
+        ) {}
+        val singleDoc = singleStore.createDocument()
+        assertFailsWith<IllegalStateException> {
+            KeyBoundMdocCredential.create(
+                document = singleDoc,
+                asReplacementForIdentifier = null,
+                domain = "domain",
+                secureArea = singleSa,
+                docType = "org.iso.18013.5.1.mDL",
+                createKeySettings = CreateKeySettings(),
+            )
+        }
+        assertTrue(singleDoc.getCredentials().isEmpty())
+        assertTrue(singleFailStorage.keyTable!!.enumerate().isEmpty())
+
+        // Batch createBatch() rollback when attaching the 2nd of 3 credentials fails.
+        val batchFailStorage = FailOnNthCredentialInsertStorage(EphemeralStorage(), failOnInsertNumber = 2)
+        val batchSa = SoftwareSecureArea.create(batchFailStorage)
+        val batchStore = buildDocumentStore(
+            storage = batchFailStorage,
+            secureAreaRepository = SecureAreaRepository.Builder().add(batchSa).build(),
+        ) {}
+        val batchDoc = batchStore.createDocument()
+        assertFailsWith<IllegalStateException> {
+            KeyBoundMdocCredential.createBatch(
+                numberOfCredentials = 3,
+                document = batchDoc,
+                domain = "domain",
+                secureArea = batchSa,
+                docType = "org.iso.18013.5.1.mDL",
+                createKeySettings = CreateKeySettings(),
+            )
+        }
+        assertTrue(batchDoc.getCredentials().isEmpty())
+        assertTrue(batchFailStorage.keyTable!!.enumerate().isEmpty())
     }
 
     /**

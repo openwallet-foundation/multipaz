@@ -16,6 +16,8 @@
 package org.multipaz.securearea
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.SecretKey
@@ -97,11 +99,13 @@ interface SecureArea {
      * over all the keys may be returned. By default this doesn't happen but
      * can be requested by specific implementations through specializations of the [CreateKeySettings] class.
      *
-     * The default implementation just calls [createKey] in sequence without generating an OpenID4VCI attestation.
+     * The default implementation calls [createKey] in sequence without generating an OpenID4VCI attestation.
+     * On failure or cancellation, any keys already created in the batch are deleted on a best-effort basis
+     * before rethrowing.
      *
-     * @param numKeys number of keys to create.
+     * @param numKeys number of keys to create (must be non-negative).
      * @param createKeySettings the settings for the keys to create.
-     * @throws IllegalArgumentException if the underlying Secure Area Implementation
+     * @throws IllegalArgumentException if [numKeys] is negative or the underlying Secure Area implementation
      * does not support the requested creation settings, for example the algorithm or curve to use.
      */
     @Throws(
@@ -109,9 +113,23 @@ interface SecureArea {
         CancellationException::class
     )
     suspend fun batchCreateKey(numKeys: Int, createKeySettings: CreateKeySettings): BatchCreateKeyResult {
+        require(numKeys >= 0) { "numKeys must be non-negative: $numKeys" }
         val keyInfos = mutableListOf<KeyInfo>()
-        for (n in 1..numKeys) {
-            keyInfos.add(createKey(null, createKeySettings))
+        try {
+            for (n in 1..numKeys) {
+                keyInfos.add(createKey(null, createKeySettings))
+            }
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                for (keyInfo in keyInfos) {
+                    try {
+                        deleteKey(keyInfo.alias)
+                    } catch (cleanupError: Throwable) {
+                        t.addSuppressed(cleanupError)
+                    }
+                }
+            }
+            throw t
         }
         return BatchCreateKeyResult(
             keyInfos = keyInfos,

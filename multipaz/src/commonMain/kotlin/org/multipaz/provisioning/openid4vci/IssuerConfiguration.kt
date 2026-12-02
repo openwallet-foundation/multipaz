@@ -4,7 +4,6 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.Url
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -30,8 +29,36 @@ internal data class IssuerConfiguration(
     val notificationEndpoint: String?,
     val provisioningMetadata: ProvisioningMetadata,
     val authorizationServerUrls: List<String>,
-    val credentialConfigurations: Map<String, CredentialConfiguration>
+    val credentialConfigurations: Map<String, CredentialConfiguration>,
+    private val displayElements: Map<String, JsonObject> = emptyMap(),
 ) {
+    private val resolvedDisplayLock = Mutex()
+    private val resolvedDisplays = mutableMapOf<String, CredentialMetadata>()
+
+    suspend fun getCredentialMetadata(
+        configurationId: String,
+        httpClient: HttpClient,
+        clientPreferences: OpenID4VCIClientPreferences,
+    ): CredentialMetadata {
+        resolvedDisplayLock.withLock {
+            resolvedDisplays[configurationId]?.let { return it }
+        }
+        val base = provisioningMetadata.credentials[configurationId]
+            ?: throw IllegalStateException("Unknown credential configuration '$configurationId'")
+        val element = displayElements[configurationId] ?: return base
+        val resolvedDisplay = extractDisplay(
+            element = element,
+            httpClient = httpClient,
+            clientPreferences = clientPreferences,
+            fetchImages = true,
+        )
+        val updated = base.copy(display = resolvedDisplay)
+        resolvedDisplayLock.withLock {
+            resolvedDisplays[configurationId] = updated
+        }
+        return updated
+    }
+
     private data class CacheKey(
         val url: String,
         val clientPreferences: OpenID4VCIClientPreferences,
@@ -63,7 +90,9 @@ internal data class IssuerConfiguration(
             //  (https://github.com/openid/OpenID4VCI/pull/476). Remove once standardized/no longer needed.
             credentialIssuerMetadata: JsonObject? = null,
             clock: Clock = Clock.System,
+            selectedConfigurationId: String? = null,
         ): IssuerConfiguration {
+            validateHttpsUrl(url, "Issuer URL")
             val cacheKey = CacheKey(url, clientPreferences)
             if (credentialIssuerMetadata == null) {
                 val now = clock.now()
@@ -112,6 +141,7 @@ internal data class IssuerConfiguration(
                             "Issuer metadata: 'authorization_servers' elements must be non-empty strings"
                         )
                     }
+                    validateHttpsUrl(element.content, "Issuer metadata 'authorization_servers' entry")
                     element.content
                 }
             } else {
@@ -122,19 +152,16 @@ internal data class IssuerConfiguration(
                 throw IllegalStateException("Issuer metadata: 'credential_issuer' does not match server url")
             }
             val nonceEndpoint = credentialMetadata.stringOrNull("nonce_endpoint")
+            nonceEndpoint?.let { validateHttpsUrl(it, "Issuer metadata 'nonce_endpoint'") }
             val credentialEndpoint = credentialMetadata.string("credential_endpoint")
+            validateHttpsUrl(credentialEndpoint, "Issuer metadata 'credential_endpoint'")
             val notificationEndpoint = credentialMetadata.stringOrNull("notification_endpoint")
-            if (notificationEndpoint != null) {
-                when (Url(notificationEndpoint).protocol.name) {
-                    "https" -> Unit
-                    "http" -> Logger.w(
-                        TAG, "Issuer metadata: notification_endpoint should use HTTPS outside of local testing"
-                    )
-                    else -> throw IllegalStateException("Issuer metadata: notification_endpoint must use HTTP or HTTPS")
-                }
+            notificationEndpoint?.let {
+                validateHttpsUrl(it, "Issuer metadata 'notification_endpoint'")
             }
             val credentials = mutableMapOf<String, CredentialMetadata>()
             val credentialConfigurations = mutableMapOf<String, CredentialConfiguration>()
+            val displayElements = mutableMapOf<String, JsonObject>()
 
             val batchIssuance = credentialMetadata.objOrNull("batch_credential_issuance")
             val maxBatchSize = batchIssuance?.integer("batch_size") ?: 1
@@ -156,20 +183,24 @@ internal data class IssuerConfiguration(
                     Logger.e(TAG, "Unsupported key proof type", err)
                     continue
                 }
+                val configMetaElement = config.objOrNull("credential_metadata") ?: config
+                displayElements[id] = configMetaElement
+                val shouldFetchImages = selectedConfigurationId == null || id == selectedConfigurationId
                 credentialConfigurations[id] = CredentialConfiguration(
                     scope = config.stringOrNull("scope"),
                     useAndroidAttestation = useAndroidAttestation
                 )
                 credentials[id] = CredentialMetadata(
                     display = extractDisplay(
-                        element = config.objOrNull("credential_metadata") ?: config,
+                        element = configMetaElement,
                         httpClient = httpClient,
-                        clientPreferences = clientPreferences
+                        clientPreferences = clientPreferences,
+                        fetchImages = shouldFetchImages,
                     ),
                     format = format,
                     keyBindingType = keyProofType,
                     maxBatchSize = maxBatchSize,
-                    openID4VCIClaimDescriptions = extractClaims(config.objOrNull("credential_metadata") ?: config)
+                    openID4VCIClaimDescriptions = extractClaims(configMetaElement)
                 )
             }
 
@@ -186,8 +217,15 @@ internal data class IssuerConfiguration(
                 notificationEndpoint = notificationEndpoint,
                 provisioningMetadata = provisioningMetadata,
                 authorizationServerUrls = authorizationServerUrls,
-                credentialConfigurations = credentialConfigurations.toMap()
+                credentialConfigurations = credentialConfigurations.toMap(),
+                displayElements = displayElements.toMap(),
             )
+            if (selectedConfigurationId == null) {
+                issuerConfiguration.resolvedDisplays.putAll(credentials)
+            } else if (credentials.containsKey(selectedConfigurationId)) {
+                issuerConfiguration.resolvedDisplays[selectedConfigurationId] =
+                    credentials[selectedConfigurationId]!!
+            }
             // Never cache inline offer metadata; only well-known metadata fetched from the issuer may be cached.
             if (credentialIssuerMetadata == null) {
                 val cachedAt = clock.now()

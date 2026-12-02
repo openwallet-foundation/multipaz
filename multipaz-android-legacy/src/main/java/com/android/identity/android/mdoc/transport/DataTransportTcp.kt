@@ -118,10 +118,10 @@ class DataTransportTcp(
                 }
                 encodedHeader.order(ByteOrder.BIG_ENDIAN)
                 val dataLen = encodedHeader.getInt(4)
-                if (dataLen > MAX_MESSAGE_SIZE) {
+                if (dataLen <= 0 || dataLen > MAX_MESSAGE_SIZE) {
                     // This is mostly to avoid clients trying to fool us into e.g. allocating and
                     // reading 2 GiB worth of data.
-                    errorToReport = Error("Maximum message size exceeded")
+                    errorToReport = Error("Invalid message size: $dataLen")
                     break
                 }
                 val data = readBytes(inputStream, dataLen)

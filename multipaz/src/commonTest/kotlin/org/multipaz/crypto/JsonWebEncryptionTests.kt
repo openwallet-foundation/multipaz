@@ -512,5 +512,26 @@ class JsonWebEncryptionTests {
         assertFailsWith<IllegalArgumentException> {
             JsonWebEncryption.decrypt(offCurveJwe, lockedRecipientKey)
         }
+
+        // Non-string apu / apv parameters (JsonNull, numbers, booleans, objects) must be rejected
+        for (badValue in listOf(
+            JsonNull,
+            JsonPrimitive(123),
+            JsonPrimitive(true),
+            buildJsonObject { put("nested", "v") },
+        )) {
+            for (param in listOf("apu", "apv")) {
+                val badPartyHeader = buildJsonObject {
+                    put("alg", "ECDH-ES")
+                    put("enc", "A128GCM")
+                    put("epk", recipientAsymmetricKey.publicKey.toJwk())
+                    put(param, badValue)
+                }.toString().encodeToByteArray().toBase64Url()
+                val badPartyJwe = "$badPartyHeader.${splits[1]}.${splits[2]}.${splits[3]}.${splits[4]}"
+                assertFailsWith<IllegalArgumentException> {
+                    JsonWebEncryption.decrypt(badPartyJwe, recipientAsymmetricKey)
+                }
+            }
+        }
     }
 }

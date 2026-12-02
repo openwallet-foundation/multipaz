@@ -6,27 +6,43 @@ extern "C" {
 
 #include <set>
 #include <algorithm>
+#include <cstdlib>
+#include <memory>
 
 #include "CredentialDatabase.h"
 #include "Request.h"
 #include "logger.h"
 
 extern "C" void matcher(void) {
-    CallingAppInfo* appInfo = (CallingAppInfo*) malloc(sizeof(CallingAppInfo));
-    ::GetCallingAppInfo(appInfo);
+    CallingAppInfo appInfo{};
+    ::GetCallingAppInfo(&appInfo);
 
-    uint32_t credsBlobSize;
+    uint32_t credsBlobSize = 0;
     ::GetCredentialsSize(&credsBlobSize);
-    uint8_t* credsBlob = (uint8_t*) malloc(credsBlobSize);
-    ::ReadCredentialsBuffer((void*) credsBlob, 0, credsBlobSize);
+    auto credsBlob = std::make_unique<uint8_t[]>(credsBlobSize);
+    if (credsBlobSize > 0) {
+        ::ReadCredentialsBuffer(credsBlob.get(), 0, credsBlobSize);
+    }
 
-    CredentialDatabase* db = new CredentialDatabase(credsBlob, credsBlobSize);
+    auto db = std::make_unique<CredentialDatabase>(credsBlob.get(), credsBlobSize);
+    credsBlob.reset();
 
-    uint32_t dcRequestSize;
+    uint32_t dcRequestSize = 0;
     ::GetRequestSize(&dcRequestSize);
-    char* dcRequestBlob = (char*) malloc(dcRequestSize);
-    ::GetRequestBuffer(dcRequestBlob);
-    cJSON* dcRequestJson = cJSON_Parse(dcRequestBlob);
+    char* dcRequestBlob = (char*) malloc(static_cast<size_t>(dcRequestSize) + 1);
+    if (dcRequestBlob == nullptr) {
+        return;
+    }
+    if (dcRequestSize > 0) {
+        ::GetRequestBuffer(dcRequestBlob);
+    }
+    dcRequestBlob[dcRequestSize] = '\0';
+    cJSON* dcRequestJson = cJSON_ParseWithLength(dcRequestBlob, dcRequestSize);
+    free(dcRequestBlob);
+    if (dcRequestJson == nullptr) {
+        return;
+    }
+
     cJSON *dcRequests = cJSON_GetObjectItemCaseSensitive(dcRequestJson, "requests");
     if (cJSON_IsArray(dcRequests)) {
         int numRequests = cJSON_GetArraySize(dcRequests);
@@ -35,19 +51,29 @@ extern "C" void matcher(void) {
             if (!cJSON_IsObject(dcRequest)) {
                 continue;
             }
-            cJSON *protocol = cJSON_GetObjectItem(dcRequest, "protocol");
-            std::string protocolValue = std::string(cJSON_GetStringValue(protocol));
-            cJSON *protocolData = cJSON_GetObjectItem(dcRequest, "data");
+            cJSON *protocol = cJSON_GetObjectItemCaseSensitive(dcRequest, "protocol");
+            if (!cJSON_IsString(protocol)) {
+                continue;
+            }
+            const char* protocolRaw = cJSON_GetStringValue(protocol);
+            if (protocolRaw == nullptr) {
+                continue;
+            }
+            std::string protocolValue(protocolRaw);
+            cJSON *protocolData = cJSON_GetObjectItemCaseSensitive(dcRequest, "data");
+            if (!cJSON_IsObject(protocolData)) {
+                continue;
+            }
 
             if (protocolValue == "openid4vp-v1-unsigned" ||
                     protocolValue == "openid4vp-v1-signed" ||
                     protocolValue == "openid4vp-v1-multisigned") {
 
-                auto request = OpenID4VPRequest::parseOpenID4VP(protocolData, protocolValue);
+                auto request = OpenID4VPRequest::parseOpenID4VP(protocolData, protocolValue, n);
                 if (request == nullptr) {
                     continue;
                 }
-                auto dcqlResponse = request->dclqQuery.execute(db, protocolValue);
+                auto dcqlResponse = request->dclqQuery.execute(db.get(), protocolValue);
                 if (dcqlResponse.has_value()) {
                     auto combinations = dcqlResponse.value().getCredentialCombinations();
                     if (!combinations.empty()) {
@@ -59,8 +85,11 @@ extern "C" void matcher(void) {
                 }
 
             } else if (protocolValue == "org.iso.mdoc" || protocolValue == "org-iso-mdoc") {
-                auto request = MdocRequest::parseMdocApi(protocolValue, protocolData);
-                auto combinations = request->getCredentialCombinations(db, protocolValue);
+                auto request = MdocRequest::parseMdocApi(protocolValue, protocolData, n);
+                if (request == nullptr) {
+                    continue;
+                }
+                auto combinations = request->getCredentialCombinations(db.get(), protocolValue);
                 if (!combinations.empty()) {
                     for (auto const &combination: combinations) {
                         combination.addToCredmanPicker(*request);
@@ -70,4 +99,5 @@ extern "C" void matcher(void) {
             }
         }
     }
+    cJSON_Delete(dcRequestJson);
 }

@@ -68,7 +68,7 @@ class SdJwtKb private constructor(
      * transaction response claims) are not included in this returned payload and must be
      * retrieved separately from [jwtBody].
      *
-     * @param issuerKey the issuer's key to use for verification or `null` to not perform issuer signature validation.
+     * @param issuerKey the issuer's key to use for verification.
      * @param checkNonce a function to check that the nonce in the KB JWT is as expected.
      * @param checkAudience a function to check that the audience in the KB JWT is as expected.
      * @param checkCreationTime a function to check that the creation time in the KB JWT is as expected.
@@ -78,7 +78,7 @@ class SdJwtKb private constructor(
      * @throws IllegalStateException if [checkNonce], [checkAudience], or [checkCreationTime] returns false.
      */
     suspend fun verify(
-        issuerKey: PublicKey?,
+        issuerKey: PublicKey,
         checkNonce: (nonce: String) -> Boolean,
         checkAudience: (audience: String) -> Boolean,
         checkCreationTime: (creationTime: Instant) -> Boolean,

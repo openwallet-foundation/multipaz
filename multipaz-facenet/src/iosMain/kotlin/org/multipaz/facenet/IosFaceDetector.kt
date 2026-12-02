@@ -38,7 +38,9 @@ import org.tensorflow.lite.c.TfLiteXNNPackDelegateCreate
 import org.tensorflow.lite.c.TfLiteXNNPackDelegateDelete
 import org.tensorflow.lite.c.kTfLiteOk
 import platform.CoreFoundation.CFDataCreate
+import platform.CoreFoundation.CFDictionaryGetValue
 import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.CoreFoundation.kCFAllocatorDefault
 import platform.CoreGraphics.CGAffineTransformConcat
 import platform.CoreGraphics.CGAffineTransformMake
@@ -62,17 +64,23 @@ import platform.CoreGraphics.CGImageRef
 import platform.CoreGraphics.CGImageRelease
 import platform.CoreGraphics.CGImageGetWidth
 import platform.CoreGraphics.CGRectMake
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
+import platform.Foundation.NSNumber
 import platform.Foundation.dataWithContentsOfFile
+import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
 import platform.ImageIO.CGImageSourceCreateImageAtIndex
 import platform.ImageIO.CGImageSourceCreateWithData
+import platform.ImageIO.kCGImagePropertyPixelHeight
+import platform.ImageIO.kCGImagePropertyPixelWidth
 import platform.UIKit.UIImage
 import platform.UIKit.UIImageJPEGRepresentation
 import kotlin.math.PI
 import kotlin.math.max
 
 private const val TAG = "IosFaceDetector"
+private const val MAX_FACE_IMAGE_PIXELS: Long = 16_777_216L
 
 typealias IosDetectedFace = BlazeFaceDetection
 
@@ -610,8 +618,36 @@ internal class IosFaceDetector(
         val source = CGImageSourceCreateWithData(data = cfData, options = null)
         CFRelease(cfData)
         if (source == null) return null
-        val cgImage = CGImageSourceCreateImageAtIndex(isrc = source, index = 0u, options = null)
-        CFRelease(source)
+        val cgImage = try {
+            val props = CGImageSourceCopyPropertiesAtIndex(isrc = source, index = 0u, options = null)
+                ?: return null
+            val preWidth: Long
+            val preHeight: Long
+            try {
+                val widthPtr = CFDictionaryGetValue(props, kCGImagePropertyPixelWidth) ?: return null
+                val heightPtr = CFDictionaryGetValue(props, kCGImagePropertyPixelHeight) ?: return null
+                val widthNum = CFBridgingRelease(CFRetain(widthPtr)) as? NSNumber ?: return null
+                val heightNum = CFBridgingRelease(CFRetain(heightPtr)) as? NSNumber ?: return null
+                preWidth = widthNum.longLongValue
+                preHeight = heightNum.longLongValue
+            } finally {
+                CFRelease(props)
+            }
+            if (preWidth <= 0L || preHeight <= 0L || preWidth > MAX_FACE_IMAGE_PIXELS / preHeight) {
+                Logger.w(TAG, "Rejected oversized image ($preWidth x $preHeight)")
+                return null
+            }
+            CGImageSourceCreateImageAtIndex(isrc = source, index = 0u, options = null) ?: return null
+        } finally {
+            CFRelease(source)
+        }
+        val actualWidth = CGImageGetWidth(cgImage).toLong()
+        val actualHeight = CGImageGetHeight(cgImage).toLong()
+        if (actualWidth <= 0L || actualHeight <= 0L || actualWidth > MAX_FACE_IMAGE_PIXELS / actualHeight) {
+            Logger.w(TAG, "Rejected oversized decoded image ($actualWidth x $actualHeight)")
+            CGImageRelease(cgImage)
+            return null
+        }
         return cgImage
     }
 
