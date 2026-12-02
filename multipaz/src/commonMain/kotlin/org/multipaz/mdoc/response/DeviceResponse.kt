@@ -24,7 +24,6 @@ import org.multipaz.mdoc.response.DeviceResponse.Companion.STATUS_OK
 import org.multipaz.mdoc.zkp.ZkDocument
 import org.multipaz.presentment.TransactionData
 import org.multipaz.request.MdocRequestedClaim
-import org.multipaz.sdjwt.SdJwtKb
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -117,6 +116,12 @@ data class DeviceResponse internal constructor(
      * @param maxTotalOtherDocumentsDecompressedSize maximum total decompressed size in bytes across
      *   all [OtherDocument] payloads in this response. Defaults to at least
      *   [DEFAULT_MAX_TOTAL_OTHER_DOCUMENTS_DECOMPRESSED_SIZE].
+     * @param allowDelegation whether an SD-JWT VC in an [OtherDocument] may be a Delegated SD-JWT
+     *   (`draft-ietf-oauth-delegate-sd-jwt`). If `false` (the default), such a document is refused.
+     * @param allowOpenDelegation whether a Delegated SD-JWT may end open, without a final key
+     *   binding; `false` by default and only used if [allowDelegation].
+     * @param allowMultipleDelegatePayloads whether the final hop of a Delegated SD-JWT may carry
+     *   several mandates; `false` by default and only used if [allowDelegation].
      * @throws IllegalArgumentException if a decompression size limit is negative or if an
      *   [OtherDocument] payload fails decompression or exceeds the allowed size.
      * @throws IllegalStateException if validation fails.
@@ -133,6 +138,9 @@ data class DeviceResponse internal constructor(
             DEFAULT_MAX_TOTAL_OTHER_DOCUMENTS_DECOMPRESSED_SIZE,
             maxOtherDocumentDecompressedSize
         ),
+        allowDelegation: Boolean = false,
+        allowOpenDelegation: Boolean = false,
+        allowMultipleDelegatePayloads: Boolean = false,
     ) {
         require(maxOtherDocumentDecompressedSize >= 0) {
             "maxOtherDocumentDecompressedSize must be non-negative, was $maxOtherDocumentDecompressedSize"
@@ -292,13 +300,13 @@ data class DeviceResponse internal constructor(
                     val limit = minOf(maxOtherDocumentDecompressedSize, remainingOtherDocDecompressedBytes)
                     val parsed = otherDocument.parseSdJwtPresentation(maxDecompressedSize = limit)
                     remainingOtherDocDecompressedBytes -= parsed.decompressedSize
-                    val (sdJwt, sdJwtKb, _) = parsed
+                    val sdJwt = parsed.sdJwt
                     val vct = (sdJwt.jwtBody["vct"] as? JsonPrimitive)?.content
                         ?: throw IllegalStateException("OtherDocument is missing 'vct' claim")
                     for (id in explicitIds) {
                         validateSdJwtAgainstDocRequest(
                             sdJwt = sdJwt,
-                            isKeyless = sdJwtKb == null,
+                            isKeyless = !parsed.keyBound,
                             vct = vct,
                             reqId = id,
                             docRequest = deviceRequest.docRequests[id],
@@ -309,16 +317,16 @@ data class DeviceResponse internal constructor(
                     transactionData = if (documentTypeRepository == null) {
                         emptyList()
                     } else {
-                        if (sdJwtKb != null) {
+                        parsed.signedBody?.let { signedBody ->
                             validateSignedSdJwtTransactionDocRequestIds(
-                                sdJwtKb = sdJwtKb,
+                                signedBody = signedBody,
                                 allowedIds = explicitIds,
                                 deviceRequest = deviceRequest,
                                 documentTypeRepository = documentTypeRepository
                             )
                         }
                         resolveEncryptedSdJwtTransactions(
-                            sdJwtKb = sdJwtKb,
+                            signedBody = parsed.signedBody,
                             reqIds = explicitIds,
                             deviceRequest = deviceRequest,
                             documentTypeRepository = documentTypeRepository
@@ -337,6 +345,9 @@ data class DeviceResponse internal constructor(
                     keyBindingRequired = keyBindingRequired,
                     maxDecompressedSize = maxOtherDocumentDecompressedSize,
                     parsedSdJwt = parsedSdJwt,
+                    allowDelegation = allowDelegation,
+                    allowOpenDelegation = allowOpenDelegation,
+                    allowMultipleDelegatePayloads = allowMultipleDelegatePayloads,
                 )
             } else {
                 val parsedSdJwt = if (otherDocument.docFormat == "dc+sd-jwt") {
@@ -367,7 +378,7 @@ data class DeviceResponse internal constructor(
                     emptyList()
                 } else {
                     resolveEncryptedSdJwtTransactions(
-                        sdJwtKb = parsedSdJwt?.sdJwtKb,
+                        signedBody = parsedSdJwt?.signedBody,
                         reqIds = listOf(docRequestId),
                         deviceRequest = deviceRequest,
                         documentTypeRepository = documentTypeRepository
@@ -381,6 +392,9 @@ data class DeviceResponse internal constructor(
                     keyBindingRequired = keyBindingRequired,
                     maxDecompressedSize = maxOtherDocumentDecompressedSize,
                     parsedSdJwt = parsedSdJwt,
+                    allowDelegation = allowDelegation,
+                    allowOpenDelegation = allowOpenDelegation,
+                    allowMultipleDelegatePayloads = allowMultipleDelegatePayloads,
                 )
                 if (docRequest != null && parsedSdJwt != null) {
                     if (!matchesSdJwtIssuerIdentifiers(parsedSdJwt.sdJwt, docRequest)) {
@@ -548,12 +562,14 @@ data class DeviceResponse internal constructor(
         if (doc.docFormat != "dc+sd-jwt") {
             return -1
         }
-        val (sdJwt, sdJwtKb, _) = parsedSdJwt ?: doc.parseSdJwtPresentation()
+        val parsed = parsedSdJwt ?: doc.parseSdJwtPresentation()
+        val sdJwt = parsed.sdJwt
+        val signedBody = parsed.signedBody
         val vct = (sdJwt.jwtBody["vct"] as? JsonPrimitive)?.content ?: return -1
-        if (documentTypeRepository != null && sdJwtKb != null) {
+        if (documentTypeRepository != null && signedBody != null) {
             var docRequestId: Int? = null
             val presentTransactionIds = mutableListOf<String>()
-            val sdJwtBody = sdJwtKb.jwtBody
+            val sdJwtBody = signedBody
             for (transactionType in documentTypeRepository.transactionTypes) {
                 val transactionResponse = sdJwtBody[transactionType.kbJwtResponseClaimName] ?: continue
                 presentTransactionIds.add(transactionType.identifier)
@@ -599,7 +615,7 @@ data class DeviceResponse internal constructor(
         val sdJwtIndices = deviceRequest.docRequests.indices.filter { index ->
             val req = deviceRequest.docRequests[index]
             req.docRequestInfo?.docFormat == "dc+sd-jwt" &&
-                (sdJwtKb != null || req.allowsKeyless(deviceRequest))
+                (parsed.keyBound || req.allowsKeyless(deviceRequest))
         }
         if (sdJwtIndices.isEmpty()) {
             return -1
