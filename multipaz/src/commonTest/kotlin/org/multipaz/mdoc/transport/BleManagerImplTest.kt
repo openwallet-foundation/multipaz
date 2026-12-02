@@ -1,14 +1,18 @@
 package org.multipaz.mdoc.transport
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -55,6 +59,9 @@ import kotlin.time.Duration.Companion.seconds
  * - **Protocol error conditions**: Verifying rejection of mismatched `BLEIdent` values, invalid
  *   negotiated MTU values (`< 22`), malformed GATT chunk headers, and `Ident` reads before
  *   [BlePeripheralManager.setESenderKeyBytes] is called.
+ * - **Deferred L2CAP close**: Verifying [DeferredCloseCoordinator], delegation of L2CAP channel
+ *   teardown from BLE managers to HALs, and deferred L2CAP close preserving in-flight termination
+ *   messages across both central and peripheral roles.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class BleManagerImplTest {
@@ -1673,6 +1680,47 @@ class BleManagerImplTest {
         /** Raw GATT chunks notified by the peripheral on the `Server2Client` data characteristic. */
         val peripheralToCentralNotifications = mutableListOf<ByteArray>()
         var lastCentralL2capChannel: BleL2capChannel? = null
+        var lastPeripheralL2capChannel: BleL2capChannel? = null
+        var centralL2capClosedBeforeHalClose: Boolean? = null
+        var peripheralL2capClosedBeforeHalClose: Boolean? = null
+        var lastCentralTxChannel: Channel<ByteArray>? = null
+        var lastPeripheralTxChannel: Channel<ByteArray>? = null
+        var deferL2capTxUntilFlushed: Boolean = false
+        var centralDeferredCloseCoordinator: DeferredCloseCoordinator? = null
+        var peripheralDeferredCloseCoordinator: DeferredCloseCoordinator? = null
+        private val pendingC2pChunks = ArrayDeque<ByteArray>()
+        private val pendingP2cChunks = ArrayDeque<ByteArray>()
+        private var deferredC2pChannel: Channel<ByteArray>? = null
+        private var deferredP2cChannel: Channel<ByteArray>? = null
+
+        fun flushDeferredL2capTx() {
+            lastCentralTxChannel?.let { tx ->
+                while (true) {
+                    val chunk = tx.tryReceive().getOrNull() ?: break
+                    pendingC2pChunks.addLast(chunk)
+                }
+            }
+            lastPeripheralTxChannel?.let { tx ->
+                while (true) {
+                    val chunk = tx.tryReceive().getOrNull() ?: break
+                    pendingP2cChunks.addLast(chunk)
+                }
+            }
+            deferredC2pChannel?.let { peerRx ->
+                if (!peerRx.isClosedForSend) {
+                    while (pendingC2pChunks.isNotEmpty()) {
+                        peerRx.trySend(pendingC2pChunks.removeFirst())
+                    }
+                }
+            }
+            deferredP2cChannel?.let { peerRx ->
+                if (!peerRx.isClosedForSend) {
+                    while (pendingP2cChunks.isNotEmpty()) {
+                        peerRx.trySend(pendingP2cChunks.removeFirst())
+                    }
+                }
+            }
+        }
         private var nextReadRequestId = 1
 
         val centralHal = CentralSideHal()
@@ -1755,18 +1803,57 @@ class BleManagerImplTest {
             }
 
             override fun connectL2cap(psm: Int) {
+                centralDeferredCloseCoordinator?.flushNow("PairedBleHalBridge new L2CAP connection")
+                peripheralDeferredCloseCoordinator?.flushNow("PairedBleHalBridge new L2CAP connection")
+                pendingC2pChunks.clear()
+                pendingP2cChunks.clear()
                 val c2p = Channel<ByteArray>(Channel.UNLIMITED)
                 val p2c = Channel<ByteArray>(Channel.UNLIMITED)
-                val centralChannel = InMemoryBleL2capChannel(incoming = p2c, outgoing = c2p)
-                val peripheralChannel = InMemoryBleL2capChannel(incoming = c2p, outgoing = p2c)
+                val centralOutgoing = if (deferL2capTxUntilFlushed) Channel<ByteArray>(Channel.UNLIMITED) else c2p
+                val peripheralOutgoing = if (deferL2capTxUntilFlushed) Channel<ByteArray>(Channel.UNLIMITED) else p2c
+                lastCentralTxChannel = centralOutgoing
+                lastPeripheralTxChannel = peripheralOutgoing
+                deferredC2pChannel = c2p
+                deferredP2cChannel = p2c
+                val centralChannel = InMemoryBleL2capChannel(incoming = p2c, outgoing = centralOutgoing)
+                val peripheralChannel = InMemoryBleL2capChannel(incoming = c2p, outgoing = peripheralOutgoing)
                 lastCentralL2capChannel = centralChannel
+                lastPeripheralL2capChannel = peripheralChannel
                 peripheralHal.halCallback.onL2capClientConnected(peripheralChannel)
                 halCallback.onL2capConnected(centralChannel, null)
             }
 
             override fun closeConnectedL2capAttempt() {}
             override fun close() {
+                centralL2capClosedBeforeHalClose = lastCentralTxChannel?.isClosedForSend
                 isConnected = false
+                val tx = lastCentralTxChannel
+                if (deferL2capTxUntilFlushed && tx != null) {
+                    while (true) {
+                        val chunk = tx.tryReceive().getOrNull() ?: break
+                        pendingC2pChunks.addLast(chunk)
+                    }
+                }
+                val ch = lastCentralL2capChannel
+                val peerRx = deferredC2pChannel
+                lastCentralL2capChannel = null
+                val closeAction = {
+                    pendingC2pChunks.clear()
+                    while (tx?.tryReceive()?.isSuccess == true) {}
+                    ch?.close()
+                    if (deferL2capTxUntilFlushed) {
+                        peerRx?.close()
+                    }
+                    if (deferredC2pChannel === peerRx) {
+                        deferredC2pChannel = null
+                    }
+                }
+                val coordinator = centralDeferredCloseCoordinator
+                if (coordinator != null && ch != null) {
+                    coordinator.scheduleDeferredClose(closeAction)
+                } else {
+                    closeAction()
+                }
             }
         }
 
@@ -1850,8 +1937,260 @@ class BleManagerImplTest {
             }
 
             override fun close() {
+                peripheralL2capClosedBeforeHalClose = lastPeripheralTxChannel?.isClosedForSend
                 advertisedServiceUuid = null
+                val tx = lastPeripheralTxChannel
+                if (deferL2capTxUntilFlushed && tx != null) {
+                    while (true) {
+                        val chunk = tx.tryReceive().getOrNull() ?: break
+                        pendingP2cChunks.addLast(chunk)
+                    }
+                }
+                val ch = lastPeripheralL2capChannel
+                val peerRx = deferredP2cChannel
+                lastPeripheralL2capChannel = null
+                val closeAction = {
+                    pendingP2cChunks.clear()
+                    while (tx?.tryReceive()?.isSuccess == true) {}
+                    ch?.close()
+                    if (deferL2capTxUntilFlushed) {
+                        peerRx?.close()
+                    }
+                    if (deferredP2cChannel === peerRx) {
+                        deferredP2cChannel = null
+                    }
+                }
+                val coordinator = peripheralDeferredCloseCoordinator
+                if (coordinator != null && ch != null) {
+                    coordinator.scheduleDeferredClose(closeAction)
+                } else {
+                    closeAction()
+                }
             }
+        }
+    }
+
+    private suspend fun CoroutineScope.openDirectL2capPair(
+        bridge: PairedBleHalBridge,
+    ): Pair<BleTransportPeripheralMdoc, BleTransportPeripheralMdocReader> {
+        val centralManager = BleCentralManagerImpl(
+            hal = bridge.centralHal,
+            postScanDelay = Duration.ZERO,
+        )
+        val peripheralManager = BlePeripheralManagerImpl(hal = bridge.peripheralHal)
+        val mdoc = BleTransportPeripheralMdoc(
+            role = MdocRole.MDOC,
+            options = MdocTransportOptions(),
+            peripheralManager = peripheralManager,
+            uuid = serviceUuid,
+            gattEnabled = false,
+            directL2capEnabled = true,
+        )
+        mdoc.advertise()
+        val reader = BleTransportPeripheralMdocReader(
+            role = MdocRole.MDOC_READER,
+            options = MdocTransportOptions(),
+            centralManager = centralManager,
+            uuid = serviceUuid,
+            psm = peripheralManager.l2capPsm,
+        )
+        val mdocOpenJob = async(start = CoroutineStart.UNDISPATCHED) { mdoc.open(eDeviceKey) }
+        val readerOpenJob = async { reader.open(eDeviceKey) }
+        mdocOpenJob.await()
+        readerOpenJob.await()
+        return mdoc to reader
+    }
+
+    /**
+     * Verifies [DeferredCloseCoordinator] lifecycle guarantees for delayed BLE/L2CAP teardown:
+     * - Calling [DeferredCloseCoordinator.flushNow] when nothing is pending is a safe no-op.
+     * - Calling [DeferredCloseCoordinator.scheduleDeferredClose] defers execution until
+     *   `delayDuration` elapses rather than closing synchronously.
+     * - Calling [DeferredCloseCoordinator.flushNow] before the timer fires runs the pending close
+     *   synchronously once and cancels the timer so it never runs a second time.
+     * - Scheduling a second close while one is pending flushes the previous resource first so at
+     *   most one deferred close remains open at any time.
+     */
+    @Test
+    fun deferredCloseCoordinatorDefersFlushesAndReplacesCleanly() = runTest {
+        val coordinator = DeferredCloseCoordinator(
+            tag = "TestDeferredClose",
+            delayDuration = 500.milliseconds,
+            scope = backgroundScope,
+        )
+        coordinator.flushNow("idle")
+
+        var firstClosed = 0
+        coordinator.scheduleDeferredClose { firstClosed++ }
+        runCurrent()
+        assertEquals(0, firstClosed)
+        delay(500.milliseconds)
+        runCurrent()
+        assertEquals(1, firstClosed)
+
+        var secondClosed = 0
+        coordinator.scheduleDeferredClose { secondClosed++ }
+        runCurrent()
+        coordinator.flushNow("new connection")
+        assertEquals(1, secondClosed)
+        delay(600.milliseconds)
+        runCurrent()
+        assertEquals(1, secondClosed)
+
+        var thirdClosed = 0
+        var fourthClosed = 0
+        coordinator.scheduleDeferredClose { thirdClosed++ }
+        runCurrent()
+        coordinator.scheduleDeferredClose { fourthClosed++ }
+        assertEquals(1, thirdClosed)
+        assertEquals(0, fourthClosed)
+        delay(600.milliseconds)
+        runCurrent()
+        assertEquals(1, fourthClosed)
+    }
+
+    /**
+     * Verifies that closing an L2CAP transport delegates L2CAP channel closure to the HAL:
+     * - Closing [BleTransportPeripheralMdocReader] leaves the central L2CAP channel open until
+     *   [BleCentralHal.close] runs rather than closing it prematurely in
+     *   [BleCentralManagerImpl.close].
+     * - Closing [BleTransportPeripheralMdoc] leaves the peripheral L2CAP channel open until
+     *   [BlePeripheralHal.close] runs rather than closing it prematurely in
+     *   [BlePeripheralManagerImpl.close].
+     */
+    @Test
+    fun managerCloseDelegatesL2capChannelCloseToHal() = runTest {
+        val bridge1 = PairedBleHalBridge()
+        val (mdoc1, reader1) = openDirectL2capPair(bridge1)
+        reader1.close()
+        assertEquals(false, bridge1.centralL2capClosedBeforeHalClose)
+        assertEquals(true, bridge1.lastCentralTxChannel?.isClosedForSend)
+        mdoc1.close()
+
+        val bridge2 = PairedBleHalBridge()
+        val (mdoc2, reader2) = openDirectL2capPair(bridge2)
+        mdoc2.close()
+        assertEquals(false, bridge2.peripheralL2capClosedBeforeHalClose)
+        assertEquals(true, bridge2.lastPeripheralTxChannel?.isClosedForSend)
+        reader2.close()
+    }
+
+    /**
+     * Verifies that deferred L2CAP close preserves in-flight session-termination frames across
+     * reader- or holder-initiated disconnects:
+     * - Uses [PairedBleHalBridge] with `deferL2capTxUntilFlushed = true` so written L2CAP chunks
+     *   remain queued in TX until explicitly flushed (modeling kernel/Controller TX buffers).
+     * - Central deferred close: reader sends termination, closes immediately, and the HAL keeps the
+     *   underlying channel open for 2 seconds so flushing TX delivers the frame to the mdoc before
+     *   virtual time advances and closes the channel.
+     * - Peripheral deferred close: mdoc sends termination, closes immediately, and the HAL keeps
+     *   the underlying channel open for 2 seconds so flushing TX delivers the frame to the reader
+     *   before teardown.
+     * - Immediate-close negative control: without [DeferredCloseCoordinator], closing immediately
+     *   drops unflushed TX bytes and causes the peer's `waitForMessage()` to fail with
+     *   [MdocTransportException].
+     */
+    @Test
+    fun deferredL2capCloseAllowsInFlightTerminationMessageToDrain() = runTest {
+        val terminationBytes = byteArrayOf(0xA1.toByte(), 0x18, 0x18, 0x01, 0x02, 0x03)
+
+        // Central (reader) closes while termination frame is still buffered in TX: deferred HAL
+        // close keeps socket open.
+        run {
+            val scheduler = TestCoroutineScheduler()
+            val coordinatorJob = SupervisorJob()
+            val coordinator = DeferredCloseCoordinator(
+                tag = "TestCentralDeferred",
+                delayDuration = 2.seconds,
+                scope = CoroutineScope(
+                    StandardTestDispatcher(scheduler) + coordinatorJob
+                ),
+            )
+            val bridge = PairedBleHalBridge().apply {
+                deferL2capTxUntilFlushed = true
+                centralDeferredCloseCoordinator = coordinator
+            }
+            val (mdoc, reader) = openDirectL2capPair(bridge)
+            try {
+                val centralTx = bridge.lastCentralTxChannel!!
+                reader.sendMessage(terminationBytes)
+                reader.close()
+                scheduler.runCurrent()
+                assertEquals(false, centralTx.isClosedForSend)
+
+                bridge.flushDeferredL2capTx()
+                val received = withContext(Dispatchers.Default) {
+                    withTimeout(5.seconds) { mdoc.waitForMessage() }
+                }
+                assertContentEquals(terminationBytes, received)
+                assertEquals(false, centralTx.isClosedForSend)
+
+                scheduler.advanceTimeBy(2.seconds)
+                scheduler.runCurrent()
+                assertEquals(true, centralTx.isClosedForSend)
+                mdoc.close()
+            } finally {
+                coordinatorJob.cancel()
+            }
+        }
+
+        // Peripheral closes while termination frame is still buffered in TX: deferred HAL close keeps socket open.
+        run {
+            val scheduler = TestCoroutineScheduler()
+            val coordinatorJob = SupervisorJob()
+            val coordinator = DeferredCloseCoordinator(
+                tag = "TestPeripheralDeferred",
+                delayDuration = 2.seconds,
+                scope = CoroutineScope(
+                    StandardTestDispatcher(scheduler) + coordinatorJob
+                ),
+            )
+            val bridge = PairedBleHalBridge().apply {
+                deferL2capTxUntilFlushed = true
+                peripheralDeferredCloseCoordinator = coordinator
+            }
+            val (mdoc, reader) = openDirectL2capPair(bridge)
+            try {
+                val peripheralTx = bridge.lastPeripheralTxChannel!!
+                mdoc.sendMessage(terminationBytes)
+                mdoc.close()
+                scheduler.runCurrent()
+                assertEquals(false, peripheralTx.isClosedForSend)
+
+                bridge.flushDeferredL2capTx()
+                val received = withContext(Dispatchers.Default) {
+                    withTimeout(5.seconds) { reader.waitForMessage() }
+                }
+                assertContentEquals(terminationBytes, received)
+                assertEquals(false, peripheralTx.isClosedForSend)
+
+                scheduler.advanceTimeBy(2.seconds)
+                scheduler.runCurrent()
+                assertEquals(true, peripheralTx.isClosedForSend)
+                reader.close()
+            } finally {
+                coordinatorJob.cancel()
+            }
+        }
+
+        // Negative control: without deferred close, immediate teardown drops unflushed TX bytes.
+        run {
+            val bridge = PairedBleHalBridge().apply {
+                deferL2capTxUntilFlushed = true
+            }
+            val (mdoc, reader) = openDirectL2capPair(bridge)
+            val centralTx = bridge.lastCentralTxChannel!!
+            reader.sendMessage(terminationBytes)
+            reader.close()
+            assertEquals(true, centralTx.isClosedForSend)
+
+            bridge.flushDeferredL2capTx()
+            assertFailsWith<MdocTransportException> {
+                withContext(Dispatchers.Default) {
+                    withTimeout(5.seconds) { mdoc.waitForMessage() }
+                }
+            }
+            mdoc.close()
         }
     }
 }

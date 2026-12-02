@@ -1248,7 +1248,6 @@ internal class BleCentralManagerImpl(
         incomingMessage = ByteStringBuilder()
         l2capReaderJob?.cancel()
         l2capReaderJob = null
-        l2capChannel?.close()
         hal.close()
         l2capChannel = null
         incomingMessages.close()

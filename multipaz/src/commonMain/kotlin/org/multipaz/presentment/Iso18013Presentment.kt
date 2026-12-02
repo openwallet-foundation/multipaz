@@ -250,6 +250,7 @@ private class Iso18013PresentmentSession(
             if (sendSessionTermination &&
                 currentSessionEncryption != null &&
                 currentCoroutineContext().isActive &&
+                transport.state.value == MdocTransport.State.CONNECTED &&
                 (transport !is NfcCceTransportMdoc || !transport.isNfcOnly || transport.isNfcConnected.value)
             ) {
                 Logger.i(TAG, "Sending session-termination")
