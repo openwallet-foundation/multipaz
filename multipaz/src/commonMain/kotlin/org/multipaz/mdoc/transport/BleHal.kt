@@ -184,7 +184,13 @@ interface BleCentralHal {
     /** Gracefully shuts down active BLE central connections/controllers before [close]. */
     suspend fun shutdown() {}
 
-    /** Immediately closes the HAL and releases any underlying resources. */
+    /**
+     * Immediately initiates closure of the HAL and releases underlying resources.
+     *
+     * Implementations also own closing any active [BleL2capChannel] delivered via
+     * [Callback.onL2capConnected], either immediately or on a short deferred timer so buffered
+     * outbound frames can finish transmitting over the radio.
+     */
     fun close()
 }
 
@@ -288,7 +294,13 @@ interface BlePeripheralHal {
     /** Gracefully shuts down active BLE peripheral connections/controllers before [close]. */
     suspend fun shutdown() {}
 
-    /** Immediately closes the HAL and releases any underlying resources. */
+    /**
+     * Immediately initiates closure of the HAL and releases underlying resources.
+     *
+     * Implementations also own closing any active [BleL2capChannel] delivered via
+     * [Callback.onL2capClientConnected], either immediately or on a short deferred timer so
+     * buffered outbound frames can finish transmitting over the radio.
+     */
     fun close()
 }
 

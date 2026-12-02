@@ -1,8 +1,10 @@
 package org.multipaz.mdoc.transport
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
 import kotlinx.io.Sink
 import kotlinx.io.Source
@@ -29,8 +31,16 @@ import platform.CoreFoundation.CFAbsoluteTime
 import platform.Foundation.NSError
 import platform.Foundation.NSNumber
 import platform.darwin.NSObject
+import kotlin.concurrent.Volatile
 import kotlin.math.min
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+internal val iosL2capDeferredCloseCoordinator = DeferredCloseCoordinator(
+    tag = "BleHalIos",
+    delayDuration = 2.seconds,
+    scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+)
 
 internal fun createBleCentralManagerIos(): BleCentralManager =
     BleCentralManagerImpl(
@@ -51,7 +61,8 @@ internal class CoreBluetoothL2capChannel(
 
     override suspend fun read(buffer: ByteArray, offset: Int, length: Int): Int =
         withContext(Dispatchers.IO) {
-            source?.readAtMostTo(buffer, offset, offset + length) ?: -1
+            val currentSource = source ?: return@withContext -1
+            currentSource.readAtMostTo(buffer, offset, offset + length)
         }
 
     override suspend fun write(data: ByteArray) {
@@ -93,6 +104,8 @@ internal class BleCentralHalIos : BleCentralHal {
     private var pendingWriteCharacteristicUuid: UUID? = null
     private var pendingDiscoverCharacteristicsSetup: (() -> Unit)? = null
     private var activeL2capChannel: CoreBluetoothL2capChannel? = null
+    @Volatile
+    private var closed = false
 
     @Suppress("PARAMETER_NAME_CHANGED_ON_OVERRIDE")
     private val peripheralDelegate = object : NSObject(), CBPeripheralDelegateProtocol {
@@ -172,6 +185,10 @@ internal class BleCentralHalIos : BleCentralHal {
                 )
             } else {
                 val channel = CoreBluetoothL2capChannel(didOpenL2CAPChannel)
+                if (closed) {
+                    channel.close()
+                    return
+                }
                 activeL2capChannel = channel
                 callback.onL2capConnected(channel, null)
             }
@@ -243,6 +260,7 @@ internal class BleCentralHalIos : BleCentralHal {
     }
 
     init {
+        iosL2capDeferredCloseCoordinator.flushNow("init")
         centralManager = CBCentralManager(
             delegate = centralManagerDelegate,
             queue = null,
@@ -414,13 +432,28 @@ internal class BleCentralHalIos : BleCentralHal {
     }
 
     override fun close() {
-        centralManager.delegate = null
-        peripheral?.let {
-            centralManager.cancelPeripheralConnection(it)
+        if (closed) {
+            return
         }
+        closed = true
+        centralManager.delegate = null
         peripheral?.delegate = null
+        val cm = centralManager
+        val p = peripheral
+        val ch = activeL2capChannel
         peripheral = null
-        activeL2capChannel?.close()
         activeL2capChannel = null
+        if (ch != null) {
+            iosL2capDeferredCloseCoordinator.scheduleDeferredClose {
+                ch.close()
+                p?.let {
+                    cm.cancelPeripheralConnection(it)
+                }
+            }
+        } else {
+            p?.let {
+                cm.cancelPeripheralConnection(it)
+            }
+        }
     }
 }

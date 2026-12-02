@@ -18,6 +18,7 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.os.Build
 import android.os.ParcelUuid
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -247,10 +248,6 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
         private const val TAG = "BlePeripheralHalAndroid"
         private val CLIENT_CHARACTERISTIC_CONFIG_UUID =
             UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
-
-        @Volatile
-        private var deferredCloseJob: Job? = null
-        private var deferredCloseSocket: BluetoothSocket? = null
     }
 
     private lateinit var callback: BlePeripheralHal.Callback
@@ -270,28 +267,14 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
     private var l2capSocket: BluetoothSocket? = null
     @Volatile
     private var l2capServerClosedIntentionally = false
+    @Volatile
+    private var closed = false
 
     init {
         if (bluetoothManager.adapter == null) {
             throw IllegalStateException("Bluetooth is not available on this device")
         }
-        if (deferredCloseJob != null) {
-            Logger.i(TAG, "Closing deferred L2CAP socket (via init)")
-            try {
-                deferredCloseSocket?.close()
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Logger.e(TAG, "Error closing L2CAP socket (via init)", e)
-            }
-            deferredCloseSocket = null
-            try {
-                deferredCloseJob?.cancel()
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Logger.e(TAG, "Error canceling deferred closing job (via init)", e)
-            }
-            deferredCloseJob = null
-        }
+        androidL2capDeferredCloseCoordinator.flushNow("init")
     }
 
     override fun setCallback(callback: BlePeripheralHal.Callback) {
@@ -461,6 +444,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
 
     override fun publishL2capChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            androidL2capDeferredCloseCoordinator.flushNow("publishL2cap")
             try {
                 val serverSocket = bluetoothManager.adapter.listenUsingInsecureL2capChannel()
                 l2capServerSocket = serverSocket
@@ -481,6 +465,14 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
     private fun l2capAcceptLoop(serverSocket: BluetoothServerSocket) {
         try {
             val socket = serverSocket.accept()
+            if (closed) {
+                try {
+                    socket.close()
+                } catch (e: IOException) {
+                    Logger.w(TAG, "Error closing late L2CAP socket", e)
+                }
+                return
+            }
             gattServerCloseCoordinator.onGattOrL2capActivity()
             l2capSocket = socket
             connectedDevice = socket.remoteDevice
@@ -669,6 +661,10 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
     }
 
     override fun close() {
+        if (closed) {
+            return
+        }
+        closed = true
         Logger.d(TAG, "close()")
         connectedDevice = null
         pendingReadDevices.clear()
@@ -689,19 +685,9 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
         } catch (_: Exception) {
         }
         l2capServerSocket = null
-        l2capSocket?.let {
-            deferredCloseSocket = it
-            deferredCloseJob = CoroutineScope(Dispatchers.IO).launch {
-                delay(2.seconds)
-                Logger.i(TAG, "Closing deferred L2CAP socket (via delay)")
-                try {
-                    deferredCloseSocket?.close()
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    Logger.e(TAG, "Error closing L2CAP socket (via delay)", e)
-                }
-                deferredCloseSocket = null
-                deferredCloseJob = null
+        l2capSocket?.let { socket ->
+            androidL2capDeferredCloseCoordinator.scheduleDeferredClose {
+                socket.close()
             }
         }
         l2capSocket = null

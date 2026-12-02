@@ -57,6 +57,7 @@ import org.multipaz.mdoc.transport.MdocTransport
 import org.multipaz.mdoc.transport.MdocTransportException
 import org.multipaz.mdoc.transport.NfcCceTransportMdoc
 import org.multipaz.mdoc.transport.NfcCceTransportMdocReader
+import org.multipaz.mdoc.transport.TransportWarningCode
 import org.multipaz.nfc.CommandApdu
 import org.multipaz.nfc.NfcDeactivationReason
 import org.multipaz.nfc.NfcIsoTag
@@ -1723,5 +1724,77 @@ class Iso18013PresentmentTest {
             )
         }
         assertEquals(2, countingSource.resolveTrustCalls)
+    }
+
+    /**
+     * Verifies that `Iso18013Presentment` skips sending session termination when a peer disconnects
+     * mid-session and leaves the transport in [MdocTransport.State.FAILED]:
+     * - Delivers one valid encrypted `DeviceRequest` and records the encrypted `DeviceResponse`
+     *   sent by the holder (`sendCalls == 1`).
+     * - Fails the subsequent `waitForMessage()` call by transitioning the transport to
+     *   [MdocTransport.State.FAILED] and throwing [MdocTransportException].
+     * - Asserts that `Iso18013Presentment` fails with [MdocTransportException], emits
+     *   [PresentmentOutcome.TRANSPORT_ERROR], does not attempt to write session termination in
+     *   `finalizeSession()` (`sendCalls` stays `1`), and records no
+     *   [TransportWarningCode.SESSION_TERMINATION_SEND_FAILED] warning.
+     */
+    @Test
+    fun testTransportFailureDoesNotAttemptSessionTermination() = runTest {
+        val presentmentSource = createTestPresentmentSource()
+        val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val deviceEngagement = buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem()
+        val encryptedRequest = buildEncryptedReaderSessionData(eDeviceKey, deviceEngagement) {
+            buildTestDeviceRequest(it)
+        }
+
+        var sendCalls = 0
+        var waitCalls = 0
+        val transport = object : MdocTransport() {
+            private val _state = MutableStateFlow(State.CONNECTED)
+            override val state: StateFlow<State> = _state
+            override val role: MdocRole = MdocRole.MDOC
+            override val connectionMethod: MdocConnectionMethod = MdocConnectionMethod.Nfc(0xffff, 0x10000)
+            override val scanningTime: Duration? = null
+
+            override suspend fun advertise() {}
+            override suspend fun open(eSenderKeyBytes: ByteString) {}
+            override suspend fun sendMessage(message: ByteArray) {
+                sendCalls += 1
+            }
+            override suspend fun waitForMessage(): ByteArray {
+                if (waitCalls++ == 0) {
+                    return encryptedRequest
+                }
+                _state.value = State.FAILED
+                throw MdocTransportException("Peer closed connection without session termination")
+            }
+            override suspend fun close() {
+                if (_state.value != State.FAILED) {
+                    _state.value = State.CLOSED
+                }
+            }
+        }
+
+        var callbackTelemetry: PresentmentTelemetry? = null
+        assertFailsWith<MdocTransportException> {
+            Iso18013Presentment(
+                transport = transport,
+                eDeviceKey = eDeviceKey,
+                deviceEngagement = deviceEngagement,
+                handover = Simple.NULL,
+                source = presentmentSource,
+                keyAgreementPossible = listOf(EcCurve.P256),
+                onTelemetry = { callbackTelemetry = it },
+            )
+        }
+
+        assertEquals(1, sendCalls, "finalizeSession() must not send termination onto a FAILED transport")
+        assertNotNull(callbackTelemetry)
+        assertEquals(PresentmentOutcome.TRANSPORT_ERROR, callbackTelemetry!!.outcome)
+        assertTrue(
+            callbackTelemetry!!.warnings.none {
+                it.code == TransportWarningCode.SESSION_TERMINATION_SEND_FAILED
+            }
+        )
     }
 }
