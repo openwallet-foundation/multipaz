@@ -8,6 +8,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.multipaz.SwiftBridge
 import org.multipaz.prompt.IosPromptModel
 import org.multipaz.prompt.PromptModel
 import org.multipaz.securearea.SecureArea
@@ -15,10 +16,28 @@ import org.multipaz.securearea.SecureEnclaveSecureArea
 import org.multipaz.storage.Storage
 import org.multipaz.storage.sqlite.SqliteStorage
 import platform.Foundation.NSDocumentDirectory
+import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSUserDomainMask
-import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.UIKit.UIDevice
+
+@OptIn(ExperimentalForeignApi::class)
+internal fun prepareNonBackedUpDatabasePath(docsPath: String, filename: String): String {
+    var resolvedPath: String? = null
+    var prepError: NSError? = null
+    SwiftBridge.prepareNonBackedUpDatabasePath(docsPath, filename) { path: String?, error: NSError? ->
+        resolvedPath = path
+        prepError = error
+    }
+    val err = prepError
+    if (err != null) {
+        throw IllegalStateException(
+            "Failed to prepare backup-excluded database directory: ${err.localizedDescription}"
+        )
+    }
+    return resolvedPath
+        ?: throw IllegalStateException("Missing resolved path for backup-excluded database '$filename'")
+}
 
 @OptIn(ExperimentalForeignApi::class)
 private fun openDatabase(filename: String, setExcludedFromBackupFlag: Boolean): SQLiteConnection {
@@ -28,18 +47,17 @@ private fun openDatabase(filename: String, setExcludedFromBackupFlag: Boolean): 
         NSUserDomainMask,
         appropriateForURL = null,
         create = false,
-        error = null)
-        ?: throw RuntimeException("could not get documents directory url")
-    println("Root path: $rootPath")
-    val connection = NativeSQLiteDriver().open(rootPath.path() + "/$filename")
-    if (setExcludedFromBackupFlag) {
-        rootPath.setResourceValue(
-            value = true,
-            forKey = NSURLIsExcludedFromBackupKey,
-            error = null,
-        )
+        error = null
+    ) ?: throw RuntimeException("could not get documents directory url")
+    val docsPath = rootPath.path()
+        ?: throw RuntimeException("could not resolve documents directory path")
+
+    val dbPath = if (setExcludedFromBackupFlag) {
+        prepareNonBackedUpDatabasePath(docsPath, filename)
+    } else {
+        "$docsPath/$filename"
     }
-    return connection
+    return NativeSQLiteDriver().open(dbPath)
 }
 
 @OptIn(DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)

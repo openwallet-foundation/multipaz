@@ -19,7 +19,30 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Implementation of [Storage] for iOS platform.
+ * Implementation of [Storage] for the iOS platform backed by SQLite.
+ *
+ * ## Encryption at Rest and Threat Model
+ *
+ * App container files on iOS are already encrypted at rest by hardware-backed **iOS Data
+ * Protection**, which encrypts each file individually using AES-256 keys derived from the device's
+ * Secure Enclave UID key and—when a device passcode is configured—passcode class keys
+ * (Data Protection was introduced in iOS 4, and `NSFileProtectionCompleteUntilFirstUserAuthentication`
+ * has been the default protection class since iOS 7). Apps that do not require background database
+ * access while locked can further restrict protection (for example, to `NSFileProtectionComplete`)
+ * via `NSFileProtectionKey` attributes on the database file or parent directory.
+ *
+ * Adding extra unauthenticated or unlocked application-layer encryption offers limited defense
+ * against a live compromised process running after first unlock, because code running inside the
+ * app sandbox can also access unlocked Keychain items. Callers that require application-layer
+ * confidentiality and per-record integrity—for example, for compliance audits, offline SQLite
+ * extraction/tamper defense, or cross-platform parity—can wrap [IosStorage] in
+ * [org.multipaz.storage.encrypted.EncryptedStorage] with
+ * [org.multipaz.storage.encrypted.IosKeychainStorageKeyWrapper]. Note that
+ * [org.multipaz.storage.encrypted.IosKeychainStorageKeyWrapper] uses device-bound `*ThisDeviceOnly`
+ * Keychain items that are not included in backups; therefore it must only wrap a non-backed-up
+ * [IosStorage] (`excludeFromBackup = true`, ideally placed inside a backup-excluded directory so
+ * SQLite `-wal`, `-shm`, and `-journal` sidecar files also inherit backup exclusion) or
+ * [org.multipaz.util.Platform.nonBackedUpStorage].
  *
  * @param storageFileUrl a URL with the path to the database file.
  * @param excludeFromBackup if true, the database file will be excluded from backup.
