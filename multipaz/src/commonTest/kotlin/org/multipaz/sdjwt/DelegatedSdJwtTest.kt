@@ -2270,6 +2270,47 @@ class DelegatedSdJwtTest {
     }
 
     /**
+     * **ELI5 — A bare digest string is not a disclosure reference:**
+     *
+     * RFC 9901 §7.1 refers to a disclosed array element with an object `{"...": "<digest>"}`. A
+     * `delegate_payload` holding the digest as a plain string (`["<digest>"]`) refers to nothing,
+     * so even if the matching disclosure is attached it must never be accepted as a mandate.
+     */
+    @Test
+    fun rejectsBareStringDigestInSingleElementDelegatePayload() = runTest {
+        val actors = createActors()
+        val rootStr = actors.rootCredential.compactSerialization
+        val disc = arrayDisclosure(closedPaymentMandate(100))
+        val digest = digestOf(disc)
+
+        // 1. Bare digest string with no disclosure attached.
+        val bareJwt = buildRawKbSdJwt(
+            type = DelegatedSdJwt.TYPE_KB_SD_JWT,
+            signingKey = actors.holderKey,
+            precedingCompactSerialization = rootStr,
+            delegatePayloadElements = listOf(JsonPrimitive(digest)),
+        )
+        assertFailsWithMessage<IllegalStateException>("'delegate_payload' elements must be JSON objects") {
+            DelegatedSdJwt.fromCompactSerialization("$rootStr~$bareJwt~").verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n" },
+                checkAudience = { it == "a" },
+                checkCreationTime = { it == actors.now },
+            )
+        }
+
+        // 2. Same, but with the matching disclosure attached: still refused.
+        assertFailsWith<Throwable> {
+            DelegatedSdJwt.fromCompactSerialization("$rootStr~$bareJwt~$disc~").verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n" },
+                checkAudience = { it == "a" },
+                checkCreationTime = { it == actors.now },
+            )
+        }
+    }
+
+    /**
      * **ELI5 — Stopping replayed checkouts and mismatched OpenID4VP or ISO 18013-5 consent proofs:**
      *
      * Verifiers check that the terminal signed message was minted for *this* challenge (`nonce`),

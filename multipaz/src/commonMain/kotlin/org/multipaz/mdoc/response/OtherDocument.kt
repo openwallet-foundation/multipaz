@@ -1,6 +1,7 @@
 package org.multipaz.mdoc.response
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.serialization.json.JsonObject
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
@@ -13,6 +14,7 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.mdoc.util.asDocRequestIds
 import org.multipaz.mdoc.util.validateDocRequestIds
 import org.multipaz.presentment.TransactionData
+import org.multipaz.sdjwt.DelegatedSdJwt
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.util.toBase64Url
@@ -23,11 +25,33 @@ import kotlin.time.Instant
 
 private const val TAG = "OtherDocument"
 
+/**
+ * An SD-JWT presentation in an [OtherDocument].
+ *
+ * @property sdJwt the issuer-signed SD-JWT; for a delegation, its root.
+ * @property sdJwtKb the SD-JWT with its Key Binding JWT, or `null` if there is none, or if the
+ *   presentation is a delegation, see [delegatedSdJwt].
+ * @property decompressedSize the size of the decompressed presentation.
+ * @property delegatedSdJwt the Delegated SD-JWT, or `null` if it is not a delegation.
+ */
 internal data class ParsedSdJwtPresentation(
     val sdJwt: SdJwt,
     val sdJwtKb: SdJwtKb?,
     val decompressedSize: Int,
-)
+    val delegatedSdJwt: DelegatedSdJwt? = null,
+) {
+    /** Whether the holder signed the presentation: with a KB-JWT, or in the final hop of a delegation. */
+    val keyBound: Boolean
+        get() = sdJwtKb != null || delegatedSdJwt != null
+
+    /**
+     * The claims the holder signed, which carry the transaction responses: those of the KB-JWT, or
+     * of the final signed JWT of a delegation. `null` if the presentation is not key bound.
+     */
+    val signedBody: JsonObject?
+        get() = delegatedSdJwt?.let { it.keyBinding?.jwtBody ?: it.delegations.last().jwtBody }
+            ?: sdJwtKb?.jwtBody
+}
 
 /**
  * A document in a [DeviceResponse] which isn't an ISO mdoc.
@@ -94,6 +118,15 @@ data class OtherDocument(
     ): ParsedSdJwtPresentation {
         val decompressed = decompressData(maxSize = maxDecompressedSize)
         val compactSerialization = decompressed.decodeToString()
+        if (compactSerialization.contains("~~")) {
+            val delegatedSdJwt = DelegatedSdJwt.fromCompactSerialization(compactSerialization)
+            return ParsedSdJwtPresentation(
+                sdJwt = delegatedSdJwt.rootSdJwt,
+                sdJwtKb = null,
+                decompressedSize = decompressed.size,
+                delegatedSdJwt = delegatedSdJwt,
+            )
+        }
         return if (compactSerialization.endsWith("~")) {
             ParsedSdJwtPresentation(
                 sdJwt = SdJwt.fromCompactSerialization(compactSerialization),
@@ -128,6 +161,9 @@ data class OtherDocument(
         keyBindingRequired: Boolean = true,
         maxDecompressedSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE,
         parsedSdJwt: ParsedSdJwtPresentation? = null,
+        allowDelegation: Boolean = false,
+        allowOpenDelegation: Boolean = false,
+        allowMultipleDelegatePayloads: Boolean = false,
     ) {
         _expectedAudience = null
         _keyBindingRequired = keyBindingRequired
@@ -140,6 +176,9 @@ data class OtherDocument(
                 keyBindingRequired = keyBindingRequired,
                 maxDecompressedSize = maxDecompressedSize,
                 parsedSdJwt = parsedSdJwt,
+                allowDelegation = allowDelegation,
+                allowOpenDelegation = allowOpenDelegation,
+                allowMultipleDelegatePayloads = allowMultipleDelegatePayloads,
             )
             else -> throw IllegalStateException("Unsupported OtherDocument format '$docFormat'")
         }
@@ -153,8 +192,15 @@ data class OtherDocument(
         keyBindingRequired: Boolean = true,
         maxDecompressedSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE,
         parsedSdJwt: ParsedSdJwtPresentation? = null,
+        allowDelegation: Boolean = false,
+        allowOpenDelegation: Boolean = false,
+        allowMultipleDelegatePayloads: Boolean = false,
     ) {
-        val (sdJwt, sdJwtKb, _) = parsedSdJwt ?: parseSdJwtPresentation(maxDecompressedSize = maxDecompressedSize)
+        val parsed = parsedSdJwt ?: parseSdJwtPresentation(maxDecompressedSize = maxDecompressedSize)
+        // The issuer-signed claims, including `vct` and the validity, are those of the root of a delegation.
+        val sdJwt = parsed.sdJwt
+        val sdJwtKb = parsed.sdJwtKb
+        val delegatedSdJwt = parsed.delegatedSdJwt
 
         val issuerCertChain = sdJwt.x5c
             ?: throw IllegalStateException("Issuer-signed key not in `x5c` in header")
@@ -162,7 +208,7 @@ data class OtherDocument(
             ?: throw IllegalStateException("Certificate chain in `x5c` header is empty")
 
         val expectedAudience: String?
-        if (sdJwtKb != null) {
+        if (delegatedSdJwt != null || sdJwtKb != null) {
             val sessionTranscriptBytes = Tagged(
                 tagNumber = Tagged.ENCODED_CBOR,
                 taggedItem = Bstr(Cbor.encode(sessionTranscript))
@@ -173,20 +219,39 @@ data class OtherDocument(
                 Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
             expectedAudience = expectedSessionTranscriptHash
 
-            sdJwtKb.verify(
-                issuerKey = issuerLeafCert.publicKey,
-                checkNonce = { nonce ->
-                    expectedSessionTranscriptHash == nonce
-                },
-                checkAudience = { audience ->
-                    expectedSessionTranscriptHash == audience
-                },
-                checkCreationTime = { creationTime ->
-                    val drift = (atTime - creationTime).absoluteValue
-                    drift < 5.minutes
-                },
-                transactionData = transactionData
-            )
+            val issuerKey = issuerLeafCert.publicKey
+            val checkNonce: (String) -> Boolean = { nonce ->
+                expectedSessionTranscriptHash == nonce
+            }
+            val checkAudience: (String) -> Boolean = { audience ->
+                expectedSessionTranscriptHash == audience
+            }
+            val checkCreationTime: (Instant) -> Boolean = { creationTime ->
+                val drift = (atTime - creationTime).absoluteValue
+                drift < 5.minutes
+            }
+            if (delegatedSdJwt != null) {
+                check(allowDelegation) {
+                    "Delegated SD-JWT presentation was not expected"
+                }
+                delegatedSdJwt.verify(
+                    issuerKey = issuerKey,
+                    checkNonce = checkNonce,
+                    checkAudience = checkAudience,
+                    checkCreationTime = checkCreationTime,
+                    transactionData = transactionData,
+                    allowOpenDelegation = allowOpenDelegation,
+                    allowMultipleDelegatePayloads = allowMultipleDelegatePayloads,
+                )
+            } else if (sdJwtKb != null) {
+                sdJwtKb.verify(
+                    issuerKey = issuerKey,
+                    checkNonce = checkNonce,
+                    checkAudience = checkAudience,
+                    checkCreationTime = checkCreationTime,
+                    transactionData = transactionData
+                )
+            }
         } else {
             expectedAudience = null
             if (sdJwt.kbKey != null || sdJwt.jwtBody.containsKey("cnf")) {
