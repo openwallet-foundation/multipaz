@@ -108,13 +108,18 @@ import kotlin.time.Duration.Companion.seconds
  * [Application Id](https://developer.android.com/build/configure-app-module#set_the_application_id))
  * created the key.
  *
- * Curve [EcCurve.P256] for signing using algorithm [Algorithm.ES256] is guaranteed to be
- * implemented in Secure Hardware on any Android device shipping with Android 8.1 or later. As of
- * 2024 this includes nearly all Android devices.
+ * NIST curves [EcCurve.P256] ([Algorithm.ESP256]), [EcCurve.P384] ([Algorithm.ESP384]), and
+ * [EcCurve.P521] ([Algorithm.ESP512]) for ECDSA signing are guaranteed to be implemented in TEE
+ * Secure Hardware on Android devices shipping with Android 8.1 or later. When KeyMint 1.0+ key
+ * agreement is available ([Capabilities.keyAgreementSupported]), [Algorithm.ECDH_P256],
+ * [Algorithm.ECDH_P384], and [Algorithm.ECDH_P521] are also supported on TEE Secure Hardware.
  *
  * If the device has a
  * [StrongBox Android Keystore](https://source.android.com/docs/compatibility/13/android-13-cdd#9112_strongbox),
- * keys can be stored there using [CreateKeySettings.Builder.setUseStrongBox].
+ * keys can be stored there using [AndroidKeystoreCreateKeySettings.Builder.setUseStrongBox]. Note
+ * that StrongBox only mandates [EcCurve.P256] and prohibits EC keys larger than 512 bits, so
+ * P-384 and P-521 keys generally require TEE (`useStrongBox = false`) and may fail if StrongBox
+ * is requested.
  *
  * Other optional features may be available depending on the version of the underlying
  * software (called [Keymint](https://source.android.com/docs/security/features/keystore))
@@ -137,36 +142,12 @@ class AndroidKeystoreSecureArea private constructor(
         get() = "Android Keystore Secure Area"
 
     private val supportedAlgorithms_: List<Algorithm> by lazy {
-        val algorithms = mutableListOf(
-            Algorithm.ESP256,
-            Algorithm.RS256_2048,
-            Algorithm.RS256_3072,
-            Algorithm.RS256_4096,
-            Algorithm.RS384_3072,
-            Algorithm.RS384_4096,
-            Algorithm.RS512_4096,
-            Algorithm.PS256_2048,
-            Algorithm.PS256_3072,
-            Algorithm.PS256_4096,
-            Algorithm.PS384_3072,
-            Algorithm.PS384_4096,
-            Algorithm.PS512_4096,
-        )
         val capabilities = Capabilities()
-        if (capabilities.curve25519Supported) {
-            algorithms.add(Algorithm.ED25519)
-        }
-        if (capabilities.keyAgreementSupported) {
-            algorithms.add(Algorithm.ECDH_P256)
-            if (capabilities.curve25519Supported) {
-                algorithms.add(Algorithm.ECDH_X25519)
-            }
-        }
-        if (capabilities.mlDsaSupported) {
-            algorithms.add(Algorithm.ML_DSA_65)
-            algorithms.add(Algorithm.ML_DSA_87)
-        }
-        algorithms
+        supportedAlgorithmsForCapabilities(
+            curve25519Supported = capabilities.curve25519Supported,
+            keyAgreementSupported = capabilities.keyAgreementSupported,
+            mlDsaSupported = capabilities.mlDsaSupported,
+        )
     }
 
     override val supportedAlgorithms: List<Algorithm>
@@ -313,16 +294,12 @@ class AndroidKeystoreSecureArea private constructor(
                     } else if (isMlDsa) {
                         builder.setDigests(KeyProperties.DIGEST_NONE)
                     } else {
-                        when (aSettings.algorithm.curve) {
-                            EcCurve.P256 -> builder.setDigests(KeyProperties.DIGEST_SHA256)
-                            EcCurve.ED25519 -> {
-                                builder.setAlgorithmParameterSpec(ECGenParameterSpec("ed25519"))
-                                // Ed25519 hashes internally; the keystore op must be authorized for
-                                // DIGEST_NONE or signing fails with "Keystore operation failed".
-                                builder.setDigests(KeyProperties.DIGEST_NONE)
-                            }
-                            EcCurve.X25519 -> builder.setAlgorithmParameterSpec(ECGenParameterSpec("x25519"))
-                            else -> throw IllegalArgumentException("Curve is not supported")
+                        val ecParams = ecKeyGenParamsFor(aSettings.algorithm)
+                        if (ecParams.curveName != null) {
+                            builder.setAlgorithmParameterSpec(ECGenParameterSpec(ecParams.curveName))
+                        }
+                        if (ecParams.digest != null) {
+                            builder.setDigests(ecParams.digest)
                         }
                     }
                 }
@@ -496,12 +473,16 @@ class AndroidKeystoreSecureArea private constructor(
                 settingsBuilder.setAlgorithm(Algorithm.ML_DSA_44)
             } else {
                 val ksPurposes = keyInfo.purposes
-                if (ksPurposes and KeyProperties.PURPOSE_SIGN != 0) {
-                    settingsBuilder.setAlgorithm(Algorithm.ESP256)
-                }
-                if (ksPurposes and KeyProperties.PURPOSE_AGREE_KEY != 0) {
-                    settingsBuilder.setAlgorithm(Algorithm.ECDH_P256)
-                }
+                val isSign = (ksPurposes and KeyProperties.PURPOSE_SIGN) != 0
+                val isAgreeKey = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    (ksPurposes and KeyProperties.PURPOSE_AGREE_KEY) != 0
+                val ecCurve = (attestationCerts.firstOrNull()?.publicKey as? EcPublicKey)?.curve
+                resolveExistingEcAlgorithm(
+                    curve = ecCurve,
+                    keySize = keyInfo.keySize,
+                    isSign = isSign,
+                    isAgreeKey = isAgreeKey,
+                )?.let { settingsBuilder.setAlgorithm(it) }
             }
 
             // useStrongBox
@@ -1261,6 +1242,11 @@ class AndroidKeystoreSecureArea private constructor(
         }
     }
 
+    internal data class EcKeyGenParams(
+        val curveName: String?,
+        val digest: String?,
+    )
+
     companion object {
         /**
          * The Secure Area identifier for the Android Keystore Secure Area.
@@ -1287,6 +1273,106 @@ class AndroidKeystoreSecureArea private constructor(
             supportPartitions = true,
             supportExpiration = false
         )
+
+        internal fun supportedAlgorithmsForCapabilities(
+            curve25519Supported: Boolean,
+            keyAgreementSupported: Boolean,
+            mlDsaSupported: Boolean,
+        ): List<Algorithm> {
+            val algorithms = mutableListOf(
+                Algorithm.ESP256,
+                Algorithm.ESP384,
+                Algorithm.ESP512,
+                Algorithm.RS256_2048,
+                Algorithm.RS256_3072,
+                Algorithm.RS256_4096,
+                Algorithm.RS384_3072,
+                Algorithm.RS384_4096,
+                Algorithm.RS512_4096,
+                Algorithm.PS256_2048,
+                Algorithm.PS256_3072,
+                Algorithm.PS256_4096,
+                Algorithm.PS384_3072,
+                Algorithm.PS384_4096,
+                Algorithm.PS512_4096,
+            )
+            if (curve25519Supported) {
+                algorithms.add(Algorithm.ED25519)
+            }
+            if (keyAgreementSupported) {
+                algorithms.add(Algorithm.ECDH_P256)
+                algorithms.add(Algorithm.ECDH_P384)
+                algorithms.add(Algorithm.ECDH_P521)
+                if (curve25519Supported) {
+                    algorithms.add(Algorithm.ECDH_X25519)
+                }
+            }
+            if (mlDsaSupported) {
+                algorithms.add(Algorithm.ML_DSA_65)
+                algorithms.add(Algorithm.ML_DSA_87)
+            }
+            return algorithms
+        }
+
+        internal fun ecKeyGenParamsFor(algorithm: Algorithm): EcKeyGenParams =
+            when (algorithm.curve) {
+                EcCurve.P256 -> EcKeyGenParams(
+                    curveName = null,
+                    digest = KeyProperties.DIGEST_SHA256,
+                )
+                EcCurve.P384 -> EcKeyGenParams(
+                    curveName = "secp384r1",
+                    digest = if (algorithm.isSigning) KeyProperties.DIGEST_SHA384 else null,
+                )
+                EcCurve.P521 -> EcKeyGenParams(
+                    curveName = "secp521r1",
+                    digest = if (algorithm.isSigning) KeyProperties.DIGEST_SHA512 else null,
+                )
+                EcCurve.ED25519 -> EcKeyGenParams(
+                    curveName = "ed25519",
+                    // Ed25519 hashes internally; the keystore op must be authorized for
+                    // DIGEST_NONE or signing fails with "Keystore operation failed".
+                    digest = KeyProperties.DIGEST_NONE,
+                )
+                EcCurve.X25519 -> EcKeyGenParams(
+                    curveName = "x25519",
+                    digest = null,
+                )
+                else -> throw IllegalArgumentException("Curve is not supported")
+            }
+
+        internal fun resolveExistingEcAlgorithm(
+            curve: EcCurve?,
+            keySize: Int,
+            isSign: Boolean,
+            isAgreeKey: Boolean,
+        ): Algorithm? {
+            val resolvedCurve = curve ?: when (keySize) {
+                384 -> EcCurve.P384
+                521 -> EcCurve.P521
+                else -> EcCurve.P256
+            }
+            return when (resolvedCurve) {
+                EcCurve.ED25519 -> if (isSign) Algorithm.ED25519 else null
+                EcCurve.X25519 -> if (isAgreeKey) Algorithm.ECDH_X25519 else null
+                EcCurve.P256 -> when {
+                    isAgreeKey -> Algorithm.ECDH_P256
+                    isSign -> Algorithm.ESP256
+                    else -> null
+                }
+                EcCurve.P384 -> when {
+                    isAgreeKey -> Algorithm.ECDH_P384
+                    isSign -> Algorithm.ESP384
+                    else -> null
+                }
+                EcCurve.P521 -> when {
+                    isAgreeKey -> Algorithm.ECDH_P521
+                    isSign -> Algorithm.ESP512
+                    else -> null
+                }
+                else -> null
+            }
+        }
 
         internal fun getSignatureAlgorithmName(signatureAlgorithm: Algorithm): String {
             return when (signatureAlgorithm) {

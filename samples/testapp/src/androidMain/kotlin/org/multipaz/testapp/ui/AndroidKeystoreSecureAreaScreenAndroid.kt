@@ -372,8 +372,12 @@ actual fun AndroidKeystoreSecureAreaScreen(
         )) {
             for (algorithm in listOf(
                 Algorithm.ESP256,
+                Algorithm.ESP384,
+                Algorithm.ESP512,
                 Algorithm.ED25519,
                 Algorithm.ECDH_P256,
+                Algorithm.ECDH_P384,
+                Algorithm.ECDH_P521,
                 Algorithm.ECDH_X25519,
                 Algorithm.RS256_2048,
                 Algorithm.PS256_2048,
