@@ -20,12 +20,15 @@ import android.icu.util.Calendar
 import android.icu.util.GregorianCalendar
 import android.icu.util.TimeZone
 import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import androidx.test.platform.app.InstrumentationRegistry
 import org.multipaz.android.TestUtil
 import org.multipaz.context.initializeApplication
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.EcSignature
 import org.multipaz.crypto.SecretKey
 import org.multipaz.crypto.SecureByteString
 import org.multipaz.storage.android.AndroidStorage
@@ -38,6 +41,8 @@ import org.junit.Before
 import org.junit.Ignore
 import org.junit.Test
 import java.io.IOException
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
 import kotlin.time.Instant.Companion.fromEpochMilliseconds
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.checkSignature
@@ -91,24 +96,40 @@ class AndroidKeystoreSecureAreaTest {
     }
 
     @Test
+    fun testEcKeySigningP384() {
+        testEcKeySigningHelper(useStrongBox = false, algorithm = Algorithm.ESP384)
+    }
+
+    @Test
+    fun testEcKeySigningP521() {
+        testEcKeySigningHelper(useStrongBox = false, algorithm = Algorithm.ESP512)
+    }
+
+    @Test
     fun testEcKeySigningStrongBox() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         Assume.assumeTrue(context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE))
         testEcKeySigningHelper(true)
     }
 
-    fun testEcKeySigningHelper(useStrongBox: Boolean) = runTest {
+    fun testEcKeySigningHelper(
+        useStrongBox: Boolean,
+        algorithm: Algorithm = Algorithm.ESP256,
+    ) = runTest {
         val ks = secureAreaProvider.get()
+        val expectedCurve = algorithm.curve!!
+        val expectedComponentSize = (expectedCurve.bitSize + 7) / 8
         val challenge = ByteString(1, 2, 3)
         val settings = AndroidKeystoreCreateKeySettings.Builder(challenge)
+            .setAlgorithm(algorithm)
             .setUseStrongBox(useStrongBox)
             .build()
         ks.createKey("testKey", settings)
         val keyInfo = ks.getKeyInfo("testKey")
         val attestation = keyInfo.attestation
         Assert.assertTrue(attestation.certChain!!.certificates.isNotEmpty())
-        Assert.assertEquals(Algorithm.ESP256, keyInfo.algorithm)
-        Assert.assertEquals(EcCurve.P256, keyInfo.publicKey.curve)
+        Assert.assertEquals(algorithm, keyInfo.algorithm)
+        Assert.assertEquals(expectedCurve, keyInfo.publicKey.curve)
         Assert.assertEquals(useStrongBox, keyInfo.isStrongBoxBacked)
         Assert.assertFalse(keyInfo.isUserAuthenticationRequired)
         Assert.assertFalse(keyInfo.isInvalidatedByBiometricEnrollment)
@@ -117,18 +138,23 @@ class AndroidKeystoreSecureAreaTest {
         Assert.assertNull(keyInfo.attestKeyAlias)
         Assert.assertNull(keyInfo.validFrom)
         Assert.assertNull(keyInfo.validUntil)
+        Assert.assertFalse(ks.getKeyInvalidated("testKey"))
         val dataToSign = byteArrayOf(4, 5, 6)
         val signature = try {
             ks.sign("testKey", dataToSign)
         } catch (e: KeyLockedException) {
             throw AssertionError(e)
         }
+        val ecSig = signature as EcSignature
+        Assert.assertEquals(expectedComponentSize, ecSig.r.size)
+        Assert.assertEquals(expectedComponentSize, ecSig.s.size)
         Crypto.checkSignature(
             keyInfo.publicKey,
             dataToSign,
-            Algorithm.ES256,
+            algorithm,
             signature
         )
+        ks.deleteKey("testKey")
     }
 
     @Test
@@ -375,6 +401,28 @@ class AndroidKeystoreSecureAreaTest {
     }
 
     @Test
+    fun testEcdhP384() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        Assume.assumeTrue(
+            context.packageManager.hasSystemFeature(
+                PackageManager.FEATURE_HARDWARE_KEYSTORE, 100
+            )
+        )
+        testEcdhHelper(useStrongBox = false, algorithm = Algorithm.ECDH_P384)
+    }
+
+    @Test
+    fun testEcdhP521() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        Assume.assumeTrue(
+            context.packageManager.hasSystemFeature(
+                PackageManager.FEATURE_HARDWARE_KEYSTORE, 100
+            )
+        )
+        testEcdhHelper(useStrongBox = false, algorithm = Algorithm.ECDH_P521)
+    }
+
+    @Test
     fun testEcdhStrongBox() {
         // According to https://developer.android.com/reference/android/content/pm/PackageManager#FEATURE_STRONGBOX_KEYSTORE
         // ECDH is available if FEATURE_STRONGBOX_KEYSTORE is >= 100.
@@ -387,20 +435,24 @@ class AndroidKeystoreSecureAreaTest {
         testEcdhHelper(true)
     }
 
-    fun testEcdhHelper(useStrongBox: Boolean) = runTest {
-        val otherKey = Crypto.createEcPrivateKey(EcCurve.P256)
+    fun testEcdhHelper(
+        useStrongBox: Boolean,
+        algorithm: Algorithm = Algorithm.ECDH_P256,
+    ) = runTest {
+        val expectedCurve = algorithm.curve!!
+        val otherKey = Crypto.createEcPrivateKey(expectedCurve)
         val ks = secureAreaProvider.get()
         ks.createKey(
             "testKey",
             AndroidKeystoreCreateKeySettings.Builder(ByteString(1, 2, 3))
                 .setUseStrongBox(useStrongBox)
-                .setAlgorithm(Algorithm.ECDH_P256)
+                .setAlgorithm(algorithm)
                 .build()
         )
         val keyInfo = ks.getKeyInfo("testKey")
         Assert.assertTrue(keyInfo.attestation.certChain!!.certificates.size >= 1)
-        Assert.assertEquals(Algorithm.ECDH_P256, keyInfo.algorithm)
-        Assert.assertEquals(EcCurve.P256, keyInfo.publicKey.curve)
+        Assert.assertEquals(algorithm, keyInfo.algorithm)
+        Assert.assertEquals(expectedCurve, keyInfo.publicKey.curve)
         Assert.assertEquals(useStrongBox, keyInfo.isStrongBoxBacked)
         Assert.assertFalse(keyInfo.isUserAuthenticationRequired)
         Assert.assertFalse(keyInfo.isInvalidatedByBiometricEnrollment)
@@ -425,6 +477,7 @@ class AndroidKeystoreSecureAreaTest {
         ourSharedSecret.close()
         theirSharedSecret.close()
         otherKey.close()
+        ks.deleteKey("testKey")
     }
 
     // Curve 25519 on Android is currently broken, see b/282063229 for details. Ignore test for now.
@@ -762,6 +815,99 @@ class AndroidKeystoreSecureAreaTest {
         try {
             ks.getKeyInfo("cachedSignKey")
             Assert.fail("Expected IllegalArgumentException after deleteKey")
+        } catch (_: IllegalArgumentException) {
+            // Expected
+        }
+    }
+
+    @Test
+    fun testCreateKeyForExistingAliasP384AndP521() = runTest {
+        val ks = secureAreaProvider.get()
+        val dataToSign = byteArrayOf(1, 3, 5, 7)
+
+        data class ExistingSigningCase(
+            val alias: String,
+            val curveName: String,
+            val digest: String,
+            val expectedAlgorithm: Algorithm,
+            val expectedCurve: EcCurve,
+        )
+
+        for (case in listOf(
+            ExistingSigningCase("existingP384", "secp384r1", KeyProperties.DIGEST_SHA384, Algorithm.ESP384, EcCurve.P384),
+            ExistingSigningCase("existingP521", "secp521r1", KeyProperties.DIGEST_SHA512, Algorithm.ESP512, EcCurve.P521),
+        )) {
+            val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+            kpg.initialize(
+                KeyGenParameterSpec.Builder(case.alias, KeyProperties.PURPOSE_SIGN)
+                    .setAlgorithmParameterSpec(ECGenParameterSpec(case.curveName))
+                    .setDigests(case.digest)
+                    .build()
+            )
+            kpg.generateKeyPair()
+
+            ks.createKeyForExistingAlias(case.alias)
+            val keyInfo = ks.getKeyInfo(case.alias)
+            Assert.assertEquals(case.expectedAlgorithm, keyInfo.algorithm)
+            Assert.assertEquals(case.expectedCurve, keyInfo.publicKey.curve)
+
+            val signature = ks.sign(case.alias, dataToSign)
+            Crypto.checkSignature(keyInfo.publicKey, dataToSign, case.expectedAlgorithm, signature)
+            ks.deleteKey(case.alias)
+        }
+
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_HARDWARE_KEYSTORE, 100)
+        ) {
+            val ecdhAlias = "existingEcdhP384"
+            val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+            kpg.initialize(
+                KeyGenParameterSpec.Builder(ecdhAlias, KeyProperties.PURPOSE_AGREE_KEY)
+                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp384r1"))
+                    .build()
+            )
+            kpg.generateKeyPair()
+
+            ks.createKeyForExistingAlias(ecdhAlias)
+            val keyInfo = ks.getKeyInfo(ecdhAlias)
+            Assert.assertEquals(Algorithm.ECDH_P384, keyInfo.algorithm)
+            Assert.assertEquals(EcCurve.P384, keyInfo.publicKey.curve)
+
+            val peerKey = Crypto.createEcPrivateKey(EcCurve.P384)
+            val ourShared = ks.keyAgreement(ecdhAlias, peerKey.publicKey)
+            val theirShared = Crypto.keyAgreement(peerKey, keyInfo.ecPublicKey)
+            Assert.assertArrayEquals(theirShared.encoded, ourShared.encoded)
+            ourShared.close()
+            theirShared.close()
+            peerKey.close()
+            ks.deleteKey(ecdhAlias)
+        }
+    }
+
+    @Test
+    fun testUnsupportedCurveRejected() = runTest {
+        val ks = secureAreaProvider.get()
+        ks.deleteKey("unsupportedCurveKey")
+        var caught: Throwable? = null
+        try {
+            ks.createKey(
+                "unsupportedCurveKey",
+                AndroidKeystoreCreateKeySettings.Builder(ByteString(1, 2, 3))
+                    .setAlgorithm(Algorithm.ESB256)
+                    .build()
+            )
+            Assert.fail("Expected unsupported curve ESB256 to fail")
+        } catch (t: Throwable) {
+            caught = t
+        }
+        Assert.assertTrue(
+            caught is IllegalArgumentException ||
+                (caught is IllegalStateException && caught.cause is IllegalArgumentException)
+        )
+        try {
+            ks.getKeyInfo("unsupportedCurveKey")
+            Assert.fail("Expected unsupportedCurveKey to be cleaned up")
         } catch (_: IllegalArgumentException) {
             // Expected
         }
