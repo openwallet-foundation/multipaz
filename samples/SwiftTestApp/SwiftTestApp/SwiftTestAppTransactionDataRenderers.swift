@@ -4,7 +4,8 @@ import Multipaz
 /// The SwiftTestApp's renderers for transaction data in the consent prompt.
 ///
 /// A `PaymentTransaction` is drawn by the app: the amount, payee and tip in the prompt, with every
-/// field on the details page. Other transaction types keep the built-in rendering.
+/// field on the details page. A `TextAcceptanceTransaction` uses the renderer shipped in
+/// `multipaz-swiftui`. Other transaction types keep the built-in rendering.
 func makeSwiftTestAppTransactionDataRenderers() -> TransactionDataRendererRepository {
     let renderers = TransactionDataRendererRepository()
     renderers.addRenderer(
@@ -13,6 +14,10 @@ func makeSwiftTestAppTransactionDataRenderers() -> TransactionDataRendererReposi
             summary: { context in AnyView(PaymentSummary(context: context)) },
             details: { context in AnyView(PaymentDetails(context: context)) }
         )
+    )
+    renderers.addRenderer(
+        identifier: TextAcceptanceTransaction.shared.identifier,
+        renderer: makeTextAcceptanceTransactionRenderer()
     )
     return renderers
 }

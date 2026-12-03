@@ -1,5 +1,7 @@
 package org.multipaz.compose.presentment
 
+import org.multipaz.documenttype.TransactionUserInput
+import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.TransactionData
 import org.multipaz.prompt.TransactionDataRendererRepository
 
@@ -22,6 +24,11 @@ internal sealed interface TransactionDataBlock {
  * Items of a transaction type with a [TransactionDataRendererCompose] in the repository are drawn
  * together, in the place of the first of them. Every other item keeps the built-in rendering, one
  * item at a time, in request order. Renderers made for another UI toolkit are ignored.
+ *
+ * A type that requires user acceptance (see
+ * [org.multipaz.documenttype.TransactionType.requiresUserAcceptance]) but has no renderer keeps the
+ * built-in rendering here; presentment then fails in the library when it generates the response,
+ * instead of silently signing a statement the holder never saw.
  *
  * @param transactionData the transaction data items of one credential, in request order.
  * @param transactionDataRendererRepository the repository to look up renderers in, or `null` for none.
@@ -52,4 +59,24 @@ internal fun transactionDataBlocks(
         }
     }
     return blocks
+}
+
+/**
+ * Determines whether the consent prompt may continue for a selection, using the same fail-closed
+ * rule the library enforces when it generates the response: a transaction that requires user
+ * acceptance blocks continuing until the collected input accepts it.
+ *
+ * @param matches the selected credential matches.
+ * @param transactionUserInput the input the user has given, keyed by match and transaction type
+ * identifier.
+ */
+internal fun transactionsAllowContinue(
+    matches: Collection<PresentmentCredentialMatch>,
+    transactionUserInput: Map<PresentmentCredentialMatch, Map<String, TransactionUserInput>>,
+): Boolean = matches.all { match ->
+    match.transactionData.all { transactionData ->
+        transactionData.type.isPresentationAllowed(
+            transactionUserInput[match]?.get(transactionData.type.identifier)
+        )
+    }
 }

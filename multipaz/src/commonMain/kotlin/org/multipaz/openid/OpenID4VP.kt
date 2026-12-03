@@ -33,6 +33,7 @@ import org.multipaz.crypto.JsonWebEncryption
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.document.Document
 import org.multipaz.documenttype.TransactionUserInput
+import org.multipaz.documenttype.checkTransactionsPresentable
 import org.multipaz.eventlogger.EventPresentmentData
 import org.multipaz.webtoken.buildJwt
 import org.multipaz.mdoc.credential.MdocCredential
@@ -683,10 +684,19 @@ object OpenID4VP {
         docRequestId: Int? = null
     ): Map<String, JsonElement> {
         val transactionResponse = mutableMapOf<String, JsonElement>()
+        // Refuse to sign a transaction that requires explicit acceptance unless the wallet
+        // actually collected it, and refuse more than one such transaction per type. This keeps
+        // presentment fail-closed when no consent prompt was shown or no application renderer
+        // was registered for the type.
+        checkTransactionsPresentable(
+            transactions = transactionData,
+            transactionUserInput = transactionUserInput
+        )
         for (data in transactionData) {
+            val userInput = transactionUserInput[data.type.identifier]
             val responseClaims = data.generateSdJwtResponseClaims(
                 credential as Credential,
-                transactionUserInput[data.type.identifier],
+                userInput,
                 docRequestId
             )
             if (responseClaims.isNotEmpty()) {
