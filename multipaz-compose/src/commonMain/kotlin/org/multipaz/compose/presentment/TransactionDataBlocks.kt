@@ -3,7 +3,7 @@ package org.multipaz.compose.presentment
 import org.multipaz.presentment.TransactionData
 import org.multipaz.prompt.TransactionDataRendererRepository
 
-/** One block of transaction data in the consent prompt, drawn either by the application or by the library. */
+/** One block of transaction data in the consent prompt: all items of one type, drawn by its renderer. */
 internal sealed interface TransactionDataBlock {
     /** All items of a transaction type the application has a [TransactionDataRendererCompose] for, drawn together. */
     data class Wallet(
@@ -11,17 +11,15 @@ internal sealed interface TransactionDataBlock {
         val items: List<TransactionData<*>>,
         val renderer: TransactionDataRendererCompose,
     ) : TransactionDataBlock
-
-    /** A single item drawn by the built-in rendering. */
-    data class BuiltIn(val item: TransactionData<*>) : TransactionDataBlock
 }
 
 /**
  * Splits the transaction data of a credential into the blocks the consent prompt draws.
  *
- * Items of a transaction type with a [TransactionDataRendererCompose] in the repository are drawn
- * together, in the place of the first of them. Every other item keeps the built-in rendering, one
- * item at a time, in request order. Renderers made for another UI toolkit are ignored.
+ * Every item of a transaction type with a [TransactionDataRendererCompose] in the repository is
+ * drawn together, in the place of the first of them. A type with no usable renderer never reaches
+ * here: the consent prompt refuses the request before it is shown, see
+ * `missingTransactionDataRenderer()`. Renderers made for another UI toolkit are ignored.
  *
  * @param transactionData the transaction data items of one credential, in request order.
  * @param transactionDataRendererRepository the repository to look up renderers in, or `null` for none.
@@ -39,9 +37,12 @@ internal fun transactionDataBlocks(
         val renderer = renderers.getOrPut(identifier) {
             transactionDataRendererRepository?.getRenderer(identifier) as? TransactionDataRendererCompose
         }
-        if (renderer == null) {
-            blocks.add(TransactionDataBlock.BuiltIn(item))
-        } else if (isFirstOfType) {
+        // The consent prompt refuses transaction data without a usable renderer before it is shown:
+        // reaching here without one is a bug in the prompt, so fail loudly instead of drawing nothing.
+        checkNotNull(renderer) {
+            "No usable renderer for transaction type '$identifier', which the prompt should have refused"
+        }
+        if (isFirstOfType) {
             blocks.add(
                 TransactionDataBlock.Wallet(
                     identifier = identifier,
