@@ -260,7 +260,7 @@ class App private constructor (val promptModel: PromptModel) {
     /**
      * Gets the renderers the consent prompt uses for transaction data.
      *
-     * @return the app's renderers if enabled in the settings, otherwise `null` for the built-in rendering.
+     * @return the app's renderers if enabled in the settings, otherwise `null`, which refuses any request holding transaction data.
      */
     fun getTransactionDataRendererRepository(): TransactionDataRendererRepository? =
         if (settingsModel.presentmentUseTransactionDataRenderers.value) testAppTransactionDataRenderers else null

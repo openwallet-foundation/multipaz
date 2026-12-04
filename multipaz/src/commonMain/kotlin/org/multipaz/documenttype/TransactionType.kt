@@ -80,6 +80,29 @@ const val ISO_18013_TRANSACTION_DATA_NAMESPACE = "org.iso.transactiondata"
  *   document authentication to validate that returned amounts, currencies, user inputs, and transaction
  *   hashes match the requested transaction.
  *
+ * ### Rendering
+ *
+ * The consent prompt never draws a transaction type's data with its built-in screen: only a
+ * [TransactionDataRenderer] made for the prompt's UI toolkit does, and a prompt is refused
+ * before it is shown when there is none for a type. Using one takes two steps, both in the
+ * wallet:
+ * ```
+ * // 1. A renderer made for the UI toolkit in use is registered under the type's identifier.
+ * val renderers = TransactionDataRendererRepository().apply {
+ *     addRenderer(MyTransaction.identifier, MyTransactionRendererCompose())
+ * }
+ * // 2. The repository is passed to the presentment source, which hands it to the consent prompt.
+ * val source = SimplePresentmentSource(
+ *     documentStore = documentStore,
+ *     documentTypeRepository = documentTypeRepository,
+ *     transactionDataRendererRepository = renderers,
+ * )
+ * ```
+ * The SDK draws `PaymentTransaction` with `PaymentTransactionRendererCompose` in `multipaz-compose`
+ * and `PaymentTransactionRendererSwiftUi` in `multipaz-swiftui`; a wallet wanting its own look, or
+ * the other payload fields on a details page, registers its own renderer for the identifier
+ * instead, as the testapp does.
+ *
  * @param PayloadT type of the transaction-specific payload data.
  * @param displayName human-readable transaction name.
  * @param identifier unique transaction type identifier, corresponds to the `type` property in

@@ -19,8 +19,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -46,16 +44,13 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.Payment
 import androidx.compose.material.icons.outlined.Policy
-import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -118,7 +113,6 @@ import org.multipaz.document.Document
 import org.multipaz.documenttype.DocumentAttributeSensitivity
 import org.multipaz.documenttype.Icon
 import org.multipaz.documenttype.TransactionUserInput
-import org.multipaz.documenttype.knowntypes.PaymentTransaction
 import org.multipaz.multipaz_compose.generated.resources.Res
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_and_n_more
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_back
@@ -137,19 +131,6 @@ import org.multipaz.multipaz_compose.generated.resources.credential_presentment_
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_more_information_and_privacy_policy
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_no_credentials_available
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_no_document_returned
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_generic_tx_also_approved
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_generic_tx_approved
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_payment_tx_add_tip
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_payment_tx_also_approved
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_payment_tx_amount
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_payment_tx_amount_with_tip
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_payment_tx_approved
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_payment_tx_no_tip
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_payment_tx_payee
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_ping_tx_also_approved
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_ping_tx_approved
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_ping_tx_blob
-import org.multipaz.multipaz_compose.generated.resources.credential_presentment_ping_tx_string
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_purpose_address_verification
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_purpose_age_verification
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_purpose_driving_privileges
@@ -245,18 +226,15 @@ import org.multipaz.presentment.RequesterHistory
 import org.multipaz.presentment.RequesterHistoryEntry
 import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.TransactionDataContext
+import org.multipaz.prompt.TransactionDataRendererNotAvailableException
 import org.multipaz.prompt.TransactionDataRendererRepository
+import org.multipaz.prompt.missingTransactionDataRenderer
 import org.multipaz.request.OpenID4VPRequesterIdentity
 import org.multipaz.request.Requester
 import org.multipaz.request.TrustedRequesterIdentity
 import org.multipaz.trustmanagement.TrustMetadata
 import org.multipaz.util.Logger
-import org.multipaz.util.toBase64Url
-import org.multipaz.utopia.knowntypes.PingTransaction
-import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.min
-import kotlin.math.round
 
 private const val TAG = "Consent"
 
@@ -346,7 +324,7 @@ private const val TAG = "Consent"
  *   if the user didn't preselect.
  * @param imageLoader a [ImageLoader].
  * @param transactionDataRendererRepository the [TransactionDataRendererRepository] to find renderers for
- *   transaction data in, or `null` to use only the built-in rendering.
+ *   transaction data in, or `null`, which refuses transaction data.
  * @param requesterHistory an optional [RequesterHistory] used to query whether the user has shared
  *   credentials with [requester] before.
  * @param classifyPurposesFn function used to classify the [PresentmentPurpose]s of the request.
@@ -355,6 +333,10 @@ private const val TAG = "Consent"
  *   first shown. If the user selects a different set of documents in the prompt, this will be called again.
  * @param onConfirm called when the user presses the "Continue" button, returns the user's selection.
  * @param onCancel called when the sheet is dismissed.
+ * @param onRefused called, with nothing drawn, when [presentmentData] holds transaction data and
+ *   [transactionDataRendererRepository] has no [TransactionDataRendererCompose] for its type: data is
+ *   never approved without a renderer. The exception names the transaction type. Defaults to
+ *   [onCancel], which is what the verifier then sees.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -372,7 +354,22 @@ fun Consent(
     onDocumentsInFocus: (documents: List<Document>) -> Unit,
     onConfirm: (selection: PresentmentSelection) -> Unit,
     onCancel: () -> Unit = {},
+    onRefused: (TransactionDataRendererNotAvailableException) -> Unit = { onCancel() },
 ) {
+    val missingRenderer = remember(presentmentData, transactionDataRendererRepository) {
+        missingTransactionDataRenderer(
+            transactionData = presentmentData.allTransactionData,
+            repository = transactionDataRendererRepository,
+            isUsable = { it is TransactionDataRendererCompose },
+        )
+    }
+    if (missingRenderer != null) {
+        LaunchedEffect(missingRenderer) {
+            Logger.w(TAG, "No usable renderer for transaction type '$missingRenderer', not showing consent")
+            onRefused(TransactionDataRendererNotAvailableException(missingRenderer))
+        }
+        return
+    }
     val navController = rememberNavController()
     val appInfo = remember {
         requester.appId?.let {
@@ -1981,19 +1978,6 @@ private fun CredentialTransactionDataContent(
         )
         for (block in blocks) {
             when (block) {
-                is TransactionDataBlock.BuiltIn -> DisplayTransactionData(
-                    transactionData = block.item,
-                    hasClaims = hasClaims,
-                    userInput = transactionUserInput[credential]
-                        ?.get(block.item.type.identifier),
-                    onUserInputChanged = { userInput ->
-                        onTransactionUserInputChanged.invoke(
-                            credential,
-                            block.item.type.identifier,
-                            userInput
-                        )
-                    }
-                )
                 is TransactionDataBlock.Wallet -> {
                     val target = TransactionDetailsTarget(
                         match = credential,
@@ -2028,184 +2012,6 @@ private fun CredentialTransactionDataContent(
             }
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
-@Composable
-private fun DisplayTransactionData(
-    transactionData: TransactionData<*>,
-    hasClaims: Boolean,
-    userInput: TransactionUserInput?,
-    onUserInputChanged: (userInput: TransactionUserInput) -> Unit
-) {
-    when (val type = transactionData.type) {
-        PingTransaction -> {
-            val payload = transactionData.payload as PingTransaction.Payload
-            val headerText = if (hasClaims) {
-                stringResource(Res.string.credential_presentment_ping_tx_also_approved)
-            } else {
-                stringResource(Res.string.credential_presentment_ping_tx_approved)
-            }
-            SharedStoredText(text = headerText)
-            payload.string?.let {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Start,
-                    modifier = Modifier.fillMaxWidth().padding(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = null
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(Res.string.credential_presentment_ping_tx_string, it),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-            payload.blob?.let {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Start,
-                    modifier = Modifier.fillMaxWidth().padding(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Info,
-                        contentDescription = null
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(
-                            Res.string.credential_presentment_ping_tx_blob,
-                            it.toByteArray().toBase64Url()
-                        ),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-        }
-
-        PaymentTransaction -> {
-            val payload = transactionData.payload as PaymentTransaction.Payload
-            val tipPercent = (userInput as? PaymentTransaction.UserInput)?.tipPercent ?: 0.0
-
-            val headerText = if (hasClaims) {
-                stringResource(Res.string.credential_presentment_payment_tx_also_approved)
-            } else {
-                stringResource(Res.string.credential_presentment_payment_tx_approved)
-            }
-            SharedStoredText(text = headerText)
-
-            if (payload.payee.name.isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Start,
-                    modifier = Modifier.fillMaxWidth().padding(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Storefront,
-                        contentDescription = null
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(Res.string.credential_presentment_payment_tx_payee, payload.payee.name),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-
-            val amountText = if (payload.tipRequested == true && tipPercent > 0.0) {
-                val tipAmount = ceil(payload.amount * tipPercent) / 100.0
-                val totalAmount = payload.amount + tipAmount
-                stringResource(
-                    Res.string.credential_presentment_payment_tx_amount_with_tip,
-                    formatAmount(totalAmount),
-                    payload.currency,
-                    formatAmount(tipAmount),
-                    payload.currency
-                )
-            } else {
-                stringResource(
-                    Res.string.credential_presentment_payment_tx_amount,
-                    formatAmount(payload.amount),
-                    payload.currency
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Start,
-                modifier = Modifier.fillMaxWidth().padding(4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Payment,
-                    contentDescription = null
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = amountText,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-
-            if (payload.tipRequested == true) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    text = stringResource(Res.string.credential_presentment_payment_tx_add_tip),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    tipOptions.forEach { (percent, label) ->
-                        val isSelected = (tipPercent == percent)
-                        val chipLabel = label ?: stringResource(Res.string.credential_presentment_payment_tx_no_tip)
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                onUserInputChanged(PaymentTransaction.UserInput(percent))
-                            },
-                            label = {
-                                Text(
-                                    text = chipLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        else -> {
-            val headerText = if (hasClaims) {
-                stringResource(Res.string.credential_presentment_generic_tx_also_approved, type.displayName)
-            } else {
-                stringResource(Res.string.credential_presentment_generic_tx_approved, type.displayName)
-            }
-            SharedStoredText(text = headerText)
-        }
-    }
-}
-
-private val tipOptions: List<Pair<Double, String?>> = listOf(
-    0.0 to null,
-    10.0 to "10%",
-    15.0 to "15%",
-    20.0 to "20%",
-    25.0 to "25%"
-)
-
-private fun formatAmount(amount: Double): String {
-    val roundedCents = round(amount * 100.0).toLong()
-    val dollars = roundedCents / 100
-    val cents = abs(roundedCents % 100)
-    return "$dollars.${cents.toString().padStart(2, '0')}"
 }
 
 @Composable

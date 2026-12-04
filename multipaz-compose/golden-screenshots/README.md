@@ -25,7 +25,7 @@ using Robolectric Native Graphics) alongside the native iOS SwiftUI
   - [Movie Ticket Verification (SD-JWT VC)](#movie_ticket_sdjwt)
   - [Unverified Proximity Reader Requesting Non-PII (Signed Certificate Not in Trust List)](#unverified_proximity_reader_age_over_21)
   - [Anonymous Proximity Reader Requesting Non-PII (No Reader Certificate)](#anonymous_proximity_reader_age_over_21)
-- **[2. Transactions — Built-In & Custom Transaction Renderers](#02_transactions)** (`02_transactions` — 4 scenarios)
+- **[2. Transactions — SDK & Custom Transaction Renderers](#02_transactions)** (`02_transactions` — 4 scenarios)
   - [Payment Transaction with Card Claims & Card Switcher](#payment_with_claims)
   - [Payment Confirmation Only (Zero Attribute Claims)](#payment_confirmation_only)
   - [Transit Fare Selection (Custom Interactive Transaction Renderer)](#transit_fare_custom_renderer)
@@ -246,9 +246,9 @@ A proximity reader provides no reader authentication certificate at all while re
 
 <a id="02_transactions"></a>
 
-## 2. Transactions — Built-In & Custom Transaction Renderers
+## 2. Transactions — SDK & Custom Transaction Renderers
 
-Requests attaching transaction data payloads, including built-in SCA payment rendering and custom Compose transaction renderers.
+Requests attaching transaction data payloads, including the SDK's SCA payment rendering and custom Compose transaction renderers.
 
 <a id="payment_with_claims"></a>
 
@@ -842,7 +842,7 @@ Full Danish (da-DK) localization of the main consent prompt (with both shared an
 - **Protocol / Credentials:** Digital Payment Credential + PaymentTransaction ($42.50 USD)
 - **Risk Assessment:** `NORMAL (da-DK)`
 
-Danish localization of the built-in PaymentTransaction card showing payee ('Modtager'), amount ('Beløb: 42.50 USD' -> 'Beløb: 51.00 USD (drikkepenge: 8.50 USD)'), and tip selector chips ('Tilføj drikkepenge', 'Ingen drikkepenge').
+Danish localization of the SDK payment renderer's PaymentTransaction card showing payee ('Modtager'), amount ('Beløb: 42.50 USD' -> 'Beløb: 51.00 USD (drikkepenge: 8.50 USD)'), and tip selector chips ('Tilføj drikkepenge', 'Ingen drikkepenge').
 
 | `main` — Payment prompt with 'Ingen drikkepenge' selected (Danish da-DK) | `tip_20_percent` — Payment prompt with 20% tip selected (Danish da-DK) |
 | :---: | :---: |
@@ -884,7 +884,7 @@ Full Arabic (ar-SA) Right-to-Left (RTL) rendering across the main consent prompt
 - **Protocol / Credentials:** Digital Payment Credential + PaymentTransaction ($42.50 USD)
 - **Risk Assessment:** `NORMAL (ar-SA RTL)`
 
-Arabic RTL rendering of the built-in PaymentTransaction card with right-aligned payee/amount rows and RTL tip selector chips.
+Arabic RTL rendering of the SDK payment renderer's PaymentTransaction card with right-aligned payee/amount rows and RTL tip selector chips.
 
 | `main` — Payment prompt with 'بدون إكرامية' selected (Arabic ar-SA RTL) | `tip_20_percent` — Payment prompt with 20% tip selected (Arabic ar-SA RTL) |
 | :---: | :---: |

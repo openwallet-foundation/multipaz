@@ -12,7 +12,7 @@ class ViewModel {
     var useTransactionDataRenderers: Bool = false
     private let swiftTestAppTransactionDataRenderers = makeSwiftTestAppTransactionDataRenderers()
 
-    /// The renderers the consent prompt uses for transaction data, or `nil` for the built-in rendering.
+    /// The renderers the consent prompt uses for transaction data, or `nil`, which refuses any request holding transaction data.
     var transactionDataRendererRepository: TransactionDataRendererRepository? {
         useTransactionDataRenderers ? swiftTestAppTransactionDataRenderers : nil
     }
@@ -455,15 +455,21 @@ class ViewModel {
                 return nil
             },
             showConsentPromptFn: { requester, trustedRequesterIdentity, presentmentData, preselectedDocuments, onDocumentsInFocus in
-                try! await promptModelRequestConsent(
-                    requester: requester,
-                    trustedRequesterIdentity: trustedRequesterIdentity,
-                    presentmentData: presentmentData,
-                    preselectedDocuments: preselectedDocuments,
-                    onDocumentsInFocus: { documents in onDocumentsInFocus(documents) },
-                    transactionDataRendererRepository: self.transactionDataRendererRepository,
-                    requesterHistory: self.requesterHistory
-                )
+                // A refusal, such as for transaction data no renderer can show, ends the request as if dismissed.
+                do {
+                    return try await promptModelRequestConsent(
+                        requester: requester,
+                        trustedRequesterIdentity: trustedRequesterIdentity,
+                        presentmentData: presentmentData,
+                        preselectedDocuments: preselectedDocuments,
+                        onDocumentsInFocus: { documents in onDocumentsInFocus(documents) },
+                        transactionDataRendererRepository: self.transactionDataRendererRepository,
+                        requesterHistory: self.requesterHistory
+                    )
+                } catch {
+                    Logger.shared.e(tag: "ViewModel", msg: "Consent refused: \(error)")
+                    return nil
+                }
             },
             preferSignatureToKeyAgreement: false,
             domainsMdocSignature: ["mdoc_user_auth", "mdoc_no_user_auth"],

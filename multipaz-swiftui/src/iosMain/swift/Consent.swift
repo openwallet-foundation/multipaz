@@ -426,121 +426,6 @@ private struct ChipFlowLayout: Layout {
     }
 }
 
-private struct DisplayTransactionData: View {
-    let transactionData: TransactionData<AnyObject>
-    let hasClaims: Bool
-    let userInput: TransactionUserInput?
-    let onUserInputChanged: (TransactionUserInput) -> Void
-
-    var body: some View {
-        if transactionData.type == PaymentTransaction.shared || transactionData.type.identifier == PaymentTransaction.shared.identifier {
-            if let payload = transactionData.payload as? PaymentTransaction.Payload {
-                let tipPercent = (userInput as? PaymentTransaction.UserInput)?.tipPercent ?? 0.0
-                let headerText = hasClaims ? "This payment will also be approved:" : "This payment will be approved:"
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(headerText)
-                        .font(.subheadline.weight(.semibold))
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    if !payload.payee.name.isEmpty {
-                        HStack(spacing: 8) {
-                            Image(systemName: "storefront")
-                                .imageScale(.small)
-                            Text("Payee: \(payload.payee.name)")
-                                .font(.subheadline)
-                        }
-                    }
-
-                    let amountText: String = {
-                        if payload.tipRequested?.boolValue == true && tipPercent > 0.0 {
-                            let tipAmount = ceil(payload.amount * tipPercent) / 100.0
-                            let totalAmount = payload.amount + tipAmount
-                            return "Amount: \(formatAmount(totalAmount)) \(payload.currency) (tip: \(formatAmount(tipAmount)) \(payload.currency))"
-                        } else {
-                            return "Amount: \(formatAmount(payload.amount)) \(payload.currency)"
-                        }
-                    }()
-
-                    HStack(spacing: 8) {
-                        Image(systemName: "creditcard")
-                            .imageScale(.small)
-                        Text(amountText)
-                            .font(.subheadline)
-                    }
-
-                    if payload.tipRequested?.boolValue == true {
-                        Text("Add tip")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 4)
-
-                        ChipFlowLayout(spacing: 8, lineSpacing: 6) {
-                            ForEach(tipOptions, id: \.percent) { option in
-                                let isSelected = (tipPercent == option.percent)
-                                Button(action: {
-                                    onUserInputChanged(PaymentTransaction.UserInput(tipPercent: option.percent))
-                                }) {
-                                    Text(option.label)
-                                        .font(.system(size: 13, weight: isSelected ? .bold : .regular))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(isSelected ? Color.accentColor.opacity(0.15) : Color(uiColor: .secondarySystemBackground))
-                                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                                        .clipShape(Capsule())
-                                        .overlay(
-                                            Capsule()
-                                                .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: 1)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } else if transactionData.type == PingTransaction.shared || transactionData.type.identifier == PingTransaction.shared.identifier {
-            if let payload = transactionData.payload as? PingTransaction.Payload {
-                let headerText = hasClaims ? "This test \"ping\" transaction will also be approved:" : "This test \"ping\" transaction will be approved:"
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(headerText)
-                        .font(.subheadline.weight(.semibold))
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let str = payload.string {
-                        HStack(spacing: 8) {
-                            Image(systemName: "info.circle")
-                                .imageScale(.small)
-                            Text("String: \(str)")
-                                .font(.subheadline)
-                        }
-                    }
-                    if let blob = payload.blob {
-                        let byteArray = blob.toByteArray(startIndex: 0, endIndex: blob.size)
-                        HStack(spacing: 8) {
-                            Image(systemName: "info.circle")
-                                .imageScale(.small)
-                            Text("Blob: \(byteArray.toBase64Url())")
-                                .font(.subheadline)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } else {
-            let headerText = hasClaims ? "This \(transactionData.type.displayName) transaction will also be approved:" : "This \(transactionData.type.displayName) transaction will be approved:"
-            VStack(alignment: .leading, spacing: 6) {
-                Text(headerText)
-                    .font(.subheadline.weight(.semibold))
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
 private struct RequesterDisplayData {
     var name: String? = nil
     var iconData: ByteString? = nil
@@ -1345,7 +1230,7 @@ public final class ConsentTestController {
 ///   - preselectedDocuments: list of documents that should be preselected.
 ///   - maxHeight: the maximum height of the view.
 ///   - transactionDataRendererRepository: the ``TransactionDataRendererRepository`` to find renderers for
-///     transaction data in, or `nil` to use only the built-in rendering.
+///     transaction data in, or `nil`, which refuses transaction data.
 ///   - requesterHistory: an optional ``RequesterHistory`` used to query whether the user has shared
 ///     credentials with `requester` before.
 ///   - classifyPurposesFn: function used to classify the ``PresentmentPurpose``s of the request.
@@ -1354,6 +1239,10 @@ public final class ConsentTestController {
 ///   - onDocumentsInFocus: callback invoked with the list of documents currently in focus as the user changes selections.
 ///   - onConfirm: callback when the user presses the Continue button with the credentials that were selected.
 ///   - onCancel: callback when the user presses the Cancel button.
+///   - onRefused: callback, with nothing drawn, when `presentmentData` holds transaction data and
+///     `transactionDataRendererRepository` has no ``TransactionDataRendererSwiftUi`` for its type: data
+///     is never approved without a renderer. The exception names the transaction type. When `nil`,
+///     `onCancel` is called instead, which is what the verifier then sees.
 public struct Consent: View {
     let maxHeight: CGFloat
     let presentmentData: PresentmentData
@@ -1368,6 +1257,7 @@ public struct Consent: View {
     let onDocumentsInFocus: ((_ documents: [MultipazDocument]) -> Void)?
     let onConfirm: (_: PresentmentSelection) -> Void
     let onCancel: () -> Void
+    let onRefused: ((_: TransactionDataRendererNotAvailableException) -> Void)?
 
     public init(
         presentmentData: PresentmentData,
@@ -1397,7 +1287,8 @@ public struct Consent: View {
         testController: ConsentTestController? = nil,
         onDocumentsInFocus: ((_ documents: [MultipazDocument]) -> Void)? = nil,
         onConfirm: @escaping (_: PresentmentSelection) -> Void,
-        onCancel: @escaping () -> Void
+        onCancel: @escaping () -> Void,
+        onRefused: ((_: TransactionDataRendererNotAvailableException) -> Void)? = nil
     ) {
         self.presentmentData = presentmentData
         self.requester = requester
@@ -1412,6 +1303,7 @@ public struct Consent: View {
         self.onDocumentsInFocus = onDocumentsInFocus
         self.onConfirm = onConfirm
         self.onCancel = onCancel
+        self.onRefused = onRefused
     }
 
     @State private var path = NavigationPath()
@@ -1485,6 +1377,29 @@ public struct Consent: View {
     }
 
     public var body: some View {
+        if let missingRenderer = TransactionDataRendererRequirementKt.missingTransactionDataRenderer(
+            transactionData: presentmentData.allTransactionData,
+            repository: transactionDataRendererRepository,
+            isUsable: { KotlinBoolean(bool: $0 is TransactionDataRendererSwiftUi) }
+        ) {
+            Color.clear.onAppear {
+                Logger.shared.w(
+                    tag: "Consent",
+                    msg: "No usable renderer for transaction type '\(missingRenderer)', not showing consent"
+                )
+                if let onRefused {
+                    onRefused(TransactionDataRendererNotAvailableException(typeIdentifier: missingRenderer))
+                } else {
+                    onCancel()
+                }
+            }
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         let requesterDisplayData = buildRequesterDisplayData(
             requester: requester,
             trustedRequesterIdentity: trustedRequesterIdentity
@@ -2648,15 +2563,6 @@ private struct UseCaseSection: View {
                                 VStack(alignment: .leading, spacing: 8) {
                                     ForEach(0..<blocks.count, id: \.self) { blockIdx in
                                         switch blocks[blockIdx] {
-                                        case .builtIn(let data):
-                                            DisplayTransactionData(
-                                                transactionData: data,
-                                                hasClaims: hasClaims,
-                                                userInput: transactionUserInput[match]?[data.type.identifier],
-                                                onUserInputChanged: { userInput in
-                                                    onTransactionUserInputChanged(match, data.type.identifier, userInput)
-                                                }
-                                            )
                                         case .wallet(let identifier, let items, let renderer):
                                             let target = TransactionDetailsTarget(
                                                 match: match,
