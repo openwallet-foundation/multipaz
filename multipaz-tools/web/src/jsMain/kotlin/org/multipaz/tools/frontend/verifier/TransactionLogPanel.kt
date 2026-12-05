@@ -53,7 +53,7 @@ external interface TransactionLogPanelProps : Props {
 
 val TransactionLogPanel: FC<TransactionLogPanelProps> = FC { props ->
     var searchText by useState("")
-    var transportFilter by useState("all") // "all" | "annex_c" | "annex_a" | "proximity_ble_reader_qr"
+    var transportFilter by useState("all") // "all" | "annex_c" | "annex_a" | "proximity_ble_reader_qr" | "proximity_ble_device_qr"
     var statusFilter by useState("all") // "all" | "success" | "error"
 
     val q = searchText.trim().lowercase()
@@ -182,7 +182,8 @@ val TransactionLogPanel: FC<TransactionLogPanelProps> = FC { props ->
                     "all" to "All",
                     "annex_c" to "Annex C",
                     "annex_a" to "Annex A",
-                    "proximity_ble_reader_qr" to "BLE QR",
+                    "proximity_ble_reader_qr" to "BLE Reader QR",
+                    "proximity_ble_device_qr" to "BLE Device QR",
                 ).forEach { (id, label) ->
                     val active = transportFilter == id
                     button {
@@ -283,6 +284,7 @@ val TransactionLogPanel: FC<TransactionLogPanelProps> = FC { props ->
                                         when (entry.transport) {
                                             "annex_c" -> "#312e81"
                                             "proximity_ble_reader_qr" -> "#065f46"
+                                            "proximity_ble_device_qr" -> "#155e75"
                                             else -> "#1e3a8a"
                                         }
                                     )
@@ -294,7 +296,8 @@ val TransactionLogPanel: FC<TransactionLogPanelProps> = FC { props ->
                                 }
                                 +when (entry.transport) {
                                     "annex_c" -> "ANNEX C"
-                                    "proximity_ble_reader_qr" -> "BLE QR"
+                                    "proximity_ble_reader_qr" -> "BLE READER QR"
+                                    "proximity_ble_device_qr" -> "BLE DEVICE QR"
                                     else -> "ANNEX A"
                                 }
                             }

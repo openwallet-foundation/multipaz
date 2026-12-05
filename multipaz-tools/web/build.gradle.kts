@@ -42,6 +42,13 @@ kotlin {
                     implementation(libs.kotlin.wrappers.react)
                     implementation(libs.kotlin.wrappers.react.dom)
                     implementation(libs.kotlin.wrappers.emotion.react.js)
+                    implementation(npm("jsqr", "1.4.0"))
+                }
+            }
+            val jsTest by getting {
+                dependencies {
+                    implementation(kotlin("test"))
+                    implementation(libs.kotlinx.coroutines.test)
                 }
             }
         }

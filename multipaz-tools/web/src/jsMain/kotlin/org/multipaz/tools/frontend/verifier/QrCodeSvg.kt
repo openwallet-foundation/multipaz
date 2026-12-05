@@ -60,7 +60,7 @@ val QrCodeSvg: FC<QrCodeSvgProps> = FC { props ->
     }
 }
 
-private class QrMatrix(val size: Int) {
+internal class QrMatrix(val size: Int) {
     private val modules = BooleanArray(size * size)
     private val isFunction = BooleanArray(size * size)
 

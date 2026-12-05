@@ -17,9 +17,24 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
+import org.multipaz.cbor.Bstr
+import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.Simple
+import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.buildCborArray
+import org.multipaz.crypto.Crypto
+import org.multipaz.crypto.EcCurve
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
+import org.multipaz.mdoc.connectionmethod.MdocEngagementType
+import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
+import org.multipaz.mdoc.engagement.DeviceEngagement
+import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
+import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.util.UUID
+import org.multipaz.util.fromBase64Url
+import org.multipaz.util.fromHex
+import org.multipaz.util.toBase64Url
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
 import kotlin.js.JsString
@@ -30,6 +45,8 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -313,6 +330,159 @@ class BleCentralHalWebTest {
         // Receiving 0x02 on State yields empty ByteArray from waitForMessage().
         harness.emitStateNotification(byteArrayOf(0x02).toUint8Array())
         assertContentEquals(byteArrayOf(), transport.waitForMessage())
+
+        transport.close()
+        assertEquals(MdocTransport.State.CLOSED, transport.state.value)
+        assertEquals(0, harness.stopNotificationsCallCount)
+        assertEquals(0, harness.disconnectCallCount)
+        advanceTimeBy(1999.milliseconds)
+        runCurrent()
+        assertEquals(0, harness.disconnectCallCount)
+        advanceTimeBy(1.milliseconds)
+        runCurrent()
+        assertEquals(1, harness.disconnectCallCount)
+    }
+
+    @Test
+    fun testDeviceQrGattPeripheralSessionRoundTrip() = runTest {
+        val serviceUuid = UUID.fromString("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
+        val otherUuid = UUID.fromString("11112222-3333-4444-8555-666677778888")
+        val normalizedUuid = serviceUuid.toString().lowercase()
+        val harness = jsCreateMockWebBleHarness(normalizedUuid.toJsString())
+
+        val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val peripheralAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
+        val deItem = buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {
+            addConnectionMethod(
+                MdocConnectionMethod.Ble.GattPeripheral(
+                    uuid = serviceUuid,
+                    peripheralAddress = peripheralAddress,
+                )
+            )
+            addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = otherUuid))
+        }.toDataItem(MdocEngagementType.DEVICE_QR)
+        val qrUri = "mdoc:${Cbor.encode(deItem).toBase64Url()}"
+
+        val rawDeBytes = qrUri.removePrefix("mdoc:").fromBase64Url()
+        val parsedDe = DeviceEngagement.fromDataItem(
+            dataItem = Cbor.decode(rawDeBytes),
+            engagementType = MdocEngagementType.DEVICE_QR,
+        )
+        val selectedMethod = parsedDe.connectionMethods
+            .filterIsInstance<MdocConnectionMethod.Ble.GattPeripheral>()
+            .single()
+
+        val coordinator = DeferredCloseCoordinator(
+            tag = "TestWebBleDeviceQr",
+            delayDuration = 2.seconds,
+            scope = backgroundScope,
+        )
+        val factory = WebMdocTransportFactory(
+            maxWriteSize = 20,
+            bluetoothProvider = { harness.bluetooth },
+            deferredCloseCoordinator = coordinator,
+        )
+        val transport = factory.createTransport(
+            connectionMethod = selectedMethod,
+            role = MdocRole.MDOC_READER,
+            options = MdocTransportOptions(
+                bleUseL2CAP = true,
+                bleUsePeripheralAddress = true,
+            ),
+        )
+
+        val openFinished = CompletableDeferred<Unit>()
+        // Launch undispatched so requestDevice() runs synchronously inside the user gesture window.
+        val openJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                transport.open(parsedDe.eDeviceKeyBytes)
+                openFinished.complete(Unit)
+            } catch (t: Throwable) {
+                openFinished.completeExceptionally(t)
+            }
+        }
+        assertEquals(1, harness.requestDeviceCallCount)
+        assertEquals(normalizedUuid, harness.requestedUuid)
+
+        openFinished.await()
+        openJob.join()
+        assertEquals(MdocTransport.State.CONNECTED, transport.state.value)
+        assertTrue(harness.stateNotificationsEnabledBeforeStartWrite)
+        assertTrue(harness.server2ClientNotificationsEnabledBeforeStartWrite)
+
+        val eReaderKey = Crypto.createEcPrivateKey(parsedDe.eDeviceKey.curve)
+        val encodedEReaderKey = Cbor.encode(eReaderKey.publicKey.toCoseKey().toDataItem())
+        val sessionTranscript = buildCborArray {
+            add(Tagged(Tagged.ENCODED_CBOR, Bstr(rawDeBytes)))
+            add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedEReaderKey)))
+            add(Simple.NULL)
+        }
+        val encodedTranscript = Cbor.encode(sessionTranscript)
+
+        val readerEncryption = SessionEncryption(
+            role = MdocRole.MDOC_READER,
+            eSelfKey = eReaderKey,
+            remotePublicKey = parsedDe.eDeviceKey,
+            encodedSessionTranscript = encodedTranscript,
+        )
+        val reqPlaintext = ByteArray(50) { idx -> (idx + 33).toByte() }
+        val sessionEstablishmentBytes = readerEncryption.encryptMessage(
+            messagePlaintext = reqPlaintext,
+            statusCode = null,
+        )
+        transport.sendMessage(sessionEstablishmentBytes)
+        assertTrue(harness.clientWriteCount >= 3)
+
+        val reassembledList = mutableListOf<Byte>()
+        for (idx in 0 until harness.clientWriteCount) {
+            val chunk = harness.getClientWriteAt(idx).toByteArray()
+            assertTrue(chunk.size in 2..20, "Unexpected chunk size ${chunk.size}")
+            val expectedHeader = if (idx < harness.clientWriteCount - 1) 0x01.toByte() else 0x00.toByte()
+            assertEquals(expectedHeader, chunk[0])
+            for (bIdx in 1 until chunk.size) {
+                reassembledList.add(chunk[bIdx])
+            }
+        }
+        val reassembledReq = reassembledList.toByteArray()
+        assertEquals(
+            eReaderKey.publicKey,
+            SessionEncryption.getEReaderKey(reassembledReq).publicKey,
+        )
+
+        val mdocEncryption = SessionEncryption(
+            role = MdocRole.MDOC,
+            eSelfKey = eDeviceKey,
+            remotePublicKey = eReaderKey.publicKey,
+            encodedSessionTranscript = encodedTranscript,
+        )
+        val (decryptedReq, reqStatus) = mdocEncryption.decryptMessage(reassembledReq)
+        assertNull(reqStatus)
+        assertNotNull(decryptedReq)
+        assertContentEquals(reqPlaintext, decryptedReq)
+
+        val respPlaintext = ByteArray(48) { idx -> (idx + 90).toByte() }
+        val encryptedResp = mdocEncryption.encryptMessage(
+            messagePlaintext = respPlaintext,
+            statusCode = null,
+        )
+        var offset = 0
+        while (offset < encryptedResp.size) {
+            val end = minOf(offset + 19, encryptedResp.size)
+            val isLast = end == encryptedResp.size
+            val header = byteArrayOf(if (isLast) 0x00 else 0x01)
+            harness.emitServer2ClientNotification((header + encryptedResp.copyOfRange(offset, end)).toUint8Array())
+            offset = end
+        }
+
+        val receivedEncryptedResp = transport.waitForMessage()
+        val (decryptedResp, respStatus) = readerEncryption.decryptMessage(receivedEncryptedResp)
+        assertNull(respStatus)
+        assertNotNull(decryptedResp)
+        assertContentEquals(respPlaintext, decryptedResp)
+
+        transport.sendMessage(byteArrayOf())
+        assertEquals(2, harness.stateWriteCount)
+        assertContentEquals(byteArrayOf(0x02), harness.getStateWriteAt(1).toByteArray())
 
         transport.close()
         assertEquals(MdocTransport.State.CLOSED, transport.state.value)

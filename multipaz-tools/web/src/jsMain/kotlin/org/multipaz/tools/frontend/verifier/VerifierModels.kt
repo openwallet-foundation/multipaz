@@ -90,12 +90,13 @@ enum class VerifierStep {
 }
 
 /**
- * Supported ISO 18013-7 retrieval protocols for this ISO 18013-5 verifier.
+ * Supported ISO 18013-7 and ISO 18013-5 retrieval protocols for this ISO 18013-5 verifier.
  */
 enum class VerifierTransport(val id: String, val label: String) {
     ANNEX_C("annex_c", "Annex C (W3C DC API)"),
     ANNEX_A("annex_a", "Annex A (URI Scheme)"),
     PROXIMITY_BLE_READER_QR("proximity_ble_reader_qr", "Proximity BLE (Reader QR)"),
+    PROXIMITY_BLE_DEVICE_QR("proximity_ble_device_qr", "Proximity BLE (Device QR)"),
 }
 
 fun verifierTransportFromId(id: String): VerifierTransport =
@@ -266,7 +267,7 @@ data class DeviceRequestConfig(
 data class VerifierTransactionLogEntry(
     val id: String,
     val timestampEpochMs: Long,
-    val transport: String, // "annex_c" | "annex_a" | "proximity_ble_reader_qr"
+    val transport: String, // "annex_c" | "annex_a" | "proximity_ble_reader_qr" | "proximity_ble_device_qr"
     val title: String,
     val docTypes: List<String>,
     val status: String, // "success" | "error" | "cancelled"

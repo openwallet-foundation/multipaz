@@ -1214,6 +1214,8 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                     }
                 }
                 if (res.readerEngagementUri.contains("://") || res.readerEngagementUri.startsWith("mdoc:")) {
+                    val isDeviceQr = res.transport == VerifierTransport.PROXIMITY_BLE_DEVICE_QR
+                    val diagTitle = if (isDeviceQr) "DeviceEngagement CBOR" else "ReaderEngagement CBOR"
                     val reText = try {
                         val b64Payload = if (res.readerEngagementUri.contains("://")) {
                             res.readerEngagementUri.substringAfter("://")
@@ -1223,9 +1225,9 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         val rawBytes = b64Payload.fromBase64Url()
                         Cdn.encode(Cbor.decode(rawBytes), CdnGeneratorOptions.Pretty)
                     } catch (e: Throwable) {
-                        "Failed to render ReaderEngagement CDN: ${e.message}"
+                        "Failed to render $diagTitle CDN: ${e.message}"
                     }
-                    h4 { css { fontSize = 13.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }; +"ReaderEngagement CBOR Diagnostic" }
+                    h4 { css { fontSize = 13.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }; +"$diagTitle Diagnostic" }
                     CborDiagnosticViewer {
                         diagText = reText
                         maxHeight = 240.px
@@ -1270,13 +1272,18 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                     }
                 }
 
+                val engagementUriLabel = when (res.transport) {
+                    VerifierTransport.PROXIMITY_BLE_READER_QR -> "Proximity Reader QR URI"
+                    VerifierTransport.PROXIMITY_BLE_DEVICE_QR -> "Proximity Device QR URI"
+                    else -> "Annex A ReaderEngagement URI"
+                }
                 listOf(
                     "DeviceResponse CBOR Hex" to res.rawResponseHex,
                     "DeviceRequest CBOR Hex" to res.rawRequestHex,
                     "SessionTranscript CBOR Hex" to res.rawSessionTranscriptHex,
                     "EncryptionInfo CBOR Hex" to res.rawEncryptionInfoHex,
                     "W3C DC API Request JSON" to res.rawW3cJson,
-                    (if (res.transport == VerifierTransport.PROXIMITY_BLE_READER_QR) "Proximity Reader QR URI" else "Annex A ReaderEngagement URI") to res.readerEngagementUri,
+                    engagementUriLabel to res.readerEngagementUri,
                 ).filter { it.second.isNotEmpty() }.forEach { (labelText, valueText) ->
                     div {
                         key = labelText

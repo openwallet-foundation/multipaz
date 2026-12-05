@@ -154,6 +154,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
     var showTrustedIssuersModal by useState(false)
     var showAnnexAModal by useState(false)
     var showProximityBleModal by useState(false)
+    var showProximityBleDeviceQrModal by useState(false)
     var showShortLinkModal by useState(false)
     var shortLinkTargetPath by useState("/verifier")
 
@@ -395,6 +396,14 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                             add("ble-reader-qr-preview")
                         }
                         Triple(synthetic, "", reItem to reHex)
+                    }
+                    VerifierTransport.PROXIMITY_BLE_DEVICE_QR -> {
+                        val synthetic = buildCborArray {
+                            add(Simple.NULL)
+                            add(Simple.NULL)
+                            add(Simple.NULL)
+                        }
+                        Triple(synthetic, "", null to "")
                     }
                 }
 
@@ -917,7 +926,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                     }
                     p {
                         css { fontSize = 13.px; color = Color(VerifierColors.SLATE_400); marginTop = 4.px }
-                        +"Interactive ISO/IEC 18013-5 DeviceRequest & DeviceResponse verifier over ISO/IEC 18013-7 Annex C (W3C DC API), ISO/IEC 18013-7 Annex A (URI Scheme), and ISO/IEC 18013-5 Proximity BLE (Reader QR)."
+                        +"Interactive ISO/IEC 18013-5 DeviceRequest & DeviceResponse verifier over ISO/IEC 18013-7 Annex C (W3C DC API), ISO/IEC 18013-7 Annex A (URI Scheme), and ISO/IEC 18013-5 Proximity BLE (Reader QR & Device QR)."
                     }
                 }
 
@@ -1093,6 +1102,12 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                             blePendingBuiltIns = emptyList()
                             blePendingEphemerals = emptySet()
                             showProximityBleModal = true
+                        }
+                        this.onInvokeProximityBleDeviceQr = {
+                            invokeError = ""
+                            blePendingBuiltIns = emptyList()
+                            blePendingEphemerals = emptySet()
+                            showProximityBleDeviceQrModal = true
                         }
                         this.onManualDecryptAnnexC = { respObj -> handleManualDecryptAnnexC(respObj) }
                         this.onShareTemplate = {
@@ -1303,37 +1318,40 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         this.onOpenInParser = { path -> openExternalTool(path) }
     }
 
+    val bleResolveSigningKey: suspend (String) -> Pair<AsymmetricKey.X509Compatible, Boolean> = { keyRef ->
+        val builtIns = mutableListOf<Pair<String, CertifiedKey>>()
+        val ephems = mutableSetOf<String>()
+        val resolved = resolveSigningKey(
+            keyRef = keyRef,
+            allowPlaceholder = false,
+            pendingBuiltIns = builtIns,
+            usedEphemerals = ephems,
+        )
+        if (builtIns.isNotEmpty()) blePendingBuiltIns = blePendingBuiltIns + builtIns
+        if (ephems.isNotEmpty()) blePendingEphemerals = blePendingEphemerals + ephems
+        resolved
+    }
+    val bleConsumeBuiltInKeys: suspend () -> Unit = {
+        val rt = runtime
+        if (rt != null) {
+            blePendingBuiltIns
+                .distinctBy { (profileId, certKey) -> profileId to certKey.alias }
+                .forEach { (profileId, certKey) ->
+                    rt.consumeCertifiedKey(profileId, certKey)
+                }
+            poolStatuses = rt.getPoolStatuses(serverRoots, poolErrors)
+        }
+        rotateAutoEphemeralKeys(blePendingEphemerals)
+    }
+
     ProximityBleReaderQrModal {
         this.isOpen = showProximityBleModal
         this.bleMaxWriteSize = bleMaxWriteSize
         this.config = config
         this.allZkSpecs = longfellowCircuits
         this.docTypeRepo = docTypeRepo
-        this.resolveSigningKey = { keyRef ->
-            val builtIns = mutableListOf<Pair<String, CertifiedKey>>()
-            val ephems = mutableSetOf<String>()
-            val resolved = resolveSigningKey(
-                keyRef = keyRef,
-                allowPlaceholder = false,
-                pendingBuiltIns = builtIns,
-                usedEphemerals = ephems,
-            )
-            if (builtIns.isNotEmpty()) blePendingBuiltIns = blePendingBuiltIns + builtIns
-            if (ephems.isNotEmpty()) blePendingEphemerals = blePendingEphemerals + ephems
-            resolved
-        }
-        this.onConsumeBuiltInKeys = {
-            val rt = runtime
-            if (rt != null) {
-                blePendingBuiltIns
-                    .distinctBy { (profileId, certKey) -> profileId to certKey.alias }
-                    .forEach { (profileId, certKey) ->
-                        rt.consumeCertifiedKey(profileId, certKey)
-                    }
-                poolStatuses = rt.getPoolStatuses(serverRoots, poolErrors)
-            }
-            rotateAutoEphemeralKeys(blePendingEphemerals)
-        }
+        this.resolveSigningKey = bleResolveSigningKey
+        this.onConsumeBuiltInKeys = bleConsumeBuiltInKeys
         this.onResult = { res ->
             showProximityBleModal = false
             mainScope.launch {
@@ -1345,6 +1363,29 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         }
         this.onClose = {
             showProximityBleModal = false
+        }
+        this.onOpenInParser = { path -> openExternalTool(path) }
+    }
+
+    ProximityBleDeviceQrModal {
+        this.isOpen = showProximityBleDeviceQrModal
+        this.bleMaxWriteSize = bleMaxWriteSize
+        this.config = config
+        this.allZkSpecs = longfellowCircuits
+        this.docTypeRepo = docTypeRepo
+        this.resolveSigningKey = bleResolveSigningKey
+        this.onConsumeBuiltInKeys = bleConsumeBuiltInKeys
+        this.onResult = { res ->
+            showProximityBleDeviceQrModal = false
+            mainScope.launch {
+                recordResultAndNavigate(res)
+            }
+        }
+        this.onCancelled = {
+            showProximityBleDeviceQrModal = false
+        }
+        this.onClose = {
+            showProximityBleDeviceQrModal = false
         }
         this.onOpenInParser = { path -> openExternalTool(path) }
     }

@@ -84,6 +84,7 @@ external interface RequestPreviewPanelProps : Props {
     var onInvokeAnnexC: () -> Unit
     var onInvokeAnnexA: () -> Unit
     var onInvokeProximityBle: () -> Unit
+    var onInvokeProximityBleDeviceQr: () -> Unit
     var onManualDecryptAnnexC: (JsonObject) -> Unit
     var onShareTemplate: () -> Unit
     var onOpenInParser: (pathWithHash: String) -> Unit
@@ -99,6 +100,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
     val navCreds = window.navigator.asDynamic().credentials
     val dcApiAvailable = navCreds != null && navCreds.get != null
     val webBluetoothAvailable = isWebBluetoothAvailable()
+    val webcamAvailable = isWebcamAvailable()
 
     fun copyWithFeedback(label: String, text: String) {
         window.navigator.asDynamic().clipboard.writeText(text)
@@ -253,25 +255,55 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                             +if (webBluetoothAvailable) "navigator.bluetooth ✓" else "Web Bluetooth unavailable"
                         }
                     }
-                    div {
-                        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center }
-                        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 110.px }; +"GATT Write Chunk:" }
-                        select {
-                            css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontSize = 12.px; padding = Padding(5.px, 8.px) }
-                            value = props.bleMaxWriteSize.toString()
-                            onChange = { ev ->
-                                ev.target.value.toIntOrNull()?.let { props.onChangeBleMaxWriteSize(it) }
-                            }
-                            option { value = "20"; +"20 bytes (Safest — 23-byte min ATT MTU)" }
-                            option { value = "180"; +"180 bytes (Default — Balanced)" }
-                            option { value = "244"; +"244 bytes (Fast — BLE Data Length Ext)" }
-                            option { value = "512"; +"512 bytes (Web Bluetooth Spec Max)" }
-                        }
-                    }
+                    bleWriteChunkSelector(props.bleMaxWriteSize, props.onChangeBleMaxWriteSize)
                     p {
                         css { margin = 0.px; fontSize = 11.px; color = Color(VerifierColors.SLATE_400); lineHeight = 1.4.em }
                         if (webBluetoothAvailable) {
                             +"Generates an ISO/IEC 18013-5 Second Edition Reader QR (GattPeripheral mode) and connects over Web Bluetooth GATT Client (Chromium + HTTPS or localhost)."
+                        } else {
+                            +"Web Bluetooth (navigator.bluetooth) is unavailable in this browser or context. Open tools.multipaz.org in Chrome/Edge over HTTPS or localhost."
+                        }
+                    }
+                }
+            }
+
+            VerifierTransport.PROXIMITY_BLE_DEVICE_QR -> {
+                div {
+                    css { background = Color(VerifierColors.SLATE_800); borderRadius = 8.px; padding = 12.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px }
+                    div {
+                        css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px }
+                        span { css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }; +"ISO 18013-5 Proximity BLE (Device QR)" }
+                        div {
+                            css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
+                            span {
+                                css {
+                                    fontSize = 11.px
+                                    fontWeight = FontWeight.bold
+                                    padding = Padding(2.px, 8.px)
+                                    borderRadius = 10.px
+                                    background = Color(if (webBluetoothAvailable) "#064e3b" else "#78350f")
+                                    color = Color(if (webBluetoothAvailable) VerifierColors.EMERALD_400 else VerifierColors.AMBER_400)
+                                }
+                                +if (webBluetoothAvailable) "navigator.bluetooth ✓" else "Web Bluetooth unavailable"
+                            }
+                            span {
+                                css {
+                                    fontSize = 11.px
+                                    fontWeight = FontWeight.bold
+                                    padding = Padding(2.px, 8.px)
+                                    borderRadius = 10.px
+                                    background = Color(if (webcamAvailable) "#064e3b" else "#334155")
+                                    color = Color(if (webcamAvailable) VerifierColors.EMERALD_400 else VerifierColors.SLATE_300)
+                                }
+                                +if (webcamAvailable) "Webcam ✓" else "Webcam unavailable (Image/Paste)"
+                            }
+                        }
+                    }
+                    bleWriteChunkSelector(props.bleMaxWriteSize, props.onChangeBleMaxWriteSize)
+                    p {
+                        css { margin = 0.px; fontSize = 11.px; color = Color(VerifierColors.SLATE_400); lineHeight = 1.4.em }
+                        if (webBluetoothAvailable) {
+                            +"Scans the wallet's ISO/IEC 18013-5 Device QR (webcam, image upload, or mdoc: paste) and connects over Web Bluetooth GATT Client (GattPeripheral mode)."
                         } else {
                             +"Web Bluetooth (navigator.bluetooth) is unavailable in this browser or context. Open tools.multipaz.org in Chrome/Edge over HTTPS or localhost."
                         }
@@ -294,16 +326,28 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
         }
 
         // Live Preview Inspection Sub-tabs
+        val effectivePreviewTab = if (
+            props.transport == VerifierTransport.PROXIMITY_BLE_DEVICE_QR && previewTab == "json"
+        ) {
+            "summary"
+        } else {
+            previewTab
+        }
         div {
             css { display = Display.flex; gap = 4.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); paddingBottom = 8.px }
-            val tabs = listOf(
-                "summary" to "Summary",
-                "cdn" to "DeviceRequest (CDN)",
-                "json" to if (props.transport == VerifierTransport.ANNEX_C) "W3C JSON" else "ReaderEngagement CBOR",
-                "hex" to "CBOR Hex",
-            )
+            val tabs = buildList {
+                add("summary" to "Summary")
+                add("cdn" to "DeviceRequest (CDN)")
+                when (props.transport) {
+                    VerifierTransport.ANNEX_C -> add("json" to "W3C JSON")
+                    VerifierTransport.ANNEX_A,
+                    VerifierTransport.PROXIMITY_BLE_READER_QR -> add("json" to "ReaderEngagement CBOR")
+                    VerifierTransport.PROXIMITY_BLE_DEVICE_QR -> Unit
+                }
+                add("hex" to "CBOR Hex")
+            }
             for ((tid, tLabel) in tabs) {
-                val active = previewTab == tid
+                val active = effectivePreviewTab == tid
                 button {
                     css {
                         padding = Padding(5.px, 10.px)
@@ -321,7 +365,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
             }
         }
 
-        when (previewTab) {
+        when (effectivePreviewTab) {
             "summary" -> {
                 div {
                     css { background = Color(VerifierColors.SLATE_800); borderRadius = 8.px; padding = 12.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px; fontSize = 12.px }
@@ -586,6 +630,33 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                         }
                     }
                 }
+                VerifierTransport.PROXIMITY_BLE_DEVICE_QR -> {
+                    button {
+                        css {
+                            width = 100.pct
+                            padding = Padding(12.px, 16.px)
+                            borderRadius = 10.px
+                            border = None.none
+                            background = Color("linear-gradient(to right, #0284c7, #059669)")
+                            color = Color("#ffffff")
+                            fontSize = 15.px
+                            fontWeight = FontWeight.bold
+                            cursor = Cursor.pointer
+                            boxShadow = BoxShadow(0.px, 4.px, 14.px, Color("rgba(2, 132, 199, 0.35)"))
+                            disabled {
+                                background = Color(VerifierColors.SLATE_700)
+                                cursor = Cursor.notAllowed
+                            }
+                        }
+                        disabled = props.buildError.isNotEmpty() || props.isInvoking || !webBluetoothAvailable
+                        onClick = { props.onInvokeProximityBleDeviceQr() }
+                        +if (webBluetoothAvailable) {
+                            "📷 Scan Device QR & Connect via BLE"
+                        } else {
+                            "Web Bluetooth Unavailable in Browser"
+                        }
+                    }
+                }
             }
 
             button {
@@ -604,6 +675,27 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                 onClick = { props.onShareTemplate() }
                 +"🔗 Share Request Template (Short Link)"
             }
+        }
+    }
+}
+
+private fun react.ChildrenBuilder.bleWriteChunkSelector(
+    bleMaxWriteSize: Int,
+    onChangeBleMaxWriteSize: (Int) -> Unit,
+) {
+    div {
+        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center }
+        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 110.px }; +"GATT Write Chunk:" }
+        select {
+            css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontSize = 12.px; padding = Padding(5.px, 8.px) }
+            value = bleMaxWriteSize.toString()
+            onChange = { ev ->
+                ev.target.value.toIntOrNull()?.let { onChangeBleMaxWriteSize(it) }
+            }
+            option { value = "20"; +"20 bytes (Safest — 23-byte min ATT MTU)" }
+            option { value = "180"; +"180 bytes (Default — Balanced)" }
+            option { value = "244"; +"244 bytes (Fast — BLE Data Length Ext)" }
+            option { value = "512"; +"512 bytes (Web Bluetooth Spec Max)" }
         }
     }
 }
