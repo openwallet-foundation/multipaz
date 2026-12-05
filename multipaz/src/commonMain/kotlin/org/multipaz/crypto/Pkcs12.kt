@@ -29,19 +29,19 @@ class Pkcs12WrongPassphraseException(
 ) : Exception(message, cause)
 
 /**
- * A PKCS#12 (PFX) container holding an EC private key and its associated certificate chain
- * according to [RFC 7292](https://datatracker.ietf.org/doc/html/rfc7292).
+ * A PKCS#12 (PFX) container holding a private key (EC, RSA, ML-DSA, or PQ/T hybrid) and its
+ * associated certificate chain according to [RFC 7292](https://datatracker.ietf.org/doc/html/rfc7292).
  *
  * @param privateKey the private key.
  * @param certChain the certificate chain, where the first certificate must correspond to [privateKey].
  */
 data class Pkcs12(
-    val privateKey: EcPrivateKey,
+    val privateKey: PrivateKey,
     val certChain: X509CertChain
 ) {
     init {
         require(certChain.certificates.isNotEmpty()) { "Certificate chain must not be empty" }
-        require(certChain.certificates.first().ecPublicKey == privateKey.publicKey) {
+        require(certChain.certificates.first().publicKey == privateKey.publicKey) {
             "First certificate in chain does not correspond to the private key"
         }
     }
@@ -69,6 +69,11 @@ data class Pkcs12(
         val subjectPublicKey = when (val pub = privateKey.publicKey) {
             is EcPublicKeyDoubleCoordinate -> pub.asUncompressedPointEncoding
             is EcPublicKeyOkp -> pub.x
+            is RsaPublicKey -> pub.toPkcs1()
+            is MlDsaPublicKey -> pub.encoded.toByteArray()
+            is HybridPublicKey -> pub.encoded.toByteArray()
+            is MlKemPublicKey -> pub.encoded.toByteArray()
+            is HybridKemPublicKey -> pub.encoded.toByteArray()
         }
         val localKeyId = Crypto.digest(Algorithm.INSECURE_SHA1, subjectPublicKey)
 
@@ -243,7 +248,7 @@ data class Pkcs12(
          *
          * @param derEncoded the DER-encoded PKCS#12 bytes.
          * @param passphrase the passphrase used to decrypt and verify the file, or `null` if no passphrase is provided.
-         * @return a [Pkcs12] instance containing the [EcPrivateKey] and [X509CertChain].
+         * @return a [Pkcs12] instance containing the [PrivateKey] and [X509CertChain].
          * @throws Pkcs12WrongPassphraseException if the passphrase is incorrect or MAC verification fails.
          * @throws IllegalArgumentException if the data is not a valid PKCS#12 file or required components are missing.
          */
@@ -356,14 +361,18 @@ data class Pkcs12(
             }
 
             val privateKey = if (leafCert != null) {
-                decodePrivateKeyInfo(keyInfoDer, leafCert.ecPublicKey)
+                val key = decodePrivateKeyInfo(keyInfoDer, leafCert.publicKey)
+                require(keyMatchesCertificate(key, leafCert)) {
+                    "Certificate matching localKeyId does not match private key in PKCS#12 file"
+                }
+                key
             } else {
                 // Try decoding with each cert's public key until one succeeds and matches
-                var decodedKey: EcPrivateKey? = null
+                var decodedKey: PrivateKey? = null
                 for (cert in certList) {
                     try {
-                        val key = decodePrivateKeyInfo(keyInfoDer, cert.ecPublicKey)
-                        if (key.publicKey == cert.ecPublicKey) {
+                        val key = decodePrivateKeyInfo(keyInfoDer, cert.publicKey)
+                        if (keyMatchesCertificate(key, cert)) {
                             decodedKey = key
                             leafCert = cert
                             break
@@ -375,7 +384,7 @@ data class Pkcs12(
             }
 
             if (leafCert == null) {
-                leafCert = certList.firstOrNull { it.ecPublicKey == privateKey.publicKey }
+                leafCert = certList.firstOrNull { keyMatchesCertificate(privateKey, it) }
                     ?: throw IllegalArgumentException("No certificate matches the private key in PKCS#12 file")
             }
 
@@ -630,7 +639,19 @@ data class Pkcs12(
                 ))
             ))
 
-        private fun encodePrivateKeyInfo(privateKey: EcPrivateKey): ByteArray {
+        private fun encodePrivateKeyInfo(privateKey: PrivateKey): ByteArray =
+            when (privateKey) {
+                is EcPrivateKey -> encodeEcPrivateKeyInfo(privateKey)
+                is RsaPrivateKey -> privateKey.toPrivateKeyInfo()
+                is MlDsaPrivateKey -> privateKey.toPkcs8()
+                is HybridPrivateKey -> privateKey.toPkcs8()
+                is MlKemPrivateKey -> privateKey.toPkcs8()
+                is HybridKemPrivateKey -> throw IllegalArgumentException(
+                    "PKCS#12 encoding is not supported for hybrid KEM keys"
+                )
+            }
+
+        private fun encodeEcPrivateKeyInfo(privateKey: EcPrivateKey): ByteArray {
             val (curveOid, ecPrivateKeyStructure) = when (privateKey) {
                 is EcPrivateKeyDoubleCoordinate -> {
                     val oid = when (privateKey.curve) {
@@ -675,22 +696,105 @@ data class Pkcs12(
             return ASN1.encode(privateKeyInfoSeq)
         }
 
+        private suspend fun keyMatchesCertificate(
+            key: PrivateKey,
+            cert: X509Cert
+        ): Boolean {
+            if (key.publicKey != cert.publicKey) {
+                return false
+            }
+            val probe = "multipaz-pkcs12-key-check".encodeToByteArray()
+            return try {
+                when (key) {
+                    is MlDsaPrivateKey -> {
+                        val sig = Crypto.sign(key, key.algorithm, probe)
+                        Crypto.checkSignature(cert.publicKey as MlDsaPublicKey, probe, key.algorithm, sig)
+                        true
+                    }
+                    is HybridPrivateKey -> {
+                        val sig = Crypto.sign(key, key.algorithm, probe)
+                        Crypto.checkSignature(cert.publicKey as HybridPublicKey, probe, key.algorithm, sig)
+                        true
+                    }
+                    is EcPrivateKey -> {
+                        if (key.curve.supportsSigning &&
+                            key.curve in Crypto.supportedCurves &&
+                            key.curve.defaultSigningAlgorithmFullySpecified.isSigning
+                        ) {
+                            val alg = key.curve.defaultSigningAlgorithmFullySpecified
+                            val sig = Crypto.sign(key, alg, probe)
+                            Crypto.checkSignature(cert.publicKey as EcPublicKey, probe, alg, sig)
+                        }
+                        true
+                    }
+                    is RsaPrivateKey,
+                    is MlKemPrivateKey,
+                    is HybridKemPrivateKey -> true
+                }
+            } catch (e: SignatureVerificationException) {
+                false
+            } catch (e: IllegalArgumentException) {
+                false
+            }
+        }
+
         private fun decodePrivateKeyInfo(
             privateKeyInfoDer: ByteArray,
-            matchingCertPublicKey: EcPublicKey?
-        ): EcPrivateKey {
+            matchingCertPublicKey: PublicKey?
+        ): PrivateKey {
             val privateKeyInfo = ASN1.decode(privateKeyInfoDer) as? ASN1Sequence
                 ?: throw IllegalArgumentException("Expected SEQUENCE for PrivateKeyInfo")
 
             val version = (privateKeyInfo.elements.getOrNull(0) as? ASN1Integer)?.toLong()
-            if (version != 0L) {
-                throw IllegalArgumentException("Expected version 0 for PrivateKeyInfo, got $version")
+            if (version != 0L && version != 1L) {
+                throw IllegalArgumentException("Expected version 0 or 1 for PrivateKeyInfo, got $version")
             }
 
             val privateKeyAlgorithm = privateKeyInfo.elements.getOrNull(1) as? ASN1Sequence
                 ?: throw IllegalArgumentException("Missing privateKeyAlgorithm in PrivateKeyInfo")
             val algorithmOid = (privateKeyAlgorithm.elements.getOrNull(0) as? ASN1ObjectIdentifier)?.oid
                 ?: throw IllegalArgumentException("Missing algorithm OID in PrivateKeyInfo")
+
+            when (algorithmOid) {
+                OID.RSA_ENCRYPTION.oid, "1.2.840.113549.1.1.1" -> {
+                    return RsaPrivateKey.fromPrivateKeyInfo(privateKeyInfoDer, publicKey = null)
+                }
+                OID.ML_DSA_44.oid,
+                OID.ML_DSA_65.oid,
+                OID.ML_DSA_87.oid -> {
+                    return MlDsaPrivateKey.fromPkcs8(
+                        privateKeyInfoDer,
+                        matchingCertPublicKey as? MlDsaPublicKey
+                    )
+                }
+                OID.ML_DSA_44_ED25519_SHA512.oid,
+                OID.ML_DSA_44_ECDSA_P256_SHA256.oid,
+                OID.ML_DSA_65_ECDSA_P256_SHA512.oid,
+                OID.ML_DSA_65_ECDSA_P384_SHA512.oid,
+                OID.ML_DSA_87_ECDSA_P384_SHA512.oid -> {
+                    val embedded = try {
+                        HybridPrivateKey.fromPkcs8(privateKeyInfoDer, publicKey = null)
+                    } catch (_: IllegalArgumentException) {
+                        null
+                    }
+                    return embedded ?: HybridPrivateKey.fromPkcs8(
+                        privateKeyInfoDer,
+                        matchingCertPublicKey as? HybridPublicKey
+                    )
+                }
+                OID.ML_KEM_512.oid,
+                OID.ML_KEM_768.oid,
+                OID.ML_KEM_1024.oid -> {
+                    return MlKemPrivateKey.fromPkcs8(
+                        privateKeyInfoDer,
+                        matchingCertPublicKey as? MlKemPublicKey
+                    )
+                }
+            }
+
+            if (version != 0L) {
+                throw IllegalArgumentException("Expected version 0 for EC PrivateKeyInfo, got $version")
+            }
 
             val curve = when (algorithmOid) {
                 OID.EC_PUBLIC_KEY.oid, "1.2.840.10045.2.1" -> {

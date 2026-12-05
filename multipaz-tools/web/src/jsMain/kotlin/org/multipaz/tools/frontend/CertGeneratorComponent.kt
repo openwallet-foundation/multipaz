@@ -33,6 +33,8 @@ import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
 import org.multipaz.crypto.EcPublicKeyOkp
+import org.multipaz.crypto.HybridKemPrivateKey
+import org.multipaz.crypto.HybridPrivateKey
 import org.multipaz.crypto.PrivateKey
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.RsaPrivateKey
@@ -571,7 +573,25 @@ val CertGeneratorComponent = FC {
                                             file = file,
                                             onLoaded = { p12 ->
                                                 customPrivateKeyPem = p12.privateKey.toPem()
-                                                curve = p12.privateKey.curve
+                                                when (val pk = p12.privateKey) {
+                                                    is EcPrivateKey -> {
+                                                        keyFamily = KeyFamily.EC
+                                                        curve = pk.curve
+                                                    }
+                                                    is RsaPrivateKey -> {
+                                                        keyFamily = KeyFamily.RSA
+                                                        rsaKeySize = pk.publicKey.modulus.size * 8
+                                                    }
+                                                    is MlDsaPrivateKey -> {
+                                                        keyFamily = KeyFamily.ML_DSA
+                                                        mlDsaAlgorithm = pk.algorithm
+                                                    }
+                                                    is MlKemPrivateKey -> {
+                                                        keyFamily = KeyFamily.ML_KEM
+                                                        mlKemAlgorithm = pk.algorithm
+                                                    }
+                                                    is HybridPrivateKey, is HybridKemPrivateKey -> Unit
+                                                }
                                                 errorMsg = ""
                                                 resetOutputs()
                                             },
@@ -579,7 +599,25 @@ val CertGeneratorComponent = FC {
                                                 pendingP12Bytes = bytes
                                                 onP12DecodedCallback = Pkcs12Callback { p12 ->
                                                     customPrivateKeyPem = p12.privateKey.toPem()
-                                                    curve = p12.privateKey.curve
+                                                    when (val pk = p12.privateKey) {
+                                                        is EcPrivateKey -> {
+                                                            keyFamily = KeyFamily.EC
+                                                            curve = pk.curve
+                                                        }
+                                                        is RsaPrivateKey -> {
+                                                            keyFamily = KeyFamily.RSA
+                                                            rsaKeySize = pk.publicKey.modulus.size * 8
+                                                        }
+                                                        is MlDsaPrivateKey -> {
+                                                            keyFamily = KeyFamily.ML_DSA
+                                                            mlDsaAlgorithm = pk.algorithm
+                                                        }
+                                                        is MlKemPrivateKey -> {
+                                                            keyFamily = KeyFamily.ML_KEM
+                                                            mlKemAlgorithm = pk.algorithm
+                                                        }
+                                                        is HybridPrivateKey, is HybridKemPrivateKey -> Unit
+                                                    }
                                                     errorMsg = ""
                                                     resetOutputs()
                                                 }
@@ -1762,7 +1800,7 @@ val CertGeneratorComponent = FC {
                 }
 
                 // PKCS#12 Export Button
-                if (generatedKeyObj is EcPrivateKey) {
+                if (generatedKeyObj != null && generatedKeyObj !is HybridKemPrivateKey) {
                     div {
                         css {
                             display = Display.flex
@@ -1795,7 +1833,7 @@ val CertGeneratorComponent = FC {
         Pkcs12ExportModalComponent {
             isOpen = isExportModalOpen
             onClose = { isExportModalOpen = false }
-            privateKey = generatedKeyObj as? EcPrivateKey
+            privateKey = generatedKeyObj
             certChain = generatedCertChainObj
             defaultFileName = defaultExportFileName
         }

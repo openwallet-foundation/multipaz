@@ -134,13 +134,14 @@ class Pkcs12Tests {
     @Test
     fun testDecodeBobBobson() = runTest {
         val p12 = Pkcs12.fromDer(Pkcs12TestVectors.bobBobsonBytes, "xyz123")
-        assertEquals(EcCurve.P256, p12.privateKey.curve)
+        val privKey = p12.privateKey as EcPrivateKey
+        assertEquals(EcCurve.P256, privKey.curve)
         assertEquals(2, p12.certChain.certificates.size)
 
         val leaf = p12.certChain.certificates[0]
         assertEquals("CN=Bob Bobson,O=Utopia Brewery,C=ZZ", leaf.subject.name)
         assertEquals("CN=Utopia Brewery Reader CA,O=Utopia Brewery,C=ZZ", leaf.issuer.name)
-        assertEquals(p12.privateKey.publicKey, leaf.ecPublicKey)
+        assertEquals(privKey.publicKey, leaf.ecPublicKey)
 
         val ca = p12.certChain.certificates[1]
         assertEquals("CN=Utopia Brewery Reader CA,O=Utopia Brewery,C=ZZ", ca.subject.name)
@@ -157,59 +158,64 @@ class Pkcs12Tests {
     fun testDecodeP384Chain() = runTest {
         if (!Crypto.supportedCurves.contains(EcCurve.P384)) return@runTest
         val p12 = Pkcs12.fromDer(Pkcs12TestVectors.p384ChainBytes, "secret384")
-        assertEquals(EcCurve.P384, p12.privateKey.curve)
+        val privKey = p12.privateKey as EcPrivateKey
+        assertEquals(EcCurve.P384, privKey.curve)
         assertEquals(2, p12.certChain.certificates.size)
         assertEquals("O=Multipaz Test,CN=P384 Leaf", p12.certChain.certificates[0].subject.name)
         assertEquals("O=Multipaz Test,CN=P384 Root CA", p12.certChain.certificates[1].subject.name)
-        assertEquals(p12.privateKey.publicKey, p12.certChain.certificates[0].ecPublicKey)
+        assertEquals(privKey.publicKey, p12.certChain.certificates[0].ecPublicKey)
     }
 
     @Test
     fun testDecodeP521Chain() = runTest {
         if (!Crypto.supportedCurves.contains(EcCurve.P521)) return@runTest
         val p12 = Pkcs12.fromDer(Pkcs12TestVectors.p521ChainBytes, "secret521")
-        assertEquals(EcCurve.P521, p12.privateKey.curve)
+        val privKey = p12.privateKey as EcPrivateKey
+        assertEquals(EcCurve.P521, privKey.curve)
         assertEquals(3, p12.certChain.certificates.size)
         assertEquals("CN=P521 Leaf", p12.certChain.certificates[0].subject.name)
         assertEquals("CN=P521 Intermediate CA", p12.certChain.certificates[1].subject.name)
         assertEquals("CN=P521 Root CA", p12.certChain.certificates[2].subject.name)
-        assertEquals(p12.privateKey.publicKey, p12.certChain.certificates[0].ecPublicKey)
+        assertEquals(privKey.publicKey, p12.certChain.certificates[0].ecPublicKey)
     }
 
     @Test
     fun testDecodeEd25519() = runTest {
         if (!Crypto.supportedCurves.contains(EcCurve.ED25519)) return@runTest
         val p12 = Pkcs12.fromDer(Pkcs12TestVectors.ed25519Bytes, "ed25519_pass")
-        assertEquals(EcCurve.ED25519, p12.privateKey.curve)
+        val privKey = p12.privateKey as EcPrivateKey
+        assertEquals(EcCurve.ED25519, privKey.curve)
         assertEquals(1, p12.certChain.certificates.size)
         assertEquals("CN=Ed25519 Test", p12.certChain.certificates[0].subject.name)
-        assertEquals(p12.privateKey.publicKey, p12.certChain.certificates[0].ecPublicKey)
+        assertEquals(privKey.publicKey, p12.certChain.certificates[0].ecPublicKey)
     }
 
     @Test
     fun testDecodeEd448() = runTest {
         if (!Crypto.supportedCurves.contains(EcCurve.ED448)) return@runTest
         val p12 = Pkcs12.fromDer(Pkcs12TestVectors.ed448Bytes, "ed448_pass")
-        assertEquals(EcCurve.ED448, p12.privateKey.curve)
+        val privKey = p12.privateKey as EcPrivateKey
+        assertEquals(EcCurve.ED448, privKey.curve)
         assertEquals(1, p12.certChain.certificates.size)
         assertEquals("CN=Ed448 Test", p12.certChain.certificates[0].subject.name)
-        assertEquals(p12.privateKey.publicKey, p12.certChain.certificates[0].ecPublicKey)
+        assertEquals(privKey.publicKey, p12.certChain.certificates[0].ecPublicKey)
     }
 
     @Test
     fun testDecodeBrainpoolP256() = runTest {
         if (!Crypto.supportedCurves.contains(EcCurve.BRAINPOOLP256R1)) return@runTest
         val p12 = Pkcs12.fromDer(Pkcs12TestVectors.brainpoolP256Bytes, "brainpool_pass")
-        assertEquals(EcCurve.BRAINPOOLP256R1, p12.privateKey.curve)
+        val privKey = p12.privateKey as EcPrivateKey
+        assertEquals(EcCurve.BRAINPOOLP256R1, privKey.curve)
         assertEquals(1, p12.certChain.certificates.size)
         assertEquals("CN=Brainpool P256 Test", p12.certChain.certificates[0].subject.name)
-        assertEquals(p12.privateKey.publicKey, p12.certChain.certificates[0].ecPublicKey)
+        assertEquals(privKey.publicKey, p12.certChain.certificates[0].ecPublicKey)
     }
 
     @Test
     fun testDecodeEmptyPassphrase() = runTest {
         val p12 = Pkcs12.fromDer(Pkcs12TestVectors.emptyPassphraseBytes, "")
-        assertEquals(EcCurve.P256, p12.privateKey.curve)
+        assertEquals(EcCurve.P256, (p12.privateKey as EcPrivateKey).curve)
         assertEquals(1, p12.certChain.certificates.size)
         assertEquals("CN=Empty Pass Test", p12.certChain.certificates[0].subject.name)
     }
@@ -217,11 +223,11 @@ class Pkcs12Tests {
     @Test
     fun testDecodeNullPassphrase() = runTest {
         val p12Empty = Pkcs12.fromDer(Pkcs12TestVectors.emptyPassphraseBytes, null)
-        assertEquals(EcCurve.P256, p12Empty.privateKey.curve)
+        assertEquals(EcCurve.P256, (p12Empty.privateKey as EcPrivateKey).curve)
         assertEquals("CN=Empty Pass Test", p12Empty.certChain.certificates[0].subject.name)
 
         val p12Plain = Pkcs12.fromDer(Pkcs12TestVectors.unencryptedPlainBytes, null)
-        assertEquals(EcCurve.P256, p12Plain.privateKey.curve)
+        assertEquals(EcCurve.P256, (p12Plain.privateKey as EcPrivateKey).curve)
         assertEquals("CN=Plain Test", p12Plain.certChain.certificates[0].subject.name)
     }
 
@@ -235,7 +241,7 @@ class Pkcs12Tests {
     @Test
     fun testDecodeAes128Pbes2() = runTest {
         val p12 = Pkcs12.fromDer(Pkcs12TestVectors.aes128Pbes2Bytes, "pass128")
-        assertEquals(EcCurve.P256, p12.privateKey.curve)
+        assertEquals(EcCurve.P256, (p12.privateKey as EcPrivateKey).curve)
         assertEquals(1, p12.certChain.certificates.size)
         assertEquals("CN=AES128 Test", p12.certChain.certificates[0].subject.name)
     }
@@ -243,7 +249,7 @@ class Pkcs12Tests {
     @Test
     fun testDecodeUnencryptedPlain() = runTest {
         val p12 = Pkcs12.fromDer(Pkcs12TestVectors.unencryptedPlainBytes, null)
-        assertEquals(EcCurve.P256, p12.privateKey.curve)
+        assertEquals(EcCurve.P256, (p12.privateKey as EcPrivateKey).curve)
         assertEquals(1, p12.certChain.certificates.size)
         assertEquals("CN=Plain Test", p12.certChain.certificates[0].subject.name)
     }
@@ -278,8 +284,9 @@ class Pkcs12Tests {
         val encodedDer = originalP12.toDer(passphrase)
 
         val decodedP12 = Pkcs12.fromDer(encodedDer, passphrase)
-        assertEquals(originalP12.privateKey.curve, decodedP12.privateKey.curve)
-        assertContentEquals(originalP12.privateKey.d, decodedP12.privateKey.d)
+        val decodedKey = decodedP12.privateKey as EcPrivateKey
+        assertEquals(originalP12.privateKey.let { (it as EcPrivateKey).curve }, decodedKey.curve)
+        assertContentEquals((originalP12.privateKey as EcPrivateKey).d, decodedKey.d)
         assertEquals(originalP12.certChain.certificates.size, decodedP12.certChain.certificates.size)
         assertEquals(originalP12.certChain.certificates[0].subject, decodedP12.certChain.certificates[0].subject)
         assertEquals(originalP12.certChain.certificates[0].encoded, decodedP12.certChain.certificates[0].encoded)
@@ -287,7 +294,7 @@ class Pkcs12Tests {
         // Verify that the decoded key can sign and the decoded cert verifies it
         if (curve.defaultSigningAlgorithmFullySpecified.isSigning) {
             val message = "Hello PKCS#12".encodeToByteArray()
-            val signature = Crypto.sign(decodedP12.privateKey, curve.defaultSigningAlgorithmFullySpecified, message)
+            val signature = Crypto.sign(decodedKey, curve.defaultSigningAlgorithmFullySpecified, message)
             Crypto.checkSignature(
                 publicKey = decodedP12.certChain.certificates[0].ecPublicKey,
                 message = message,
@@ -350,6 +357,174 @@ class Pkcs12Tests {
         assertEquals(2, decodedP12.certChain.certificates.size)
         assertEquals("CN=Leaf Client,O=Multipaz", decodedP12.certChain.certificates[0].subject.name)
         assertEquals("CN=Root CA,O=Multipaz", decodedP12.certChain.certificates[1].subject.name)
-        assertContentEquals(leafKey.d, decodedP12.privateKey.d)
+        assertContentEquals(leafKey.d, (decodedP12.privateKey as EcPrivateKey).d)
+    }
+
+    @Test
+    fun testRoundTripMlDsa65() = runTest {
+        if (Algorithm.ML_DSA_65 !in Crypto.supportedMlDsaAlgorithms) return@runTest
+        val rootKey = Crypto.createMlDsaPrivateKey(Algorithm.ML_DSA_65)
+        val leafKey = Crypto.createMlDsaPrivateKey(Algorithm.ML_DSA_65)
+        val now = Clock.System.now()
+
+        val rootCert = buildX509Cert(
+            publicKey = rootKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(rootKey, Algorithm.ML_DSA_65),
+            serialNumber = ASN1Integer(1L),
+            subject = X500Name.fromName("CN=PQ Root CA,O=Multipaz"),
+            issuer = X500Name.fromName("CN=PQ Root CA,O=Multipaz"),
+            validFrom = now - 1.days,
+            validUntil = now + 1.days
+        ) {
+            includeSubjectKeyIdentifier()
+            setBasicConstraints(true, 0)
+        }
+
+        val leafCert = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(rootKey, Algorithm.ML_DSA_65),
+            serialNumber = ASN1Integer(2L),
+            subject = X500Name.fromName("CN=PQ Reader Leaf,O=Multipaz"),
+            issuer = X500Name.fromName("CN=PQ Root CA,O=Multipaz"),
+            validFrom = now - 1.days,
+            validUntil = now + 1.days
+        ) {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(rootCert)
+        }
+
+        for (passphrase in listOf("pq_passphrase", null)) {
+            val original = Pkcs12(leafKey, X509CertChain(listOf(leafCert, rootCert)))
+            val der = original.toDer(passphrase)
+            val decoded = Pkcs12.fromDer(der, passphrase)
+            val decodedKey = decoded.privateKey as MlDsaPrivateKey
+            assertEquals(Algorithm.ML_DSA_65, decodedKey.algorithm)
+            assertEquals(leafKey.publicKey, decodedKey.publicKey)
+            assertEquals(2, decoded.certChain.certificates.size)
+
+            val msg = "Hello PQ PKCS#12".encodeToByteArray()
+            val sig = Crypto.sign(decodedKey, Algorithm.ML_DSA_65, msg)
+            Crypto.checkSignature(
+                decoded.certChain.certificates[0].publicKey as MlDsaPublicKey,
+                msg,
+                Algorithm.ML_DSA_65,
+                sig
+            )
+
+            assertFailsWith<Pkcs12WrongPassphraseException> {
+                Pkcs12.fromDer(der, (passphrase ?: "") + "_wrong")
+            }
+        }
+    }
+
+    @Test
+    fun testRoundTripHybridPqt() = runTest {
+        if (Algorithm.ML_DSA_65_ES384 !in Crypto.supportedHybridSigningAlgorithms) return@runTest
+        val rootKey = Crypto.createHybridPrivateKey(Algorithm.ML_DSA_65_ES384)
+        val leafKey = Crypto.createHybridPrivateKey(Algorithm.ML_DSA_65_ES384)
+        val now = Clock.System.now()
+
+        val rootCert = buildX509Cert(
+            publicKey = rootKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(rootKey, Algorithm.ML_DSA_65_ES384),
+            serialNumber = ASN1Integer(10L),
+            subject = X500Name.fromName("CN=PQT Root CA,O=Multipaz"),
+            issuer = X500Name.fromName("CN=PQT Root CA,O=Multipaz"),
+            validFrom = now - 1.days,
+            validUntil = now + 1.days
+        ) {
+            includeSubjectKeyIdentifier()
+            setBasicConstraints(true, 0)
+        }
+
+        val leafCert = buildX509Cert(
+            publicKey = leafKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(rootKey, Algorithm.ML_DSA_65_ES384),
+            serialNumber = ASN1Integer(11L),
+            subject = X500Name.fromName("CN=PQT Reader Leaf,O=Multipaz"),
+            issuer = X500Name.fromName("CN=PQT Root CA,O=Multipaz"),
+            validFrom = now - 1.days,
+            validUntil = now + 1.days
+        ) {
+            includeSubjectKeyIdentifier()
+            setAuthorityKeyIdentifierToCertificate(rootCert)
+        }
+
+        for (passphrase in listOf("pqt_passphrase", null)) {
+            val original = Pkcs12(leafKey, X509CertChain(listOf(leafCert, rootCert)))
+            val der = original.toDer(passphrase)
+            val decoded = Pkcs12.fromDer(der, passphrase)
+            val decodedKey = decoded.privateKey as HybridPrivateKey
+            assertEquals(Algorithm.ML_DSA_65_ES384, decodedKey.algorithm)
+            assertEquals(leafKey.publicKey, decodedKey.publicKey)
+            assertEquals(2, decoded.certChain.certificates.size)
+
+            val msg = "Hello PQT PKCS#12".encodeToByteArray()
+            val sig = Crypto.sign(decodedKey, Algorithm.ML_DSA_65_ES384, msg)
+            Crypto.checkSignature(
+                decoded.certChain.certificates[0].publicKey as HybridPublicKey,
+                msg,
+                Algorithm.ML_DSA_65_ES384,
+                sig
+            )
+
+            assertFailsWith<Pkcs12WrongPassphraseException> {
+                Pkcs12.fromDer(der, (passphrase ?: "") + "_wrong")
+            }
+        }
+    }
+
+    @Test
+    fun testRoundTripRsa2048() = runTest {
+        val key = Crypto.createRsaPrivateKey(2048)
+        val now = Clock.System.now()
+        val cert = buildX509Cert(
+            publicKey = key.publicKey,
+            signingKey = AsymmetricKey.anonymous(key, Algorithm.RS256),
+            serialNumber = ASN1Integer(20L),
+            subject = X500Name.fromName("CN=RSA Test,O=Multipaz"),
+            issuer = X500Name.fromName("CN=RSA Test,O=Multipaz"),
+            validFrom = now - 1.days,
+            validUntil = now + 1.days
+        ) {}
+
+        val original = Pkcs12(key, X509CertChain(listOf(cert)))
+        val der = original.toDer("rsa_pass")
+        val decoded = Pkcs12.fromDer(der, "rsa_pass")
+        val decodedKey = decoded.privateKey as RsaPrivateKey
+        assertEquals(key.publicKey, decodedKey.publicKey)
+
+        val msg = "Hello RSA PKCS#12".encodeToByteArray()
+        val sig = Crypto.sign(decodedKey, Algorithm.RS256, msg)
+        Crypto.checkSignature(
+            decoded.certChain.certificates[0].publicKey as RsaPublicKey,
+            msg,
+            Algorithm.RS256,
+            sig
+        )
+
+        assertFailsWith<Pkcs12WrongPassphraseException> {
+            Pkcs12.fromDer(der, "wrong_rsa_pass")
+        }
+    }
+
+    @Test
+    fun testMismatchedCertificateRejected() = runTest {
+        val key1 = Crypto.createEcPrivateKey(EcCurve.P384)
+        val key2 = Crypto.createEcPrivateKey(EcCurve.P384)
+        val now = Clock.System.now()
+        val cert2 = buildX509Cert(
+            publicKey = key2.publicKey,
+            signingKey = AsymmetricKey.anonymous(key2, Algorithm.ESP384),
+            serialNumber = ASN1Integer(30L),
+            subject = X500Name.fromName("CN=Other Key,O=Multipaz"),
+            issuer = X500Name.fromName("CN=Other Key,O=Multipaz"),
+            validFrom = now - 1.days,
+            validUntil = now + 1.days
+        ) {}
+
+        assertFailsWith<IllegalArgumentException> {
+            Pkcs12(key1, X509CertChain(listOf(cert2)))
+        }
     }
 }
