@@ -20,6 +20,7 @@ import react.useEffectOnce
 import react.useState
 import web.cssom.*
 import web.dom.Element
+import org.multipaz.tools.frontend.verifier.Iso180135VerifierComponent
 import org.multipaz.util.Platform
 
 val mainScope = CoroutineScope(Dispatchers.Main)
@@ -42,8 +43,7 @@ fun pathToTab(path: String): String {
         "/deviceRequest" -> "device-request-parse"
         "/iso18013-7-annex-c" -> "annex-c-parse"
         "/annexC" -> "annex-c-parse"
-        "/iso18013-7-verifier" -> "iso18013-7-verifier"
-        "/verifier" -> "iso18013-7-verifier"
+        "/verifier" -> "iso18013-5-verifier"
         "/msoNamespaces" -> "mso-namespaces-view"
         "/sdjwt" -> "sd-jwt-inspect"
         "/compress" -> "compress"
@@ -76,7 +76,7 @@ fun tabToPath(tab: String): String {
         "mdoc-view" -> "/mdocDeviceResponse"
         "device-request-parse" -> "/mdocDeviceRequest"
         "annex-c-parse" -> "/iso18013-7-annex-c"
-        "iso18013-7-verifier" -> "/iso18013-7-verifier"
+        "iso18013-5-verifier" -> "/verifier"
         "mso-namespaces-view" -> "/msoNamespaces"
         "sd-jwt-inspect" -> "/sdjwt"
         "compress" -> "/compress"
@@ -238,7 +238,7 @@ val App = FC {
                     "ndef-parse" to "NDEF Decoder"
                 )),
                 Category("identity", "ISO mdoc & SD-JWT", listOf(
-                    "iso18013-7-verifier" to "ISO 18013-7 Verifier",
+                    "iso18013-5-verifier" to "ISO 18013-5 Verifier",
                     "mdoc-view" to "ISO mdoc DeviceResponse Parser",
                     "device-request-parse" to "ISO mdoc DeviceRequest Parser",
                     "annex-c-parse" to "ISO 18013-7 Annex C Parser",
@@ -366,13 +366,13 @@ val App = FC {
             css {
                 flexGrow = number(1.0)
                 padding = Padding(40.px, 24.px)
-                maxWidth = 1200.px
+                maxWidth = if (activeTab == "iso18013-5-verifier") 1360.px else 1200.px
                 width = 100.pct
                 margin = "0px auto".unsafeCast<Margin>()
             }
 
             when (activeTab) {
-                "iso18013-7-verifier" -> Iso180137VerifierComponent { key = "iso18013-7-verifier" }
+                "iso18013-5-verifier" -> Iso180135VerifierComponent { key = "iso18013-5-verifier" }
                 "cbor-decode" -> CborDecoderComponent { key = "cbor-decode" }
                 "cdn-decode" -> CdnDecoderComponent { key = "cdn-decode" }
                 "mdoc-view" -> MdocViewerComponent { key = "mdoc-view" }
@@ -405,7 +405,7 @@ val App = FC {
                 color = Color("#64748b")
                 fontSize = 14.px
             }
-            +"Multipaz ${Platform.version} — All computations occur locally in your browser, no data is sent to the server."
+            +"Multipaz ${Platform.version} — Credential verification runs locally in your browser. Server endpoints are used only for short links, reader key certification, and optional end-to-end encrypted Annex A relay."
         }
     }
 }

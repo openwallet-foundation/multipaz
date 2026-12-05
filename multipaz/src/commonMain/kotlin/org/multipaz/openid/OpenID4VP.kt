@@ -56,6 +56,7 @@ import org.multipaz.presentment.PresentmentUnlockReason
 import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.TransactionProtocol
 import org.multipaz.presentment.computeDeviceNamespaces
+import org.multipaz.presentment.isLoopbackHost
 import org.multipaz.presentment.mdocPerformFaceMatching
 import org.multipaz.presentment.mdocPresentmentAuthenticateUser
 import org.multipaz.request.JsonRequestedClaim
@@ -812,8 +813,10 @@ object OpenID4VP {
         requireNotNull(responseUri) {
             "invalid_request: response_uri is required for direct_post client_id '$clientId'"
         }
-        require(responseUri.startsWith("https://", ignoreCase = true)) {
-            "invalid_request: response_uri must use https for client_id '$clientId'"
+        val isHttps = responseUri.startsWith("https://", ignoreCase = true)
+        val isHttp = responseUri.startsWith("http://", ignoreCase = true)
+        require(isHttps || isHttp) {
+            "invalid_request: response_uri must use https (or http for localhost) for client_id '$clientId'"
         }
         val rawAuthority = responseUri.substringAfter("://")
             .substringBefore("/")
@@ -825,14 +828,17 @@ object OpenID4VP {
         }
         val parsedUrl = parseUrl(responseUri)
             ?: throw IllegalArgumentException("invalid_request: invalid response_uri '$responseUri'")
-        require(parsedUrl.protocol == URLProtocol.HTTPS) {
-            "invalid_request: response_uri must use https for client_id '$clientId'"
-        }
         require(parsedUrl.user == null && parsedUrl.password == null) {
             "invalid_request: response_uri must not contain userinfo for client_id '$clientId'"
         }
         require(parsedUrl.host.isNotEmpty()) {
             "invalid_request: response_uri must have a non-empty host for client_id '$clientId'"
+        }
+        require(
+            parsedUrl.protocol == URLProtocol.HTTPS ||
+                (parsedUrl.protocol == URLProtocol.HTTP && isLoopbackHost(parsedUrl.host))
+        ) {
+            "invalid_request: response_uri must use https (or http for localhost) for client_id '$clientId'"
         }
         if (clientId != null && clientId.startsWith("x509_san_dns:")) {
             val dnsName = clientId.removePrefix("x509_san_dns:")

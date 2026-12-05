@@ -200,7 +200,7 @@ class App private constructor (val promptModel: PromptModel) {
     )
 
     private val MULTIPAZ_IDENTITY_READER_CERT_UNTRUSTED_DEVICES_PUBLIC_KEY by lazy {
-        MULTIPAZ_IDENTITY_READER_CERT_UNTRUSTED_DEVICES.ecPublicKey
+        MULTIPAZ_IDENTITY_READER_CERT_UNTRUSTED_DEVICES.publicKey
     }
 
     private val MULTIPAZ_IDENTITY_READER_CERT = X509Cert(
@@ -208,7 +208,7 @@ class App private constructor (val promptModel: PromptModel) {
     )
 
     private val MULTIPAZ_IDENTITY_READER_CERT_PUBLIC_KEY by lazy {
-        MULTIPAZ_IDENTITY_READER_CERT.ecPublicKey
+        MULTIPAZ_IDENTITY_READER_CERT.publicKey
     }
 
     lateinit var settingsModel: TestAppSettingsModel
@@ -335,36 +335,34 @@ class App private constructor (val promptModel: PromptModel) {
     }
 
     private suspend fun resolveTrust(requesterIdentity: RequesterIdentity): TrustMetadata? {
+        val trustResult = readerTrustManager.verify(requesterIdentity.certChain.certificates)
+        if (!trustResult.isTrusted) {
+            return null
+        }
+        val trustPoint = trustResult.trustPoints.firstOrNull() ?: return null
+        val trustedRootCert = trustPoint.certificate
+        val rootPublicKey = trustedRootCert.publicKey
         // If available, use dynamic metadata in Multipaz X509 extension for a Google account... Since this is
         // TestApp also trust the "Untrusted Devices" CA (production wallets would not want to do that)
-        val rootCert = requesterIdentity.certChain.certificates.last()
-        val rootPublicKey = rootCert.ecPublicKey
         if (rootPublicKey == MULTIPAZ_IDENTITY_READER_CERT_PUBLIC_KEY ||
             rootPublicKey == MULTIPAZ_IDENTITY_READER_CERT_UNTRUSTED_DEVICES_PUBLIC_KEY) {
             val readerCert = requesterIdentity.certChain.certificates.first()
             readerCert.getExtensionValue(OID.X509_EXTENSION_MULTIPAZ_EXTENSION.oid)?.let { extData ->
                 MultipazExtension.fromCbor(extData).googleAccount?.let { googleAccount ->
                     if (googleAccount.emailAddress != null && googleAccount.profilePictureUri != null) {
-                        val rootSki = rootCert.subjectKeyIdentifier?.toHex().orEmpty()
+                        val rootSki = trustedRootCert.subjectKeyIdentifier?.toHex().orEmpty()
                         return TrustMetadata(
-                                identifier = "${rootSki}_${googleAccount.id}",
-                                displayName = googleAccount.emailAddress,
-                                displayIconUrl = googleAccount.profilePictureUri,
-                                disclaimer = "The email and picture shown are from the requester's Google Account. " +
-                                        "This information has been verified but may not be their real identity",
-                            )
+                            identifier = "${rootSki}_${googleAccount.id}",
+                            displayName = googleAccount.emailAddress,
+                            displayIconUrl = googleAccount.profilePictureUri,
+                            disclaimer = "The email and picture shown are from the requester's Google Account. " +
+                                "This information has been verified but may not be their real identity",
+                        )
                     }
                 }
             }
         }
-        // Otherwise use our readerTrustManager...
-        requesterIdentity.certChain.let { certChain ->
-            val trustResult = readerTrustManager.verify(certChain.certificates)
-            if (trustResult.isTrusted) {
-                return trustResult.trustPoints.first().metadata
-            }
-        }
-        return null
+        return trustPoint.metadata
     }
 
     suspend fun initialize() {

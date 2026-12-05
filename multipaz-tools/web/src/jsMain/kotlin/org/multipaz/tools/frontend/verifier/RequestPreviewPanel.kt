@@ -1,0 +1,528 @@
+@file:OptIn(
+    kotlin.js.ExperimentalWasmJsInterop::class,
+)
+
+package org.multipaz.tools.frontend.verifier
+
+import emotion.react.css
+import kotlinx.browser.window
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.Cdn
+import org.multipaz.cbor.CdnGeneratorOptions
+import org.multipaz.cbor.DataItem
+import org.multipaz.crypto.EcPrivateKey
+import org.multipaz.tools.frontend.CborDiagnosticViewer
+import react.FC
+import react.Props
+import react.dom.html.ReactHTML.button
+import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.h3
+import react.dom.html.ReactHTML.input
+import react.dom.html.ReactHTML.label
+import react.dom.html.ReactHTML.p
+import react.dom.html.ReactHTML.span
+import react.dom.html.ReactHTML.textarea
+import react.useState
+import web.cssom.AlignItems
+import web.cssom.Background
+import web.cssom.Border
+import web.cssom.BoxShadow
+import web.cssom.Color
+import web.cssom.Cursor
+import web.cssom.Display
+import web.cssom.FlexDirection
+import web.cssom.FlexWrap
+import web.cssom.FontFamily
+import web.cssom.FontWeight
+import web.cssom.JustifyContent
+import web.cssom.LineStyle
+import web.cssom.Margin
+import web.cssom.None
+import web.cssom.Padding
+import web.cssom.Position
+import web.cssom.Resize
+import web.cssom.em
+import web.cssom.number
+import web.cssom.pct
+import web.cssom.px
+
+external interface RequestPreviewPanelProps : Props {
+    var config: DeviceRequestConfig
+    var transport: VerifierTransport
+    var origin: String
+    var nonceHex: String
+    var hpkePrivateKey: EcPrivateKey?
+    var annexAScheme: String
+    var previewDeviceRequest: DataItem?
+    var previewW3cJson: String
+    var previewDevReqHex: String
+    var previewReaderEngagement: DataItem?
+    var previewReaderEngagementHex: String
+    var previewVersion: String
+    var previewSignatures: List<String>
+    var previewPlaceholderUsed: Boolean
+    var buildError: String
+    var isInvoking: Boolean
+    var invokeError: String
+    var onChangeTransport: (VerifierTransport) -> Unit
+    var onChangeOrigin: (String) -> Unit
+    var onChangeNonceHex: (String) -> Unit
+    var onRegenerateNonce: () -> Unit
+    var onRegenerateHpkeKey: () -> Unit
+    var onChangeAnnexAScheme: (String) -> Unit
+    var onInvokeAnnexC: () -> Unit
+    var onInvokeAnnexA: () -> Unit
+    var onManualDecryptAnnexC: (JsonObject) -> Unit
+    var onShareTemplate: () -> Unit
+    var onOpenInParser: (pathWithHash: String) -> Unit
+}
+
+val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
+    var previewTab by useState("summary") // "summary", "cdn", "json", "hex"
+    var showManualDecrypt by useState(false)
+    var manualRespText by useState("")
+    var manualParseError by useState("")
+    var copyFeedback by useState("")
+
+    val navCreds = window.navigator.asDynamic().credentials
+    val dcApiAvailable = navCreds != null && navCreds.get != null
+
+    fun copyWithFeedback(label: String, text: String) {
+        window.navigator.asDynamic().clipboard.writeText(text)
+        copyFeedback = "Copied $label"
+        window.setTimeout({ copyFeedback = "" }, 2000)
+    }
+
+    div {
+        css {
+            background = Color(VerifierColors.SLATE_900)
+            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+            borderRadius = 14.px
+            padding = 18.px
+            display = Display.flex
+            flexDirection = FlexDirection.column
+            gap = 14.px
+            position = Position.sticky
+            top = 20.px
+        }
+
+        // Header + Transport Switcher
+        div {
+            css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center }
+            h3 { css { margin = 0.px; fontSize = 16.px; color = Color(VerifierColors.SLATE_100) }; +"Transport & Live Request Preview" }
+            if (copyFeedback.isNotEmpty()) {
+                span { css { fontSize = 11.px; color = Color(VerifierColors.EMERALD_400); fontWeight = FontWeight.bold }; +copyFeedback }
+            }
+        }
+
+        div {
+            css { display = Display.flex; gap = 6.px; background = Color(VerifierColors.SLATE_800); padding = 4.px; borderRadius = 8.px }
+            for (t in VerifierTransport.entries) {
+                val active = props.transport == t
+                button {
+                    css {
+                        flexGrow = number(1.0)
+                        padding = Padding(8.px, 10.px)
+                        borderRadius = 6.px
+                        border = None.none
+                        background = Color(if (active) VerifierColors.BLUE_600 else "transparent")
+                        color = Color(if (active) "#ffffff" else VerifierColors.SLATE_300)
+                        fontSize = 12.px
+                        fontWeight = FontWeight.bold
+                        cursor = Cursor.pointer
+                    }
+                    onClick = { props.onChangeTransport(t) }
+                    +t.label
+                }
+            }
+        }
+
+        // Transport-Specific Options
+        if (props.transport == VerifierTransport.ANNEX_C) {
+            div {
+                css { background = Color(VerifierColors.SLATE_800); borderRadius = 8.px; padding = 12.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px }
+                div {
+                    css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center }
+                    span { css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }; +"W3C Digital Credentials API" }
+                    span {
+                        css {
+                            fontSize = 11.px
+                            fontWeight = FontWeight.bold
+                            padding = Padding(2.px, 8.px)
+                            borderRadius = 10.px
+                            background = Color(if (dcApiAvailable) "#064e3b" else "#78350f")
+                            color = Color(if (dcApiAvailable) VerifierColors.EMERALD_400 else VerifierColors.AMBER_400)
+                        }
+                        +if (dcApiAvailable) "navigator.credentials.get ✓" else "DC API unavailable in browser"
+                    }
+                }
+                div {
+                    css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
+                    span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 54.px }; +"Origin:" }
+                    input {
+                        css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontSize = 12.px; padding = Padding(4.px, 8.px) }
+                        value = props.origin
+                        onChange = { ev -> props.onChangeOrigin(ev.target.value) }
+                    }
+                }
+                div {
+                    css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
+                    span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 54.px }; +"Nonce:" }
+                    input {
+                        css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontFamily = FontFamily.monospace; fontSize = 11.px; padding = Padding(4.px, 8.px) }
+                        value = props.nonceHex
+                        onChange = { ev -> props.onChangeNonceHex(ev.target.value) }
+                    }
+                    button {
+                        css { padding = Padding(4.px, 8.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SLATE_100); fontSize = 11.px; cursor = Cursor.pointer }
+                        onClick = { props.onRegenerateNonce() }
+                        +"🎲"
+                    }
+                }
+                div {
+                    css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; fontSize = 11.px }
+                    span { css { color = Color(VerifierColors.EMERALD_400) }; +"P-256 HPKE Receiver Key: ${if (props.hpkePrivateKey != null) "Ready" else "Generating..."}" }
+                    button {
+                        css { padding = Padding(3.px, 8.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SLATE_300); fontSize = 11.px; cursor = Cursor.pointer }
+                        onClick = { props.onRegenerateHpkeKey() }
+                        +"🔄 Rotate HPKE"
+                    }
+                }
+            }
+        } else {
+            div {
+                css { background = Color(VerifierColors.SLATE_800); borderRadius = 8.px; padding = 12.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px }
+                div {
+                    css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }
+                    +"ISO 18013-7 Annex A (URI Scheme & HTTP Relay)"
+                }
+                div {
+                    css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
+                    span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 76.px }; +"URI Scheme:" }
+                    input {
+                        css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontFamily = FontFamily.monospace; fontSize = 12.px; padding = Padding(5.px, 8.px) }
+                        value = props.annexAScheme
+                        onChange = { ev -> props.onChangeAnnexAScheme(ev.target.value) }
+                    }
+                    if (props.annexAScheme != "mdoc") {
+                        button {
+                            css { padding = Padding(4.px, 8.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SLATE_300); fontSize = 11.px; cursor = Cursor.pointer }
+                            onClick = { props.onChangeAnnexAScheme("mdoc") }
+                            +"Reset (`mdoc`)"
+                        }
+                    }
+                }
+                p {
+                    css { margin = 0.px; fontSize = 11.px; color = Color(VerifierColors.SLATE_400); lineHeight = 1.4.em }
+                    +"Preview below uses a sample SessionTranscript. When invoked, the live SessionTranscript is computed from the wallet's DeviceEngagement via a zero-knowledge HTTP relay."
+                }
+            }
+        }
+
+        // Error or Placeholder Warning
+        if (props.buildError.isNotEmpty()) {
+            div {
+                css { background = Color("#450a0a"); border = Border(1.px, LineStyle.solid, Color(VerifierColors.RED_400)); borderRadius = 8.px; padding = 10.px; color = Color("#fca5a5"); fontSize = 12.px; fontWeight = FontWeight.bold }
+                +props.buildError
+            }
+        } else if (props.previewPlaceholderUsed) {
+            div {
+                css { background = Color("#451a03"); border = Border(1.px, LineStyle.solid, Color(VerifierColors.AMBER_500)); borderRadius = 8.px; padding = 8.px; color = Color(VerifierColors.AMBER_400); fontSize = 11.px }
+                +"ℹ️ Preview uses a placeholder signature while built-in key certification is unavailable offline; real certified keys will be fetched on Invoke."
+            }
+        }
+
+        // Live Preview Inspection Sub-tabs
+        div {
+            css { display = Display.flex; gap = 4.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); paddingBottom = 8.px }
+            val tabs = listOf(
+                "summary" to "Summary",
+                "cdn" to "DeviceRequest (CDN)",
+                "json" to if (props.transport == VerifierTransport.ANNEX_C) "W3C JSON" else "ReaderEngagement CBOR",
+                "hex" to "CBOR Hex",
+            )
+            for ((tid, tLabel) in tabs) {
+                val active = previewTab == tid
+                button {
+                    css {
+                        padding = Padding(5.px, 10.px)
+                        borderRadius = 6.px
+                        border = None.none
+                        background = Color(if (active) VerifierColors.SLATE_700 else "transparent")
+                        color = Color(if (active) VerifierColors.SKY_400 else VerifierColors.SLATE_400)
+                        fontSize = 12.px
+                        fontWeight = FontWeight.bold
+                        cursor = Cursor.pointer
+                    }
+                    onClick = { previewTab = tid }
+                    +tLabel
+                }
+            }
+        }
+
+        when (previewTab) {
+            "summary" -> {
+                div {
+                    css { background = Color(VerifierColors.SLATE_800); borderRadius = 8.px; padding = 12.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px; fontSize = 12.px }
+                    summaryRow("DeviceRequest Version", props.previewVersion.ifEmpty { "auto" })
+                    summaryRow("DocRequests", "${props.config.docRequests.size}")
+                    summaryRow(
+                        "Reader Auth Signatures",
+                        if (props.previewSignatures.isEmpty()) "Unsigned" else props.previewSignatures.joinToString(", ")
+                    )
+                    summaryRow(
+                        "Encrypted Documents",
+                        props.config.docRequests.count { it.encryption.enabled }.let { if (it > 0) "$it DocRequest(s) P-256 HPKE" else "Off" }
+                    )
+                    summaryRow(
+                        "Encoded Size",
+                        if (props.previewDevReqHex.isNotEmpty()) "${props.previewDevReqHex.length / 2} bytes" else "—"
+                    )
+                }
+            }
+
+            "cdn" -> {
+                val di = props.previewDeviceRequest
+                if (di != null) {
+                    CborDiagnosticViewer {
+                        diagText = Cdn.encode(di, CdnGeneratorOptions.Pretty)
+                        maxHeight = 280.px
+                    }
+                } else {
+                    div { css { color = Color(VerifierColors.SLATE_400); fontSize = 12.px }; +"No valid DeviceRequest built yet." }
+                }
+            }
+
+            "json" -> {
+                if (props.transport == VerifierTransport.ANNEX_C) {
+                    div {
+                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
+                        div {
+                            css { display = Display.flex; justifyContent = JustifyContent.flexEnd }
+                            button {
+                                css { padding = Padding(4.px, 10.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SLATE_100); fontSize = 11.px; cursor = Cursor.pointer }
+                                onClick = { copyWithFeedback("W3C JSON", props.previewW3cJson) }
+                                +"📋 Copy W3C JSON"
+                            }
+                        }
+                        textarea {
+                            css { width = 100.pct; height = 240.px; background = Color(VerifierColors.SLATE_800); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); borderRadius = 8.px; color = Color(VerifierColors.SLATE_100); fontFamily = FontFamily.monospace; fontSize = 11.px; padding = 10.px; resize = "vertical".unsafeCast<Resize>() }
+                            readOnly = true
+                            value = props.previewW3cJson
+                        }
+                    }
+                } else {
+                    div {
+                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px }
+                        div {
+                            css { display = Display.flex; gap = 8.px; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
+                            span {
+                                css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
+                                +"Sample structure (session ID & ephemeral key generated on Invoke)"
+                            }
+                            div {
+                                css { display = Display.flex; gap = 6.px }
+                                button {
+                                    css { padding = Padding(4.px, 10.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SKY_400); fontSize = 11.px; fontWeight = FontWeight.bold; cursor = Cursor.pointer }
+                                    disabled = props.previewReaderEngagementHex.isEmpty()
+                                    onClick = { props.onOpenInParser("/cbor#${props.previewReaderEngagementHex}") }
+                                    +"↗ Open in CBOR Decoder"
+                                }
+                                button {
+                                    css { padding = Padding(4.px, 10.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SLATE_100); fontSize = 11.px; cursor = Cursor.pointer }
+                                    disabled = props.previewReaderEngagementHex.isEmpty()
+                                    onClick = { copyWithFeedback("ReaderEngagement Hex", props.previewReaderEngagementHex) }
+                                    +"📋 Copy Hex"
+                                }
+                            }
+                        }
+                        val reItem = props.previewReaderEngagement
+                        if (reItem != null) {
+                            CborDiagnosticViewer {
+                                diagText = Cdn.encode(reItem, CdnGeneratorOptions.Pretty)
+                                maxHeight = 220.px
+                            }
+                        } else {
+                            div { css { color = Color(VerifierColors.SLATE_400); fontSize = 12.px }; +"Sample ReaderEngagement unavailable." }
+                        }
+                        div {
+                            css { background = Color(VerifierColors.SLATE_800); borderRadius = 8.px; padding = 10.px; fontSize = 11.px; color = Color(VerifierColors.SLATE_300); lineHeight = 1.4.em }
+                            +"Launch URI Template:"
+                            div {
+                                css { marginTop = 4.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SKY_400) }
+                                +"${props.annexAScheme.trim().ifEmpty { "mdoc" }}://<base64url(ReaderEngagement)>"
+                            }
+                        }
+                    }
+                }
+            }
+
+            "hex" -> {
+                div {
+                    css { display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px }
+                    div {
+                        css { display = Display.flex; gap = 8.px; justifyContent = JustifyContent.spaceBetween }
+                        button {
+                            css { padding = Padding(4.px, 10.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SKY_400); fontSize = 11.px; fontWeight = FontWeight.bold; cursor = Cursor.pointer }
+                            disabled = props.previewDevReqHex.isEmpty()
+                            onClick = { props.onOpenInParser("/mdocDeviceRequest#${props.previewDevReqHex}") }
+                            +"↗ Open in DeviceRequest Parser"
+                        }
+                        button {
+                            css { padding = Padding(4.px, 10.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SLATE_100); fontSize = 11.px; cursor = Cursor.pointer }
+                            disabled = props.previewDevReqHex.isEmpty()
+                            onClick = { copyWithFeedback("CBOR Hex", props.previewDevReqHex) }
+                            +"📋 Copy Hex"
+                        }
+                    }
+                    textarea {
+                        css { width = 100.pct; height = 220.px; background = Color(VerifierColors.SLATE_800); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); borderRadius = 8.px; color = Color(VerifierColors.EMERALD_400); fontFamily = FontFamily.monospace; fontSize = 11.px; padding = 10.px; resize = "vertical".unsafeCast<Resize>() }
+                        readOnly = true
+                        value = props.previewDevReqHex
+                    }
+                }
+            }
+        }
+
+        // Manual Annex C Response Decrypt Drawer
+        if (props.transport == VerifierTransport.ANNEX_C) {
+            button {
+                css { padding = Padding(6.px, 10.px); borderRadius = 6.px; border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); background = Color(VerifierColors.SLATE_800); color = Color(VerifierColors.SLATE_300); fontSize = 11.px; cursor = Cursor.pointer }
+                onClick = { showManualDecrypt = !showManualDecrypt }
+                +if (showManualDecrypt) "▾ Hide Manual Annex C Response Decrypt" else "▸ Manual Annex C Response Decrypt (Paste JSON)"
+            }
+            if (showManualDecrypt) {
+                div {
+                    css { background = Color(VerifierColors.SLATE_800); borderRadius = 8.px; padding = 10.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px }
+                    textarea {
+                        css { width = 100.pct; height = 70.px; background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontFamily = FontFamily.monospace; fontSize = 11.px; padding = 8.px }
+                        placeholder = "Paste {\"protocol\":\"org-iso-mdoc\",\"data\":{\"response\":\"...\"}} or raw base64url response..."
+                        value = manualRespText
+                        onChange = { manualRespText = it.target.value }
+                    }
+                    if (manualParseError.isNotEmpty()) {
+                        div { css { color = Color(VerifierColors.RED_400); fontSize = 11.px }; +manualParseError }
+                    }
+                    button {
+                        css { padding = Padding(6.px, 12.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.BLUE_600); color = Color("#ffffff"); fontSize = 12.px; fontWeight = FontWeight.bold; cursor = Cursor.pointer }
+                        disabled = manualRespText.isBlank()
+                        onClick = {
+                            try {
+                                manualParseError = ""
+                                val raw = manualRespText.trim()
+                                val respObj = if (raw.startsWith("{")) {
+                                    val obj = Json.parseToJsonElement(raw).jsonObject
+                                    when {
+                                        obj.containsKey("protocol") && obj.containsKey("data") -> obj
+                                        obj.containsKey("response") -> buildJsonObject {
+                                            put("protocol", "org-iso-mdoc")
+                                            put("data", obj)
+                                        }
+                                        else -> throw IllegalArgumentException("Expected JSON with 'data' or 'response'")
+                                    }
+                                } else {
+                                    buildJsonObject {
+                                        put("protocol", "org-iso-mdoc")
+                                        put("data", buildJsonObject { put("response", raw) })
+                                    }
+                                }
+                                props.onManualDecryptAnnexC(respObj)
+                            } catch (e: Throwable) {
+                                manualParseError = e.message ?: "Failed to parse JSON"
+                            }
+                        }
+                        +"Decrypt & Verify Response →"
+                    }
+                }
+            }
+        }
+
+        if (props.invokeError.isNotEmpty()) {
+            div {
+                css { background = Color("#450a0a"); border = Border(1.px, LineStyle.solid, Color(VerifierColors.RED_400)); borderRadius = 8.px; padding = 10.px; color = Color("#fca5a5"); fontSize = 12.px; fontWeight = FontWeight.bold }
+                +props.invokeError
+            }
+        }
+
+        // Action CTAs
+        div {
+            css { display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px; marginTop = 4.px }
+            if (props.transport == VerifierTransport.ANNEX_C) {
+                button {
+                    css {
+                        width = 100.pct
+                        padding = Padding(12.px, 16.px)
+                        borderRadius = 10.px
+                        border = None.none
+                        background = Color("linear-gradient(to right, #2563eb, #7c3aed)")
+                        color = Color("#ffffff")
+                        fontSize = 15.px
+                        fontWeight = FontWeight.bold
+                        cursor = Cursor.pointer
+                        boxShadow = BoxShadow(0.px, 4.px, 14.px, Color("rgba(37, 99, 235, 0.35)"))
+                        disabled {
+                            background = Color(VerifierColors.SLATE_700)
+                            cursor = Cursor.notAllowed
+                        }
+                    }
+                    disabled = props.buildError.isNotEmpty() || props.isInvoking || props.previewW3cJson.isBlank()
+                    onClick = { props.onInvokeAnnexC() }
+                    +if (props.isInvoking) "⏳ Requesting via DC API..." else "🚀 Request Credentials (Annex C)"
+                }
+            } else {
+                button {
+                    css {
+                        width = 100.pct
+                        padding = Padding(12.px, 16.px)
+                        borderRadius = 10.px
+                        border = None.none
+                        background = Color("linear-gradient(to right, #2563eb, #0284c7)")
+                        color = Color("#ffffff")
+                        fontSize = 15.px
+                        fontWeight = FontWeight.bold
+                        cursor = Cursor.pointer
+                        boxShadow = BoxShadow(0.px, 4.px, 14.px, Color("rgba(2, 132, 199, 0.35)"))
+                        disabled {
+                            background = Color(VerifierColors.SLATE_700)
+                            cursor = Cursor.notAllowed
+                        }
+                    }
+                    disabled = props.buildError.isNotEmpty() || props.isInvoking
+                    onClick = { props.onInvokeAnnexA() }
+                    +"📱 Generate Annex A QR & Launch URI"
+                }
+            }
+
+            button {
+                css {
+                    width = 100.pct
+                    padding = Padding(8.px, 12.px)
+                    borderRadius = 8.px
+                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                    background = Color(VerifierColors.SLATE_800)
+                    color = Color(VerifierColors.SLATE_300)
+                    fontSize = 12.px
+                    fontWeight = FontWeight.bold
+                    cursor = Cursor.pointer
+                    hover { background = Color(VerifierColors.SLATE_700) }
+                }
+                onClick = { props.onShareTemplate() }
+                +"🔗 Share Request Template (Short Link)"
+            }
+        }
+    }
+}
+
+private fun react.ChildrenBuilder.summaryRow(k: String, v: String) {
+    div {
+        css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; gap = 8.px }
+        span { css { color = Color(VerifierColors.SLATE_400); fontWeight = FontWeight.bold }; +k }
+        span { css { color = Color(VerifierColors.SLATE_100); fontFamily = FontFamily.monospace }; +v }
+    }
+}
