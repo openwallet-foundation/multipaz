@@ -62,6 +62,7 @@ import react.dom.html.ReactHTML.span
 import react.useEffect
 import react.useEffectOnce
 import react.useEffectWithCleanup
+import react.useRef
 import react.useState
 import web.cssom.AlignItems
 import web.cssom.Border
@@ -131,6 +132,8 @@ val Iso180135VerifierComponent: FC<Props> = FC {
     var hpkePrivateKey by useState<EcPrivateKey?>(null)
     var annexAScheme by useState("mdoc")
     var bleMaxWriteSize by useState(DEFAULT_WEB_BLE_MAX_WRITE_SIZE)
+    var sessionEncryptionCurve by useState(EcCurve.P256)
+    val previewSessionKeysRef = useRef(mutableMapOf<EcCurve, EcPrivateKey>())
 
     // Live preview outputs
     var previewDeviceRequest by useState<DataItem?>(null)
@@ -324,6 +327,11 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         return Triple(encryptionInfo, sessionTranscript, b64EncInfo)
     }
 
+    suspend fun getPreviewSessionKey(curve: EcCurve): EcPrivateKey {
+        val map = previewSessionKeysRef.current ?: return Crypto.createEcPrivateKey(curve)
+        return map[curve] ?: Crypto.createEcPrivateKey(curve).also { map[curve] = it }
+    }
+
     // Live Preview Builder (re-runs whenever config or transport parameters change)
     useEffectWithCleanup(
         config,
@@ -331,6 +339,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         origin,
         nonceHex,
         hpkePrivateKey,
+        sessionEncryptionCurve,
         importedKeys,
         ephemeralKeys,
         runtime,
@@ -360,9 +369,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                         Triple(ctx.second, ctx.third, null to "")
                     }
                     VerifierTransport.ANNEX_A -> {
-                        val key = hpkePrivateKey ?: Crypto.createEcPrivateKey(EcCurve.P256).also {
-                            if (!cancelled) hpkePrivateKey = it
-                        }
+                        val key = getPreviewSessionKey(sessionEncryptionCurve)
                         val sampleEngagement = buildReaderEngagement(eReaderKey = key.publicKey) {
                             addConnectionMethod(
                                 MdocConnectionMethod.Http(uri = "${window.location.origin}/api/annex-a/s/<session-id>")
@@ -378,9 +385,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                         Triple(synthetic, "", reItem to reHex)
                     }
                     VerifierTransport.PROXIMITY_BLE_READER_QR -> {
-                        val key = hpkePrivateKey ?: Crypto.createEcPrivateKey(EcCurve.P256).also {
-                            if (!cancelled) hpkePrivateKey = it
-                        }
+                        val key = getPreviewSessionKey(sessionEncryptionCurve)
                         val sampleUuid = UUID.fromString("00000000-0000-4000-8000-000000000000")
                         val sampleEngagement = buildReaderEngagement(
                             eReaderKey = key.publicKey,
@@ -1068,6 +1073,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                         this.hpkePrivateKey = hpkePrivateKey
                         this.annexAScheme = annexAScheme
                         this.bleMaxWriteSize = bleMaxWriteSize
+                        this.sessionEncryptionCurve = sessionEncryptionCurve
                         this.previewDeviceRequest = previewDeviceRequest
                         this.previewW3cJson = previewW3cJson
                         this.previewDevReqHex = previewDevReqHex
@@ -1090,6 +1096,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                         }
                         this.onChangeAnnexAScheme = { annexAScheme = it }
                         this.onChangeBleMaxWriteSize = { bleMaxWriteSize = it }
+                        this.onChangeSessionEncryptionCurve = { sessionEncryptionCurve = it }
                         this.onInvokeAnnexC = { handleInvokeAnnexC() }
                         this.onInvokeAnnexA = {
                             invokeError = ""
@@ -1275,6 +1282,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
     AnnexAInvocationModal {
         this.isOpen = showAnnexAModal
         this.scheme = annexAScheme
+        this.sessionEncryptionCurve = sessionEncryptionCurve
         this.config = config
         this.allZkSpecs = longfellowCircuits
         this.docTypeRepo = docTypeRepo
@@ -1347,6 +1355,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
     ProximityBleReaderQrModal {
         this.isOpen = showProximityBleModal
         this.bleMaxWriteSize = bleMaxWriteSize
+        this.sessionEncryptionCurve = sessionEncryptionCurve
         this.config = config
         this.allZkSpecs = longfellowCircuits
         this.docTypeRepo = docTypeRepo

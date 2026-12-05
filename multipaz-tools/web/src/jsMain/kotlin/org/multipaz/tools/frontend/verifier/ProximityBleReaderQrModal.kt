@@ -82,6 +82,7 @@ import kotlin.time.Clock
 external interface ProximityBleReaderQrModalProps : Props {
     var isOpen: Boolean
     var bleMaxWriteSize: Int
+    var sessionEncryptionCurve: EcCurve
     var config: DeviceRequestConfig
     var allZkSpecs: List<ZkSystemSpec>
     var docTypeRepo: DocumentTypeRepository
@@ -94,7 +95,7 @@ external interface ProximityBleReaderQrModalProps : Props {
 }
 
 private enum class ProximityBlePhase(val stepIndex: Int, val label: String) {
-    INITIALIZING(0, "Generating ephemeral P-256 key & BLE ReaderEngagement..."),
+    INITIALIZING(0, "Generating ephemeral key & BLE ReaderEngagement..."),
     READY(1, "1. Ready — scan QR code with wallet, then click Connect via Bluetooth"),
     CONNECTING(2, "2. Selecting & connecting to wallet over Web Bluetooth"),
     WAITING_ENGAGEMENT(3, "3. Waiting for wallet DeviceEngagement"),
@@ -141,7 +142,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
     }
 
     suspend fun createNewBleReaderSession(): BleReaderSessionData {
-        val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val eReaderKey = Crypto.createEcPrivateKey(props.sessionEncryptionCurve)
         val serviceUuid = UUID.randomUUID()
         val readerEngagement = buildReaderEngagement(
             eReaderKey = eReaderKey.publicKey,
@@ -167,7 +168,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
         )
     }
 
-    useEffectWithCleanup(props.isOpen) {
+    useEffectWithCleanup(props.isOpen, props.sessionEncryptionCurve) {
         if (props.isOpen) {
             var disposed = false
             phase = ProximityBlePhase.INITIALIZING
@@ -355,7 +356,10 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                 try {
                     decodedDevResp.verify(
                         sessionTranscript = sessionTranscript,
-                        eReaderKey = AsymmetricKey.anonymous(session.eReaderKey),
+                        eReaderKey = AsymmetricKey.anonymous(
+                            session.eReaderKey,
+                            session.eReaderKey.curve.defaultKeyAgreementAlgorithm,
+                        ),
                         deviceRequest = built.deviceRequest,
                         documentTypeRepository = props.docTypeRepo,
                     )
@@ -523,17 +527,32 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                             }
                         }
 
-                        span {
-                            css {
-                                fontSize = 11.px
-                                fontFamily = FontFamily.monospace
-                                color = Color(VerifierColors.SKY_400)
-                                background = Color(VerifierColors.SLATE_900)
-                                padding = Padding(4.px, 8.px)
-                                borderRadius = 6.px
-                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                        div {
+                            css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
+                            span {
+                                css {
+                                    fontSize = 11.px
+                                    fontFamily = FontFamily.monospace
+                                    color = Color(VerifierColors.EMERALD_400)
+                                    background = Color(VerifierColors.SLATE_900)
+                                    padding = Padding(4.px, 8.px)
+                                    borderRadius = 6.px
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                }
+                                +sessionEncryptionShortLabel(currentSession.eReaderKey.curve)
                             }
-                            +"UUID: ${currentSession.serviceUuid.toString().lowercase().take(13)}…"
+                            span {
+                                css {
+                                    fontSize = 11.px
+                                    fontFamily = FontFamily.monospace
+                                    color = Color(VerifierColors.SKY_400)
+                                    background = Color(VerifierColors.SLATE_900)
+                                    padding = Padding(4.px, 8.px)
+                                    borderRadius = 6.px
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                }
+                                +"UUID: ${currentSession.serviceUuid.toString().lowercase().take(13)}…"
+                            }
                         }
                     }
 
@@ -653,7 +672,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                             css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px }
                             span {
                                 css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
-                                +"Encoded Size: ${currentSession.readerEngagementHex.length / 2} bytes • GATT write chunk: ${props.bleMaxWriteSize} B"
+                                +"Encoded Size: ${currentSession.readerEngagementHex.length / 2} bytes • ${sessionEncryptionShortLabel(currentSession.eReaderKey.curve)} • GATT write chunk: ${props.bleMaxWriteSize} B"
                             }
                             div {
                                 css { display = Display.flex; gap = 6.px }

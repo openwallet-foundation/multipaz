@@ -16,6 +16,7 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
 import org.multipaz.cbor.DataItem
+import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.mdoc.transport.isWebBluetoothAvailable
 import org.multipaz.tools.frontend.CborDiagnosticViewer
@@ -63,6 +64,7 @@ external interface RequestPreviewPanelProps : Props {
     var hpkePrivateKey: EcPrivateKey?
     var annexAScheme: String
     var bleMaxWriteSize: Int
+    var sessionEncryptionCurve: EcCurve
     var previewDeviceRequest: DataItem?
     var previewW3cJson: String
     var previewDevReqHex: String
@@ -81,6 +83,7 @@ external interface RequestPreviewPanelProps : Props {
     var onRegenerateHpkeKey: () -> Unit
     var onChangeAnnexAScheme: (String) -> Unit
     var onChangeBleMaxWriteSize: (Int) -> Unit
+    var onChangeSessionEncryptionCurve: (EcCurve) -> Unit
     var onInvokeAnnexC: () -> Unit
     var onInvokeAnnexA: () -> Unit
     var onInvokeProximityBle: () -> Unit
@@ -215,8 +218,8 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                         +"ISO 18013-7 Annex A (URI Scheme & HTTP Relay)"
                     }
                     div {
-                        css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
-                        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 76.px }; +"URI Scheme:" }
+                        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center }
+                        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 110.px }; +"URI Scheme:" }
                         input {
                             css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontFamily = FontFamily.monospace; fontSize = 12.px; padding = Padding(5.px, 8.px) }
                             value = props.annexAScheme
@@ -230,6 +233,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                             }
                         }
                     }
+                    sessionEncryptionSelector(props.sessionEncryptionCurve, props.onChangeSessionEncryptionCurve)
                     p {
                         css { margin = 0.px; fontSize = 11.px; color = Color(VerifierColors.SLATE_400); lineHeight = 1.4.em }
                         +"Preview below uses a sample SessionTranscript. When invoked, the live SessionTranscript is computed from the wallet's DeviceEngagement via a zero-knowledge HTTP relay."
@@ -255,6 +259,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                             +if (webBluetoothAvailable) "navigator.bluetooth ✓" else "Web Bluetooth unavailable"
                         }
                     }
+                    sessionEncryptionSelector(props.sessionEncryptionCurve, props.onChangeSessionEncryptionCurve)
                     bleWriteChunkSelector(props.bleMaxWriteSize, props.onChangeBleMaxWriteSize)
                     p {
                         css { margin = 0.px; fontSize = 11.px; color = Color(VerifierColors.SLATE_400); lineHeight = 1.4.em }
@@ -297,6 +302,17 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                                 }
                                 +if (webcamAvailable) "Webcam ✓" else "Webcam unavailable (Image/Paste)"
                             }
+                        }
+                    }
+                    val supportedCurveNames = getSessionEncryptionAlgorithmOptions()
+                        .filter { it.browserSupported }
+                        .joinToString(", ") { it.curve.jwkName }
+                    div {
+                        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center; fontSize = 11.px }
+                        span { css { color = Color(VerifierColors.SLATE_400); width = 110.px; flexShrink = number(0.0) }; +"Session Encryption:" }
+                        span {
+                            css { color = Color(VerifierColors.EMERALD_400); fontFamily = FontFamily.monospace }
+                            +"Auto — matches wallet eDeviceKey ($supportedCurveNames)"
                         }
                     }
                     bleWriteChunkSelector(props.bleMaxWriteSize, props.onChangeBleMaxWriteSize)
@@ -674,6 +690,30 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                 }
                 onClick = { props.onShareTemplate() }
                 +"🔗 Share Request Template (Short Link)"
+            }
+        }
+    }
+}
+
+private fun react.ChildrenBuilder.sessionEncryptionSelector(
+    selectedCurve: EcCurve,
+    onChangeCurve: (EcCurve) -> Unit,
+) {
+    div {
+        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center }
+        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 110.px }; +"Session Encryption:" }
+        select {
+            css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontSize = 12.px; padding = Padding(5.px, 8.px) }
+            value = selectedCurve.name
+            onChange = { ev ->
+                EcCurve.entries.find { it.name == ev.target.value }?.let(onChangeCurve)
+            }
+            getSessionEncryptionAlgorithmOptions().forEach { opt ->
+                option {
+                    value = opt.id
+                    disabled = !opt.browserSupported
+                    +if (opt.browserSupported) opt.displayName else "${opt.displayName} (Unsupported in browser)"
+                }
             }
         }
     }

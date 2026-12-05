@@ -9,6 +9,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import org.khronos.webgl.Uint8ClampedArray
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
+import org.multipaz.crypto.Crypto
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.engagement.DeviceEngagement
@@ -262,14 +263,26 @@ fun parseDeviceEngagementQrInput(rawInput: String): ParsedDeviceQrEngagement {
         .filterIsInstance<MdocConnectionMethod.Ble.GattPeripheral>()
         .firstOrNull { it.uuid != null }
 
-    val unsupportedReason = if (gattPeripheral == null) {
+    val unsupportedReasons = mutableListOf<String>()
+    if (gattPeripheral == null) {
         val offered = deviceEngagement.connectionMethods.joinToString(", ") { it.toString() }.ifEmpty { "none" }
-        "Web Bluetooth requires wallet BLE peripheral server mode (GattPeripheral) with a service UUID. " +
-            "This DeviceEngagement offered: $offered. Enable BLE peripheral server mode in the wallet or " +
-            "switch to Proximity BLE (Reader QR)."
-    } else {
-        null
+        unsupportedReasons.add(
+            "Web Bluetooth requires wallet BLE peripheral server mode (GattPeripheral) with a service UUID. " +
+                "This DeviceEngagement offered: $offered. Enable BLE peripheral server mode in the wallet or " +
+                "switch to Proximity BLE (Reader QR)."
+        )
     }
+    val curve = deviceEngagement.eDeviceKey.curve
+    if (!curve.supportsKeyAgreement || curve !in Crypto.supportedCurves) {
+        val supportedCurvesText = getSessionEncryptionAlgorithmOptions()
+            .filter { it.browserSupported }
+            .joinToString(", ") { it.shortLabel }
+        unsupportedReasons.add(
+            "Wallet DeviceEngagement uses session encryption curve ${curve.jwkName}, which is not " +
+                "supported by Web Crypto in this browser (supported: $supportedCurvesText)."
+        )
+    }
+    val unsupportedReason = unsupportedReasons.takeIf { it.isNotEmpty() }?.joinToString(" ")
 
     return ParsedDeviceQrEngagement(
         qrUri = "mdoc:${encodedBytes.toBase64Url()}",

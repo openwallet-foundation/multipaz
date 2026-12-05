@@ -91,6 +91,7 @@ import kotlin.time.Duration.Companion.seconds
 external interface AnnexAInvocationModalProps : Props {
     var isOpen: Boolean
     var scheme: String
+    var sessionEncryptionCurve: EcCurve
     var config: DeviceRequestConfig
     var allZkSpecs: List<ZkSystemSpec>
     var docTypeRepo: DocumentTypeRepository
@@ -141,7 +142,7 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
         }
     }
 
-    useEffectWithCleanup(props.isOpen) {
+    useEffectWithCleanup(props.isOpen, props.sessionEncryptionCurve) {
         if (props.isOpen) {
 
         var cancelled = false
@@ -163,8 +164,8 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
 
         val workerJob: Job = mainScope.launch {
             try {
-                // 1. Create ephemeral P-256 session key for ReaderEngagement & SessionEncryption
-                val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+                // 1. Create ephemeral session key on selected curve for ReaderEngagement & SessionEncryption
+                val eReaderKey = Crypto.createEcPrivateKey(props.sessionEncryptionCurve)
 
                 // 2. Create backend relay session
                 val createInit = js("({})").unsafeCast<RequestInit>()
@@ -252,6 +253,10 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
                         val rawWalletStep1 = payloadB64.fromBase64Url()
                         val devEngagementBytes = SessionEncryption.getDeviceEngagementBytes(rawWalletStep1)
                         val decodedDevEng = DeviceEngagement.fromDataItem(Cbor.decode(devEngagementBytes))
+                        check(decodedDevEng.eDeviceKey.curve == eReaderKey.curve) {
+                            "Holder EDeviceKey curve ${decodedDevEng.eDeviceKey.curve} does not match " +
+                                "EReaderKey curve ${eReaderKey.curve}"
+                        }
 
                         val transcript = buildCborArray {
                             add(Tagged(Tagged.ENCODED_CBOR, Bstr(devEngagementBytes)))
@@ -371,7 +376,10 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
                         try {
                             decodedDevResp.verify(
                                 sessionTranscript = transcript,
-                                eReaderKey = AsymmetricKey.anonymous(eReaderKey),
+                                eReaderKey = AsymmetricKey.anonymous(
+                                    eReaderKey,
+                                    eReaderKey.curve.defaultKeyAgreementAlgorithm,
+                                ),
                                 deviceRequest = builtDeviceRequest,
                                 documentTypeRepository = props.docTypeRepo,
                             )
@@ -506,23 +514,39 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
 
                     // Modal Tabs: QR & Launch URI vs ReaderEngagement CBOR
                     div {
-                        css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
-                        listOf("qr" to "QR & Launch URI", "cbor" to "ReaderEngagement CBOR").forEach { (tid, labelText) ->
-                            val active = modalTab == tid
-                            button {
-                                css {
-                                    padding = Padding(6.px, 12.px)
-                                    borderRadius = 8.px
-                                    border = Border(1.px, LineStyle.solid, Color(if (active) VerifierColors.BLUE_500 else VerifierColors.SLATE_600))
-                                    background = Color(if (active) VerifierColors.BLUE_600 else VerifierColors.SLATE_900)
-                                    color = Color("#ffffff")
-                                    fontSize = 12.px
-                                    fontWeight = FontWeight.bold
-                                    cursor = Cursor.pointer
+                        css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px }
+                        div {
+                            css { display = Display.flex; gap = 6.px }
+                            listOf("qr" to "QR & Launch URI", "cbor" to "ReaderEngagement CBOR").forEach { (tid, labelText) ->
+                                val active = modalTab == tid
+                                button {
+                                    css {
+                                        padding = Padding(6.px, 12.px)
+                                        borderRadius = 8.px
+                                        border = Border(1.px, LineStyle.solid, Color(if (active) VerifierColors.BLUE_500 else VerifierColors.SLATE_600))
+                                        background = Color(if (active) VerifierColors.BLUE_600 else VerifierColors.SLATE_900)
+                                        color = Color("#ffffff")
+                                        fontSize = 12.px
+                                        fontWeight = FontWeight.bold
+                                        cursor = Cursor.pointer
+                                    }
+                                    onClick = { modalTab = tid }
+                                    +labelText
                                 }
-                                onClick = { modalTab = tid }
-                                +labelText
                             }
+                        }
+
+                        span {
+                            css {
+                                fontSize = 11.px
+                                fontFamily = FontFamily.monospace
+                                color = Color(VerifierColors.EMERALD_400)
+                                background = Color(VerifierColors.SLATE_900)
+                                padding = Padding(4.px, 8.px)
+                                borderRadius = 6.px
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                            }
+                            +sessionEncryptionShortLabel(props.sessionEncryptionCurve)
                         }
                     }
 

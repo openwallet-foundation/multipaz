@@ -103,6 +103,55 @@ fun verifierTransportFromId(id: String): VerifierTransport =
     VerifierTransport.entries.find { it.id == id } ?: VerifierTransport.ANNEX_C
 
 /**
+ * Selectable session encryption key-agreement algorithm option for Annex A and ISO 18013-5
+ * proximity engagement, derived dynamically from browser-supported [EcCurve] entries.
+ */
+data class SessionEncryptionAlgorithmOption(
+    val id: String,
+    val curve: EcCurve,
+    val displayName: String,
+    val shortLabel: String,
+    val browserSupported: Boolean,
+)
+
+/**
+ * Returns all ISO 18013-5 key-agreement options ordered by preference, indicating whether
+ * each option is supported by Web Crypto in the current browser.
+ */
+fun getSessionEncryptionAlgorithmOptions(): List<SessionEncryptionAlgorithmOption> {
+    val supported = Crypto.supportedCurves
+    return EcCurve.entries
+        .filter { it.supportsKeyAgreement }
+        .map { curve ->
+            val (display, short) = when (curve) {
+                EcCurve.P256 -> "ECDH P-256 (NIST P-256 — Default)" to "ECDH P-256"
+                EcCurve.P384 -> "ECDH P-384 (NIST P-384)" to "ECDH P-384"
+                EcCurve.P521 -> "ECDH P-521 (NIST P-521)" to "ECDH P-521"
+                EcCurve.X25519 -> "ECDH X25519 (Curve25519)" to "ECDH X25519"
+                EcCurve.X448 -> "ECDH X448 (Curve448)" to "ECDH X448"
+                EcCurve.BRAINPOOLP256R1 -> "ECDH brainpoolP256r1" to "ECDH brainpoolP256r1"
+                EcCurve.BRAINPOOLP320R1 -> "ECDH brainpoolP320r1" to "ECDH brainpoolP320r1"
+                EcCurve.BRAINPOOLP384R1 -> "ECDH brainpoolP384r1" to "ECDH brainpoolP384r1"
+                EcCurve.BRAINPOOLP512R1 -> "ECDH brainpoolP512r1" to "ECDH brainpoolP512r1"
+                else -> "ECDH ${curve.jwkName}" to "ECDH ${curve.jwkName}"
+            }
+            SessionEncryptionAlgorithmOption(
+                id = curve.name,
+                curve = curve,
+                displayName = display,
+                shortLabel = short,
+                browserSupported = curve in supported,
+            )
+        }
+}
+
+/**
+ * Returns a compact label for [curve] suitable for modal header badges and summaries.
+ */
+fun sessionEncryptionShortLabel(curve: EcCurve): String =
+    getSessionEncryptionAlgorithmOptions().find { it.curve == curve }?.shortLabel ?: "ECDH ${curve.jwkName}"
+
+/**
  * UI theme palette matching tools.multipaz.org dark slate conventions.
  */
 object VerifierColors {

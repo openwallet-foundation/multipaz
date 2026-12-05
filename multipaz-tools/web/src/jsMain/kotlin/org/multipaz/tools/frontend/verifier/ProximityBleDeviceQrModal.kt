@@ -424,9 +424,13 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
 
     fun startBluetoothConnect() {
         val parsed = parsedEngagement ?: return
+        parsed.unsupportedReason?.let { reason ->
+            errorMessage = reason
+            phase = ProximityBleDeviceQrPhase.FAILED
+            return
+        }
         val gattPeripheral = parsed.gattPeripheral ?: run {
-            errorMessage = parsed.unsupportedReason
-                ?: "DeviceEngagement does not advertise a BLE GattPeripheral service UUID."
+            errorMessage = "DeviceEngagement does not advertise a BLE GattPeripheral service UUID."
             phase = ProximityBleDeviceQrPhase.FAILED
             return
         }
@@ -569,7 +573,10 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                 try {
                     decodedDevResp.verify(
                         sessionTranscript = sessionTranscript,
-                        eReaderKey = AsymmetricKey.anonymous(eReaderKey),
+                        eReaderKey = AsymmetricKey.anonymous(
+                            eReaderKey,
+                            eReaderKey.curve.defaultKeyAgreementAlgorithm,
+                        ),
                         deviceRequest = built.deviceRequest,
                         documentTypeRepository = props.docTypeRepo,
                     )
@@ -983,20 +990,35 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                             }
                         }
 
-                        span {
-                            css {
-                                fontSize = 11.px
-                                fontFamily = FontFamily.monospace
-                                color = Color(if (currentParsed.gattPeripheral != null) VerifierColors.SKY_400 else VerifierColors.AMBER_400)
-                                background = Color(VerifierColors.SLATE_900)
-                                padding = Padding(4.px, 8.px)
-                                borderRadius = 6.px
-                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                        div {
+                            css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
+                            span {
+                                css {
+                                    fontSize = 11.px
+                                    fontFamily = FontFamily.monospace
+                                    color = Color(VerifierColors.EMERALD_400)
+                                    background = Color(VerifierColors.SLATE_900)
+                                    padding = Padding(4.px, 8.px)
+                                    borderRadius = 6.px
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                }
+                                +sessionEncryptionShortLabel(currentParsed.deviceEngagement.eDeviceKey.curve)
                             }
-                            +if (currentParsed.gattPeripheral?.uuid != null) {
-                                "UUID: ${currentParsed.gattPeripheral.uuid.toString().lowercase().take(13)}…"
-                            } else {
-                                "No GattPeripheral"
+                            span {
+                                css {
+                                    fontSize = 11.px
+                                    fontFamily = FontFamily.monospace
+                                    color = Color(if (currentParsed.gattPeripheral != null) VerifierColors.SKY_400 else VerifierColors.AMBER_400)
+                                    background = Color(VerifierColors.SLATE_900)
+                                    padding = Padding(4.px, 8.px)
+                                    borderRadius = 6.px
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                }
+                                +if (currentParsed.gattPeripheral?.uuid != null) {
+                                    "UUID: ${currentParsed.gattPeripheral.uuid.toString().lowercase().take(13)}…"
+                                } else {
+                                    "No GattPeripheral"
+                                }
                             }
                         }
                     }
@@ -1014,7 +1036,10 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                                 fontSize = 12.px
                             }
                             deviceEngagementSummaryRow("Version", currentParsed.deviceEngagement.version)
-                            deviceEngagementSummaryRow("eDeviceKey Curve", currentParsed.deviceEngagement.eDeviceKey.curve.name)
+                            deviceEngagementSummaryRow(
+                                "Session Encryption",
+                                "${sessionEncryptionShortLabel(currentParsed.deviceEngagement.eDeviceKey.curve)} (from wallet eDeviceKey)",
+                            )
                             deviceEngagementSummaryRow(
                                 "BLE GattPeripheral UUID",
                                 currentParsed.gattPeripheral?.uuid?.toString()?.lowercase() ?: "None",
@@ -1059,7 +1084,7 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                                     borderRadius = 8.px
                                     border = None.none
                                     background = Color(
-                                        if (btAvailable && currentParsed.gattPeripheral != null && !isConnectingOrActive) {
+                                        if (btAvailable && currentParsed.gattPeripheral != null && currentParsed.unsupportedReason == null && !isConnectingOrActive) {
                                             VerifierColors.EMERALD_600
                                         } else {
                                             VerifierColors.SLATE_700
@@ -1068,13 +1093,13 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                                     color = Color("#ffffff")
                                     fontSize = 13.px
                                     fontWeight = FontWeight.bold
-                                    cursor = if (btAvailable && currentParsed.gattPeripheral != null && !isConnectingOrActive) {
+                                    cursor = if (btAvailable && currentParsed.gattPeripheral != null && currentParsed.unsupportedReason == null && !isConnectingOrActive) {
                                         Cursor.pointer
                                     } else {
                                         Cursor.notAllowed
                                     }
                                 }
-                                disabled = !btAvailable || currentParsed.gattPeripheral == null || isConnectingOrActive
+                                disabled = !btAvailable || currentParsed.gattPeripheral == null || currentParsed.unsupportedReason != null || isConnectingOrActive
                                 onClick = { startBluetoothConnect() }
                                 +when {
                                     !btAvailable -> "Web Bluetooth Unavailable"
