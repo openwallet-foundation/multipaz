@@ -2637,4 +2637,550 @@ class DelegatedSdJwtTest {
             keyBound.filterDelegation(listOf(buildJsonArray { add("delegate_payload") }))
         }
     }
+
+    private class DelegatingOpenIdTxType(
+        identifier: String = "org.example.delegate",
+    ) : TransactionType<JsonObject>(
+        displayName = "Delegating Transaction",
+        identifier = identifier,
+    ) {
+        val recordedBatches = mutableListOf<List<TransactionData<JsonObject>>>()
+
+        override val delegates: Boolean
+            get() = true
+
+        override suspend fun verifySdJwtDelegation(
+            transactionData: List<TransactionData<JsonObject>>,
+            delegation: VerifiedDelegatedSdJwt,
+        ) {
+            recordedBatches.add(transactionData)
+            val expected = transactionData.map { it.payload }
+            if (delegation.finalDelegatePayloads != expected) {
+                throw IllegalStateException("Delegated mandates do not match requested transaction data")
+            }
+        }
+    }
+
+    private class DelegatingIsoTxType(
+        identifier: String = "org.example.delegate_iso",
+        private val expectedDocRequestId: Int = 0,
+    ) : TransactionType<JsonObject>(
+        displayName = "ISO Delegating Transaction",
+        identifier = identifier,
+    ) {
+        override val delegates: Boolean
+            get() = true
+
+        override suspend fun verifySdJwtResponse(
+            transactionData: TransactionData<JsonObject>,
+            responseClaims: Map<String, JsonElement>,
+        ) {
+            if (responseClaims["doc_request_id"] != JsonPrimitive(expectedDocRequestId)) {
+                throw IllegalStateException(
+                    "Missing or invalid 'doc_request_id' in ISO 18013-5 transaction response"
+                )
+            }
+        }
+
+        override suspend fun verifySdJwtDelegation(
+            transactionData: List<TransactionData<JsonObject>>,
+            delegation: VerifiedDelegatedSdJwt,
+        ) {
+            val expected = transactionData.map { it.payload }
+            if (delegation.finalDelegatePayloads != expected) {
+                throw IllegalStateException("Delegated mandates do not match requested transaction data")
+            }
+        }
+    }
+
+    private object UnimplementedDelegatingTxType : TransactionType<String>(
+        displayName = "Unimplemented Delegating Transaction",
+        identifier = "org.example.unimplemented_delegate",
+    ) {
+        override val delegates: Boolean
+            get() = true
+    }
+
+    @Test
+    fun verifiesDelegatedMandateBindingAndPositiveControls() = runTest {
+        val actors = createActors()
+        val mandate1 = closedPaymentMandate(15000)
+        val mandate2 = closedPaymentMandate(25000)
+        val delegateType = DelegatingOpenIdTxType()
+        val tx1 = TransactionData(
+            type = delegateType,
+            payload = mandate1,
+            protocol = TransactionProtocol.OPENID4VP,
+            rawBytes = ByteString("""{"type":"org.example.delegate","n":1}""".encodeToByteArray()),
+        )
+        val tx2 = TransactionData(
+            type = delegateType,
+            payload = mandate2,
+            protocol = TransactionProtocol.OPENID4VP,
+            rawBytes = ByteString("""{"type":"org.example.delegate","n":2}""".encodeToByteArray()),
+        )
+        val tx1Hash = tx1.computeHash().toByteArray().toBase64Url()
+        val tx2Hash = tx2.computeHash().toByteArray().toBase64Url()
+
+        // 1. Single-mandate OpenID4VP delegating transaction succeeds
+        val singleHop = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-single",
+            audience = "aud-single",
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate1)),
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") { add(tx1Hash) }
+        }
+        val singleVerified = singleHop.verify(
+            issuerKey = actors.issuer.privateKey.publicKey,
+            checkNonce = { it == "n-single" },
+            checkAudience = { it == "aud-single" },
+            checkCreationTime = { it == actors.now },
+            transactionData = listOf(tx1),
+        )
+        assertEquals(listOf(mandate1), singleVerified.finalDelegatePayloads)
+
+        // 2. Multi-item OpenID4VP delegating transaction passes all items in order in one call
+        delegateType.recordedBatches.clear()
+        val multiHop = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-multi",
+            audience = "aud-multi",
+            delegatePayloads = listOf(
+                DelegatePayload.fromJsonObject(mandate1),
+                DelegatePayload.fromJsonObject(mandate2),
+            ),
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") {
+                add(tx1Hash)
+                add(tx2Hash)
+            }
+        }
+        val multiVerified = multiHop.verify(
+            issuerKey = actors.issuer.privateKey.publicKey,
+            checkNonce = { it == "n-multi" },
+            checkAudience = { it == "aud-multi" },
+            checkCreationTime = { it == actors.now },
+            transactionData = listOf(tx1, tx2),
+            allowMultipleDelegatePayloads = true,
+        )
+        assertEquals(listOf(mandate1, mandate2), multiVerified.finalDelegatePayloads)
+        assertEquals(listOf(listOf(tx1, tx2)), delegateType.recordedBatches)
+
+        // 3. Multi-hop dSD-JWT answering a delegating transaction on the final hop succeeds
+        val twoHop = actors.rootCredential
+            .delegate(
+                signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+                nonce = "n-hop0",
+                audience = "aud-hop0",
+                delegatePayloads = listOf(DelegatePayload.fromJsonObject(openCheckoutMandate(actors.agentKey))),
+                creationTime = actors.now - 2.seconds,
+            )
+            .delegate(
+                signingKey = AsymmetricKey.anonymous(actors.agentKey, Algorithm.ES256),
+                nonce = "n-hop1",
+                audience = "aud-hop1",
+                delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate1)),
+                creationTime = actors.now,
+            ) {
+                putJsonArray("transaction_data_hashes") { add(tx1Hash) }
+            }
+        val twoHopVerified = twoHop.verify(
+            issuerKey = actors.issuer.privateKey.publicKey,
+            checkNonce = { it == "n-hop1" },
+            checkAudience = { it == "aud-hop1" },
+            checkCreationTime = { it == actors.now },
+            transactionData = listOf(tx1),
+        )
+        assertEquals(listOf(mandate1), twoHopVerified.finalDelegatePayloads)
+
+        // 4. ISO/IEC 18013-5 delegating transaction succeeds when doc_request_id and mandates match
+        val isoDelegateType = DelegatingIsoTxType()
+        val isoTx = TransactionData(
+            type = isoDelegateType,
+            payload = mandate1,
+            protocol = TransactionProtocol.ISO_18013_5,
+            rawBytes = ByteString("""{"type":"org.example.delegate_iso"}""".encodeToByteArray()),
+        )
+        val isoDelegated = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-iso",
+            audience = "aud-iso",
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate1)),
+            creationTime = actors.now,
+        ) {
+            putJsonObject(isoDelegateType.kbJwtResponseClaimName) {
+                put("doc_request_id", 0)
+            }
+        }
+        val isoVerified = isoDelegated.verify(
+            issuerKey = actors.issuer.privateKey.publicKey,
+            checkNonce = { it == "n-iso" },
+            checkAudience = { it == "aud-iso" },
+            checkCreationTime = { it == actors.now },
+            transactionData = listOf(isoTx),
+        )
+        assertEquals(listOf(mandate1), isoVerified.finalDelegatePayloads)
+
+        // 5. Combined delegating + non-delegating transaction in one presentation succeeds
+        val plainTx = TransactionData(
+            type = TestTransactionType,
+            payload = "plain-ok",
+            protocol = TransactionProtocol.OPENID4VP,
+            rawBytes = ByteString("""{"type":"org.example.test"}""".encodeToByteArray()),
+        )
+        val plainTxHash = plainTx.computeHash().toByteArray().toBase64Url()
+        val combinedHop = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-comb",
+            audience = "aud-comb",
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate1)),
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") {
+                add(tx1Hash)
+                add(plainTxHash)
+            }
+        }
+        combinedHop.verify(
+            issuerKey = actors.issuer.privateKey.publicKey,
+            checkNonce = { it == "n-comb" },
+            checkAudience = { it == "aud-comb" },
+            checkCreationTime = { it == actors.now },
+            transactionData = listOf(tx1, plainTx),
+        )
+
+        // 6. Downstream dSD-JWT+KB continues to succeed with empty and non-delegating transaction data
+        val downstreamOpen = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-ds0",
+            audience = "aud-ds0",
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(openCheckoutMandate(actors.agentKey))),
+            creationTime = actors.now - 1.seconds,
+        )
+        val downstreamEmpty = downstreamOpen.present(
+            signingKey = AsymmetricKey.anonymous(actors.agentKey, Algorithm.ES256),
+            nonce = "n-ds-empty",
+            audience = "aud-ds-empty",
+            creationTime = actors.now,
+        )
+        downstreamEmpty.verify(
+            issuerKey = actors.issuer.privateKey.publicKey,
+            checkNonce = { it == "n-ds-empty" },
+            checkAudience = { it == "aud-ds-empty" },
+            checkCreationTime = { it == actors.now },
+            transactionData = emptyList(),
+        )
+        val downstreamPlain = downstreamOpen.present(
+            signingKey = AsymmetricKey.anonymous(actors.agentKey, Algorithm.ES256),
+            nonce = "n-ds-plain",
+            audience = "aud-ds-plain",
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") { add(plainTxHash) }
+        }
+        downstreamPlain.verify(
+            issuerKey = actors.issuer.privateKey.publicKey,
+            checkNonce = { it == "n-ds-plain" },
+            checkAudience = { it == "aud-ds-plain" },
+            checkCreationTime = { it == actors.now },
+            transactionData = listOf(plainTx),
+        )
+    }
+
+    @Test
+    fun rejectsUnboundTamperedInjectedAndDowngradedDelegations() = runTest {
+        val actors = createActors()
+        val mandate1 = closedPaymentMandate(15000)
+        val mandate2 = closedPaymentMandate(25000)
+        val evilMandate = closedPaymentMandate(999999)
+        val delegateType = DelegatingOpenIdTxType()
+        val secondDelegateType = DelegatingOpenIdTxType("org.example.delegate_second")
+        val isoDelegateType = DelegatingIsoTxType()
+
+        val tx1 = TransactionData(
+            type = delegateType,
+            payload = mandate1,
+            protocol = TransactionProtocol.OPENID4VP,
+            rawBytes = ByteString("""{"type":"org.example.delegate","n":1}""".encodeToByteArray()),
+        )
+        val tx2 = TransactionData(
+            type = delegateType,
+            payload = mandate2,
+            protocol = TransactionProtocol.OPENID4VP,
+            rawBytes = ByteString("""{"type":"org.example.delegate","n":2}""".encodeToByteArray()),
+        )
+        val txSecond = TransactionData(
+            type = secondDelegateType,
+            payload = mandate1,
+            protocol = TransactionProtocol.OPENID4VP,
+            rawBytes = ByteString("""{"type":"org.example.delegate_second","n":1}""".encodeToByteArray()),
+        )
+        val isoTx = TransactionData(
+            type = isoDelegateType,
+            payload = mandate1,
+            protocol = TransactionProtocol.ISO_18013_5,
+            rawBytes = ByteString("""{"type":"org.example.delegate_iso"}""".encodeToByteArray()),
+        )
+        val unimplTx = TransactionData(
+            type = UnimplementedDelegatingTxType,
+            payload = "unimpl",
+            protocol = TransactionProtocol.OPENID4VP,
+            rawBytes = ByteString("""{"type":"org.example.unimplemented_delegate"}""".encodeToByteArray()),
+        )
+
+        val tx1Hash = tx1.computeHash().toByteArray().toBase64Url()
+        val tx2Hash = tx2.computeHash().toByteArray().toBase64Url()
+        val txSecondHash = txSecond.computeHash().toByteArray().toBase64Url()
+        val unimplHash = unimplTx.computeHash().toByteArray().toBase64Url()
+
+        // 1. OpenID4VP mandate substitution: valid transaction_data_hashes, different mandate terms
+        val openIdSwapped = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-swap",
+            audience = "aud-swap",
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(evilMandate)),
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") { add(tx1Hash) }
+        }
+        assertFailsWithMessage<IllegalStateException>("Delegated mandates do not match requested transaction data") {
+            openIdSwapped.verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n-swap" },
+                checkAudience = { it == "aud-swap" },
+                checkCreationTime = { it == actors.now },
+                transactionData = listOf(tx1),
+            )
+        }
+
+        // 2. ISO 18013-5 mandate substitution: valid doc_request_id, different mandate terms
+        val isoSwapped = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-iso-swap",
+            audience = "aud-iso-swap",
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(evilMandate)),
+            creationTime = actors.now,
+        ) {
+            putJsonObject(isoDelegateType.kbJwtResponseClaimName) {
+                put("doc_request_id", 0)
+            }
+        }
+        assertFailsWithMessage<IllegalStateException>("Delegated mandates do not match requested transaction data") {
+            isoSwapped.verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n-iso-swap" },
+                checkAudience = { it == "aud-iso-swap" },
+                checkCreationTime = { it == actors.now },
+                transactionData = listOf(isoTx),
+            )
+        }
+
+        // 3a. Extra injected mandate [requested, evil] rejected even with allowMultipleDelegatePayloads = true
+        val injectedHop = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-inj",
+            audience = "aud-inj",
+            delegatePayloads = listOf(
+                DelegatePayload.fromJsonObject(mandate1),
+                DelegatePayload.fromJsonObject(evilMandate),
+            ),
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") { add(tx1Hash) }
+        }
+        assertFailsWithMessage<IllegalStateException>("Delegated mandates do not match requested transaction data") {
+            injectedHop.verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n-inj" },
+                checkAudience = { it == "aud-inj" },
+                checkCreationTime = { it == actors.now },
+                transactionData = listOf(tx1),
+                allowMultipleDelegatePayloads = true,
+            )
+        }
+
+        // 3b. Missing second mandate when two were requested
+        val missingSecondHop = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-miss",
+            audience = "aud-miss",
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate1)),
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") {
+                add(tx1Hash)
+                add(tx2Hash)
+            }
+        }
+        assertFailsWithMessage<IllegalStateException>("Delegated mandates do not match requested transaction data") {
+            missingSecondHop.verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n-miss" },
+                checkAudience = { it == "aud-miss" },
+                checkCreationTime = { it == actors.now },
+                transactionData = listOf(tx1, tx2),
+                allowMultipleDelegatePayloads = true,
+            )
+        }
+
+        // 3c. Reordered mandates [mandate2, mandate1] when [tx1, tx2] were requested
+        val reorderedHop = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-order",
+            audience = "aud-order",
+            delegatePayloads = listOf(
+                DelegatePayload.fromJsonObject(mandate2),
+                DelegatePayload.fromJsonObject(mandate1),
+            ),
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") {
+                add(tx1Hash)
+                add(tx2Hash)
+            }
+        }
+        assertFailsWithMessage<IllegalStateException>("Delegated mandates do not match requested transaction data") {
+            reorderedHop.verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n-order" },
+                checkAudience = { it == "aud-order" },
+                checkCreationTime = { it == actors.now },
+                transactionData = listOf(tx1, tx2),
+                allowMultipleDelegatePayloads = true,
+            )
+        }
+
+        // 4. Fail-closed default when delegating TransactionType does not override verifySdJwtDelegation
+        val unimplHop = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-unimpl",
+            audience = "aud-unimpl",
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate1)),
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") { add(unimplHash) }
+        }
+        assertFailsWithMessage<IllegalStateException>("must override verifySdJwtDelegation()") {
+            unimplHop.verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n-unimpl" },
+                checkAudience = { it == "aud-unimpl" },
+                checkCreationTime = { it == actors.now },
+                transactionData = listOf(unimplTx),
+            )
+        }
+
+        // 5. Two distinct delegating TransactionTypes in one presentation are rejected
+        val twoTypesHop = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-two-types",
+            audience = "aud-two-types",
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate1)),
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") {
+                add(tx1Hash)
+                add(txSecondHash)
+            }
+        }
+        assertFailsWithMessage<IllegalStateException>("At most one transaction type may request a delegation") {
+            twoTypesHop.verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n-two-types" },
+                checkAudience = { it == "aud-two-types" },
+                checkCreationTime = { it == actors.now },
+                transactionData = listOf(tx1, txSecond),
+            )
+        }
+
+        // 6. Plain SdJwtKb downgrade rejected across OpenID4VP and ISO 18013-5
+        val plainOpenIdKb = actors.rootCredential.present(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-plain-oid",
+            audience = "aud-plain-oid",
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") { add(tx1Hash) }
+        }
+        assertFailsWithMessage<IllegalStateException>("requires a Delegated SD-JWT presentation") {
+            plainOpenIdKb.verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n-plain-oid" },
+                checkAudience = { it == "aud-plain-oid" },
+                checkCreationTime = { it == actors.now },
+                transactionData = listOf(tx1),
+            )
+        }
+        val plainIsoKb = actors.rootCredential.present(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-plain-iso",
+            audience = "aud-plain-iso",
+            creationTime = actors.now,
+        ) {
+            putJsonObject(isoDelegateType.kbJwtResponseClaimName) {
+                put("doc_request_id", 0)
+            }
+        }
+        assertFailsWithMessage<IllegalStateException>("requires a Delegated SD-JWT presentation") {
+            plainIsoKb.verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n-plain-iso" },
+                checkAudience = { it == "aud-plain-iso" },
+                checkCreationTime = { it == actors.now },
+                transactionData = listOf(isoTx),
+            )
+        }
+
+        // 7. dSD-JWT+KB hop-confusion / replay rejected across OpenID4VP and ISO 18013-5
+        val openHop = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "n-open0",
+            audience = "aud-open0",
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(openCheckoutMandate(actors.agentKey))),
+            creationTime = actors.now - 1.seconds,
+        )
+        val replayedOpenIdDsdJwtKb = openHop.present(
+            signingKey = AsymmetricKey.anonymous(actors.agentKey, Algorithm.ES256),
+            nonce = "n-replay-oid",
+            audience = "aud-replay-oid",
+            creationTime = actors.now,
+        ) {
+            putJsonArray("transaction_data_hashes") { add(tx1Hash) }
+        }
+        assertFailsWithMessage<IllegalStateException>(
+            "must be answered by a terminal KB-SD-JWT delegation hop, not a trailing KB-JWT"
+        ) {
+            replayedOpenIdDsdJwtKb.verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n-replay-oid" },
+                checkAudience = { it == "aud-replay-oid" },
+                checkCreationTime = { it == actors.now },
+                transactionData = listOf(tx1),
+            )
+        }
+        val replayedIsoDsdJwtKb = openHop.present(
+            signingKey = AsymmetricKey.anonymous(actors.agentKey, Algorithm.ES256),
+            nonce = "n-replay-iso",
+            audience = "aud-replay-iso",
+            creationTime = actors.now,
+        ) {
+            putJsonObject(isoDelegateType.kbJwtResponseClaimName) {
+                put("doc_request_id", 0)
+            }
+        }
+        assertFailsWithMessage<IllegalStateException>(
+            "must be answered by a terminal KB-SD-JWT delegation hop, not a trailing KB-JWT"
+        ) {
+            replayedIsoDsdJwtKb.verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n-replay-iso" },
+                checkAudience = { it == "aud-replay-iso" },
+                checkCreationTime = { it == actors.now },
+                transactionData = listOf(isoTx),
+            )
+        }
+    }
 }

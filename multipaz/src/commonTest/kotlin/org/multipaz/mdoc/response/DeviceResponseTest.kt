@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Integer
@@ -95,10 +96,12 @@ import org.multipaz.mdoc.zkp.ZkDocument
 import org.multipaz.mdoc.zkp.ZkDocumentData
 import org.multipaz.mdoc.zkp.ZkSystemSpec
 import org.multipaz.presentment.TransactionData
+import org.multipaz.presentment.TransactionProtocol
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
+import org.multipaz.sdjwt.VerifiedDelegatedSdJwt
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.utopia.knowntypes.UtopiaMovieTicket
@@ -6084,5 +6087,257 @@ class DeviceResponseTest {
             )
         )
         nonCritResponse.verify(sessionTranscript = sessionTranscript, atTime = mdlTimeSigned)
+    }
+
+    private object DelegatingTestTxType : TransactionType<String>(
+        displayName = "Delegating Test Transaction",
+        identifier = "com.example.delegate_tx",
+        kbJwtResponseClaimName = "delegate_tx_response",
+    ) {
+        override val delegates: Boolean
+            get() = true
+
+        override fun serializeIso18013Request(payload: String): DataItem = buildCborMap {
+            put("nonce", payload)
+        }
+
+        override fun parseIso18013Request(dataItem: DataItem): String =
+            dataItem.asMap[Tstr("nonce")]!!.asTstr
+
+        override suspend fun verifySdJwtDelegation(
+            transactionData: List<TransactionData<String>>,
+            delegation: VerifiedDelegatedSdJwt,
+        ) {
+        }
+    }
+
+    @Test
+    fun delegatingTransactionEnforcedAcrossVerifierAndPresentmentEntryPoints() = runTest {
+        provisionDocuments()
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val repo = DocumentTypeRepository().apply {
+            addTransactionType(TestTxType)
+            addTransactionType(DelegatingTestTxType)
+        }
+
+        val rawOpenIdTx = """{"type":"${DelegatingTestTxType.identifier}","nonce":"tx-1"}""".encodeToByteArray()
+        val openIdDelegateTx = TransactionData(
+            type = DelegatingTestTxType,
+            payload = "tx-1",
+            protocol = TransactionProtocol.OPENID4VP,
+            rawBytes = ByteString(rawOpenIdTx),
+        )
+        val openIdPlainTx = TransactionData(
+            type = TestTxType,
+            payload = "tx-plain",
+            protocol = TransactionProtocol.OPENID4VP,
+            rawBytes = ByteString("""{"type":"${TestTxType.identifier}"}""".encodeToByteArray()),
+        )
+        val openIdTxHash = Crypto.digest(Algorithm.SHA256, rawOpenIdTx).toBase64Url()
+
+        // 1. VerificationUtil.verifySdJwtPresentation rejects plain SdJwtKb for delegating transaction
+        val euPidSdJwt = SdJwt.fromCompactSerialization(euPidCredential.issuerProvidedData.decodeToString())
+        val euPidKbKey = AsymmetricKey.AnonymousSecureAreaBased(
+            alias = euPidCredential.alias,
+            secureArea = euPidCredential.secureArea,
+            keyInfo = euPidCredential.secureArea.getKeyInfo(euPidCredential.alias),
+        )
+        val plainOpenIdKb = euPidSdJwt.present(
+            signingKey = euPidKbKey,
+            nonce = "oid-nonce",
+            audience = "https://verifier.example",
+            creationTime = euPidTimeSigned,
+        ) {
+            putJsonArray("transaction_data_hashes") { add(JsonPrimitive(openIdTxHash)) }
+        }
+        val sdJwtPresentationError = assertFailsWith<IllegalStateException> {
+            VerificationUtil.verifySdJwtPresentation(
+                compactSerialization = plainOpenIdKb.compactSerialization,
+                nonce = "oid-nonce",
+                documentTypeRepository = repo,
+                transactionData = listOf(openIdDelegateTx),
+                now = euPidTimeSigned,
+                expectedAudience = "https://verifier.example",
+            )
+        }
+        assertTrue(sdJwtPresentationError.message!!.contains("requires a Delegated SD-JWT presentation"))
+
+        // 2. VerificationUtil.verifySdJwtPresentation(keyBindingRequired = false) rejects keyless SD-JWT with tx data
+        val movieDoc = documentStore.createDocument()
+        val keylessSdJwtCred = UtopiaMovieTicket.getDocumentType().createKeylessSdJwtVcCredentialWithSampleData(
+            document = movieDoc,
+            dsKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(mdlDsCert)), mdlDsKey),
+            signedAt = mdlTimeSigned,
+            validFrom = mdlTimeValidityBegin,
+            validUntil = mdlTimeValidityEnd,
+            domain = "sdjwt_keyless_tx"
+        )
+        val keylessSdJwt = SdJwt.fromCompactSerialization(keylessSdJwtCred.issuerProvidedData.decodeToString())
+        for (tx in listOf(openIdPlainTx, openIdDelegateTx)) {
+            val keylessError = assertFailsWith<IllegalStateException> {
+                VerificationUtil.verifySdJwtPresentation(
+                    compactSerialization = keylessSdJwt.compactSerialization,
+                    nonce = "unused",
+                    documentTypeRepository = repo,
+                    transactionData = listOf(tx),
+                    now = mdlTimeSigned,
+                    expectedAudience = null,
+                    keyBindingRequired = false,
+                )
+            }
+            assertEquals("Transaction data is not supported with keyless SD-JWT VC", keylessError.message)
+        }
+
+        // 3. OtherDocument.verify and DeviceResponse.verify reject plain SdJwtKb for ISO 18013-5 delegating tx
+        val transcriptHash = transcriptAudience(sessionTranscript)
+        val plainIsoKb = euPidSdJwt.present(
+            signingKey = euPidKbKey,
+            nonce = transcriptHash,
+            audience = transcriptHash,
+            creationTime = euPidTimeSigned,
+        ) {
+            putJsonObject(DelegatingTestTxType.kbJwtResponseClaimName) {
+                put("doc_request_id", 0)
+            }
+        }
+        val otherDocument = OtherDocument(
+            docFormat = "dc+sd-jwt",
+            data = ByteString(plainIsoKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+            docRequestIds = listOf(0),
+        )
+        val sdJwtDeviceRequest = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            deviceRequestInfo = deviceRequestInfoForIds(0),
+        ) {
+            addDocRequest(
+                docType = EUPersonalID.EUPID_VCT,
+                nameSpaces = mapOf(
+                    "_" to mapOf("sdjwtvc_given_name" to false),
+                    ISO_18013_TRANSACTION_DATA_NAMESPACE to mapOf(DelegatingTestTxType.identifier to false),
+                ),
+                docRequestInfo = DocRequestInfo(
+                    docFormat = "dc+sd-jwt",
+                    dataElementIdentifierMapping = mapOf(
+                        "sdjwtvc_given_name" to buildJsonArray { add(JsonPrimitive("given_name")) }
+                    ),
+                    transactionData = TransactionsInfo(
+                        data = mapOf(
+                            DelegatingTestTxType.identifier to DelegatingTestTxType.serializeIso18013Request("tx-iso")
+                        )
+                    ),
+                ),
+            )
+        }
+        val isoDelegateTx = TransactionData(
+            type = DelegatingTestTxType,
+            payload = "tx-iso",
+            protocol = TransactionProtocol.ISO_18013_5,
+            rawBytes = ByteString(Cbor.encode(DelegatingTestTxType.serializeIso18013Request("tx-iso"))),
+        )
+        val otherDocError = assertFailsWith<IllegalStateException> {
+            otherDocument.verify(
+                sessionTranscript = sessionTranscript,
+                eReaderKey = null,
+                transactionData = listOf(isoDelegateTx),
+                atTime = euPidTimeSigned,
+            )
+        }
+        assertTrue(otherDocError.message!!.contains("requires a Delegated SD-JWT presentation"))
+        val sdJwtDeviceResponse = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+        ) {
+            addOtherDocument(otherDocument)
+        }
+        val parsedSdJwtDeviceResponse = DeviceResponse.fromDataItem(
+            Cbor.decode(Cbor.encode(sdJwtDeviceResponse.toDataItem()))
+        )
+        val deviceResponseOtherDocError = assertFailsWith<IllegalStateException> {
+            parsedSdJwtDeviceResponse.verify(
+                sessionTranscript = sessionTranscript,
+                deviceRequest = sdJwtDeviceRequest,
+                documentTypeRepository = repo,
+                atTime = euPidTimeSigned,
+            )
+        }
+        assertTrue(deviceResponseOtherDocError.message!!.contains("requires a Delegated SD-JWT presentation"))
+
+        // 4. MdocDocument.verify (via verifySingleDoc & verify) and direct verifyMdocResponse reject delegating tx
+        val mdocTxCred = createMdlCredentialWithAuthorizations(
+            authorizedNamespaces = listOf(ISO_18013_TRANSACTION_DATA_NAMESPACE),
+        )
+        val mdocClaims = listOf(
+            MdocRequestedClaim(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                namespaceName = DrivingLicense.MDL_NAMESPACE,
+                dataElementName = "given_name",
+                intentToRetain = false,
+            )
+        )
+        val mdocDeviceRequest = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            deviceRequestInfo = deviceRequestInfoForIds(0),
+        ) {
+            addDocRequest(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                nameSpaces = mapOf(
+                    DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false),
+                    ISO_18013_TRANSACTION_DATA_NAMESPACE to mapOf(DelegatingTestTxType.identifier to false),
+                ),
+                docRequestInfo = DocRequestInfo(
+                    transactionData = TransactionsInfo(
+                        data = mapOf(
+                            DelegatingTestTxType.identifier to DelegatingTestTxType.serializeIso18013Request("tx-mdoc")
+                        )
+                    ),
+                ),
+            )
+        }
+        val mdocResponse = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+        ) {
+            addDocument(
+                credential = mdocTxCred,
+                requestedClaims = mdocClaims,
+                deviceNamespaces = buildDeviceNamespaces {
+                    addNamespace(ISO_18013_TRANSACTION_DATA_NAMESPACE) {
+                        addDataElement(
+                            DelegatingTestTxType.identifier,
+                            buildCborMap { put("docRequestId", 0) },
+                        )
+                    }
+                },
+                docRequestIds = listOf(0),
+            )
+        }
+        val parsedMdocResponse = DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(mdocResponse.toDataItem())))
+        val singleDocMdocError = assertFailsWith<IllegalStateException> {
+            parsedMdocResponse.verifySingleDoc(
+                sessionTranscript = sessionTranscript,
+                transactionData = listOf(isoDelegateTx),
+                atTime = mdlTimeSigned,
+            )
+        }
+        assertTrue(singleDocMdocError.message!!.contains("cannot be verified in an ISO mdoc presentation"))
+        val deviceResponseMdocError = assertFailsWith<IllegalStateException> {
+            parsedMdocResponse.verify(
+                sessionTranscript = sessionTranscript,
+                deviceRequest = mdocDeviceRequest,
+                documentTypeRepository = repo,
+                atTime = mdlTimeSigned,
+            )
+        }
+        assertTrue(deviceResponseMdocError.message!!.contains("cannot be verified in an ISO mdoc presentation"))
+        val directMdocTxError = assertFailsWith<IllegalStateException> {
+            DelegatingTestTxType.verifyMdocResponse(isoDelegateTx, emptyMap())
+        }
+        assertTrue(directMdocTxError.message!!.contains("cannot be verified in an ISO mdoc presentation"))
+
+        // 5. TransactionType.isApplicable returns false for MdocCredential and KeylessSdJwtVcCredential,
+        //    and true for KeyBoundSdJwtVcCredential.
+        assertFalse(DelegatingTestTxType.isApplicable(isoDelegateTx, mdocTxCred))
+        assertFalse(DelegatingTestTxType.isApplicable(openIdDelegateTx, keylessSdJwtCred))
+        assertTrue(DelegatingTestTxType.isApplicable(openIdDelegateTx, euPidCredential))
     }
 }

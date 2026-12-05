@@ -1106,6 +1106,11 @@ object VerificationUtil {
                     "Key binding is required, but no Key Binding JWT was provided"
                 )
             }
+            if (transactionData.isNotEmpty()) {
+                throw IllegalStateException(
+                    "Transaction data is not supported with keyless SD-JWT VC"
+                )
+            }
         }
 
         val issuerCertChain = sdJwt.x5c

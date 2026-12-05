@@ -410,6 +410,12 @@ class MdocDocument(
         this.transactionData = transactionData
         transactionResponse = buildMap {
             for (transaction in transactionData) {
+                if (transaction.type.delegates) {
+                    throw IllegalStateException(
+                        "Transaction type '${transaction.type.identifier}' delegates and cannot be verified in an " +
+                            "ISO mdoc presentation"
+                    )
+                }
                 val response: Map<String, DataItem> = when (transaction.protocol) {
                     TransactionProtocol.ISO_18013_5 -> {
                         val ns = transaction.type.getMdocResponseNamespace(TransactionProtocol.ISO_18013_5)
