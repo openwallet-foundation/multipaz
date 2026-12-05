@@ -2,6 +2,7 @@ package org.multipaz.presentment
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -17,6 +18,7 @@ import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
 import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
@@ -27,6 +29,7 @@ import org.multipaz.eventlogger.EventLogger
 import org.multipaz.eventlogger.EventPresentmentIso18013Proximity
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.connectionmethod.MdocEngagementType
+import org.multipaz.mdoc.devicesigned.DeviceAuth
 import org.multipaz.mdoc.engagement.Capability
 import org.multipaz.mdoc.engagement.DeviceEngagement
 import org.multipaz.mdoc.engagement.EngagementType
@@ -84,19 +87,109 @@ class Iso18013ReaderQrPresentmentTest {
     private suspend fun createTestPresentmentSource(
         eventLogger: EventLogger? = null,
         showConsentPromptFn: ShowConsentPromptFn = ::promptModelSilentConsent,
+        preferSignatureToKeyAgreement: Boolean = true,
+        keyAgreementAlgorithms: List<Algorithm> = emptyList(),
     ): SimplePresentmentSource {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
         harness.provisionStandardDocuments()
+        for (algorithm in keyAgreementAlgorithms) {
+            harness.addMdocKeyAgreementCredential(
+                document = harness.docMdl,
+                algorithm = algorithm,
+            )
+        }
         return SimplePresentmentSource(
             documentStore = harness.documentStore,
             documentTypeRepository = harness.documentTypeRepository,
             eventLogger = eventLogger,
             showConsentPromptFn = showConsentPromptFn,
-            preferSignatureToKeyAgreement = true,
+            preferSignatureToKeyAgreement = preferSignatureToKeyAgreement,
             domainsMdocSignature = listOf("mdoc"),
+            domainsMdocKeyAgreement = listOf("mdoc_key_agreement"),
             domainsKeyBoundSdJwt = listOf("sdjwt"),
         )
+    }
+
+    private suspend fun runReaderQrSessionForCurve(
+        source: PresentmentSource,
+        curve: EcCurve,
+    ): DeviceResponse {
+        val factory = InMemoryReaderQrTransportFactory()
+        val bleUuid = UUID.randomUUID()
+        val eReaderKey = Crypto.createEcPrivateKey(curve)
+        val advertised = listOf(
+            MdocConnectionMethod.Ble.DirectL2capCentral(uuid = bleUuid)
+        ).advertise(
+            role = MdocRole.MDOC_READER,
+            transportFactory = factory,
+            options = MdocTransportOptions(),
+        )
+        val readerEngagement = buildReaderEngagement(eReaderKey = eReaderKey.publicKey, version = "1.1") {
+            advertised.forEach { t -> t.connectionMethods.forEach { addConnectionMethod(it) } }
+        }
+        val encodedReaderEngagement = Cbor.encode(
+            readerEngagement.toDataItem(MdocEngagementType.READER_QR)
+        )
+        val uri = "mdoc:" + encodedReaderEngagement.toBase64Url()
+        val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
+        var verifiedResponse: DeviceResponse? = null
+
+        coroutineScope {
+            val readerJob = launch {
+                val readerTransport = advertised.waitForConnection(readerEngagement.eReaderKeyBytes!!)
+                try {
+                    val encodedDeBytes = SessionEncryption.getDeviceEngagementBytes(readerTransport.waitForMessage())
+                    val de = DeviceEngagement.fromDataItem(
+                        Cbor.decode(encodedDeBytes),
+                        MdocEngagementType.READER_QR,
+                    )
+                    assertEquals(curve, de.eDeviceKey.curve)
+                    val sessionTranscript = buildCborArray {
+                        add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedDeBytes)))
+                        add(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(eReaderKey.publicKey.toCoseKey().toDataItem()))))
+                        add(handover)
+                    }
+                    val readerEncryption = SessionEncryption(
+                        role = MdocRole.MDOC_READER,
+                        eSelfKey = eReaderKey,
+                        remotePublicKey = de.eDeviceKey,
+                        encodedSessionTranscript = Cbor.encode(sessionTranscript),
+                    ).apply { setSendSessionEstablishment(false) }
+
+                    val req = buildTestDeviceRequest(Cbor.encode(sessionTranscript))
+                    readerTransport.sendMessage(
+                        readerEncryption.encryptMessage(Cbor.encode(req.toDataItem()), null)
+                    )
+                    val (respBytes, _) = readerEncryption.decryptMessage(readerTransport.waitForMessage())
+                    assertNotNull(respBytes)
+                    val decoded = DeviceResponse.fromDataItem(Cbor.decode(respBytes))
+                    decoded.verify(
+                        sessionTranscript = sessionTranscript,
+                        eReaderKey = AsymmetricKey.anonymous(
+                            eReaderKey,
+                            eReaderKey.curve.defaultKeyAgreementAlgorithm,
+                        ),
+                    )
+                    verifiedResponse = decoded
+                    readerTransport.sendMessage(
+                        readerEncryption.encryptMessage(null, Constants.SESSION_DATA_STATUS_SESSION_TERMINATION)
+                    )
+                } finally {
+                    readerTransport.close()
+                }
+            }
+
+            Iso18013ReaderQrPresentment(
+                uri = uri,
+                source = source,
+                transportFactory = factory,
+                connectionTimeout = 5.seconds,
+                timeout = 5.seconds,
+            )
+            readerJob.join()
+        }
+        return requireNotNull(verifiedResponse)
     }
 
     private suspend fun buildTestDeviceRequest(
@@ -937,5 +1030,37 @@ class Iso18013ReaderQrPresentmentTest {
         assertEquals(EngagementType.READER_QR_CODE, capturedTelemetry!!.engagementType)
         assertEquals(PresentmentOutcome.CONNECTION_TIMEOUT, capturedTelemetry!!.outcome)
         assertEquals(1, eventLogger.events.size)
+    }
+
+    @Test
+    fun readerQrKeyAgreementMatchesEReaderKeyCurveAndFallsBackToSignature() = runTest {
+        val singleMacSource = createTestPresentmentSource(
+            preferSignatureToKeyAgreement = false,
+            keyAgreementAlgorithms = listOf(Algorithm.ECDH_P256),
+        )
+        val p256Response = runReaderQrSessionForCurve(singleMacSource, EcCurve.P256)
+        assertIs<DeviceAuth.Mac>(p256Response.documents.single().deviceAuth)
+
+        val nonP256Curves = listOf(EcCurve.P384, EcCurve.P521, EcCurve.X25519)
+            .filter { it in Crypto.supportedCurves && it.supportsKeyAgreement }
+        assertTrue(nonP256Curves.isNotEmpty())
+        for (curve in nonP256Curves) {
+            val fallbackResponse = runReaderQrSessionForCurve(singleMacSource, curve)
+            assertIs<DeviceAuth.Signature>(fallbackResponse.documents.single().deviceAuth)
+        }
+
+        if (EcCurve.P384 in Crypto.supportedCurves) {
+            val multiMacSource = createTestPresentmentSource(
+                preferSignatureToKeyAgreement = false,
+                keyAgreementAlgorithms = listOf(Algorithm.ECDH_P256, Algorithm.ECDH_P384),
+            )
+            val p384MacResponse = runReaderQrSessionForCurve(multiMacSource, EcCurve.P384)
+            assertIs<DeviceAuth.Mac>(p384MacResponse.documents.single().deviceAuth)
+
+            if (EcCurve.X25519 in Crypto.supportedCurves) {
+                val x25519FallbackResponse = runReaderQrSessionForCurve(multiMacSource, EcCurve.X25519)
+                assertIs<DeviceAuth.Signature>(x25519FallbackResponse.documents.single().deviceAuth)
+            }
+        }
     }
 }

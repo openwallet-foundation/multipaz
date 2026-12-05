@@ -590,12 +590,13 @@ class DocumentStoreTestHarness {
         keyAuthorizedNamespaces: List<String>,
         keyAuthorizedDataElements: Map<String, List<String>> = emptyMap(),
         createKeySettings: CreateKeySettings? = null,
+        domain: String = "mdoc",
     ) {
         // Create authentication keys...
         val mdocCredential = KeyBoundMdocCredential.create(
             document = document,
             asReplacementForIdentifier = null,
-            domain = "mdoc",
+            domain = domain,
             secureArea = softwareSecureArea,
             docType = docType,
             createKeySettings = createKeySettings ?: SoftwareCreateKeySettings.Builder().build()
@@ -659,6 +660,37 @@ class DocumentStoreTestHarness {
 
         // Now that we have issuer-provided authentication data we certify the authentication key.
         mdocCredential.certify(ByteString(issuerProvidedAuthenticationData))
+    }
+
+    /**
+     * Adds an ECDH key-agreement [KeyBoundMdocCredential] to [document] using its existing
+     * issuer namespaces so MAC authentication can be tested on the specified [algorithm].
+     */
+    suspend fun addMdocKeyAgreementCredential(
+        document: Document,
+        algorithm: Algorithm = Algorithm.ECDH_P256,
+        domain: String = "mdoc_key_agreement",
+        keyAuthorizedNamespaces: List<String> = emptyList(),
+    ) {
+        require(algorithm.isKeyAgreement) { "Expected key-agreement algorithm, got $algorithm" }
+        val existing = document.getCertifiedCredentials()
+            .filterIsInstance<KeyBoundMdocCredential>()
+            .firstOrNull()
+            ?: throw IllegalStateException("Document ${document.identifier} has no KeyBoundMdocCredential")
+        addMdocCredentialWithData(
+            document = document,
+            docType = existing.docType,
+            issuerNamespaces = existing.issuerNamespaces,
+            signedAt = signedAt,
+            validFrom = validFrom,
+            validUntil = validUntil,
+            dsKey = dsKey,
+            keyAuthorizedNamespaces = keyAuthorizedNamespaces,
+            domain = domain,
+            createKeySettings = SoftwareCreateKeySettings.Builder()
+                .setAlgorithm(algorithm)
+                .build(),
+        )
     }
 
     suspend fun addKeylessMdocCredentialWithData(

@@ -32,6 +32,7 @@ import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.ASN1TagClass
 import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.OID
+import org.multipaz.cbor.Cbor
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
@@ -45,6 +46,8 @@ import org.multipaz.documenttype.knowntypes.EUPersonalID
 import org.multipaz.eventlogger.Event
 import org.multipaz.eventlogger.EventLogger
 import org.multipaz.eventlogger.EventPresentmentUriSchemeOpenID4VP
+import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
+import org.multipaz.mdoc.engagement.buildReaderEngagement
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.prompt.promptModelSilentConsent
@@ -58,6 +61,7 @@ import org.multipaz.webtoken.buildJwt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -1159,5 +1163,162 @@ class UriSchemeQueryParsingTest {
             checkAudience = { it == clientId },
             checkCreationTime = { true },
         )
+    }
+
+    @Test
+    fun localhostLoopbackAllowedAndSpoofedLoopbackRejectedInUriSchemePresentment() = runTest {
+        assertTrue(isLoopbackHost("localhost"))
+        assertTrue(isLoopbackHost("LOCALHOST"))
+        assertTrue(isLoopbackHost("sub.localhost"))
+        assertTrue(isLoopbackHost("127.0.0.1"))
+        assertTrue(isLoopbackHost("::1"))
+        assertTrue(isLoopbackHost("[::1]"))
+        assertFalse(isLoopbackHost(""))
+        assertFalse(isLoopbackHost(".localhost"))
+        assertFalse(isLoopbackHost("a..localhost"))
+        assertFalse(isLoopbackHost("localhost.evil.com"))
+        assertFalse(isLoopbackHost("127.0.0.1.evil.com"))
+        assertFalse(isLoopbackHost("0.0.0.0"))
+        assertFalse(isLoopbackHost("verifier.example"))
+
+        val harness = DocumentStoreTestHarness()
+        harness.provisionStandardDocuments()
+        val readerKey = createUriReaderKey(harness)
+        val leafHash = Crypto.digest(
+            Algorithm.SHA256,
+            readerKey.certChain.certificates.first().encoded.toByteArray()
+        ).toBase64Url()
+        val hashClientId = "x509_hash:$leafHash"
+        val source = SimplePresentmentSource(
+            documentStore = harness.documentStore,
+            documentTypeRepository = harness.documentTypeRepository,
+            showConsentPromptFn = ::promptModelSilentConsent,
+            domainsMdocSignature = listOf("mdoc"),
+            domainsKeyBoundSdJwt = listOf("sdjwt"),
+        )
+
+        // 1. Annex A (mdoc://) allows http://localhost, http://127.0.0.1, http://[::1]
+        for (readerUrl in listOf(
+            "http://localhost:8012/api/annex-a/s/test",
+            "http://127.0.0.1:8012/api/annex-a/s/test",
+            "http://[::1]:8012/api/annex-a/s/test",
+        )) {
+            val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+            val re = buildReaderEngagement(eReaderKey = eReaderKey.publicKey) {
+                addConnectionMethod(MdocConnectionMethod.Http(uri = readerUrl))
+            }
+            val mdocUri = "mdoc://${Cbor.encode(re.toDataItem()).toBase64Url()}"
+            var reachedNetwork = false
+            val reachFactory = mockEngineFactory { _ ->
+                reachedNetwork = true
+                // Return non-200 HTTP so presentment stops cleanly after proving requireSecureOrigin passed.
+                respond(content = "sentinel", status = HttpStatusCode.ServiceUnavailable)
+            }
+            assertFailsWith<IllegalStateException>("Expected HTTP status failure after reaching network for $readerUrl") {
+                uriSchemePresentment(
+                    source = source,
+                    uri = mdocUri,
+                    appId = null,
+                    origin = null,
+                    httpClientEngineFactory = reachFactory,
+                )
+            }
+            assertTrue(reachedNetwork, "Expected http loopback URL $readerUrl to reach HTTP client")
+        }
+
+        // 2. Annex A rejects non-loopback http:// and spoofed/authority-smuggling loopback hosts before network fetch
+        for (badReaderUrl in listOf(
+            "http://verifier.example/api/annex-a/s/test",
+            "http://localhost.evil.com/api/annex-a/s/test",
+            "http://127.0.0.1.evil.com/api/annex-a/s/test",
+            "http://0.0.0.0:8012/api/annex-a/s/test",
+            "http://localhost@evil.com/api/annex-a/s/test",
+            "http://user:pw@localhost:8012/api/annex-a/s/test",
+            "http://.localhost:8012/api/annex-a/s/test",
+            "ftp://localhost:8012/api/annex-a/s/test",
+        )) {
+            val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+            val re = buildReaderEngagement(eReaderKey = eReaderKey.publicKey) {
+                addConnectionMethod(MdocConnectionMethod.Http(uri = badReaderUrl))
+            }
+            val mdocUri = "mdoc://${Cbor.encode(re.toDataItem()).toBase64Url()}"
+            var networkCalled = false
+            val unusedFactory = mockEngineFactory {
+                networkCalled = true
+                error("Unexpected network fetch for $badReaderUrl")
+            }
+            assertFailsWith<IllegalArgumentException>("Expected rejection for $badReaderUrl") {
+                uriSchemePresentment(
+                    source = source,
+                    uri = mdocUri,
+                    appId = null,
+                    origin = null,
+                    httpClientEngineFactory = unusedFactory,
+                )
+            }
+            assertFalse(networkCalled, "Should not fetch rejected reader_url: $badReaderUrl")
+        }
+
+        // 3. OpenID4VP URI scheme allows http://localhost:8012 for request_uri, response_uri, and redirect_uri
+        val localRequestUri = "http://localhost:8012/oid4vp/request/abc"
+        val localResponseUri = "http://localhost:8012/oid4vp/cb"
+        val localRedirectUri = "http://localhost:8012/oid4vp/done"
+        val localJwt = buildSignedUriRequestJwt(
+            readerKey = readerKey,
+            clientId = hashClientId,
+            responseMode = "direct_post",
+            responseUri = localResponseUri,
+            useSdJwtDcql = true,
+        )
+        val localFactory = mockEngineFactory { request ->
+            when (request.url.toString()) {
+                localRequestUri -> respond(
+                    content = localJwt,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt"),
+                )
+                localResponseUri -> respond(
+                    content = """{"redirect_uri":"$localRedirectUri"}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        }
+        val redirectUri = uriSchemePresentment(
+            source = source,
+            uri = "openid4vp://?request_uri=http%3A%2F%2Flocalhost%3A8012%2Foid4vp%2Frequest%2Fabc",
+            appId = null,
+            origin = null,
+            httpClientEngineFactory = localFactory,
+        )
+        assertEquals(localRedirectUri, redirectUri)
+
+        // 4. OpenID4VP still rejects spoofed localhost response_uri before consent/POST
+        val spoofedJwt = buildSignedUriRequestJwt(
+            readerKey = readerKey,
+            clientId = hashClientId,
+            responseMode = "direct_post",
+            responseUri = "http://localhost.evil.com/cb",
+        )
+        val spoofedFactory = mockEngineFactory { request ->
+            when (request.url.toString()) {
+                localRequestUri -> respond(
+                    content = spoofedJwt,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt"),
+                )
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            uriSchemePresentment(
+                source = source,
+                uri = "openid4vp://?request_uri=http%3A%2F%2Flocalhost%3A8012%2Foid4vp%2Frequest%2Fabc",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = spoofedFactory,
+            )
+        }
     }
 }

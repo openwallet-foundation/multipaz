@@ -58,9 +58,23 @@ import kotlin.time.Duration
 
 private const val TAG = "uriSchemePresentment"
 
-private fun requireHttpsUri(uri: String, label: String) {
-    require(uri.startsWith("https://", ignoreCase = true)) {
-        "$label must use https"
+internal fun isLoopbackHost(host: String): Boolean {
+    val normalized = host.lowercase()
+    return normalized == "localhost" ||
+        (normalized.endsWith(".localhost") &&
+            normalized.length > ".localhost".length &&
+            !normalized.startsWith(".") &&
+            !normalized.contains("..")) ||
+        normalized == "127.0.0.1" ||
+        normalized == "::1" ||
+        normalized == "[::1]"
+}
+
+private fun requireSecureOrigin(uri: String, label: String) {
+    val isHttps = uri.startsWith("https://", ignoreCase = true)
+    val isHttp = uri.startsWith("http://", ignoreCase = true)
+    require(isHttps || isHttp) {
+        "$label must use https (or http for localhost)"
     }
     val rawAuthority = uri.substringAfter("://")
         .substringBefore("/")
@@ -71,14 +85,17 @@ private fun requireHttpsUri(uri: String, label: String) {
     }
     val parsedUrl = parseUrl(uri)
         ?: throw IllegalArgumentException("Invalid $label '$uri'")
-    require(parsedUrl.protocol == URLProtocol.HTTPS) {
-        "$label must use https"
-    }
     require(parsedUrl.user == null && parsedUrl.password == null) {
         "$label must not contain userinfo"
     }
     require(parsedUrl.host.isNotEmpty()) {
         "$label must have a non-empty host"
+    }
+    require(
+        parsedUrl.protocol == URLProtocol.HTTPS ||
+            (parsedUrl.protocol == URLProtocol.HTTP && isLoopbackHost(parsedUrl.host))
+    ) {
+        "$label must use https (or http for localhost)"
     }
 }
 
@@ -160,7 +177,7 @@ suspend fun uriSchemePresentment(
         // TODO: maybe also support `request` in addition to `request_uri`, that is, the case
         //   where the request is passed by value instead of reference
         val requestUri = parameters["request_uri"] ?: throw IllegalStateException("No request_uri")
-        requireHttpsUri(requestUri, "request_uri")
+        requireSecureOrigin(requestUri, "request_uri")
         val requestUriMethod = parameters["request_uri_method"] ?: "get"
 
         val httpClient = HttpClient(httpClientEngineFactory) {
@@ -280,7 +297,7 @@ suspend fun uriSchemePresentment(
             require(primitive != null && primitive.isString && primitive.content.isNotEmpty()) {
                 "redirect_uri must be a non-empty string"
             }
-            requireHttpsUri(primitive.content, "redirect_uri")
+            requireSecureOrigin(primitive.content, "redirect_uri")
             primitive.content
         }
     } catch (e: Throwable) {
@@ -369,7 +386,7 @@ private suspend fun mdocUriSchemePresentment(
             .firstOrNull()
             ?: throw IllegalArgumentException("No MdocConnectionMethod.Http method found")
         val readerUrl = httpRetrievalMethod.uri
-        requireHttpsUri(readerUrl, "reader_url")
+        requireSecureOrigin(readerUrl, "reader_url")
 
         // TODO: handle this curve not being supported...
         val eDeviceKey = Crypto.createEcPrivateKey(eReaderKey.curve)

@@ -1,19 +1,29 @@
+@file:OptIn(kotlin.time.ExperimentalTime::class)
+
 package org.multipaz.tools.server
 
+import io.ktor.http.ContentDisposition
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.application.log
+import io.ktor.server.application.pluginOrNull
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.http.content.singlePageApplication
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.origin
 import io.ktor.server.request.receiveChannel
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -22,9 +32,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.multipaz.cbor.Cbor
+import org.multipaz.cose.CoseKey
+import org.multipaz.util.fromBase64Url
+import org.multipaz.util.toBase64Url
 import java.io.ByteArrayOutputStream
 
 @Serializable
@@ -37,6 +52,53 @@ data class ShortenResponse(val shortCode: String)
 data class ErrorResponse(val error: String)
 
 internal const val MAX_SHORTEN_BODY_BYTES = 300 * 1024
+internal const val MAX_ANNEX_A_REPLY_JSON_BYTES = 1024 * 1024
+
+private val ContentTypeCbor = ContentType("application", "cbor")
+private val ContentTypePem = ContentType("application", "x-pem-file")
+private val ContentTypePkixCert = ContentType("application", "pkix-cert")
+
+internal sealed interface BoundedBodyResult {
+    data class Ok(val bytes: ByteArray) : BoundedBodyResult
+    data class Error(val status: HttpStatusCode, val message: String) : BoundedBodyResult
+}
+
+internal suspend fun readBoundedBody(call: ApplicationCall, maxBytes: Int): BoundedBodyResult {
+    val contentLength = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+    if (contentLength != null) {
+        if (contentLength < 0L) {
+            return BoundedBodyResult.Error(HttpStatusCode.BadRequest, "Invalid Content-Length header")
+        }
+        if (contentLength > maxBytes) {
+            return BoundedBodyResult.Error(HttpStatusCode.PayloadTooLarge, "Request body too large")
+        }
+    }
+
+    val channel = call.receiveChannel()
+    val buffer = ByteArray(8192)
+    val bodyOut = ByteArrayOutputStream()
+    while (!channel.isClosedForRead) {
+        val read = channel.readAvailable(buffer, 0, buffer.size)
+        if (read == -1) {
+            break
+        }
+        if (read > 0) {
+            if (bodyOut.size() + read > maxBytes) {
+                return BoundedBodyResult.Error(HttpStatusCode.PayloadTooLarge, "Request body too large")
+            }
+            bodyOut.write(buffer, 0, read)
+        }
+    }
+    return BoundedBodyResult.Ok(bodyOut.toByteArray())
+}
+
+private suspend fun ApplicationCall.respondJsonError(status: HttpStatusCode, message: String) {
+    respondText(
+        Json.encodeToString(ErrorResponse.serializer(), ErrorResponse(message)),
+        ContentType.Application.Json,
+        status,
+    )
+}
 
 internal fun parseTrustedProxies(raw: String?): Set<String> {
     if (raw.isNullOrBlank()) {
@@ -68,146 +130,353 @@ internal fun resolveClientIp(
     return remoteHost
 }
 
+private fun extractBearerToken(call: ApplicationCall): String? {
+    val header = call.request.headers[HttpHeaders.Authorization] ?: return null
+    val prefix = "Bearer "
+    return if (header.startsWith(prefix, ignoreCase = true)) {
+        header.substring(prefix.length).trim()
+    } else {
+        null
+    }
+}
+
+private fun Route.configureShortLinkEndpoints(
+    store: ShortLinkStore,
+    trustedProxies: Set<String>,
+) {
+    post("/api/shorten") {
+        try {
+            val bodyBytes = when (val res = readBoundedBody(call, MAX_SHORTEN_BODY_BYTES)) {
+                is BoundedBodyResult.Ok -> res.bytes
+                is BoundedBodyResult.Error -> {
+                    call.respondJsonError(res.status, res.message)
+                    return@post
+                }
+            }
+
+            val bodyText = bodyBytes.toString(Charsets.UTF_8)
+            val jsonElement = Json.parseToJsonElement(bodyText)
+            val jsonObject = jsonElement as? JsonObject
+                ?: throw IllegalArgumentException("Expected JSON object")
+            val pathPrimitive = jsonObject["path"] as? JsonPrimitive
+            if (pathPrimitive == null || !pathPrimitive.isString || pathPrimitive.content.isEmpty()) {
+                call.respondJsonError(HttpStatusCode.BadRequest, "Missing 'path' parameter")
+                return@post
+            }
+            val path = pathPrimitive.content
+
+            val clientIp = resolveClientIp(
+                remoteHost = call.request.origin.remoteHost,
+                xForwardedFor = call.request.headers["X-Forwarded-For"],
+                trustedProxies = trustedProxies,
+            )
+
+            val code = store.createShortLink(path, clientIp)
+            call.respondText(
+                Json.encodeToString(ShortenResponse.serializer(), ShortenResponse(code)),
+                ContentType.Application.Json,
+                HttpStatusCode.OK,
+            )
+        } catch (e: RateLimitExceededException) {
+            call.respondJsonError(HttpStatusCode.TooManyRequests, e.message ?: "Rate limit exceeded")
+        } catch (e: SerializationException) {
+            call.respondJsonError(HttpStatusCode.BadRequest, "Invalid JSON request body")
+        } catch (e: IllegalArgumentException) {
+            call.respondJsonError(HttpStatusCode.BadRequest, e.message ?: "Invalid request")
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            call.application.log.error("Error handling /api/shorten", e)
+            call.respondJsonError(HttpStatusCode.InternalServerError, "Internal server error")
+        }
+    }
+
+    get("/s/{code}") {
+        val code = call.parameters["code"]
+        val record = code?.let { store.getShortLink(it) }
+        if (record != null && ShortLinkStore.isValidShortLinkPath(record.path)) {
+            call.respondRedirect(record.path)
+        } else {
+            call.respondRedirect("/")
+        }
+    }
+}
+
+private fun Route.configureReaderCaEndpoints(
+    readerCaService: ReaderCaService,
+    trustedProxies: Set<String>,
+) {
+    get("/verifier/reader-root/{fileName}") {
+        val fileName = call.parameters["fileName"] ?: ""
+        val (profileId, isPem) = when {
+            fileName.endsWith(".pem") -> fileName.removeSuffix(".pem") to true
+            fileName.endsWith(".der") -> fileName.removeSuffix(".der") to false
+            else -> {
+                call.respondJsonError(HttpStatusCode.NotFound, "Reader root file not found")
+                return@get
+            }
+        }
+        val profile = ReaderRootProfile.fromId(profileId)
+        if (profile == null) {
+            call.respondJsonError(HttpStatusCode.NotFound, "Unknown reader root profile '$profileId'")
+            return@get
+        }
+        val cert = readerCaService.getRootCert(profile)
+        val ext = if (isPem) "pem" else "der"
+        call.response.header(
+            HttpHeaders.ContentDisposition,
+            ContentDisposition.Attachment
+                .withParameter(
+                    ContentDisposition.Parameters.FileName,
+                    "multipaz-tools-reader-root-${profile.id}.$ext"
+                )
+                .toString()
+        )
+        if (isPem) {
+            call.respondText(cert.toPem(), ContentTypePem, HttpStatusCode.OK)
+        } else {
+            call.respondBytes(cert.encoded.toByteArray(), ContentTypePkixCert, HttpStatusCode.OK)
+        }
+    }
+
+    get("/api/verifier/reader-roots") {
+        val summaries = readerCaService.getRootsSummary()
+        call.respondText(
+            Json.encodeToString(ListSerializer(ReaderRootSummary.serializer()), summaries),
+            ContentType.Application.Json,
+            HttpStatusCode.OK,
+        )
+    }
+
+    post("/api/verifier/certify-keys") {
+        try {
+            val bodyBytes = when (val res = readBoundedBody(call, ReaderCaService.MAX_CERTIFY_BODY_BYTES)) {
+                is BoundedBodyResult.Ok -> res.bytes
+                is BoundedBodyResult.Error -> {
+                    call.respondJsonError(res.status, res.message)
+                    return@post
+                }
+            }
+            val req = Json.decodeFromString(CertifyKeysRequest.serializer(), bodyBytes.toString(Charsets.UTF_8))
+            val profile = ReaderRootProfile.fromId(req.profile)
+                ?: throw IllegalArgumentException("Unknown reader root profile '${req.profile}'")
+            val publicKeys = req.publicKeys.mapIndexed { idx, encoded ->
+                try {
+                    CoseKey.fromDataItem(Cbor.decode(encoded.trim().fromBase64Url())).publicKey
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    throw IllegalArgumentException("Malformed COSE public key at index $idx", e)
+                }
+            }
+            val clientIp = resolveClientIp(
+                remoteHost = call.request.origin.remoteHost,
+                xForwardedFor = call.request.headers["X-Forwarded-For"],
+                trustedProxies = trustedProxies,
+            )
+            val chains = readerCaService.certifyKeys(profile, publicKeys, clientIp)
+            val resp = CertifyKeysResponse(
+                profile = profile.id,
+                certChains = chains.map { chain ->
+                    chain.certificates.map { cert -> cert.encoded.toByteArray().toBase64Url() }
+                },
+            )
+            call.respondText(
+                Json.encodeToString(CertifyKeysResponse.serializer(), resp),
+                ContentType.Application.Json,
+                HttpStatusCode.OK,
+            )
+        } catch (e: RateLimitExceededException) {
+            call.respondJsonError(HttpStatusCode.TooManyRequests, e.message ?: "Rate limit exceeded")
+        } catch (e: SerializationException) {
+            call.respondJsonError(HttpStatusCode.BadRequest, "Invalid JSON request body")
+        } catch (e: IllegalArgumentException) {
+            call.respondJsonError(HttpStatusCode.BadRequest, e.message ?: "Invalid request")
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            call.application.log.error("Error handling /api/verifier/certify-keys", e)
+            call.respondJsonError(HttpStatusCode.InternalServerError, "Internal server error")
+        }
+    }
+}
+
+private fun Route.configureAnnexARelayEndpoints(
+    annexARelayService: AnnexARelayService,
+    trustedProxies: Set<String>,
+) {
+    post("/api/annex-a/sessions") {
+        try {
+            val clientIp = resolveClientIp(
+                remoteHost = call.request.origin.remoteHost,
+                xForwardedFor = call.request.headers["X-Forwarded-For"],
+                trustedProxies = trustedProxies,
+            )
+            val session = annexARelayService.createSession(clientIp)
+            call.respondText(
+                Json.encodeToString(CreateAnnexASessionResponse.serializer(), session),
+                ContentType.Application.Json,
+                HttpStatusCode.Created,
+            )
+        } catch (e: RateLimitExceededException) {
+            call.respondJsonError(HttpStatusCode.TooManyRequests, e.message ?: "Rate limit exceeded")
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            call.application.log.error("Error creating Annex A session", e)
+            call.respondJsonError(HttpStatusCode.InternalServerError, "Internal server error")
+        }
+    }
+
+    get("/api/annex-a/sessions/{id}/poll") {
+        try {
+            val sessionId = call.parameters["id"]
+                ?: throw AnnexARelayException(HttpStatusCode.BadRequest, "Missing session id")
+            val token = extractBearerToken(call)
+            val message = annexARelayService.pollForWalletMessage(sessionId, token)
+            if (message == null) {
+                call.respond(HttpStatusCode.NoContent)
+            } else {
+                call.respondText(
+                    Json.encodeToString(AnnexAWalletMessageResponse.serializer(), message),
+                    ContentType.Application.Json,
+                    HttpStatusCode.OK,
+                )
+            }
+        } catch (e: AnnexARelayException) {
+            call.respondJsonError(e.status, e.message)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            call.application.log.error("Error polling Annex A session", e)
+            call.respondJsonError(HttpStatusCode.InternalServerError, "Internal server error")
+        }
+    }
+
+    post("/api/annex-a/sessions/{id}/reply") {
+        try {
+            val sessionId = call.parameters["id"]
+                ?: throw AnnexARelayException(HttpStatusCode.BadRequest, "Missing session id")
+            val token = extractBearerToken(call)
+            val bodyBytes = when (val res = readBoundedBody(call, MAX_ANNEX_A_REPLY_JSON_BYTES)) {
+                is BoundedBodyResult.Ok -> res.bytes
+                is BoundedBodyResult.Error -> {
+                    call.respondJsonError(res.status, res.message)
+                    return@post
+                }
+            }
+            val req = Json.decodeFromString(AnnexAReplyRequest.serializer(), bodyBytes.toString(Charsets.UTF_8))
+            val payloadBytes = annexARelayService.decodeReplyPayload(req.payloadBase64Url)
+            annexARelayService.submitBrowserReply(sessionId, token, req.step, payloadBytes)
+            call.respond(HttpStatusCode.NoContent)
+        } catch (e: AnnexARelayException) {
+            call.respondJsonError(e.status, e.message)
+        } catch (e: SerializationException) {
+            call.respondJsonError(HttpStatusCode.BadRequest, "Invalid JSON request body")
+        } catch (e: IllegalArgumentException) {
+            call.respondJsonError(HttpStatusCode.BadRequest, e.message ?: "Invalid request")
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            call.application.log.error("Error submitting Annex A reply", e)
+            call.respondJsonError(HttpStatusCode.InternalServerError, "Internal server error")
+        }
+    }
+
+    delete("/api/annex-a/sessions/{id}") {
+        try {
+            val sessionId = call.parameters["id"]
+                ?: throw AnnexARelayException(HttpStatusCode.BadRequest, "Missing session id")
+            val token = extractBearerToken(call)
+            annexARelayService.deleteSession(sessionId, token)
+            call.respond(HttpStatusCode.NoContent)
+        } catch (e: AnnexARelayException) {
+            call.respondJsonError(e.status, e.message)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            call.application.log.error("Error deleting Annex A session", e)
+            call.respondJsonError(HttpStatusCode.InternalServerError, "Internal server error")
+        }
+    }
+
+    post("/api/annex-a/s/{id}") {
+        try {
+            val sessionId = call.parameters["id"]
+                ?: throw AnnexARelayException(HttpStatusCode.BadRequest, "Missing session id")
+            val maxBodyBytes = annexARelayService.expectedMaxWalletBodyBytes(sessionId)
+            val bodyBytes = when (val res = readBoundedBody(call, maxBodyBytes)) {
+                is BoundedBodyResult.Ok -> res.bytes
+                is BoundedBodyResult.Error -> {
+                    call.respondJsonError(res.status, res.message)
+                    return@post
+                }
+            }
+            val replyBytes = annexARelayService.handleWalletPost(sessionId, bodyBytes)
+            call.respondBytes(replyBytes, ContentTypeCbor, HttpStatusCode.OK)
+        } catch (e: AnnexARelayException) {
+            call.respondJsonError(e.status, e.message)
+        } catch (e: IllegalArgumentException) {
+            call.respondJsonError(HttpStatusCode.BadRequest, e.message ?: "Invalid request")
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            call.application.log.error("Error relaying wallet Annex A message", e)
+            call.respondJsonError(HttpStatusCode.InternalServerError, "Internal server error")
+        }
+    }
+}
+
 internal fun Application.configureShortLinkRouting(
     store: ShortLinkStore,
     trustedProxies: Set<String> = parseTrustedProxies(System.getenv("TRUSTED_PROXIES")),
     enableSpaStatic: Boolean = true,
 ) {
-    install(CallLogging)
+    if (pluginOrNull(CallLogging) == null) {
+        install(CallLogging)
+    }
     routing {
-        post("/api/shorten") {
-            try {
-                val contentLength = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-                if (contentLength != null) {
-                    if (contentLength < 0L) {
-                        call.respondText(
-                            Json.encodeToString(
-                                ErrorResponse.serializer(),
-                                ErrorResponse("Invalid Content-Length header")
-                            ),
-                            ContentType.Application.Json,
-                            HttpStatusCode.BadRequest
-                        )
-                        return@post
-                    }
-                    if (contentLength > MAX_SHORTEN_BODY_BYTES) {
-                        call.respondText(
-                            Json.encodeToString(
-                                ErrorResponse.serializer(),
-                                ErrorResponse("Request body too large")
-                            ),
-                            ContentType.Application.Json,
-                            HttpStatusCode.PayloadTooLarge
-                        )
-                        return@post
-                    }
-                }
-
-                val channel = call.receiveChannel()
-                val buffer = ByteArray(8192)
-                val bodyOut = ByteArrayOutputStream()
-                while (!channel.isClosedForRead) {
-                    val read = channel.readAvailable(buffer, 0, buffer.size)
-                    if (read == -1) {
-                        break
-                    }
-                    if (read > 0) {
-                        if (bodyOut.size() + read > MAX_SHORTEN_BODY_BYTES) {
-                            call.respondText(
-                                Json.encodeToString(
-                                    ErrorResponse.serializer(),
-                                    ErrorResponse("Request body too large")
-                                ),
-                                ContentType.Application.Json,
-                                HttpStatusCode.PayloadTooLarge
-                            )
-                            return@post
-                        }
-                        bodyOut.write(buffer, 0, read)
-                    }
-                }
-
-                val bodyText = bodyOut.toString(Charsets.UTF_8)
-                val jsonElement = Json.parseToJsonElement(bodyText)
-                val jsonObject = jsonElement as? JsonObject
-                    ?: throw IllegalArgumentException("Expected JSON object")
-                val pathPrimitive = jsonObject["path"] as? JsonPrimitive
-                if (pathPrimitive == null || !pathPrimitive.isString || pathPrimitive.content.isEmpty()) {
-                    call.respondText(
-                        Json.encodeToString(
-                            ErrorResponse.serializer(),
-                            ErrorResponse("Missing 'path' parameter")
-                        ),
-                        ContentType.Application.Json,
-                        HttpStatusCode.BadRequest
-                    )
-                    return@post
-                }
-                val path = pathPrimitive.content
-
-                val clientIp = resolveClientIp(
-                    remoteHost = call.request.origin.remoteHost,
-                    xForwardedFor = call.request.headers["X-Forwarded-For"],
-                    trustedProxies = trustedProxies
-                )
-
-                val code = store.createShortLink(path, clientIp)
-                call.respondText(
-                    Json.encodeToString(ShortenResponse.serializer(), ShortenResponse(code)),
-                    ContentType.Application.Json,
-                    HttpStatusCode.OK
-                )
-            } catch (e: RateLimitExceededException) {
-                call.respondText(
-                    Json.encodeToString(
-                        ErrorResponse.serializer(),
-                        ErrorResponse(e.message ?: "Rate limit exceeded")
-                    ),
-                    ContentType.Application.Json,
-                    HttpStatusCode.TooManyRequests
-                )
-            } catch (e: SerializationException) {
-                call.respondText(
-                    Json.encodeToString(
-                        ErrorResponse.serializer(),
-                        ErrorResponse("Invalid JSON request body")
-                    ),
-                    ContentType.Application.Json,
-                    HttpStatusCode.BadRequest
-                )
-            } catch (e: IllegalArgumentException) {
-                call.respondText(
-                    Json.encodeToString(
-                        ErrorResponse.serializer(),
-                        ErrorResponse(e.message ?: "Invalid request")
-                    ),
-                    ContentType.Application.Json,
-                    HttpStatusCode.BadRequest
-                )
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                call.application.log.error("Error handling /api/shorten", e)
-                call.respondText(
-                    Json.encodeToString(
-                        ErrorResponse.serializer(),
-                        ErrorResponse("Internal server error")
-                    ),
-                    ContentType.Application.Json,
-                    HttpStatusCode.InternalServerError
-                )
+        configureShortLinkEndpoints(store = store, trustedProxies = trustedProxies)
+        if (enableSpaStatic) {
+            singlePageApplication {
+                useResources = true
+                filesPath = "static"
+                defaultPage = "index.html"
             }
         }
+    }
+}
 
-        get("/s/{code}") {
-            val code = call.parameters["code"]
-            val record = code?.let { store.getShortLink(it) }
-            if (record != null && ShortLinkStore.isValidShortLinkPath(record.path)) {
-                call.respondRedirect(record.path)
-            } else {
-                call.respondRedirect("/")
-            }
-        }
+internal fun Application.configureReaderCaRouting(
+    readerCaService: ReaderCaService,
+    trustedProxies: Set<String> = parseTrustedProxies(System.getenv("TRUSTED_PROXIES")),
+) {
+    if (pluginOrNull(CallLogging) == null) {
+        install(CallLogging)
+    }
+    routing {
+        configureReaderCaEndpoints(readerCaService = readerCaService, trustedProxies = trustedProxies)
+    }
+}
 
+internal fun Application.configureAnnexARelayRouting(
+    annexARelayService: AnnexARelayService,
+    trustedProxies: Set<String> = parseTrustedProxies(System.getenv("TRUSTED_PROXIES")),
+) {
+    if (pluginOrNull(CallLogging) == null) {
+        install(CallLogging)
+    }
+    routing {
+        configureAnnexARelayEndpoints(annexARelayService = annexARelayService, trustedProxies = trustedProxies)
+    }
+}
+
+internal fun Application.configureToolsRouting(
+    store: ShortLinkStore,
+    readerCaService: ReaderCaService,
+    annexARelayService: AnnexARelayService,
+    trustedProxies: Set<String> = parseTrustedProxies(System.getenv("TRUSTED_PROXIES")),
+    enableSpaStatic: Boolean = true,
+) {
+    if (pluginOrNull(CallLogging) == null) {
+        install(CallLogging)
+    }
+    routing {
+        configureShortLinkEndpoints(store = store, trustedProxies = trustedProxies)
+        configureReaderCaEndpoints(readerCaService = readerCaService, trustedProxies = trustedProxies)
+        configureAnnexARelayEndpoints(annexARelayService = annexARelayService, trustedProxies = trustedProxies)
         if (enableSpaStatic) {
             singlePageApplication {
                 useResources = true
@@ -223,10 +492,20 @@ object Main {
     fun main(args: Array<String>) {
         val port = System.getenv("PORT")?.toInt() ?: 8012
         println("Starting multipaz-tools server on port $port...")
-        val store = runBlocking { ShortLinkStore.createDefault() }
+        val (store, readerCaService) = runBlocking {
+            Pair(
+                ShortLinkStore.createDefault(),
+                ReaderCaService.createDefault(),
+            )
+        }
+        val annexARelayService = AnnexARelayService()
 
         val server = embeddedServer(Netty, port = port, host = "0.0.0.0") {
-            configureShortLinkRouting(store = store)
+            configureToolsRouting(
+                store = store,
+                readerCaService = readerCaService,
+                annexARelayService = annexARelayService,
+            )
         }
         server.start(wait = true)
     }

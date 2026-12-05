@@ -27,7 +27,12 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
 import org.multipaz.crypto.EcPrivateKey
-import org.multipaz.crypto.EcPublicKey
+import org.multipaz.crypto.HybridKemPrivateKey
+import org.multipaz.crypto.HybridPrivateKey
+import org.multipaz.crypto.MlDsaPrivateKey
+import org.multipaz.crypto.MlKemPrivateKey
+import org.multipaz.crypto.PrivateKey
+import org.multipaz.crypto.RsaPrivateKey
 import org.multipaz.crypto.Pkcs12
 import org.multipaz.crypto.Pkcs12WrongPassphraseException
 import org.multipaz.crypto.X509Cert
@@ -57,7 +62,7 @@ import web.html.InputType
 import web.url.URL
 
 private data class DecodedPkcs12Data(
-    val privateKey: EcPrivateKey,
+    val privateKey: PrivateKey,
     val certs: List<X509Cert>,
     val jwkPub: String,
     val cosePub: String,
@@ -284,7 +289,15 @@ val Pkcs12DecoderComponent: FC<Props> = FC {
                                     borderRadius = 20.px
                                     border = Border(1.px, LineStyle.solid, Color("#6b21a8"))
                                 }
-                                +"Curve: ${data.privateKey.curve.name}"
+                                val keyLabel = when (val pk = data.privateKey) {
+                                    is EcPrivateKey -> "Curve: ${pk.curve.name}"
+                                    is RsaPrivateKey -> "RSA: ${pk.publicKey.modulus.size * 8} bits"
+                                    is MlDsaPrivateKey -> "Algorithm: ${pk.algorithm.name}"
+                                    is HybridPrivateKey -> "Algorithm: ${pk.algorithm.name}"
+                                    is MlKemPrivateKey -> "Algorithm: ${pk.algorithm.name}"
+                                    is HybridKemPrivateKey -> "Algorithm: ${pk.algorithm.name}"
+                                }
+                                +keyLabel
                             }
                             span {
                                 css {

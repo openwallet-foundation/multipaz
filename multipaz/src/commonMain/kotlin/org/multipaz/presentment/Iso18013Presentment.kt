@@ -412,11 +412,15 @@ private class Iso18013PresentmentSession(
                     transport.markResponsePending()
                 }
 
+                val effectiveKeyAgreementPossible = activeEReaderKey?.publicKey?.curve?.let { readerCurve ->
+                    keyAgreementPossible.filter { it == readerCurve }
+                } ?: emptyList()
+
                 val consentStartTime = Clock.System.now()
                 val selection = mdocPresentmentObtainConsent(
                     deviceRequest = deviceRequest,
                     source = source,
-                    keyAgreementPossible = keyAgreementPossible,
+                    keyAgreementPossible = effectiveKeyAgreementPossible,
                     requesterAppId = null,
                     requesterOrigin = null,
                     preselectedDocuments = preselectedDocuments,
