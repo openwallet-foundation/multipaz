@@ -84,7 +84,8 @@ struct DocumentScreen: View {
                                                 document: documentInfo.document,
                                                 authorizationData: authorizationData!,
                                                 clientPreferences: viewModel.provisioningSupport.getOpenID4VCIClientPreferences(),
-                                                backend: viewModel.provisioningSupport.getOpenID4VCIBackend()
+                                                backend: viewModel.provisioningSupport.getOpenID4VCIBackend(),
+                                                force: false
                                             )
                                         } catch {
                                             print("Error refreshing: \(error)")

@@ -308,6 +308,8 @@ abstract class Credential {
      * this method.
      *
      * @param issuerProvidedAuthenticationData the issuer-provided static authentication data.
+     * @param replaceExisting whether to delete the credential this one replaces immediately. If
+     *  false, call [finishReplacement] after the new credential has been committed.
      */
     open suspend fun certify(issuerProvidedAuthenticationData: ByteString) {
         check(!isCertified) { "Credential is already certified" }

@@ -26,6 +26,7 @@ internal data class IssuerConfiguration(
     val url: String,
     val nonceEndpoint: String?,
     val credentialEndpoint: String,
+    val notificationEndpoint: String?,
     val provisioningMetadata: ProvisioningMetadata,
     val authorizationServerUrls: List<String>,
     val credentialConfigurations: Map<String, CredentialConfiguration>,
@@ -154,6 +155,10 @@ internal data class IssuerConfiguration(
             nonceEndpoint?.let { validateHttpsUrl(it, "Issuer metadata 'nonce_endpoint'") }
             val credentialEndpoint = credentialMetadata.string("credential_endpoint")
             validateHttpsUrl(credentialEndpoint, "Issuer metadata 'credential_endpoint'")
+            val notificationEndpoint = credentialMetadata.stringOrNull("notification_endpoint")
+            notificationEndpoint?.let {
+                validateHttpsUrl(it, "Issuer metadata 'notification_endpoint'")
+            }
             val credentials = mutableMapOf<String, CredentialMetadata>()
             val credentialConfigurations = mutableMapOf<String, CredentialConfiguration>()
             val displayElements = mutableMapOf<String, JsonObject>()
@@ -209,6 +214,7 @@ internal data class IssuerConfiguration(
                 url = url,
                 nonceEndpoint = nonceEndpoint,
                 credentialEndpoint = credentialEndpoint,
+                notificationEndpoint = notificationEndpoint,
                 provisioningMetadata = provisioningMetadata,
                 authorizationServerUrls = authorizationServerUrls,
                 credentialConfigurations = credentialConfigurations.toMap(),
