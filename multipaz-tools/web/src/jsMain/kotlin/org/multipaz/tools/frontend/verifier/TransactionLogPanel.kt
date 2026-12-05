@@ -53,7 +53,7 @@ external interface TransactionLogPanelProps : Props {
 
 val TransactionLogPanel: FC<TransactionLogPanelProps> = FC { props ->
     var searchText by useState("")
-    var transportFilter by useState("all") // "all" | "annex_c" | "annex_a"
+    var transportFilter by useState("all") // "all" | "annex_c" | "annex_a" | "proximity_ble_reader_qr"
     var statusFilter by useState("all") // "all" | "success" | "error"
 
     val q = searchText.trim().lowercase()
@@ -178,7 +178,12 @@ val TransactionLogPanel: FC<TransactionLogPanelProps> = FC { props ->
             css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap; justifyContent = JustifyContent.spaceBetween }
             div {
                 css { display = Display.flex; gap = 4.px }
-                listOf("all" to "All", "annex_c" to "Annex C", "annex_a" to "Annex A").forEach { (id, label) ->
+                listOf(
+                    "all" to "All",
+                    "annex_c" to "Annex C",
+                    "annex_a" to "Annex A",
+                    "proximity_ble_reader_qr" to "BLE QR",
+                ).forEach { (id, label) ->
                     val active = transportFilter == id
                     button {
                         css {
@@ -238,7 +243,7 @@ val TransactionLogPanel: FC<TransactionLogPanelProps> = FC { props ->
                         fontSize = 12.px
                     }
                     +if (props.entries.isEmpty()) {
-                        "No transactions recorded yet. Invoke an Annex C or Annex A request to see results here."
+                        "No transactions recorded yet. Invoke an Annex C, Annex A, or Proximity BLE request to see results here."
                     } else {
                         "No log entries match your current filter."
                     }
@@ -274,14 +279,24 @@ val TransactionLogPanel: FC<TransactionLogPanelProps> = FC { props ->
                             css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap; alignItems = AlignItems.center }
                             span {
                                 css {
-                                    background = Color(if (entry.transport == "annex_c") "#312e81" else "#1e3a8a")
+                                    background = Color(
+                                        when (entry.transport) {
+                                            "annex_c" -> "#312e81"
+                                            "proximity_ble_reader_qr" -> "#065f46"
+                                            else -> "#1e3a8a"
+                                        }
+                                    )
                                     color = Color("#e0e7ff")
                                     padding = Padding(2.px, 6.px)
                                     borderRadius = 4.px
                                     fontSize = 10.px
                                     fontWeight = FontWeight.bold
                                 }
-                                +if (entry.transport == "annex_c") "ANNEX C" else "ANNEX A"
+                                +when (entry.transport) {
+                                    "annex_c" -> "ANNEX C"
+                                    "proximity_ble_reader_qr" -> "BLE QR"
+                                    else -> "ANNEX A"
+                                }
                             }
                             span {
                                 css {

@@ -34,15 +34,18 @@ import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.documenttype.MultiDocumentCannedRequest
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
+import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.engagement.buildReaderEngagement
 import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.response.DeviceResponse
+import org.multipaz.mdoc.transport.DEFAULT_WEB_BLE_MAX_WRITE_SIZE
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.tools.frontend.ShortLinkModalComponent
 import org.multipaz.tools.frontend.getUrlHashPayload
 import org.multipaz.tools.frontend.mainScope
 import org.multipaz.trustmanagement.TrustEntry
+import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
@@ -127,6 +130,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
     var nonceHex by useState { Random.nextBytes(32).toHex() }
     var hpkePrivateKey by useState<EcPrivateKey?>(null)
     var annexAScheme by useState("mdoc")
+    var bleMaxWriteSize by useState(DEFAULT_WEB_BLE_MAX_WRITE_SIZE)
 
     // Live preview outputs
     var previewDeviceRequest by useState<DataItem?>(null)
@@ -149,6 +153,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
     var showKeysModal by useState(false)
     var showTrustedIssuersModal by useState(false)
     var showAnnexAModal by useState(false)
+    var showProximityBleModal by useState(false)
     var showShortLinkModal by useState(false)
     var shortLinkTargetPath by useState("/verifier")
 
@@ -345,29 +350,52 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         var cancelled = false
         val job = mainScope.launch {
             try {
-                val (transcript, b64EncInfo, sampleRePair) = if (transport == VerifierTransport.ANNEX_C) {
-                    val key = hpkePrivateKey ?: Crypto.createEcPrivateKey(EcCurve.P256).also {
-                        if (!cancelled) hpkePrivateKey = it
+                val (transcript, b64EncInfo, sampleRePair) = when (transport) {
+                    VerifierTransport.ANNEX_C -> {
+                        val key = hpkePrivateKey ?: Crypto.createEcPrivateKey(EcCurve.P256).also {
+                            if (!cancelled) hpkePrivateKey = it
+                        }
+                        val ctx = computeAnnexCSessionContext(key, nonceHex, origin)
+                        Triple(ctx.second, ctx.third, null to "")
                     }
-                    val ctx = computeAnnexCSessionContext(key, nonceHex, origin)
-                    Triple(ctx.second, ctx.third, null to "")
-                } else {
-                    val key = hpkePrivateKey ?: Crypto.createEcPrivateKey(EcCurve.P256).also {
-                        if (!cancelled) hpkePrivateKey = it
+                    VerifierTransport.ANNEX_A -> {
+                        val key = hpkePrivateKey ?: Crypto.createEcPrivateKey(EcCurve.P256).also {
+                            if (!cancelled) hpkePrivateKey = it
+                        }
+                        val sampleEngagement = buildReaderEngagement(eReaderKey = key.publicKey) {
+                            addConnectionMethod(
+                                MdocConnectionMethod.Http(uri = "${window.location.origin}/api/annex-a/s/<session-id>")
+                            )
+                        }
+                        val reItem = sampleEngagement.toDataItem()
+                        val reHex = Cbor.encode(reItem).toHex()
+                        val synthetic = buildCborArray {
+                            add(Simple.NULL)
+                            add(Simple.NULL)
+                            add("annex-a-preview")
+                        }
+                        Triple(synthetic, "", reItem to reHex)
                     }
-                    val sampleEngagement = buildReaderEngagement(eReaderKey = key.publicKey) {
-                        addConnectionMethod(
-                            MdocConnectionMethod.Http(uri = "${window.location.origin}/api/annex-a/s/<session-id>")
-                        )
+                    VerifierTransport.PROXIMITY_BLE_READER_QR -> {
+                        val key = hpkePrivateKey ?: Crypto.createEcPrivateKey(EcCurve.P256).also {
+                            if (!cancelled) hpkePrivateKey = it
+                        }
+                        val sampleUuid = UUID.fromString("00000000-0000-4000-8000-000000000000")
+                        val sampleEngagement = buildReaderEngagement(
+                            eReaderKey = key.publicKey,
+                            version = "1.1",
+                        ) {
+                            addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = sampleUuid))
+                        }
+                        val reItem = sampleEngagement.toDataItem(MdocEngagementType.READER_QR)
+                        val reHex = Cbor.encode(reItem).toHex()
+                        val synthetic = buildCborArray {
+                            add(Simple.NULL)
+                            add(Simple.NULL)
+                            add("ble-reader-qr-preview")
+                        }
+                        Triple(synthetic, "", reItem to reHex)
                     }
-                    val reItem = sampleEngagement.toDataItem()
-                    val reHex = Cbor.encode(reItem).toHex()
-                    val synthetic = buildCborArray {
-                        add(Simple.NULL)
-                        add(Simple.NULL)
-                        add("annex-a-preview")
-                    }
-                    Triple(synthetic, "", reItem to reHex)
                 }
 
                 val built = buildSignedDeviceRequest(
@@ -814,7 +842,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                 }
             }
             currentResult = VerifierResponseResult(
-                transport = if (entry.transport == "annex_a") VerifierTransport.ANNEX_A else VerifierTransport.ANNEX_C,
+                transport = verifierTransportFromId(entry.transport),
                 timestampEpochMs = entry.timestampEpochMs,
                 title = entry.title,
                 deviceResponse = parsedResp,
@@ -848,9 +876,11 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         openExternalTool("/x509#$payload")
     }
 
-    // Track Pending Annex A built-ins & ephemerals so step 1 reply commits consumption & rotation
+    // Track Pending Annex A & BLE built-ins & ephemerals so reply commits consumption & rotation
     var annexAPendingBuiltIns by useState<List<Pair<String, CertifiedKey>>>(emptyList())
     var annexAPendingEphemerals by useState<Set<String>>(emptySet())
+    var blePendingBuiltIns by useState<List<Pair<String, CertifiedKey>>>(emptyList())
+    var blePendingEphemerals by useState<Set<String>>(emptySet())
 
     val totalKeyCount = poolStatuses.count { it.browserSupported } + importedKeys.size + ephemeralKeys.size
 
@@ -887,7 +917,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                     }
                     p {
                         css { fontSize = 13.px; color = Color(VerifierColors.SLATE_400); marginTop = 4.px }
-                        +"Interactive ISO/IEC 18013-5 DeviceRequest & DeviceResponse verifier over ISO/IEC 18013-7 Annex C (W3C DC API) and ISO/IEC 18013-7 Annex A (URI Scheme)."
+                        +"Interactive ISO/IEC 18013-5 DeviceRequest & DeviceResponse verifier over ISO/IEC 18013-7 Annex C (W3C DC API), ISO/IEC 18013-7 Annex A (URI Scheme), and ISO/IEC 18013-5 Proximity BLE (Reader QR)."
                     }
                 }
 
@@ -1028,6 +1058,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                         this.nonceHex = nonceHex
                         this.hpkePrivateKey = hpkePrivateKey
                         this.annexAScheme = annexAScheme
+                        this.bleMaxWriteSize = bleMaxWriteSize
                         this.previewDeviceRequest = previewDeviceRequest
                         this.previewW3cJson = previewW3cJson
                         this.previewDevReqHex = previewDevReqHex
@@ -1049,12 +1080,19 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                             }
                         }
                         this.onChangeAnnexAScheme = { annexAScheme = it }
+                        this.onChangeBleMaxWriteSize = { bleMaxWriteSize = it }
                         this.onInvokeAnnexC = { handleInvokeAnnexC() }
                         this.onInvokeAnnexA = {
                             invokeError = ""
                             annexAPendingBuiltIns = emptyList()
                             annexAPendingEphemerals = emptySet()
                             showAnnexAModal = true
+                        }
+                        this.onInvokeProximityBle = {
+                            invokeError = ""
+                            blePendingBuiltIns = emptyList()
+                            blePendingEphemerals = emptySet()
+                            showProximityBleModal = true
                         }
                         this.onManualDecryptAnnexC = { respObj -> handleManualDecryptAnnexC(respObj) }
                         this.onShareTemplate = {
@@ -1261,6 +1299,52 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         }
         this.onClose = {
             showAnnexAModal = false
+        }
+        this.onOpenInParser = { path -> openExternalTool(path) }
+    }
+
+    ProximityBleReaderQrModal {
+        this.isOpen = showProximityBleModal
+        this.bleMaxWriteSize = bleMaxWriteSize
+        this.config = config
+        this.allZkSpecs = longfellowCircuits
+        this.docTypeRepo = docTypeRepo
+        this.resolveSigningKey = { keyRef ->
+            val builtIns = mutableListOf<Pair<String, CertifiedKey>>()
+            val ephems = mutableSetOf<String>()
+            val resolved = resolveSigningKey(
+                keyRef = keyRef,
+                allowPlaceholder = false,
+                pendingBuiltIns = builtIns,
+                usedEphemerals = ephems,
+            )
+            if (builtIns.isNotEmpty()) blePendingBuiltIns = blePendingBuiltIns + builtIns
+            if (ephems.isNotEmpty()) blePendingEphemerals = blePendingEphemerals + ephems
+            resolved
+        }
+        this.onConsumeBuiltInKeys = {
+            val rt = runtime
+            if (rt != null) {
+                blePendingBuiltIns
+                    .distinctBy { (profileId, certKey) -> profileId to certKey.alias }
+                    .forEach { (profileId, certKey) ->
+                        rt.consumeCertifiedKey(profileId, certKey)
+                    }
+                poolStatuses = rt.getPoolStatuses(serverRoots, poolErrors)
+            }
+            rotateAutoEphemeralKeys(blePendingEphemerals)
+        }
+        this.onResult = { res ->
+            showProximityBleModal = false
+            mainScope.launch {
+                recordResultAndNavigate(res)
+            }
+        }
+        this.onCancelled = {
+            showProximityBleModal = false
+        }
+        this.onClose = {
+            showProximityBleModal = false
         }
         this.onOpenInParser = { path -> openExternalTool(path) }
     }

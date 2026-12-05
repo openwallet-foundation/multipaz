@@ -1213,9 +1213,14 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         maxHeight = 280.px
                     }
                 }
-                if (res.readerEngagementUri.contains("://")) {
+                if (res.readerEngagementUri.contains("://") || res.readerEngagementUri.startsWith("mdoc:")) {
                     val reText = try {
-                        val rawBytes = res.readerEngagementUri.substringAfter("://").fromBase64Url()
+                        val b64Payload = if (res.readerEngagementUri.contains("://")) {
+                            res.readerEngagementUri.substringAfter("://")
+                        } else {
+                            res.readerEngagementUri.removePrefix("mdoc:")
+                        }
+                        val rawBytes = b64Payload.fromBase64Url()
                         Cdn.encode(Cbor.decode(rawBytes), CdnGeneratorOptions.Pretty)
                     } catch (e: Throwable) {
                         "Failed to render ReaderEngagement CDN: ${e.message}"
@@ -1271,7 +1276,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                     "SessionTranscript CBOR Hex" to res.rawSessionTranscriptHex,
                     "EncryptionInfo CBOR Hex" to res.rawEncryptionInfoHex,
                     "W3C DC API Request JSON" to res.rawW3cJson,
-                    "Annex A ReaderEngagement URI" to res.readerEngagementUri,
+                    (if (res.transport == VerifierTransport.PROXIMITY_BLE_READER_QR) "Proximity Reader QR URI" else "Annex A ReaderEngagement URI") to res.readerEngagementUri,
                 ).filter { it.second.isNotEmpty() }.forEach { (labelText, valueText) ->
                     div {
                         key = labelText

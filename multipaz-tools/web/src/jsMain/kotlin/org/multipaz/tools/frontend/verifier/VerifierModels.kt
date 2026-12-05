@@ -95,7 +95,11 @@ enum class VerifierStep {
 enum class VerifierTransport(val id: String, val label: String) {
     ANNEX_C("annex_c", "Annex C (W3C DC API)"),
     ANNEX_A("annex_a", "Annex A (URI Scheme)"),
+    PROXIMITY_BLE_READER_QR("proximity_ble_reader_qr", "Proximity BLE (Reader QR)"),
 }
+
+fun verifierTransportFromId(id: String): VerifierTransport =
+    VerifierTransport.entries.find { it.id == id } ?: VerifierTransport.ANNEX_C
 
 /**
  * UI theme palette matching tools.multipaz.org dark slate conventions.
@@ -262,7 +266,7 @@ data class DeviceRequestConfig(
 data class VerifierTransactionLogEntry(
     val id: String,
     val timestampEpochMs: Long,
-    val transport: String, // "annex_c" | "annex_a"
+    val transport: String, // "annex_c" | "annex_a" | "proximity_ble_reader_qr"
     val title: String,
     val docTypes: List<String>,
     val status: String, // "success" | "error" | "cancelled"
