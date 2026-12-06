@@ -48,28 +48,31 @@ import web.file.FileReader
 import web.html.InputType
 import web.cssom.*
 
+private const val MAX_SDJWT_FILE_BYTES = 5L * 1024 * 1024
+
 val SdJwtInspectorComponent = FC {
     var rawInput by useState("")
     var parsedSdJwt by useState<SdJwt?>(null)
     var parsedSdJwtKb by useState<SdJwtKb?>(null)
     var processedPayload by useState<JsonObject?>(null)
+    var processedPayloadVerified by useState(false)
     var parseError by useState("")
 
-    suspend fun calculateProcessedPayload(sdjwt: SdJwt): JsonObject? {
+    suspend fun calculateProcessedPayload(sdjwt: SdJwt): Pair<JsonObject, Boolean>? {
         val issuerKey = sdjwt.x5c?.certificates?.firstOrNull()?.publicKey
         return if (issuerKey != null) {
             try {
-                sdjwt.verify(issuerKey = issuerKey)
+                sdjwt.verify(issuerKey = issuerKey) to true
             } catch (_: Throwable) {
                 try {
-                    sdjwt.parseUnverifiedClaims()
+                    sdjwt.parseUnverifiedClaims() to false
                 } catch (_: Throwable) {
                     null
                 }
             }
         } else {
             try {
-                sdjwt.parseUnverifiedClaims()
+                sdjwt.parseUnverifiedClaims() to false
             } catch (_: Throwable) {
                 null
             }
@@ -99,7 +102,9 @@ val SdJwtInspectorComponent = FC {
                         val sdJwtKb = SdJwtKb.fromCompactSerialization(token)
                         parsedSdJwtKb = sdJwtKb
                         parsedSdJwt = sdJwtKb.sdJwt
-                        processedPayload = calculateProcessedPayload(sdJwtKb.sdJwt)
+                        val resultPair = calculateProcessedPayload(sdJwtKb.sdJwt)
+                        processedPayload = resultPair?.first
+                        processedPayloadVerified = resultPair?.second == true
                         parseError = ""
                         updateUrlHashPayload(cleanInput)
                     } catch (e1: Throwable) {
@@ -108,7 +113,9 @@ val SdJwtInspectorComponent = FC {
                             val sdjwt = SdJwt.fromCompactSerialization("$token~")
                             parsedSdJwtKb = null
                             parsedSdJwt = sdjwt
-                            processedPayload = calculateProcessedPayload(sdjwt)
+                            val resultPair = calculateProcessedPayload(sdjwt)
+                            processedPayload = resultPair?.first
+                            processedPayloadVerified = resultPair?.second == true
                             parseError = ""
                             updateUrlHashPayload(cleanInput)
                         } catch (e2: Throwable) {
@@ -116,6 +123,7 @@ val SdJwtInspectorComponent = FC {
                             parsedSdJwtKb = null
                             parsedSdJwt = null
                             processedPayload = null
+                            processedPayloadVerified = false
                         }
                     }
                 } else {
@@ -123,7 +131,9 @@ val SdJwtInspectorComponent = FC {
                     val sdjwt = SdJwt.fromCompactSerialization(token)
                     parsedSdJwtKb = null
                     parsedSdJwt = sdjwt
-                    processedPayload = calculateProcessedPayload(sdjwt)
+                    val resultPair = calculateProcessedPayload(sdjwt)
+                    processedPayload = resultPair?.first
+                    processedPayloadVerified = resultPair?.second == true
                     parseError = ""
                     updateUrlHashPayload(cleanInput)
                 }
@@ -132,6 +142,7 @@ val SdJwtInspectorComponent = FC {
                 parsedSdJwtKb = null
                 parsedSdJwt = null
                 processedPayload = null
+                processedPayloadVerified = false
             }
         }
     }
@@ -181,6 +192,8 @@ val SdJwtInspectorComponent = FC {
                 onClick = {
                     parsedSdJwt = null
                     parsedSdJwtKb = null
+                    processedPayload = null
+                    processedPayloadVerified = false
                     parseError = ""
                     updateUrlHashPayload("")
                 }
@@ -248,6 +261,8 @@ val SdJwtInspectorComponent = FC {
                                 rawInput = ""
                                 parsedSdJwt = null
                                 parsedSdJwtKb = null
+                                processedPayload = null
+                                processedPayloadVerified = false
                                 parseError = ""
                                 updateUrlHashPayload("")
                             }
@@ -279,19 +294,28 @@ val SdJwtInspectorComponent = FC {
                                 val fileList = event.target.asDynamic().files
                                 if (fileList != null && fileList.length > 0) {
                                     val file = fileList[0].unsafeCast<File>()
-                                    val reader = FileReader()
-                                    reader.asDynamic().onload = {
-                                        val arrayBuffer = reader.result.unsafeCast<js.buffer.ArrayBuffer>()
-                                        val bytes = Int8Array(arrayBuffer).toByteArray()
-                                        val text = bytes.decodeToString()
-                                        if (text.contains(".") || text.contains("~") || text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
-                                            rawInput = text.trim()
-                                        } else {
-                                            rawInput = bytes.toHex()
+                                    if (file.size.toDouble() > MAX_SDJWT_FILE_BYTES) {
+                                        parseError = "File exceeds maximum allowed size (5 MiB)"
+                                    } else {
+                                        val reader = FileReader()
+                                        reader.asDynamic().onload = {
+                                            val arrayBuffer = reader.result.unsafeCast<js.buffer.ArrayBuffer>()
+                                            val bytes = Int8Array(arrayBuffer).toByteArray()
+                                            val text = bytes.decodeToString()
+                                            if (text.contains(".") || text.contains("~") || text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
+                                                rawInput = text.trim()
+                                            } else {
+                                                rawInput = bytes.toHex()
+                                            }
+                                            parseError = ""
                                         }
+                                        reader.asDynamic().onerror = {
+                                            parseError = "Failed to read selected file"
+                                        }
+                                        reader.readAsArrayBuffer(file)
                                     }
-                                    reader.readAsArrayBuffer(file)
                                 }
+                                event.target.asDynamic().value = ""
                             }
                         }
                     }
@@ -356,7 +380,12 @@ val SdJwtInspectorComponent = FC {
                 css {
                     marginTop = 32.px
                 }
-                renderSdJwtDetails(sdjwt, parsedSdJwtKb, processedPayload)
+                renderSdJwtDetails(
+                    sdjwt = sdjwt,
+                    parsedSdJwtKb = parsedSdJwtKb,
+                    processedPayload = processedPayload,
+                    isPayloadVerified = processedPayloadVerified,
+                )
             }
         }
     }
@@ -366,7 +395,8 @@ fun react.ChildrenBuilder.renderSdJwtDetails(
     sdjwt: SdJwt,
     parsedSdJwtKb: SdJwtKb? = null,
     processedPayload: JsonObject? = null,
-    mpzPassMetadata: MpzPassMetadata? = null
+    mpzPassMetadata: MpzPassMetadata? = null,
+    isPayloadVerified: Boolean = false,
 ) {
     div {
         css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; marginBottom = 16.px }
@@ -492,26 +522,34 @@ fun react.ChildrenBuilder.renderSdJwtDetails(
             }
         }
 
-        // Processed Payload Card (calculated via SdJwt.verify())
+        // Processed Payload Card (explicitly distinguishes x5c-verified vs unverified claims)
         processedPayload?.let { payload ->
+            val borderColor = if (isPayloadVerified) "#0284c7" else "#d97706"
+            val titleColor = if (isPayloadVerified) "#38bdf8" else "#fbbf24"
+            val bodyColor = if (isPayloadVerified) "#bae6fd" else "#fde68a"
+            val heading = if (isPayloadVerified) {
+                "Processed SD-JWT Payload (Embedded x5c Signature Checked — Issuer Not Verified Against Trust Store)"
+            } else {
+                "⚠ Unverified SD-JWT Payload (Signature Not Verified)"
+            }
             div {
                 css {
                     background = Color("#0f172a")
-                    border = Border(1.px, LineStyle.solid, Color("#059669"))
+                    border = Border(1.px, LineStyle.solid, Color(borderColor))
                     borderRadius = 8.px
                     padding = 20.px
                 }
                 h4 {
                     css {
-                        color = Color("#34d399")
+                        color = Color(titleColor)
                         fontWeight = FontWeight.bold
                         marginBottom = 12.px
                     }
-                    +"Processed SD-JWT Payload"
+                    +heading
                 }
                 pre {
                     css {
-                        color = Color("#34d399")
+                        color = Color(bodyColor)
                         fontSize = 13.px
                         fontFamily = FontFamily.monospace
                         overflowX = "auto".unsafeCast<Overflow>()
@@ -758,31 +796,7 @@ fun react.ChildrenBuilder.renderSdJwtDetails(
                             val claimValueStr = claimValRaw.removeSurrounding("\"")
 
                             val imgUri = if (claimName.equals("picture", ignoreCase = true) && claimValueStr.length > 500) {
-                                if (claimValueStr.startsWith("data:image/")) {
-                                    claimValueStr
-                                } else {
-                                    try {
-                                        val bytes = try {
-                                            claimValueStr.fromBase64()
-                                        } catch (e1: Throwable) {
-                                            try {
-                                                claimValueStr.fromBase64Url()
-                                            } catch (e2: Throwable) {
-                                                null
-                                            }
-                                        }
-
-                                        if (bytes != null && bytes.size >= 3 && (bytes[0].toInt() and 0xFF) == 0xFF && (bytes[1].toInt() and 0xFF) == 0xD8 && (bytes[2].toInt() and 0xFF) == 0xFF) {
-                                            "data:image/jpeg;base64,${bytes.toBase64()}"
-                                        } else if (bytes != null && bytes.size >= 4 && (bytes[0].toInt() and 0xFF) == 0x89 && (bytes[1].toInt() and 0xFF) == 0x50 && (bytes[2].toInt() and 0xFF) == 0x4E && (bytes[3].toInt() and 0xFF) == 0x47) {
-                                            "data:image/png;base64,${bytes.toBase64()}"
-                                        } else {
-                                            null
-                                        }
-                                    } catch (e: Throwable) {
-                                        null
-                                    }
-                                }
+                                sanitizePictureClaimUri(claimValueStr)
                             } else {
                                 null
                             }
@@ -813,4 +827,90 @@ fun react.ChildrenBuilder.renderSdJwtDetails(
             }
         }
     }
+}
+
+private const val MAX_PICTURE_CLAIM_BYTES = 5 * 1024 * 1024
+
+internal fun sanitizePictureClaimUri(claimValueStr: String): String? {
+    val trimmed = claimValueStr.trim()
+    if (trimmed.isEmpty() || trimmed.length > 7_000_000) return null
+
+    val lower = trimmed.lowercase()
+    val (expectedMime, rawB64) = if (lower.startsWith("data:")) {
+        val commaIdx = trimmed.indexOf(',')
+        if (commaIdx <= 5) return null
+        val header = lower.substring(0, commaIdx)
+        val mime = when (header) {
+            "data:image/jpeg;base64", "data:image/jpg;base64" -> "image/jpeg"
+            "data:image/png;base64" -> "image/png"
+            "data:image/webp;base64" -> "image/webp"
+            "data:image/gif;base64" -> "image/gif"
+            else -> return null
+        }
+        mime to trimmed.substring(commaIdx + 1)
+    } else {
+        null to trimmed
+    }
+
+    val compact = rawB64.replace(Regex("\\s+"), "")
+    val bytes = try {
+        compact.fromBase64()
+    } catch (_: Throwable) {
+        if (expectedMime != null) return null
+        try {
+            compact.fromBase64Url()
+        } catch (_: Throwable) {
+            return null
+        }
+    }
+    if (bytes.isEmpty() || bytes.size > MAX_PICTURE_CLAIM_BYTES) return null
+
+    val detectedMime = detectSafeRasterMime(bytes) ?: return null
+    if (expectedMime != null && detectedMime != expectedMime) return null
+    return "data:$detectedMime;base64,${bytes.toBase64()}"
+}
+
+private fun detectSafeRasterMime(bytes: ByteArray): String? {
+    if (bytes.size >= 3 &&
+        (bytes[0].toInt() and 0xFF) == 0xFF &&
+        (bytes[1].toInt() and 0xFF) == 0xD8 &&
+        (bytes[2].toInt() and 0xFF) == 0xFF
+    ) {
+        return "image/jpeg"
+    }
+    if (bytes.size >= 8 &&
+        (bytes[0].toInt() and 0xFF) == 0x89 &&
+        (bytes[1].toInt() and 0xFF) == 0x50 &&
+        (bytes[2].toInt() and 0xFF) == 0x4E &&
+        (bytes[3].toInt() and 0xFF) == 0x47 &&
+        (bytes[4].toInt() and 0xFF) == 0x0D &&
+        (bytes[5].toInt() and 0xFF) == 0x0A &&
+        (bytes[6].toInt() and 0xFF) == 0x1A &&
+        (bytes[7].toInt() and 0xFF) == 0x0A
+    ) {
+        return "image/png"
+    }
+    if (bytes.size >= 12 &&
+        bytes[0] == 'R'.code.toByte() &&
+        bytes[1] == 'I'.code.toByte() &&
+        bytes[2] == 'F'.code.toByte() &&
+        bytes[3] == 'F'.code.toByte() &&
+        bytes[8] == 'W'.code.toByte() &&
+        bytes[9] == 'E'.code.toByte() &&
+        bytes[10] == 'B'.code.toByte() &&
+        bytes[11] == 'P'.code.toByte()
+    ) {
+        return "image/webp"
+    }
+    if (bytes.size >= 6 &&
+        bytes[0] == 'G'.code.toByte() &&
+        bytes[1] == 'I'.code.toByte() &&
+        bytes[2] == 'F'.code.toByte() &&
+        bytes[3] == '8'.code.toByte() &&
+        (bytes[4] == '7'.code.toByte() || bytes[4] == '9'.code.toByte()) &&
+        bytes[5] == 'a'.code.toByte()
+    ) {
+        return "image/gif"
+    }
+    return null
 }

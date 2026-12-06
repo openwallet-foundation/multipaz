@@ -1,6 +1,7 @@
 package org.multipaz.documenttype
 
 import org.multipaz.cbor.Bstr
+import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.Tstr
@@ -14,6 +15,9 @@ import kotlinx.datetime.TimeZone
 import org.multipaz.cbor.addCborMap
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
+import org.multipaz.mdoc.request.AlternativeDataElementSet
+import org.multipaz.mdoc.request.ElementReference
+import org.multipaz.mdoc.request.buildDeviceRequestFromDcql
 import org.multipaz.documenttype.knowntypes.Aadhaar
 import org.multipaz.documenttype.knowntypes.AgeVerification
 import org.multipaz.documenttype.knowntypes.EUPersonalID
@@ -208,6 +212,35 @@ class TestDocumentTypeRepository {
             val claimSets = credWithBoth["claim_sets"]!!.jsonArray
             assertEquals(2, claimSets.size)
 
+            val devReqBoth = buildDeviceRequestFromDcql(
+                sessionTranscript = Cbor.decode(byteArrayOf(0x80.toByte())),
+                dcql = dcqlWithBoth,
+            )
+            assertEquals(
+                true,
+                devReqBoth.docRequests[0].nameSpaces[ISO_23220_5_CHV_1_NAMESPACE]
+                    ?.containsKey(ISO_23220_5_CHV_1_DATA_ELEMENT)
+            )
+            assertEquals(
+                listOf(
+                    AlternativeDataElementSet(
+                        requestedElement = ElementReference(
+                            ISO_23220_5_CHV_1_NAMESPACE,
+                            ISO_23220_5_CHV_1_DATA_ELEMENT,
+                        ),
+                        alternativeElementSets = listOf(
+                            listOf(
+                                ElementReference(
+                                    tc.portraitNamespace,
+                                    tc.portraitDataElement,
+                                )
+                            )
+                        )
+                    )
+                ),
+                devReqBoth.docRequests[0].docRequestInfo?.alternativeDataElements,
+            )
+
             val requestWithChvOnly = tc.dt.cannedRequests.find {
                 it.id == tc.chvOnlyRequestId
             }!!.mdocRequest!!
@@ -220,6 +253,20 @@ class TestDocumentTypeRepository {
                 "Document type ${tc.dt.displayName} claims size mismatch"
             )
             assertNull(credWithChvOnly["claim_sets"])
+
+            val devReqChvOnly = buildDeviceRequestFromDcql(
+                sessionTranscript = Cbor.decode(byteArrayOf(0x80.toByte())),
+                dcql = dcqlWithChvOnly,
+            )
+            assertEquals(
+                true,
+                devReqChvOnly.docRequests[0].nameSpaces[ISO_23220_5_CHV_1_NAMESPACE]
+                    ?.containsKey(ISO_23220_5_CHV_1_DATA_ELEMENT)
+            )
+            assertEquals(
+                emptyList<AlternativeDataElementSet>(),
+                devReqChvOnly.docRequests[0].docRequestInfo?.alternativeDataElements.orEmpty(),
+            )
         }
     }
 

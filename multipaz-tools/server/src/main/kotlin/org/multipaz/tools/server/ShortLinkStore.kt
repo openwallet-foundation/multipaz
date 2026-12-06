@@ -210,35 +210,120 @@ class ShortLinkStore private constructor(
             supportExpiration = false
         )
 
+        private val DISALLOWED_SHORTLINK_ROUTE_PREFIXES = setOf(
+            "/pkcs12",
+            "/pkcs12-decode",
+            "/p12",
+            "/key-decoder",
+            "/keydecoder",
+        )
+
+        private fun hexDigitValue(c: Char): Int = when (c) {
+            in '0'..'9' -> c - '0'
+            in 'a'..'f' -> c - 'a' + 10
+            in 'A'..'F' -> c - 'A' + 10
+            else -> -1
+        }
+
+        private fun decodePercentOnce(input: String): String? {
+            if ('%' !in input) return input
+            val sb = StringBuilder(input.length)
+            val byteBuf = mutableListOf<Byte>()
+            var i = 0
+            while (i < input.length) {
+                if (input[i] == '%') {
+                    if (i + 2 >= input.length) return null
+                    val hi = hexDigitValue(input[i + 1])
+                    val lo = hexDigitValue(input[i + 2])
+                    if (hi < 0 || lo < 0) return null
+                    byteBuf.add(((hi shl 4) or lo).toByte())
+                    i += 3
+                } else {
+                    if (byteBuf.isNotEmpty()) {
+                        sb.append(byteBuf.toByteArray().decodeToString())
+                        byteBuf.clear()
+                    }
+                    sb.append(input[i])
+                    i++
+                }
+            }
+            if (byteBuf.isNotEmpty()) {
+                sb.append(byteBuf.toByteArray().decodeToString())
+            }
+            return sb.toString()
+        }
+
+        private fun decodePercentEscapes(input: String): String? {
+            var current = input
+            repeat(3) {
+                val decoded = decodePercentOnce(current) ?: return null
+                if (decoded.any { it.code < 0x20 || it.code == 0x7F || it == '\\' }) {
+                    return null
+                }
+                if (decoded == current) {
+                    return current
+                }
+                current = decoded
+            }
+            if ('%' in current) {
+                return null
+            }
+            return current
+        }
+
+        private fun normalizeRouteSegments(route: String): String {
+            val stack = ArrayDeque<String>()
+            for (segment in route.split('/')) {
+                when (segment) {
+                    "", "." -> Unit
+                    ".." -> if (stack.isNotEmpty()) stack.removeLast()
+                    else -> stack.addLast(segment)
+                }
+            }
+            return "/" + stack.joinToString("/").lowercase()
+        }
+
+        private fun isDisallowedRoute(path: String): Boolean {
+            val endIdx = path.indexOfAny(charArrayOf('?', '#')).let { if (it >= 0) it else path.length }
+            val rawRoute = path.substring(0, endIdx)
+            val rawNorm = normalizeRouteSegments(rawRoute)
+            val decoded = decodePercentEscapes(rawRoute) ?: return true
+            if (decoded.startsWith("//")) {
+                return true
+            }
+            val decodedNorm = normalizeRouteSegments(decoded)
+            return listOf(rawNorm, decodedNorm).any { candidate ->
+                candidate in DISALLOWED_SHORTLINK_ROUTE_PREFIXES ||
+                    DISALLOWED_SHORTLINK_ROUTE_PREFIXES.any { prefix -> candidate.startsWith("$prefix/") }
+            }
+        }
+
+        private fun validatePathError(path: String): String? {
+            if (path.isEmpty() || !path.startsWith("/")) {
+                return "Invalid path: must start with '/'"
+            }
+            if (path.length > MAX_PATH_LENGTH) {
+                return "Path exceeds maximum allowed size of 256 kB"
+            }
+            if (path.startsWith("//") || path.contains('\\')) {
+                return "Invalid path: protocol-relative or backslash paths are not allowed"
+            }
+            if (path.any { it.code < 0x20 || it.code == 0x7F }) {
+                return "Invalid path: control characters are not allowed"
+            }
+            if (isDisallowedRoute(path)) {
+                return "Invalid path: sensitive key/PKCS#12 routes cannot be shortened"
+            }
+            return null
+        }
+
         /**
          * Returns `true` iff [path] is a safe relative application path starting with a single `/`.
          */
-        fun isValidShortLinkPath(path: String): Boolean {
-            if (path.isEmpty() || !path.startsWith("/") || path.length > MAX_PATH_LENGTH) {
-                return false
-            }
-            if (path.startsWith("//") || path.contains('\\')) {
-                return false
-            }
-            if (path.any { it.code < 0x20 || it.code == 0x7F }) {
-                return false
-            }
-            return true
-        }
+        fun isValidShortLinkPath(path: String): Boolean = validatePathError(path) == null
 
         private fun requireValidShortLinkPath(path: String) {
-            require(path.isNotEmpty() && path.startsWith("/")) {
-                "Invalid path: must start with '/'"
-            }
-            require(path.length <= MAX_PATH_LENGTH) {
-                "Path exceeds maximum allowed size of 256 kB"
-            }
-            require(!path.startsWith("//") && !path.contains('\\')) {
-                "Invalid path: protocol-relative or backslash paths are not allowed"
-            }
-            require(path.none { it.code < 0x20 || it.code == 0x7F }) {
-                "Invalid path: control characters are not allowed"
-            }
+            validatePathError(path)?.let { throw IllegalArgumentException(it) }
         }
 
         /**

@@ -25,6 +25,7 @@ import org.multipaz.storage.StorageTableSpec
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -342,6 +343,71 @@ class ShortLinkServerTest {
         val errorBody = internalErrorResp.bodyAsText()
         assertEquals("""{"error":"Internal server error"}""", errorBody)
         assertTrue("secret-internal-sqlite-error" !in errorBody)
+    }
+
+    @Test
+    fun testSensitiveKeyAndPkcs12RoutesRejectedAndSecurityHeadersSent() = testApplication {
+        val clock = MutableClock(Instant.fromEpochSeconds(1_700_000_000L))
+        val storage = EphemeralStorage(clock = clock)
+        val store = ShortLinkStore.create(storage = storage, clock = clock)
+        application {
+            configureShortLinkRouting(
+                store = store,
+                trustedProxies = emptySet(),
+                enableSpaStatic = false,
+            )
+        }
+
+        val sensitivePaths = listOf(
+            "/pkcs12#deadbeef",
+            "/pkcs12/#secret",
+            "/PKCS12?foo=bar",
+            "/PKCS12#secret",
+            "/p12#secret",
+            "/pkcs12-decode#secret",
+            "/key-decoder#secret",
+            "/keydecoder/sub#secret",
+            "/./pkcs12#secret",
+            "/foo/../pkcs12#secret",
+            "/%70kcs12#secret",
+            "/%2e/pkcs12#secret",
+            "/%2570kcs12#secret",
+            "/p12%2fsub#secret",
+            "/key-decoder/..%2fpkcs12#secret",
+            "/verifier%00#abc",
+            "/verifier%5cfoo",
+            "/verifier%ZZ",
+        )
+        for (badPath in sensitivePaths) {
+            assertFalse(ShortLinkStore.isValidShortLinkPath(badPath), "Expected false for $badPath")
+            val resp = client.post("/api/shorten") {
+                contentTypeJson()
+                setBody(Json.encodeToString(ShortenRequest.serializer(), ShortenRequest(badPath)))
+            }
+            assertEquals(HttpStatusCode.BadRequest, resp.status, "Expected 400 for $badPath")
+            assertEquals("nosniff", resp.headers["X-Content-Type-Options"])
+            assertEquals("DENY", resp.headers["X-Frame-Options"])
+            assertEquals("no-referrer", resp.headers["Referrer-Policy"])
+            assertTrue(resp.headers["Content-Security-Policy"]?.contains("default-src 'self'") == true)
+        }
+
+        // Redirect response also includes security headers for positive controls.
+        val noFollowClient = createClient { followRedirects = false }
+        for (goodPath in listOf("/verifier#template=abc", "/cbor#a1", "/x509#cert")) {
+            assertTrue(ShortLinkStore.isValidShortLinkPath(goodPath), "Expected true for $goodPath")
+            val okCreate = client.post("/api/shorten") {
+                contentTypeJson()
+                setBody(Json.encodeToString(ShortenRequest.serializer(), ShortenRequest(goodPath)))
+            }
+            assertEquals(HttpStatusCode.OK, okCreate.status, "Expected 200 for $goodPath")
+            val code = Json.decodeFromString(ShortenResponse.serializer(), okCreate.bodyAsText()).shortCode
+            val redirectResp = noFollowClient.get("/s/$code")
+            assertEquals(HttpStatusCode.Found, redirectResp.status)
+            assertEquals(goodPath, redirectResp.headers[HttpHeaders.Location])
+            assertEquals("nosniff", redirectResp.headers["X-Content-Type-Options"])
+            assertEquals("DENY", redirectResp.headers["X-Frame-Options"])
+            clock.advanceBy(11.seconds)
+        }
     }
 
     private fun io.ktor.client.request.HttpRequestBuilder.contentTypeJson() {

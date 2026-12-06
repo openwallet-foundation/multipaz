@@ -6,9 +6,11 @@ import kotlinx.browser.document
 import kotlinx.browser.window
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import react.FC
 import react.create
 import react.dom.client.createRoot
+import react.dom.html.ReactHTML.a
 import react.dom.html.ReactHTML.button
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.footer
@@ -20,9 +22,24 @@ import react.useEffectOnce
 import react.useState
 import web.cssom.*
 import web.dom.Element
+import org.multipaz.tools.frontend.verifier.Iso180135VerifierComponent
 import org.multipaz.util.Platform
 
-val mainScope = CoroutineScope(Dispatchers.Main)
+val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+private val SENSITIVE_SHORTLINK_ROUTES = setOf(
+    "/pkcs12",
+    "/pkcs12-decode",
+    "/p12",
+    "/key-decoder",
+    "/keydecoder",
+)
+
+private fun isSensitiveShortLinkRoute(pathname: String): Boolean {
+    val normalized = pathname.trimEnd('/').lowercase()
+    return normalized in SENSITIVE_SHORTLINK_ROUTES ||
+        SENSITIVE_SHORTLINK_ROUTES.any { prefix -> normalized.startsWith("$prefix/") }
+}
 
 fun main() {
     js("require('./style.css')")
@@ -42,8 +59,7 @@ fun pathToTab(path: String): String {
         "/deviceRequest" -> "device-request-parse"
         "/iso18013-7-annex-c" -> "annex-c-parse"
         "/annexC" -> "annex-c-parse"
-        "/iso18013-7-verifier" -> "iso18013-7-verifier"
-        "/verifier" -> "iso18013-7-verifier"
+        "/verifier" -> "iso18013-5-verifier"
         "/msoNamespaces" -> "mso-namespaces-view"
         "/sdjwt" -> "sd-jwt-inspect"
         "/compress" -> "compress"
@@ -65,6 +81,9 @@ fun pathToTab(path: String): String {
         "/mpzpass-decode" -> "mpzpass-decode"
         "/mpzpass-create" -> "mpzpass-create"
         "/mpzpass-creator" -> "mpzpass-create"
+        "/about" -> "about"
+        "/privacy" -> "about"
+        "/server-usage" -> "about"
         else -> "cbor-decode"
     }
 }
@@ -76,7 +95,7 @@ fun tabToPath(tab: String): String {
         "mdoc-view" -> "/mdocDeviceResponse"
         "device-request-parse" -> "/mdocDeviceRequest"
         "annex-c-parse" -> "/iso18013-7-annex-c"
-        "iso18013-7-verifier" -> "/iso18013-7-verifier"
+        "iso18013-5-verifier" -> "/verifier"
         "mso-namespaces-view" -> "/msoNamespaces"
         "sd-jwt-inspect" -> "/sdjwt"
         "compress" -> "/compress"
@@ -91,6 +110,7 @@ fun tabToPath(tab: String): String {
         "event-decode" -> "/event"
         "mpzpass-decode" -> "/mpzpass"
         "mpzpass-create" -> "/mpzpass-create"
+        "about" -> "/about"
         else -> "/cbor"
     }
 }
@@ -100,6 +120,16 @@ val App = FC {
     var activeDropdown by useState<String?>(null)
     var isShortLinkModalOpen by useState(false)
     val (_, setTick) = useState(0)
+
+    fun navigateToTab(tabId: String) {
+        val targetPath = tabToPath(tabId)
+        if (window.location.pathname != targetPath || window.location.hash.isNotEmpty()) {
+            window.history.pushState(null, "", targetPath)
+        }
+        activeTab = tabId
+        activeDropdown = null
+        window.scrollTo(0.0, 0.0)
+    }
 
     useEffect(activeTab) {
         val currentPath = tabToPath(activeTab)
@@ -126,6 +156,8 @@ val App = FC {
     }
 
     val currentHash = window.location.hash
+    val isSensitiveRoute = isSensitiveShortLinkRoute(window.location.pathname) ||
+        isSensitiveShortLinkRoute(tabToPath(activeTab))
 
     div {
         onClick = { activeDropdown = null }
@@ -139,7 +171,7 @@ val App = FC {
 
         div {
             key = "short-link-container"
-            if (currentHash.startsWith("#") && currentHash.length > 1) {
+            if (!isSensitiveRoute && currentHash.startsWith("#") && currentHash.length > 1) {
                 button {
                     css {
                         position = Position.fixed
@@ -164,7 +196,9 @@ val App = FC {
                     }
                     onClick = { event ->
                         event.stopPropagation()
-                        isShortLinkModalOpen = true
+                        if (!isSensitiveRoute) {
+                            isShortLinkModalOpen = true
+                        }
                     }
                     +"🔗 Create Short Link"
                 }
@@ -202,12 +236,15 @@ val App = FC {
                     margin = "0px auto".unsafeCast<Margin>()
                     maxWidth = 600.px
                 }
-                +"Secure, fully client-side tools for working with CBOR, X.509 certificates, EC keys, ISO mdocs, IETF SD-JWT VCs, and more."
+                +(
+                    "Local-first developer tools powered by the Multipaz SDK — " +
+                        "CBOR, X.509, cryptographic keys, ISO mdocs, SD-JWT VCs, and more."
+                )
             }
         }
 
         ShortLinkModalComponent {
-            isOpen = isShortLinkModalOpen
+            isOpen = isShortLinkModalOpen && !isSensitiveRoute
             onClose = { isShortLinkModalOpen = false }
             targetPath = window.location.pathname + window.location.hash
         }
@@ -238,7 +275,7 @@ val App = FC {
                     "ndef-parse" to "NDEF Decoder"
                 )),
                 Category("identity", "ISO mdoc & SD-JWT", listOf(
-                    "iso18013-7-verifier" to "ISO 18013-7 Verifier",
+                    "iso18013-5-verifier" to "ISO 18013-5 Verifier",
                     "mdoc-view" to "ISO mdoc DeviceResponse Parser",
                     "device-request-parse" to "ISO mdoc DeviceRequest Parser",
                     "annex-c-parse" to "ISO 18013-7 Annex C Parser",
@@ -344,12 +381,7 @@ val App = FC {
                                         }
                                     }
                                     onClick = {
-                                        val targetPath = tabToPath(tabId)
-                                        if (window.location.pathname != targetPath || window.location.hash.isNotEmpty()) {
-                                            window.history.pushState(null, "", targetPath)
-                                        }
-                                        activeTab = tabId
-                                        activeDropdown = null
+                                        navigateToTab(tabId)
                                     }
                                     +tabTitle
                                 }
@@ -366,13 +398,13 @@ val App = FC {
             css {
                 flexGrow = number(1.0)
                 padding = Padding(40.px, 24.px)
-                maxWidth = 1200.px
+                maxWidth = if (activeTab == "iso18013-5-verifier") 1360.px else 1200.px
                 width = 100.pct
                 margin = "0px auto".unsafeCast<Margin>()
             }
 
             when (activeTab) {
-                "iso18013-7-verifier" -> Iso180137VerifierComponent { key = "iso18013-7-verifier" }
+                "iso18013-5-verifier" -> Iso180135VerifierComponent { key = "iso18013-5-verifier" }
                 "cbor-decode" -> CborDecoderComponent { key = "cbor-decode" }
                 "cdn-decode" -> CdnDecoderComponent { key = "cdn-decode" }
                 "mdoc-view" -> MdocViewerComponent { key = "mdoc-view" }
@@ -392,6 +424,10 @@ val App = FC {
                 "event-decode" -> EventDecoderComponent { key = "event-decode" }
                 "mpzpass-decode" -> MpzPassDecoderComponent { key = "mpzpass-decode" }
                 "mpzpass-create" -> MpzPassCreatorComponent { key = "mpzpass-create" }
+                "about" -> AboutArchitectureComponent {
+                    key = "about"
+                    onNavigateTab = { navigateToTab(it) }
+                }
             }
         }
 
@@ -405,7 +441,33 @@ val App = FC {
                 color = Color("#64748b")
                 fontSize = 14.px
             }
-            +"Multipaz ${Platform.version} — All computations occur locally in your browser, no data is sent to the server."
+            div {
+                +(
+                    "Multipaz ${Platform.version} — Built with Kotlin Multiplatform; " +
+                        "parsing, key generation, and cryptography run locally in your browser."
+                    )
+            }
+            div {
+                css {
+                    marginTop = 6.px
+                }
+                a {
+                    href = "/about"
+                    css {
+                        color = Color("#60a5fa")
+                        textDecoration = None.none
+                        fontWeight = FontWeight.bold
+                        hover {
+                            textDecoration = TextDecoration.underline
+                        }
+                    }
+                    onClick = { event ->
+                        event.preventDefault()
+                        navigateToTab("about")
+                    }
+                    +"How it works & what uses the server →"
+                }
+            }
         }
     }
 }
