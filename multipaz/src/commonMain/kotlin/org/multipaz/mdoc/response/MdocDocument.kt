@@ -573,6 +573,13 @@ class MdocDocument(
                 if (eReaderKey == null) {
                     throw IllegalStateException("Trying to add a document with MACing but eReaderKey not specified")
                 }
+                val deviceKeyCurve = deviceKey.algorithm.curve
+                if (deviceKeyCurve != null && deviceKeyCurve != eReaderKey.curve) {
+                    throw IllegalStateException(
+                        "Trying to add a document with MACing but deviceKey curve ($deviceKeyCurve) " +
+                            "does not match eReaderKey curve (${eReaderKey.curve})"
+                    )
+                }
                 val sessionTranscriptBytes = Cbor.encode(
                     Tagged(Tagged.ENCODED_CBOR, Bstr(encodedSessionTranscript))
                 )

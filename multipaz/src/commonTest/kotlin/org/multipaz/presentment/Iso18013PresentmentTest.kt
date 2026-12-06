@@ -26,6 +26,7 @@ import org.multipaz.cbor.toDataItem
 import org.multipaz.credential.Credential
 import org.multipaz.credential.SecureAreaBoundCredential
 import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
@@ -42,6 +43,9 @@ import org.multipaz.facematch.CameraFrame
 import org.multipaz.facematch.FaceMatcher
 import org.multipaz.facematch.FaceMatcherSession
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
+import org.multipaz.mdoc.credential.KeyBoundMdocCredential
+import org.multipaz.mdoc.devicesigned.DeviceAuth
+import org.multipaz.mdoc.devicesigned.buildDeviceNamespaces
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.nfc.MdocHandoverType
 import org.multipaz.mdoc.nfc.MdocNfcCceEngagementHelper
@@ -51,6 +55,7 @@ import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.request.DeviceRequestGenerator
 import org.multipaz.mdoc.request.buildDeviceRequest
 import org.multipaz.mdoc.response.DeviceResponse
+import org.multipaz.mdoc.response.MdocDocument
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.mdoc.transport.MdocTransport
@@ -118,17 +123,26 @@ class Iso18013PresentmentTest {
     private suspend fun createTestPresentmentSource(
         eventLogger: EventLogger? = null,
         showConsentPromptFn: ShowConsentPromptFn = ::promptModelSilentConsent,
+        preferSignatureToKeyAgreement: Boolean = true,
+        keyAgreementAlgorithms: List<Algorithm> = emptyList(),
     ): SimplePresentmentSource {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
         harness.provisionStandardDocuments()
+        for (algorithm in keyAgreementAlgorithms) {
+            harness.addMdocKeyAgreementCredential(
+                document = harness.docMdl,
+                algorithm = algorithm,
+            )
+        }
         return SimplePresentmentSource(
             documentStore = harness.documentStore,
             documentTypeRepository = harness.documentTypeRepository,
             eventLogger = eventLogger,
             showConsentPromptFn = showConsentPromptFn,
-            preferSignatureToKeyAgreement = true,
+            preferSignatureToKeyAgreement = preferSignatureToKeyAgreement,
             domainsMdocSignature = listOf("mdoc"),
+            domainsMdocKeyAgreement = listOf("mdoc_key_agreement"),
             domainsKeyBoundSdJwt = listOf("sdjwt"),
         )
     }
@@ -1796,5 +1810,129 @@ class Iso18013PresentmentTest {
                 it.code == TransportWarningCode.SESSION_TERMINATION_SEND_FAILED
             }
         )
+    }
+
+    @Test
+    fun testKeyAgreementCurveMismatchIntersectsWithEReaderKeyCurve() = runTest {
+        val source = createTestPresentmentSource(
+            preferSignatureToKeyAgreement = false,
+            keyAgreementAlgorithms = listOf(Algorithm.ECDH_P256),
+        )
+
+        // 1. Iso18013Presentment: caller passes mismatched P-256 keyAgreementPossible on a P-384 session
+        val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P384)
+        val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P384)
+        val deviceEngagement = buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem()
+        val encodedCoseKey = Cbor.encode(eReaderKey.publicKey.toCoseKey().toDataItem())
+        val sessionTranscript = buildCborArray {
+            add(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(deviceEngagement))))
+            add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedCoseKey)))
+            add(Simple.NULL)
+        }
+        val encodedTranscript = Cbor.encode(sessionTranscript)
+        val readerSession = SessionEncryption(
+            role = MdocRole.MDOC_READER,
+            eSelfKey = eReaderKey,
+            remotePublicKey = eDeviceKey.publicKey,
+            encodedSessionTranscript = encodedTranscript,
+        )
+        val deviceRequest = buildTestDeviceRequest(encodedTranscript)
+        val encryptedRequest = readerSession.encryptMessage(
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+            statusCode = null,
+        )
+        val sentMessages = mutableListOf<ByteArray>()
+        var waitCount = 0
+        val transport = object : MdocTransport() {
+            private val _state = MutableStateFlow(State.CONNECTED)
+            override val state: StateFlow<State> = _state
+            override val role: MdocRole = MdocRole.MDOC
+            override val connectionMethod: MdocConnectionMethod = MdocConnectionMethod.Nfc(0xffff, 0x10000)
+            override val scanningTime: Duration? = null
+
+            override suspend fun advertise() {}
+            override suspend fun open(eSenderKeyBytes: ByteString) {}
+            override suspend fun sendMessage(message: ByteArray) {
+                sentMessages.add(message)
+            }
+            override suspend fun waitForMessage(): ByteArray {
+                return if (waitCount++ == 0) encryptedRequest else byteArrayOf()
+            }
+            override suspend fun close() {
+                _state.value = State.CLOSED
+            }
+        }
+        Iso18013Presentment(
+            transport = transport,
+            eDeviceKey = eDeviceKey,
+            deviceEngagement = deviceEngagement,
+            handover = Simple.NULL,
+            source = source,
+            keyAgreementPossible = listOf(EcCurve.P256),
+        )
+        assertEquals(1, sentMessages.size)
+        val (decryptedProximityBytes, _) = readerSession.decryptMessage(sentMessages.single())
+        assertNotNull(decryptedProximityBytes)
+        val proximityResponse = DeviceResponse.fromDataItem(Cbor.decode(decryptedProximityBytes))
+        proximityResponse.verify(
+            sessionTranscript = sessionTranscript,
+            eReaderKey = AsymmetricKey.anonymous(eReaderKey, Algorithm.ECDH_P384),
+        )
+        assertIs<DeviceAuth.Signature>(proximityResponse.documents.single().deviceAuth)
+
+        // 2. mdocPresentment: mismatched P-256 keyAgreementPossible with P-384 eReaderKey, and with eReaderKey = null
+        deviceRequest.verifyReaderAuthentication(sessionTranscript)
+        val p384PresentmentResp = mdocPresentment(
+            deviceRequest = deviceRequest,
+            eReaderKey = eReaderKey.publicKey,
+            sessionTranscript = sessionTranscript,
+            source = source,
+            keyAgreementPossible = listOf(EcCurve.P256),
+            requesterAppId = null,
+            requesterOrigin = null,
+            onDocumentsInFocus = {},
+        )
+        p384PresentmentResp.deviceResponse.verify(
+            sessionTranscript = sessionTranscript,
+            eReaderKey = AsymmetricKey.anonymous(eReaderKey, Algorithm.ECDH_P384),
+        )
+        assertIs<DeviceAuth.Signature>(p384PresentmentResp.deviceResponse.documents.single().deviceAuth)
+
+        val nullKeyPresentmentResp = mdocPresentment(
+            deviceRequest = deviceRequest,
+            eReaderKey = null,
+            sessionTranscript = sessionTranscript,
+            source = source,
+            keyAgreementPossible = listOf(EcCurve.P256),
+            requesterAppId = null,
+            requesterOrigin = null,
+            onDocumentsInFocus = {},
+        )
+        nullKeyPresentmentResp.deviceResponse.verify(sessionTranscript = sessionTranscript)
+        assertIs<DeviceAuth.Signature>(nullKeyPresentmentResp.deviceResponse.documents.single().deviceAuth)
+
+        // 3. Direct MdocDocument.fromNamespaces with mismatched deviceKey vs eReaderKey curves fails explicitly
+        val docId = source.documentStore.listDocumentIds().first {
+            source.documentStore.lookupDocument(it)?.getCertifiedCredentials()
+                ?.filterIsInstance<KeyBoundMdocCredential>()
+                ?.any { cred -> cred.docType == DrivingLicense.MDL_DOCTYPE } == true
+        }
+        val mdlCred = source.documentStore.lookupDocument(docId)!!
+            .getCertifiedCredentials()
+            .filterIsInstance<KeyBoundMdocCredential>()
+            .first { it.docType == DrivingLicense.MDL_DOCTYPE }
+        val mismatchedDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val ex = assertFailsWith<IllegalStateException> {
+            MdocDocument.fromNamespaces(
+                sessionTranscript = sessionTranscript,
+                eReaderKey = eReaderKey.publicKey,
+                docType = mdlCred.docType,
+                issuerAuth = mdlCred.issuerAuth,
+                issuerNamespaces = mdlCred.issuerNamespaces,
+                deviceNamespaces = buildDeviceNamespaces {},
+                deviceKey = AsymmetricKey.anonymous(mismatchedDeviceKey, Algorithm.ECDH_P256),
+            )
+        }
+        assertTrue(ex.message!!.contains("does not match eReaderKey curve"))
     }
 }
