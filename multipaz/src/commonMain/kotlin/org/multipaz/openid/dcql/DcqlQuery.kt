@@ -545,7 +545,7 @@ data class DcqlQuery(
             }
         }
         return PresentmentData(
-            useCases = useCases
+            useCases = useCases,
         )
     }
 

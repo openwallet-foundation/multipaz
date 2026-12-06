@@ -42,7 +42,7 @@ fun ConsentPromptDialog(
             classifyPurposesFn = dialogParameters.classifyPurposesFn,
             classifyRiskFn = dialogParameters.classifyRiskFn,
             classifySimpleConsentFn = dialogParameters.classifySimpleConsentFn,
-            platformConsentOptions = dialogParameters.platformConsentOptions,
+            consentOptions = dialogParameters.consentOptions,
             onDocumentsInFocus = dialogParameters.onDocumentsInFocus,
             onConfirm = { credentialPresentmentSelection ->
                 coroutineScope.launch {

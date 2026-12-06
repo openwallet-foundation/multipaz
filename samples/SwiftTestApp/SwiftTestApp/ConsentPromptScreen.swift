@@ -88,6 +88,14 @@ struct ConsentPromptScreen: View {
                         set: { viewModel.useTransactionDataRenderers = $0 }
                     )
                 )
+
+                Toggle(
+                    "Show request in details",
+                    isOn: Binding(
+                        get: { viewModel.showRequestInDetails },
+                        set: { viewModel.showRequestInDetails = $0 }
+                    )
+                )
             
                 VStack {
                     Button(action: {
@@ -105,7 +113,8 @@ struct ConsentPromptScreen: View {
                                 preselectedDocuments: [],
                                 onDocumentsInFocus: { documents in },
                                 transactionDataRendererRepository: viewModel.transactionDataRendererRepository,
-                                requesterHistory: viewModel.requesterHistory
+                                requesterHistory: viewModel.requesterHistory,
+                                consentOptions: ConsentOptions(showRequestInDetails: viewModel.showRequestInDetails)
                             )
                             if selection != nil {
                                 try? await viewModel.requesterHistory.recordShare(
@@ -877,14 +886,24 @@ private func calcRequestData(
     }
     
     if dcqlString != nil {
-        let query = try! DcqlQuery.companion.fromJsonString(dcql: dcqlString!)
-        let presentmentData = try! await query.execute(
-            presentmentSource: source,
-            keyAgreementPossible: [],
+        let verifierIdentities: [VerifierIdentity] = readerIdentities.isEmpty ? [] : [
+            VerifierIdentity(
+                key: AsymmetricKey.X509CertifiedExplicit(
+                    certChain: readerCertChain,
+                    privateKey: readerKey,
+                    algorithm: Algorithm.esp256
+                ),
+                clientId: "x509_san_dns:verifier.multipaz.org"
+            )
+        ]
+        let presentmentData = try! await ConsentPromptHelper.shared.buildOpenId4VpPresentmentData(
+            dcqlString: dcqlString!,
+            origin: requester.origin ?? "https://verifier.multipaz.org",
+            nonce: "test-nonce-1234",
+            source: source,
             transactionDataMap: transactionDataMap,
             requesterIdentities: requester.requesterIdentities,
-            appId: nil,
-            origin: nil
+            verifierIdentities: verifierIdentities
         )
         return RequestData(
             requester: requester,

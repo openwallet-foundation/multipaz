@@ -14,9 +14,13 @@ import org.multipaz.presentment.DocumentStoreTestHarness
 import org.multipaz.presentment.PresentmentData
 import org.multipaz.request.Requester
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class ShowConsentPromptTest {
 
@@ -114,5 +118,37 @@ class ShowConsentPromptTest {
         }
 
         assertNull(requests.single().transactionDataRendererRepository)
+        assertEquals(ConsentOptions.Default, requests.single().consentOptions)
+        assertFalse(requests.single().consentOptions.showRequestInDetails)
+        assertNull(requests.single().consentOptions.platformSpecific)
+    }
+
+    @Test
+    fun customConsentOptionsReachConsentRequest() = runTest {
+        val promptModel = PromptModelTest.TestPromptModel.Builder().apply { addCommonDialogs() }.build()
+        val requests = bindConsentUi(promptModel)
+        val options = ConsentOptions(showRequestInDetails = true)
+
+        withContext(promptModel) {
+            promptModelRequestConsent(
+                requester = Requester(origin = "https://verifier.example.com"),
+                trustedRequesterIdentity = null,
+                presentmentData = presentmentData(),
+                preselectedDocuments = emptyList(),
+                onDocumentsInFocus = {},
+                consentOptions = options,
+            )
+        }
+
+        val capturedOptions = requests.single().consentOptions
+        assertEquals(options, capturedOptions)
+        assertTrue(capturedOptions.showRequestInDetails)
+    }
+
+    @Test
+    fun consentOptionsEquality() {
+        assertEquals(ConsentOptions.Default, ConsentOptions())
+        assertEquals(ConsentOptions.Default.hashCode(), ConsentOptions().hashCode())
+        assertNotEquals(ConsentOptions.Default, ConsentOptions(showRequestInDetails = true))
     }
 }

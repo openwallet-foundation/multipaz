@@ -109,6 +109,7 @@ import org.multipaz.facenet.FaceNetFaceMatcher
 import org.multipaz.facenet.FaceNetModelConfig
 import org.multipaz.facematch.FaceMatcherRepository
 import org.multipaz.facematch.FacePose
+import org.multipaz.prompt.ConsentOptions
 import org.multipaz.prompt.PromptModel
 import org.multipaz.prompt.TransactionDataRendererRepository
 import org.multipaz.prompt.promptModelRequestConsent
@@ -295,8 +296,11 @@ class App private constructor (val promptModel: PromptModel) {
                         onDocumentsInFocus = onDocumentsInFocus,
                         transactionDataRendererRepository = transactionDataRendererRepository,
                         requesterHistory = requesterHistory,
-                        platformConsentOptions = createPlatformConsentOptions(
-                            showOnBiometricPrompt = settingsModel.presentmentUseEmbeddedBiometricPrompt.value
+                        consentOptions = ConsentOptions(
+                            showRequestInDetails = settingsModel.presentmentShowRequestInDetails.value,
+                            platformSpecific = createPlatformConsentOptions(
+                                showOnBiometricPrompt = settingsModel.presentmentUseEmbeddedBiometricPrompt.value
+                            ),
                         ),
                     )
                 }
@@ -1666,6 +1670,8 @@ class App private constructor (val promptModel: PromptModel) {
                     WithAppBar(navController, "Consent Prompt use-cases") {
                         val useTransactionDataRenderers =
                             settingsModel.presentmentUseTransactionDataRenderers.collectAsState().value
+                        val showRequestInDetails =
+                            settingsModel.presentmentShowRequestInDetails.collectAsState().value
                         ConsentPromptScreen(
                             secureAreaRepository = secureAreaRepository,
                             faceMatcherRepository = faceMatcherRepository,
@@ -1673,6 +1679,7 @@ class App private constructor (val promptModel: PromptModel) {
                             showToast = { message -> showToast(message) },
                             transactionDataRendererRepository =
                                 if (useTransactionDataRenderers) testAppTransactionDataRenderers else null,
+                            initialShowRequestInDetails = showRequestInDetails,
                         )
                     }
                 }

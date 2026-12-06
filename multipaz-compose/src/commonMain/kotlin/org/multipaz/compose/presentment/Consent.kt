@@ -41,6 +41,8 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
@@ -80,6 +82,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -95,6 +98,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.multipaz.claim.Claim
+import org.multipaz.cbor.Cdn
+import org.multipaz.cbor.CdnGeneratorOptions
 import org.multipaz.compose.ApplicationInfo
 import org.multipaz.compose.branding.Branding
 import org.multipaz.compose.certificateviewer.X509CertViewer
@@ -104,6 +109,10 @@ import org.multipaz.compose.decodeImage
 import org.multipaz.compose.getApplicationInfo
 import org.multipaz.compose.getOutlinedImageVector
 import org.multipaz.compose.text.fromMarkdown
+import org.multipaz.compose.viewers.CborViewer
+import org.multipaz.compose.viewers.JsonViewer
+import org.multipaz.compose.viewers.JwtViewer
+import org.multipaz.compose.viewers.prettyPrintJson
 import org.multipaz.consent.ClassifyPurposesFn
 import org.multipaz.consent.ClassifyRiskFn
 import org.multipaz.consent.ConsentRiskAssessment
@@ -126,6 +135,7 @@ import org.multipaz.multipaz_compose.generated.resources.credential_presentment_
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_button_more
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_button_wait
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_button_continue
+import org.multipaz.multipaz_compose.generated.resources.credential_presentment_copy
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_select_option
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_dont_return_any_document
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_data_element_icon_description
@@ -198,6 +208,10 @@ import org.multipaz.multipaz_compose.generated.resources.credential_presentment_
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_requester_info_no_history_body
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_requester_info_no_history_title
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_requester_info_privacy_policy_title
+import org.multipaz.multipaz_compose.generated.resources.credential_presentment_requester_info_request
+import org.multipaz.multipaz_compose.generated.resources.credential_presentment_requester_info_request_iso18013
+import org.multipaz.multipaz_compose.generated.resources.credential_presentment_requester_info_request_openid4vp
+import org.multipaz.multipaz_compose.generated.resources.credential_presentment_requester_info_request_openid4vp_jwt
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_requester_info_shared_n_times
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_requester_info_shared_once
 import org.multipaz.multipaz_compose.generated.resources.credential_presentment_requester_info_single_certificate
@@ -239,12 +253,14 @@ import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.PresentmentCredentialMatchSourceIso18013
 import org.multipaz.presentment.PresentmentCredentialMatchSourceOpenID4VP
 import org.multipaz.presentment.PresentmentData
+import org.multipaz.presentment.PresentmentRequest
 import org.multipaz.presentment.PresentmentSelection
 import org.multipaz.presentment.PresentmentUseCase
 import org.multipaz.presentment.RequesterHistory
 import org.multipaz.presentment.RequesterHistoryEntry
 import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.TransactionDataContext
+import org.multipaz.prompt.ConsentOptions
 import org.multipaz.prompt.TransactionDataRendererRepository
 import org.multipaz.request.OpenID4VPRequesterIdentity
 import org.multipaz.request.Requester
@@ -351,6 +367,8 @@ private const val TAG = "Consent"
  *   credentials with [requester] before.
  * @param classifyPurposesFn function used to classify the [PresentmentPurpose]s of the request.
  * @param classifyRiskFn function used to evaluate the [ConsentRiskAssessment] of the request.
+ * @param consentOptions optional [ConsentOptions] controlling the behavior and presentation of
+ *   the consent prompt.
  * @param onDocumentsInFocus called with the documents currently selected for the user, including when
  *   first shown. If the user selects a different set of documents in the prompt, this will be called again.
  * @param onConfirm called when the user presses the "Continue" button, returns the user's selection.
@@ -369,6 +387,7 @@ fun Consent(
     requesterHistory: RequesterHistory? = null,
     classifyPurposesFn: ClassifyPurposesFn = ::defaultClassifyPurposes,
     classifyRiskFn: ClassifyRiskFn = ::defaultClassifyRisk,
+    consentOptions: ConsentOptions = ConsentOptions.Default,
     onDocumentsInFocus: (documents: List<Document>) -> Unit,
     onConfirm: (selection: PresentmentSelection) -> Unit,
     onCancel: () -> Unit = {},
@@ -568,6 +587,7 @@ fun Consent(
                     trustedRequesterIdentity = trustedRequesterIdentity,
                     requesterDisplayData = requesterDisplayData,
                     encryptionTargets = encryptionTargets,
+                    rawRequest = if (consentOptions.showRequestInDetails) presentmentData.request else null,
                     appInfo = appInfo,
                     imageLoader = imageLoader,
                     requesterHistoryLoaded = requesterHistoryLoaded,
@@ -575,6 +595,9 @@ fun Consent(
                     onShowCertChain = { certChain ->
                         selectedCertChain = certChain
                         navController.navigate("certificateChain")
+                    },
+                    onShowRawRequest = {
+                        navController.navigate("rawRequest")
                     },
                     onBackClicked = {
                         navController.navigateUp()
@@ -586,6 +609,17 @@ fun Consent(
                 selectedCertChain?.let { certChain ->
                     CertificateChainPage(
                         certChain = certChain,
+                        onBackClicked = {
+                            navController.navigateUp()
+                        },
+                    )
+                }
+            }
+
+            composable("rawRequest") {
+                presentmentData.request?.let { request ->
+                    RawRequestPage(
+                        request = request,
                         onBackClicked = {
                             navController.navigateUp()
                         },
@@ -665,11 +699,13 @@ private fun ShowRequesterInfoPage(
     trustedRequesterIdentity: TrustedRequesterIdentity?,
     requesterDisplayData: RequesterDisplayData,
     encryptionTargets: List<EncryptionTargetInfo>,
+    rawRequest: PresentmentRequest?,
     appInfo: ApplicationInfo?,
     imageLoader: ImageLoader?,
     requesterHistoryLoaded: Boolean,
     requesterHistoryEntry: RequesterHistoryEntry?,
     onShowCertChain: (X509CertChain) -> Unit,
+    onShowRawRequest: () -> Unit,
     onBackClicked: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -962,7 +998,8 @@ private fun ShowRequesterInfoPage(
             val techSegmentCount = (if (websiteOrigin != null) 1 else 0) +
                 (if (appDisplay != null) 1 else 0) +
                 identities.size +
-                encryptionTargetCertChains.size
+                encryptionTargetCertChains.size +
+                (if (rawRequest != null) 1 else 0)
 
             if (techSegmentCount > 0) {
                 var techIdx = 0
@@ -1083,6 +1120,15 @@ private fun ShowRequesterInfoPage(
                             certChain = certChain,
                             clientId = null,
                             onShowCertChain = onShowCertChain,
+                        )
+                    }
+                    if (rawRequest != null) {
+                        val idx = techIdx++
+                        RawRequestSegment(
+                            index = idx,
+                            count = techSegmentCount,
+                            request = rawRequest,
+                            onShowRawRequest = onShowRawRequest,
                         )
                     }
                 }
@@ -1366,6 +1412,129 @@ private fun CertificateChainPage(
             modifier = Modifier.padding(top = 12.dp),
             certChain = certChain,
         )
+    }
+}
+
+@Composable
+private fun RawRequestSegment(
+    index: Int,
+    count: Int,
+    request: PresentmentRequest,
+    onShowRawRequest: () -> Unit,
+) {
+    val formatSubtitle = when (request) {
+        is PresentmentRequest.Iso18013 -> stringResource(
+            Res.string.credential_presentment_requester_info_request_iso18013
+        )
+        is PresentmentRequest.OpenID4VP -> if (request.requestJwt != null) {
+            stringResource(Res.string.credential_presentment_requester_info_request_openid4vp_jwt)
+        } else {
+            stringResource(Res.string.credential_presentment_requester_info_request_openid4vp)
+        }
+    }
+    SegmentedItemContainer(
+        index = index,
+        count = count,
+        modifier = Modifier.clickable { onShowRawRequest() },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Code,
+                contentDescription = null,
+            )
+            Column(
+                modifier = Modifier.weight(1.0f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = stringResource(Res.string.credential_presentment_requester_info_request),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = formatSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RawRequestPage(
+    request: PresentmentRequest,
+    onBackClicked: () -> Unit,
+) {
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+    val deviceRequestItem = remember(request) {
+        (request as? PresentmentRequest.Iso18013)?.deviceRequest?.toDataItem()
+    }
+    val copyText = remember(request, deviceRequestItem) {
+        when (request) {
+            is PresentmentRequest.Iso18013 ->
+                Cdn.encode(deviceRequestItem!!, CdnGeneratorOptions.Pretty)
+            is PresentmentRequest.OpenID4VP ->
+                request.requestJwt ?: prettyPrintJson(request.request)
+        }
+    }
+    Column {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBackClicked) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(Res.string.credential_presentment_back)
+                )
+            }
+            Text(
+                modifier = Modifier.weight(1.0f),
+                text = stringResource(Res.string.credential_presentment_requester_info_request),
+                style = MaterialTheme.typography.titleLarge,
+            )
+            IconButton(
+                onClick = {
+                    clipboardManager.setText(AnnotatedString(copyText))
+                }
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ContentCopy,
+                    contentDescription = stringResource(Res.string.credential_presentment_copy),
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(top = 12.dp, bottom = 16.dp),
+        ) {
+            when (request) {
+                is PresentmentRequest.Iso18013 -> CborViewer(
+                    dataItem = deviceRequestItem!!,
+                )
+                is PresentmentRequest.OpenID4VP -> {
+                    val requestJwt = request.requestJwt
+                    if (requestJwt != null) {
+                        JwtViewer(jwtString = requestJwt)
+                    } else {
+                        JsonViewer(jsonElement = request.request)
+                    }
+                }
+            }
+        }
     }
 }
 

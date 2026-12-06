@@ -92,7 +92,8 @@ suspend fun PromptModel.requestPassphrase(
  *   for the active selection.
  * @param classifySimpleConsentFn a function used to evaluate whether the request qualifies for a
  *   combined simple consent and biometric authentication prompt.
- * @param platformConsentOptions optional [PlatformConsentOptions] with platform-specific consent options.
+ * @param consentOptions optional [ConsentOptions] controlling the behavior and presentation of
+ *   the consent prompt.
  * @return a [PresentmentSelection] object conveying which credentials the user selected, if multiple
  *   options are available.
  * @throws PromptDismissedException if the user dismissed the prompt.
@@ -117,7 +118,7 @@ suspend fun PromptModel.requestConsent(
     classifyPurposesFn: ClassifyPurposesFn = ::defaultClassifyPurposes,
     classifyRiskFn: ClassifyRiskFn = ::defaultClassifyRisk,
     classifySimpleConsentFn: ClassifySimpleConsentFn = ::defaultClassifySimpleConsent,
-    platformConsentOptions: PlatformConsentOptions? = null,
+    consentOptions: ConsentOptions = ConsentOptions.Default,
 ): PresentmentSelection {
     return getDialogModel(ConsentPromptDialogModel.DialogType).displayPrompt(
         parameters = ConsentPromptDialogModel.ConsentPromptRequest(
@@ -131,7 +132,7 @@ suspend fun PromptModel.requestConsent(
             classifyPurposesFn = classifyPurposesFn,
             classifyRiskFn = classifyRiskFn,
             classifySimpleConsentFn = classifySimpleConsentFn,
-            platformConsentOptions = platformConsentOptions,
+            consentOptions = consentOptions,
         )
     )
 }

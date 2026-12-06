@@ -83,6 +83,10 @@ using Robolectric Native Graphics) alongside the native iOS SwiftUI
   - [Anonymous Proximity Requester Requesting Age Over 21 & Portrait](#anonymous_requester_age_over_21_and_portrait)
   - [Trusted Proximity Requester Requesting Age Over 50 (Falling Back to Age in Years) & Portrait](#trusted_requester_age_over_50_and_portrait)
   - [Trusted Proximity Requester Requesting Age Over 65 (False in Credential) & Portrait](#trusted_requester_age_over_65_and_portrait)
+- **[12. Raw Request Inspection (Developer Option)](#12_request_details)** (`12_request_details` — 3 scenarios)
+  - [OpenID4VP Signed Request (Compact JWS)](#openid4vp_signed_request)
+  - [OpenID4VP Multisigned Request (JWS JSON Serialization)](#openid4vp_multisigned_request)
+  - [ISO/IEC 18013-7 Annex C Request (CBOR)](#iso_18013_7_annex_c_request)
 
 ---
 
@@ -1023,4 +1027,57 @@ A trusted proximity relying party requests age_over_65 along with portrait and i
 | `main` — EmbeddedBiometricPrompt (Trusted RP, age_over_65 = false + portrait) |
 | :---: |
 | <img src="11_biometric_prompt/trusted_requester_age_over_65_and_portrait__main.png" alt="Compose: Trusted Proximity Requester Requesting Age Over 65 (False in Credential) &amp; Portrait - EmbeddedBiometricPrompt (Trusted RP, age_over_65 = false + portrait)" width="260" /> |
+
+---
+
+<a id="12_request_details"></a>
+
+## 12. Raw Request Inspection (Developer Option)
+
+Verifies `ConsentOptions(showRequestInDetails = true)` across Requester Info and the dedicated raw request inspector views (`JwtViewer` for single-signed and multisigned OpenID4VP requests and `CborViewer` for ISO/IEC 18013-7 Annex C `DeviceRequest` CBOR payloads).
+
+<a id="openid4vp_signed_request"></a>
+
+### `openid4vp_signed_request` — OpenID4VP Signed Request (Compact JWS)
+
+- **Relying Party:** Utopia Marketplace — Over-the-Internet (OpenID4VP 1.0)
+- **Protocol / Credentials:** mDL (age_over_21, portrait) — Single-signed Compact JWS
+- **Risk Assessment:** `NORMAL`
+
+A trusted online merchant requests proof of age over 21 and portrait via a single-signed OpenID4VP 1.0 authorization request (`dc_api.jwt`) with `ConsentOptions(showRequestInDetails = true)`. Requester Info exposes the 'Request (OpenID4VP JWT)' row, which opens `JwtViewer` showing the decoded `Header` (`typ`, `alg`, `x5c`), `Payload`, `Signature`, and collapsible raw token.
+
+| | `requester_info` — Requester info page with 'Request (OpenID4VP JWT)' row | `raw_request` — OpenID4VP signed request in JwtViewer (Header & Payload) |
+| :---: | :---: | :---: |
+| **Compose** | <img src="12_request_details/openid4vp_signed_request__requester_info.png" alt="Compose: OpenID4VP Signed Request (Compact JWS) - Requester info page with 'Request (OpenID4VP JWT)' row" width="260" /> | <img src="12_request_details/openid4vp_signed_request__raw_request.png" alt="Compose: OpenID4VP Signed Request (Compact JWS) - OpenID4VP signed request in JwtViewer (Header &amp; Payload)" width="260" /> |
+| **SwiftUI** | <img src="../../multipaz-swiftui/golden-screenshots/12_request_details/openid4vp_signed_request__requester_info.png" alt="SwiftUI: OpenID4VP Signed Request (Compact JWS) - Requester info page with 'Request (OpenID4VP JWT)' row" width="260" /> | <img src="../../multipaz-swiftui/golden-screenshots/12_request_details/openid4vp_signed_request__raw_request.png" alt="SwiftUI: OpenID4VP Signed Request (Compact JWS) - OpenID4VP signed request in JwtViewer (Header &amp; Payload)" width="260" /> |
+
+<a id="openid4vp_multisigned_request"></a>
+
+### `openid4vp_multisigned_request` — OpenID4VP Multisigned Request (JWS JSON Serialization)
+
+- **Relying Party:** Utopia Marketplace — Over-the-Internet (OpenID4VP 1.0)
+- **Protocol / Credentials:** mDL (age_over_21, portrait) — Multisigned JWS JSON Serialization (2 signers)
+- **Risk Assessment:** `NORMAL`
+
+An OpenID4VP 1.0 request signed by two verifier identities (`x509_san_dns:checkout.utopiamarketplace.example.com` and `x509_san_dns:verify.utopiamarketplace.example.com`) using RFC 7515 General JWS JSON Serialization with `ConsentOptions(showRequestInDetails = true)`. Requester Info shows both certificate chains alongside the 'Request (OpenID4VP JWT)' entry, and `JwtViewer` displays the shared `Payload` and per-signature `Signatures (2)` cards labeled by `client_id`.
+
+| | `requester_info` — Requester info page with two certificate chains and 'Request (OpenID4VP JWT)' | `raw_request` — OpenID4VP multisigned request in JwtViewer (Payload) | `raw_request_signatures` — OpenID4VP multisigned request scrolled to Signatures (2) |
+| :---: | :---: | :---: | :---: |
+| **Compose** | <img src="12_request_details/openid4vp_multisigned_request__requester_info.png" alt="Compose: OpenID4VP Multisigned Request (JWS JSON Serialization) - Requester info page with two certificate chains and 'Request (OpenID4VP JWT)'" width="260" /> | <img src="12_request_details/openid4vp_multisigned_request__raw_request.png" alt="Compose: OpenID4VP Multisigned Request (JWS JSON Serialization) - OpenID4VP multisigned request in JwtViewer (Payload)" width="260" /> | <img src="12_request_details/openid4vp_multisigned_request__raw_request_signatures.png" alt="Compose: OpenID4VP Multisigned Request (JWS JSON Serialization) - OpenID4VP multisigned request scrolled to Signatures (2)" width="260" /> |
+| **SwiftUI** | <img src="../../multipaz-swiftui/golden-screenshots/12_request_details/openid4vp_multisigned_request__requester_info.png" alt="SwiftUI: OpenID4VP Multisigned Request (JWS JSON Serialization) - Requester info page with two certificate chains and 'Request (OpenID4VP JWT)'" width="260" /> | <img src="../../multipaz-swiftui/golden-screenshots/12_request_details/openid4vp_multisigned_request__raw_request.png" alt="SwiftUI: OpenID4VP Multisigned Request (JWS JSON Serialization) - OpenID4VP multisigned request in JwtViewer (Payload)" width="260" /> | <img src="../../multipaz-swiftui/golden-screenshots/12_request_details/openid4vp_multisigned_request__raw_request_signatures.png" alt="SwiftUI: OpenID4VP Multisigned Request (JWS JSON Serialization) - OpenID4VP multisigned request scrolled to Signatures (2)" width="260" /> |
+
+<a id="iso_18013_7_annex_c_request"></a>
+
+### `iso_18013_7_annex_c_request` — ISO/IEC 18013-7 Annex C Request (CBOR)
+
+- **Relying Party:** Utopia Marketplace — Over-the-Internet (ISO 18013-7 Annex C)
+- **Protocol / Credentials:** mDL (age_over_21, portrait) — DeviceRequest v1.1 (CBOR / ReaderAuthAll)
+- **Risk Assessment:** `NORMAL`
+
+An ISO/IEC 18013-7:2025 Annex C (`org-iso-mdoc`) `DeviceRequest` v1.1 with `ReaderAuthAll` inspected with `ConsentOptions(showRequestInDetails = true)`. Requester Info exposes the 'Request (ISO/IEC 18013-5 CBOR)' row, which opens `CborViewer` displaying the encoded CBOR size and syntax-highlighted CBOR Concise Diagnostic Notation (`Cdn.encode()`).
+
+| | `requester_info` — Requester info page with 'Request (ISO/IEC 18013-5 CBOR)' row | `raw_request` — ISO/IEC 18013-7 Annex C DeviceRequest in CborViewer (CDN) |
+| :---: | :---: | :---: |
+| **Compose** | <img src="12_request_details/iso_18013_7_annex_c_request__requester_info.png" alt="Compose: ISO/IEC 18013-7 Annex C Request (CBOR) - Requester info page with 'Request (ISO/IEC 18013-5 CBOR)' row" width="260" /> | <img src="12_request_details/iso_18013_7_annex_c_request__raw_request.png" alt="Compose: ISO/IEC 18013-7 Annex C Request (CBOR) - ISO/IEC 18013-7 Annex C DeviceRequest in CborViewer (CDN)" width="260" /> |
+| **SwiftUI** | <img src="../../multipaz-swiftui/golden-screenshots/12_request_details/iso_18013_7_annex_c_request__requester_info.png" alt="SwiftUI: ISO/IEC 18013-7 Annex C Request (CBOR) - Requester info page with 'Request (ISO/IEC 18013-5 CBOR)' row" width="260" /> | <img src="../../multipaz-swiftui/golden-screenshots/12_request_details/iso_18013_7_annex_c_request__raw_request.png" alt="SwiftUI: ISO/IEC 18013-7 Annex C Request (CBOR) - ISO/IEC 18013-7 Annex C DeviceRequest in CborViewer (CDN)" width="260" /> |
 
