@@ -1464,9 +1464,14 @@ val Iso180137VerifierComponent: FC<Props> = FC {
                                             loadPkcs12File(
                                                 file = file,
                                                 onLoaded = { p12 ->
-                                                    kModel.privateKey = p12.privateKey
+                                                    val ecKey = p12.privateKey as? EcPrivateKey
+                                                    if (ecKey == null) {
+                                                        kModel.inputError = "Only EC private keys are supported in legacy verifier"
+                                                        return@loadPkcs12File
+                                                    }
+                                                    kModel.privateKey = ecKey
                                                     kModel.certChain = p12.certChain
-                                                    kModel.curve = p12.privateKey.curve
+                                                    kModel.curve = ecKey.curve
                                                     kModel.name = "Reader Key (imported)"
                                                     kModel.inputText = ""
                                                     kModel.inputError = ""
@@ -1476,9 +1481,14 @@ val Iso180137VerifierComponent: FC<Props> = FC {
                                                 onNeedPassphrase = { bytes ->
                                                     pendingP12Bytes = bytes
                                                     onP12DecodedCallback = Pkcs12Callback { p12 ->
-                                                        kModel.privateKey = p12.privateKey
+                                                        val ecKey = p12.privateKey as? EcPrivateKey
+                                                        if (ecKey == null) {
+                                                            kModel.inputError = "Only EC private keys are supported in legacy verifier"
+                                                            return@Pkcs12Callback
+                                                        }
+                                                        kModel.privateKey = ecKey
                                                         kModel.certChain = p12.certChain
-                                                        kModel.curve = p12.privateKey.curve
+                                                        kModel.curve = ecKey.curve
                                                         kModel.name = "Reader Key (imported)"
                                                         kModel.inputText = ""
                                                         kModel.inputError = ""
@@ -1769,9 +1779,14 @@ val Iso180137VerifierComponent: FC<Props> = FC {
                                                 loadPkcs12File(
                                                     file = file,
                                                     onLoaded = { p12 ->
-                                                        docReq.dedicatedPrivateKey = p12.privateKey
+                                                        val ecKey = p12.privateKey as? EcPrivateKey
+                                                        if (ecKey == null) {
+                                                            docReq.dedicatedInputError = "Only EC private keys are supported in legacy verifier"
+                                                            return@loadPkcs12File
+                                                        }
+                                                        docReq.dedicatedPrivateKey = ecKey
                                                         docReq.dedicatedCertChain = p12.certChain
-                                                        docReq.dedicatedCurve = p12.privateKey.curve
+                                                        docReq.dedicatedCurve = ecKey.curve
                                                         docReq.dedicatedInputText = ""
                                                         docReq.dedicatedInputError = ""
                                                         docReq.showDedicatedImport = false
@@ -1780,9 +1795,14 @@ val Iso180137VerifierComponent: FC<Props> = FC {
                                                     onNeedPassphrase = { bytes ->
                                                         pendingP12Bytes = bytes
                                                         onP12DecodedCallback = Pkcs12Callback { p12 ->
-                                                            docReq.dedicatedPrivateKey = p12.privateKey
+                                                            val ecKey = p12.privateKey as? EcPrivateKey
+                                                            if (ecKey == null) {
+                                                                docReq.dedicatedInputError = "Only EC private keys are supported in legacy verifier"
+                                                                return@Pkcs12Callback
+                                                            }
+                                                            docReq.dedicatedPrivateKey = ecKey
                                                             docReq.dedicatedCertChain = p12.certChain
-                                                            docReq.dedicatedCurve = p12.privateKey.curve
+                                                            docReq.dedicatedCurve = ecKey.curve
                                                             docReq.dedicatedInputText = ""
                                                             docReq.dedicatedInputError = ""
                                                             docReq.showDedicatedImport = false

@@ -10,6 +10,7 @@ import js.typedarrays.Int8Array
 import js.typedarrays.toByteArray
 import kotlinx.browser.document
 import kotlinx.browser.window
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlinx.io.bytestring.ByteString
@@ -27,7 +28,12 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
 import org.multipaz.crypto.EcPrivateKey
-import org.multipaz.crypto.EcPublicKey
+import org.multipaz.crypto.HybridKemPrivateKey
+import org.multipaz.crypto.HybridPrivateKey
+import org.multipaz.crypto.MlDsaPrivateKey
+import org.multipaz.crypto.MlKemPrivateKey
+import org.multipaz.crypto.PrivateKey
+import org.multipaz.crypto.RsaPrivateKey
 import org.multipaz.crypto.Pkcs12
 import org.multipaz.crypto.Pkcs12WrongPassphraseException
 import org.multipaz.crypto.X509Cert
@@ -56,8 +62,10 @@ import web.html.HTMLAnchorElement
 import web.html.InputType
 import web.url.URL
 
+private const val MAX_PKCS12_FILE_BYTES = 10L * 1024 * 1024
+
 private data class DecodedPkcs12Data(
-    val privateKey: EcPrivateKey,
+    val privateKey: PrivateKey,
     val certs: List<X509Cert>,
     val jwkPub: String,
     val cosePub: String,
@@ -149,6 +157,8 @@ val Pkcs12DecoderComponent: FC<Props> = FC {
             } catch (e: Pkcs12WrongPassphraseException) {
                 pendingP12Bytes = bytes
                 isPassphraseModalOpen = true
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 parseError = "Error decoding PKCS#12: ${e.message ?: e.toString()}"
                 decodedData = null
@@ -284,7 +294,15 @@ val Pkcs12DecoderComponent: FC<Props> = FC {
                                     borderRadius = 20.px
                                     border = Border(1.px, LineStyle.solid, Color("#6b21a8"))
                                 }
-                                +"Curve: ${data.privateKey.curve.name}"
+                                val keyLabel = when (val pk = data.privateKey) {
+                                    is EcPrivateKey -> "Curve: ${pk.curve.name}"
+                                    is RsaPrivateKey -> "RSA: ${pk.publicKey.modulus.size * 8} bits"
+                                    is MlDsaPrivateKey -> "Algorithm: ${pk.algorithm.name}"
+                                    is HybridPrivateKey -> "Algorithm: ${pk.algorithm.name}"
+                                    is MlKemPrivateKey -> "Algorithm: ${pk.algorithm.name}"
+                                    is HybridKemPrivateKey -> "Algorithm: ${pk.algorithm.name}"
+                                }
+                                +keyLabel
                             }
                             span {
                                 css {
@@ -792,18 +810,27 @@ val Pkcs12DecoderComponent: FC<Props> = FC {
                                 val fileList = event.target.asDynamic().files
                                 if (fileList != null && fileList.length > 0) {
                                     val file = fileList[0].unsafeCast<File>()
-                                    val reader = FileReader()
-                                    reader.asDynamic().onload = {
-                                        try {
-                                            val arrayBuffer = reader.result.unsafeCast<js.buffer.ArrayBuffer>()
-                                            val bytes = Int8Array(arrayBuffer).toByteArray()
-                                            rawInput = bytes.toHex()
-                                            decodeBytes(bytes, passphraseInput.ifEmpty { null })
-                                        } catch (e: Throwable) {
-                                            parseError = "Failed to read file: ${e.message ?: e.toString()}"
+                                    if (file.size.toDouble() > MAX_PKCS12_FILE_BYTES) {
+                                        parseError = "File exceeds maximum allowed size (10 MiB)"
+                                        event.target.asDynamic().value = ""
+                                    } else {
+                                        val reader = FileReader()
+                                        reader.asDynamic().onload = {
+                                            try {
+                                                val arrayBuffer = reader.result.unsafeCast<js.buffer.ArrayBuffer>()
+                                                val bytes = Int8Array(arrayBuffer).toByteArray()
+                                                rawInput = bytes.toHex()
+                                                decodeBytes(bytes, passphraseInput.ifEmpty { null })
+                                            } catch (e: Throwable) {
+                                                parseError = "Failed to read file: ${e.message ?: e.toString()}"
+                                            }
                                         }
+                                        reader.asDynamic().onerror = {
+                                            parseError = "Failed to read selected PKCS#12 file"
+                                        }
+                                        reader.readAsArrayBuffer(file)
+                                        event.target.asDynamic().value = ""
                                     }
-                                    reader.readAsArrayBuffer(file)
                                 }
                             }
                         }
@@ -906,11 +933,28 @@ val Pkcs12DecoderComponent: FC<Props> = FC {
         // Passphrase Prompt Modal
         Pkcs12PassphraseModalComponent {
             isOpen = isPassphraseModalOpen
-            onClose = { isPassphraseModalOpen = false }
+            onClose = {
+                isPassphraseModalOpen = false
+                pendingP12Bytes?.fill(0)
+                pendingP12Bytes = null
+            }
             rawBytes = pendingP12Bytes
             onDecoded = { p12 ->
                 mainScope.launch {
-                    processDecodedPkcs12(p12)
+                    try {
+                        isDecoding = true
+                        parseError = ""
+                        processDecodedPkcs12(p12)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        parseError = "Error decoding PKCS#12: ${e.message ?: e.toString()}"
+                        decodedData = null
+                    } finally {
+                        pendingP12Bytes?.fill(0)
+                        pendingP12Bytes = null
+                        isDecoding = false
+                    }
                 }
             }
         }

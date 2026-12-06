@@ -2,7 +2,7 @@ package org.multipaz.tools.frontend
 
 import emotion.react.css
 import kotlinx.coroutines.launch
-import org.multipaz.crypto.EcPrivateKey
+import org.multipaz.crypto.PrivateKey
 import org.multipaz.crypto.Pkcs12
 import org.multipaz.crypto.X509CertChain
 import react.FC
@@ -21,7 +21,7 @@ import web.html.InputType
 external interface Pkcs12ExportModalProps : Props {
     var isOpen: Boolean
     var onClose: () -> Unit
-    var privateKey: EcPrivateKey?
+    var privateKey: PrivateKey?
     var certChain: X509CertChain?
     var defaultFileName: String
 }

@@ -102,7 +102,7 @@ class Pkcs12TestsJvm {
         }
 
         val decoded = Pkcs12.fromDer(derBytes, passphrase = null)
-        assertContentEquals(key.d, decoded.privateKey.d)
+        assertContentEquals(key.d, (decoded.privateKey as EcPrivateKey).d)
     }
 
     @Test

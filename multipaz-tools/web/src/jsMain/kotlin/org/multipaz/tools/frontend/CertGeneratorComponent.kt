@@ -22,6 +22,7 @@ import web.cssom.*
 import web.file.File
 import web.html.InputType
 import kotlinx.browser.window
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Clock
@@ -33,6 +34,8 @@ import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
 import org.multipaz.crypto.EcPublicKeyOkp
+import org.multipaz.crypto.HybridKemPrivateKey
+import org.multipaz.crypto.HybridPrivateKey
 import org.multipaz.crypto.PrivateKey
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.RsaPrivateKey
@@ -571,7 +574,25 @@ val CertGeneratorComponent = FC {
                                             file = file,
                                             onLoaded = { p12 ->
                                                 customPrivateKeyPem = p12.privateKey.toPem()
-                                                curve = p12.privateKey.curve
+                                                when (val pk = p12.privateKey) {
+                                                    is EcPrivateKey -> {
+                                                        keyFamily = KeyFamily.EC
+                                                        curve = pk.curve
+                                                    }
+                                                    is RsaPrivateKey -> {
+                                                        keyFamily = KeyFamily.RSA
+                                                        rsaKeySize = pk.publicKey.modulus.size * 8
+                                                    }
+                                                    is MlDsaPrivateKey -> {
+                                                        keyFamily = KeyFamily.ML_DSA
+                                                        mlDsaAlgorithm = pk.algorithm
+                                                    }
+                                                    is MlKemPrivateKey -> {
+                                                        keyFamily = KeyFamily.ML_KEM
+                                                        mlKemAlgorithm = pk.algorithm
+                                                    }
+                                                    is HybridPrivateKey, is HybridKemPrivateKey -> Unit
+                                                }
                                                 errorMsg = ""
                                                 resetOutputs()
                                             },
@@ -579,7 +600,25 @@ val CertGeneratorComponent = FC {
                                                 pendingP12Bytes = bytes
                                                 onP12DecodedCallback = Pkcs12Callback { p12 ->
                                                     customPrivateKeyPem = p12.privateKey.toPem()
-                                                    curve = p12.privateKey.curve
+                                                    when (val pk = p12.privateKey) {
+                                                        is EcPrivateKey -> {
+                                                            keyFamily = KeyFamily.EC
+                                                            curve = pk.curve
+                                                        }
+                                                        is RsaPrivateKey -> {
+                                                            keyFamily = KeyFamily.RSA
+                                                            rsaKeySize = pk.publicKey.modulus.size * 8
+                                                        }
+                                                        is MlDsaPrivateKey -> {
+                                                            keyFamily = KeyFamily.ML_DSA
+                                                            mlDsaAlgorithm = pk.algorithm
+                                                        }
+                                                        is MlKemPrivateKey -> {
+                                                            keyFamily = KeyFamily.ML_KEM
+                                                            mlKemAlgorithm = pk.algorithm
+                                                        }
+                                                        is HybridPrivateKey, is HybridKemPrivateKey -> Unit
+                                                    }
                                                     errorMsg = ""
                                                     resetOutputs()
                                                 }
@@ -1400,6 +1439,15 @@ val CertGeneratorComponent = FC {
                                 }
                                 val iacaCert = X509Cert.fromPem(signingCertPem.trim())
                                 val iacaPriv = PrivateKey.fromPem(signingKeyPem.trim(), iacaCert.publicKey)
+                                try {
+                                    verifyPrivateKeyMatchesPublicKey(iacaPriv, iacaCert.publicKey, requireSigning = true)
+                                } catch (e: CancellationException) {
+                                    iacaPriv.close()
+                                    throw e
+                                } catch (e: Throwable) {
+                                    iacaPriv.close()
+                                    throw e
+                                }
                                 val certifiedKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(iacaCert)), iacaPriv)
                                 MdocUtil.generateDsCertificate(
                                     iacaKey = certifiedKey,
@@ -1416,6 +1464,15 @@ val CertGeneratorComponent = FC {
                                 }
                                 val rootCert = X509Cert.fromPem(signingCertPem.trim())
                                 val rootPriv = PrivateKey.fromPem(signingKeyPem.trim(), rootCert.publicKey)
+                                try {
+                                    verifyPrivateKeyMatchesPublicKey(rootPriv, rootCert.publicKey, requireSigning = true)
+                                } catch (e: CancellationException) {
+                                    rootPriv.close()
+                                    throw e
+                                } catch (e: Throwable) {
+                                    rootPriv.close()
+                                    throw e
+                                }
                                 val certifiedKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(rootCert)), rootPriv)
                                 MdocUtil.generateReaderCertificate(
                                     readerRootKey = certifiedKey,
@@ -1434,6 +1491,15 @@ val CertGeneratorComponent = FC {
                                     }
                                     val parentCert = X509Cert.fromPem(genericSigningCertPem.trim())
                                     val parentPrivKey = parsePrivateKeyAndPublicKey(genericSigningKeyPem.trim(), parentCert.publicKey).first
+                                    try {
+                                        verifyPrivateKeyMatchesPublicKey(parentPrivKey, parentCert.publicKey, requireSigning = true)
+                                    } catch (e: CancellationException) {
+                                        parentPrivKey.close()
+                                        throw e
+                                    } catch (e: Throwable) {
+                                        parentPrivKey.close()
+                                        throw e
+                                    }
                                     AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(parentCert)), parentPrivKey)
                                 } else {
                                     AsymmetricKey.AnonymousExplicit(certKey)
@@ -1762,7 +1828,7 @@ val CertGeneratorComponent = FC {
                 }
 
                 // PKCS#12 Export Button
-                if (generatedKeyObj is EcPrivateKey) {
+                if (generatedKeyObj != null && generatedKeyObj !is HybridKemPrivateKey) {
                     div {
                         css {
                             display = Display.flex
@@ -1795,17 +1861,26 @@ val CertGeneratorComponent = FC {
         Pkcs12ExportModalComponent {
             isOpen = isExportModalOpen
             onClose = { isExportModalOpen = false }
-            privateKey = generatedKeyObj as? EcPrivateKey
+            privateKey = generatedKeyObj
             certChain = generatedCertChainObj
             defaultFileName = defaultExportFileName
         }
 
         Pkcs12PassphraseModalComponent {
             isOpen = isPassphraseModalOpen
-            onClose = { isPassphraseModalOpen = false }
+            onClose = {
+                isPassphraseModalOpen = false
+                pendingP12Bytes?.fill(0)
+                pendingP12Bytes = null
+            }
             rawBytes = pendingP12Bytes
             onDecoded = { p12 ->
-                onP12DecodedCallback?.onDecoded?.invoke(p12)
+                try {
+                    onP12DecodedCallback?.onDecoded?.invoke(p12)
+                } finally {
+                    pendingP12Bytes?.fill(0)
+                    pendingP12Bytes = null
+                }
             }
         }
     }
