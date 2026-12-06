@@ -41,13 +41,13 @@ class ConfigurableTrustManager(
     override val eventFlow
         get() = _eventFlow.asSharedFlow()
 
-    private var currentEntries = entries
+    private var currentEntries = entries.toList()
 
     // Lock to protect in-memory collections from concurrent modifications
     private val stateLock = Mutex()
     private val skiToTrustPoint = mutableMapOf<String, TrustPoint>()
-    private val vicalTrustManagers = mutableListOf<VicalTrustManager>()
-    private val ricalTrustManagers = mutableListOf<RicalTrustManager>()
+    private val vicalTrustManagers = mutableListOf<Pair<VicalTrustManager, Boolean>>()
+    private val ricalTrustManagers = mutableListOf<Pair<RicalTrustManager, Boolean>>()
 
     private val initializationLock = Mutex()
     private var initializationComplete = false
@@ -63,8 +63,8 @@ class ConfigurableTrustManager(
             }
 
             val loadedSkiToTrustPoint = mutableMapOf<String, TrustPoint>()
-            val loadedVicalTrustManagers = mutableListOf<VicalTrustManager>()
-            val loadedRicalTrustManagers = mutableListOf<RicalTrustManager>()
+            val loadedVicalTrustManagers = mutableListOf<Pair<VicalTrustManager, Boolean>>()
+            val loadedRicalTrustManagers = mutableListOf<Pair<RicalTrustManager, Boolean>>()
 
             currentEntries.forEach { entry ->
                 when (entry) {
@@ -72,6 +72,8 @@ class ConfigurableTrustManager(
                         val ski = entry.certificate.subjectKeyIdentifier?.toHex()
                         if (ski == null) {
                             Logger.w(TAG, "Skipping certificate without SKI")
+                        } else if (loadedSkiToTrustPoint.containsKey(ski)) {
+                            Logger.w(TAG, "Ignoring duplicate certificate with SKI $ski")
                         } else {
                             val effectiveMetadata = if (entry.metadata.identifier == null) {
                                 entry.metadata.copy(identifier = ski)
@@ -89,18 +91,21 @@ class ConfigurableTrustManager(
                         val signedVical = SignedVical.parse(
                             encodedSignedVical = entry.encodedSignedVical.toByteArray()
                         )
-                        loadedVicalTrustManagers.add(VicalTrustManager(signedVical))
+                        loadedVicalTrustManagers.add(VicalTrustManager(signedVical) to entry.metadata.testOnly)
                     }
                     is TrustEntryRical -> {
                         val signedRical = SignedRical.parse(
                             encodedSignedRical = entry.encodedSignedRical.toByteArray()
                         )
-                        loadedRicalTrustManagers.add(RicalTrustManager(signedRical))
+                        loadedRicalTrustManagers.add(RicalTrustManager(signedRical) to entry.metadata.testOnly)
                     }
                 }
             }
 
             stateLock.withLock {
+                skiToTrustPoint.clear()
+                vicalTrustManagers.clear()
+                ricalTrustManagers.clear()
                 skiToTrustPoint.putAll(loadedSkiToTrustPoint)
                 vicalTrustManagers.addAll(loadedVicalTrustManagers)
                 ricalTrustManagers.addAll(loadedRicalTrustManagers)
@@ -114,8 +119,12 @@ class ConfigurableTrustManager(
         return stateLock.withLock {
             val ret = mutableListOf<TrustPoint>()
             ret.addAll(skiToTrustPoint.values)
-            vicalTrustManagers.forEach { ret.addAll(it.getTrustPoints()) }
-            ricalTrustManagers.forEach { ret.addAll(it.getTrustPoints()) }
+            vicalTrustManagers.forEach { (trustManager, entryTestOnly) ->
+                ret.addAll(trustManager.getTrustPoints().map { it.withEntryMetadata(entryTestOnly, this) })
+            }
+            ricalTrustManagers.forEach { (trustManager, entryTestOnly) ->
+                ret.addAll(trustManager.getTrustPoints().map { it.withEntryMetadata(entryTestOnly, this) })
+            }
             ret
         }
     }
@@ -129,17 +138,21 @@ class ConfigurableTrustManager(
         ensureInitialized()
         return stateLock.withLock {
             // VICAL trust managers get first dibs...
-            vicalTrustManagers.forEach { trustManager ->
+            vicalTrustManagers.forEach { (trustManager, entryTestOnly) ->
                 val ret = trustManager.verify(chain, atTime, validateCaValidity, docType)
                 if (ret.isTrusted) {
-                    return@withLock ret
+                    return@withLock ret.copy(
+                        trustPoints = ret.trustPoints.map { it.withEntryMetadata(entryTestOnly, this) }
+                    )
                 }
             }
             // Then RICAL..
-            ricalTrustManagers.forEach { trustManager ->
+            ricalTrustManagers.forEach { (trustManager, entryTestOnly) ->
                 val ret = trustManager.verify(chain, atTime, validateCaValidity, docType)
                 if (ret.isTrusted) {
-                    return@withLock ret
+                    return@withLock ret.copy(
+                        trustPoints = ret.trustPoints.map { it.withEntryMetadata(entryTestOnly, this) }
+                    )
                 }
             }
             // Finally certificates...
@@ -147,9 +160,10 @@ class ConfigurableTrustManager(
         }
     }
 
-    override suspend fun getEntries(): List<TrustEntry> {
-        return currentEntries
-    }
+    override suspend fun getEntries(): List<TrustEntry> =
+        stateLock.withLock {
+            currentEntries.toList()
+        }
 
     /**
      * Sets which [TrustEntry] items to use.
@@ -159,9 +173,11 @@ class ConfigurableTrustManager(
     suspend fun setEntries(
         entries: List<TrustEntry>
     ) {
-        stateLock.withLock {
-            currentEntries = entries
-            initializationComplete = false
+        initializationLock.withLock {
+            stateLock.withLock {
+                currentEntries = entries.toList()
+                initializationComplete = false
+            }
         }
         _eventFlow.tryEmit(Unit)
     }

@@ -161,8 +161,18 @@ class TrustManager(
         return stateLock.withLock {
             val ret = mutableListOf<TrustPoint>()
             ret.addAll(skiToTrustPoint.values)
-            vicalTrustManagers.forEach { ret.addAll(it.value.getTrustPoints()) }
-            ricalTrustManagers.forEach { ret.addAll(it.value.getTrustPoints()) }
+            vicalTrustManagers.forEach { (key, trustManager) ->
+                val entryTestOnly = localEntries.find { it.id == key }?.entry?.metadata?.testOnly == true
+                ret.addAll(
+                    trustManager.getTrustPoints().map { it.withEntryMetadata(entryTestOnly, this) }
+                )
+            }
+            ricalTrustManagers.forEach { (key, trustManager) ->
+                val entryTestOnly = localEntries.find { it.id == key }?.entry?.metadata?.testOnly == true
+                ret.addAll(
+                    trustManager.getTrustPoints().map { it.withEntryMetadata(entryTestOnly, this) }
+                )
+            }
             ret
         }
     }
@@ -594,30 +604,24 @@ class TrustManager(
         ensureInitialized()
         return stateLock.withLock {
             // VICAL trust managers get first dibs...
-            vicalTrustManagers.forEach { (_, trustManager) ->
+            vicalTrustManagers.forEach { (key, trustManager) ->
                 val ret = trustManager.verify(chain, atTime, validateCaValidity, docType)
                 if (ret.isTrusted) {
-                    // Make sure we return the right TrustManager instance, not the VicalTrustManager
+                    val entryTestOnly = localEntries.find { it.id == key }?.entry?.metadata?.testOnly == true
+                    // Make sure we return the right TrustManager instance and propagated metadata
                     return@withLock ret.copy(
-                        trustPoints = ret.trustPoints.map {
-                            it.copy(
-                                trustManager = this
-                            )
-                        }
+                        trustPoints = ret.trustPoints.map { it.withEntryMetadata(entryTestOnly, this) }
                     )
                 }
             }
             // Then RICAL..
-            ricalTrustManagers.forEach { (_, trustManager) ->
+            ricalTrustManagers.forEach { (key, trustManager) ->
                 val ret = trustManager.verify(chain, atTime, validateCaValidity, docType)
                 if (ret.isTrusted) {
-                    // Make sure we return the right TrustManager instance, not the RicalTrustManager
+                    val entryTestOnly = localEntries.find { it.id == key }?.entry?.metadata?.testOnly == true
+                    // Make sure we return the right TrustManager instance and propagated metadata
                     return@withLock ret.copy(
-                        trustPoints = ret.trustPoints.map {
-                            it.copy(
-                                trustManager = this
-                            )
-                        }
+                        trustPoints = ret.trustPoints.map { it.withEntryMetadata(entryTestOnly, this) }
                     )
                 }
             }
@@ -637,3 +641,11 @@ class TrustManager(
         )
     }
 }
+
+internal fun TrustPoint.withEntryMetadata(
+    entryTestOnly: Boolean,
+    manager: TrustManagerInterface,
+): TrustPoint = copy(
+    metadata = if (entryTestOnly && !metadata.testOnly) metadata.copy(testOnly = true) else metadata,
+    trustManager = manager,
+)
