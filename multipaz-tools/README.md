@@ -58,3 +58,45 @@ By default, the server runs on port `8012`. You can override the port by setting
 ```bash
 PORT=8080 java -jar multipaz-tools/server/build/libs/server-all.jar
 ```
+
+#### Built-in Verifier Trusted Issuers
+
+The ISO 18013-5 web verifier (`/verifier`) loads read-only built-in issuer trust points from `GET /api/verifier/trusted-issuers` and composes them with any browser-local custom trust points. At startup, the server resolves the trusted issuers JSON file in the following order:
+
+1. `VERIFIER_TRUSTED_ISSUERS_FILE` environment variable (explicit override; server startup fails fast if the file does not exist or is invalid).
+2. `data/trusted_issuers.json` in the working directory (used automatically when present).
+3. Bundled `/default_trusted_issuers.json` resource (includes `issuer.multipaz.org`, plus `Multipaz Wallet In-App IACA` and `OWF Multipaz TestApp Issuer` marked as `test_only`).
+
+> **Note:** `multipaz-tools` is a developer and wallet interoperability testing tool (not a production Relying Party). The bundled `issuer.multipaz.org` entry intentionally uses `"test_only": false` so both standard trusted-issuer and `test_only` UI states can be tested alongside `Multipaz Wallet In-App IACA` and `OWF Multipaz TestApp Issuer`. Operators deploying in any non-testing environment must configure their own trust roots via `VERIFIER_TRUSTED_ISSUERS_FILE` or `data/trusted_issuers.json`.
+
+The JSON file is compatible with `multipaz-wallet`'s `default_configuration.json` schema and accepts `{"public_data": {"trusted_issuers": [...]}}`, `{"trusted_issuers": [...]}`, or a top-level array `[...]`. Each entry supports:
+- `display_name` (required, non-blank string)
+- `display_icon_url` (optional `https://` URL)
+- `privacy_policy_url` (optional `https://` URL)
+- `test_only` (optional boolean, defaults to `false`)
+- Either `certificate` (PEM-encoded X.509 IACA certificate with Subject Key Identifier) or `vical` (Base64, Base64Url, or hex-encoded signed COSE VICAL), mutually exclusive.
+
+Example:
+
+```json
+{
+  "trusted_issuers": [
+    {
+      "display_name": "issuer.multipaz.org",
+      "display_icon_url": "https://www.multipaz.org/multipaz-logo-200x200.png",
+      "test_only": false,
+      "certificate": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"
+    },
+    {
+      "display_name": "Example VICAL",
+      "test_only": true,
+      "vical": "<base64-or-base64url-or-hex-signed-vical>"
+    }
+  ]
+}
+```
+
+```bash
+VERIFIER_TRUSTED_ISSUERS_FILE=/etc/multipaz-tools/default_configuration.json \
+  java -jar multipaz-tools/server/build/libs/server-all.jar
+```
