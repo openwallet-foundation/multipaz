@@ -34,6 +34,8 @@ fun downloadBinaryFile(
     URL.revokeObjectURL(blobUrl)
 }
 
+private const val MAX_PKCS12_HELPER_FILE_BYTES = 10L * 1024 * 1024
+
 /**
  * Reads a PKCS#12 [File] selected by the user.
  *
@@ -46,6 +48,10 @@ fun loadPkcs12File(
     onNeedPassphrase: (rawBytes: ByteArray) -> Unit,
     onError: (errorMessage: String) -> Unit
 ) {
+    if (file.size.toDouble() > MAX_PKCS12_HELPER_FILE_BYTES) {
+        onError("PKCS#12 file exceeds maximum allowed size (10 MiB)")
+        return
+    }
     val reader = FileReader()
     reader.asDynamic().onload = {
         try {
