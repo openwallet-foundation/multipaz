@@ -2597,6 +2597,131 @@ class TrustManagerTest {
             assertIs<X509CertChainValidationException.UnknownCriticalExtension>(singleCritRes.error)
         }
     }
+
+    @Test
+    fun vicalAndRicalPropagateTestOnlyMetadata() = runTestWithSetup {
+        val now = Clock.System.now().truncateToWholeSeconds()
+
+        val testIaca = createTestIaca()
+        val testRical = createTestRical()
+
+        val storage = EphemeralStorage()
+        val tm = TrustManager(storage)
+        val vicalEntry = tm.addVical(
+            testIaca.encodedSignedVical,
+            TrustMetadata(displayName = "Test VICAL", testOnly = true),
+        )
+        val ricalEntry = tm.addRical(
+            testRical.encodedSignedRical,
+            TrustMetadata(displayName = "Prod RICAL", testOnly = false),
+        )
+
+        val vicalVerify = tm.verify(
+            listOf(testIaca.elboniaDs),
+            atTime = now,
+            docType = "org.iso.18013.5.1.mDL",
+        )
+        assertTrue(vicalVerify.isTrusted)
+        assertTrue(vicalVerify.trustPoints.single().metadata.testOnly)
+        assertTrue(tm.getTrustPoints().first { it.certificate == testIaca.elboniaIaca }.metadata.testOnly)
+
+        val ricalVerifyBefore = tm.verify(listOf(testRical.breweryReaderCert), atTime = now)
+        assertTrue(ricalVerifyBefore.isTrusted)
+        assertFalse(ricalVerifyBefore.trustPoints.single().metadata.testOnly)
+
+        // Updating entry metadata to testOnly = true propagates to both verify() and getTrustPoints(),
+        // and updating VICAL entry back to false clears it.
+        tm.updateMetadata(ricalEntry, TrustMetadata(displayName = "Test RICAL", testOnly = true))
+        tm.updateMetadata(vicalEntry, TrustMetadata(displayName = "Prod VICAL", testOnly = false))
+
+        val ricalVerifyAfter = tm.verify(listOf(testRical.breweryReaderCert), atTime = now)
+        assertTrue(ricalVerifyAfter.isTrusted)
+        assertTrue(ricalVerifyAfter.trustPoints.single().metadata.testOnly)
+        assertTrue(tm.getTrustPoints().first { it.certificate == testRical.breweryReaderRootCert }.metadata.testOnly)
+
+        val vicalVerifyUpdated = tm.verify(
+            listOf(testIaca.elboniaDs),
+            atTime = now,
+            docType = "org.iso.18013.5.1.mDL",
+        )
+        assertTrue(vicalVerifyUpdated.isTrusted)
+        assertFalse(vicalVerifyUpdated.trustPoints.single().metadata.testOnly)
+
+        // Verify persistence after reloading TrustManager from storage.
+        val reloaded = TrustManager(storage)
+        assertTrue(
+            reloaded.verify(listOf(testRical.breweryReaderCert), atTime = now)
+                .trustPoints.single().metadata.testOnly
+        )
+        assertFalse(
+            reloaded.verify(listOf(testIaca.elboniaDs), atTime = now, docType = "org.iso.18013.5.1.mDL")
+                .trustPoints.single().metadata.testOnly
+        )
+    }
+
+    @Test
+    fun configurableTrustManagerPropagatesTestOnlyAndClearsOnSetEntries() = runTestWithSetup {
+        val now = Clock.System.now().truncateToWholeSeconds()
+
+        val testIaca = createTestIaca()
+        val testRical = createTestRical()
+
+        val ctm = ConfigurableTrustManager(
+            identifier = "test-configurable",
+            entries = listOf(
+                TrustEntryVical(
+                    identifier = "vical-0",
+                    metadata = TrustMetadata(displayName = "Test VICAL", testOnly = true),
+                    encodedSignedVical = testIaca.encodedSignedVical,
+                ),
+                TrustEntryRical(
+                    identifier = "rical-0",
+                    metadata = TrustMetadata(displayName = "Test RICAL", testOnly = true),
+                    encodedSignedRical = testRical.encodedSignedRical,
+                ),
+            ),
+        )
+
+        val vicalVerify = ctm.verify(
+            listOf(testIaca.elboniaDs),
+            atTime = now,
+            docType = "org.iso.18013.5.1.mDL",
+        )
+        assertTrue(vicalVerify.isTrusted)
+        assertTrue(vicalVerify.trustPoints.single().metadata.testOnly)
+        assertTrue(ctm.getTrustPoints().first { it.certificate == testIaca.elboniaIaca }.metadata.testOnly)
+
+        val ricalVerify = ctm.verify(listOf(testRical.breweryReaderCert), atTime = now)
+        assertTrue(ricalVerify.isTrusted)
+        assertTrue(ricalVerify.trustPoints.single().metadata.testOnly)
+        assertTrue(ctm.getTrustPoints().first { it.certificate == testRical.breweryReaderRootCert }.metadata.testOnly)
+
+        // Updating entries replaces prior trust points cleanly rather than accumulating them.
+        ctm.setEntries(emptyList())
+        assertTrue(ctm.getTrustPoints().isEmpty())
+        assertFalse(ctm.verify(listOf(testIaca.elboniaDs), atTime = now, docType = "org.iso.18013.5.1.mDL").isTrusted)
+        assertFalse(ctm.verify(listOf(testRical.breweryReaderCert), atTime = now).isTrusted)
+
+        // Duplicate X.509 SKI keeps the first entry (preserves testOnly = true instead of overwriting).
+        ctm.setEntries(
+            listOf(
+                TrustEntryX509Cert(
+                    identifier = "dup-test",
+                    metadata = TrustMetadata(displayName = "First Test IACA", testOnly = true),
+                    certificate = testIaca.elboniaIaca,
+                ),
+                TrustEntryX509Cert(
+                    identifier = "dup-prod",
+                    metadata = TrustMetadata(displayName = "Second Prod IACA", testOnly = false),
+                    certificate = testIaca.elboniaIaca,
+                ),
+            )
+        )
+        assertEquals(2, ctm.getEntries().size)
+        val dupVerify = ctm.verify(listOf(testIaca.elboniaDs), atTime = now)
+        assertTrue(dupVerify.isTrusted)
+        assertTrue(dupVerify.trustPoints.single().metadata.testOnly)
+    }
 }
 
 private fun wrapTbsWithNonMinimalLength(signedDer: ByteArray): ByteArray {
