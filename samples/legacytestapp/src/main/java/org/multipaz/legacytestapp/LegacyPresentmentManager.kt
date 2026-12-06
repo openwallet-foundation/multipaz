@@ -390,7 +390,7 @@ object LegacyPresentmentManager {
                             eReaderKey = helper.eReaderKey,
                             sessionTranscript = sessionTranscript,
                             source = presentmentSource,
-                            keyAgreementPossible = listOf(EcCurve.P256),
+                            keyAgreementPossible = listOf(helper.eReaderKey.curve),
                             requesterAppId = null,
                             requesterOrigin = null,
                             onWaitingForUserInput = {},

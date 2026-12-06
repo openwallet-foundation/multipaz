@@ -114,17 +114,22 @@ class SimplePresentmentSource(
     private suspend inline fun <reified T : Credential> Document.findCredentialOfType(
         domains: List<String>,
         now: Instant,
+    ): T? = findCredentialOfType(domains = domains, now = now) { true }
+
+    private suspend inline fun <reified T : Credential> Document.findCredentialOfType(
+        domains: List<String>,
+        now: Instant,
+        predicate: suspend (T) -> Boolean,
     ): T? {
         for (domain in domains) {
             var candidate: T? = null
-            getCertifiedCredentialsForDomain(domain)
-                .filterIsInstance<T>()
-                .filter { now >= it.validFrom && now <= it.validUntil }
-                .forEach { cred ->
+            for (cred in getCertifiedCredentialsForDomain(domain)) {
+                if (cred is T && now >= cred.validFrom && now <= cred.validUntil && predicate(cred)) {
                     if (candidate == null || cred.usageCount < candidate.usageCount) {
                         candidate = cred
                     }
                 }
+            }
             if (candidate != null) {
                 return candidate
             }
@@ -138,14 +143,20 @@ class SimplePresentmentSource(
         keyBindingRequired: Boolean,
         now: Instant,
     ): Credential? {
-        val sigCred = document.findCredentialOfType<KeyBoundMdocCredential>(domains = domainsMdocSignature, now = now)
-        val kaCred = document.findCredentialOfType<KeyBoundMdocCredential>(domains = domainsMdocKeyAgreement, now = now)
-        if (!preferSignatureToKeyAgreement && kaCred != null) {
-            val keyInfo = kaCred.secureArea.getKeyInfo(kaCred.alias)
-            if (keyInfo.algorithm.curve?.let { keyAgreementPossible.contains(it) } == true) {
+        if (!preferSignatureToKeyAgreement && keyAgreementPossible.isNotEmpty()) {
+            val kaCred = document.findCredentialOfType<KeyBoundMdocCredential>(
+                domains = domainsMdocKeyAgreement,
+                now = now,
+            ) { cred ->
+                val keyInfo = cred.secureArea.getKeyInfo(cred.alias)
+                keyInfo.algorithm.isKeyAgreement &&
+                    keyInfo.algorithm.curve?.let { keyAgreementPossible.contains(it) } == true
+            }
+            if (kaCred != null) {
                 return kaCred
             }
         }
+        val sigCred = document.findCredentialOfType<KeyBoundMdocCredential>(domains = domainsMdocSignature, now = now)
         if (sigCred != null) {
             return sigCred
         }
