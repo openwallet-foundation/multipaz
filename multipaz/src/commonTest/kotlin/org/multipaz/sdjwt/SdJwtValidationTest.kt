@@ -3,9 +3,11 @@ package org.multipaz.sdjwt
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.OID
 import org.multipaz.crypto.Algorithm
@@ -326,19 +328,23 @@ class SdJwtValidationTest {
         val issuerKey = createIssuerKey(validFrom = now - 1.days, validUntil = now + 30.days)
 
         // Selectively disclosing 'vct' is allowed in generic RFC 9901, but forbidden in SD-JWT VC
-        val sdJwtWithVctDisclosure = SdJwt.create(
-            issuerKey = issuerKey,
-            kbKey = null,
-            claims = buildJsonObject {
-                put("vct", "https://example.com/pid")
-            },
-            nonSdClaims = buildJsonObject {
-                put("iss", "https://issuer.example.com")
-                put("iat", now.epochSeconds)
-                put("exp", (now + 1.days).epochSeconds)
-            },
-            type = "vc+sd-jwt"
-        )
+        val vctDisclosureStr =
+            """["salt_vct_1234567890abcde","vct","https://example.com/pid"]""".encodeToByteArray().toBase64Url()
+        val vctDigest = Crypto.digest(Algorithm.SHA256, vctDisclosureStr.encodeToByteArray()).toBase64Url()
+        val jwsWithDisclosedVct = buildJwt(
+            type = "vc+sd-jwt",
+            key = issuerKey,
+            creationTime = Instant.DISTANT_PAST,
+        ) {
+            put("iss", "https://issuer.example.com")
+            put("iat", now.epochSeconds)
+            put("exp", (now + 1.days).epochSeconds)
+            put("_sd_alg", "sha-256")
+            putJsonArray("_sd") {
+                add(vctDigest)
+            }
+        }
+        val sdJwtWithVctDisclosure = SdJwt.fromCompactSerialization("$jwsWithDisclosedVct~$vctDisclosureStr~")
         // RFC 9901 validate() passes (vct is not forbidden in RFC 9901)
         val rfcResult = sdJwtWithVctDisclosure.validate(now = now + 1.hours)
         assertFalse(rfcResult.hasErrors, "RFC errors: ${rfcResult.errors.map { it.message }}")
@@ -347,6 +353,11 @@ class SdJwtValidationTest {
         val vcResult = sdJwtWithVctDisclosure.validateVc(now = now + 1.hours)
         assertTrue(vcResult.hasErrors)
         assertTrue(vcResult.errors.any { it.message.contains("Claim 'vct' cannot be selectively disclosed") })
+
+        // verify() enforces top-level SD-JWT VC claim restrictions
+        assertFailsWith<IllegalArgumentException> {
+            sdJwtWithVctDisclosure.verify(issuerKey.publicKey)
+        }
 
         // Malformed status claim in nonSdClaims
         val sdJwtWithInvalidStatus = SdJwt.create(
@@ -455,5 +466,123 @@ class SdJwtValidationTest {
             resultWithX5c.errors.any { it.message.contains("crit") },
             "Expected 'crit' error, got: ${resultWithX5c.errors.map { it.message }}"
         )
+    }
+
+    @Test
+    fun testSdJwtValidateVcDisallowedStatusAndVctIntegrityDisclosures() = runTest {
+        val now = Instant.fromEpochSeconds(1700000000)
+        val issuerKey = createIssuerKey(validFrom = now - 1.days, validUntil = now + 30.days)
+
+        suspend fun makeRawVc(
+            extraBody: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
+            disclosures: List<String>,
+        ): SdJwt {
+            val jws = buildJwt(
+                type = "vc+sd-jwt",
+                key = issuerKey,
+                creationTime = Instant.DISTANT_PAST,
+            ) {
+                put("iss", "https://issuer.example.com")
+                put("vct", "https://example.com/pid")
+                put("iat", now.epochSeconds)
+                put("exp", (now + 1.days).epochSeconds)
+                put("_sd_alg", "sha-256")
+                extraBody()
+            }
+            val sb = StringBuilder(jws).append('~')
+            disclosures.forEach { sb.append(it).append('~') }
+            return SdJwt.fromCompactSerialization(sb.toString())
+        }
+
+        // Top-level disclosed 'status'
+        val statusDisc = """["salt_status_1234567890ab","status",{"status_list":{"idx":0,"uri":"https://ex.invalid/s"}}]"""
+            .encodeToByteArray().toBase64Url()
+        val statusDigest = Crypto.digest(Algorithm.SHA256, statusDisc.encodeToByteArray()).toBase64Url()
+        val sdJwtWithDisclosedStatus = makeRawVc(
+            extraBody = { putJsonArray("_sd") { add(statusDigest) } },
+            disclosures = listOf(statusDisc),
+        )
+        val statusVcResult = sdJwtWithDisclosedStatus.validateVc(now = now + 1.hours)
+        assertTrue(statusVcResult.hasErrors)
+        assertTrue(
+            statusVcResult.errors.any { it.message.contains("Claim 'status' cannot be selectively disclosed") },
+            "Unexpected errors: ${statusVcResult.errors.map { it.message }}"
+        )
+        assertFailsWith<IllegalArgumentException> {
+            sdJwtWithDisclosedStatus.verify(issuerKey.publicKey)
+        }
+
+        // Top-level disclosed 'vct#integrity'
+        val integrityDisc = """["salt_int_1234567890abcde","vct#integrity","sha256-abc"]""".encodeToByteArray().toBase64Url()
+        val integrityDigest = Crypto.digest(Algorithm.SHA256, integrityDisc.encodeToByteArray()).toBase64Url()
+        val sdJwtWithDisclosedIntegrity = makeRawVc(
+            extraBody = { putJsonArray("_sd") { add(integrityDigest) } },
+            disclosures = listOf(integrityDisc),
+        )
+        val integrityVcResult = sdJwtWithDisclosedIntegrity.validateVc(now = now + 1.hours)
+        assertTrue(integrityVcResult.hasErrors)
+        assertTrue(
+            integrityVcResult.errors.any {
+                it.message.contains("Claim 'vct#integrity' cannot be selectively disclosed")
+            },
+            "Unexpected errors: ${integrityVcResult.errors.map { it.message }}"
+        )
+        assertFailsWith<IllegalArgumentException> {
+            sdJwtWithDisclosedIntegrity.verify(issuerKey.publicKey)
+        }
+
+        // Selective disclosure nested inside top-level 'status'
+        val nestedStatusDisc = """["salt_nested_1234567890ab","idx",7]""".encodeToByteArray().toBase64Url()
+        val nestedStatusDigest = Crypto.digest(Algorithm.SHA256, nestedStatusDisc.encodeToByteArray()).toBase64Url()
+        val sdJwtWithNestedStatusSd = makeRawVc(
+            extraBody = {
+                putJsonObject("status") {
+                    putJsonObject("status_list") {
+                        put("uri", "https://example.com/status")
+                        putJsonArray("_sd") { add(nestedStatusDigest) }
+                    }
+                }
+            },
+            disclosures = listOf(nestedStatusDisc),
+        )
+        val nestedStatusResult = sdJwtWithNestedStatusSd.validateVc(now = now + 1.hours)
+        assertTrue(nestedStatusResult.hasErrors)
+        assertTrue(
+            nestedStatusResult.errors.any {
+                it.message.contains("Claim 'status' cannot contain selectively disclosable claims")
+            },
+            "Unexpected errors: ${nestedStatusResult.errors.map { it.message }}"
+        )
+        assertFailsWith<IllegalArgumentException> {
+            sdJwtWithNestedStatusSd.verify(issuerKey.publicKey)
+        }
+
+        // Positive control: clear top-level status/vct with nested employment.status selectively disclosed
+        val validVc = SdJwt.createFromMetadata(
+            issuerKey = issuerKey,
+            kbKey = null,
+            claims = buildJsonObject {
+                put("iss", "https://issuer.example.com")
+                put("vct", "https://example.com/pid")
+                putJsonObject("status") {
+                    putJsonObject("status_list") {
+                        put("idx", 3)
+                        put("uri", "https://example.com/status")
+                    }
+                }
+                putJsonObject("employment") {
+                    putJsonObject("_sd") {
+                        putJsonArray("claimNames") { add("status") }
+                    }
+                    put("status", "active")
+                }
+                put("iat", now.epochSeconds)
+                put("exp", (now + 1.days).epochSeconds)
+            }
+        )
+        val validResult = validVc.validateVc(expectedVct = "https://example.com/pid", now = now + 1.hours)
+        assertFalse(validResult.hasErrors, "Unexpected VC errors: ${validResult.errors.map { it.message }}")
+        val verified = validVc.verify(issuerKey.publicKey)
+        assertEquals("active", verified["employment"]?.let { (it as kotlinx.serialization.json.JsonObject)["status"] }?.let { (it as JsonPrimitive).content })
     }
 }

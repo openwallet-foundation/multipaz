@@ -27,8 +27,14 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import androidx.annotation.NonNull;
 
+import org.multipaz.cbor.Cbor;
+import org.multipaz.cose.Cose;
+import org.multipaz.cose.CoseLabel;
+import org.multipaz.cose.CoseNumberLabel;
+import org.multipaz.cose.CoseSign1;
 import org.multipaz.crypto.Algorithm;
 import org.multipaz.crypto.EcCurve;
+import org.multipaz.crypto.EcPrivateKeyJvmKt;
 import org.multipaz.crypto.EcPublicKeyJvmKt;
 import org.multipaz.mdoc.mso.MobileSecurityObjectGenerator;
 import org.multipaz.mdoc.mso.StaticAuthDataGenerator;
@@ -1301,5 +1307,62 @@ public class UtilTest {
     @Test
     public void testCoseKeyEd448() {
         testCoseKey(EcCurve.ED448);
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void coseSign1CheckSignatureRejectsCrit() throws Exception {
+        KeyPair keyPair = generateKeyPair();
+        byte[] payload = new byte[]{0x01, 0x02, 0x03};
+        org.multipaz.crypto.EcPrivateKey ecPriv =
+                EcPrivateKeyJvmKt.toEcPrivateKey(keyPair.getPrivate(), keyPair.getPublic(), EcCurve.P256);
+        org.multipaz.cbor.DataItem trueItem = org.multipaz.cbor.DataItemExtensionsKt.toDataItem(true);
+        org.multipaz.cbor.DataItem algItem = org.multipaz.cbor.DataItemExtensionsKt.toDataItem(-7L);
+        org.multipaz.cbor.DataItem unknownLabelItem = org.multipaz.cbor.DataItemExtensionsKt.toDataItem(-65537L);
+        CoseLabel algLabel = new CoseNumberLabel(Cose.COSE_LABEL_ALG);
+        CoseLabel critLabel = new CoseNumberLabel(Cose.COSE_LABEL_CRIT);
+        CoseLabel extLabel = new CoseNumberLabel(-65537L);
+
+        // Positive control: unknown non-critical header passes
+        Map<CoseLabel, org.multipaz.cbor.DataItem> nonCritProt = new HashMap<>();
+        nonCritProt.put(algLabel, algItem);
+        nonCritProt.put(extLabel, trueItem);
+        CoseSign1 nonCritSign1 = com.android.identity.android.legacy.Cose.INSTANCE.coseSign1Sign(
+                ecPriv, payload, true, Algorithm.ES256, nonCritProt, Collections.emptyMap()
+        );
+        DataItem legacyNonCrit = Util.cborDecode(Cbor.INSTANCE.encode(nonCritSign1.toDataItem()));
+        assertTrue(Util.coseSign1CheckSignature(legacyNonCrit, null, keyPair.getPublic()));
+
+        // Negative 1: valid signature with crit in protected headers
+        Map<CoseLabel, org.multipaz.cbor.DataItem> critProt = new HashMap<>();
+        critProt.put(algLabel, algItem);
+        critProt.put(critLabel, new org.multipaz.cbor.CborArray(
+                new ArrayList<>(Collections.singletonList(unknownLabelItem)), false
+        ));
+        critProt.put(extLabel, trueItem);
+        CoseSign1 protCritSign1 = com.android.identity.android.legacy.Cose.INSTANCE.coseSign1Sign(
+                ecPriv, payload, true, Algorithm.ES256, critProt, Collections.emptyMap()
+        );
+        DataItem legacyProtCrit = Util.cborDecode(Cbor.INSTANCE.encode(protCritSign1.toDataItem()));
+        assertThrows(IllegalArgumentException.class, () ->
+                Util.coseSign1CheckSignature(legacyProtCrit, null, keyPair.getPublic())
+        );
+
+        // Negative 2: valid signature with crit in unprotected headers
+        Map<CoseLabel, org.multipaz.cbor.DataItem> unprotCrit = new HashMap<>();
+        unprotCrit.put(critLabel, new org.multipaz.cbor.CborArray(
+                new ArrayList<>(Collections.singletonList(
+                        org.multipaz.cbor.DataItemExtensionsKt.toDataItem(Cose.COSE_LABEL_ALG)
+                )),
+                false
+        ));
+        CoseSign1 unprotCritSign1 = com.android.identity.android.legacy.Cose.INSTANCE.coseSign1Sign(
+                ecPriv, payload, true, Algorithm.ES256,
+                Collections.singletonMap(algLabel, algItem), unprotCrit
+        );
+        DataItem legacyUnprotCrit = Util.cborDecode(Cbor.INSTANCE.encode(unprotCritSign1.toDataItem()));
+        assertThrows(IllegalArgumentException.class, () ->
+                Util.coseSign1CheckSignature(legacyUnprotCrit, null, keyPair.getPublic())
+        );
     }
 }

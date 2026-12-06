@@ -4408,4 +4408,229 @@ class SdJwtTest {
             cred.getClaims(null)
         }
     }
+
+    @Test
+    fun testDisallowReservedSdJwtVcClaimsAndNestedSelectiveDisclosure() = runTest {
+        val issuerPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val issuerKey = AsymmetricKey.anonymous(issuerPrivKey, Algorithm.ESP256)
+        val holderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val clearStatus = buildJsonObject {
+            putJsonObject("status_list") {
+                put("idx", 42)
+                put("uri", "https://issuer.example/status/1")
+            }
+        }
+        val validNonSdClaims = buildJsonObject {
+            put("iss", "https://issuer.example")
+            put("vct", "https://example.com/pid")
+            put("status", clearStatus)
+        }
+
+        // 1. SdJwt.create (JsonObject and String overloads) rejects reserved and structural claims
+        val disallowedCreateKeys = listOf(
+            "iss", "exp", "nbf", "cnf", "aud", "vct", "vct#integrity", "status", "_sd", "_sd_alg", "..."
+        )
+        for (key in disallowedCreateKeys) {
+            val claims = buildJsonObject {
+                if (key == "status") put(key, clearStatus) else put(key, "value")
+            }
+            assertFailsWith<IllegalArgumentException>("Expected create() to reject '$key'") {
+                SdJwt.create(
+                    issuerKey = issuerKey,
+                    kbKey = null,
+                    claims = claims,
+                    nonSdClaims = validNonSdClaims,
+                )
+            }
+            assertFailsWith<IllegalArgumentException>("Expected create(String) to reject '$key'") {
+                SdJwt.create(
+                    issuerKey = issuerKey,
+                    kbKey = null,
+                    claims = claims.toString(),
+                    nonSdClaims = validNonSdClaims.toString(),
+                )
+            }
+        }
+
+        // 2. SdJwt.createFromMetadata rejects explicit disclosure or _sd inside reserved claims
+        for (key in listOf("vct", "vct#integrity", "status", "iss", "exp", "nbf", "cnf", "aud")) {
+            val claimsWithExplicitName = buildJsonObject {
+                put("iss", "https://issuer.example")
+                put("vct", "https://example.com/pid")
+                put("vct#integrity", "sha256-abc")
+                put("status", clearStatus)
+                put("exp", 2000000000L)
+                put("nbf", 1700000000L)
+                put("aud", "https://verifier.example")
+                putJsonObject("cnf") { putJsonObject("jwk") { put("kty", "EC") } }
+                putJsonObject("_sd") {
+                    putJsonArray("claimNames") { add(key) }
+                }
+            }
+            assertFailsWith<IllegalArgumentException>("Expected createFromMetadata() to reject '$key'") {
+                SdJwt.createFromMetadata(issuerKey, null, claimsWithExplicitName)
+            }
+            assertFailsWith<IllegalArgumentException>("Expected createFromMetadata(String) to reject '$key'") {
+                SdJwt.createFromMetadata(issuerKey, null, claimsWithExplicitName.toString())
+            }
+        }
+
+        val claimsWithArrayDiscOnReserved = buildJsonObject {
+            put("iss", "https://issuer.example")
+            put("vct", "https://example.com/pid")
+            putJsonObject("_sd") {
+                putJsonArray("arrayDisclosures") {
+                    add(buildJsonObject {
+                        put("claimName", "vct")
+                    })
+                }
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SdJwt.createFromMetadata(issuerKey, null, claimsWithArrayDiscOnReserved)
+        }
+
+        for (structural in listOf("_sd_alg", "...")) {
+            val badStructuralClaims = buildJsonObject {
+                put("iss", "https://issuer.example")
+                put(structural, "bad")
+            }
+            assertFailsWith<IllegalArgumentException> {
+                SdJwt.createFromMetadata(issuerKey, null, badStructuralClaims)
+            }
+        }
+
+        for (reservedObjKey in listOf("status", "cnf")) {
+            val nestedSdInReserved = buildJsonObject {
+                put("iss", "https://issuer.example")
+                put("vct", "https://example.com/pid")
+                putJsonObject(reservedObjKey) {
+                    putJsonObject("nested") {
+                        putJsonObject("_sd") { put("discloseAll", true) }
+                        put("idx", 1)
+                    }
+                }
+            }
+            assertFailsWith<IllegalArgumentException> {
+                SdJwt.createFromMetadata(issuerKey, null, nestedSdInReserved)
+            }
+        }
+
+        // 3. DisclosureMetadata.All keeps top-level reserved claims in clear & discloses nested employment.status
+        val allMetadataClaims = buildJsonObject {
+            put("iss", "https://issuer.example")
+            put("vct", "https://example.com/pid")
+            put("vct#integrity", "sha256-xyz")
+            put("status", clearStatus)
+            put("given_name", "Alice")
+            putJsonObject("employment") {
+                putJsonObject("_sd") { put("discloseAll", true) }
+                put("status", "active")
+            }
+            putJsonObject("_sd") { put("discloseAll", true) }
+        }
+        val safeSdJwt = SdJwt.createFromMetadata(issuerKey, holderKey.publicKey, allMetadataClaims)
+        assertEquals("https://example.com/pid", safeSdJwt.credentialType)
+        assertTrue(safeSdJwt.jwtBody.containsKey("status"))
+        assertTrue(safeSdJwt.jwtBody.containsKey("vct#integrity"))
+        assertTrue(safeSdJwt.revocationStatus != null)
+        val verifiedAll = safeSdJwt.verify(issuerPrivKey.publicKey)
+        assertEquals("Alice", verifiedAll["given_name"]?.jsonPrimitive?.content)
+        assertEquals(
+            "active",
+            verifiedAll["employment"]?.jsonObject?.get("status")?.jsonPrimitive?.content
+        )
+
+        // 4. Raw SD-JWTs with top-level disclosed vct/vct#integrity/status or _sd inside status/cnf fail
+        // verify(), parseUnverifiedClaims(), and SdJwtKb.verify()
+        suspend fun digestOf(disc: String): String =
+            Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+        suspend fun rawSdJwt(payload: JsonObject, disclosures: List<String>): SdJwt {
+            val jws = buildJwt(
+                type = "dc+sd-jwt",
+                key = issuerKey,
+                creationTime = Instant.DISTANT_PAST,
+            ) {
+                payload.forEach { (k, v) -> put(k, v) }
+            }
+            val sb = StringBuilder(jws).append('~')
+            disclosures.forEach { sb.append(it).append('~') }
+            return SdJwt.fromCompactSerialization(sb.toString())
+        }
+
+        val cnfJwk = holderKey.publicKey.toJwk()
+        val forbiddenDisclosures = listOf(
+            """["s_vct_1","vct","https://example.com/pid"]""",
+            """["s_int_1","vct#integrity","sha256-abc"]""",
+            """["s_sts_1","status",{"status_list":{"idx":1,"uri":"https://ex.invalid"}}]""",
+        )
+        for (rawDisc in forbiddenDisclosures) {
+            val encodedDisc = rawDisc.encodeToByteArray().toBase64Url()
+            val dig = digestOf(encodedDisc)
+            val sdJwt = rawSdJwt(
+                payload = buildJsonObject {
+                    put("iss", "https://issuer.example")
+                    put("iat", 1700000000L)
+                    put("exp", 2000000000L)
+                    putJsonObject("cnf") { put("jwk", cnfJwk) }
+                    put("_sd_alg", "sha-256")
+                    putJsonArray("_sd") { add(dig) }
+                },
+                disclosures = listOf(encodedDisc),
+            )
+            assertFailsWith<IllegalArgumentException> { sdJwt.verify(issuerPrivKey.publicKey) }
+            assertFailsWith<IllegalArgumentException> { sdJwt.parseUnverifiedClaims() }
+            val presented = sdJwt.present(
+                signingKey = AsymmetricKey.anonymous(holderKey),
+                nonce = "nonce-1",
+                audience = "https://verifier.example",
+                creationTime = Instant.fromEpochSeconds(1700000010),
+            )
+            assertFailsWith<IllegalArgumentException> {
+                presented.verify(
+                    issuerKey = issuerPrivKey.publicKey,
+                    checkNonce = { it == "nonce-1" },
+                    checkAudience = { it == "https://verifier.example" },
+                    checkCreationTime = { true },
+                )
+            }
+        }
+
+        // Nested _sd inside top-level status / cnf
+        val nestedDisc = """["s_nest_1","idx",99]""".encodeToByteArray().toBase64Url()
+        val nestedDig = digestOf(nestedDisc)
+        val nestedStatusSdJwt = rawSdJwt(
+            payload = buildJsonObject {
+                put("iss", "https://issuer.example")
+                put("vct", "https://example.com/pid")
+                put("iat", 1700000000L)
+                put("exp", 2000000000L)
+                putJsonObject("cnf") { put("jwk", cnfJwk) }
+                put("_sd_alg", "sha-256")
+                putJsonObject("status") {
+                    putJsonObject("status_list") {
+                        put("uri", "https://ex.invalid")
+                        putJsonArray("_sd") { add(nestedDig) }
+                    }
+                }
+            },
+            disclosures = listOf(nestedDisc),
+        )
+        assertFailsWith<IllegalArgumentException> { nestedStatusSdJwt.verify(issuerPrivKey.publicKey) }
+        assertFailsWith<IllegalArgumentException> { nestedStatusSdJwt.parseUnverifiedClaims() }
+        val nestedPresented = nestedStatusSdJwt.present(
+            signingKey = AsymmetricKey.anonymous(holderKey),
+            nonce = "nonce-2",
+            audience = "https://verifier.example",
+            creationTime = Instant.fromEpochSeconds(1700000010),
+        )
+        assertFailsWith<IllegalArgumentException> {
+            nestedPresented.verify(
+                issuerKey = issuerPrivKey.publicKey,
+                checkNonce = { it == "nonce-2" },
+                checkAudience = { it == "https://verifier.example" },
+                checkCreationTime = { true },
+            )
+        }
+    }
 }

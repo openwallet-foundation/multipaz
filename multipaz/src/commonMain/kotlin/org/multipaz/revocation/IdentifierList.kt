@@ -8,9 +8,11 @@ import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.annotation.CborSerializable
 import org.multipaz.cbor.putCborMap
 import org.multipaz.cbor.toDataItem
+import org.multipaz.cose.Cose
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.X509Cert
 import org.multipaz.rpc.handler.InvalidRequestException
+import org.multipaz.util.toNumericDateInstant
 import org.multipaz.webtoken.WebTokenCheck
 import org.multipaz.webtoken.WebTokenClaim
 import org.multipaz.webtoken.WebTokenClaim.Companion.put
@@ -168,8 +170,11 @@ class IdentifierList(
                 cbor
             }
             val sign1 = unwrapped.asCoseSign1
+            Cose.validateCriticalHeaders(sign1.protectedHeaders, sign1.unprotectedHeaders)
 
-            val body = Cbor.decode(sign1.payload!!) as? CborMap
+            val payload = sign1.payload
+                ?: throw IllegalArgumentException("Identifier List: missing payload")
+            val body = Cbor.decode(payload) as? CborMap
                 ?: throw IllegalArgumentException("Identifier List: not a valid CWT")
 
             return fromCwtBody(body, fetchedAt)
@@ -189,13 +194,9 @@ class IdentifierList(
             }
             val identifiers = identifierListClaim["identifiers"] as? CborMap
                 ?: throw IllegalArgumentException("not a valid identifier list CWT")
-            val issuedAt = body.getOrNull(IAT_CLAIM)?.let {
-                Instant.fromEpochSeconds(it.asNumber)
-            }
+            val issuedAt = body.getOrNull(IAT_CLAIM)?.toNumericDateInstant("iat")
             val creationTime = issuedAt ?: fetchedAt
-            val exp = body.getOrNull(EXP_CLAIM)?.let {
-                Instant.fromEpochSeconds(it.asNumber)
-            }
+            val exp = body.getOrNull(EXP_CLAIM)?.toNumericDateInstant("exp")
             val ttlExpiration = body.getOrNull(TTL_CLAIM)?.let { ttl ->
                 val ttlSeconds = ttl.asNumber
                 require(ttlSeconds >= 0) { "Identifier List: 'ttl' must be non-negative" }

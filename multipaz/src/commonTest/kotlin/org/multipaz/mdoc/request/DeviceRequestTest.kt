@@ -3984,4 +3984,135 @@ class DeviceRequestTest {
         assertEquals(deviceAlg, docDeviceKey.algorithm)
         assertEquals(listOf(1), verifiedResponse.otherDocuments.single().docRequestIds)
     }
+
+    @Test
+    fun verifyReaderAuthenticationRejectsCritHeader() = runTest {
+        val ra = ReaderAuth.generateSoftware()
+        val sessionTranscript = buildCborArray { add("Doesn't matter") }
+        val verifyAt = LocalDateTime(2025, 1, 1, 0, 0, 0, 0).toInstant(TimeZone.UTC)
+
+        // 1. Per-doc readerAuth with crit
+        val perDocRequest = buildDeviceRequest(
+            sessionTranscript = sessionTranscript
+        ) {
+            addDocRequest(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                nameSpaces = mapOf(
+                    DrivingLicense.MDL_NAMESPACE to mapOf("age_over_18" to true)
+                ),
+                docRequestInfo = null,
+                readerKey = ra.readerKey
+            )
+        }
+        val perDocMap = perDocRequest.toDataItem().asMap
+        val docReqMap = perDocMap[Tstr("docRequests")]!!.asArray[0].asMap
+        val readerAuthenticationBytes = Cbor.encode(
+            Tagged(
+                Tagged.ENCODED_CBOR,
+                Bstr(
+                    Cbor.encode(
+                        buildCborArray {
+                            add("ReaderAuthentication")
+                            add(sessionTranscript)
+                            add(docReqMap[Tstr("itemsRequest")]!!)
+                        }
+                    )
+                )
+            )
+        )
+        val perDocCritSig = Cose.coseSign1Sign(
+            signingKey = ra.readerKey,
+            message = readerAuthenticationBytes,
+            includeMessageInPayload = false,
+            protectedHeaders = mapOf(
+                Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES384.coseAlgorithmIdentifier!!.toDataItem(),
+                Cose.COSE_LABEL_CRIT.toCoseLabel to buildCborArray { add(-65537L) },
+                (-65537L).toCoseLabel to true.toDataItem(),
+            ),
+            unprotectedHeaders = mapOf(
+                Cose.COSE_LABEL_X5CHAIN.toCoseLabel to ra.readerKey.certChain.toDataItem()
+            ),
+        )
+        val perDocWithCrit = DeviceRequest.fromDataItem(
+            buildCborMap {
+                put("version", perDocMap[Tstr("version")]!!)
+                putCborArray("docRequests") {
+                    addCborMap {
+                        for ((k, v) in docReqMap) {
+                            if (k == Tstr("readerAuth")) {
+                                put(k, perDocCritSig.toDataItem())
+                            } else {
+                                put(k, v)
+                            }
+                        }
+                    }
+                }
+            }
+        )
+        val perDocErr = assertFailsWith<SignatureVerificationException> {
+            perDocWithCrit.verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = verifyAt)
+        }
+        assertIs<IllegalArgumentException>(perDocErr.cause)
+
+        // 2. readerAuthAll with crit
+        val allRequest = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            deviceRequestInfo = singleDocUseCaseInfo(),
+        ) {
+            addDocRequest(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                nameSpaces = mapOf(
+                    DrivingLicense.MDL_NAMESPACE to mapOf("age_over_18" to true)
+                ),
+                docRequestInfo = null,
+            )
+            addReaderAuthAll(readerKey = ra.readerKey)
+        }
+        val allMap = allRequest.toDataItem().asMap
+        val readerAuthAllBytes = Cbor.encode(
+            Tagged(
+                Tagged.ENCODED_CBOR,
+                Bstr(
+                    Cbor.encode(
+                        buildCborArray {
+                            add("ReaderAuthenticationAll")
+                            add(sessionTranscript)
+                            addCborArray {
+                                allMap[Tstr("docRequests")]!!.asArray.forEach { add(it["itemsRequest"]) }
+                            }
+                            add(allMap[Tstr("deviceRequestInfo")]!!)
+                        }
+                    )
+                )
+            )
+        )
+        val allCritSig = Cose.coseSign1Sign(
+            signingKey = ra.readerKey,
+            message = readerAuthAllBytes,
+            includeMessageInPayload = false,
+            protectedHeaders = mapOf(
+                Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES384.coseAlgorithmIdentifier!!.toDataItem(),
+                Cose.COSE_LABEL_CRIT.toCoseLabel to buildCborArray { add(-65537L) },
+                (-65537L).toCoseLabel to true.toDataItem(),
+            ),
+            unprotectedHeaders = mapOf(
+                Cose.COSE_LABEL_X5CHAIN.toCoseLabel to ra.readerKey.certChain.toDataItem()
+            ),
+        )
+        val allWithCrit = DeviceRequest.fromDataItem(
+            buildCborMap {
+                for ((k, v) in allMap) {
+                    if (k == Tstr("readerAuthAll")) {
+                        putCborArray("readerAuthAll") { add(allCritSig.toDataItem()) }
+                    } else {
+                        put(k, v)
+                    }
+                }
+            }
+        )
+        val allErr = assertFailsWith<SignatureVerificationException> {
+            allWithCrit.verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = verifyAt)
+        }
+        assertIs<IllegalArgumentException>(allErr.cause)
+    }
 }

@@ -1,12 +1,13 @@
 package org.multipaz.webtoken
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import org.multipaz.cbor.CborMap
@@ -17,6 +18,7 @@ import org.multipaz.cose.Cose
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.numericDateInstantOrNull
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toNumericDateInstant
 import kotlin.reflect.KClass
 import kotlin.reflect.cast
 import kotlin.time.Instant
@@ -100,7 +102,7 @@ abstract class WebTokenClaim<T: Any>(
                 Long::class -> dataItem.asNumber
                 Float::class -> dataItem.asFloat
                 Double::class -> dataItem.asDouble
-                Instant::class -> Instant.fromEpochSeconds(dataItem.asNumber)
+                Instant::class -> dataItem.toNumericDateInstant(claim.strKey)
                 ByteString::class -> ByteString(dataItem.asBstr)
                 else -> throw IllegalArgumentException("Unsupported claim type")
             }
@@ -141,14 +143,37 @@ abstract class WebTokenClaim<T: Any>(
          */
         operator fun<T: Any> JsonObject.get(claim: WebTokenClaim<T>): T? {
             val json = this[claim.strKey] ?: return null
+            if (json !is JsonPrimitive || json is JsonNull) {
+                throw IllegalArgumentException("Invalid '${claim.strKey}' claim: expected JSON primitive")
+            }
             val value = when (claim.kType) {
-                String::class -> json.jsonPrimitive.content
-                Int::class -> json.jsonPrimitive.intOrNull
-                Long::class -> json.jsonPrimitive.longOrNull
-                Float::class -> json.jsonPrimitive.floatOrNull
-                Double::class -> json.jsonPrimitive.doubleOrNull
-                Instant::class -> json.jsonPrimitive.numericDateInstantOrNull()
-                ByteString::class -> ByteString(json.jsonPrimitive.content.fromBase64Url())
+                String::class -> {
+                    require(json.isString) { "Invalid '${claim.strKey}' claim: expected JSON string" }
+                    json.content
+                }
+                Int::class -> {
+                    require(!json.isString) { "Invalid '${claim.strKey}' claim: expected JSON integer" }
+                    json.intOrNull ?: throw IllegalArgumentException("Invalid '${claim.strKey}' claim: invalid integer")
+                }
+                Long::class -> {
+                    require(!json.isString) { "Invalid '${claim.strKey}' claim: expected JSON integer" }
+                    json.longOrNull ?: throw IllegalArgumentException("Invalid '${claim.strKey}' claim: invalid long")
+                }
+                Float::class -> {
+                    require(!json.isString) { "Invalid '${claim.strKey}' claim: expected JSON number" }
+                    json.floatOrNull ?: throw IllegalArgumentException("Invalid '${claim.strKey}' claim: invalid float")
+                }
+                Double::class -> {
+                    require(!json.isString) { "Invalid '${claim.strKey}' claim: expected JSON number" }
+                    json.doubleOrNull
+                        ?: throw IllegalArgumentException("Invalid '${claim.strKey}' claim: invalid double")
+                }
+                Instant::class -> json.numericDateInstantOrNull()
+                    ?: throw IllegalArgumentException("Invalid '${claim.strKey}' claim: expected JSON number")
+                ByteString::class -> {
+                    require(json.isString) { "Invalid '${claim.strKey}' claim: expected JSON string" }
+                    ByteString(json.content.fromBase64Url())
+                }
                 else -> throw IllegalArgumentException("Unsupported claim type")
             }
             return claim.kType.cast(value)

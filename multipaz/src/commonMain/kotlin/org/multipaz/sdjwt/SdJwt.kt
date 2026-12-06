@@ -3,6 +3,7 @@ package org.multipaz.sdjwt
 import kotlinx.coroutines.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -450,7 +451,7 @@ class SdJwt private constructor(
      * This runs all RFC 9901 checks via [validate] and additionally enforces SD-JWT VC profile requirements:
      * - The header 'typ' must be a recognized VC type ('vc+sd-jwt', 'dc+sd-jwt', or mime-type equivalent).
      * - The 'vct' claim must be present (and match [expectedVct] if provided).
-     * - Disclosures must not selectively disclose 'vct' or 'status'.
+     * - Top-level disclosures must not selectively disclose 'vct', 'vct#integrity', or 'status'.
      * - The 'status' claim (if present) must be a valid status list claim.
      *
      * @param expectedVct the expected Verifiable Credential Type, or `null` to only check that 'vct' is present.
@@ -478,14 +479,21 @@ class SdJwt private constructor(
             addError("SD-JWT VC 'vct' claim '$vctClaim' does not match expected '$expectedVct'")
         }
 
-        for (discStr in disclosures) {
-            val disc = try {
-                Disclosure.fromDisclosureString(discStr)
-            } catch (_: Throwable) {
-                null
-            }
-            if (disc != null && !disc.isArrayElement) {
-                if (disc.claimName in setOf("vct", "status")) {
+        val topLevelSd = jwtBody["_sd"] as? JsonArray
+        if (topLevelSd != null) {
+            for (digestElem in topLevelSd) {
+                val digest = (digestElem as? JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
+                val discStr = hashToDisclosureString[digest] ?: continue
+                val disc = try {
+                    Disclosure.fromDisclosureString(discStr)
+                } catch (_: IllegalArgumentException) {
+                    null
+                } catch (_: SerializationException) {
+                    null
+                }
+                if (disc != null && !disc.isArrayElement &&
+                    disc.claimName in setOf("vct", "vct#integrity", "status")
+                ) {
                     addError("Claim '${disc.claimName}' cannot be selectively disclosed in an SD-JWT VC")
                 }
             }
@@ -496,6 +504,9 @@ class SdJwt private constructor(
             if (statusObj !is JsonObject) {
                 addError("SD-JWT VC 'status' claim is not a JSON object")
             } else {
+                if (statusObj.containsSelectiveDisclosure()) {
+                    addError("Claim 'status' cannot contain selectively disclosable claims in an SD-JWT VC")
+                }
                 try {
                     revocationStatus
                 } catch (e: Throwable) {
@@ -1345,6 +1356,9 @@ class SdJwt private constructor(
          * @param saltSizeNumBits number of bits to use for each salt.
          * @param creationTime the time the SD-JWT was created, pass [Instant.DISTANT_PAST] to not set `iat` claim.
          * @param expiresIn the duration in which the SD-JWT expire or `null`.
+         * @throws IllegalArgumentException if [claims] attempts to selectively disclose a reserved
+         *   claim (`iss`, `exp`, `nbf`, `cnf`, `aud`, `vct`, `vct#integrity`, `status`) or
+         *   includes structural SD-JWT keys (`_sd_alg`, `...`).
          */
         suspend fun createFromMetadata(
             issuerKey: AsymmetricKey,
@@ -1383,6 +1397,9 @@ class SdJwt private constructor(
          * @param saltSizeNumBits number of bits to use for each salt.
          * @param creationTime the time the SD-JWT was created, pass [Instant.DISTANT_PAST] to not set `iat` claim.
          * @param expiresIn the duration in which the SD-JWT expire or `null`.
+         * @throws IllegalArgumentException if [claims] attempts to selectively disclose a reserved
+         *   claim (`iss`, `exp`, `nbf`, `cnf`, `aud`, `vct`, `vct#integrity`, `status`) or
+         *   includes structural SD-JWT keys (`_sd_alg`, `...`).
          */
         suspend fun createFromMetadata(
             issuerKey: AsymmetricKey,
@@ -1404,11 +1421,12 @@ class SdJwt private constructor(
                 expiresIn = expiresIn
             ) {
                 mergeAndDiscloseJsonObject(
-                    disclosures,
-                    claims,
-                    digestAlgorithm,
-                    random,
-                    saltSizeNumBits
+                    disclosures = disclosures,
+                    claims = claims,
+                    digestAlgorithm = digestAlgorithm,
+                    random = random,
+                    saltSizeNumBits = saltSizeNumBits,
+                    enforceTopLevelReservedClaims = true,
                 )
 
                 put("_sd_alg", JsonPrimitive(digestAlgorithm.hashAlgorithmName))
@@ -1432,6 +1450,7 @@ class SdJwt private constructor(
             saltSizeNumBits: Int,
             explicitMetadata: DisclosureMetadata? = null,
             keepCnfClear: Boolean = false,
+            enforceTopLevelReservedClaims: Boolean = false,
             depth: Int = 1,
         ): JsonObjectBuilder {
             if (depth > DEFAULT_MAX_JSON_DEPTH) {
@@ -1442,6 +1461,20 @@ class SdJwt private constructor(
 
             val disclosureMetadata = explicitMetadata ?: claims["_sd"]?.jsonObject?.toDisclosureMetadata()
 
+            if (enforceTopLevelReservedClaims && depth == 1 && disclosureMetadata != null) {
+                for (name in disclosureMetadata.claimNames) {
+                    if (name in CLAIMS_THAT_CANNOT_BE_DISCLOSED || name in RESERVED_SD_JWT_STRUCTURAL_KEYS) {
+                        throw IllegalArgumentException("Claim '$name' cannot be selectively disclosed")
+                    }
+                }
+                for (arrayDisc in disclosureMetadata.arrayDisclosures) {
+                    val name = arrayDisc.claimName
+                    if (name in CLAIMS_THAT_CANNOT_BE_DISCLOSED || name in RESERVED_SD_JWT_STRUCTURAL_KEYS) {
+                        throw IllegalArgumentException("Claim '$name' cannot be selectively disclosed")
+                    }
+                }
+            }
+
             val claimDisclosures = mutableListOf<JsonArray>()
 
             for (claim in claims) {
@@ -1450,6 +1483,21 @@ class SdJwt private constructor(
                 if (keepCnfClear && claim.key == "cnf") {
                     put(claim.key, claim.value)
                     continue
+                }
+
+                if (enforceTopLevelReservedClaims && depth == 1) {
+                    if (claim.key == "_sd_alg" || claim.key == "...") {
+                        throw IllegalArgumentException("Claim '${claim.key}' cannot be included in claims")
+                    }
+                    if (claim.key in CLAIMS_THAT_CANNOT_BE_DISCLOSED) {
+                        if (claim.value.containsJsonKey("_sd")) {
+                            throw IllegalArgumentException(
+                                "Reserved claim '${claim.key}' cannot contain '_sd' disclosure metadata"
+                            )
+                        }
+                        put(claim.key, claim.value)
+                        continue
+                    }
                 }
 
                 val updatedClaimValue = claim.value.extractDisclosures(
@@ -1553,6 +1601,8 @@ class SdJwt private constructor(
          * @param creationTime the time the SD-JWT was created, pass [Instant.DISTANT_PAST] to not set `iat` claim.
          * @param expiresIn the duration in which the SD-JWT expire or `null`.
          * @param type the type of the SD-JWT in the JWS `typ` header parameter, defaults to `"dc+sd-jwt"`.
+         * @throws IllegalArgumentException if [claims] contains a reserved claim (`iss`, `exp`, `nbf`,
+         *   `cnf`, `aud`, `vct`, `vct#integrity`, `status`) or structural SD-JWT key (`_sd`, `_sd_alg`, `...`).
          */
         suspend fun create(
             issuerKey: AsymmetricKey,
@@ -1597,6 +1647,8 @@ class SdJwt private constructor(
          * @param creationTime the time the SD-JWT was created, pass [Instant.DISTANT_PAST] to not set `iat` claim.
          * @param expiresIn the duration in which the SD-JWT expire or `null`.
          * @param type the type of the SD-JWT in the JWS `typ` header parameter, defaults to `"dc+sd-jwt"`.
+         * @throws IllegalArgumentException if [claims] contains a reserved claim (`iss`, `exp`, `nbf`,
+         *   `cnf`, `aud`, `vct`, `vct#integrity`, `status`) or structural SD-JWT key (`_sd`, `_sd_alg`, `...`).
          */
         suspend fun create(
             issuerKey: AsymmetricKey,
@@ -1628,8 +1680,10 @@ class SdJwt private constructor(
 
                 val hashes = mutableListOf<String>()
                 for (claim in claims) {
-                    if (CLAIMS_THAT_CANNOT_BE_DISCLOSED.contains(claim.key)) {
-                        throw IllegalArgumentException("Claim ${claim.key} cannot be disclosed")
+                    if (claim.key in CLAIMS_THAT_CANNOT_BE_DISCLOSED ||
+                        claim.key in RESERVED_SD_JWT_STRUCTURAL_KEYS
+                    ) {
+                        throw IllegalArgumentException("Claim '${claim.key}' cannot be disclosed")
                     }
                     insertClaim(
                         disclosures = disclosures,
@@ -1763,8 +1817,41 @@ internal fun Random.getRandomSalt(
     return bytes.toBase64Url()
 }
 
-// From SD-JWT spec 9.7.  Selectively-Disclosable Validity Claims
-internal val CLAIMS_THAT_CANNOT_BE_DISCLOSED = setOf("iss", "exp", "nbf", "cnf", "aud")
+// From RFC 9901 Section 9.7 and draft-ietf-oauth-sd-jwt-vc Section 3.2.2.2
+internal val CLAIMS_THAT_CANNOT_BE_DISCLOSED = setOf(
+    "iss",
+    "exp",
+    "nbf",
+    "cnf",
+    "aud",
+    "vct",
+    "vct#integrity",
+    "status",
+)
+
+private val RESERVED_SD_JWT_STRUCTURAL_KEYS = setOf("_sd", "_sd_alg", "...")
+
+private fun JsonElement.containsMatchingObject(
+    depth: Int = 1,
+    predicate: (JsonObject) -> Boolean,
+): Boolean {
+    if (depth > DEFAULT_MAX_JSON_DEPTH) {
+        throw IllegalArgumentException(
+            "Maximum SD-JWT nesting depth ($DEFAULT_MAX_JSON_DEPTH) exceeded"
+        )
+    }
+    return when (this) {
+        is JsonObject -> predicate(this) || values.any { it.containsMatchingObject(depth + 1, predicate) }
+        is JsonArray -> any { it.containsMatchingObject(depth + 1, predicate) }
+        else -> false
+    }
+}
+
+private fun JsonElement.containsJsonKey(key: String, depth: Int = 1): Boolean =
+    containsMatchingObject(depth) { key in it }
+
+private fun JsonElement.containsSelectiveDisclosure(depth: Int = 1): Boolean =
+    containsMatchingObject(depth) { "_sd" in it || (it.size == 1 && "..." in it) }
 
 private fun sdJwtPathComponentMatches(target: JsonElement, pattern: JsonElement): Boolean {
     if (pattern is JsonNull) {
@@ -1889,6 +1976,14 @@ private fun processObject(
         val embeddedDigests = mutableListOf<String>()
         val _sd = obj["_sd"]
         if (_sd != null) {
+            if (enforceTopLevelClaimRestrictions && path.isNotEmpty()) {
+                val rootClaimName = (path[0] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                if (rootClaimName in CLAIMS_THAT_CANNOT_BE_DISCLOSED) {
+                    throw IllegalArgumentException(
+                        "Reserved claim '$rootClaimName' cannot contain selectively disclosable claims"
+                    )
+                }
+            }
             val sdArray = _sd as? JsonArray
                 ?: throw IllegalArgumentException("'_sd' must be a JSON array")
             for (digestElem in sdArray) {
@@ -1993,6 +2088,14 @@ private fun processArray(
         for (n in IntRange(0, array.size - 1)) {
             var claimValue = array[n]
             if (claimValue is JsonObject && claimValue.keys.size == 1 && claimValue.keys.first() == "...") {
+                if (enforceTopLevelClaimRestrictions && path.isNotEmpty()) {
+                    val rootClaimName = (path[0] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    if (rootClaimName in CLAIMS_THAT_CANNOT_BE_DISCLOSED) {
+                        throw IllegalArgumentException(
+                            "Reserved claim '$rootClaimName' cannot contain selectively disclosable elements"
+                        )
+                    }
+                }
                 val digestPrimitive = claimValue["..."] as? JsonPrimitive
                 if (digestPrimitive == null || !digestPrimitive.isString) {
                     throw IllegalArgumentException("Digest in '...' must be a string")

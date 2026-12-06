@@ -2,8 +2,11 @@ package org.multipaz.cose
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.Uint
+import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
 import org.multipaz.crypto.Algorithm
@@ -11,6 +14,8 @@ import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
+import org.multipaz.crypto.SecretKey
+import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.buildX509Cert
@@ -632,5 +637,233 @@ class CoseTests {
             }
         }
         key.close()
+    }
+
+    @Test
+    fun coseSign1AndMac0CriticalHeaders() = runTest {
+        val ecKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val signingKey = AsymmetricKey.anonymous(ecKey, Algorithm.ES256)
+        val macKeyBytes = ByteArray(32) { (it + 1).toByte() }
+        val macKey = SecretKey(macKeyBytes)
+        val payload = "cose crit test payload".encodeToByteArray()
+
+        // Positive control: non-critical unknown header passes Sign1, Mac0, and validateCriticalHeaders
+        val customLabel = (-65537L).toCoseLabel
+        val customTextLabel = CoseTextLabel("customExt")
+        Cose.validateCriticalHeaders(
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                customLabel to true.toDataItem(),
+            ),
+            unprotectedHeaders = emptyMap(),
+        )
+        val nonCritSign1 = Cose.coseSign1Sign(
+            signingKey = signingKey,
+            message = payload,
+            includeMessageInPayload = true,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                customLabel to "ignored".toDataItem(),
+            ),
+            unprotectedHeaders = mapOf(customTextLabel to 42L.toDataItem()),
+        )
+        Cose.coseSign1Check(ecKey.publicKey, null, nonCritSign1, Algorithm.ES256)
+
+        val nonCritMac0 = Cose.coseMac0(
+            algorithm = Algorithm.HMAC_SHA256,
+            key = macKey,
+            message = payload,
+            includeMessageInPayload = true,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem(),
+                customLabel to "ignored".toDataItem(),
+            ),
+            unprotectedHeaders = mapOf(customTextLabel to 42L.toDataItem()),
+        )
+        Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, null, nonCritMac0)
+
+        // Positive control: custom supportedCriticalHeaders allows known critical extensions
+        Cose.validateCriticalHeaders(
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },
+                customLabel to "supported".toDataItem(),
+            ),
+            unprotectedHeaders = emptyMap(),
+            supportedCriticalHeaders = setOf(customLabel),
+        )
+
+        // Negative cases across RFC 9052 Section 3.1
+        val critLabel: CoseLabel = CoseNumberLabel(Cose.COSE_LABEL_CRIT)
+        val unsupportedIntProt: Map<CoseLabel, DataItem> = mapOf(
+            CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+            critLabel to buildCborArray { add(-65537L) },
+            customLabel to true.toDataItem(),
+        )
+        val unsupportedTextProt: Map<CoseLabel, DataItem> = mapOf(
+            CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+            critLabel to buildCborArray { add("customExt") },
+            customTextLabel to true.toDataItem(),
+        )
+        val invalidProtectedCases = listOf<Map<CoseLabel, DataItem>>(
+            unsupportedIntProt,
+            unsupportedTextProt,
+            // Empty crit array
+            mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                critLabel to buildCborArray {},
+            ),
+            // Non-array crit values
+            mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                critLabel to 1L.toDataItem(),
+            ),
+            mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                critLabel to "alg".toDataItem(),
+            ),
+            mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                critLabel to buildCborMap { put(1L, 1L) },
+            ),
+            // Invalid element type inside crit array (bstr)
+            mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                critLabel to buildCborArray { add(Bstr(byteArrayOf(1))) },
+            ),
+            // Out-of-range Uint label
+            mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                critLabel to buildCborArray { add(Uint(ULong.MAX_VALUE)) },
+            ),
+            // Duplicate label in crit
+            mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                critLabel to buildCborArray { add(-65537L); add(-65537L) },
+                customLabel to true.toDataItem(),
+            ),
+            // crit listing itself
+            mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                critLabel to buildCborArray { add(Cose.COSE_LABEL_CRIT) },
+            ),
+            // Critical label missing from protected headers (even if present in unprotected headers)
+            mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                critLabel to buildCborArray { add(-65537L) },
+            ),
+        )
+
+        for (badProt in invalidProtectedCases) {
+            assertFailsWith<IllegalArgumentException> {
+                Cose.validateCriticalHeaders(badProt, emptyMap(), supportedCriticalHeaders = setOf())
+            }
+            val signedBad = Cose.coseSign1Sign(
+                signingKey = signingKey,
+                message = payload,
+                includeMessageInPayload = true,
+                protectedHeaders = badProt,
+                unprotectedHeaders = mapOf<CoseLabel, DataItem>(customLabel to true.toDataItem()),
+            )
+            assertFailsWith<IllegalArgumentException> {
+                Cose.coseSign1Check(ecKey.publicKey, null, signedBad, Algorithm.ES256)
+            }
+            val macBad = Cose.coseMac0(
+                algorithm = Algorithm.HMAC_SHA256,
+                key = macKey,
+                message = payload,
+                includeMessageInPayload = true,
+                protectedHeaders = badProt.toMutableMap().apply {
+                    put(
+                        CoseNumberLabel(Cose.COSE_LABEL_ALG),
+                        Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
+                    )
+                },
+                unprotectedHeaders = mapOf<CoseLabel, DataItem>(customLabel to true.toDataItem()),
+            )
+            assertFailsWith<IllegalArgumentException> {
+                Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, null, macBad)
+            }
+        }
+
+        // crit in unprotected headers must be rejected even if empty/malformed or listing known header
+        val unprotectedCrit: Map<CoseLabel, DataItem> = mapOf(
+            critLabel to buildCborArray { add(Cose.COSE_LABEL_ALG) }
+        )
+        assertFailsWith<IllegalArgumentException> {
+            Cose.validateCriticalHeaders(
+                protectedHeaders = mapOf<CoseLabel, DataItem>(
+                    CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+                ),
+                unprotectedHeaders = unprotectedCrit,
+            )
+        }
+        val sign1WithUnprotCrit = Cose.coseSign1Sign(
+            signingKey = signingKey,
+            message = payload,
+            includeMessageInPayload = true,
+            protectedHeaders = mapOf<CoseLabel, DataItem>(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = unprotectedCrit,
+        )
+        assertFailsWith<IllegalArgumentException> {
+            Cose.coseSign1Check(ecKey.publicKey, null, sign1WithUnprotCrit, Algorithm.ES256)
+        }
+        val macWithUnprotCrit = Cose.coseMac0(
+            algorithm = Algorithm.HMAC_SHA256,
+            key = macKey,
+            message = payload,
+            includeMessageInPayload = true,
+            protectedHeaders = mapOf<CoseLabel, DataItem>(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = unprotectedCrit,
+        )
+        assertFailsWith<IllegalArgumentException> {
+            Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, null, macWithUnprotCrit)
+        }
+        macKey.close()
+    }
+
+    @Test
+    fun coseMac0CheckVerification() = runTest {
+        val macKey = SecretKey(ByteArray(32) { (it + 7).toByte() })
+        val message = "mac0 verification test".encodeToByteArray()
+        val prot: Map<CoseLabel, DataItem> = mapOf(
+            CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
+        )
+
+        // Detached and attached valid MAC0
+        val attachedMac = Cose.coseMac0(Algorithm.HMAC_SHA256, macKey, message, true, prot, emptyMap())
+        Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, null, attachedMac)
+
+        val detachedMac = Cose.coseMac0(Algorithm.HMAC_SHA256, macKey, message, false, prot, emptyMap())
+        Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, message, detachedMac)
+
+        // Tampered tag fails with SignatureVerificationException
+        val tamperedTag = attachedMac.tag.copyOf().also { it[0] = (it[0].toInt() xor 0xff).toByte() }
+        assertFailsWith<SignatureVerificationException> {
+            Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, null, attachedMac.copy(tag = tamperedTag))
+        }
+
+        // Tampered protected headers fails with SignatureVerificationException
+        val tamperedProtMac = attachedMac.copy(
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem(),
+                (-65537L).toCoseLabel to 99L.toDataItem(),
+            )
+        )
+        assertFailsWith<SignatureVerificationException> {
+            Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, null, tamperedProtMac)
+        }
+
+        // Both attached payload and detachedData given, or neither given, fails with IllegalArgumentException
+        assertFailsWith<IllegalArgumentException> {
+            Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, message, attachedMac)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, null, detachedMac)
+        }
+        macKey.close()
     }
 }

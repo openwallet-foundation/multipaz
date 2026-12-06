@@ -2,6 +2,13 @@ package org.multipaz.mdoc.rical
 
 import kotlinx.coroutines.test.runTest
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.buildCborArray
+import org.multipaz.cbor.toDataItem
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseNumberLabel
+import org.multipaz.cose.CoseSign1
+import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
@@ -248,5 +255,27 @@ WgP97pb4HjvveikPDRECIDkQB2rDBcFJJb4Qv9ALFvXYAH4zm4mcjYMP0RkUCzCB
         val encodedNonCrit = SignedRical(rical, X509CertChain(listOf(providerNonCritCert))).generate(providerSigner)
         val parsed = SignedRical.parse(encodedNonCrit)
         assertEquals(1, parsed.rical.certificateInfos.size)
+
+        // COSE crit header must be rejected whether signature verification is enabled or disabled
+        val origSign1 = CoseSign1.fromDataItem(Cbor.decode(encodedNonCrit))
+        val critSign1 = Cose.coseSign1Sign(
+            signingKey = providerSigner,
+            message = origSign1.payload!!,
+            includeMessageInPayload = true,
+            protectedHeaders = origSign1.protectedHeaders + mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },
+                (-65537L).toCoseLabel to true.toDataItem(),
+            ),
+            unprotectedHeaders = origSign1.unprotectedHeaders,
+        )
+        val encodedWithCrit = Cbor.encode(critSign1.toDataItem())
+        val errVerified = assertFailsWith<IllegalArgumentException> {
+            SignedRical.parse(encodedWithCrit, disableSignatureVerification = false)
+        }
+        assertTrue(errVerified.message!!.contains("crit"))
+        val errUnverified = assertFailsWith<IllegalArgumentException> {
+            SignedRical.parse(encodedWithCrit, disableSignatureVerification = true)
+        }
+        assertTrue(errUnverified.message!!.contains("crit"))
     }
 }

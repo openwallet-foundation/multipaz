@@ -66,6 +66,11 @@ class RpcAuthInspectorSignature(
                 message = "RpcAuthInspectorSignature: signature verification failed: $err",
                 rpcAuthError = RpcAuthError.FAILED
             )
+        } catch (err: IllegalArgumentException) {
+            throw RpcAuthException(
+                message = "RpcAuthInspectorSignature: invalid COSE_Sign1: $err",
+                rpcAuthError = RpcAuthError.FAILED
+            )
         }
         val nonceAndSession = RpcNonceAndSession.validateAndExtractNonceAndSession(
             assertion = assertion,
