@@ -66,6 +66,7 @@ import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.PresentmentCredentialMatchSourceIso18013
 import org.multipaz.presentment.PresentmentData
 import org.multipaz.presentment.PresentmentPurposeHintIso18013
+import org.multipaz.presentment.PresentmentRequest
 import org.multipaz.presentment.PresentmentSource
 import org.multipaz.presentment.PresentmentUseCase
 import org.multipaz.presentment.PresentmentUseCaseSolution
@@ -1033,7 +1034,10 @@ data class DeviceRequest private constructor(
             }
         }
 
-        return PresentmentData(useCases)
+        return PresentmentData(
+            useCases = useCases,
+            request = PresentmentRequest.Iso18013(this),
+        )
     }
 
     private fun DocRequest.hasTransactionData(): Boolean =

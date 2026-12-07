@@ -463,6 +463,13 @@ fun SettingsScreen(
         }
         item {
             SettingToggle(
+                title = "Show request in consent prompt details",
+                isChecked = app.settingsModel.presentmentShowRequestInDetails.collectAsState().value,
+                onCheckedChange = { app.settingsModel.presentmentShowRequestInDetails.value = it },
+            )
+        }
+        item {
+            SettingToggle(
                 title = "Use app-provided transaction data renderers",
                 isChecked = app.settingsModel.presentmentUseTransactionDataRenderers.collectAsState().value,
                 onCheckedChange = { app.settingsModel.presentmentUseTransactionDataRenderers.value = it },

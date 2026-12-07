@@ -74,6 +74,7 @@ enum ConsentGoldenScreenshotRunner {
                         purposes: purposes
                     )
                 },
+                consentOptions: ConsentOptions = .default,
                 darkTheme: Bool = false,
                 steps: (GoldenScenarioScope) async throws -> Void
             ) async throws {
@@ -88,6 +89,7 @@ enum ConsentGoldenScreenshotRunner {
                     requesterHistory: requesterHistory,
                     classifyPurposesFn: classifyPurposesFn,
                     classifyRiskFn: classifyRiskFn,
+                    consentOptions: consentOptions,
                     testController: controller,
                     onDocumentsInFocus: { _ in },
                     onConfirm: { _ in },
@@ -1015,6 +1017,73 @@ enum ConsentGoldenScreenshotRunner {
                 }
             }
 
+            // =====================================================================================
+            // Category 12: 12_request_details
+            // =====================================================================================
+            let cat12 = "12_request_details"
+
+            // 12.1 openid4vp_signed_request
+            do {
+                let fixture = try await eco.loadOpenId4VpSignedRequestFixture()
+                try await runScenario(
+                    categoryDir: cat12,
+                    scenarioId: "openid4vp_signed_request",
+                    pair: GoldenRequesterPair(
+                        requester: fixture.requester,
+                        trustedRequesterIdentity: fixture.trustedRequesterIdentity
+                    ),
+                    presentmentData: fixture.presentmentData,
+                    consentOptions: ConsentOptions(showRequestInDetails: true, platformSpecific: nil)
+                ) { s in
+                    await s.showRequesterInfo()
+                    try await s.capture("requester_info")
+                    await s.showRawRequest()
+                    try await s.capture("raw_request")
+                }
+            }
+
+            // 12.2 openid4vp_multisigned_request
+            do {
+                let fixture = try await eco.loadOpenId4VpMultisignedRequestFixture()
+                try await runScenario(
+                    categoryDir: cat12,
+                    scenarioId: "openid4vp_multisigned_request",
+                    pair: GoldenRequesterPair(
+                        requester: fixture.requester,
+                        trustedRequesterIdentity: fixture.trustedRequesterIdentity
+                    ),
+                    presentmentData: fixture.presentmentData,
+                    consentOptions: ConsentOptions(showRequestInDetails: true, platformSpecific: nil)
+                ) { s in
+                    await s.showRequesterInfo()
+                    try await s.capture("requester_info")
+                    await s.showRawRequest()
+                    try await s.capture("raw_request")
+                    await s.scrollToBottom()
+                    try await s.capture("raw_request_signatures")
+                }
+            }
+
+            // 12.3 iso_18013_7_annex_c_request
+            do {
+                let fixture = try await eco.loadAnnexCRequestFixture()
+                try await runScenario(
+                    categoryDir: cat12,
+                    scenarioId: "iso_18013_7_annex_c_request",
+                    pair: GoldenRequesterPair(
+                        requester: fixture.requester,
+                        trustedRequesterIdentity: fixture.trustedRequesterIdentity
+                    ),
+                    presentmentData: fixture.presentmentData,
+                    consentOptions: ConsentOptions(showRequestInDetails: true, platformSpecific: nil)
+                ) { s in
+                    await s.showRequesterInfo()
+                    try await s.capture("requester_info")
+                    await s.showRawRequest()
+                    try await s.capture("raw_request")
+                }
+            }
+
             if mismatches.isEmpty {
                 let summary = "OK: Captured \(totalCaptured) SwiftUI golden screenshots.\n"
                 try? summary.write(toFile: statusFilePath, atomically: true, encoding: .utf8)
@@ -1158,6 +1227,13 @@ final class GoldenScenarioScope {
         keepMaxHeight = false
         hostingController.view.frame = CGRect(x: 0, y: 0, width: Self.width, height: Self.maxHeight)
         controller.showFirstEncryptionTargetCertChain()
+        await waitForReady()
+    }
+
+    func showRawRequest() async {
+        keepMaxHeight = false
+        hostingController.view.frame = CGRect(x: 0, y: 0, width: Self.width, height: Self.maxHeight)
+        controller.showRawRequest()
         await waitForReady()
     }
 

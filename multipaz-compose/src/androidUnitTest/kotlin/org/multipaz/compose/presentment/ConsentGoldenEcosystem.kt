@@ -23,11 +23,13 @@ import kotlinx.datetime.LocalDate
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.bouncycastle.jce.ECNamedCurveTable
 import org.bouncycastle.util.BigIntegers
@@ -39,6 +41,8 @@ import org.multipaz.cbor.RawCbor
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.Tstr
+import org.multipaz.cbor.addCborArray
+import org.multipaz.cbor.addCborMap
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
@@ -48,9 +52,11 @@ import org.multipaz.claim.MdocClaim
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.CoseNumberLabel
+import org.multipaz.cose.toCoseLabel
 import org.multipaz.credential.Credential
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
+import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPrivateKeyDoubleCoordinate
@@ -58,7 +64,9 @@ import org.multipaz.crypto.EcPublicKey
 import java.io.File
 import java.math.BigInteger
 import java.util.Locale
+import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.X500Name
+import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.crypto.buildX509Cert
@@ -81,6 +89,7 @@ import org.multipaz.mdoc.credential.MdocCredential
 import org.multipaz.mdoc.issuersigned.IssuerNamespaces
 import org.multipaz.mdoc.issuersigned.buildIssuerNamespaces
 import org.multipaz.mdoc.mso.MobileSecurityObject
+import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.request.DeviceRequestInfo
 import org.multipaz.mdoc.request.DocRequestInfo
 import org.multipaz.mdoc.request.DocumentSet
@@ -92,6 +101,7 @@ import org.multipaz.mpzpass.MpzPass
 import org.multipaz.openid.dcql.DcqlQuery
 import org.multipaz.presentment.PresentmentCredentialMatchSourceIso18013
 import org.multipaz.presentment.PresentmentData
+import org.multipaz.presentment.PresentmentRequest
 import org.multipaz.presentment.RequesterHistory
 import org.multipaz.presentment.RequesterHistoryEntry
 import org.multipaz.presentment.SimplePresentmentSource
@@ -115,6 +125,10 @@ import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.trustmanagement.TrustMetadata
+import org.multipaz.util.decodeFromStringBounded
+import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
+import org.multipaz.util.toBase64Url
 import org.multipaz.utopia.knowntypes.DigitalPaymentCredential
 import org.multipaz.utopia.knowntypes.Loyalty
 import org.multipaz.utopia.knowntypes.UtopiaBoardingPass
@@ -560,6 +574,178 @@ internal class ConsentGoldenEcosystem private constructor(
                     }
                 )
             }
+        )
+    }
+
+    /**
+     * Pre-built Section 12 scenario bundle carrying requester identity, trust metadata, and
+     * evaluated [PresentmentData] with its attached [PresentmentRequest].
+     */
+    data class RequestScenarioFixture(
+        val requester: Requester,
+        val trustedRequesterIdentity: TrustedRequesterIdentity?,
+        val presentmentData: PresentmentData,
+    )
+
+    /**
+     * Loads and verifies the deterministic ISO/IEC 18013-7 Annex C (`org-iso-mdoc`) `DeviceRequest`
+     * v1.1 fixture from test resources.
+     */
+    suspend fun loadAnnexCRequestFixture(): RequestScenarioFixture {
+        val rootCert = X509Cert(readResourceBytes("/requests/annex_c_reader_root.der"))
+        val origin = "https://checkout.utopiamarketplace.example.com"
+        val responseEncryptionKey = deterministicKey(2603L, EcCurve.P256).publicKey
+        val annexCNonce = ByteArray(16) { (it + 1).toByte() }
+        val encryptionInfo = buildCborArray {
+            add("dcapi")
+            addCborMap {
+                put("nonce", annexCNonce)
+                put("recipientPublicKey", responseEncryptionKey.toCoseKey().toDataItem())
+            }
+        }
+        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
+        val dcapiInfo = buildCborArray {
+            add(base64EncryptionInfo)
+            add(origin)
+        }
+        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
+        val sessionTranscript = buildCborArray {
+            add(Simple.NULL)
+            add(Simple.NULL)
+            addCborArray {
+                add("dcapi")
+                add(dcapiInfoDigest)
+            }
+        }
+        val encodedDeviceRequest = readResourceBytes("/requests/annex_c_device_request.cbor").toByteArray()
+        val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest))
+        deviceRequest.verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = NOW)
+        val certChain = (
+            deviceRequest.readerAuthAll.first().protectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
+                ?: deviceRequest.readerAuthAll.first().unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
+            )!!.asX509CertChain
+        val fullChain = if (certChain.certificates.lastOrNull() == rootCert) {
+            certChain
+        } else {
+            X509CertChain(certChain.certificates + rootCert)
+        }
+        fullChain.validate(validateAt = NOW)
+        val identity = Iso18013RequesterIdentity(certChain = fullChain)
+        val presentmentData = deviceRequest.execute(
+            presentmentSource = buildPresentmentSource(),
+            keyAgreementPossible = emptyList(),
+            requesterIdentities = listOf(identity),
+            atTime = NOW,
+            origin = origin,
+        )
+        return RequestScenarioFixture(
+            requester = Requester(requesterIdentities = listOf(identity), origin = origin),
+            trustedRequesterIdentity = TrustedRequesterIdentity(
+                identity = identity,
+                trustMetadata = rpTrustMetadata.getValue(RP_MARKETPLACE),
+            ),
+            presentmentData = presentmentData,
+        )
+    }
+
+    /**
+     * Loads and verifies the deterministic single-signed OpenID4VP 1.0 compact JWS fixture from
+     * test resources.
+     */
+    suspend fun loadOpenId4VpSignedRequestFixture(): RequestScenarioFixture {
+        val rootCert = X509Cert(readResourceBytes("/requests/annex_c_reader_root.der"))
+        val compactJwt = readResourceBytes("/requests/openid4vp_signed_request.jwt")
+            .toByteArray()
+            .decodeToString()
+        val info = JsonWebSignature.getInfo(compactJwt)
+        val fullChain = X509CertChain(checkNotNull(info.x5c).certificates + rootCert)
+        fullChain.validate(validateAt = NOW)
+        JsonWebSignature.verify(compactJwt, fullChain.certificates.first().publicKey)
+        val claims = info.claimsSet
+        val clientId = claims["client_id"]!!.jsonPrimitive.content
+        val origin = (claims["expected_origins"] as JsonArray).first().jsonPrimitive.content
+        val identity = OpenID4VPRequesterIdentity.fromSignedRequest(fullChain, clientId)
+        val dcqlObject = claims["dcql_query"]!!.jsonObject
+        val query = DcqlQuery.fromJson(dcql = dcqlObject)
+        val rawData = query.execute(
+            presentmentSource = buildPresentmentSource(),
+            requesterIdentities = listOf(identity),
+            origin = origin,
+        )
+        return RequestScenarioFixture(
+            requester = Requester(
+                requesterIdentities = listOf(identity),
+                origin = origin,
+            ),
+            trustedRequesterIdentity = TrustedRequesterIdentity(
+                identity = identity,
+                trustMetadata = rpTrustMetadata.getValue(RP_MARKETPLACE),
+            ),
+            presentmentData = rawData.copy(
+                request = PresentmentRequest.OpenID4VP(
+                    request = claims,
+                    requestJwt = compactJwt,
+                )
+            ),
+        )
+    }
+
+    /**
+     * Loads and verifies the deterministic multisigned OpenID4VP 1.0 RFC 7515 General JWS JSON
+     * Serialization fixture from test resources.
+     */
+    suspend fun loadOpenId4VpMultisignedRequestFixture(): RequestScenarioFixture {
+        val rootCert = X509Cert(readResourceBytes("/requests/annex_c_reader_root.der"))
+        val jwsJsonStr = readResourceBytes("/requests/openid4vp_multisigned_request.json")
+            .toByteArray()
+            .decodeToString()
+        val jwsObj = Json.parseToJsonElementBounded(jwsJsonStr).jsonObject
+        val payloadB64 = jwsObj["payload"]!!.jsonPrimitive.content
+        val claims = Json.decodeFromStringBounded(
+            JsonObject.serializer(),
+            payloadB64.fromBase64Url().decodeToString(),
+        )
+        val origin = (claims["expected_origins"] as JsonArray).first().jsonPrimitive.content
+        val signatures = jwsObj["signatures"] as JsonArray
+        val identities = mutableListOf<OpenID4VPRequesterIdentity>()
+        for (element in signatures) {
+            val sigObj = element.jsonObject
+            val protectedB64 = sigObj["protected"]!!.jsonPrimitive.content
+            val sigB64 = sigObj["signature"]!!.jsonPrimitive.content
+            val headerObj = Json.decodeFromStringBounded(
+                JsonObject.serializer(),
+                protectedB64.fromBase64Url().decodeToString(),
+            )
+            val clientId = headerObj["client_id"]!!.jsonPrimitive.content
+            val compactEntry = "$protectedB64.$payloadB64.$sigB64"
+            val entryInfo = JsonWebSignature.getInfo(compactEntry)
+            val fullChain = X509CertChain(checkNotNull(entryInfo.x5c).certificates + rootCert)
+            fullChain.validate(validateAt = NOW)
+            JsonWebSignature.verify(compactEntry, fullChain.certificates.first().publicKey)
+            identities.add(OpenID4VPRequesterIdentity.fromSignedRequest(fullChain, clientId))
+        }
+        val dcqlObject = claims["dcql_query"]!!.jsonObject
+        val query = DcqlQuery.fromJson(dcql = dcqlObject)
+        val rawData = query.execute(
+            presentmentSource = buildPresentmentSource(),
+            requesterIdentities = identities,
+            origin = origin,
+        )
+        return RequestScenarioFixture(
+            requester = Requester(
+                requesterIdentities = identities,
+                origin = origin,
+            ),
+            trustedRequesterIdentity = TrustedRequesterIdentity(
+                identity = identities.first(),
+                trustMetadata = rpTrustMetadata.getValue(RP_MARKETPLACE),
+            ),
+            presentmentData = rawData.copy(
+                request = PresentmentRequest.OpenID4VP(
+                    request = claims,
+                    requestJwt = jwsJsonStr,
+                )
+            ),
         )
     }
 

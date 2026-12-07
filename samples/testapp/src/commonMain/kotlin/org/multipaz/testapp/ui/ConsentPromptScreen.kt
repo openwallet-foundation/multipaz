@@ -26,9 +26,11 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import multipazproject.samples.testapp.generated.resources.Res
 import org.multipaz.asn1.ASN1Integer
@@ -46,6 +48,7 @@ import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.AsymmetricKey
+import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509Extension
@@ -70,7 +73,9 @@ import org.multipaz.mdoc.request.UseCase
 import org.multipaz.mdoc.request.buildDeviceRequest
 import org.multipaz.utopia.knowntypes.addUtopiaTypes
 import org.multipaz.mdoc.util.MdocUtil
+import org.multipaz.openid.OpenID4VP
 import org.multipaz.openid.dcql.DcqlQuery
+import org.multipaz.presentment.PresentmentRequest
 import org.multipaz.presentment.PresentmentSelection
 import org.multipaz.presentment.PresentmentSource
 import org.multipaz.presentment.RequesterHistory
@@ -79,6 +84,7 @@ import org.multipaz.presentment.SimpleRequesterHistory
 import org.multipaz.presentment.PresentmentData
 import org.multipaz.facematch.FaceMatcher
 import org.multipaz.facematch.FaceMatcherRepository
+import org.multipaz.prompt.ConsentOptions
 import org.multipaz.prompt.PlatformConsentOptions
 import org.multipaz.prompt.PromptModel
 import org.multipaz.prompt.TransactionDataRendererRepository
@@ -98,9 +104,12 @@ import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.testapp.TestAppConfiguration
 import org.multipaz.trustmanagement.TrustMetadata
+import org.multipaz.util.fromBase64Url
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toHex
 import org.multipaz.util.truncateToWholeSeconds
 import org.multipaz.utopia.knowntypes.DigitalPaymentCredential
+import org.multipaz.verification.VerifierIdentity
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
@@ -231,6 +240,7 @@ fun ConsentPromptScreen(
     showToast: (message: String) -> Unit,
     faceMatcherRepository: FaceMatcherRepository? = null,
     transactionDataRendererRepository: TransactionDataRendererRepository? = null,
+    initialShowRequestInDetails: Boolean = false,
 ) {
     val coroutineScope = rememberCoroutineScope()
     var example by remember { mutableStateOf(Example.MDL_US_TRANSPORTATION) }
@@ -240,6 +250,7 @@ fun ConsentPromptScreen(
     var origin by remember { mutableStateOf(Origin.entries.first()) }
     var appId by remember { mutableStateOf(AppId.entries.first()) }
     var showOnBiometricPrompt by remember { mutableStateOf(true) }
+    var showRequestInDetails by remember { mutableStateOf(initialShowRequestInDetails) }
     var cardArtMdl by remember { mutableStateOf(ByteArray(0)) }
     var cardArtPhotoId by remember { mutableStateOf(ByteArray(0)) }
     var cardArtBoardingPass by remember { mutableStateOf(ByteArray(0)) }
@@ -511,6 +522,16 @@ fun ConsentPromptScreen(
             )
         }
 
+        item {
+            SettingToggle(
+                title = "Show request in details",
+                isChecked = showRequestInDetails,
+                onCheckedChange = { newValue ->
+                    showRequestInDetails = newValue
+                }
+            )
+        }
+
         fun launchConsent(launcher: suspend (
             source: PresentmentSource,
             paData: AndroidPresentmentActivityData,
@@ -540,7 +561,10 @@ fun ConsentPromptScreen(
                         faceMatcherRepository = faceMatcherRepository,
                         transactionDataRendererRepository = transactionDataRendererRepository,
                         requesterHistory = requesterHistory,
-                        platformConsentOptions = createPlatformConsentOptions(showOnBiometricPrompt),
+                        consentOptions = ConsentOptions(
+                            showRequestInDetails = showRequestInDetails,
+                            platformSpecific = createPlatformConsentOptions(showOnBiometricPrompt),
+                        ),
                     )
                     val trustedRequesterIdentity =
                         queryResult.source.resolveTrust(queryResult.requester)
@@ -585,7 +609,10 @@ fun ConsentPromptScreen(
                                 onDocumentsInFocus = onDocumentsInFocus,
                                 transactionDataRendererRepository = transactionDataRendererRepository,
                                 requesterHistory = source.requesterHistory,
-                                platformConsentOptions = createPlatformConsentOptions(showOnBiometricPrompt),
+                                consentOptions = ConsentOptions(
+                                    showRequestInDetails = showRequestInDetails,
+                                    platformSpecific = createPlatformConsentOptions(showOnBiometricPrompt),
+                                ),
                             )
                         },
                         paData = AndroidPresentmentActivityData()
@@ -802,7 +829,7 @@ private suspend fun getQueryResult(
     faceMatcherRepository: FaceMatcherRepository? = null,
     transactionDataRendererRepository: TransactionDataRendererRepository? = null,
     requesterHistory: RequesterHistory? = null,
-    platformConsentOptions: PlatformConsentOptions? = null,
+    consentOptions: ConsentOptions = ConsentOptions.Default,
 ): QueryResult {
     val dcql = when (example) {
         Example.MDL_AGE_OVER_21 ->
@@ -1196,7 +1223,7 @@ private suspend fun getQueryResult(
         Example.BORDER_CROSSING_EXAMPLE,
         Example.BORDER_CROSSING_EXAMPLE_NO_RETAIN -> null
     }
-    val (requester, trustMetadataMap) = calculateRequester(
+    val calculatedRequester = calculateRequester(
         certChain = certChain,
         secondaryCertChain = secondaryCertChain,
         origin = origin,
@@ -1205,6 +1232,8 @@ private suspend fun getQueryResult(
         utopiaAirlinesIcon = utopiaAirlinesIcon,
         identityReaderIcon = identityReaderIcon
     )
+    val requester = calculatedRequester.requester
+    val trustMetadataMap = calculatedRequester.trustMetadataMap
     val source = SimplePresentmentSource(
         documentStore = documentStore!!,
         documentTypeRepository = documentTypeRepository,
@@ -1230,7 +1259,7 @@ private suspend fun getQueryResult(
                 onDocumentsInFocus = onDocumentsInFocus,
                 transactionDataRendererRepository = transactionDataRendererRepository,
                 requesterHistory = requesterHistory,
-                platformConsentOptions = platformConsentOptions,
+                consentOptions = consentOptions,
             )
         },
         domainsMdocSignature = listOf("mdoc"),
@@ -1255,11 +1284,54 @@ private suspend fun getQueryResult(
 
             else -> emptyMap()
         }
-        val presentmentData = dcqlQuery.execute(
+        val rawPresentmentData = dcqlQuery.execute(
             presentmentSource = source,
             transactionDataMap = transactionDataMap
         )
-        return QueryResult(requester, source, presentmentData)
+        val verifierIdentities = calculatedRequester.signingKeys.mapIndexed { index, signingKey ->
+            val clientId = if (calculatedRequester.signingKeys.size == 1) {
+                "x509_san_dns:verifier.multipaz.org"
+            } else {
+                "x509_san_dns:verifier${index + 1}.multipaz.org"
+            }
+            VerifierIdentity(key = signingKey, clientId = clientId)
+        }
+        val generatedRequest = OpenID4VP.generateRequest(
+            origin = requester.origin ?: "https://verifier.multipaz.org",
+            nonce = "test-nonce-1234",
+            responseEncryptionKey = null,
+            verifierIdentities = verifierIdentities,
+            responseMode = OpenID4VP.ResponseMode.DC_API,
+            responseUri = null,
+            dcqlQuery = dcql,
+        )
+        val presentmentRequest = when (verifierIdentities.size) {
+            0 -> PresentmentRequest.OpenID4VP(
+                request = generatedRequest,
+                requestJwt = null,
+            )
+            1 -> {
+                val compactJwt = generatedRequest["request"]!!.jsonPrimitive.content
+                PresentmentRequest.OpenID4VP(
+                    request = JsonWebSignature.getInfo(compactJwt).claimsSet,
+                    requestJwt = compactJwt,
+                )
+            }
+            else -> {
+                val payloadJsonStr = generatedRequest["payload"]!!.jsonPrimitive.content
+                    .fromBase64Url()
+                    .decodeToString()
+                PresentmentRequest.OpenID4VP(
+                    request = Json.parseToJsonElementBounded(payloadJsonStr).jsonObject,
+                    requestJwt = Json.encodeToString(JsonObject.serializer(), generatedRequest),
+                )
+            }
+        }
+        return QueryResult(
+            requester = requester,
+            source = source,
+            presentmentData = rawPresentmentData.copy(request = presentmentRequest),
+        )
     }
 
     val deviceRequest = when (example) {
@@ -1413,6 +1485,12 @@ private val testReaderRootKey: EcPrivateKey by lazy {
     )
 }
 
+private data class CalculatedRequester(
+    val requester: Requester,
+    val trustMetadataMap: Map<RequesterIdentity, TrustMetadata>,
+    val signingKeys: List<AsymmetricKey.X509CertifiedExplicit>,
+)
+
 private suspend fun calculateRequester(
     certChain: CertChain,
     secondaryCertChain: CertChain = CertChain.CERT_CHAIN_NONE,
@@ -1421,7 +1499,7 @@ private suspend fun calculateRequester(
     utopiaMarketplaceIcon: ByteString,
     utopiaAirlinesIcon: ByteString,
     identityReaderIcon: ByteString
-): Pair<Requester, Map<RequesterIdentity, TrustMetadata>> {
+): CalculatedRequester {
     val now = Clock.System.now().truncateToWholeSeconds()
     val validFrom = now - 1.days
     val validUntil = now + 1.days
@@ -1438,8 +1516,10 @@ private suspend fun calculateRequester(
         certChain = X509CertChain(listOf(readerRootCert)),
         privateKey = readerRootKey
     )
-    val readerKey = Crypto.createEcPrivateKey(EcCurve.P256)
-    suspend fun buildEntry(chain: CertChain): Pair<RequesterIdentity, TrustMetadata?>? {
+    suspend fun buildEntry(
+        chain: CertChain,
+    ): Triple<RequesterIdentity, TrustMetadata?, AsymmetricKey.X509CertifiedExplicit>? {
+        val readerKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val (subjectName, trustMetadata) = when (chain) {
             CertChain.CERT_CHAIN_UTOPIA_MARKETPLACE -> {
                 "Utopia Marketplace" to TrustMetadata(
@@ -1509,10 +1589,13 @@ private suspend fun calculateRequester(
             validUntil = validUntil,
             extensions = extensions,
         )
-        val identity = Iso18013RequesterIdentity(
-            certChain = X509CertChain(certificates = listOf(readerCert, readerRootCert))
+        val fullCertChain = X509CertChain(certificates = listOf(readerCert, readerRootCert))
+        val identity = Iso18013RequesterIdentity(certChain = fullCertChain)
+        val signingKey = AsymmetricKey.X509CertifiedExplicit(
+            certChain = fullCertChain,
+            privateKey = readerKey,
         )
-        return Pair(identity, trustMetadata)
+        return Triple(identity, trustMetadata, signingKey)
     }
 
     val entries = listOfNotNull(
@@ -1520,15 +1603,16 @@ private suspend fun calculateRequester(
         buildEntry(secondaryCertChain),
     )
 
-    return Pair(
-        Requester(
+    return CalculatedRequester(
+        requester = Requester(
             requesterIdentities = entries.map { it.first },
             appId = appId.appId,
             origin = origin.origin
         ),
-        entries.mapNotNull { (identity, trustMetadata) ->
+        trustMetadataMap = entries.mapNotNull { (identity, trustMetadata, _) ->
             trustMetadata?.let { identity to it }
-        }.toMap()
+        }.toMap(),
+        signingKeys = entries.map { it.third },
     )
 }
 

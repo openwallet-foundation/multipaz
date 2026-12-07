@@ -8,4 +8,12 @@ package org.multipaz.prompt
  */
 actual open class PlatformConsentOptions(
     val showOnBiometricPrompt: Boolean = true,
-)
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other != null && this::class == other::class &&
+            showOnBiometricPrompt == (other as PlatformConsentOptions).showOnBiometricPrompt)
+
+    override fun hashCode(): Int = showOnBiometricPrompt.hashCode()
+
+    override fun toString(): String = "PlatformConsentOptions(showOnBiometricPrompt=$showOnBiometricPrompt)"
+}

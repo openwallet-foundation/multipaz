@@ -151,6 +151,11 @@
     <string name="credential_presentment_requester_info_client_id">Client ID: %1$s</string>
     <string name="credential_presentment_requester_info_single_certificate">1 certificate</string>
     <string name="credential_presentment_requester_info_n_certificates">%1$d certificates</string>
+    <string name="credential_presentment_requester_info_request">Request</string>
+    <string name="credential_presentment_requester_info_request_iso18013">ISO/IEC 18013-5 CBOR</string>
+    <string name="credential_presentment_requester_info_request_openid4vp">OpenID4VP JSON</string>
+    <string name="credential_presentment_requester_info_request_openid4vp_jwt">OpenID4VP JWT</string>
+    <string name="credential_presentment_copy">Copy</string>
     <string name="credential_presentment_and_n_more">And %1$d more</string>
     <string name="credential_presentment_view_details">View details</string>
     <string name="credential_presentment_details">Details</string>
@@ -352,4 +357,51 @@
     <string name="face_matcher_prompt_grant_permission">Grant Permission</string>
     <string name="face_matcher_prompt_cancel">Cancel</string>
     <string name="face_matcher_prompt_confirm">Confirm</string>
+
+    <!-- CborViewer.kt -->
+    <plurals name="cbor_viewer_cbor_size">
+        <item quantity="one">Encoded CBOR size: %1$s byte</item>
+        <item quantity="other">Encoded CBOR size: %1$s bytes</item>
+    </plurals>
+
+    <!-- JsonViewer.kt -->
+    <plurals name="json_viewer_json_size">
+        <item quantity="one">JSON payload size: %1$s byte</item>
+        <item quantity="other">JSON payload size: %1$s bytes</item>
+    </plurals>
+
+    <!-- JwtViewer.kt -->
+    <plurals name="jwt_viewer_jwt_size">
+        <item quantity="one">JWT size: %1$s byte</item>
+        <item quantity="other">JWT size: %1$s bytes</item>
+    </plurals>
+    <plurals name="jwt_viewer_multisigned_jwt_size">
+        <item quantity="one">Multisigned JWT size: %1$s byte</item>
+        <item quantity="other">Multisigned JWT size: %1$s bytes</item>
+    </plurals>
+    <plurals name="jwt_viewer_sd_jwt_size">
+        <item quantity="one">SD-JWT size: %1$s byte</item>
+        <item quantity="other">SD-JWT size: %1$s bytes</item>
+    </plurals>
+    <plurals name="jwt_viewer_sd_jwt_kb_size">
+        <item quantity="one">SD-JWT+KB size: %1$s byte</item>
+        <item quantity="other">SD-JWT+KB size: %1$s bytes</item>
+    </plurals>
+    <string name="jwt_viewer_copy">Copy</string>
+    <string name="jwt_viewer_header">Header</string>
+    <string name="jwt_viewer_protected_header">Protected header</string>
+    <string name="jwt_viewer_unprotected_header">Unprotected header</string>
+    <string name="jwt_viewer_payload">Payload</string>
+    <string name="jwt_viewer_signature">Signature</string>
+    <string name="jwt_viewer_signatures">Signatures (%1$d)</string>
+    <string name="jwt_viewer_signature_item">Signature %1$d</string>
+    <string name="jwt_viewer_signature_item_with_client_id">Signature %1$d (%2$s)</string>
+    <string name="jwt_viewer_unsigned">Unsigned</string>
+    <string name="jwt_viewer_issuer_signed_jwt">Issuer-signed JWT</string>
+    <string name="jwt_viewer_disclosures">Disclosures (%1$d)</string>
+    <string name="jwt_viewer_disclosure_item">Disclosure %1$d</string>
+    <string name="jwt_viewer_disclosure_item_with_name">Disclosure %1$d (%2$s)</string>
+    <string name="jwt_viewer_key_binding_jwt">Key Binding JWT</string>
+    <string name="jwt_viewer_raw_token">Raw token</string>
+    <string name="jwt_viewer_parse_error">Unable to parse as JWT / SD-JWT</string>
 </resources>

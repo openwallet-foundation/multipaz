@@ -1251,6 +1251,7 @@ private struct DocumentDetailsView: View {
 private enum ConsentDestinations: Hashable {
     case showRequesterInfo
     case certificateChain
+    case rawRequest
     case documentDetails(DocumentDetailsTarget)
     case pickSolution(useCaseIndex: Int)
     case transactionDetails
@@ -1272,6 +1273,7 @@ public final class ConsentTestController {
     internal var onShowTransactionDetails: (() -> Void)?
     internal var onShowFirstRequesterCertChain: (() -> Void)?
     internal var onShowFirstEncryptionTargetCertChain: (() -> Void)?
+    internal var onShowRawRequest: (() -> Void)?
     internal var onPop: (() -> Void)?
     internal var onScrollToBottom: (() -> Void)?
     internal var onCompleteCoolOff: (() -> Void)?
@@ -1322,6 +1324,11 @@ public final class ConsentTestController {
         onShowFirstEncryptionTargetCertChain?()
     }
 
+    public func showRawRequest() {
+        resetScrollMetrics()
+        onShowRawRequest?()
+    }
+
     public func pop() {
         resetScrollMetrics()
         onPop?()
@@ -1350,6 +1357,7 @@ public final class ConsentTestController {
 ///     credentials with `requester` before.
 ///   - classifyPurposesFn: function used to classify the ``PresentmentPurpose``s of the request.
 ///   - classifyRiskFn: function used to evaluate the ``ConsentRiskAssessment`` of the request.
+///   - consentOptions: optional ``ConsentOptions`` controlling the behavior and presentation of the consent prompt.
 ///   - testController: an optional ``ConsentTestController`` used by snapshot tests.
 ///   - onDocumentsInFocus: callback invoked with the list of documents currently in focus as the user changes selections.
 ///   - onConfirm: callback when the user presses the Continue button with the credentials that were selected.
@@ -1364,6 +1372,7 @@ public struct Consent: View {
     let requesterHistory: RequesterHistory?
     let classifyPurposesFn: ClassifyPurposesSwiftFn
     let classifyRiskFn: ClassifyRiskSwiftFn
+    let consentOptions: ConsentOptions
     let testController: ConsentTestController?
     let onDocumentsInFocus: ((_ documents: [MultipazDocument]) -> Void)?
     let onConfirm: (_: PresentmentSelection) -> Void
@@ -1394,6 +1403,7 @@ public struct Consent: View {
                 purposes: purposes
             )
         },
+        consentOptions: ConsentOptions = .default,
         testController: ConsentTestController? = nil,
         onDocumentsInFocus: ((_ documents: [MultipazDocument]) -> Void)? = nil,
         onConfirm: @escaping (_: PresentmentSelection) -> Void,
@@ -1408,6 +1418,7 @@ public struct Consent: View {
         self.requesterHistory = requesterHistory
         self.classifyPurposesFn = classifyPurposesFn
         self.classifyRiskFn = classifyRiskFn
+        self.consentOptions = consentOptions
         self.testController = testController
         self.onDocumentsInFocus = onDocumentsInFocus
         self.onConfirm = onConfirm
@@ -1656,6 +1667,11 @@ public struct Consent: View {
                             }
                         }
                     }
+                    tc.onShowRawRequest = {
+                        if presentmentData.request != nil {
+                            path.append(ConsentDestinations.rawRequest)
+                        }
+                    }
                     tc.onPop = {
                         if !path.isEmpty {
                             path.removeLast()
@@ -1692,6 +1708,7 @@ public struct Consent: View {
                             trustedRequesterIdentity: trustedRequesterIdentity,
                             requesterDisplayData: requesterDisplayData,
                             encryptionTargets: encryptionTargets,
+                            rawRequest: consentOptions.showRequestInDetails ? presentmentData.request : nil,
                             requesterHistoryLoaded: requesterHistoryLoaded,
                             requesterHistoryEntry: requesterHistoryEntry,
                             isActive: path.count == 1,
@@ -1699,6 +1716,9 @@ public struct Consent: View {
                             onShowCertChain: { certChain in
                                 selectedCertChain = certChain
                                 path.append(ConsentDestinations.certificateChain)
+                            },
+                            onShowRawRequest: {
+                                path.append(ConsentDestinations.rawRequest)
                             }
                         )
                     case .certificateChain:
@@ -1706,6 +1726,16 @@ public struct Consent: View {
                             CertificateChainSheetView(
                                 maxHeight: maxHeight,
                                 certChain: certChain,
+                                isActive: true,
+                                onScrollMetricsChange: onMetrics
+                            )
+                        }
+                    case .rawRequest:
+                        if let rawRequest = presentmentData.request {
+                            RawRequestSheetView(
+                                maxHeight: maxHeight,
+                                request: rawRequest,
+                                scrollToBottomTrigger: scrollToBottomTrigger,
                                 isActive: true,
                                 onScrollMetricsChange: onMetrics
                             )
@@ -1785,11 +1815,13 @@ private struct ShowRequesterInfo: View {
     let trustedRequesterIdentity: TrustedRequesterIdentity?
     let requesterDisplayData: RequesterDisplayData
     let encryptionTargets: [EncryptionTargetInfo]
+    let rawRequest: PresentmentRequest?
     let requesterHistoryLoaded: Bool
     let requesterHistoryEntry: RequesterHistoryEntry?
     let isActive: Bool
     let onScrollMetricsChange: ((CGFloat, CGFloat) -> Void)?
     let onShowCertChain: (X509CertChain) -> Void
+    let onShowRawRequest: () -> Void
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -1830,7 +1862,8 @@ private struct ShowRequesterInfo: View {
         let techSegmentCount = (websiteOrigin != nil ? 1 : 0) +
             (appDisplay != nil ? 1 : 0) +
             identities.count +
-            encryptionTargetCertChains.count
+            encryptionTargetCertChains.count +
+            (rawRequest != nil ? 1 : 0)
 
         SmartSheet(
             maxHeight: maxHeight,
@@ -2002,6 +2035,7 @@ private struct ShowRequesterInfo: View {
                             let appOffset = websiteOrigin != nil ? 1 : 0
                             let identitiesOffset = appOffset + (appDisplay != nil ? 1 : 0)
                             let encChainsOffset = identitiesOffset + identities.count
+                            let rawRequestOffset = encChainsOffset + encryptionTargetCertChains.count
 
                             if let websiteOrigin = websiteOrigin {
                                 SegmentedItemContainer(index: websiteOffset, count: techSegmentCount) {
@@ -2069,6 +2103,15 @@ private struct ShowRequesterInfo: View {
                                     onShowCertChain: onShowCertChain
                                 )
                             }
+
+                            if let rawRequest = rawRequest {
+                                RawRequestSegmentView(
+                                    index: rawRequestOffset,
+                                    count: techSegmentCount,
+                                    request: rawRequest,
+                                    onShowRawRequest: onShowRawRequest
+                                )
+                            }
                         }
                     }
                 }
@@ -2079,6 +2122,119 @@ private struct ShowRequesterInfo: View {
         .navigationTitle("Requester information")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarRole(.editor)
+    }
+}
+
+private struct RawRequestSegmentView: View {
+    let index: Int
+    let count: Int
+    let request: PresentmentRequest
+    let onShowRawRequest: () -> Void
+
+    var body: some View {
+        let formatSubtitle: String = {
+            if request is PresentmentRequest.Iso18013 {
+                return "ISO/IEC 18013-5 CBOR"
+            } else if let openId = request as? PresentmentRequest.OpenID4VP {
+                return openId.requestJwt != nil ? "OpenID4VP JWT" : "OpenID4VP JSON"
+            } else {
+                return ""
+            }
+        }()
+
+        Button {
+            onShowRawRequest()
+        } label: {
+            SegmentedItemContainer(index: index, count: count, showChevron: true) {
+                HStack(alignment: .center, spacing: 16) {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .imageScale(.medium)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Request")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        if !formatSubtitle.isEmpty {
+                            Text(formatSubtitle)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct RawRequestSheetView: View {
+    let maxHeight: CGFloat
+    let request: PresentmentRequest
+    let scrollToBottomTrigger: Int
+    let isActive: Bool
+    let onScrollMetricsChange: ((CGFloat, CGFloat) -> Void)?
+
+    private let copyText: String
+
+    init(
+        maxHeight: CGFloat,
+        request: PresentmentRequest,
+        scrollToBottomTrigger: Int = 0,
+        isActive: Bool,
+        onScrollMetricsChange: ((CGFloat, CGFloat) -> Void)?
+    ) {
+        self.maxHeight = maxHeight
+        self.request = request
+        self.scrollToBottomTrigger = scrollToBottomTrigger
+        self.isActive = isActive
+        self.onScrollMetricsChange = onScrollMetricsChange
+        if let iso = request as? PresentmentRequest.Iso18013 {
+            self.copyText = Cdn.shared.encode(
+                item: iso.deviceRequest.toDataItem(),
+                options: CdnGeneratorOptions.companion.Pretty
+            )
+        } else if let openId = request as? PresentmentRequest.OpenID4VP {
+            self.copyText = openId.requestJwt ?? prettyPrintJson(openId.requestJsonString())
+        } else {
+            self.copyText = request.description
+        }
+    }
+
+    var body: some View {
+        SmartSheet(
+            maxHeight: maxHeight,
+            updateDetents: false,
+            scrollToBottomTrigger: scrollToBottomTrigger,
+            isActive: isActive,
+            onScrollMetricsChange: onScrollMetricsChange
+        ) {
+        } content: {
+            Group {
+                if let iso = request as? PresentmentRequest.Iso18013 {
+                    CborViewer(dataItem: iso.deviceRequest.toDataItem())
+                } else if let openId = request as? PresentmentRequest.OpenID4VP {
+                    if let requestJwt = openId.requestJwt {
+                        JwtViewer(jwtString: requestJwt)
+                    } else {
+                        JsonViewer(jsonString: openId.requestJsonString())
+                    }
+                }
+            }
+            .padding()
+        } footer: { _, _ in
+        }
+        .navigationTitle("Request")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarRole(.editor)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    UIPasteboard.general.string = copyText
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+            }
+        }
     }
 }
 

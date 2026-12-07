@@ -12,7 +12,6 @@ import org.multipaz.presentment.PresentmentSelection
 import org.multipaz.presentment.RequesterHistory
 import org.multipaz.request.Requester
 import org.multipaz.request.TrustedRequesterIdentity
-import org.multipaz.trustmanagement.TrustMetadata
 
 /**
  * A function that can be used to obtain consent and selection of credentials by the user.
@@ -56,7 +55,7 @@ suspend fun promptModelSilentConsent(
  * current coroutine scope.
  *
  * @param requester the relying party which is requesting the data.
- * @param trustMetadata [TrustMetadata] conveying the level of trust in the requester, if any.
+ * @param trustedRequesterIdentity conveys the level of trust in the requester, if any.
  * @param presentmentData the combinations of credentials and claims that the user can select.
  * @param preselectedDocuments a list of documents the user may have preselected earlier (for
  *   example an OS-provided credential picker like Android's Credential Manager) or the empty list
@@ -73,7 +72,8 @@ suspend fun promptModelSilentConsent(
  *   for the active selection.
  * @param classifySimpleConsentFn a function used to evaluate whether the request qualifies for a
  *   combined simple consent and biometric authentication prompt.
- * @param platformConsentOptions optional [PlatformConsentOptions] with platform-specific consent options.
+ * @param consentOptions optional [ConsentOptions] controlling the behavior and presentation of
+ *   the consent prompt.
  * @return `null` if the user dismissed the prompt, otherwise a [PresentmentSelection] object
  *   conveying which credentials the user selected, if multiple options are available.
  * @throws PromptModelNotAvailableException if `coroutineContext` does not have [PromptModel].
@@ -90,7 +90,7 @@ suspend fun promptModelRequestConsent(
     classifyPurposesFn: ClassifyPurposesFn = ::defaultClassifyPurposes,
     classifyRiskFn: ClassifyRiskFn = ::defaultClassifyRisk,
     classifySimpleConsentFn: ClassifySimpleConsentFn = ::defaultClassifySimpleConsent,
-    platformConsentOptions: PlatformConsentOptions? = null,
+    consentOptions: ConsentOptions = ConsentOptions.Default,
 ): PresentmentSelection? {
     return try {
         PromptModel.get().requestConsent(
@@ -104,7 +104,7 @@ suspend fun promptModelRequestConsent(
             classifyPurposesFn = classifyPurposesFn,
             classifyRiskFn = classifyRiskFn,
             classifySimpleConsentFn = classifySimpleConsentFn,
-            platformConsentOptions = platformConsentOptions,
+            consentOptions = consentOptions,
         )
     } catch (_: PromptDismissedException) {
         null

@@ -63,6 +63,16 @@ extension PromptModel {
     }
 }
 
+public extension ConsentOptions {
+    static var `default`: ConsentOptions {
+        ConsentOptions(showRequestInDetails: false, platformSpecific: nil)
+    }
+
+    convenience init(showRequestInDetails: Bool = false) {
+        self.init(showRequestInDetails: showRequestInDetails, platformSpecific: nil)
+    }
+}
+
 public func promptModelRequestConsent(
     requester: Requester,
     trustedRequesterIdentity: TrustedRequesterIdentity?,
@@ -71,7 +81,7 @@ public func promptModelRequestConsent(
     onDocumentsInFocus: @escaping ([MultipazDocument]) -> Void,
     transactionDataRendererRepository: TransactionDataRendererRepository? = nil,
     requesterHistory: (any RequesterHistory)? = nil,
-    platformConsentOptions: PlatformConsentOptions? = nil
+    consentOptions: ConsentOptions = .default
 ) async throws -> PresentmentSelection? {
     return try await promptModelRequestConsent(
         requester: requester,
@@ -106,7 +116,7 @@ public func promptModelRequestConsent(
                 selections: selections
             )
         },
-        platformConsentOptions: platformConsentOptions
+        consentOptions: consentOptions
     )
 }
 

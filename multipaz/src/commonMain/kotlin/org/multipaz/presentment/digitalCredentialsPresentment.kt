@@ -200,7 +200,7 @@ private suspend fun digitalCredentialsOpenID4VPProtocol(
     try {
         require(origin.isNotBlank()) { "invalid_request: caller origin must not be blank" }
         val requesterIdentities = mutableListOf<RequesterIdentity>()
-        val req = when (protocol) {
+        val (req, requestJwt) = when (protocol) {
             "openid4vp-v1-unsigned" -> {
                 require(
                     !data.containsKey("request") &&
@@ -209,7 +209,7 @@ private suspend fun digitalCredentialsOpenID4VPProtocol(
                 ) {
                     "invalid_request: unsigned request must not contain 'request', 'signatures', or 'payload'"
                 }
-                data
+                data to null
             }
             "openid4vp-v1-signed" -> {
                 parseSingleSignedOpenID4VPRequest(data["request"], requesterIdentities)
@@ -227,7 +227,8 @@ private suspend fun digitalCredentialsOpenID4VPProtocol(
             request = req,
             requesterIdentities = requesterIdentities,
             expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
-            onDocumentsInFocus = onDocumentsInFocus
+            onDocumentsInFocus = onDocumentsInFocus,
+            requestJwt = requestJwt,
         )
 
         val responseJsonStr = Json.encodeToString(responseObject.response)
@@ -302,7 +303,7 @@ private fun requireStringField(obj: JsonObject, name: String): String {
 private suspend fun parseSingleSignedOpenID4VPRequest(
     requestElement: JsonElement?,
     requesterIdentities: MutableList<RequesterIdentity>,
-): JsonObject {
+): Pair<JsonObject, String> {
     val requestPrimitive = requestElement as? JsonPrimitive
         ?: throw IllegalArgumentException("invalid_request: 'request' must be a compact JWS string")
     require(requestPrimitive.isString && requestPrimitive.content.isNotEmpty()) {
@@ -324,13 +325,13 @@ private suspend fun parseSingleSignedOpenID4VPRequest(
     val clientId = requireStringField(info.claimsSet, "client_id")
     requesterIdentities.add(OpenID4VPRequesterIdentity.fromSignedRequest(x5c, clientId))
     x5c.validate()
-    return info.claimsSet
+    return info.claimsSet to jwsCompact
 }
 
 private suspend fun parseMultisignedOpenID4VPRequest(
     data: JsonObject,
     requesterIdentities: MutableList<RequesterIdentity>,
-): JsonObject {
+): Pair<JsonObject, String> {
     // OpenID4VP 1.0 Appendix A.3.2.2 does not say where in `data` the JWS JSON Serialization of a
     // multisigned request goes: read it both as `data` itself and as the value of `request`.
     val multisignedRequest = if (data.containsKey("request")) {
@@ -386,7 +387,7 @@ private suspend fun parseMultisignedOpenID4VPRequest(
     require(requesterIdentities.isNotEmpty()) {
         "invalid_request: multisigned request contains no supported X.509 signatures"
     }
-    return payloadObj
+    return payloadObj to Json.encodeToString(JsonObject.serializer(), multisignedRequest)
 }
 
 @OptIn(ExperimentalEncodingApi::class)

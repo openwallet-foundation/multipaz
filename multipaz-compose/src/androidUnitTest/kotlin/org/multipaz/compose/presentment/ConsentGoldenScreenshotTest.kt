@@ -56,6 +56,7 @@ import org.multipaz.documenttype.knowntypes.DrivingLicense
 import org.multipaz.documenttype.knowntypes.PhotoID
 import org.multipaz.presentment.PresentmentData
 import org.multipaz.presentment.RequesterHistory
+import org.multipaz.prompt.ConsentOptions
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.Requester
 import org.multipaz.request.TrustedRequesterIdentity
@@ -96,6 +97,7 @@ class ConsentGoldenScreenshotTest {
         val requesterHistory: RequesterHistory?,
         val classifyPurposesFn: ClassifyPurposesFn = ::defaultClassifyPurposes,
         val classifyRiskFn: ClassifyRiskFn = ::defaultClassifyRisk,
+        val consentOptions: ConsentOptions = ConsentOptions.Default,
         val darkTheme: Boolean = false,
         val locale: Locale = Locale.US,
     )
@@ -176,6 +178,7 @@ class ConsentGoldenScreenshotTest {
                                     requesterHistory = spec.requesterHistory,
                                     classifyPurposesFn = spec.classifyPurposesFn,
                                     classifyRiskFn = spec.classifyRiskFn,
+                                    consentOptions = spec.consentOptions,
                                     onDocumentsInFocus = {},
                                     onConfirm = {},
                                     onCancel = {},
@@ -206,6 +209,7 @@ class ConsentGoldenScreenshotTest {
             requesterHistory: RequesterHistory? = ConsentGoldenEcosystem.firstTimeHistory(),
             classifyPurposesFn: ClassifyPurposesFn = ::defaultClassifyPurposes,
             classifyRiskFn: ClassifyRiskFn = ::defaultClassifyRisk,
+            consentOptions: ConsentOptions = ConsentOptions.Default,
             darkTheme: Boolean = false,
             locale: Locale = Locale.US,
             captureSteps: ScenarioStepScope.() -> Unit,
@@ -231,6 +235,7 @@ class ConsentGoldenScreenshotTest {
                     requesterHistory = requesterHistory,
                     classifyPurposesFn = classifyPurposesFn,
                     classifyRiskFn = classifyRiskFn,
+                    consentOptions = consentOptions,
                     darkTheme = darkTheme,
                     locale = locale,
                 )
@@ -2374,6 +2379,90 @@ class ConsentGoldenScreenshotTest {
             stepLabel = "EmbeddedBiometricPrompt (Trusted RP, age_over_65 = false + portrait)",
         )
 
+        // =========================================================================================
+        // Category 12: 12_request_details (ConsentOptions.showRequestInDetails = true)
+        // =========================================================================================
+        val cat12Dir = "12_request_details"
+        val cat12Title = "12. Raw Request Inspection (Developer Option)"
+        val cat12Desc = "Verifies `ConsentOptions(showRequestInDetails = true)` across Requester Info and the dedicated raw request inspector views (`JwtViewer` for single-signed and multisigned OpenID4VP requests and `CborViewer` for ISO/IEC 18013-7 Annex C `DeviceRequest` CBOR payloads)."
+
+        // 12.1 openid4vp_signed_request
+        run {
+            val fixture = eco.loadOpenId4VpSignedRequestFixture()
+            runScenario(
+                categoryDir = cat12Dir,
+                categoryTitle = cat12Title,
+                categoryDescription = cat12Desc,
+                scenarioId = "openid4vp_signed_request",
+                title = "OpenID4VP Signed Request (Compact JWS)",
+                requesterSummary = "Utopia Marketplace — Over-the-Internet (OpenID4VP 1.0)",
+                protocolSummary = "mDL (age_over_21, portrait) — Single-signed Compact JWS",
+                riskBadge = "NORMAL",
+                description = "A trusted online merchant requests proof of age over 21 and portrait via a single-signed OpenID4VP 1.0 authorization request (`dc_api.jwt`) with `ConsentOptions(showRequestInDetails = true)`. Requester Info exposes the 'Request (OpenID4VP JWT)' row, which opens `JwtViewer` showing the decoded `Header` (`typ`, `alg`, `x5c`), `Payload`, `Signature`, and collapsible raw token.",
+                requester = fixture.requester,
+                trustedRequesterIdentity = fixture.trustedRequesterIdentity,
+                presentmentData = fixture.presentmentData,
+                consentOptions = ConsentOptions(showRequestInDetails = true),
+            ) {
+                clickMoreInformation()
+                capture("requester_info", "Requester info page with 'Request (OpenID4VP JWT)' row")
+                clickRawRequest()
+                capture("raw_request", "OpenID4VP signed request in JwtViewer (Header & Payload)")
+            }
+        }
+
+        // 12.2 openid4vp_multisigned_request
+        run {
+            val fixture = eco.loadOpenId4VpMultisignedRequestFixture()
+            runScenario(
+                categoryDir = cat12Dir,
+                categoryTitle = cat12Title,
+                categoryDescription = cat12Desc,
+                scenarioId = "openid4vp_multisigned_request",
+                title = "OpenID4VP Multisigned Request (JWS JSON Serialization)",
+                requesterSummary = "Utopia Marketplace — Over-the-Internet (OpenID4VP 1.0)",
+                protocolSummary = "mDL (age_over_21, portrait) — Multisigned JWS JSON Serialization (2 signers)",
+                riskBadge = "NORMAL",
+                description = "An OpenID4VP 1.0 request signed by two verifier identities (`x509_san_dns:checkout.utopiamarketplace.example.com` and `x509_san_dns:verify.utopiamarketplace.example.com`) using RFC 7515 General JWS JSON Serialization with `ConsentOptions(showRequestInDetails = true)`. Requester Info shows both certificate chains alongside the 'Request (OpenID4VP JWT)' entry, and `JwtViewer` displays the shared `Payload` and per-signature `Signatures (2)` cards labeled by `client_id`.",
+                requester = fixture.requester,
+                trustedRequesterIdentity = fixture.trustedRequesterIdentity,
+                presentmentData = fixture.presentmentData,
+                consentOptions = ConsentOptions(showRequestInDetails = true),
+            ) {
+                clickMoreInformation()
+                capture("requester_info", "Requester info page with two certificate chains and 'Request (OpenID4VP JWT)'")
+                clickRawRequest()
+                capture("raw_request", "OpenID4VP multisigned request in JwtViewer (Payload)")
+                scrollToExactTextAtIndex("Signature", 1)
+                capture("raw_request_signatures", "OpenID4VP multisigned request scrolled to Signatures (2)")
+            }
+        }
+
+        // 12.3 iso_18013_7_annex_c_request
+        run {
+            val fixture = eco.loadAnnexCRequestFixture()
+            runScenario(
+                categoryDir = cat12Dir,
+                categoryTitle = cat12Title,
+                categoryDescription = cat12Desc,
+                scenarioId = "iso_18013_7_annex_c_request",
+                title = "ISO/IEC 18013-7 Annex C Request (CBOR)",
+                requesterSummary = "Utopia Marketplace — Over-the-Internet (ISO 18013-7 Annex C)",
+                protocolSummary = "mDL (age_over_21, portrait) — DeviceRequest v1.1 (CBOR / ReaderAuthAll)",
+                riskBadge = "NORMAL",
+                description = "An ISO/IEC 18013-7:2025 Annex C (`org-iso-mdoc`) `DeviceRequest` v1.1 with `ReaderAuthAll` inspected with `ConsentOptions(showRequestInDetails = true)`. Requester Info exposes the 'Request (ISO/IEC 18013-5 CBOR)' row, which opens `CborViewer` displaying the encoded CBOR size and syntax-highlighted CBOR Concise Diagnostic Notation (`Cdn.encode()`).",
+                requester = fixture.requester,
+                trustedRequesterIdentity = fixture.trustedRequesterIdentity,
+                presentmentData = fixture.presentmentData,
+                consentOptions = ConsentOptions(showRequestInDetails = true),
+            ) {
+                clickMoreInformation()
+                capture("requester_info", "Requester info page with 'Request (ISO/IEC 18013-5 CBOR)' row")
+                clickRawRequest()
+                capture("raw_request", "ISO/IEC 18013-7 Annex C DeviceRequest in CborViewer (CDN)")
+            }
+        }
+
         if (updateGoldens) {
             ConsentGoldenCatalogGenerator.generate(goldenRootDir, recordedScenarios)
         }
@@ -2485,6 +2574,16 @@ class ConsentGoldenScreenshotTest {
 
         fun clickCertificateChain(title: String) {
             composeTestRule.onNodeWithText(title).performScrollTo().performClick()
+            settleUi()
+        }
+
+        fun clickRawRequest(title: String = "Request") {
+            composeTestRule.onNodeWithText(title).performScrollTo().performClick()
+            settleUi()
+        }
+
+        fun scrollToExactTextAtIndex(text: String, index: Int) {
+            composeTestRule.onAllNodes(hasText(text, substring = false))[index].performScrollTo()
             settleUi()
         }
 
