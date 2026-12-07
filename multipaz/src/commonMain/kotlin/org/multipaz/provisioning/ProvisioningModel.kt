@@ -195,10 +195,9 @@ class ProvisioningModel(
         document: Document,
         authorizationData: ByteString,
         clientPreferences: OpenID4VCIClientPreferences,
-        backend: OpenID4VCIBackend,
-        force: Boolean = false
+        backend: OpenID4VCIBackend
     ): Int {
-        if (!force && !documentProvisioningHandler.haveCredentialsToRefresh(document)) {
+        if (!documentProvisioningHandler.haveCredentialsToRefresh(document)) {
             return 0
         }
         val numCredentialsFetched = CoroutineScope(createCoroutineContext(clientPreferences, backend)).async {
@@ -466,6 +465,8 @@ private suspend fun requestCredentials(
     var pendingCredentials: List<Credential> = listOf()
     var numCredentialsFetched = 0
     var notificationPending = false
+    var hasCommittedCredentials = false
+    val wasProvisioned = targetDocument?.provisioned == true
     try {
         // get the initial set of credentials
         val keyInfo = if (credentialConfig.keyBindingType == KeyBindingType.Keyless) {
@@ -545,18 +546,28 @@ private suspend fun requestCredentials(
                     )
                 }
                 pendingCredential.certify(issuerData)
+                pendingCredentials = pendingCredentials.filter { it != pendingCredential }
 
+                if (wasProvisioned) {
+                    notificationPending = false
+                    notifyCredentialResultBestEffort(
+                        provisioningClient,
+                        CredentialNotificationEvent.ACCEPTED
+                    )
+                }
                 documentProvisioningHandler.updateDocument(
                     document = document,
                     display = credentials.display,
                     documentAuthorizationData = provisioningClient.getAuthorizationData()
                 )
-                pendingCredentials = pendingCredentials.filter { it != pendingCredential }
+                hasCommittedCredentials = true
                 notificationPending = false
-                notifyCredentialResultBestEffort(
-                    provisioningClient,
-                    CredentialNotificationEvent.ACCEPTED
-                )
+                if (!wasProvisioned) {
+                    notifyCredentialResultBestEffort(
+                        provisioningClient,
+                        CredentialNotificationEvent.ACCEPTED
+                    )
+                }
 
                 eventLogger?.addEvent(
                     EventProvisioning(
@@ -620,14 +631,25 @@ private suspend fun requestCredentials(
                         domainList.add(EventProvisioningCredentialData(credentialData))
                     }
                 }
-                pendingCredentials = listOf()
+                val acceptedBeforeUpdate =
+                    wasProvisioned && !failedCredentials && credentialData.isNotEmpty()
+                if (acceptedBeforeUpdate) {
+                    notificationPending = false
+                    notifyCredentialResultBestEffort(
+                        provisioningClient,
+                        CredentialNotificationEvent.ACCEPTED
+                    )
+                }
                 documentProvisioningHandler.updateDocument(
                     document = document,
                     display = credentials.display,
                     documentAuthorizationData = provisioningClient.getAuthorizationData()
                 )
+                if (credentialsFetched.isNotEmpty()) {
+                    hasCommittedCredentials = true
+                }
                 notificationPending = false
-                if (failedCredentials || credentialData.isNotEmpty()) {
+                if (!acceptedBeforeUpdate && (failedCredentials || credentialData.isNotEmpty())) {
                     notifyCredentialResultBestEffort(
                         provisioningClient,
                         if (failedCredentials) CredentialNotificationEvent.FAILURE
@@ -684,11 +706,12 @@ private suspend fun requestCredentials(
                     Logger.w(TAG, "Timed out notifying issuer of credential result")
                 }
             }
-            if (targetDocument == null) {
+            if (targetDocument == null && !hasCommittedCredentials) {
                 // Initial provisioning: failed
                 documentProvisioningHandler.cleanupDocumentOnError(document, err)
             } else {
-                // Refresh: only delete the pending credentials
+                // Preserve credentials that were already committed and clean up any remaining
+                // uncertified credentials from this request.
                 documentProvisioningHandler.cleanupCredentialsOnError(pendingCredentials, err)
             }
         }
