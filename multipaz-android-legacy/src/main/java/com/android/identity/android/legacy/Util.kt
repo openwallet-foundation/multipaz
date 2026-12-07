@@ -100,6 +100,7 @@ object Util {
 
     private const val TAG = "Util"
     private const val COSE_LABEL_ALG: Long = 1
+    private const val COSE_LABEL_CRIT: Long = 2
     private const val COSE_LABEL_X5CHAIN: Long = 33 // temporary identifier
 
     // From RFC 8152: Table 5: ECDSA Algorithm Values
@@ -624,6 +625,12 @@ object Util {
                 throw IllegalArgumentException("Item 2 (payload) is not nil or byte-string")
             }
         }
+        require(items[1].majorType == MajorType.MAP) { "Item 1 (unprotected headers) is not a map" }
+        val unprotectedHeaders = items[1] as co.nstant.`in`.cbor.model.Map
+        val critKey = UnsignedInteger(COSE_LABEL_CRIT)
+        require(unprotectedHeaders.get(critKey) == null) {
+            "COSE 'crit' header parameter must not appear in unprotected headers"
+        }
         require(items[3].majorType == MajorType.BYTE_STRING) { "Item 3 (signature) is not a byte-string" }
 
         val coseSignature = (items[3] as ByteString).bytes
@@ -631,7 +638,13 @@ object Util {
         val dataLen = payload.size
         val detachedContentLen = detachedContent?.size ?: 0
         require(!(dataLen > 0 && detachedContentLen > 0)) { "data and detachedContent cannot both be non-empty" }
+        require(encodedProtectedHeaders.isNotEmpty()) { "COSE_Sign1 protected headers must not be empty" }
         val protectedHeaders = cborDecode(encodedProtectedHeaders)
+        require(protectedHeaders.majorType == MajorType.MAP) { "Protected headers must decode to a map" }
+        val protectedHeadersMap = protectedHeaders as co.nstant.`in`.cbor.model.Map
+        protectedHeadersMap.get(critKey)?.let { critItem ->
+            validateLegacyCriticalHeaders(critItem, protectedHeadersMap)
+        }
         val alg = cborMapExtractNumber(protectedHeaders, COSE_LABEL_ALG)
         val signature = if (alg == COSE_ALG_ECDSA_256) {
             "SHA256withECDSA"
@@ -657,6 +670,42 @@ object Util {
         } catch (e: Exception) {
             // on any exception, such as SignatureException, NoSuchAlgorithmException, InvalidKeyException
             throw IllegalStateException("Error verifying signature", e)
+        }
+    }
+
+    private fun validateLegacyCriticalHeaders(
+        critItem: DataItem,
+        protectedHeaders: co.nstant.`in`.cbor.model.Map,
+    ) {
+        require(critItem.majorType == MajorType.ARRAY) {
+            "COSE 'crit' header parameter must be a non-empty array"
+        }
+        val critItems = (critItem as co.nstant.`in`.cbor.model.Array).dataItems
+        require(critItems.isNotEmpty()) {
+            "COSE 'crit' header parameter must be a non-empty array"
+        }
+        val maxLong = BigInteger.valueOf(Long.MAX_VALUE)
+        val seen = HashSet<DataItem>()
+        for (item in critItems) {
+            val isValidLabel = when (item) {
+                is UnsignedInteger -> item.value <= maxLong
+                is NegativeInteger -> item.value.abs() <= maxLong
+                is UnicodeString -> true
+                else -> false
+            }
+            require(isValidLabel) {
+                "COSE 'crit' header parameter must contain valid integer or text string labels"
+            }
+            require(seen.add(item)) {
+                "Duplicate header label '$item' in COSE 'crit' header"
+            }
+            require(!(item is UnsignedInteger && item.value == BigInteger.valueOf(COSE_LABEL_CRIT))) {
+                "COSE 'crit' header parameter must not list itself"
+            }
+            require(protectedHeaders.get(item) != null) {
+                "Critical header label '$item' is listed in 'crit' but not present in protected headers"
+            }
+            throw IllegalArgumentException("Unsupported critical header label '$item' in COSE 'crit' header")
         }
     }
 

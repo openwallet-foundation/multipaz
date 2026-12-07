@@ -21,19 +21,27 @@ import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseNumberLabel
+import org.multipaz.cose.toCoseLabel
+import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
+import org.multipaz.crypto.X509KeyUsage
+import org.multipaz.crypto.buildX509Cert
 import org.multipaz.mdoc.TestVectors
 import org.multipaz.util.fromHex
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.fromHexByteString
@@ -338,6 +346,90 @@ class DeviceRequestParserTest {
             .parse().docRequests[0]
         assertNull(parsedMissingChain.readerCertificateChain)
         assertFalse(parsedMissingChain.readerAuthenticated)
+
+        // Unsupported crit in readerAuth (protected and unprotected) must fail reader authentication
+        val now = Clock.System.now()
+        val readerEcKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val readerCert = buildX509Cert(
+            publicKey = readerEcKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(readerEcKey),
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Test Reader"),
+            issuer = X500Name.fromName("CN=Test Reader"),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }
+        val readerSigningKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(readerCert)), readerEcKey)
+        val itemsRequestItem = Cbor.decode(
+            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex()
+        )["docRequests"].asArray[0]["itemsRequest"]
+        val readerAuthBytes = Cbor.encode(
+            Tagged(
+                24,
+                Bstr(
+                    Cbor.encode(
+                        buildCborArray {
+                            add("ReaderAuthentication")
+                            add(Cbor.decode(encodedSessionTranscript))
+                            add(itemsRequestItem)
+                        }
+                    )
+                )
+            )
+        )
+        val validSignedReaderAuthSig = Cose.coseSign1Sign(
+            signingKey = readerSigningKey,
+            message = readerAuthBytes,
+            includeMessageInPayload = false,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to readerSigningKey.certChain.toDataItem()
+            ),
+        )
+        val validSignedReaderAuthReq = rebuildWithReaderAuth { validSignedReaderAuthSig.toDataItem() }
+        assertTrue(
+            DeviceRequestParser(validSignedReaderAuthReq, encodedSessionTranscript)
+                .parse().docRequests[0].readerAuthenticated
+        )
+        val protectedCritSig = Cose.coseSign1Sign(
+            signingKey = readerSigningKey,
+            message = readerAuthBytes,
+            includeMessageInPayload = false,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },
+                (-65537L).toCoseLabel to true.toDataItem(),
+            ),
+            unprotectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to readerSigningKey.certChain.toDataItem()
+            ),
+        )
+        val protectedCritReq = rebuildWithReaderAuth { protectedCritSig.toDataItem() }
+        assertFalse(
+            DeviceRequestParser(protectedCritReq, encodedSessionTranscript)
+                .parse().docRequests[0].readerAuthenticated
+        )
+        val unprotectedCritSig = Cose.coseSign1Sign(
+            signingKey = readerSigningKey,
+            message = readerAuthBytes,
+            includeMessageInPayload = false,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to readerSigningKey.certChain.toDataItem(),
+                CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(Cose.COSE_LABEL_ALG) },
+            ),
+        )
+        val unprotectedCritReq = rebuildWithReaderAuth { unprotectedCritSig.toDataItem() }
+        assertFalse(
+            DeviceRequestParser(unprotectedCritReq, encodedSessionTranscript)
+                .parse().docRequests[0].readerAuthenticated
+        )
     }
 
     companion object {

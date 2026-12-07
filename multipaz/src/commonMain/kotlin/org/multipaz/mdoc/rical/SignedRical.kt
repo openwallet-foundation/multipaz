@@ -146,6 +146,7 @@ data class SignedRical(
             disableSignatureVerification: Boolean = false
         ): SignedRical {
             val signature = CoseSign1.fromDataItem(Cbor.decode(encodedSignedRical))
+            Cose.validateCriticalHeaders(signature.protectedHeaders, signature.unprotectedHeaders)
 
             val ricalPayload = signature?.payload
                 ?: throw IllegalArgumentException("Unexpected null payload for signed RICAL")

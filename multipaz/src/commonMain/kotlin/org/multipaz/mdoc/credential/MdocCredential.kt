@@ -316,6 +316,12 @@ internal suspend fun MdocCredential.validateMdocImpl(
                 }
             }
 
+            try {
+                Cose.validateCriticalHeaders(coseSign1.protectedHeaders, coseSign1.unprotectedHeaders)
+            } catch (e: IllegalArgumentException) {
+                addError("issuerAuth has invalid or unsupported 'crit' header: ${e.message}")
+            }
+
             val algLabel = CoseNumberLabel(Cose.COSE_LABEL_ALG)
             val algNumber = coseSign1.protectedHeaders[algLabel]?.let {
                 try {

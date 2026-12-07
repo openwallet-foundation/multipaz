@@ -5,6 +5,7 @@ import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
+import org.multipaz.cose.Cose as MultipazCose
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.CoseMac0
 import org.multipaz.cose.CoseNumberLabel
@@ -93,6 +94,13 @@ object Cose {
     const val COSE_LABEL_ALG = 1L
 
     /**
+     * The COSE label for conveying critical header parameters (`crit`).
+     *
+     * Reference: RFC 9052 Section 3.1, https://www.iana.org/assignments/cose/cose.xhtml
+     */
+    const val COSE_LABEL_CRIT: Long = 2L
+
+    /**
      * The COSE label for conveying the token type (tstr or uint) similar to JWT `typ`.
      *
      * Note: this is not the content type of the data in COSE body, instead this this the type of
@@ -140,11 +148,15 @@ object Cose {
     /**
      * Checks a COSE_Sign1 signature.
      *
+     * Validates that no invalid or unsupported critical (`crit`, header label `2`) header
+     * parameters are present per RFC 9052 Section 3.1 before verifying the signature.
+     *
      * @param publicKey the public to check with.
      * @param detachedData detached data, if any.
      * @param signature the COSE_Sign1 object.
      * @param signatureAlgorithm the signature algorithm to use.
-     * @throws IllegalArgumentException if not exactly one of `detachedData` and `signature.payload` are non-`null`.
+     * @throws IllegalArgumentException if not exactly one of `detachedData` and `signature.payload` are non-`null`,
+     *   or if the critical (`crit`) header parameter is invalid or unsupported.
      * @throws SignatureVerificationException if the signature check fails.
      */
     fun coseSign1Check(
@@ -157,6 +169,7 @@ object Cose {
             (detachedData != null && signature.payload == null) ||
                     (detachedData == null && signature.payload != null)
         )
+        MultipazCose.validateCriticalHeaders(signature.protectedHeaders, signature.unprotectedHeaders)
         val encodedProtectedHeaders =
             if (signature.protectedHeaders.isNotEmpty()) {
                 Cbor.encode(

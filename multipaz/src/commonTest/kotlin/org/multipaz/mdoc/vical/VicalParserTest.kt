@@ -2,6 +2,13 @@ package org.multipaz.mdoc.vical
 
 import kotlinx.coroutines.test.runTest
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.buildCborArray
+import org.multipaz.cbor.toDataItem
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseNumberLabel
+import org.multipaz.cose.CoseSign1
+import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
@@ -21,6 +28,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.text.replace
 import kotlin.text.toRegex
 import kotlin.text.trimIndent
@@ -1158,5 +1166,27 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
         val encodedNonCrit = SignedVical(vical, X509CertChain(listOf(providerNonCritCert))).generate(providerSigner)
         val parsed = SignedVical.parse(encodedNonCrit)
         assertEquals(1, parsed.vical.certificateInfos.size)
+
+        // COSE crit header must be rejected whether signature verification is enabled or disabled
+        val origSign1 = CoseSign1.fromDataItem(Cbor.decode(encodedNonCrit))
+        val critSign1 = Cose.coseSign1Sign(
+            signingKey = providerSigner,
+            message = origSign1.payload!!,
+            includeMessageInPayload = true,
+            protectedHeaders = origSign1.protectedHeaders + mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },
+                (-65537L).toCoseLabel to true.toDataItem(),
+            ),
+            unprotectedHeaders = origSign1.unprotectedHeaders,
+        )
+        val encodedWithCrit = Cbor.encode(critSign1.toDataItem())
+        val errVerified = assertFailsWith<IllegalArgumentException> {
+            SignedVical.parse(encodedWithCrit, disableSignatureVerification = false)
+        }
+        assertTrue(errVerified.message!!.contains("crit"))
+        val errUnverified = assertFailsWith<IllegalArgumentException> {
+            SignedVical.parse(encodedWithCrit, disableSignatureVerification = true)
+        }
+        assertTrue(errUnverified.message!!.contains("crit"))
     }
 }

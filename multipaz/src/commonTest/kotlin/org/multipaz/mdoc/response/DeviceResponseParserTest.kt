@@ -16,6 +16,7 @@
 package org.multipaz.mdoc.response
 
 import kotlinx.coroutines.test.runTest
+import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
@@ -28,18 +29,27 @@ import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseNumberLabel
+import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPrivateKeyDoubleCoordinate
+import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
+import org.multipaz.crypto.Hkdf
+import org.multipaz.crypto.X500Name
+import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509KeyUsage
+import org.multipaz.crypto.buildX509Cert
 import org.multipaz.mdoc.TestVectors
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Constants
 import org.multipaz.util.fromHex
 import org.multipaz.util.fromHexByteString
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -606,6 +616,267 @@ class DeviceResponseParserTest {
             DeviceResponseParser(attachedPayloadDevSigResponse, devSigTranscript)
                 .parse().documents[0].deviceSignedAuthenticated
         )
+    }
+
+    @Test
+    fun deviceResponseParserRejectsCritHeaders() = runTest {
+        val now = Clock.System.now()
+        val dsKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val dsCert = buildX509Cert(
+            publicKey = dsKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(dsKey),
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Test DS"),
+            issuer = X500Name.fromName("CN=Test DS"),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }
+        val dsSigningKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(dsCert)), dsKey)
+        val devKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val sessionTranscriptBytes = Cbor.encode(buildCborArray {
+            add(Simple.NULL)
+            add(Simple.NULL)
+            add(byteArrayOf(0x01, 0x02))
+        })
+        val emptyDeviceNameSpaces = Tagged(24, Bstr(Cbor.encode(buildCborMap {})))
+        val deviceAuthBytes = Cbor.encode(
+            Tagged(
+                24,
+                Bstr(
+                    Cbor.encode(
+                        buildCborArray {
+                            add("DeviceAuthentication")
+                            add(Cbor.decode(sessionTranscriptBytes))
+                            add(MDL_DOCTYPE)
+                            add(emptyDeviceNameSpaces)
+                        }
+                    )
+                )
+            )
+        )
+        val taggedMso = Cbor.encode(
+            Tagged(
+                24,
+                Bstr(
+                    Cbor.encode(
+                        buildCborMap {
+                            put("version", "1.0")
+                            put("digestAlgorithm", "SHA-256")
+                            put("docType", MDL_DOCTYPE)
+                            put("valueDigests", buildCborMap {
+                                put(MDL_NAMESPACE, buildCborMap { put(0L, ByteArray(32)) })
+                            })
+                            put("deviceKeyInfo", buildCborMap {
+                                put("deviceKey", devKey.publicKey.toCoseKey().toDataItem())
+                            })
+                            put("validityInfo", buildCborMap {
+                                put("signed", Tagged(0, "2025-07-26T19:56:52Z".toDataItem()))
+                                put("validFrom", Tagged(0, "2025-07-26T19:56:52Z".toDataItem()))
+                                put("validUntil", Tagged(0, "2052-02-10T00:00:00Z".toDataItem()))
+                            })
+                        }
+                    )
+                )
+            )
+        )
+
+        val validIssuerAuth = Cose.coseSign1Sign(
+            signingKey = dsSigningKey,
+            message = taggedMso,
+            includeMessageInPayload = true,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to dsSigningKey.certChain.toDataItem()
+            ),
+        )
+        val validDevSig = Cose.coseSign1Sign(
+            signingKey = AsymmetricKey.anonymous(devKey, Algorithm.ES256),
+            message = deviceAuthBytes,
+            includeMessageInPayload = false,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = emptyMap(),
+        )
+
+        fun buildDocResponse(
+            issuerAuthItem: DataItem,
+            devAuthKey: String,
+            devAuthItem: DataItem,
+        ): ByteArray = Cbor.encode(
+            buildCborMap {
+                put("version", "1.0")
+                put("status", 0L)
+                put("documents", buildCborArray {
+                    add(buildCborMap {
+                        put("docType", MDL_DOCTYPE)
+                        put("issuerSigned", buildCborMap {
+                            put("issuerAuth", issuerAuthItem)
+                        })
+                        put("deviceSigned", buildCborMap {
+                            put("nameSpaces", emptyDeviceNameSpaces)
+                            put("deviceAuth", buildCborMap {
+                                put(devAuthKey, devAuthItem)
+                            })
+                        })
+                    })
+                })
+            }
+        )
+
+        // 1. crit in issuerAuth (protected and unprotected)
+        val issuerAuthProtCrit = Cose.coseSign1Sign(
+            signingKey = dsSigningKey,
+            message = taggedMso,
+            includeMessageInPayload = true,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },
+                (-65537L).toCoseLabel to true.toDataItem(),
+            ),
+            unprotectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to dsSigningKey.certChain.toDataItem()
+            ),
+        )
+        assertFalse(
+            DeviceResponseParser(
+                buildDocResponse(issuerAuthProtCrit.toDataItem(), "deviceSignature", validDevSig.toDataItem()),
+                sessionTranscriptBytes,
+            ).parse().documents[0].issuerSignedAuthenticated
+        )
+        val issuerAuthUnprotCrit = Cose.coseSign1Sign(
+            signingKey = dsSigningKey,
+            message = taggedMso,
+            includeMessageInPayload = true,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+            ),
+            unprotectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to dsSigningKey.certChain.toDataItem(),
+                CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(Cose.COSE_LABEL_ALG) },
+            ),
+        )
+        assertFalse(
+            DeviceResponseParser(
+                buildDocResponse(issuerAuthUnprotCrit.toDataItem(), "deviceSignature", validDevSig.toDataItem()),
+                sessionTranscriptBytes,
+            ).parse().documents[0].issuerSignedAuthenticated
+        )
+
+        // 2. crit in deviceSignature (protected and unprotected)
+        val devSigProtCrit = Cose.coseSign1Sign(
+            signingKey = AsymmetricKey.anonymous(devKey, Algorithm.ES256),
+            message = deviceAuthBytes,
+            includeMessageInPayload = false,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },
+                (-65537L).toCoseLabel to true.toDataItem(),
+            ),
+            unprotectedHeaders = emptyMap(),
+        )
+        val parsedDevSigProtCrit = DeviceResponseParser(
+            buildDocResponse(validIssuerAuth.toDataItem(), "deviceSignature", devSigProtCrit.toDataItem()),
+            sessionTranscriptBytes,
+        ).parse().documents[0]
+        assertTrue(parsedDevSigProtCrit.issuerSignedAuthenticated)
+        assertFalse(parsedDevSigProtCrit.deviceSignedAuthenticated)
+
+        val devSigUnprotCrit = Cose.coseSign1Sign(
+            signingKey = AsymmetricKey.anonymous(devKey, Algorithm.ES256),
+            message = deviceAuthBytes,
+            includeMessageInPayload = false,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+            ),
+            unprotectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(Cose.COSE_LABEL_ALG) },
+            ),
+        )
+        assertFalse(
+            DeviceResponseParser(
+                buildDocResponse(validIssuerAuth.toDataItem(), "deviceSignature", devSigUnprotCrit.toDataItem()),
+                sessionTranscriptBytes,
+            ).parse().documents[0].deviceSignedAuthenticated
+        )
+
+        // 3. deviceMac positive control vs crit in protected and unprotected headers
+        val salt = Crypto.digest(
+            Algorithm.SHA256,
+            Cbor.encode(Tagged(24, Bstr(sessionTranscriptBytes)))
+        )
+        val eReaderAsym = AsymmetricKey.anonymous(eReaderKey, Algorithm.ECDH_P256)
+        Crypto.keyAgreement(eReaderKey, devKey.publicKey).use { sharedSecret ->
+            Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, "EMacKey".encodeToByteArray(), 32)
+                .use { eMacKey ->
+                    val validMac = Cose.coseMac0(
+                        algorithm = Algorithm.HMAC_SHA256,
+                        key = eMacKey,
+                        message = deviceAuthBytes,
+                        includeMessageInPayload = false,
+                        protectedHeaders = mapOf(
+                            CoseNumberLabel(Cose.COSE_LABEL_ALG) to
+                                Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
+                        ),
+                        unprotectedHeaders = emptyMap(),
+                    )
+                    assertTrue(
+                        DeviceResponseParser(
+                            buildDocResponse(validIssuerAuth.toDataItem(), "deviceMac", validMac.toDataItem()),
+                            sessionTranscriptBytes,
+                        ).setEphemeralReaderKey(eReaderAsym).parse().documents[0].deviceSignedAuthenticated
+                    )
+
+                    val macWithProtCrit = Cose.coseMac0(
+                        algorithm = Algorithm.HMAC_SHA256,
+                        key = eMacKey,
+                        message = deviceAuthBytes,
+                        includeMessageInPayload = false,
+                        protectedHeaders = mapOf(
+                            CoseNumberLabel(Cose.COSE_LABEL_ALG) to
+                                Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem(),
+                            CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },
+                            (-65537L).toCoseLabel to true.toDataItem(),
+                        ),
+                        unprotectedHeaders = emptyMap(),
+                    )
+                    assertFalse(
+                        DeviceResponseParser(
+                            buildDocResponse(validIssuerAuth.toDataItem(), "deviceMac", macWithProtCrit.toDataItem()),
+                            sessionTranscriptBytes,
+                        ).setEphemeralReaderKey(eReaderAsym).parse().documents[0].deviceSignedAuthenticated
+                    )
+
+                    val macWithUnprotCrit = Cose.coseMac0(
+                        algorithm = Algorithm.HMAC_SHA256,
+                        key = eMacKey,
+                        message = deviceAuthBytes,
+                        includeMessageInPayload = false,
+                        protectedHeaders = mapOf(
+                            CoseNumberLabel(Cose.COSE_LABEL_ALG) to
+                                Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem(),
+                        ),
+                        unprotectedHeaders = mapOf(
+                            CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(Cose.COSE_LABEL_ALG) },
+                        ),
+                    )
+                    assertFalse(
+                        DeviceResponseParser(
+                            buildDocResponse(
+                                validIssuerAuth.toDataItem(),
+                                "deviceMac",
+                                macWithUnprotCrit.toDataItem()
+                            ),
+                            sessionTranscriptBytes,
+                        ).setEphemeralReaderKey(eReaderAsym).parse().documents[0].deviceSignedAuthenticated
+                    )
+                }
+        }
     }
 
     companion object {

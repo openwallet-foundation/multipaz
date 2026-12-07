@@ -178,6 +178,7 @@ data class SignedVical(
             disableSignatureVerification: Boolean = false
         ): SignedVical {
             val signature = CoseSign1.fromDataItem(Cbor.decode(encodedSignedVical))
+            Cose.validateCriticalHeaders(signature.protectedHeaders, signature.unprotectedHeaders)
 
             val vicalPayload = signature?.payload
                 ?: throw IllegalArgumentException("Unexpected null payload for signed VICAL")

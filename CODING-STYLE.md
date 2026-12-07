@@ -232,8 +232,9 @@ with the following changes
   validation; distinguish absent keys from present keys and handle or reject non-integer formats explicitly.
 
 * **Reject unknown critical protocol extensions:** Always validate JOSE `crit` headers (RFC 7515 §4.1.11 /
-  RFC 7516 §4.1.13) and reject malformed or unsupported critical extensions across every JWS/JWE verification and
-  decryption path.
+  RFC 7516 §4.1.13) across every JWS/JWE verification and decryption path, and COSE `crit` headers (label `2`,
+  RFC 9052 §3.1) across every `COSE_Sign1` and `COSE_Mac0` verification path, rejecting malformed or unsupported
+  critical extensions.
 
 ### Constraint Enforcement, Authorization, and Identity Binding
 

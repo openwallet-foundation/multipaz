@@ -53,6 +53,7 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPrivateKeyDoubleCoordinate
+import org.multipaz.crypto.Hkdf
 import org.multipaz.crypto.Hpke
 import org.multipaz.crypto.HybridPublicKey
 import org.multipaz.crypto.HybridSigning
@@ -99,6 +100,7 @@ import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.TransactionProtocol
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
+import org.multipaz.revocation.RevocationStatus
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.sdjwt.VerifiedDelegatedSdJwt
@@ -6339,5 +6341,398 @@ class DeviceResponseTest {
         assertFalse(DelegatingTestTxType.isApplicable(isoDelegateTx, mdocTxCred))
         assertFalse(DelegatingTestTxType.isApplicable(openIdDelegateTx, keylessSdJwtCred))
         assertTrue(DelegatingTestTxType.isApplicable(openIdDelegateTx, euPidCredential))
+    }
+
+    @Test
+    fun deviceResponseVerifyRejectsMdocCritAndInvalidDeviceMac() = runTest {
+        provisionDocuments()
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(7, 8, 9)) }
+        val deviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val eReaderEcKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderEcKey, Algorithm.ECDH_P256)
+        val namespaces = buildIssuerNamespaces {
+            addNamespace(DrivingLicense.MDL_NAMESPACE) {
+                addDataElement("family_name", "Doe".toDataItem())
+            }
+        }
+        val mso = MobileSecurityObject(
+            version = "1.0",
+            docType = DrivingLicense.MDL_DOCTYPE,
+            signedAt = mdlTimeSigned,
+            validFrom = mdlTimeValidityBegin,
+            validUntil = mdlTimeValidityEnd,
+            expectedUpdate = mdlTimeExpectedUpdate,
+            digestAlgorithm = Algorithm.SHA256,
+            valueDigests = namespaces.getValueDigests(Algorithm.SHA256),
+            deviceKey = deviceKey.publicKey,
+        )
+        val taggedMso = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso.toDataItem()))))
+        val dsSigningKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(mdlDsCert)), mdlDsKey)
+        val validIssuerAuth = Cose.coseSign1Sign(
+            signingKey = dsSigningKey,
+            message = taggedMso,
+            includeMessageInPayload = true,
+            protectedHeaders = mapOf(
+                Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = mapOf(
+                Cose.COSE_LABEL_X5CHAIN.toCoseLabel to dsSigningKey.certChain.toDataItem()
+            ),
+        )
+        val deviceNamespaces = buildDeviceNamespaces {}
+        val deviceAuthenticationBytes = Cbor.encode(
+            Tagged(
+                Tagged.ENCODED_CBOR,
+                Bstr(
+                    Cbor.encode(
+                        buildCborArray {
+                            add("DeviceAuthentication")
+                            add(sessionTranscript)
+                            add(DrivingLicense.MDL_DOCTYPE)
+                            add(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(deviceNamespaces.toDataItem()))))
+                        }
+                    )
+                )
+            )
+        )
+        val validDeviceSig = Cose.coseSign1Sign(
+            signingKey = AsymmetricKey.anonymous(deviceKey, Algorithm.ES256),
+            message = deviceAuthenticationBytes,
+            includeMessageInPayload = false,
+            protectedHeaders = mapOf(
+                Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = emptyMap(),
+        )
+        val salt = Crypto.digest(
+            Algorithm.SHA256,
+            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript))))
+        )
+
+        fun buildMdocResponseItem(
+            issuerAuthItem: CoseSign1,
+            deviceAuthKey: String,
+            deviceAuthValue: DataItem,
+        ) = buildCborMap {
+            put("version", "1.0")
+            put("status", DeviceResponse.STATUS_OK)
+            putCborArray("documents") {
+                addCborMap {
+                    put("docType", DrivingLicense.MDL_DOCTYPE)
+                    putCborMap("issuerSigned") {
+                        put("nameSpaces", namespaces.toDataItem())
+                        put("issuerAuth", issuerAuthItem.toDataItem())
+                    }
+                    putCborMap("deviceSigned") {
+                        put(
+                            "nameSpaces",
+                            Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(deviceNamespaces.toDataItem())))
+                        )
+                        putCborMap("deviceAuth") {
+                            put(deviceAuthKey, deviceAuthValue)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Positive controls: valid DeviceAuth.Signature and valid DeviceAuth.Mac
+        DeviceResponse.fromDataItem(
+            buildMdocResponseItem(validIssuerAuth, "deviceSignature", validDeviceSig.toDataItem())
+        ).verify(sessionTranscript = sessionTranscript, atTime = mdlTimeSigned + 1.days)
+
+        Crypto.keyAgreement(eReaderEcKey, deviceKey.publicKey).use { sharedSecret ->
+            Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, "EMacKey".encodeToByteArray(), 32)
+                .use { eMacKey ->
+                    val validMac = Cose.coseMac0(
+                        algorithm = Algorithm.HMAC_SHA256,
+                        key = eMacKey,
+                        message = deviceAuthenticationBytes,
+                        includeMessageInPayload = false,
+                        protectedHeaders = mapOf(
+                            Cose.COSE_LABEL_ALG.toCoseLabel to
+                                Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
+                        ),
+                        unprotectedHeaders = emptyMap(),
+                    )
+                    DeviceResponse.fromDataItem(
+                        buildMdocResponseItem(validIssuerAuth, "deviceMac", validMac.toDataItem())
+                    ).verify(
+                        sessionTranscript = sessionTranscript,
+                        eReaderKey = eReaderKey,
+                        atTime = mdlTimeSigned + 1.days,
+                    )
+
+                    // Negative 1: crit in issuerAuth
+                    val issuerAuthCrit = Cose.coseSign1Sign(
+                        signingKey = dsSigningKey,
+                        message = taggedMso,
+                        includeMessageInPayload = true,
+                        protectedHeaders = mapOf(
+                            Cose.COSE_LABEL_ALG.toCoseLabel to
+                                Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                            Cose.COSE_LABEL_CRIT.toCoseLabel to buildCborArray { add(-65537L) },
+                            (-65537L).toCoseLabel to true.toDataItem(),
+                        ),
+                        unprotectedHeaders = mapOf(
+                            Cose.COSE_LABEL_X5CHAIN.toCoseLabel to dsSigningKey.certChain.toDataItem()
+                        ),
+                    )
+                    assertFailsWith<IllegalStateException> {
+                        DeviceResponse.fromDataItem(
+                            buildMdocResponseItem(issuerAuthCrit, "deviceSignature", validDeviceSig.toDataItem())
+                        ).verify(sessionTranscript = sessionTranscript, atTime = mdlTimeSigned + 1.days)
+                    }
+
+                    // Negative 2: crit in deviceSignature
+                    val devSigCrit = Cose.coseSign1Sign(
+                        signingKey = AsymmetricKey.anonymous(deviceKey, Algorithm.ES256),
+                        message = deviceAuthenticationBytes,
+                        includeMessageInPayload = false,
+                        protectedHeaders = mapOf(
+                            Cose.COSE_LABEL_ALG.toCoseLabel to
+                                Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                            Cose.COSE_LABEL_CRIT.toCoseLabel to buildCborArray { add(-65537L) },
+                            (-65537L).toCoseLabel to true.toDataItem(),
+                        ),
+                        unprotectedHeaders = emptyMap(),
+                    )
+                    assertFailsWith<IllegalStateException> {
+                        DeviceResponse.fromDataItem(
+                            buildMdocResponseItem(validIssuerAuth, "deviceSignature", devSigCrit.toDataItem())
+                        ).verify(sessionTranscript = sessionTranscript, atTime = mdlTimeSigned + 1.days)
+                    }
+
+                    // Negative 3: crit in deviceMac protected headers
+                    val macProtCrit = Cose.coseMac0(
+                        algorithm = Algorithm.HMAC_SHA256,
+                        key = eMacKey,
+                        message = deviceAuthenticationBytes,
+                        includeMessageInPayload = false,
+                        protectedHeaders = mapOf(
+                            Cose.COSE_LABEL_ALG.toCoseLabel to
+                                Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem(),
+                            Cose.COSE_LABEL_CRIT.toCoseLabel to buildCborArray { add(-65537L) },
+                            (-65537L).toCoseLabel to true.toDataItem(),
+                        ),
+                        unprotectedHeaders = emptyMap(),
+                    )
+                    assertFailsWith<IllegalStateException> {
+                        DeviceResponse.fromDataItem(
+                            buildMdocResponseItem(validIssuerAuth, "deviceMac", macProtCrit.toDataItem())
+                        ).verify(
+                            sessionTranscript = sessionTranscript,
+                            eReaderKey = eReaderKey,
+                            atTime = mdlTimeSigned + 1.days,
+                        )
+                    }
+
+                    // Negative 4: invalid deviceMac shapes (payload != null, wrong alg, non-empty unprotected)
+                    val macAttachedPayload = Cose.coseMac0(
+                        algorithm = Algorithm.HMAC_SHA256,
+                        key = eMacKey,
+                        message = deviceAuthenticationBytes,
+                        includeMessageInPayload = true,
+                        protectedHeaders = mapOf(
+                            Cose.COSE_LABEL_ALG.toCoseLabel to
+                                Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
+                        ),
+                        unprotectedHeaders = emptyMap(),
+                    )
+                    val macWrongAlg = Cose.coseMac0(
+                        algorithm = Algorithm.HMAC_SHA256,
+                        key = eMacKey,
+                        message = deviceAuthenticationBytes,
+                        includeMessageInPayload = false,
+                        protectedHeaders = mapOf(Cose.COSE_LABEL_ALG.toCoseLabel to 4L.toDataItem()),
+                        unprotectedHeaders = emptyMap(),
+                    )
+                    val macWithUnprot = Cose.coseMac0(
+                        algorithm = Algorithm.HMAC_SHA256,
+                        key = eMacKey,
+                        message = deviceAuthenticationBytes,
+                        includeMessageInPayload = false,
+                        protectedHeaders = mapOf(
+                            Cose.COSE_LABEL_ALG.toCoseLabel to
+                                Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
+                        ),
+                        unprotectedHeaders = mapOf((-65537L).toCoseLabel to 1L.toDataItem()),
+                    )
+                    for (badMac in listOf(macAttachedPayload, macWrongAlg, macWithUnprot)) {
+                        assertFailsWith<IllegalStateException> {
+                            DeviceResponse.fromDataItem(
+                                buildMdocResponseItem(validIssuerAuth, "deviceMac", badMac.toDataItem())
+                            ).verify(
+                                sessionTranscript = sessionTranscript,
+                                eReaderKey = eReaderKey,
+                                atTime = mdlTimeSigned + 1.days,
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    @Test
+    fun sdJwtPresentationAndOtherDocumentRejectDisclosedStatusAndVct() = runTest {
+        provisionDocuments()
+        val original = SdJwt.fromCompactSerialization(euPidCredential.issuerProvidedData.decodeToString())
+        val issuerKey = AsymmetricKey.X509CertifiedExplicit(original.x5c!!, euPidDsKey)
+        val holderSigningKey = AsymmetricKey.AnonymousSecureAreaBased(
+            alias = euPidCredential.alias,
+            secureArea = euPidCredential.secureArea,
+            keyInfo = euPidCredential.secureArea.getKeyInfo(euPidCredential.alias),
+        )
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(10, 11, 12)) }
+        val expectedAud = transcriptAudience(sessionTranscript)
+
+        // Positive control: clear 'status' in issuer payload is preserved on VerifiedPresentation
+        val validSdJwt = SdJwt.create(
+            issuerKey = issuerKey,
+            kbKey = holderSigningKey.publicKey,
+            claims = buildJsonObject { put("given_name", "Synthetic") },
+            nonSdClaims = buildJsonObject {
+                put("iss", "https://issuer.example.invalid")
+                put("vct", EUPersonalID.EUPID_VCT)
+                putJsonObject("status") {
+                    putJsonObject("status_list") {
+                        put("idx", 7)
+                        put("uri", "https://issuer.example.invalid/sl")
+                    }
+                }
+                put("nbf", (euPidTimeSigned - 1.days).epochSeconds)
+                put("exp", (euPidTimeSigned + 5.days).epochSeconds)
+            },
+        )
+        val validPresentation = validSdJwt.present(
+            signingKey = holderSigningKey,
+            nonce = expectedAud,
+            audience = expectedAud,
+            creationTime = euPidTimeSigned,
+        ).compactSerialization
+        val verified = VerificationUtil.verifySdJwtPresentation(
+            compactSerialization = validPresentation,
+            nonce = expectedAud,
+            documentTypeRepository = null,
+            transactionData = emptyList(),
+            now = euPidTimeSigned,
+            expectedAudience = expectedAud,
+            keyBindingRequired = true,
+        )
+        assertEquals(
+            RevocationStatus.StatusList(idx = 7, uri = "https://issuer.example.invalid/sl", certificate = null),
+            verified.revocationStatus,
+        )
+        DeviceResponse.fromDataItem(
+            buildDeviceResponse(sessionTranscript = sessionTranscript, status = DeviceResponse.STATUS_OK) {
+                addOtherDocument(
+                    OtherDocument(
+                        docFormat = "dc+sd-jwt",
+                        data = ByteString(validPresentation.encodeToByteArray().zlibDeflate()),
+                    )
+                )
+            }.toDataItem()
+        ).verify(sessionTranscript = sessionTranscript, atTime = euPidTimeSigned)
+
+        // Negative cases: selectively disclosed status, vct, vct#integrity, and nested _sd inside status
+        suspend fun digestOf(disc: String): String =
+            Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+        val holderJwk = holderSigningKey.publicKey.toJwk()
+        suspend fun makeRawPresented(
+            extraBody: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
+            disclosures: List<String>,
+        ): String {
+            val jws = buildJwt(
+                type = "dc+sd-jwt",
+                key = issuerKey,
+                creationTime = Instant.DISTANT_PAST,
+            ) {
+                put("iss", "https://issuer.example.invalid")
+                put("nbf", (euPidTimeSigned - 1.days).epochSeconds)
+                put("exp", (euPidTimeSigned + 5.days).epochSeconds)
+                putJsonObject("cnf") { put("jwk", holderJwk) }
+                put("_sd_alg", "sha-256")
+                extraBody()
+            }
+            val sb = StringBuilder(jws).append('~')
+            disclosures.forEach { sb.append(it).append('~') }
+            val sdJwt = SdJwt.fromCompactSerialization(sb.toString())
+            return sdJwt.present(
+                signingKey = holderSigningKey,
+                nonce = expectedAud,
+                audience = expectedAud,
+                creationTime = euPidTimeSigned,
+            ).compactSerialization
+        }
+
+        val discStatus = """["salt_s","status",{"status_list":{"idx":9,"uri":"https://ex.invalid/sl"}}]"""
+            .encodeToByteArray().toBase64Url()
+        val discVct = """["salt_v","vct","${EUPersonalID.EUPID_VCT}"]""".encodeToByteArray().toBase64Url()
+        val discIntegrity = """["salt_i","vct#integrity","sha256-abc"]""".encodeToByteArray().toBase64Url()
+        val discNestedIdx = """["salt_ni","idx",9]""".encodeToByteArray().toBase64Url()
+        val digStatus = digestOf(discStatus)
+        val digVct = digestOf(discVct)
+        val digIntegrity = digestOf(discIntegrity)
+        val digNestedIdx = digestOf(discNestedIdx)
+
+        val negativePresentations = listOf(
+            makeRawPresented(
+                extraBody = {
+                    put("vct", EUPersonalID.EUPID_VCT)
+                    putJsonArray("_sd") { add(JsonPrimitive(digStatus)) }
+                },
+                disclosures = listOf(discStatus),
+            ),
+            makeRawPresented(
+                extraBody = {
+                    putJsonArray("_sd") { add(JsonPrimitive(digVct)) }
+                },
+                disclosures = listOf(discVct),
+            ),
+            makeRawPresented(
+                extraBody = {
+                    put("vct", EUPersonalID.EUPID_VCT)
+                    putJsonArray("_sd") { add(JsonPrimitive(digIntegrity)) }
+                },
+                disclosures = listOf(discIntegrity),
+            ),
+            makeRawPresented(
+                extraBody = {
+                    put("vct", EUPersonalID.EUPID_VCT)
+                    putJsonObject("status") {
+                        putJsonObject("status_list") {
+                            put("uri", "https://ex.invalid/sl")
+                            putJsonArray("_sd") { add(JsonPrimitive(digNestedIdx)) }
+                        }
+                    }
+                },
+                disclosures = listOf(discNestedIdx),
+            ),
+        )
+        for (badPresentation in negativePresentations) {
+            assertFailsWith<IllegalArgumentException> {
+                VerificationUtil.verifySdJwtPresentation(
+                    compactSerialization = badPresentation,
+                    nonce = expectedAud,
+                    documentTypeRepository = null,
+                    transactionData = emptyList(),
+                    now = euPidTimeSigned,
+                    expectedAudience = expectedAud,
+                    keyBindingRequired = true,
+                )
+            }
+            assertFailsWith<IllegalArgumentException> {
+                DeviceResponse.fromDataItem(
+                    buildDeviceResponse(sessionTranscript = sessionTranscript, status = DeviceResponse.STATUS_OK) {
+                        addOtherDocument(
+                            OtherDocument(
+                                docFormat = "dc+sd-jwt",
+                                data = ByteString(badPresentation.encodeToByteArray().zlibDeflate()),
+                            )
+                        )
+                    }.toDataItem()
+                ).verify(sessionTranscript = sessionTranscript, atTime = euPidTimeSigned)
+            }
+        }
     }
 }
