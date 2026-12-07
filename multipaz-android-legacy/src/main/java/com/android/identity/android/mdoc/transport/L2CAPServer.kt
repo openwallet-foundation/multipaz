@@ -20,12 +20,14 @@ import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
 import android.os.Build
 import androidx.annotation.RequiresApi
+import kotlinx.coroutines.CancellationException
 import org.multipaz.cbor.Cbor
 import org.multipaz.util.Logger
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.BlockingQueue
 import java.util.concurrent.LinkedTransferQueue
 import java.util.concurrent.TimeUnit
@@ -140,6 +142,10 @@ internal class L2CAPServer(val listener: Listener) {
             reportError(Error("Error on listening input stream from socket L2CAP", e))
             return
         }
+        readFromInputStream(inputStream)
+    }
+
+    internal fun readFromInputStream(inputStream: InputStream) {
         while (true) {
             try {
                 val length = try {
@@ -148,7 +154,8 @@ internal class L2CAPServer(val listener: Listener) {
                             (encodedLength[1].toUInt().and(0xffU) shl 16) +
                             (encodedLength[2].toUInt().and(0xffU) shl 8) +
                             (encodedLength[3].toUInt().and(0xffU) shl 0)
-                } catch (e: Throwable) {
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
                     reportPeerDisconnected()
                     break
                 }
@@ -158,8 +165,9 @@ internal class L2CAPServer(val listener: Listener) {
                 }
                 val message = inputStream.readNOctets(length)
                 reportMessageReceived(message)
-            } catch (e: IOException) {
-                reportError(Error("Error on listening input stream from socket L2CAP", e))
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                reportError(IllegalStateException("Error reading from L2CAP socket", e))
                 break
             }
         }

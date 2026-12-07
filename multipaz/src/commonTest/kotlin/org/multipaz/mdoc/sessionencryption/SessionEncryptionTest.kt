@@ -16,7 +16,10 @@
 package org.multipaz.mdoc.sessionencryption
 
 import kotlinx.coroutines.test.runTest
+import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.buildCborMap
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
@@ -337,5 +340,38 @@ class SessionEncryptionTest {
         assertNull(decryptedTerm)
         assertEquals(Constants.SESSION_DATA_STATUS_SESSION_TERMINATION, termStatus)
         assertEquals(3, holderEncryption.nextSequenceNumber)
+    }
+
+    @Test
+    fun testGetEReaderKeyRejectsWrongCborTagAndInitFailureRemainsConsistent() = runTest {
+        val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P384)
+        val encodedCoseKey = Cbor.encode(eReaderKey.publicKey.toCoseKey().toDataItem())
+
+        // Wrong tag (25 instead of Tagged.ENCODED_CBOR = 24)
+        val wrongTagMsg = Cbor.encode(
+            buildCborMap {
+                put("eReaderKey", Tagged(25, Bstr(encodedCoseKey)))
+                put("data", byteArrayOf(1, 2, 3))
+            }
+        )
+        assertFailsWith<IllegalArgumentException> {
+            SessionEncryption.getEReaderKey(wrongTagMsg)
+        }
+
+        // Mismatched curve failure must not leave initialized = true
+        val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val sessionEncryption = SessionEncryption(
+            role = MdocRole.MDOC,
+            eSelfKey = eDeviceKey,
+            remotePublicKey = eReaderKey.publicKey,
+            encodedSessionTranscript = byteArrayOf(1, 2, 3),
+        )
+        val sampleSessionData = Cbor.encode(buildCborMap { put("data", byteArrayOf(1, 2, 3)) })
+        assertFailsWith<IllegalArgumentException> {
+            sessionEncryption.decryptMessage(sampleSessionData)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            sessionEncryption.decryptMessage(sampleSessionData)
+        }
     }
 }

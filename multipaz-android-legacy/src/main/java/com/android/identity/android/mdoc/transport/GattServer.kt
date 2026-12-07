@@ -28,6 +28,7 @@ import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
 import com.android.identity.android.legacy.Hkdf
+import kotlinx.coroutines.CancellationException
 import org.multipaz.crypto.Algorithm
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
@@ -228,19 +229,24 @@ internal class GattServer(
         device: BluetoothDevice, requestId: Int, offset: Int,
         characteristic: BluetoothGattCharacteristic
     ) {
+        if (inhibitCallbacks) {
+            return
+        }
         Logger.d(TAG, "onCharacteristicReadRequest: ${device.address} $requestId " +
                 "$offset ${characteristic.uuid}")
+        val server = gattServer ?: return
         if (characteristicIdentUuid != null && characteristic.uuid == characteristicIdentUuid) {
             try {
                 val ident = if (identValue != null) identValue!! else ByteArray(0)
-                gattServer!!.sendResponse(
+                server.sendResponse(
                     device,
                     requestId,
                     BluetoothGatt.GATT_SUCCESS,
                     0,
                     ident
                 )
-            } catch (e: SecurityException) {
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 reportError(e)
             }
         } else if (characteristicL2CAP != null && characteristic.uuid == characteristicL2CAPUuid) {
@@ -248,16 +254,25 @@ internal class GattServer(
                 reportError(Error("Unexpected read request for L2CAP characteristic, not supported"))
                 return
             }
+            val currentPsm = psm ?: run {
+                reportError(IllegalStateException("L2CAP PSM not available"))
+                return
+            }
             // TODO: it's not clear this is the right way to encode the PSM and 18013-5 doesn't
             //   seem to give enough guidance on it.
-            val encodedPsmValue = ByteBuffer.allocate(4).putInt(psm!!).array()
-            gattServer!!.sendResponse(
-                device,
-                requestId,
-                BluetoothGatt.GATT_SUCCESS,
-                0,
-                encodedPsmValue
-            )
+            val encodedPsmValue = ByteBuffer.allocate(4).putInt(currentPsm).array()
+            try {
+                server.sendResponse(
+                    device,
+                    requestId,
+                    BluetoothGatt.GATT_SUCCESS,
+                    0,
+                    encodedPsmValue
+                )
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                reportError(e)
+            }
         } else {
             reportError(
                 Error(
@@ -275,44 +290,69 @@ internal class GattServer(
         preparedWrite: Boolean,
         responseNeeded: Boolean,
         offset: Int,
-        value: ByteArray
+        value: ByteArray?
     ) {
         if (inhibitCallbacks) {
             return
         }
+        val bytes = value ?: ByteArray(0)
         val charUuid = characteristic.uuid
-        Logger.d(TAG, "onCharacteristicWriteRequest: ${device.address} $requestId " +
-                "$offset ${characteristic.uuid} ${value.toHex()}")
+        Logger.d(
+            TAG,
+            "onCharacteristicWriteRequest: ${device.address} $requestId " +
+                "$offset ${characteristic.uuid} ${bytes.toHex()}"
+        )
 
         // If we are connected to a device, ignore write from any other device
         if (currentConnection != null &&
             device.address != currentConnection!!.address
         ) {
-            Logger.e(TAG, "Ignoring characteristic write request from ${device.address} " +
-                    "since we're already connected to ${currentConnection!!.address}")
+            Logger.e(
+                TAG,
+                "Ignoring characteristic write request from ${device.address} " +
+                    "since we're already connected to ${currentConnection!!.address}"
+            )
             return
         }
-        if (charUuid == characteristicStateUuid && value.size == 1) {
-            if (value[0].toInt() == 0x01) {
+        if (charUuid == characteristicStateUuid) {
+            if (bytes.size != 1) {
+                reportError(
+                    IllegalStateException("Invalid data length ${bytes.size} for state characteristic")
+                )
+                return
+            }
+            if (bytes[0].toInt() == 0x01) {
                 // Close server socket when the connection was done by state characteristic
                 stopL2CAPServer()
                 if (currentConnection != null) {
-                    Logger.e(TAG, "Ignoring connection attempt from ${device.address} " +
-                                "since we're already connected to ${currentConnection!!.address}")
-                } else {
-                    currentConnection = device
-                    Logger.d(TAG, "Received connection (state 0x01 on State characteristic) "
-                                + "from ${currentConnection!!.address}")
+                    Logger.e(
+                        TAG,
+                        "Ignoring connection attempt from ${device.address} " +
+                            "since we're already connected to ${currentConnection!!.address}"
+                    )
+                    return
                 }
+                currentConnection = device
+                Logger.d(
+                    TAG,
+                    "Received connection (state 0x01 on State characteristic) " +
+                        "from ${currentConnection!!.address}"
+                )
                 reportPeerConnected()
-            } else if (value[0].toInt() == 0x02) {
+            } else if (bytes[0].toInt() == 0x02) {
+                if (currentConnection == null) {
+                    reportError(
+                        IllegalStateException("Write 0x02 on State but not connected yet")
+                    )
+                    return
+                }
                 reportTransportSpecificSessionTermination()
             } else {
-                reportError(Error("Invalid byte ${value[0]} for state characteristic"))
+                reportError(IllegalStateException("Invalid byte ${bytes[0]} for state characteristic"))
             }
         } else if (charUuid == characteristicClient2ServerUuid) {
-            if (value.isEmpty()) {
-                reportError(Error("Invalid value with length ${value.size}"))
+            if (bytes.isEmpty()) {
+                reportError(Error("Invalid value with length ${bytes.size}"))
                 return
             }
             if (currentConnection == null) {
@@ -321,37 +361,45 @@ internal class GattServer(
                 reportError(Error("Write on Client2Server but not connected yet"))
                 return
             }
-            val payloadSize = value.size - 1
+            val payloadSize = bytes.size - 1
             if (incomingMessage.size().toLong() + payloadSize > MAX_GATT_MESSAGE_BYTES) {
                 incomingMessage.reset()
                 reportError(Error("Incoming message exceeds maximum size ($MAX_GATT_MESSAGE_BYTES bytes)"))
                 return
             }
-            incomingMessage.write(value, 1, payloadSize)
-            val isLast = (value[0].toInt() == 0x00)
-            Logger.dHex(TAG, "Received chunk with ${value.size} bytes " +
-                    "(last=$isLast), incomingMessage.length=${incomingMessage.size()}", value)
-            if (value[0].toInt() == 0x00) {
+            incomingMessage.write(bytes, 1, payloadSize)
+            val isLast = (bytes[0].toInt() == 0x00)
+            Logger.dHex(
+                TAG,
+                "Received chunk with ${bytes.size} bytes " +
+                    "(last=$isLast), incomingMessage.length=${incomingMessage.size()}",
+                bytes
+            )
+            if (bytes[0].toInt() == 0x00) {
                 // Last message.
                 val entireMessage = incomingMessage.toByteArray()
                 incomingMessage.reset()
                 reportMessageReceived(entireMessage)
-            } else if (value[0].toInt() == 0x01) {
-                if (value.size != characteristicValueSize) {
-                    Logger.w(TAG,
-                        "Client2Server received ${value.size} bytes which is not the " +
+            } else if (bytes[0].toInt() == 0x01) {
+                if (bytes.size != characteristicValueSize) {
+                    Logger.w(
+                        TAG,
+                        "Client2Server received ${bytes.size} bytes which is not the " +
                             "expected $characteristicValueSize bytes"
                     )
                     return
                 }
             } else {
-                reportError(Error(
-                    "Invalid first byte ${value[0]} in Client2Server data chunk, expected 0 or 1"))
+                reportError(
+                    Error(
+                        "Invalid first byte ${bytes[0]} in Client2Server data chunk, expected 0 or 1"
+                    )
+                )
                 return
             }
             if (responseNeeded) {
                 try {
-                    gattServer!!.sendResponse(
+                    gattServer?.sendResponse(
                         device,
                         requestId,
                         BluetoothGatt.GATT_SUCCESS,
@@ -363,8 +411,10 @@ internal class GattServer(
                 }
             }
         } else {
-            reportError(Error(
-                "Write on unexpected characteristic with UUID ${characteristic.uuid}")
+            reportError(
+                Error(
+                    "Write on unexpected characteristic with UUID ${characteristic.uuid}"
+                )
             )
         }
     }
@@ -391,17 +441,21 @@ internal class GattServer(
         device: BluetoothDevice, requestId: Int,
         descriptor: BluetoothGattDescriptor,
         preparedWrite: Boolean, responseNeeded: Boolean,
-        offset: Int, value: ByteArray
+        offset: Int, value: ByteArray?
     ) {
+        if (inhibitCallbacks) {
+            return
+        }
+        val bytes = value ?: ByteArray(0)
         if (Logger.isDebugEnabled) {
             Logger.d(
                 TAG, "onDescriptorWriteRequest: ${device.address}" +
-                        "${descriptor.characteristic.uuid} $offset ${value.toHex()}"
+                        "${descriptor.characteristic.uuid} $offset ${bytes.toHex()}"
             )
         }
         if (responseNeeded) {
             try {
-                gattServer!!.sendResponse(
+                gattServer?.sendResponse(
                     device,
                     requestId,
                     BluetoothGatt.GATT_SUCCESS,
@@ -437,6 +491,10 @@ internal class GattServer(
     fun drainWritingQueue() {
         Logger.d(TAG, "drainWritingQueue")
         val chunk = writingQueue.poll() ?: return
+        val server = gattServer ?: run {
+            writingQueue.clear()
+            return
+        }
         if (chunk.size == 0) {
             Logger.d(TAG, "Chunk is length 0, shutting down GattServer in 1000ms")
             // TODO: On some devices we lose messages already sent if we don't have a delay like
@@ -445,31 +503,38 @@ internal class GattServer(
             Thread.sleep(1000)
             Logger.d(TAG, "Shutting down GattServer now")
             try {
-                if (currentConnection != null) {
-                    gattServer!!.cancelConnection(currentConnection)
+                val connection = currentConnection
+                if (connection != null) {
+                    server.cancelConnection(connection)
                 }
-                gattServer!!.close()
-            } catch (e: Throwable) {
+                server.close()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Logger.e(TAG, "Caught Exception while shutting down", e)
             }
             gattServer = null
             return
         }
+        val connection = currentConnection ?: run {
+            writingQueue.clear()
+            return
+        }
+        val charServer2Client = characteristicServer2Client ?: run {
+            writingQueue.clear()
+            return
+        }
         val isLast = chunk[0].toInt() == 0x00
         Logger.d(TAG, "Sending chunk with ${chunk.size} bytes (last=$isLast)")
-        characteristicServer2Client!!.setValue(chunk)
+        charServer2Client.setValue(chunk)
         try {
-            if (!gattServer!!.notifyCharacteristicChanged(
-                    currentConnection,
-                    characteristicServer2Client, false
-                )
-            ) {
+            if (!server.notifyCharacteristicChanged(connection, charServer2Client, false)) {
                 reportError(
-                    Error("Error calling notifyCharacteristicsChanged on Server2Client")
+                    IllegalStateException("Error calling notifyCharacteristicsChanged on Server2Client")
                 )
                 return
             }
-        } catch (e: SecurityException) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             reportError(e)
             return
         }
@@ -559,17 +624,19 @@ internal class GattServer(
     }
 
     fun sendTransportSpecificTermination() {
+        val server = gattServer ?: return
+        val connection = currentConnection ?: return
+        val charState = characteristicState ?: return
         val terminationCode = byteArrayOf(0x02.toByte())
-        characteristicState!!.setValue(terminationCode)
+        charState.setValue(terminationCode)
         try {
-            if (!gattServer!!.notifyCharacteristicChanged(
-                    currentConnection,
-                    characteristicState, false
+            if (!server.notifyCharacteristicChanged(connection, charState, false)) {
+                reportError(
+                    IllegalStateException("Error calling notifyCharacteristicsChanged on State")
                 )
-            ) {
-                reportError(Error("Error calling notifyCharacteristicsChanged on State"))
             }
-        } catch (e: SecurityException) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             reportError(e)
         }
     }

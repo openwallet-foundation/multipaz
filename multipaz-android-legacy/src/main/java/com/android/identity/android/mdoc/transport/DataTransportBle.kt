@@ -296,7 +296,8 @@ abstract class DataTransportBle(
         }
 
         internal fun bleCalculateAttributeValueSize(mtuSize: Int): Int {
-            val characteristicValueSize: Int
+            val clampedMtu = mtuSize.coerceIn(23, 515)
+            val characteristicValueSize = clampedMtu - 3
             if (mtuSize > 515) {
                 // Bluetooth Core specification Part F section 3.2.9 says "The maximum length of
                 // an attribute value shall be 512 octets". ... this is enforced in Android as
@@ -308,9 +309,7 @@ abstract class DataTransportBle(
                                 + "characteristic value size", mtuSize
                     )
                 )
-                characteristicValueSize = 512
             } else {
-                characteristicValueSize = mtuSize - 3
                 Logger.w(
                     TAG, String.format(
                         Locale.US, "MTU size is %d, using %d as "

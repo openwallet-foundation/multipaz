@@ -25,6 +25,7 @@ import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
 import com.android.identity.android.legacy.Hkdf
+import kotlinx.coroutines.CancellationException
 import org.multipaz.crypto.Algorithm
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
@@ -258,17 +259,29 @@ internal class GattClient(
         characteristic: BluetoothGattCharacteristic,
         status: Int
     ) {
+        if (inhibitCallbacks) {
+            return
+        }
         if (characteristic.uuid == characteristicIdentUuid) {
             val identValue = characteristic.value
+            if (identValue == null) {
+                reportError(IllegalStateException("Received null ident value"))
+                return
+            }
             if (Logger.isDebugEnabled) {
                 Logger.d(TAG, "Received identValue: ${identValue.toHex()}")
             }
             // TODO: Don't even request IDENT since it cannot work w/ reverse engagement (there's
             //   no way the mdoc reader knows EDeviceKeyBytes at this point) and it's also optional.
-            if (!Arrays.equals(identValue, this.identValue)) {
-                reportError(Error("Received ident '${identValue.toHex()}' does not match " +
-                        "expected ident '${this.identValue!!.toHex()}'"));
-                return;
+            val expectedIdent = this.identValue
+            if (expectedIdent == null || !Arrays.equals(identValue, expectedIdent)) {
+                reportError(
+                    IllegalStateException(
+                        "Received ident '${identValue.toHex()}' does not match " +
+                            "expected ident '${expectedIdent?.toHex() ?: "<unset>"}'"
+                    )
+                )
+                return
             }
             afterIdentObtained(gatt)
         } else if (characteristic.uuid == characteristicL2CAPUuid) {
@@ -279,6 +292,17 @@ internal class GattClient(
                                 + characteristic.uuid + ", L2CAP not supported"
                     )
                 )
+                return
+            }
+            val psmValue = characteristic.value
+            if (psmValue == null || psmValue.isEmpty() || psmValue.size > 4) {
+                reportError(
+                    IllegalStateException("Invalid L2CAP PSM value length ${psmValue?.size ?: 0}")
+                )
+                return
+            }
+            val currentGatt = this.gatt ?: run {
+                reportError(IllegalStateException("GATT connection not available for L2CAP"))
                 return
             }
             l2capClient = L2CAPClient(context, object : L2CAPClient.Listener {
@@ -298,7 +322,6 @@ internal class GattClient(
                     reportError(error)
                 }
             })
-            val psmValue = characteristic.value
             var psmSized = ByteArray(4)
             if (psmValue.size < 4) {
                 // Add 00 on left if psm length is lower than 4
@@ -307,7 +330,11 @@ internal class GattClient(
                 psmSized = psmValue
             }
             val psm = ByteBuffer.wrap(psmSized).getInt()
-            l2capClient!!.connect(this.gatt!!.device, psm)
+            if (psm <= 0) {
+                reportError(IllegalStateException("Invalid L2CAP PSM value $psm"))
+                return
+            }
+            l2capClient!!.connect(currentGatt.device, psm)
         } else {
             reportError(Error("Unexpected onCharacteristicRead for characteristic " +
                     "$characteristic.uuid + expected $characteristicIdentUuid"))
@@ -317,21 +344,26 @@ internal class GattClient(
     private fun afterIdentObtained(gatt: BluetoothGatt) {
         try {
             // Use L2CAP if supported by GattServer and by this OS version
+            val l2capChar = characteristicL2CAP
             usingL2CAP =
-                characteristicL2CAP != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                l2capChar != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
             Logger.d(TAG, "Using L2CAP: $usingL2CAP")
             if (usingL2CAP) {
                 // value is returned async above in onCharacteristicRead()
-                if (!gatt.readCharacteristic(characteristicL2CAP)) {
+                if (!gatt.readCharacteristic(l2capChar)) {
                     reportError(Error("Error reading L2CAP characteristic"))
                 }
                 return
             }
-            if (!gatt.setCharacteristicNotification(characteristicServer2Client, true)) {
+            val server2ClientChar = characteristicServer2Client ?: run {
+                reportError(IllegalStateException("Server2Client characteristic not available"))
+                return
+            }
+            if (!gatt.setCharacteristicNotification(server2ClientChar, true)) {
                 reportError(Error("Error setting notification on Server2Client"))
                 return
             }
-            val d = characteristicServer2Client!!.getDescriptor(clientCharacteristicConfigUuid)
+            val d = server2ClientChar.getDescriptor(clientCharacteristicConfigUuid)
             if (d == null) {
                 reportError(
                     Error("Error getting Server2Client clientCharacteristicConfig desc")
@@ -359,17 +391,24 @@ internal class GattClient(
         descriptor: BluetoothGattDescriptor,
         status: Int
     ) {
+        if (inhibitCallbacks) {
+            return
+        }
         Logger.d(TAG,
             "onDescriptorWrite: $descriptor.uuid " +
             "characteristic=${descriptor.characteristic.uuid} status=$status")
         try {
             val charUuid = descriptor.characteristic.uuid
             if (charUuid == characteristicServer2ClientUuid && descriptor.uuid == clientCharacteristicConfigUuid) {
-                if (!gatt.setCharacteristicNotification(characteristicState, true)) {
+                val stateChar = characteristicState ?: run {
+                    reportError(IllegalStateException("State characteristic not available"))
+                    return
+                }
+                if (!gatt.setCharacteristicNotification(stateChar, true)) {
                     reportError(Error("Error setting notification on State"))
                     return
                 }
-                val d = characteristicState!!.getDescriptor(clientCharacteristicConfigUuid)
+                val d = stateChar.getDescriptor(clientCharacteristicConfigUuid)
                 if (d == null) {
                     reportError(Error("Error getting State clientCharacteristicConfig desc"))
                     return
@@ -384,11 +423,19 @@ internal class GattClient(
                 // Continued in this callback right below...
                 //
             } else if (charUuid == characteristicStateUuid && descriptor.uuid == clientCharacteristicConfigUuid) {
+                val stateChar = characteristicState ?: run {
+                    reportError(IllegalStateException("State characteristic not available"))
+                    return
+                }
+                val currentGatt = this.gatt ?: run {
+                    reportError(IllegalStateException("GATT connection not available"))
+                    return
+                }
 
                 // Finally we've set everything up, we can write 0x01 to state to signal
                 // to the other end (mDL reader) that it can start sending data to us..
-                characteristicState!!.setValue(byteArrayOf(0x01.toByte()))
-                if (!this.gatt!!.writeCharacteristic(characteristicState)) {
+                stateChar.setValue(byteArrayOf(0x01.toByte()))
+                if (!currentGatt.writeCharacteristic(stateChar)) {
                     reportError(Error("Error writing to state characteristic"))
                 }
             } else {
@@ -406,6 +453,9 @@ internal class GattClient(
         characteristic: BluetoothGattCharacteristic,
         status: Int
     ) {
+        if (inhibitCallbacks) {
+            return
+        }
         val charUuid = characteristic.uuid
         Logger.d(TAG, "onCharacteristicWrite $status $charUuid")
         if (charUuid == characteristicStateUuid) {
@@ -471,8 +521,10 @@ internal class GattClient(
             }
         } else if (characteristic.uuid == characteristicStateUuid) {
             val data = characteristic.value
-            if (data.size != 1) {
-                reportError(Error("Invalid data length ${data.size} for state characteristic"))
+            if (data == null || data.size != 1) {
+                reportError(
+                    IllegalStateException("Invalid data length ${data?.size ?: 0} for state characteristic")
+                )
                 return
             }
             if (data[0].toInt() == 0x02) {
@@ -486,6 +538,10 @@ internal class GattClient(
     private fun drainWritingQueue() {
         Logger.d(TAG, "drainWritingQueue")
         val chunk = writingQueue.poll() ?: return
+        val currentGatt = gatt ?: run {
+            writingQueue.clear()
+            return
+        }
         if (chunk.size == 0) {
             Logger.d(TAG, "Chunk is length 0, shutting down GattClient in 1000ms")
             // TODO: On some devices we lose messages already sent if we don't have a delay like
@@ -494,19 +550,24 @@ internal class GattClient(
             Thread.sleep(1000)
             Logger.d(TAG, "Shutting down GattClient now")
             try {
-                gatt!!.disconnect()
-                gatt!!.close()
-            } catch (e: Throwable) {
+                currentGatt.disconnect()
+                currentGatt.close()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 Logger.e(TAG, "Caught Exception while shutting down", e)
             }
             gatt = null
             return
         }
+        val charClient2Server = characteristicClient2Server ?: run {
+            writingQueue.clear()
+            return
+        }
         val isLast = chunk[0].toInt() == 0x00
         Logger.dHex(TAG,"Sending chunk with ${chunk.size} bytes (last=$isLast)", chunk)
-        characteristicClient2Server!!.setValue(chunk)
+        charClient2Server.setValue(chunk)
         try {
-            if (!gatt!!.writeCharacteristic(characteristicClient2Server)) {
+            if (!currentGatt.writeCharacteristic(charClient2Server)) {
                 reportError(Error("Error writing to Client2Server characteristic"))
                 return
             }
@@ -556,10 +617,12 @@ internal class GattClient(
     }
 
     fun sendTransportSpecificTermination() {
+        val currentGatt = gatt ?: return
+        val charState = characteristicState ?: return
         val terminationCode = byteArrayOf(0x02.toByte())
-        characteristicState!!.setValue(terminationCode)
+        charState.setValue(terminationCode)
         try {
-            if (!gatt!!.writeCharacteristic(characteristicState)) {
+            if (!currentGatt.writeCharacteristic(charState)) {
                 reportError(Error("Error writing to state characteristic"))
             }
         } catch (e: SecurityException) {

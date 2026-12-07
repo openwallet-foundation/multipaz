@@ -21,6 +21,7 @@ import android.nfc.NdefRecord
 import android.text.format.Formatter
 import android.util.Pair
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
+import kotlinx.coroutines.CancellationException
 import org.multipaz.util.Logger
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -85,6 +86,7 @@ class DataTransportTcp(
                         reportDisconnected()
                     }
                 } catch (e: Exception) {
+                    if (e is CancellationException) throw e
                     reportError(e)
                 }
             }
@@ -151,20 +153,26 @@ class DataTransportTcp(
         socket = Socket()
         val socketReaderThread: Thread = object : Thread() {
             override fun run() {
-                val endpoint: SocketAddress = InetSocketAddress(host, port)
                 try {
+                    val endpoint: SocketAddress = InetSocketAddress(host, port)
                     socket!!.connect(endpoint)
-                } catch (e: IOException) {
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
                     reportError(e)
                     return
                 }
                 reportConnected()
                 setupWritingThread()
-                val e = processMessagesFromSocket()
-                if (e != null) {
+                try {
+                    val e = processMessagesFromSocket()
+                    if (e != null) {
+                        reportError(e)
+                    } else {
+                        reportDisconnected()
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
                     reportError(e)
-                } else {
-                    reportDisconnected()
                 }
             }
         }
