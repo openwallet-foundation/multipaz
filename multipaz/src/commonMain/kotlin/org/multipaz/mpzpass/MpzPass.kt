@@ -229,6 +229,7 @@ data class MpzPass(
                 }
                 secondElement is Tagged && secondElement.tagNumber == Tagged.COSE_SIGN1 -> {
                     val cose = CoseSign1.fromDataItem(secondElement.taggedItem)
+                    Cose.validateCriticalHeaders(cose.protectedHeaders, cose.unprotectedHeaders)
                     require(cose.unprotectedHeaders.isEmpty()) {
                         "Signed MpzPass must not contain unprotected headers"
                     }

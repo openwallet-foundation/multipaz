@@ -234,7 +234,8 @@ suspend fun uriSchemePresentment(
             request = requestObject,
             requesterIdentities = listOf(requesterIdentity),
             expectedResponseMode = OpenID4VP.ResponseMode.DIRECT_POST,
-            onDocumentsInFocus = onDocumentsInFocus
+            onDocumentsInFocus = onDocumentsInFocus,
+            requestJwt = reqJwt,
         )
         responseGenerationTime = Clock.System.now() - tBeforeGen
         val response = responseObject.response

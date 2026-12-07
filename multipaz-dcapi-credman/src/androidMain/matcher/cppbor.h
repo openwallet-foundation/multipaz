@@ -815,7 +815,10 @@ class SemanticTag : public Item {
     SemanticTag& operator=(SemanticTag&&) = default;
 
     bool operator==(const SemanticTag& other) const& {
-        return mValue == other.mValue && *mTaggedItem == *other.mTaggedItem;
+        if (mValue != other.mValue) return false;
+        if (mTaggedItem == other.mTaggedItem) return true;
+        if (!mTaggedItem || !other.mTaggedItem) return false;
+        return *mTaggedItem == *other.mTaggedItem;
     }
 
     bool isCompound() const override { return true; }
@@ -823,7 +826,9 @@ class SemanticTag : public Item {
     virtual size_t size() const { return 1; }
 
     // Encoding returns the tag + enclosed Item.
-    size_t encodedSize() const override { return headerSize(mValue) + mTaggedItem->encodedSize(); }
+    size_t encodedSize() const override {
+        return headerSize(mValue) + (mTaggedItem ? mTaggedItem->encodedSize() : 0);
+    }
 
     using Item::encode;  // Make base versions visible.
     uint8_t* encode(uint8_t* pos, const uint8_t* end) const override;
@@ -838,35 +843,39 @@ class SemanticTag : public Item {
     // Type information reflects the enclosed Item.  Note that if the immediately-enclosed Item is
     // another tag, these methods will recurse down to the non-tag Item.
     using Item::asInt;
-    Int* asInt() override { return mTaggedItem->asInt(); }
+    Int* asInt() override { return mTaggedItem ? mTaggedItem->asInt() : nullptr; }
     using Item::asUint;
-    Uint* asUint() override { return mTaggedItem->asUint(); }
+    Uint* asUint() override { return mTaggedItem ? mTaggedItem->asUint() : nullptr; }
     using Item::asNint;
-    Nint* asNint() override { return mTaggedItem->asNint(); }
+    Nint* asNint() override { return mTaggedItem ? mTaggedItem->asNint() : nullptr; }
     using Item::asTstr;
-    Tstr* asTstr() override { return mTaggedItem->asTstr(); }
+    Tstr* asTstr() override { return mTaggedItem ? mTaggedItem->asTstr() : nullptr; }
     using Item::asBstr;
-    Bstr* asBstr() override { return mTaggedItem->asBstr(); }
+    Bstr* asBstr() override { return mTaggedItem ? mTaggedItem->asBstr() : nullptr; }
     using Item::asSimple;
-    Simple* asSimple() override { return mTaggedItem->asSimple(); }
+    Simple* asSimple() override { return mTaggedItem ? mTaggedItem->asSimple() : nullptr; }
     using Item::asBool;
-    Bool* asBool() override { return mTaggedItem->asBool(); }
+    Bool* asBool() override { return mTaggedItem ? mTaggedItem->asBool() : nullptr; }
     using Item::asNull;
-    Null* asNull() override { return mTaggedItem->asNull(); }
+    Null* asNull() override { return mTaggedItem ? mTaggedItem->asNull() : nullptr; }
     using Item::asDouble;
-    Double* asDouble() override { return mTaggedItem->asDouble(); }
+    Double* asDouble() override { return mTaggedItem ? mTaggedItem->asDouble() : nullptr; }
     using Item::asUndefined;
-    Undefined* asUndefined() override { return mTaggedItem->asUndefined(); }
+    Undefined* asUndefined() override {
+        return mTaggedItem ? mTaggedItem->asUndefined() : nullptr;
+    }
     using Item::asSimpleValue;
-    SimpleValue* asSimpleValue() override { return mTaggedItem->asSimpleValue(); }
+    SimpleValue* asSimpleValue() override {
+        return mTaggedItem ? mTaggedItem->asSimpleValue() : nullptr;
+    }
     using Item::asMap;
-    Map* asMap() override { return mTaggedItem->asMap(); }
+    Map* asMap() override { return mTaggedItem ? mTaggedItem->asMap() : nullptr; }
     using Item::asArray;
-    Array* asArray() override { return mTaggedItem->asArray(); }
+    Array* asArray() override { return mTaggedItem ? mTaggedItem->asArray() : nullptr; }
     using Item::asViewTstr;
-    ViewTstr* asViewTstr() override { return mTaggedItem->asViewTstr(); }
+    ViewTstr* asViewTstr() override { return mTaggedItem ? mTaggedItem->asViewTstr() : nullptr; }
     using Item::asViewBstr;
-    ViewBstr* asViewBstr() override { return mTaggedItem->asViewBstr(); }
+    ViewBstr* asViewBstr() override { return mTaggedItem ? mTaggedItem->asViewBstr() : nullptr; }
 
     std::unique_ptr<Item> clone() const override;
 

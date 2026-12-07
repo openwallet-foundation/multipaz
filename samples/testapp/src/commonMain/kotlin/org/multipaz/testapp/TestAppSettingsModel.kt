@@ -187,6 +187,7 @@ class TestAppSettingsModel private constructor(
         }
         bind(presentmentShowConsentPrompt, "presentmentShowConsentPrompt", true)
         bind(presentmentUseEmbeddedBiometricPrompt, "presentmentUseEmbeddedBiometricPrompt", true)
+        bind(presentmentShowRequestInDetails, "presentmentShowRequestInDetails", false)
         bind(presentmentUseTransactionDataRenderers, "presentmentUseTransactionDataRenderers", false)
         bind(presentmentRequireAuthentication, "presentmentRequireAuthentication", true)
         bind(presentmentPreferSignatureToKeyAgreement, "presentmentPreferSignatureToKeyAgreement", false)
@@ -256,6 +257,7 @@ class TestAppSettingsModel private constructor(
     val presentmentNegotiatedHandoverPreferredOrder = MutableStateFlow<List<String>>(listOf())
     val presentmentShowConsentPrompt = MutableStateFlow<Boolean>(false)
     val presentmentUseEmbeddedBiometricPrompt = MutableStateFlow<Boolean>(true)
+    val presentmentShowRequestInDetails = MutableStateFlow<Boolean>(false)
     val presentmentUseTransactionDataRenderers = MutableStateFlow<Boolean>(false)
     val presentmentRequireAuthentication = MutableStateFlow<Boolean>(false)
     val presentmentPreferSignatureToKeyAgreement = MutableStateFlow<Boolean>(false)

@@ -250,6 +250,7 @@ private class Iso18013PresentmentSession(
             if (sendSessionTermination &&
                 currentSessionEncryption != null &&
                 currentCoroutineContext().isActive &&
+                transport.state.value == MdocTransport.State.CONNECTED &&
                 (transport !is NfcCceTransportMdoc || !transport.isNfcOnly || transport.isNfcConnected.value)
             ) {
                 Logger.i(TAG, "Sending session-termination")
@@ -411,11 +412,15 @@ private class Iso18013PresentmentSession(
                     transport.markResponsePending()
                 }
 
+                val effectiveKeyAgreementPossible = activeEReaderKey?.publicKey?.curve?.let { readerCurve ->
+                    keyAgreementPossible.filter { it == readerCurve }
+                } ?: emptyList()
+
                 val consentStartTime = Clock.System.now()
                 val selection = mdocPresentmentObtainConsent(
                     deviceRequest = deviceRequest,
                     source = source,
-                    keyAgreementPossible = keyAgreementPossible,
+                    keyAgreementPossible = effectiveKeyAgreementPossible,
                     requesterAppId = null,
                     requesterOrigin = null,
                     preselectedDocuments = preselectedDocuments,

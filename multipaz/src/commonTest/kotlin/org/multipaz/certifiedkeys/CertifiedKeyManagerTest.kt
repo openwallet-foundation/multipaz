@@ -448,4 +448,73 @@ class CertifiedKeyManagerTest {
         manager.getKey(atTime = testData.currentTime)
         assertEquals(2, testData.certifyKeysNumCalled)
     }
+
+    @Test
+    fun testGetCachedKeysMultiplePoolsSharedStorage() = runTest {
+        val now = Clock.System.now()
+        val clientStorage = EphemeralStorage()
+        val clientSecureArea = SoftwareSecureArea.create(clientStorage)
+
+        val readerRootKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val readerRootCert = MdocUtil.generateReaderRootCertificate(
+            readerRootKey = AsymmetricKey.AnonymousExplicit(readerRootKey),
+            subject = X500Name.fromName("CN=Test Reader Root CA"),
+            serial = ASN1Integer.fromRandom(numBits = 128),
+            validFrom = now - 30.days,
+            validUntil = now + 120.days,
+            crlUrl = "https://www.example.com/crl"
+        )
+        val readerRootKeyCertified = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(certificates = listOf(readerRootCert)),
+            privateKey = readerRootKey
+        )
+
+        var certifyCalls = 0
+        val poolA = CertifiedKeyManager(
+            secureArea = clientSecureArea,
+            storage = clientStorage,
+            numKeys = 4,
+            tableName = "CertifiedKeys_p384"
+        ) { readerKeys ->
+            certifyCalls += 1
+            certifyReaderKeys(
+                readerKeys = readerKeys,
+                readerRootKey = readerRootKeyCertified,
+                atTime = now
+            )
+        }
+        val poolB = CertifiedKeyManager(
+            secureArea = clientSecureArea,
+            storage = clientStorage,
+            numKeys = 4,
+            tableName = "CertifiedKeys_mldsa65"
+        ) { readerKeys ->
+            certifyCalls += 1
+            certifyReaderKeys(
+                readerKeys = readerKeys,
+                readerRootKey = readerRootKeyCertified,
+                atTime = now
+            )
+        }
+
+        // Reading cached keys before any replenishment must not trigger certify() or register a conflicting spec.
+        assertEquals(0, poolA.getCachedKeys(atTime = now).size)
+        assertEquals(0, poolB.getCachedKeys(atTime = now).size)
+        assertEquals(0, certifyCalls)
+
+        val keyA = poolA.getKey(atTime = now)
+        val keyB = poolB.getKey(atTime = now)
+        assertEquals(2, certifyCalls)
+        assertEquals(4, poolA.getCachedKeys(atTime = now).size)
+        assertEquals(4, poolB.getCachedKeys(atTime = now).size)
+
+        poolB.markKeyAsUsed(keyB, atTime = now)
+        assertEquals(4, poolA.getCachedKeys(atTime = now).size)
+        assertEquals(3, poolB.getCachedKeys(atTime = now).size)
+
+        poolA.clearKeys()
+        assertEquals(0, poolA.getCachedKeys(atTime = now).size)
+        assertEquals(3, poolB.getCachedKeys(atTime = now).size)
+        assertNotEquals(keyA.alias, keyB.alias)
+    }
 }

@@ -8,6 +8,7 @@ import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.RawCbor
 import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cose.Cose
@@ -780,5 +781,99 @@ class MdocCredentialValidationTest {
         val keyBoundMismatchResult = keyBoundCredential.validate(keylessData, now = harness.validFrom + 1.days)
         assertTrue(keyBoundMismatchResult.hasErrors)
         assertTrue(keyBoundMismatchResult.errors.any { it.message.contains("missing 'deviceKeyInfo' in MSO") })
+    }
+
+    @Test
+    fun testIssuerAuthRejectsCritHeader() = runTest {
+        val document = documentStore.createDocument()
+        val credential = KeyBoundMdocCredential.create(
+            document = document,
+            asReplacementForIdentifier = null,
+            domain = "mdoc",
+            secureArea = secureArea,
+            docType = "org.iso.18013.5.1.mDL",
+            createKeySettings = SoftwareCreateKeySettings.Builder().build()
+        )
+        val namespaces = buildIssuerNamespaces {
+            addNamespace("org.iso.18013.5.1") {
+                addDataElement("given_name", "John".toDataItem())
+            }
+        }
+        val mso = MobileSecurityObject(
+            version = "1.0",
+            docType = "org.iso.18013.5.1.mDL",
+            signedAt = harness.signedAt,
+            validFrom = harness.validFrom,
+            validUntil = harness.validUntil,
+            expectedUpdate = null,
+            digestAlgorithm = Algorithm.SHA256,
+            valueDigests = namespaces.getValueDigests(Algorithm.SHA256),
+            deviceKey = credential.getAttestation().ecPublicKey,
+        )
+        val taggedMso = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso.toDataItem()))))
+
+        // With x5chain present and crit in protected headers
+        val issuerAuthWithX5Chain = Cbor.encode(
+            Cose.coseSign1Sign(
+                signingKey = harness.dsKey,
+                message = taggedMso,
+                includeMessageInPayload = true,
+                protectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                    CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },
+                    (-65537L).toCoseLabel to true.toDataItem(),
+                ),
+                unprotectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to harness.dsKey.certChain.toDataItem()
+                ),
+            ).toDataItem()
+        )
+        credential.certify(
+            ByteString(
+                Cbor.encode(
+                    buildCborMap {
+                        put("nameSpaces", namespaces.toDataItem())
+                        put("issuerAuth", RawCbor(issuerAuthWithX5Chain))
+                    }
+                )
+            )
+        )
+        val withX5ChainResult = credential.validate(now = harness.validFrom + 1.days)
+        assertTrue(withX5ChainResult.hasErrors)
+        assertTrue(
+            withX5ChainResult.errors.any { it.message.contains("crit") },
+            "Expected 'crit' error, got: ${withX5ChainResult.errors.map { it.message }}"
+        )
+
+        // Without x5chain in issuerAuth and crit in unprotected headers
+        val issuerAuthNoX5Chain = Cbor.encode(
+            Cose.coseSign1Sign(
+                signingKey = harness.dsKey,
+                message = taggedMso,
+                includeMessageInPayload = true,
+                protectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                ),
+                unprotectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(Cose.COSE_LABEL_ALG) },
+                ),
+            ).toDataItem()
+        )
+        val noX5ChainResult = credential.validate(
+            ByteString(
+                Cbor.encode(
+                    buildCborMap {
+                        put("nameSpaces", namespaces.toDataItem())
+                        put("issuerAuth", RawCbor(issuerAuthNoX5Chain))
+                    }
+                )
+            ),
+            now = harness.validFrom + 1.days
+        )
+        assertTrue(noX5ChainResult.hasErrors)
+        assertTrue(
+            noX5ChainResult.errors.any { it.message.contains("crit") },
+            "Expected 'crit' error, got: ${noX5ChainResult.errors.map { it.message }}"
+        )
     }
 }

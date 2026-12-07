@@ -46,8 +46,9 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
- * General-purpose JWT validation using a set of built-in required checks (expiration
- * and signature validity) and a set of optional checks specified in [checks] parameter.
+ * General-purpose JWT validation using a set of built-in required checks (critical header
+ * parameters, expiration, not-before, issued-at, and signature validity) and a set of optional
+ * checks specified in [checks] parameter.
  *
  * JWT signature is verified either using a supplied [publicKey] or using a
  * trusted key ([WebTokenCheck.TRUST] check must be specified in this case).
@@ -79,7 +80,7 @@ import kotlin.time.Instant
  * @param checks validation checks to perform.
  * @param maxValidity when `exp` is not present determines expiration time based on `iat` claim;
  *  when `exp` claim is present, determines how far in the future it can be.
- * @param certificateChainValidator optional function to validate certificate chain in CWT; if
+ * @param certificateChainValidator optional function to validate certificate chain in JWT; if
  *  the certificate chain is not valid it should throw [InvalidRequestException] exception,
  *  the returned value should indicate if the chain is trusted (in which case
  *  [WebTokenCheck.TRUST] check is not performed) or not ([WebTokenCheck.TRUST] still applies).
@@ -122,36 +123,23 @@ suspend fun validateJwt(
         Algorithm.fromJoseAlgorithmIdentifier(it)
     }
 
-    val expiration = body[WebTokenClaim.Exp] ?: run {
-        if (maxValidity == Duration.INFINITE) {
-            atTime + 1.seconds
-        } else {
-            val iat = body[WebTokenClaim.Iat]
-                ?: throw InvalidRequestException("$jwtName: either 'exp' or 'iat' is required")
-            if (iat > atTime) {
-                // Allow no more than 5 seconds clock mismatch
-                if (iat > atTime + 5.seconds) {
-                    throw InvalidRequestException("$jwtName: 'iat' is in future")
-                }
-                atTime + maxValidity
-            } else {
-                iat + maxValidity
-            }
-        }
-    }
-
-    if (expiration < atTime) {
-        throw InvalidRequestException("$jwtName: expired")
-    }
-    if (maxValidity != Duration.INFINITE && expiration > atTime + maxValidity) {
-        throw InvalidRequestException("$jwtName: expiration is too far in the future")
-    }
+    val exp = body.getValidatedClaim(jwtName, WebTokenClaim.Exp)
+    val nbf = body.getValidatedClaim(jwtName, WebTokenClaim.Nbf)
+    val iat = body.getValidatedClaim(jwtName, WebTokenClaim.Iat)
+    val expiration = validateWebTokenTimeClaims(
+        tokenName = jwtName,
+        exp = exp,
+        nbf = nbf,
+        iat = iat,
+        maxValidity = maxValidity,
+        atTime = atTime,
+    )
 
     for ((check, expectedValue) in checks) {
         val claim = check.webTokenClaim
         if (claim != null) {
             val part = if (claim.header) header else body
-            val fieldValue = part[claim]
+            val fieldValue = part.getValidatedClaim(jwtName, claim)
             if (fieldValue != expectedValue) {
                 throw InvalidRequestException("$jwtName: '${claim.strKey}' is incorrect or missing")
             }
@@ -277,7 +265,7 @@ suspend fun validateJwt(
 
     val jtiPartition = checks[WebTokenCheck.IDENT]
     if (jtiPartition != null) {
-        val jti = body[WebTokenClaim.Jti] ?:
+        val jti = body.getValidatedClaim(jwtName, WebTokenClaim.Jti) ?:
             throw InvalidRequestException("$jwtName: 'jti' is missing or invalid")
         try {
             BackendEnvironment.getTable(jtiTableSpec).insert(
@@ -371,5 +359,56 @@ private val jtiTableSpec = StorageTableSpec(
     supportPartitions = true,
     supportExpiration = true
 )
+
+private val CLOCK_SKEW = 5.seconds
+
+internal fun validateWebTokenTimeClaims(
+    tokenName: String,
+    exp: Instant?,
+    nbf: Instant?,
+    iat: Instant?,
+    maxValidity: Duration,
+    atTime: Instant,
+): Instant {
+    if (nbf != null && nbf > atTime + CLOCK_SKEW) {
+        throw InvalidRequestException("$tokenName: token is not yet valid ('nbf' is in the future)")
+    }
+    if (iat != null && iat > atTime + CLOCK_SKEW) {
+        throw InvalidRequestException("$tokenName: 'iat' is in the future")
+    }
+    if (nbf != null && exp != null && exp < nbf) {
+        throw InvalidRequestException("$tokenName: 'exp' is before 'nbf'")
+    }
+
+    val expiration = exp ?: run {
+        if (maxValidity == Duration.INFINITE) {
+            atTime + 1.seconds
+        } else {
+            if (iat == null) {
+                throw InvalidRequestException("$tokenName: either 'exp' or 'iat' is required")
+            }
+            if (iat > atTime) {
+                atTime + maxValidity
+            } else {
+                iat + maxValidity
+            }
+        }
+    }
+
+    if (expiration < atTime) {
+        throw InvalidRequestException("$tokenName: expired")
+    }
+    if (maxValidity != Duration.INFINITE && expiration > atTime + maxValidity) {
+        throw InvalidRequestException("$tokenName: expiration is too far in the future")
+    }
+    return expiration
+}
+
+private fun <T : Any> JsonObject.getValidatedClaim(tokenName: String, claim: WebTokenClaim<T>): T? =
+    try {
+        this[claim]
+    } catch (e: IllegalArgumentException) {
+        throw InvalidRequestException("$tokenName: invalid '${claim.strKey}' claim: ${e.message}")
+    }
 
 const val TAG = "validateJwt"

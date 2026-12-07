@@ -7,6 +7,7 @@ import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.OID
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.CborInt
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
@@ -203,6 +204,8 @@ class MdocDocument(
             )
         } catch (e: SignatureVerificationException) {
             throw IllegalStateException("Signature on MSO failed to verify", e)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException("IssuerAuth signature structure or headers are invalid", e)
         }
 
         // Check DocType
@@ -280,6 +283,11 @@ class MdocDocument(
                         )
                     } catch (e: SignatureVerificationException) {
                         throw IllegalStateException("Device authentication signature failed to verify", e)
+                    } catch (e: IllegalArgumentException) {
+                        throw IllegalStateException(
+                            "Device authentication signature structure or headers are invalid",
+                            e
+                        )
                     }
                 }
                 is DeviceAuth.Mac -> {
@@ -288,28 +296,47 @@ class MdocDocument(
                     }
                     val ecMsoDeviceKey = msoDeviceKey as? EcPublicKey
                         ?: throw IllegalStateException("Device authentication MAC requires an EC deviceKey")
+                    try {
+                        Cose.validateCriticalHeaders(
+                            deviceAuth.mac.protectedHeaders,
+                            deviceAuth.mac.unprotectedHeaders,
+                        )
+                    } catch (e: IllegalArgumentException) {
+                        throw IllegalStateException("Device authentication MAC headers or payload are invalid", e)
+                    }
+                    val deviceMacAlg =
+                        (deviceAuth.mac.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)] as? CborInt)
+                            ?.asNumber?.toInt()
+                    if (deviceAuth.mac.payload != null ||
+                        deviceMacAlg != Algorithm.HMAC_SHA256.coseAlgorithmIdentifier ||
+                        deviceAuth.mac.unprotectedHeaders.isNotEmpty()
+                    ) {
+                        throw IllegalStateException("Device authentication MAC headers or payload are invalid")
+                    }
                     val sessionTranscriptBytes = Cbor.encode(Tagged(
                         Tagged.ENCODED_CBOR,
                         Bstr(Cbor.encode(sessionTranscript)))
                     )
                     val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
                     val info = "EMacKey".encodeToByteArray()
-                    val expectedTag = eReaderKey.keyAgreement(ecMsoDeviceKey).use { sharedSecretKey ->
+                    eReaderKey.keyAgreement(ecMsoDeviceKey).use { sharedSecretKey ->
                         Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecretKey, salt, info, 32).use { eMacKey ->
-                            Cose.coseMac0(
-                                algorithm = Algorithm.HMAC_SHA256,
-                                key = eMacKey,
-                                message = deviceAuthenticationBytes,
-                                includeMessageInPayload = false,
-                                protectedHeaders = mapOf(
-                                    CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
-                                ),
-                                unprotectedHeaders = mapOf()
-                            ).tag
+                            try {
+                                Cose.coseMac0Check(
+                                    algorithm = Algorithm.HMAC_SHA256,
+                                    key = eMacKey,
+                                    detachedData = deviceAuthenticationBytes,
+                                    mac = deviceAuth.mac,
+                                )
+                            } catch (e: SignatureVerificationException) {
+                                throw IllegalStateException("Device authentication MAC failed to verify", e)
+                            } catch (e: IllegalArgumentException) {
+                                throw IllegalStateException(
+                                    "Device authentication MAC headers or payload are invalid",
+                                    e
+                                )
+                            }
                         }
-                    }
-                    if (!(expectedTag contentEquals deviceAuth.mac.tag)) {
-                        throw IllegalStateException("Device authentication MAC failed to verify")
                     }
                 }
             }
@@ -410,6 +437,12 @@ class MdocDocument(
         this.transactionData = transactionData
         transactionResponse = buildMap {
             for (transaction in transactionData) {
+                if (transaction.type.delegates) {
+                    throw IllegalStateException(
+                        "Transaction type '${transaction.type.identifier}' delegates and cannot be verified in an " +
+                            "ISO mdoc presentation"
+                    )
+                }
                 val response: Map<String, DataItem> = when (transaction.protocol) {
                     TransactionProtocol.ISO_18013_5 -> {
                         val ns = transaction.type.getMdocResponseNamespace(TransactionProtocol.ISO_18013_5)
@@ -566,6 +599,13 @@ class MdocDocument(
             val deviceAuth = if (deviceKey.algorithm.isKeyAgreement) {
                 if (eReaderKey == null) {
                     throw IllegalStateException("Trying to add a document with MACing but eReaderKey not specified")
+                }
+                val deviceKeyCurve = deviceKey.algorithm.curve
+                if (deviceKeyCurve != null && deviceKeyCurve != eReaderKey.curve) {
+                    throw IllegalStateException(
+                        "Trying to add a document with MACing but deviceKey curve ($deviceKeyCurve) " +
+                            "does not match eReaderKey curve (${eReaderKey.curve})"
+                    )
                 }
                 val sessionTranscriptBytes = Cbor.encode(
                     Tagged(Tagged.ENCODED_CBOR, Bstr(encodedSessionTranscript))

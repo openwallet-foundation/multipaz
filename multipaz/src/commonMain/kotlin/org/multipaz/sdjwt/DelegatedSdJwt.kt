@@ -14,6 +14,7 @@ import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.SignatureVerificationException
+import org.multipaz.documenttype.TransactionType
 import org.multipaz.presentment.TransactionData
 import org.multipaz.sdjwt.DisclosureUtil.toArrayDigestElement
 import org.multipaz.sdjwt.DisclosureUtil.toArrayDisclosure
@@ -492,7 +493,20 @@ class DelegatedSdJwt private constructor(
      *    hop's `cnf.jwk`, binding hash (`sd_hash` or `issuer_jwt_hash`), RFC 9901 disclosure
      *    integrity, `delegate_payload` cardinality and non-disclosed `cnf` invariant, and `iat`.
      * 3. Freshness (`nonce`, `aud`, `iat`) and [transactionData] on either the terminal
-     *    `KB-SD-JWT` (for `dSD-JWT`) or the final `KB-JWT` (for `dSD-JWT+KB`).
+     *    `KB-SD-JWT` (for `dSD-JWT`) or the final `KB-JWT` (for `dSD-JWT+KB`). Requests containing
+     *    a delegating [TransactionType] (`delegates == true`) allow at most one delegating type
+     *    and reject `dSD-JWT+KB` presentations where transaction data is bound only to a trailing
+     *    `KB-JWT`.
+     * 4. Delegated mandate binding via [TransactionType.verifySdJwtDelegation], invoked once per
+     *    distinct [TransactionType] in [transactionData], so delegating types verify that
+     *    [VerifiedDelegatedSdJwt.finalDelegatePayloads] (and hop metadata/disclosures) match the
+     *    requested terms.
+     *
+     * Note that when verifying a downstream delegated presentation without a delegating
+     * [TransactionType] in [transactionData] (such as an Agent-to-Merchant `dSD-JWT+KB`), this
+     * method proves cryptographic chain integrity and freshness only; the caller must inspect the
+     * returned [VerifiedDelegatedSdJwt] (`delegations` and `finalDelegatePayloads`) against its own
+     * authorization policy.
      *
      * @param issuerKey the issuer's key to verify [rootSdJwt].
      * @param checkNonce predicate checking the `nonce` claim of the terminal signed presentation.
@@ -606,7 +620,11 @@ class DelegatedSdJwt private constructor(
                 if (!checkCreationTime(hopCreationTime)) {
                     throw IllegalStateException("Failed verification of creationTime")
                 }
-                verifySdJwtTransactionData(hop.jwtBody, transactionData)
+                verifySdJwtTransactionData(
+                    jwtBody = hop.jwtBody,
+                    transactionData = transactionData,
+                    transactionContext = SdJwtTransactionContext.DELEGATED_TERMINAL_HOP,
+                )
             }
 
             verifiedDelegations.add(
@@ -626,14 +644,25 @@ class DelegatedSdJwt private constructor(
                 checkAudience = checkAudience,
                 checkCreationTime = checkCreationTime,
                 transactionData = transactionData,
+                transactionContext = SdJwtTransactionContext.DELEGATED_KB,
             )
         }
 
-        return VerifiedDelegatedSdJwt(
+        val verified = VerifiedDelegatedSdJwt(
             rootPayload = rootPayload,
             delegations = verifiedDelegations,
             keyBindingBody = keyBinding?.jwtBody,
         )
+        if (transactionData.isNotEmpty()) {
+            for ((type, items) in transactionData.groupBy { it.type }) {
+                @Suppress("UNCHECKED_CAST")
+                (type as TransactionType<Any>).verifySdJwtDelegation(
+                    transactionData = items as List<TransactionData<Any>>,
+                    delegation = verified,
+                )
+            }
+        }
+        return verified
     }
 
     companion object {

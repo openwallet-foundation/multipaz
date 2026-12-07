@@ -41,6 +41,7 @@ struct ConsentPromptDialog: View {
                     requesterHistory: params.requesterHistory,
                     classifyPurposesFn: params.classifyPurposesFn,
                     classifyRiskFn: params.classifyRiskFn,
+                    consentOptions: params.consentOptions,
                     onDocumentsInFocus: { documents in
                         params.onDocumentsInFocus(documents)
                     },

@@ -14,9 +14,11 @@ private const val TAG = "PresentmentData"
  * organized by use-case and solution so it's easy to display in a user interface.
  *
  * @property useCases the use-cases in the transaction, contains at least one.
+ * @property request the parsed [PresentmentRequest] that produced this data, if available.
  */
 data class PresentmentData(
     val useCases: List<PresentmentUseCase>,
+    val request: PresentmentRequest? = null,
 ) {
 
     private fun compatibleMultiIndices(

@@ -2,13 +2,29 @@ package org.multipaz.revocation
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.buildCborArray
+import org.multipaz.cbor.putCborMap
+import org.multipaz.cbor.toDataItem
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseNumberLabel
+import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.X509Cert
+import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.fromHex
+import org.multipaz.util.toBase64Url
 import org.multipaz.webtoken.WebTokenCheck
+import org.multipaz.webtoken.WebTokenClaim
+import org.multipaz.webtoken.WebTokenClaim.Companion.put
+import org.multipaz.webtoken.buildCwt
+import org.multipaz.webtoken.buildJwt
 import kotlin.collections.component1
 import kotlin.collections.component2
 import kotlin.io.encoding.Base64
@@ -17,7 +33,10 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 class StatusListTest {
@@ -616,6 +635,137 @@ class StatusListTest {
         }
         assertFailsWith<IllegalArgumentException> {
             compressed.decompress(maxSize = -1)
+        }
+    }
+
+    @Test
+    fun statusListRejectsFutureNbfAndUnsupportedCrit() = runTest {
+        val dsKey = createTestDsKey()
+        val iacaCert = dsKey.certChain.certificates.last()
+        val dsCert = dsKey.certChain.certificates.first()
+        val now = dsCert.validityNotBefore + 1.hours
+        val compressed = StatusList.Builder(1).apply { addStatus(0, 1) }.build().compress()
+        val lstBase64 = compressed.compressedStatusList.toByteArray().toBase64Url()
+
+        // Positive control: valid JWT and CWT status lists with past nbf are accepted
+        val validJwt = buildJwt(
+            type = "statuslist+jwt",
+            key = dsKey,
+            creationTime = now,
+            expiresIn = 2.hours,
+        ) {
+            put("sub", "https://example.com/status/1")
+            put("nbf", (now - 5.minutes).epochSeconds)
+            putJsonObject("status_list") {
+                put("bits", 1)
+                put("lst", lstBase64)
+            }
+        }
+        assertEquals(1, CompressedStatusList.fromJwt(validJwt, iacaCert, atTime = now).decompress()[0])
+
+        val validCwt = buildCwt(
+            type = "application/statuslist+cwt",
+            key = dsKey,
+            creationTime = now,
+            expiresIn = 2.hours,
+        ) {
+            put(WebTokenClaim.Sub, "https://example.com/status/1")
+            put(WebTokenClaim.Nbf, now - 5.minutes)
+            putCborMap(65533L) {
+                put("bits", 1)
+                put("lst", compressed.compressedStatusList.toByteArray())
+            }
+        }
+        assertEquals(1, CompressedStatusList.fromCwt(validCwt, iacaCert, atTime = now).decompress()[0])
+
+        // Future nbf in JWT status list is rejected
+        val futureNbfJwt = buildJwt(
+            type = "statuslist+jwt",
+            key = dsKey,
+            creationTime = now,
+            expiresIn = 2.hours,
+        ) {
+            put("sub", "https://example.com/status/1")
+            put("nbf", (now + 1.hours).epochSeconds)
+            putJsonObject("status_list") {
+                put("bits", 1)
+                put("lst", lstBase64)
+            }
+        }
+        val jwtErr = assertFailsWith<InvalidRequestException> {
+            CompressedStatusList.fromJwt(futureNbfJwt, iacaCert, atTime = now)
+        }
+        assertTrue(jwtErr.message!!.contains("nbf"))
+
+        // Future nbf in CWT status list is rejected
+        val futureNbfCwt = buildCwt(
+            type = "application/statuslist+cwt",
+            key = dsKey,
+            creationTime = now,
+            expiresIn = 2.hours,
+        ) {
+            put(WebTokenClaim.Sub, "https://example.com/status/1")
+            put(WebTokenClaim.Nbf, now + 1.hours)
+            putCborMap(65533L) {
+                put("bits", 1)
+                put("lst", compressed.compressedStatusList.toByteArray())
+            }
+        }
+        val cwtNbfErr = assertFailsWith<InvalidRequestException> {
+            CompressedStatusList.fromCwt(futureNbfCwt, iacaCert, atTime = now)
+        }
+        assertTrue(cwtNbfErr.message!!.contains("nbf"))
+
+        // Unsupported COSE crit in CWT status list is rejected
+        val critCwt = buildCwt(
+            type = "application/statuslist+cwt",
+            key = dsKey,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },
+                (-65537L).toCoseLabel to true.toDataItem(),
+            ),
+            creationTime = now,
+            expiresIn = 2.hours,
+        ) {
+            put(WebTokenClaim.Sub, "https://example.com/status/1")
+            putCborMap(65533L) {
+                put("bits", 1)
+                put("lst", compressed.compressedStatusList.toByteArray())
+            }
+        }
+        val cwtCritErr = assertFailsWith<InvalidRequestException> {
+            CompressedStatusList.fromCwt(critCwt, iacaCert, atTime = now)
+        }
+        assertTrue(cwtCritErr.message!!.contains("crit"))
+
+        // Positive controls and unsupported crit rejection on NoTrust paths
+        assertEquals(1, CompressedStatusList.fromJwtNoTrust(validJwt, fetchedAt = now).decompress()[0])
+        assertEquals(1, CompressedStatusList.fromCwtNoTrust(validCwt, fetchedAt = now).decompress()[0])
+
+        val critJwt = buildJwt(
+            type = "statuslist+jwt",
+            key = dsKey,
+            header = {
+                putJsonArray("crit") { add("customExt") }
+                put("customExt", true)
+            },
+            creationTime = now,
+            expiresIn = 2.hours,
+        ) {
+            put("sub", "https://example.com/status/1")
+            putJsonObject("status_list") {
+                put("bits", 1)
+                put("lst", lstBase64)
+            }
+        }
+        assertFailsWith<InvalidRequestException> {
+            CompressedStatusList.fromJwt(critJwt, iacaCert, atTime = now)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            CompressedStatusList.fromJwtNoTrust(critJwt, fetchedAt = now)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            CompressedStatusList.fromCwtNoTrust(critCwt, fetchedAt = now)
         }
     }
 

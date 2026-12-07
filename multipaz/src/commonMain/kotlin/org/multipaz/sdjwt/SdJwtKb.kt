@@ -75,7 +75,9 @@ class SdJwtKb private constructor(
      * @param transactionData transaction data that was sent with the request.
      * @return the processed SD-JWT payload.
      * @throws SignatureVerificationException if the issuer signature or key-binding signature failed to validate.
-     * @throws IllegalStateException if [checkNonce], [checkAudience], or [checkCreationTime] returns false.
+     * @throws IllegalStateException if [checkNonce], [checkAudience], or [checkCreationTime] returns false,
+     *   if transaction data verification fails, or if [transactionData] contains a delegating
+     *   transaction type that requires a [DelegatedSdJwt] presentation.
      */
     suspend fun verify(
         issuerKey: PublicKey,
@@ -106,6 +108,7 @@ class SdJwtKb private constructor(
         checkAudience: (audience: String) -> Boolean,
         checkCreationTime: (creationTime: Instant) -> Boolean,
         transactionData: List<TransactionData<*>> = emptyList(),
+        transactionContext: SdJwtTransactionContext = SdJwtTransactionContext.PLAIN_KB,
     ) {
         val typHeader = (jwtHeader["typ"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (typHeader != "kb+jwt") {
@@ -142,7 +145,7 @@ class SdJwtKb private constructor(
             throw IllegalStateException("Failed verification of creationTime")
         }
 
-        verifySdJwtTransactionData(jwtBody, transactionData)
+        verifySdJwtTransactionData(jwtBody, transactionData, transactionContext)
     }
 
     companion object {
@@ -182,6 +185,15 @@ class SdJwtKb private constructor(
 }
 
 /**
+ * Verification context for checking transaction data inside an SD-JWT Key Binding JWT or `KB-SD-JWT`.
+ */
+internal enum class SdJwtTransactionContext {
+    PLAIN_KB,
+    DELEGATED_KB,
+    DELEGATED_TERMINAL_HOP,
+}
+
+/**
  * Verifies transaction data claims (either ISO/IEC 18013-5 response claims or OpenID4VP
  * `transaction_data_hashes` / `transaction_data_hashes_alg`) in a Key Binding JWT or KB-SD-JWT
  * body against [transactionData].
@@ -189,11 +201,27 @@ class SdJwtKb private constructor(
 internal suspend fun verifySdJwtTransactionData(
     jwtBody: JsonObject,
     transactionData: List<TransactionData<*>>,
+    transactionContext: SdJwtTransactionContext = SdJwtTransactionContext.PLAIN_KB,
 ) {
     val hasIso18013_5 = transactionData.any { it.protocol == TransactionProtocol.ISO_18013_5 }
     val hasOpenId4Vp = transactionData.any { it.protocol == TransactionProtocol.OPENID4VP }
     if (hasIso18013_5 && hasOpenId4Vp) {
         throw IllegalStateException("Cannot mix ISO 18013-5 and OpenID4VP transaction data in one presentation")
+    }
+    val delegatingTypes = transactionData.filter { it.type.delegates }.map { it.type }.distinct()
+    if (delegatingTypes.isNotEmpty()) {
+        when (transactionContext) {
+            SdJwtTransactionContext.PLAIN_KB -> throw IllegalStateException(
+                "Transaction type '${delegatingTypes.first().identifier}' requires a Delegated SD-JWT presentation"
+            )
+            SdJwtTransactionContext.DELEGATED_KB -> throw IllegalStateException(
+                "Transaction type '${delegatingTypes.first().identifier}' must be answered by a terminal " +
+                    "KB-SD-JWT delegation hop, not a trailing KB-JWT"
+            )
+            SdJwtTransactionContext.DELEGATED_TERMINAL_HOP -> check(delegatingTypes.size <= 1) {
+                "At most one transaction type may request a delegation"
+            }
+        }
     }
     if (hasIso18013_5) {
         if (jwtBody["transaction_data_hashes"] != null) {

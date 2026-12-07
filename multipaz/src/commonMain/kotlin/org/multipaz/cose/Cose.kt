@@ -1,7 +1,12 @@
 package org.multipaz.cose
 
+import kotlinx.coroutines.CancellationException
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.Nint
+import org.multipaz.cbor.Tstr
+import org.multipaz.cbor.Uint
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
@@ -192,6 +197,13 @@ object Cose {
     const val COSE_LABEL_ALG = 1L
 
     /**
+     * The COSE label for conveying critical header parameters (`crit`).
+     *
+     * Reference: RFC 9052 Section 3.1, https://www.iana.org/assignments/cose/cose.xhtml
+     */
+    const val COSE_LABEL_CRIT: Long = 2L
+
+    /**
      * The COSE label for conveying the token type (tstr or uint) similar to JWT `typ`.
      *
      * Note: this is not the content type of the data in COSE body, instead this this the type of
@@ -272,15 +284,97 @@ object Cose {
     }
 
     /**
+     * Validates the RFC 9052 Section 3.1 `crit` (Critical Headers) header parameter
+     * in a COSE message.
+     *
+     * @param protectedHeaders the protected header map of the COSE object.
+     * @param unprotectedHeaders the unprotected header map of the COSE object.
+     * @param supportedCriticalHeaders extension header labels understood and supported
+     *   by the recipient (defaults to empty).
+     * @throws IllegalArgumentException if `crit` appears in [unprotectedHeaders], is
+     *   malformed, lists itself or a label absent from [protectedHeaders], or lists any
+     *   unsupported extension header parameter.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun validateCriticalHeaders(
+        protectedHeaders: Map<CoseLabel, DataItem>,
+        unprotectedHeaders: Map<CoseLabel, DataItem>,
+        supportedCriticalHeaders: Set<CoseLabel> = emptySet(),
+    ) {
+        val critLabel = CoseNumberLabel(COSE_LABEL_CRIT)
+        require(critLabel !in unprotectedHeaders) {
+            "COSE 'crit' header parameter must not appear in unprotected headers"
+        }
+        val critElement = protectedHeaders[critLabel] ?: return
+        require(critElement is CborArray && critElement.items.isNotEmpty()) {
+            "COSE 'crit' header parameter must be a non-empty array"
+        }
+        val seen = mutableSetOf<CoseLabel>()
+        for (item in critElement.items) {
+            val label = when (item) {
+                is Uint -> {
+                    require(item.value <= Long.MAX_VALUE.toULong()) {
+                        "COSE 'crit' label out of range"
+                    }
+                    CoseNumberLabel(item.value.toLong())
+                }
+                is Nint -> {
+                    require(item.value <= Long.MAX_VALUE.toULong()) {
+                        "COSE 'crit' label out of range"
+                    }
+                    CoseNumberLabel(-(item.value.toLong()))
+                }
+                is Tstr -> CoseTextLabel(item.value)
+                else -> throw IllegalArgumentException(
+                    "COSE 'crit' header parameter must contain only integer or text string labels"
+                )
+            }
+            require(seen.add(label)) {
+                "Duplicate header label '$label' in COSE 'crit' header"
+            }
+            require(label != critLabel) {
+                "COSE 'crit' header parameter must not list itself"
+            }
+            require(label in protectedHeaders) {
+                "Critical header label '$label' is listed in 'crit' but not present in protected headers"
+            }
+            require(label in supportedCriticalHeaders) {
+                "Unsupported critical header label '$label' in COSE 'crit' header"
+            }
+        }
+    }
+
+    private fun encodeProtectedHeaders(protectedHeaders: Map<CoseLabel, DataItem>): ByteArray =
+        if (protectedHeaders.isNotEmpty()) {
+            Cbor.encode(
+                buildCborMap {
+                    protectedHeaders.forEach { (label, di) -> put(label.toDataItem(), di) }
+                }
+            )
+        } else {
+            byteArrayOf()
+        }
+
+    /**
      * Checks a COSE_Sign1 signature.
+     *
+     * Validates that no invalid or unsupported critical (`crit`, header label `2`) header
+     * parameters are present per RFC 9052 Section 3.1 before verifying the signature.
      *
      * @param publicKey the public to check with.
      * @param detachedData detached data, if any.
      * @param signature the COSE_Sign1 object.
      * @param signatureAlgorithm the signature algorithm to use.
-     * @throws IllegalArgumentException if not exactly one of `detachedData` and `signature.payload` are non-`null`.
+     * @throws IllegalArgumentException if not exactly one of `detachedData` and `signature.payload` are non-`null`,
+     *   or if the critical (`crit`) header parameter is invalid or unsupported.
      * @throws SignatureVerificationException if the signature check fails.
+     * @throws CancellationException if the coroutine is cancelled.
      */
+    @Throws(
+        IllegalArgumentException::class,
+        SignatureVerificationException::class,
+        CancellationException::class,
+    )
     suspend fun coseSign1Check(
         publicKey: PublicKey,
         detachedData: ByteArray?,
@@ -291,16 +385,8 @@ object Cose {
             (detachedData != null && signature.payload == null) ||
                     (detachedData == null && signature.payload != null)
         )
-        val encodedProtectedHeaders =
-            if (signature.protectedHeaders.isNotEmpty()) {
-                Cbor.encode(
-                    buildCborMap {
-                        signature.protectedHeaders.forEach { (label, di) -> put(label.toDataItem(), di) }
-                    }
-                )
-            } else {
-                byteArrayOf()
-            }
+        validateCriticalHeaders(signature.protectedHeaders, signature.unprotectedHeaders)
+        val encodedProtectedHeaders = encodeProtectedHeaders(signature.protectedHeaders)
         val toBeSigned = coseBuildToBeSigned(
             encodedProtectedHeaders = encodedProtectedHeaders,
             dataToBeSigned = detachedData ?: signature.payload!!
@@ -546,15 +632,7 @@ object Cose {
         protectedHeaders: Map<CoseLabel, DataItem>,
         unprotectedHeaders: Map<CoseLabel, DataItem>,
     ): CoseMac0 {
-        val encodedProtectedHeaders = if (protectedHeaders.size > 0) {
-            Cbor.encode(
-                buildCborMap {
-                    protectedHeaders.forEach { (label, di) -> put(label.toDataItem(), di) }
-                }
-            )
-        } else {
-            byteArrayOf()
-        }
+        val encodedProtectedHeaders = encodeProtectedHeaders(protectedHeaders)
         val toBeMACed = coseBuildToBeMACed(encodedProtectedHeaders, message)
         val mac = Crypto.mac(algorithm, key, toBeMACed)
         return CoseMac0(
@@ -563,6 +641,60 @@ object Cose {
             tag = mac,
             payload = if (includeMessageInPayload) message else null
         )
+    }
+
+    /**
+     * Checks a COSE_Mac0 message authentication code.
+     *
+     * Validates that no invalid or unsupported critical (`crit`, header label `2`) header
+     * parameters are present per RFC 9052 Section 3.1 before verifying the MAC tag over the
+     * MAC_structure built from [mac]'s protected headers and payload.
+     *
+     * @param algorithm the MAC algorithm to use, e.g. [Algorithm.HMAC_SHA256].
+     * @param key the symmetric key to use.
+     * @param detachedData detached data, if any.
+     * @param mac the [CoseMac0] object.
+     * @throws IllegalArgumentException if not exactly one of `detachedData` and `mac.payload` are
+     *   non-`null`, or if the critical (`crit`) header parameter is invalid or unsupported.
+     * @throws SignatureVerificationException if the MAC tag verification fails.
+     * @throws CancellationException if the coroutine is cancelled.
+     */
+    @Throws(
+        IllegalArgumentException::class,
+        SignatureVerificationException::class,
+        CancellationException::class,
+    )
+    suspend fun coseMac0Check(
+        algorithm: Algorithm,
+        key: SecretKey,
+        detachedData: ByteArray?,
+        mac: CoseMac0,
+    ) {
+        require(
+            (detachedData != null && mac.payload == null) ||
+                (detachedData == null && mac.payload != null)
+        )
+        validateCriticalHeaders(mac.protectedHeaders, mac.unprotectedHeaders)
+        val encodedProtectedHeaders = encodeProtectedHeaders(mac.protectedHeaders)
+        val toBeMACed = coseBuildToBeMACed(
+            encodedProtectedHeaders = encodedProtectedHeaders,
+            data = detachedData ?: mac.payload!!,
+        )
+        val expectedTag = Crypto.mac(algorithm, key, toBeMACed)
+        if (!constantTimeEquals(expectedTag, mac.tag)) {
+            throw SignatureVerificationException("COSE_Mac0 tag verification failed")
+        }
+    }
+
+    private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
+        if (a.size != b.size) {
+            return false
+        }
+        var diff = 0
+        for (i in a.indices) {
+            diff = diff or (a[i].toInt() xor b[i].toInt())
+        }
+        return diff == 0
     }
 
     private fun coseBuildToBeMACed(

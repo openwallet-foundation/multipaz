@@ -76,7 +76,7 @@ val MdocViewerComponent = FC {
         }
     }
 
-    fun parseInput(inputStr: String) {
+    fun parseInput(inputStr: String, updateHash: Boolean = true) {
         val cleanInput = inputStr.trim()
         if (cleanInput.isEmpty()) return
         mainScope.launch {
@@ -89,7 +89,9 @@ val MdocViewerComponent = FC {
                     val dataItem = Cbor.decode(bytes)
                     val response = DeviceResponse.fromDataItem(dataItem)
                     processResponse(response)
-                    updateUrlHashPayload(cleanInput)
+                    if (updateHash) {
+                        updateUrlHashPayload(cleanInput)
+                    }
                 }
             } catch (e: Throwable) {
                 parseError = "Error parsing DeviceResponse: " + (e.message ?: e.toString())
@@ -111,7 +113,7 @@ val MdocViewerComponent = FC {
         }
         if (inputToParse.isNotEmpty()) {
             rawInput = inputToParse
-            parseInput(inputToParse)
+            parseInput(inputToParse, updateHash = hashPayload.isNotEmpty())
         }
     }
 

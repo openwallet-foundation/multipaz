@@ -22,9 +22,13 @@ import org.multipaz.mdoc.credential.MdocCredential
 import org.multipaz.mdoc.mso.MobileSecurityObject
 import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.TransactionProtocol
+import org.multipaz.sdjwt.DelegatedSdJwt
+import org.multipaz.sdjwt.VerifiedDelegatedSdJwt
+import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Namespace defined by ISO/IEC 18013-5 for transaction data signing.
@@ -76,9 +80,9 @@ const val ISO_18013_TRANSACTION_DATA_NAMESPACE = "org.iso.transactiondata"
  * - **Generation ([generateMdocResponseElements], [generateSdJwtResponseClaims])**: Invoked during wallet
  *   presentment to populate device-signed elements or KB-JWT claims based on the transaction payload and
  *   optional [TransactionUserInput].
- * - **Verification ([verifyMdocResponse], [verifySdJwtResponse])**: Invoked on the verifier side during
- *   document authentication to validate that returned amounts, currencies, user inputs, and transaction
- *   hashes match the requested transaction.
+ * - **Verification ([verifyMdocResponse], [verifySdJwtResponse], [verifySdJwtDelegation])**: Invoked on the
+ *   verifier side during document authentication to validate that returned amounts, currencies, user inputs,
+ *   transaction hashes, and delegated mandates match the requested transaction.
  *
  * @param PayloadT type of the transaction-specific payload data.
  * @param displayName human-readable transaction name.
@@ -213,6 +217,7 @@ abstract class TransactionType<PayloadT: Any>(
      * set option from consideration. If other options are available, presentment still may
      * succeed.
      *
+     * When [delegates] is `true`, only [KeyBoundSdJwtVcCredential] credentials are applicable.
      * For mdoc credentials this method checks whether the MSO authorizes the device key for
      * [ISO_18013_TRANSACTION_DATA_NAMESPACE] in [MobileSecurityObject.deviceKeyAuthorizedNamespaces] or
      * for [identifier] in [MobileSecurityObject.deviceKeyAuthorizedDataElements].
@@ -226,6 +231,9 @@ abstract class TransactionType<PayloadT: Any>(
         credential: Credential
     ): Boolean {
         if (credential !is SecureAreaBoundCredential) {
+            return false
+        }
+        if (delegates && credential !is KeyBoundSdJwtVcCredential) {
             return false
         }
         return if (credential is MdocCredential) {
@@ -300,12 +308,36 @@ abstract class TransactionType<PayloadT: Any>(
     }
 
     /**
+     * Whether this transaction type delegates authority via a [DelegatedSdJwt] rather than an
+     * ordinary SD-JWT+KB or ISO mdoc presentation.
+     *
+     * When `true`:
+     * - [isApplicable] returns `false` for credentials other than [KeyBoundSdJwtVcCredential].
+     * - Verification rejects non-delegated SD-JWT+KB presentations, ISO mdoc presentations, and
+     *   `dSD-JWT+KB` presentations where transaction data is bound only to a trailing `KB-JWT`
+     *   rather than the terminal `KB-SD-JWT` hop.
+     * - [verifySdJwtDelegation] must be overridden to validate the delegated mandates against the
+     *   request; its default implementation fails closed with [IllegalStateException].
+     */
+    open val delegates: Boolean
+        get() = false
+
+    /**
      * Verifies transaction response returned in an Mdoc presentation.
+     *
+     * @param transactionData transaction data that was sent with the request
+     * @param responseElements device-signed response elements for this transaction
+     * @throws IllegalStateException if verification fails or if [delegates] is `true`
      */
     open suspend fun verifyMdocResponse(
         transactionData: TransactionData<PayloadT>,
         responseElements: Map<String, DataItem>
     ) {
+        if (delegates) {
+            throw IllegalStateException(
+                "Transaction type '$identifier' delegates and cannot be verified in an ISO mdoc presentation"
+            )
+        }
         if (transactionData.protocol == TransactionProtocol.OPENID4VP) {
             val hashAlg = responseElements["transactionDataHashAlg"]?.let {
                 Algorithm.fromCoseAlgorithmIdentifier(it.asNumber.toInt())
@@ -326,6 +358,39 @@ abstract class TransactionType<PayloadT: Any>(
         transactionData: TransactionData<PayloadT>,
         responseClaims: Map<String, JsonElement>
     ) {
+    }
+
+    /**
+     * Verifies a Delegated SD-JWT presentation (`draft-ietf-oauth-delegate-sd-jwt`) against all
+     * requested items of this transaction type.
+     *
+     * [DelegatedSdJwt.verify] invokes this once per distinct [TransactionType] present in the
+     * request's transaction data, passing every [TransactionData] item of this type in request
+     * order. Delegating transaction types (where [delegates] is `true`) must override this method
+     * to verify that [VerifiedDelegatedSdJwt.finalDelegatePayloads] (along with final hop metadata
+     * and disclosures) matches the requested terms in count, order, and content, and contains no
+     * unrequested mandates.
+     *
+     * By default, this fails closed with [IllegalStateException] when [delegates] is `true`, and
+     * is a no-op when [delegates] is `false`.
+     *
+     * @param transactionData all transaction data items of this type from the request, in request
+     *   order.
+     * @param delegation the cryptographically verified delegation chain.
+     * @throws IllegalStateException if the delegated mandates or hop metadata do not match the
+     *   request, or if [delegates] is `true` and this method is not overridden.
+     * @throws CancellationException if the coroutine is cancelled.
+     */
+    @Throws(IllegalStateException::class, CancellationException::class)
+    open suspend fun verifySdJwtDelegation(
+        transactionData: List<TransactionData<PayloadT>>,
+        delegation: VerifiedDelegatedSdJwt,
+    ) {
+        if (delegates) {
+            throw IllegalStateException(
+                "Transaction type '$identifier' delegates and must override verifySdJwtDelegation()"
+            )
+        }
     }
 
     companion object {

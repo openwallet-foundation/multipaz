@@ -163,13 +163,15 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
                 if (deMapPtr != nullptr && deMapPtr->asMap() != nullptr) {
                     auto deMap = deMapPtr->asMap();
                     for (auto it = deMap->begin(); it != deMap->end(); ++it) {
+                        if (it->first == nullptr || it->first->asTstr() == nullptr ||
+                            it->second == nullptr || it->second->asArray() == nullptr) {
+                            continue;
+                        }
                         std::string nsName = it->first->asTstr()->value();
                         auto deList = it->second->asArray();
-                        if (deList != nullptr) {
-                            for (auto deIt = deList->begin(); deIt != deList->end(); ++deIt) {
-                                if ((*deIt)->asTstr() != nullptr) {
-                                    keyAuthorizedDataElements[nsName].push_back((*deIt)->asTstr()->value());
-                                }
+                        for (auto deIt = deList->begin(); deIt != deList->end(); ++deIt) {
+                            if ((*deIt) != nullptr && (*deIt)->asTstr() != nullptr) {
+                                keyAuthorizedDataElements[nsName].push_back((*deIt)->asTstr()->value());
                             }
                         }
                     }
@@ -180,12 +182,29 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
             if (namespacesPtr != nullptr && namespacesPtr->asMap() != nullptr) {
                 auto namespaces = namespacesPtr->asMap();
                 for (auto j = namespaces->begin(); j != namespaces->end(); ++j) {
+                    if (j->first == nullptr || j->first->asTstr() == nullptr ||
+                        j->second == nullptr || j->second->asMap() == nullptr) {
+                        continue;
+                    }
                     auto namespaceName = j->first->asTstr()->value();
                     auto dataElementsMap = j->second->asMap();
 
                     for (auto k = dataElementsMap->begin(); k != dataElementsMap->end(); ++k) {
+                        if (k->first == nullptr || k->first->asTstr() == nullptr ||
+                            k->second == nullptr || k->second->asArray() == nullptr) {
+                            continue;
+                        }
                         auto dataElementName = k->first->asTstr()->value();
                         auto dataElementDetailsArray = k->second->asArray();
+                        if (dataElementDetailsArray->size() < 3 ||
+                            dataElementDetailsArray->get(0) == nullptr ||
+                            dataElementDetailsArray->get(0)->asTstr() == nullptr ||
+                            dataElementDetailsArray->get(1) == nullptr ||
+                            dataElementDetailsArray->get(1)->asTstr() == nullptr ||
+                            dataElementDetailsArray->get(2) == nullptr ||
+                            dataElementDetailsArray->get(2)->asTstr() == nullptr) {
+                            continue;
+                        }
                         auto displayName = dataElementDetailsArray->get(0)->asTstr()->value();
                         auto value = dataElementDetailsArray->get(1)->asTstr()->value();
                         auto matchValue = dataElementDetailsArray->get(2)->asTstr()->value();

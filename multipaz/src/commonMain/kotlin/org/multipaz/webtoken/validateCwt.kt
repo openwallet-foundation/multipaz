@@ -25,14 +25,14 @@ import org.multipaz.webtoken.WebTokenClaim.Companion.get
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
- * General-purpose CWT validation using a set of built-in required checks (expiration
- * and signature validity) and a set of optional checks specified in [checks] parameter.
+ * General-purpose CWT validation using a set of built-in required checks (critical header
+ * parameters, expiration, not-before, issued-at, and signature validity) and a set of optional
+ * checks specified in [checks] parameter.
  *
- * JWT signature is verified either using a supplied [publicKey] or using a
+ * CWT signature is verified either using a supplied [publicKey] or using a
  * trusted key ([WebTokenCheck.TRUST] check must be specified in this case).
  *
  * Most of the optional checks just validate that a particular field in the CWT header or body
@@ -70,6 +70,8 @@ import kotlin.time.Instant
  * @param nonceValidator function that must throw [ChallengeInvalidException] if nonce/challenge
  *  is not valid; this is used with [WebTokenCheck.CHALLENGE] check.
  * @throws ChallengeInvalidException when nonce or challenge check fails (see [WebTokenCheck.CHALLENGE])
+ * @throws IllegalArgumentException with [SignatureVerificationException] as cause when signature
+ *  verification fails
  * @throws InvalidRequestException when any other validation fails
  */
 suspend fun validateCwt(
@@ -89,34 +91,28 @@ suspend fun validateCwt(
         cbor
     }
     val sign1 = unwrapped.asCoseSign1
+    try {
+        Cose.validateCriticalHeaders(sign1.protectedHeaders, sign1.unprotectedHeaders)
+    } catch (e: IllegalArgumentException) {
+        throw InvalidRequestException("$cwtName: ${e.message}")
+    }
 
-    val body = Cbor.decode(sign1.payload!!) as? CborMap
+    val body = Cbor.decode(
+        sign1.payload ?: throw InvalidRequestException("$cwtName: missing payload")
+    ) as? CborMap
         ?: throw IllegalArgumentException("$cwtName: not a valid CWT")
 
-    val expiration = body[WebTokenClaim.Exp] ?: run {
-        if (maxValidity == Duration.INFINITE) {
-            atTime + 1.seconds
-        } else {
-            val iat = body[WebTokenClaim.Iat]
-                ?: throw InvalidRequestException("$cwtName: either 'exp' or 'iat' is required")
-            if (iat > atTime) {
-                // Allow no more than 5 seconds clock mismatch
-                if (iat > atTime + 5.seconds) {
-                    throw InvalidRequestException("$cwtName: 'iat' is in future")
-                }
-                atTime + maxValidity
-            } else {
-                iat + maxValidity
-            }
-        }
-    }
-
-    if (expiration < atTime) {
-        throw InvalidRequestException("$cwtName: expired")
-    }
-    if (maxValidity != Duration.INFINITE && expiration > atTime + maxValidity) {
-        throw InvalidRequestException("$cwtName: expiration is too far in the future")
-    }
+    val exp = body.getValidatedClaim(cwtName, WebTokenClaim.Exp)
+    val nbf = body.getValidatedClaim(cwtName, WebTokenClaim.Nbf)
+    val iat = body.getValidatedClaim(cwtName, WebTokenClaim.Iat)
+    val expiration = validateWebTokenTimeClaims(
+        tokenName = cwtName,
+        exp = exp,
+        nbf = nbf,
+        iat = iat,
+        maxValidity = maxValidity,
+        atTime = atTime,
+    )
 
     for ((check, expectedValue) in checks) {
         val claim = check.webTokenClaim
@@ -129,7 +125,7 @@ suspend fun validateCwt(
                 }
                 sign1.protectedHeaders[label]?.asTstr
             } else {
-                body[claim]
+                body.getValidatedClaim(cwtName, claim)
             }
             if (fieldValue != expectedValue) {
                 throw InvalidRequestException("$cwtName: '${claim.strKey}' is incorrect or missing. " +
@@ -164,7 +160,7 @@ suspend fun validateCwt(
             certificateChain.certificates.first().publicKey
         }
     } else {
-        val issuer = body[WebTokenClaim.Iss]
+        val issuer = body.getValidatedClaim(cwtName, WebTokenClaim.Iss)
         if (certificateChain != null) {
             val first = certificateChain.certificates.first()
             if (checks[WebTokenCheck.X5C_CN_ISS_MATCH] == "required") {
@@ -225,7 +221,7 @@ suspend fun validateCwt(
 
     val jtiPartition = checks[WebTokenCheck.IDENT]
     if (jtiPartition != null) {
-        val cti = body[WebTokenClaim.Cti] ?:
+        val cti = body.getValidatedClaim(cwtName, WebTokenClaim.Cti) ?:
             throw InvalidRequestException("$cwtName: 'cti' is missing or invalid")
         try {
             BackendEnvironment.getTable(ctiTableSpec).insert(
@@ -241,6 +237,13 @@ suspend fun validateCwt(
 
     return body
 }
+
+private fun <T : Any> CborMap.getValidatedClaim(tokenName: String, claim: WebTokenClaim<T>): T? =
+    try {
+        this[claim]
+    } catch (e: IllegalArgumentException) {
+        throw InvalidRequestException("$tokenName: invalid '${claim.strKey}' claim: ${e.message}")
+    }
 
 private val ctiTableSpec = StorageTableSpec(
     name = "UsedCti",

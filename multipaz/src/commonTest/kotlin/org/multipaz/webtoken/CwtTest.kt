@@ -9,6 +9,20 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.CborDouble
+import org.multipaz.cbor.CborFloat
+import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.MapBuilder
+import org.multipaz.cbor.Simple
+import org.multipaz.cbor.Tstr
+import org.multipaz.cbor.Uint
+import org.multipaz.cbor.buildCborArray
+import org.multipaz.cbor.toDataItem
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseLabel
+import org.multipaz.cose.CoseNumberLabel
+import org.multipaz.cose.CoseTextLabel
+import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
@@ -30,6 +44,7 @@ import org.multipaz.webtoken.WebTokenClaim.Companion.put
 import kotlin.reflect.KClass
 import kotlin.reflect.cast
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Clock
@@ -222,7 +237,214 @@ class CwtTest {
             checks = mapOf(WebTokenCheck.TRUST to "x5c")
         )
     }
-    
+
+    @Test
+    fun testNbfValidation() = runBackendTest {
+        // Past nbf is accepted
+        val pastNbfCwt = makeCwt(privateTrustedKey, nbf = clock.now() - 1.minutes)
+        validateCwt(pastNbfCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+
+        // nbf within 5s clock skew is accepted
+        val skewNbfCwt = makeCwt(privateTrustedKey, nbf = clock.now() + 3.seconds)
+        validateCwt(skewNbfCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+
+        // Future nbf (> 5s skew) with exp present is rejected
+        val futureNbfCwt = makeCwt(
+            privateTrustedKey,
+            nbf = clock.now() + 1.hours,
+            exp = clock.now() + 2.hours,
+        )
+        val futureNbfErr = assertFailsWith<InvalidRequestException> {
+            validateCwt(futureNbfCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+        }
+        assertTrue(futureNbfErr.message!!.contains("nbf"))
+
+        // Future nbf without exp (using iat) is rejected
+        val futureNbfNoExpCwt = makeCwt(
+            privateTrustedKey,
+            exp = null,
+            iat = clock.now(),
+            nbf = clock.now() + 1.hours,
+        )
+        assertFailsWith<InvalidRequestException> {
+            validateCwt(futureNbfNoExpCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+        }
+
+        // Future nbf is still rejected when maxValidity is Duration.INFINITE
+        assertFailsWith<InvalidRequestException> {
+            validateCwt(
+                futureNbfCwt,
+                "test",
+                privateTrustedKey.publicKey,
+                maxValidity = Duration.INFINITE,
+                atTime = clock.now(),
+            )
+        }
+
+        // exp before nbf is rejected
+        val expBeforeNbfCwt = makeCwt(
+            privateTrustedKey,
+            nbf = clock.now() - 1.minutes,
+            exp = clock.now() - 2.minutes,
+        )
+        assertFailsWith<InvalidRequestException> {
+            validateCwt(expBeforeNbfCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+        }
+    }
+
+    @Test
+    fun testFutureIatWithExpAndInfiniteValidity() = runBackendTest {
+        // iat within 5s clock skew with exp present is accepted
+        val skewIatCwt = makeCwt(
+            privateTrustedKey,
+            iat = clock.now() + 3.seconds,
+            exp = clock.now() + 2.hours,
+        )
+        validateCwt(skewIatCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+
+        // Future iat (> 5s skew) with exp present is rejected
+        val futureIatCwt = makeCwt(
+            privateTrustedKey,
+            iat = clock.now() + 1.hours,
+            exp = clock.now() + 2.hours,
+        )
+        val err = assertFailsWith<InvalidRequestException> {
+            validateCwt(futureIatCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+        }
+        assertTrue(err.message!!.contains("iat"))
+
+        // Future iat is still rejected when maxValidity is Duration.INFINITE
+        assertFailsWith<InvalidRequestException> {
+            validateCwt(
+                futureIatCwt,
+                "test",
+                privateTrustedKey.publicKey,
+                maxValidity = Duration.INFINITE,
+                atTime = clock.now(),
+            )
+        }
+    }
+
+    @Test
+    fun testNumericDateFloatAndMalformedClaims() = runBackendTest {
+        val nowSec = clock.now().epochSeconds.toDouble()
+        // CBOR double NumericDate values are accepted when valid
+        val validDoubleCwt = makeCwt(
+            privateTrustedKey,
+            exp = null,
+            extraBody = {
+                put(WebTokenClaim.Nbf.numKey!!, CborDouble(nowSec - 0.5))
+                put(WebTokenClaim.Iat.numKey!!, CborDouble(nowSec - 0.5))
+                put(WebTokenClaim.Exp.numKey!!, CborDouble(nowSec + 60.5))
+            }
+        )
+        validateCwt(validDoubleCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+
+        // CBOR single-precision float NumericDate is also handled
+        val futureFloatNbfCwt = makeCwt(
+            privateTrustedKey,
+            exp = clock.now() + 2.hours,
+            extraBody = { put(WebTokenClaim.Nbf.numKey!!, CborFloat((nowSec + 10_000.0).toFloat())) }
+        )
+        assertFailsWith<InvalidRequestException> {
+            validateCwt(futureFloatNbfCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+        }
+
+        // Malformed CBOR time claims reject cleanly with InvalidRequestException
+        val malformedClaims = listOf<MapBuilder<*>.() -> Unit>(
+            { put(WebTokenClaim.Nbf.numKey!!, Tstr("not-a-number")) },
+            { put(WebTokenClaim.Nbf.numKey!!, byteArrayOf(1, 2).toDataItem()) },
+            { put(WebTokenClaim.Nbf.numKey!!, Simple.NULL) },
+            { put(WebTokenClaim.Nbf.numKey!!, Uint(ULong.MAX_VALUE)) },
+            { put(WebTokenClaim.Nbf.numKey!!, CborDouble(1e18)) },
+            { put(WebTokenClaim.Nbf.numKey!!, CborDouble(Double.NaN)) },
+            { put(WebTokenClaim.Iat.numKey!!, Tstr("not-a-number")) },
+        )
+        for (patch in malformedClaims) {
+            val badCwt = makeCwt(privateTrustedKey, extraBody = patch)
+            assertFailsWith<InvalidRequestException> {
+                validateCwt(badCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+            }
+        }
+        val badExpCwt = makeCwt(
+            privateTrustedKey,
+            exp = null,
+            extraBody = { put(WebTokenClaim.Exp.numKey!!, Tstr("bad")) }
+        )
+        assertFailsWith<InvalidRequestException> {
+            validateCwt(badExpCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+        }
+    }
+
+    @Test
+    fun testCriticalHeaderRejection() = runBackendTest {
+        // Control: non-critical unknown header parameter is accepted
+        val nonCritProtectedCwt = makeCwt(
+            privateTrustedKey,
+            protectedHeaders = mapOf((-65537L).toCoseLabel to true.toDataItem())
+        )
+        validateCwt(nonCritProtectedCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+
+        val nonCritUnprotectedCwt = makeCwt(
+            privateTrustedKey,
+            unprotectedHeaders = mapOf((-65537L).toCoseLabel to true.toDataItem())
+        )
+        validateCwt(nonCritUnprotectedCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+
+        val critLabel = CoseNumberLabel(Cose.COSE_LABEL_CRIT)
+        val unknownIntLabel = (-65537L).toCoseLabel
+        val unknownTextLabel = CoseTextLabel("urn:example:crit")
+        val badHeaderCases = listOf<Pair<Map<CoseLabel, DataItem>, Map<CoseLabel, DataItem>>>(
+            // Unknown integer critical header
+            mapOf<CoseLabel, DataItem>(
+                critLabel to buildCborArray { add(-65537L) },
+                unknownIntLabel to true.toDataItem(),
+            ) to emptyMap(),
+            // Unknown text critical header
+            mapOf<CoseLabel, DataItem>(
+                critLabel to buildCborArray { add("urn:example:crit") },
+                unknownTextLabel to true.toDataItem(),
+            ) to emptyMap(),
+            // Empty crit array
+            mapOf<CoseLabel, DataItem>(critLabel to buildCborArray {}) to emptyMap(),
+            // Non-array crit
+            mapOf<CoseLabel, DataItem>(critLabel to (-65537L).toDataItem()) to emptyMap(),
+            // crit in unprotected headers
+            emptyMap<CoseLabel, DataItem>() to mapOf<CoseLabel, DataItem>(
+                critLabel to buildCborArray { add(-65537L) },
+                unknownIntLabel to true.toDataItem(),
+            ),
+            // crit listing a header absent from protected headers
+            mapOf<CoseLabel, DataItem>(
+                critLabel to buildCborArray { add(-65537L) }
+            ) to mapOf<CoseLabel, DataItem>(
+                unknownIntLabel to true.toDataItem(),
+            ),
+            // Duplicate labels in crit
+            mapOf<CoseLabel, DataItem>(
+                critLabel to buildCborArray {
+                    add(-65537L)
+                    add(-65537L)
+                },
+                unknownIntLabel to true.toDataItem(),
+            ) to emptyMap(),
+            // crit listing itself (label 2)
+            mapOf<CoseLabel, DataItem>(
+                critLabel to buildCborArray { add(Cose.COSE_LABEL_CRIT) }
+            ) to emptyMap(),
+        )
+        for ((prot, unprot) in badHeaderCases) {
+            val badCwt = makeCwt(
+                privateTrustedKey,
+                protectedHeaders = prot,
+                unprotectedHeaders = unprot,
+            )
+            val err = assertFailsWith<InvalidRequestException> {
+                validateCwt(badCwt, "test", privateTrustedKey.publicKey, atTime = clock.now())
+            }
+            assertTrue(err.message!!.contains("crit"), "Expected 'crit' in message: ${err.message}")
+        }
+    }
 
     private suspend fun makeCwt(
         key: EcPrivateKey,
@@ -234,8 +456,12 @@ class CwtTest {
         cti: ByteString? = TEST_JTI,
         nonce: String? = TEST_NONCE,
         iat: Instant? = null,
+        nbf: Instant? = null,
         x5c: X509CertChain? = null,
-        kid: String? = null
+        kid: String? = null,
+        protectedHeaders: Map<CoseLabel, DataItem> = emptyMap(),
+        unprotectedHeaders: Map<CoseLabel, DataItem> = emptyMap(),
+        extraBody: MapBuilder<*>.() -> Unit = {},
     ): ByteArray {
         val signingKey = if (x5c != null) {
             AsymmetricKey.X509CertifiedExplicit(x5c, key)
@@ -244,7 +470,13 @@ class CwtTest {
         } else {
             AsymmetricKey.AnonymousExplicit(key)
         }
-        return buildCwt(typ, signingKey) {
+        return buildCwt(
+            type = typ,
+            key = signingKey,
+            protectedHeaders = protectedHeaders,
+            unprotectedHeaders = unprotectedHeaders,
+            creationTime = iat ?: Instant.DISTANT_PAST,
+        ) {
             if (iss != null) {
                 put(WebTokenClaim.Iss, iss)
             }
@@ -257,8 +489,8 @@ class CwtTest {
             if (exp != null) {
                 put(WebTokenClaim.Exp, exp)
             }
-            if (iat != null) {
-                put(WebTokenClaim.Iat, iat)
+            if (nbf != null) {
+                put(WebTokenClaim.Nbf, nbf)
             }
             if (cti != null) {
                 put(WebTokenClaim.Cti, cti)
@@ -266,6 +498,7 @@ class CwtTest {
             if (nonce != null) {
                 put(WebTokenClaim.Nonce, nonce)
             }
+            extraBody()
         }
     }
 

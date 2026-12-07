@@ -19,10 +19,10 @@ import kotlinx.coroutines.CancellationException
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
+import org.multipaz.cbor.CborInt
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.RawCbor
 import org.multipaz.cbor.Tagged
-import org.multipaz.cbor.toDataItem
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.crypto.Algorithm
@@ -33,12 +33,10 @@ import org.multipaz.crypto.PublicKey
 import org.multipaz.mdoc.mso.MobileSecurityObjectParser
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
-import org.multipaz.util.toHex
 import kotlin.time.Instant
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Hkdf
-import org.multipaz.crypto.SecretKey
 import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.mdoc.zkp.ZkDocument
 
@@ -280,10 +278,10 @@ class DeviceResponseParser(
                 ) {
                     false
                 } else {
-                    val signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
-                        signatureAlgorithmDataItem.asNumber.toInt()
-                    )
                     try {
+                        val signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
+                            signatureAlgorithmDataItem.asNumber.toInt()
+                        )
                         Cose.coseSign1Check(
                             deviceKey,
                             deviceAuthenticationBytes,
@@ -292,6 +290,8 @@ class DeviceResponseParser(
                         )
                         true
                     } catch (_: SignatureVerificationException) {
+                        false
+                    } catch (_: IllegalArgumentException) {
                         false
                     }
                 }
@@ -303,44 +303,38 @@ class DeviceResponseParser(
                     )
                 val deviceMac = deviceMacDataItem.asCoseMac0
                 val deviceMacAlg =
-                    deviceMac.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)]?.asNumber?.toInt()
+                    (deviceMac.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)] as? CborInt)
+                        ?.asNumber?.toInt()
                 if (deviceMac.payload != null ||
                     deviceMacAlg != Algorithm.HMAC_SHA256.coseAlgorithmIdentifier ||
                     deviceMac.unprotectedHeaders.isNotEmpty()
                 ) {
                     deviceSignedAuthenticated = false
                 } else {
-                    val tagInResponse = deviceMac.tag
                     val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript)))
                     val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
                     val info = "EMacKey".encodeToByteArray()
                     val ecDeviceKey = deviceKey as? EcPublicKey
                         ?: throw IllegalArgumentException("Device authentication MAC requires an EC deviceKey")
-                    val expectedTag = eReaderKey!!.keyAgreement(ecDeviceKey).use { sharedSecret ->
-                        Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, info, 32).use { eMacKey ->
-                            Cose.coseMac0(
-                                Algorithm.HMAC_SHA256,
-                                eMacKey,
-                                deviceAuthenticationBytes,
-                                false,
-                                mapOf(
-                                    Pair(
-                                        CoseNumberLabel(Cose.COSE_LABEL_ALG),
-                                        Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
-                                    )
-                                ),
-                                mapOf()
-                            ).tag
+                    deviceSignedAuthenticated = try {
+                        eReaderKey!!.keyAgreement(ecDeviceKey).use { sharedSecret ->
+                            Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, info, 32).use { eMacKey ->
+                                Cose.coseMac0Check(
+                                    algorithm = Algorithm.HMAC_SHA256,
+                                    key = eMacKey,
+                                    detachedData = deviceAuthenticationBytes,
+                                    mac = deviceMac,
+                                )
+                            }
                         }
-                    }
-                    deviceSignedAuthenticated = constantTimeEquals(expectedTag, tagInResponse)
-                    if (deviceSignedAuthenticated) {
                         Logger.d(TAG, "Verified DeviceSigned using MAC")
-                    } else {
-                        Logger.d(
-                            TAG, "Device MAC mismatch, got ${tagInResponse.toHex()}"
-                                    + " expected ${expectedTag.toHex()}"
-                        )
+                        true
+                    } catch (e: SignatureVerificationException) {
+                        Logger.d(TAG, "Device MAC verification failed: ${e.message}")
+                        false
+                    } catch (e: IllegalArgumentException) {
+                        Logger.d(TAG, "Device MAC invalid: ${e.message}")
+                        false
                     }
                 }
             }
@@ -366,17 +360,6 @@ class DeviceResponseParser(
                 }
             }
             builder.setDeviceSignedAuthenticated(deviceSignedAuthenticated)
-        }
-
-        private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
-            if (a.size != b.size) {
-                return false
-            }
-            var diff = 0
-            for (i in a.indices) {
-                diff = diff or (a[i].toInt() xor b[i].toInt())
-            }
-            return diff == 0
         }
 
         internal suspend fun parse(

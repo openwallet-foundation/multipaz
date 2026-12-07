@@ -289,6 +289,38 @@ class CertifiedKeyManager(
     }
 
     /**
+     * Gets all currently cached valid certified keys without triggering replenishment.
+     *
+     * Keys whose backing entry is missing from [secureArea] are omitted.
+     *
+     * @param atTime the current time, used to filter to currently valid certificates.
+     * @return the list of currently cached valid [CertifiedKey]s, ordered by `validFrom`.
+     * @throws CancellationException if the coroutine is cancelled.
+     */
+    @Throws(CancellationException::class)
+    suspend fun getCachedKeys(
+        atTime: Instant = Clock.System.now()
+    ): List<CertifiedKey> {
+        return lock.withLock {
+            ensureCertifiedKeys()
+            val result = mutableListOf<CertifiedKey>()
+            for (record in certifiedKeys!!.values
+                .filter { it.validFrom < atTime && atTime < it.validUntil }
+                .sortedBy { it.validFrom }) {
+                val keyInfo = try {
+                    secureArea.getKeyInfo(record.alias)
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+                if (keyInfo != null) {
+                    result.add(CertifiedKey(keyInfo, record.certification))
+                }
+            }
+            result
+        }
+    }
+
+    /**
      * Marks a key retrieved with [getKey] as used.
      *
      * Note that this function may perform network I/O to replenish the key pool if the number of available

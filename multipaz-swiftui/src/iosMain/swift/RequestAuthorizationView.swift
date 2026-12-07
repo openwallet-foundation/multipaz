@@ -290,6 +290,7 @@ public struct RequestAuthorizationView : View {
     private let confirmFn: @MainActor (RequestAuthorizationViewModel, PresentmentSelection) -> Void
     private let cancelFn: @MainActor (RequestAuthorizationViewModel) -> Void
     private let transactionDataRendererRepository: TransactionDataRendererRepository?
+    private let consentOptions: ConsentOptions
 
     @StateObject private var viewModel = RequestAuthorizationViewModel()
 
@@ -305,12 +306,15 @@ public struct RequestAuthorizationView : View {
     ///   - getPresentmentSource: A function to asynchronously return a ``PresentmentSource`` which is used as the source of truth for presentment.
     ///   - transactionDataRendererRepository: The ``TransactionDataRendererRepository`` to find renderers for
     ///     transaction data in, or `nil` to use only the built-in rendering.
+    ///   - consentOptions: Optional ``ConsentOptions`` controlling consent prompt behavior and presentation.
     public init(
         requestContext: ISO18013MobileDocumentRequestContext,
         getPresentmentSource: @escaping () async -> PresentmentSource,
-        transactionDataRendererRepository: TransactionDataRendererRepository? = nil
+        transactionDataRendererRepository: TransactionDataRendererRepository? = nil,
+        consentOptions: ConsentOptions = .default
     ) {
         self.transactionDataRendererRepository = transactionDataRendererRepository
+        self.consentOptions = consentOptions
         self.startFn = { viewModel in
             viewModel.startLoadingRequest(
                 requestContext: requestContext,
@@ -373,13 +377,16 @@ public struct RequestAuthorizationView : View {
     ///   - getPresentmentSource: A function to asynchronously return a ``PresentmentSource`` which is used as the source of truth for presentment.
     ///   - transactionDataRendererRepository: The ``TransactionDataRendererRepository`` to find renderers for
     ///     transaction data in, or `nil` to use only the built-in rendering.
+    ///   - consentOptions: Optional ``ConsentOptions`` controlling consent prompt behavior and presentation.
     @available(iOS 27.3, *)
     public init(
         requestContext: ISO18013MobileDocumentRawRequestContext,
         getPresentmentSource: @escaping () async -> PresentmentSource,
-        transactionDataRendererRepository: TransactionDataRendererRepository? = nil
+        transactionDataRendererRepository: TransactionDataRendererRepository? = nil,
+        consentOptions: ConsentOptions = .default
     ) {
         self.transactionDataRendererRepository = transactionDataRendererRepository
+        self.consentOptions = consentOptions
         self.startFn = { viewModel in
             viewModel.startLoadingRawMdocRequest(
                 requestContext: requestContext,
@@ -406,13 +413,16 @@ public struct RequestAuthorizationView : View {
     ///   - getPresentmentSource: A function to asynchronously return a ``PresentmentSource`` which is used as the source of truth for presentment.
     ///   - transactionDataRendererRepository: The ``TransactionDataRendererRepository`` to find renderers for
     ///     transaction data in, or `nil` to use only the built-in rendering.
+    ///   - consentOptions: Optional ``ConsentOptions`` controlling consent prompt behavior and presentation.
     @available(iOS 27.3, *)
     public init(
         requestContext: OpenID4VPRawRequestContext,
         getPresentmentSource: @escaping () async -> PresentmentSource,
-        transactionDataRendererRepository: TransactionDataRendererRepository? = nil
+        transactionDataRendererRepository: TransactionDataRendererRepository? = nil,
+        consentOptions: ConsentOptions = .default
     ) {
         self.transactionDataRendererRepository = transactionDataRendererRepository
+        self.consentOptions = consentOptions
         self.startFn = { viewModel in
             viewModel.startLoadingOpenID4VPRequest(
                 requestContext: requestContext,
@@ -445,6 +455,7 @@ public struct RequestAuthorizationView : View {
                     trustedRequesterIdentity: viewModel.trustedRequesterIdentity,
                     maxHeight: .infinity,
                     transactionDataRendererRepository: transactionDataRendererRepository,
+                    consentOptions: consentOptions,
                     onConfirm: { selection in
                         confirmFn(viewModel, selection)
                     },

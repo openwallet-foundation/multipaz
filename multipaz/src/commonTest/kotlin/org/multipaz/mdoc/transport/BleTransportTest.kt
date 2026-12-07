@@ -1329,6 +1329,7 @@ class BleTransportTest {
         val stateCharacteristicWrites = mutableListOf<Int>()
         val sentMessages = mutableListOf<ByteArray>()
         private var outgoingGattBuffer = ByteStringBuilder()
+        private var activeL2capChannel: BleL2capChannel? = null
 
         override fun setCallback(callback: BlePeripheralHal.Callback) {
             halCallback = callback
@@ -1372,7 +1373,9 @@ class BleTransportTest {
             advertiseServiceCalls += 1
             halCallback.onAdvertisingStarted(null)
             if (autoConnectL2capClient) {
-                halCallback.onL2capClientConnected(RecordingBleL2capChannel(sentMessages))
+                val channel = RecordingBleL2capChannel(sentMessages)
+                activeL2capChannel = channel
+                halCallback.onL2capClientConnected(channel)
             } else if (autoConnectGattClient) {
                 halCallback.onCharacteristicWriteRequest(
                     uuid = checkNotNull(stateCharacteristicUuid),
@@ -1408,6 +1411,8 @@ class BleTransportTest {
         }
 
         override fun close() {
+            activeL2capChannel?.close()
+            activeL2capChannel = null
             closeCalls += 1
         }
     }
@@ -1511,6 +1516,7 @@ class BleTransportTest {
         val sentMessages = mutableListOf<ByteArray>()
         val connectedL2capPsms = mutableListOf<Int>()
         private var outgoingGattBuffer = ByteStringBuilder()
+        private var activeL2capChannel: BleL2capChannel? = null
 
         override fun setCallback(callback: BleCentralHal.Callback) {
             halCallback = callback
@@ -1612,13 +1618,17 @@ class BleTransportTest {
 
         override fun connectL2cap(psm: Int) {
             connectedL2capPsms.add(psm)
-            halCallback.onL2capConnected(RecordingBleL2capChannel(sentMessages), null)
+            val channel = RecordingBleL2capChannel(sentMessages)
+            activeL2capChannel = channel
+            halCallback.onL2capConnected(channel, null)
         }
 
         override fun closeConnectedL2capAttempt() {}
 
         override fun close() {
             isConnected = false
+            activeL2capChannel?.close()
+            activeL2capChannel = null
             closeCalls += 1
         }
     }

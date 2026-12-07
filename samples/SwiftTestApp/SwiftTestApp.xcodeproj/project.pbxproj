@@ -86,6 +86,12 @@
 		7B04AEBF2FCDDD1700DAEA40 /* LazyFloatingItemList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B04AEBD2FCDDD1700DAEA40 /* LazyFloatingItemList.swift */; };
 		7B04AEF12FCDDD1700DAEA40 /* FaceMatcherPromptDialog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B04AEF02FCDDD1700DAEA40 /* FaceMatcherPromptDialog.swift */; };
 		7B04AEF22FCDDD1700DAEA40 /* FaceMatcherPromptDialog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B04AEF02FCDDD1700DAEA40 /* FaceMatcherPromptDialog.swift */; };
+		C0A5E2022FCDDD1700DAEA40 /* CborViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A5E2012FCDDD1700DAEA40 /* CborViewer.swift */; };
+		C0A5E2032FCDDD1700DAEA40 /* CborViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A5E2012FCDDD1700DAEA40 /* CborViewer.swift */; };
+		C0A5E2052FCDDD1700DAEA40 /* JsonViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A5E2042FCDDD1700DAEA40 /* JsonViewer.swift */; };
+		C0A5E2062FCDDD1700DAEA40 /* JsonViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A5E2042FCDDD1700DAEA40 /* JsonViewer.swift */; };
+		C0A5E2082FCDDD1700DAEA40 /* JwtViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A5E2072FCDDD1700DAEA40 /* JwtViewer.swift */; };
+		C0A5E2092FCDDD1700DAEA40 /* JwtViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A5E2072FCDDD1700DAEA40 /* JwtViewer.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -155,6 +161,9 @@
 		7B04AEBC2FCDDD1700DAEA40 /* DocumentProvisioningHandlerExt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentProvisioningHandlerExt.swift; sourceTree = "<group>"; };
 		7B04AEBD2FCDDD1700DAEA40 /* LazyFloatingItemList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LazyFloatingItemList.swift; sourceTree = "<group>"; };
 		7B04AEF02FCDDD1700DAEA40 /* FaceMatcherPromptDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceMatcherPromptDialog.swift; sourceTree = "<group>"; };
+		C0A5E2012FCDDD1700DAEA40 /* CborViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CborViewer.swift; sourceTree = "<group>"; };
+		C0A5E2042FCDDD1700DAEA40 /* JsonViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JsonViewer.swift; sourceTree = "<group>"; };
+		C0A5E2072FCDDD1700DAEA40 /* JwtViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JwtViewer.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -281,6 +290,9 @@
 				7B04AEBC2FCDDD1700DAEA40 /* DocumentProvisioningHandlerExt.swift */,
 				7B04AEBD2FCDDD1700DAEA40 /* LazyFloatingItemList.swift */,
 				7B04AEF02FCDDD1700DAEA40 /* FaceMatcherPromptDialog.swift */,
+				C0A5E2012FCDDD1700DAEA40 /* CborViewer.swift */,
+				C0A5E2042FCDDD1700DAEA40 /* JsonViewer.swift */,
+				C0A5E2072FCDDD1700DAEA40 /* JwtViewer.swift */,
 			);
 			name = swift;
 			path = "../../multipaz-swiftui/src/iosMain/swift";
@@ -480,6 +492,9 @@
 				7B04AEBB2FCDDD1700DAEA40 /* DocumentProvisioningHandlerExt.swift in Sources */,
 				7B04AEBE2FCDDD1700DAEA40 /* LazyFloatingItemList.swift in Sources */,
 				7B04AEF22FCDDD1700DAEA40 /* FaceMatcherPromptDialog.swift in Sources */,
+				C0A5E2032FCDDD1700DAEA40 /* CborViewer.swift in Sources */,
+				C0A5E2062FCDDD1700DAEA40 /* JsonViewer.swift in Sources */,
+				C0A5E2092FCDDD1700DAEA40 /* JwtViewer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -525,6 +540,9 @@
 				7B04AEBA2FCDDD1700DAEA40 /* DocumentProvisioningHandlerExt.swift in Sources */,
 				7B04AEBF2FCDDD1700DAEA40 /* LazyFloatingItemList.swift in Sources */,
 				7B04AEF12FCDDD1700DAEA40 /* FaceMatcherPromptDialog.swift in Sources */,
+				C0A5E2022FCDDD1700DAEA40 /* CborViewer.swift in Sources */,
+				C0A5E2052FCDDD1700DAEA40 /* JsonViewer.swift in Sources */,
+				C0A5E2082FCDDD1700DAEA40 /* JwtViewer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

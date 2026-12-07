@@ -17,7 +17,9 @@ import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.Uint
 import org.multipaz.cbor.annotation.CborSerializable
 import org.multipaz.cbor.putCborMap
+import org.multipaz.cose.Cose
 import org.multipaz.crypto.AsymmetricKey
+import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.X509Cert
 import org.multipaz.webtoken.WebTokenCheck
 import org.multipaz.webtoken.buildJwt
@@ -26,6 +28,7 @@ import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toNumericDateInstant
 import org.multipaz.util.zlibInflate
 import org.multipaz.webtoken.buildCwt
 import org.multipaz.webtoken.validateCwt
@@ -188,6 +191,10 @@ class CompressedStatusList(
             if (parts.size != 3) {
                 throw InvalidRequestException("Status List: invalid")
             }
+            val header = Json.parseToJsonElementBounded(
+                parts[0].fromBase64Url().decodeToString()
+            ).jsonObject
+            JsonWebSignature.validateCriticalHeaders(header)
             val body = Json.parseToJsonElementBounded(
                 parts[1].fromBase64Url().decodeToString()
             ).jsonObject
@@ -199,9 +206,11 @@ class CompressedStatusList(
             fetchedAt: Instant = Clock.System.now(),
         ): CompressedStatusList {
             val exp = body["exp"]?.let { element ->
-                val epochSec = element.jsonPrimitive.longOrNull
-                    ?: throw IllegalArgumentException("Status List: 'exp' must be a number")
-                Instant.fromEpochSeconds(epochSec)
+                try {
+                    element.toNumericDateInstant("exp")
+                } catch (e: IllegalStateException) {
+                    throw IllegalArgumentException("Status List: ${e.message}", e)
+                }
             }
             val ttlExpiration = body["ttl"]?.let { element ->
                 val ttlSeconds = element.jsonPrimitive.longOrNull
@@ -293,8 +302,11 @@ class CompressedStatusList(
                 cbor
             }
             val sign1 = unwrapped.asCoseSign1
+            Cose.validateCriticalHeaders(sign1.protectedHeaders, sign1.unprotectedHeaders)
 
-            val body = Cbor.decode(sign1.payload!!) as? CborMap
+            val payload = sign1.payload
+                ?: throw IllegalArgumentException("Status List: missing payload")
+            val body = Cbor.decode(payload) as? CborMap
                 ?: throw IllegalArgumentException("Status List: not a valid CWT")
 
             return fromCborMap(body, fetchedAt)

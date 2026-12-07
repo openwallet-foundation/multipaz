@@ -680,11 +680,14 @@ suspend fun mdocPresentment(
     onWaitingForUserInput: () -> Unit = {},
     onDocumentsInFocus: (documents: List<Document>) -> Unit
 ): Iso18013Response {
+    val effectiveKeyAgreementPossible = eReaderKey?.curve?.let { readerCurve ->
+        keyAgreementPossible.filter { it == readerCurve }
+    } ?: emptyList()
     val consentStartTime = Clock.System.now()
     val selection = mdocPresentmentObtainConsent(
         deviceRequest = deviceRequest,
         source = source,
-        keyAgreementPossible = keyAgreementPossible,
+        keyAgreementPossible = effectiveKeyAgreementPossible,
         requesterAppId = requesterAppId,
         requesterOrigin = requesterOrigin,
         preselectedDocuments = preselectedDocuments,

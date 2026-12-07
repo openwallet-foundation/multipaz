@@ -560,10 +560,14 @@ std::unique_ptr<Item> Map::clone() const {
 }
 
 std::unique_ptr<Item> SemanticTag::clone() const {
+    if (!mTaggedItem) {
+        return std::unique_ptr<SemanticTag>(new SemanticTag(mValue));
+    }
     return std::make_unique<SemanticTag>(mValue, mTaggedItem->clone());
 }
 
 uint8_t* SemanticTag::encode(uint8_t* pos, const uint8_t* end) const {
+    if (!mTaggedItem) return nullptr;
     // Can't use the encodeHeader() method that calls type() to get the major type, since that will
     // return the tagged Item's type.
     pos = ::cppbor::encodeHeader(kMajorType, mValue, pos, end);
@@ -572,6 +576,7 @@ uint8_t* SemanticTag::encode(uint8_t* pos, const uint8_t* end) const {
 }
 
 void SemanticTag::encode(EncodeCallback encodeCallback) const {
+    if (!mTaggedItem) return;
     // Can't use the encodeHeader() method that calls type() to get the major type, since that will
     // return the tagged Item's type.
     ::cppbor::encodeHeader(kMajorType, mValue, encodeCallback);

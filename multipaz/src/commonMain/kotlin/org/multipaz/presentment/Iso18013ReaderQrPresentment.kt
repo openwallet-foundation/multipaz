@@ -205,7 +205,7 @@ suspend fun Iso18013ReaderQrPresentment(
             transport = createdTransport,
             engagementParams = engagementParamsFlow,
             source = source,
-            keyAgreementPossible = supportedCurves,
+            keyAgreementPossible = listOf(eReaderKey.curve),
             preselectedDocuments = preselectedDocuments,
             insertSequenceNumbers = false,
             timeout = timeout,

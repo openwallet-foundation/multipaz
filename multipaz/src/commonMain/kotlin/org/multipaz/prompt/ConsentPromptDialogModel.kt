@@ -41,7 +41,8 @@ class ConsentPromptDialogModel():
      *   for the active selection.
      * @param classifySimpleConsentFn a function used to evaluate whether the request qualifies for a
      *   combined simple consent and biometric authentication prompt.
-     * @param platformConsentOptions optional [PlatformConsentOptions] with platform-specific consent options.
+     * @param consentOptions optional [ConsentOptions] controlling the behavior and presentation of
+     *   the consent prompt.
      */
     class ConsentPromptRequest(
         val requester: Requester,
@@ -54,6 +55,6 @@ class ConsentPromptDialogModel():
         val classifyPurposesFn: ClassifyPurposesFn = ::defaultClassifyPurposes,
         val classifyRiskFn: ClassifyRiskFn = ::defaultClassifyRisk,
         val classifySimpleConsentFn: ClassifySimpleConsentFn = ::defaultClassifySimpleConsent,
-        val platformConsentOptions: PlatformConsentOptions? = null,
+        val consentOptions: ConsentOptions = ConsentOptions.Default,
     )
 }

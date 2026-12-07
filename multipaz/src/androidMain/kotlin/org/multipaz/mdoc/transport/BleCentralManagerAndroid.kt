@@ -17,11 +17,12 @@ import android.bluetooth.le.ScanSettings
 import android.os.Build
 import android.os.ParcelUuid
 import androidx.annotation.RequiresApi
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
@@ -33,6 +34,12 @@ import org.multipaz.util.UUID
 import org.multipaz.util.fromJavaUuid
 import org.multipaz.util.toJavaUuid
 import kotlin.time.Duration.Companion.seconds
+
+internal val androidL2capDeferredCloseCoordinator = DeferredCloseCoordinator(
+    tag = "BleHalAndroid",
+    delayDuration = 2.seconds,
+    scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+)
 
 internal fun createBleCentralManagerAndroid(): BleCentralManager =
     BleCentralManagerImpl(
@@ -66,10 +73,6 @@ internal class BleCentralHalAndroid : BleCentralHal {
         private const val TAG = "BleCentralHalAndroid"
         private val CLIENT_CHARACTERISTIC_CONFIG_UUID =
             UUID.fromString("00002902-0000-1000-8000-00805f9b34fb").toJavaUuid()
-
-        @Volatile
-        private var deferredCloseJob: Job? = null
-        private var deferredCloseSocket: BluetoothSocket? = null
     }
 
     private lateinit var callback: BleCentralHal.Callback
@@ -83,28 +86,14 @@ internal class BleCentralHalAndroid : BleCentralHal {
     private val characteristicsByUuid = mutableMapOf<UUID, BluetoothGattCharacteristic>()
     private var l2capSocket: BluetoothSocket? = null
     private var l2capConnectJob: Job? = null
+    @Volatile
+    private var closed = false
 
     init {
         if (bluetoothManager.adapter == null) {
             throw IllegalStateException("Bluetooth is not available on this device")
         }
-        if (deferredCloseJob != null) {
-            Logger.i(TAG, "Closing deferred L2CAP socket (via init)")
-            try {
-                deferredCloseSocket?.close()
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Logger.e(TAG, "Error closing L2CAP socket (via init)", e)
-            }
-            deferredCloseSocket = null
-            try {
-                deferredCloseJob?.cancel()
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Logger.e(TAG, "Error canceling deferred closing job (via init)", e)
-            }
-            deferredCloseJob = null
-        }
+        androidL2capDeferredCloseCoordinator.flushNow("init")
     }
 
     override val isConnected: Boolean
@@ -519,12 +508,21 @@ internal class BleCentralHalAndroid : BleCentralHal {
     @RequiresApi(api = Build.VERSION_CODES.Q)
     private fun connectL2capQ(psm: Int) {
         val dev = checkNotNull(device) { "device is null" }
+        androidL2capDeferredCloseCoordinator.flushNow("connectL2cap")
         try {
             val socket = dev.createInsecureL2capChannel(psm)
             l2capSocket = socket
             l2capConnectJob = CoroutineScope(Dispatchers.IO).launch {
                 try {
                     socket.connect()
+                    if (closed) {
+                        try {
+                            socket.close()
+                        } catch (e: IOException) {
+                            Logger.w(TAG, "Error closing late L2CAP socket", e)
+                        }
+                        return@launch
+                    }
                     callback.onL2capConnected(BluetoothSocketL2capChannel(socket), null)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
@@ -548,6 +546,10 @@ internal class BleCentralHalAndroid : BleCentralHal {
     }
 
     override fun close() {
+        if (closed) {
+            return
+        }
+        closed = true
         Logger.d(TAG, "close()")
         bluetoothManager.adapter.bluetoothLeScanner?.stopScan(scanCallback)
         gatt?.disconnect()
@@ -557,19 +559,9 @@ internal class BleCentralHalAndroid : BleCentralHal {
         configuredViaPeripheralAddress = false
         l2capConnectJob?.cancel()
         l2capConnectJob = null
-        l2capSocket?.let {
-            deferredCloseSocket = it
-            deferredCloseJob = CoroutineScope(Dispatchers.IO).launch {
-                delay(2.seconds)
-                Logger.i(TAG, "Closing deferred L2CAP socket (via delay)")
-                try {
-                    deferredCloseSocket?.close()
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    Logger.e(TAG, "Error closing L2CAP socket (via delay)", e)
-                }
-                deferredCloseSocket = null
-                deferredCloseJob = null
+        l2capSocket?.let { socket ->
+            androidL2capDeferredCloseCoordinator.scheduleDeferredClose {
+                socket.close()
             }
         }
         l2capSocket = null

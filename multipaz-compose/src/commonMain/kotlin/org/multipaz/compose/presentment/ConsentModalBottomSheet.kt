@@ -26,6 +26,7 @@ import org.multipaz.document.Document
 import org.multipaz.presentment.PresentmentData
 import org.multipaz.presentment.PresentmentSelection
 import org.multipaz.presentment.RequesterHistory
+import org.multipaz.prompt.ConsentOptions
 import org.multipaz.prompt.PlatformConsentOptions
 import org.multipaz.prompt.TransactionDataRendererRepository
 import org.multipaz.request.Requester
@@ -53,7 +54,8 @@ import org.multipaz.request.TrustedRequesterIdentity
  *   for the active selection.
  * @param classifySimpleConsentFn a function used to evaluate whether the request qualifies for a
  *   combined simple consent and biometric authentication prompt.
- * @param platformConsentOptions optional [PlatformConsentOptions] with platform-specific consent options.
+ * @param consentOptions optional [ConsentOptions] controlling the behavior and presentation of
+ *   the consent prompt.
  * @param onDocumentsInFocus called with the documents currently selected for the user, including when
  *   first shown. If the user selects a different set of documents in the prompt, this will be called again.
  * @param onConfirm called when the user presses the "Continue" button, returns the user's selection.
@@ -74,7 +76,7 @@ fun ConsentModalBottomSheet(
     classifyPurposesFn: ClassifyPurposesFn = ::defaultClassifyPurposes,
     classifyRiskFn: ClassifyRiskFn = ::defaultClassifyRisk,
     classifySimpleConsentFn: ClassifySimpleConsentFn = ::defaultClassifySimpleConsent,
-    platformConsentOptions: PlatformConsentOptions? = null,
+    consentOptions: ConsentOptions = ConsentOptions.Default,
     onDocumentsInFocus: (documents: List<Document>) -> Unit,
     onConfirm: (selection: PresentmentSelection) -> Unit,
     onCancel: () -> Unit = {},
@@ -85,9 +87,9 @@ fun ConsentModalBottomSheet(
         presentmentData,
         preselectedDocuments,
         classifySimpleConsentFn,
-        platformConsentOptions,
+        consentOptions.platformSpecific,
     ) {
-        if (shouldShowOnBiometricPrompt(platformConsentOptions)) {
+        if (shouldShowOnBiometricPrompt(consentOptions.platformSpecific)) {
             classifySimpleConsentFn(
                 requester,
                 trustedRequesterIdentity,
@@ -103,7 +105,7 @@ fun ConsentModalBottomSheet(
         trustedRequesterIdentity,
         presentmentData,
         preselectedDocuments,
-        platformConsentOptions,
+        consentOptions.platformSpecific,
     ) {
         mutableStateOf(false)
     }
@@ -148,6 +150,7 @@ fun ConsentModalBottomSheet(
             requesterHistory = requesterHistory,
             classifyPurposesFn = classifyPurposesFn,
             classifyRiskFn = classifyRiskFn,
+            consentOptions = consentOptions,
             onDocumentsInFocus = onDocumentsInFocus,
             onConfirm = onConfirm,
             onCancel = {

@@ -58,10 +58,12 @@ static bool hasCredentialOffer(cJSON* request, const std::vector<std::string>& p
 }
 
 extern "C" void issuance_matcher(void) {
-    uint32_t optionsSize;
+    uint32_t optionsSize = 0;
     ::GetCredentialsSize(&optionsSize);
     std::vector<uint8_t> options(optionsSize);
-    ::ReadCredentialsBuffer(options.data(), 0, optionsSize);
+    if (optionsSize > 0) {
+        ::ReadCredentialsBuffer(options.data(), 0, optionsSize);
+    }
     auto [item, pos, message] = cppbor::parse(options.data(), options.size());
     if (item == nullptr || item->asMap() == nullptr) {
         LOG("Error parsing creation options: %s", message.c_str());
@@ -89,11 +91,16 @@ extern "C" void issuance_matcher(void) {
         return;
     }
 
-    uint32_t dcRequestSize;
+    uint32_t dcRequestSize = 0;
     ::GetRequestSize(&dcRequestSize);
-    std::vector<char> dcRequestBlob(dcRequestSize + 1, 0);
-    ::GetRequestBuffer(dcRequestBlob.data());
-    cJSON* dcRequestJson = cJSON_Parse(dcRequestBlob.data());
+    if (dcRequestSize == UINT32_MAX) {
+        return;
+    }
+    std::vector<char> dcRequestBlob(static_cast<size_t>(dcRequestSize) + 1, 0);
+    if (dcRequestSize > 0) {
+        ::GetRequestBuffer(dcRequestBlob.data());
+    }
+    cJSON* dcRequestJson = cJSON_ParseWithLength(dcRequestBlob.data(), dcRequestSize);
     if (dcRequestJson == nullptr) {
         LOG("Error parsing request");
         return;

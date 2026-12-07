@@ -10,6 +10,7 @@ class ViewModel {
 
     var path: [Destination] = []
     var useTransactionDataRenderers: Bool = false
+    var showRequestInDetails: Bool = false
     private let swiftTestAppTransactionDataRenderers = makeSwiftTestAppTransactionDataRenderers()
 
     /// The renderers the consent prompt uses for transaction data, or `nil` for the built-in rendering.
@@ -462,7 +463,8 @@ class ViewModel {
                     preselectedDocuments: preselectedDocuments,
                     onDocumentsInFocus: { documents in onDocumentsInFocus(documents) },
                     transactionDataRendererRepository: self.transactionDataRendererRepository,
-                    requesterHistory: self.requesterHistory
+                    requesterHistory: self.requesterHistory,
+                    consentOptions: ConsentOptions(showRequestInDetails: self.showRequestInDetails)
                 )
             },
             preferSignatureToKeyAgreement: false,

@@ -51,6 +51,7 @@ import org.multipaz.presentment.PresentmentCannotSatisfyRequestException
 import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.PresentmentCredentialMatchSourceOpenID4VP
 import org.multipaz.presentment.PresentmentData
+import org.multipaz.presentment.PresentmentRequest
 import org.multipaz.presentment.PresentmentSource
 import org.multipaz.presentment.PresentmentUnlockReason
 import org.multipaz.presentment.TransactionData
@@ -262,6 +263,9 @@ object OpenID4VP {
      * @param onDocumentsInFocus called with the documents currently selected for the user, including
      *   when first shown or when the user changes selection.
      * @param random source of randomness used for response encryption nonce generation.
+     * @param requestJwt optional signed request JWS (compact JWS or JWS JSON Serialization)
+     *   attached to [PresentmentRequest.OpenID4VP.requestJwt] for developer inspection, or `null`
+     *   for unsigned requests.
      * @return the generated response according to OpenID4VP Section 8 Response.
      * @throws IllegalArgumentException if [request] or [requesterIdentities] violates OpenID4VP 1.0
      *   parameters for [expectedResponseMode], including invalid/mismatched `response_mode`,
@@ -293,7 +297,8 @@ object OpenID4VP {
         requesterIdentities: List<RequesterIdentity>,
         expectedResponseMode: ResponseMode,
         onDocumentsInFocus: (documents: List<Document>) -> Unit = {},
-        random: Random = Crypto.secureRandom
+        random: Random = Crypto.secureRandom,
+        requestJwt: String? = null,
     ): OpenID4VPResponse {
         Logger.dJson(TAG, "request", request)
 
@@ -402,6 +407,11 @@ object OpenID4VP {
                 requesterIdentities = requesterIdentities,
                 appId = appId,
                 origin = origin,
+            ).copy(
+                request = PresentmentRequest.OpenID4VP(
+                    request = request,
+                    requestJwt = requestJwt,
+                )
             )
         } catch (e: DcqlCredentialQueryException) {
             throw PresentmentCannotSatisfyRequestException("Unable to satisfy the request", e)

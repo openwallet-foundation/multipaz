@@ -31,6 +31,7 @@ import platform.CoreBluetooth.CBUUID
 import platform.Foundation.NSArray
 import platform.Foundation.NSError
 import platform.darwin.NSObject
+import kotlin.concurrent.Volatile
 
 internal fun createBlePeripheralManagerIos(): BlePeripheralManager =
     BlePeripheralManagerImpl(
@@ -54,6 +55,8 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
     private var pendingNotifyPair: Pair<UUID, ByteArray>? = null
     private var publishedL2capPsm: Int? = null
     private var activeL2capChannel: CoreBluetoothL2capChannel? = null
+    @Volatile
+    private var closed = false
 
     private val peripheralManagerDelegate = object : NSObject(), CBPeripheralManagerDelegateProtocol {
         override fun peripheralManagerDidUpdateState(peripheral: CBPeripheralManager) {
@@ -150,6 +153,10 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
                 Logger.w(TAG, "peripheralManager didOpenL2CAPChannel error=$error")
             } else {
                 val channel = CoreBluetoothL2capChannel(didOpenL2CAPChannel)
+                if (closed) {
+                    channel.close()
+                    return
+                }
                 activeL2capChannel = channel
                 callback.onL2capClientConnected(channel)
             }
@@ -157,6 +164,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
     }
 
     init {
+        iosL2capDeferredCloseCoordinator.flushNow("init")
         peripheralManager = CBPeripheralManager(
             delegate = peripheralManagerDelegate,
             queue = null,
@@ -294,18 +302,34 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
     }
 
     override fun close() {
+        if (closed) {
+            return
+        }
+        closed = true
         connectedCentral = null
         pendingReadRequests.clear()
         pendingNotifyPair = null
-        publishedL2capPsm?.let {
-            peripheralManager.unpublishL2CAPChannel(it.toUShort())
-        }
-        publishedL2capPsm = null
         peripheralManager.stopAdvertising()
-        peripheralManager.removeAllServices()
-        service = null
         peripheralManager.delegate = null
-        activeL2capChannel?.close()
+        val pm = peripheralManager
+        val psm = publishedL2capPsm
+        val ch = activeL2capChannel
+        publishedL2capPsm = null
+        service = null
         activeL2capChannel = null
+        if (ch != null) {
+            iosL2capDeferredCloseCoordinator.scheduleDeferredClose {
+                ch.close()
+                psm?.let {
+                    pm.unpublishL2CAPChannel(it.toUShort())
+                }
+                pm.removeAllServices()
+            }
+        } else {
+            psm?.let {
+                pm.unpublishL2CAPChannel(it.toUShort())
+            }
+            pm.removeAllServices()
+        }
     }
 }

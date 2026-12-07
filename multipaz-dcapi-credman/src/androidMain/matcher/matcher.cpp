@@ -29,6 +29,9 @@ extern "C" void matcher(void) {
 
     uint32_t dcRequestSize = 0;
     ::GetRequestSize(&dcRequestSize);
+    if (dcRequestSize == UINT32_MAX) {
+        return;
+    }
     char* dcRequestBlob = (char*) malloc(static_cast<size_t>(dcRequestSize) + 1);
     if (dcRequestBlob == nullptr) {
         return;

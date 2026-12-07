@@ -17,6 +17,7 @@ import org.multipaz.cbor.toDataItem
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.cose.CoseSign1
+import org.multipaz.cose.toCoseLabel
 import org.multipaz.credential.SecureAreaBoundCredential
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
@@ -1677,5 +1678,34 @@ class MpzPassTest {
         val remainingCreds = updatedDoc.getCredentials()
         assertEquals(1, remainingCreds.size)
         assertEquals(v2Cred.identifier, remainingCreds.single().identifier)
+
+        // COSE crit header must be rejected whether signature verification is enabled or disabled
+        val signedDataItem = basePass.copy(version = 1).toDataItem(
+            signingKey = AsymmetricKey.anonymous(leafKey1),
+            issuerCertificateChain = chain1,
+        ).asArray
+        val origCose = CoseSign1.fromDataItem(signedDataItem[1].asTagged)
+        val critCose = Cose.coseSign1Sign(
+            signingKey = AsymmetricKey.anonymous(leafKey1),
+            message = origCose.payload!!,
+            includeMessageInPayload = true,
+            protectedHeaders = origCose.protectedHeaders + mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },
+                (-65537L).toCoseLabel to true.toDataItem(),
+            ),
+            unprotectedHeaders = origCose.unprotectedHeaders,
+        )
+        val critPassDataItem = buildCborArray {
+            add(signedDataItem[0])
+            add(Tagged(Tagged.COSE_SIGN1, critCose.toDataItem()))
+        }
+        val errVerified = assertFailsWith<IllegalArgumentException> {
+            MpzPass.fromDataItem(critPassDataItem, disableSignatureVerification = false)
+        }
+        assertTrue(errVerified.message!!.contains("crit"))
+        val errUnverified = assertFailsWith<IllegalArgumentException> {
+            MpzPass.fromDataItem(critPassDataItem, disableSignatureVerification = true)
+        }
+        assertTrue(errUnverified.message!!.contains("crit"))
     }
 }

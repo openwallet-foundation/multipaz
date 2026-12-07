@@ -16,6 +16,8 @@
 
 #include "cppbor_parse.h"
 
+#include <cinttypes>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <stack>
@@ -30,18 +32,18 @@ namespace {
 
 const unsigned kMaxParseDepth = 100;
 
-std::string insufficientLengthString(size_t bytesNeeded, size_t bytesAvail,
+std::string insufficientLengthString(uint64_t bytesNeeded, size_t bytesAvail,
                                      const std::string& type) {
     char buf[1024];
-    snprintf(buf, sizeof(buf), "Need %zu byte(s) for %s, have %zu.", bytesNeeded, type.c_str(),
-             bytesAvail);
+    snprintf(buf, sizeof(buf), "Need %" PRIu64 " byte(s) for %s, have %zu.", bytesNeeded,
+             type.c_str(), bytesAvail);
     return std::string(buf);
 }
 
 template <typename T, typename = std::enable_if_t<std::is_unsigned_v<T>>>
 std::tuple<bool, uint64_t, const uint8_t*> parseLength(const uint8_t* pos, const uint8_t* end,
                                                        ParseClient* parseClient) {
-    if (pos + sizeof(T) > end) {
+    if (static_cast<size_t>(end - pos) < sizeof(T)) {
         parseClient->error(pos - 1, insufficientLengthString(sizeof(T), end - pos, "length field"));
         return {false, 0, pos};
     }
@@ -146,15 +148,17 @@ std::tuple<const uint8_t*, ParseClient*> handleString(uint64_t length, const uin
                                                       const uint8_t* valueBegin, const uint8_t* end,
                                                       const std::string& errLabel,
                                                       ParseClient* parseClient) {
-    ssize_t signed_length = static_cast<ssize_t>(length);
-    if (end - valueBegin < signed_length || signed_length < 0) {
-        parseClient->error(hdrBegin, insufficientLengthString(length, end - valueBegin, errLabel));
+    uint64_t avail = static_cast<uint64_t>(end - valueBegin);
+    if (length > avail) {
+        parseClient->error(hdrBegin,
+                           insufficientLengthString(length, static_cast<size_t>(avail), errLabel));
         return {hdrBegin, nullptr /* end parsing */};
     }
 
-    std::unique_ptr<Item> item = std::make_unique<T>(valueBegin, valueBegin + length);
-    return {valueBegin + length,
-            parseClient->item(item, hdrBegin, valueBegin, valueBegin + length)};
+    size_t len = static_cast<size_t>(length);
+    std::unique_ptr<Item> item = std::make_unique<T>(valueBegin, valueBegin + len);
+    return {valueBegin + len,
+            parseClient->item(item, hdrBegin, valueBegin, valueBegin + len)};
 }
 
 class IncompleteItem {
@@ -168,11 +172,11 @@ class IncompleteItem {
 
 class IncompleteArray : public Array, public IncompleteItem {
   public:
-    explicit IncompleteArray(size_t size) : mSize(size) {}
+    IncompleteArray(size_t size, bool isIndefinite) : mSize(size), mIsIndefinite(isIndefinite) {}
 
     // If the "complete" size is known, return it, otherwise return the current size.
     size_t size() const override {
-        return mSize == SIZE_MAX ? Array::size() : mSize;
+        return mIsIndefinite ? Array::size() : mSize;
     }
 
     void add(std::unique_ptr<Item> item) override {
@@ -187,15 +191,16 @@ class IncompleteArray : public Array, public IncompleteItem {
 
   private:
     size_t mSize;
+    bool mIsIndefinite;
 };
 
 class IncompleteMap : public Map, public IncompleteItem {
   public:
-    explicit IncompleteMap(size_t size) : mSize(size) {}
+    IncompleteMap(size_t size, bool isIndefinite) : mSize(size), mIsIndefinite(isIndefinite) {}
 
     // If the "complete" size is known, return it, otherwise return the current size.
     size_t size() const override {
-        return mSize == SIZE_MAX ? Map::size() : mSize;
+        return mIsIndefinite ? Map::size() : mSize;
     }
 
     void add(std::unique_ptr<Item> item) override {
@@ -213,6 +218,7 @@ class IncompleteMap : public Map, public IncompleteItem {
   private:
     std::unique_ptr<Item> mKeyHeldForAdding;
     size_t mSize;
+    bool mIsIndefinite;
 };
 
 class IncompleteSemanticTag : public SemanticTag, public IncompleteItem {
@@ -253,38 +259,57 @@ IncompleteItem* IncompleteItem::cast(Item* item) {
     return nullptr;
 }
 
-std::tuple<const uint8_t*, ParseClient*> handleEntries(size_t entryCount, const uint8_t* hdrBegin,
+std::tuple<const uint8_t*, ParseClient*> handleEntries(size_t entryCount, bool isIndefinite,
+                                                       bool isMap, const uint8_t* hdrBegin,
                                                        const uint8_t* pos, const uint8_t* end,
                                                        const std::string& typeName, bool emitViews,
                                                        ParseClient* parseClient, unsigned depth) {
-    while (entryCount > 0) {
-        --entryCount;
-        if (pos == end) {
-            parseClient->error(hdrBegin, "Not enough entries for " + typeName + ".");
-            return {hdrBegin, nullptr /* end parsing */};
+    if (isIndefinite) {
+        size_t entriesRead = 0;
+        while (true) {
+            if (pos == end) {
+                parseClient->error(hdrBegin, "Not enough entries for " + typeName + ".");
+                return {hdrBegin, nullptr /* end parsing */};
+            }
+            if (*pos == 0xFF) {
+                if (isMap && (entriesRead % 2 != 0)) {
+                    parseClient->error(pos, "Unexpected break stop code in map with missing value.");
+                    return {hdrBegin, nullptr /* end parsing */};
+                }
+                // Next character is the "break" Stop Code
+                ++pos;
+                break;
+            }
+            std::tie(pos, parseClient) = parseRecursively(pos, end, emitViews, parseClient, depth + 1);
+            if (!parseClient) return {hdrBegin, nullptr};
+            ++entriesRead;
         }
-        if (*pos == 0xFF) {
-            // Next character is the "break" Stop Code
-            ++pos;
-            break;
+    } else {
+        while (entryCount > 0) {
+            --entryCount;
+            if (pos == end) {
+                parseClient->error(hdrBegin, "Not enough entries for " + typeName + ".");
+                return {hdrBegin, nullptr /* end parsing */};
+            }
+            std::tie(pos, parseClient) = parseRecursively(pos, end, emitViews, parseClient, depth + 1);
+            if (!parseClient) return {hdrBegin, nullptr};
         }
-        std::tie(pos, parseClient) = parseRecursively(pos, end, emitViews, parseClient, depth + 1);
-        if (!parseClient) return {hdrBegin, nullptr};
     }
     return {pos, parseClient};
 }
 
 std::tuple<const uint8_t*, ParseClient*> handleCompound(
-        std::unique_ptr<Item> item, uint64_t entryCount, const uint8_t* hdrBegin,
-        const uint8_t* valueBegin, const uint8_t* end, const std::string& typeName, bool emitViews,
-        ParseClient* parseClient, unsigned depth) {
+        std::unique_ptr<Item> item, size_t entryCount, bool isIndefinite, bool isMap,
+        const uint8_t* hdrBegin, const uint8_t* valueBegin, const uint8_t* end,
+        const std::string& typeName, bool emitViews, ParseClient* parseClient, unsigned depth) {
     parseClient =
             parseClient->item(item, hdrBegin, valueBegin, valueBegin /* don't know the end yet */);
     if (!parseClient) return {hdrBegin, nullptr};
 
     const uint8_t* pos;
-    std::tie(pos, parseClient) = handleEntries(entryCount, hdrBegin, valueBegin, end, typeName,
-                                               emitViews, parseClient, depth);
+    std::tie(pos, parseClient) = handleEntries(entryCount, isIndefinite, isMap, hdrBegin,
+                                               valueBegin, end, typeName, emitViews, parseClient,
+                                               depth);
     if (!parseClient) return {hdrBegin, nullptr};
 
     return {pos, parseClient->itemEnd(item, hdrBegin, valueBegin, pos)};
@@ -293,7 +318,7 @@ std::tuple<const uint8_t*, ParseClient*> handleCompound(
 std::tuple<const uint8_t*, ParseClient*> parseRecursively(const uint8_t* begin, const uint8_t* end,
                                                           bool emitViews, ParseClient* parseClient,
                                                           unsigned depth) {
-    if (begin == end) {
+    if (begin >= end) {
         parseClient->error(
                 begin,
                 "Input buffer is empty. Begin and end cannot point to the same location.");
@@ -316,9 +341,10 @@ std::tuple<const uint8_t*, ParseClient*> parseRecursively(const uint8_t* begin, 
     ++pos;
 
     bool success = true;
-    uint64_t addlData;
+    bool isIndefinite = false;
+    uint64_t addlData = 0;
     if ((type == ARRAY || type == MAP) && tagInt == INDEFINITE_LENGTH) {
-        addlData = SIZE_MAX;
+        isIndefinite = true;
     } else if (tagInt < ONE_BYTE_LENGTH) {
         addlData = tagInt;
     } else if (tagInt > EIGHT_BYTE_LENGTH) {
@@ -373,17 +399,38 @@ std::tuple<const uint8_t*, ParseClient*> parseRecursively(const uint8_t* begin, 
                 return handleString<Tstr>(addlData, begin, pos, end, "text string", parseClient);
             }
 
-        case ARRAY:
-            return handleCompound(std::make_unique<IncompleteArray>(addlData), addlData, begin, pos,
-                                  end, "array", emitViews, parseClient, depth);
+        case ARRAY: {
+            if (!isIndefinite) {
+                uint64_t avail = static_cast<uint64_t>(end - pos);
+                if (addlData > avail) {
+                    parseClient->error(begin, "Not enough entries for array.");
+                    return {begin, nullptr};
+                }
+            }
+            size_t entryCount = isIndefinite ? 0 : static_cast<size_t>(addlData);
+            return handleCompound(std::make_unique<IncompleteArray>(entryCount, isIndefinite),
+                                  entryCount, isIndefinite, false /* isMap */, begin, pos, end,
+                                  "array", emitViews, parseClient, depth);
+        }
 
-        case MAP:
-            return handleCompound(std::make_unique<IncompleteMap>(addlData), addlData * 2, begin,
-                                  pos, end, "map", emitViews, parseClient, depth);
+        case MAP: {
+            if (!isIndefinite) {
+                uint64_t avail = static_cast<uint64_t>(end - pos);
+                if (addlData > avail / 2) {
+                    parseClient->error(begin, "Not enough entries for map.");
+                    return {begin, nullptr};
+                }
+            }
+            size_t pairCount = isIndefinite ? 0 : static_cast<size_t>(addlData);
+            return handleCompound(std::make_unique<IncompleteMap>(pairCount, isIndefinite),
+                                  pairCount * 2, isIndefinite, true /* isMap */, begin, pos, end,
+                                  "map", emitViews, parseClient, depth);
+        }
 
         case SEMANTIC:
-            return handleCompound(std::make_unique<IncompleteSemanticTag>(addlData), 1, begin, pos,
-                                  end, "semantic", emitViews, parseClient, depth);
+            return handleCompound(std::make_unique<IncompleteSemanticTag>(addlData), 1,
+                                  false /* isIndefinite */, false /* isMap */, begin, pos, end,
+                                  "semantic", emitViews, parseClient, depth);
 
         case SIMPLE:
             switch (tagInt) {
