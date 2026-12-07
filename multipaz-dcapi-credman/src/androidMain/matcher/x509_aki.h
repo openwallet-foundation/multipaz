@@ -14,7 +14,7 @@ struct Asn1Element {
 };
 
 inline bool parseAsn1Tlv(const uint8_t* buf, size_t size, size_t& offset, Asn1Element& out) {
-    if (offset >= size) return false;
+    if (!buf || offset >= size) return false;
     out.tag = buf[offset++];
     if (offset >= size) return false;
     uint8_t lenByte = buf[offset++];
@@ -22,13 +22,13 @@ inline bool parseAsn1Tlv(const uint8_t* buf, size_t size, size_t& offset, Asn1El
         out.length = lenByte;
     } else {
         size_t numLenBytes = lenByte & 0x7F;
-        if (numLenBytes == 0 || numLenBytes > 4 || offset + numLenBytes > size) return false;
+        if (numLenBytes == 0 || numLenBytes > 4 || numLenBytes > size - offset) return false;
         out.length = 0;
         for (size_t i = 0; i < numLenBytes; ++i) {
             out.length = (out.length << 8) | buf[offset++];
         }
     }
-    if (offset + out.length > size) return false;
+    if (out.length > size - offset) return false;
     out.data = buf + offset;
     offset += out.length;
     return true;
@@ -36,6 +36,9 @@ inline bool parseAsn1Tlv(const uint8_t* buf, size_t size, size_t& offset, Asn1El
 
 // Extracts AuthorityKeyIdentifier (2.5.29.35) keyIdentifier value from a DER-encoded X.509 certificate.
 inline bool extractAkiFromDerCert(const uint8_t* certData, size_t certLen, std::vector<uint8_t>& outAki) {
+    if (!certData || certLen == 0) {
+        return false;
+    }
     size_t offset = 0;
     Asn1Element certSeq;
     if (!parseAsn1Tlv(certData, certLen, offset, certSeq) || certSeq.tag != 0x30) {

@@ -23,6 +23,8 @@ import org.multipaz.cbor.addCborArray
 import org.multipaz.cbor.addCborMap
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
+import org.multipaz.cbor.putCborArray
+import org.multipaz.cbor.putCborMap
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cbor.toDataItemFullDate
 import org.multipaz.crypto.Algorithm
@@ -6703,5 +6705,287 @@ class MatcherTest {
                 """.trimIndent().trim(),
             )
         )
+    }
+
+    @Test
+    fun testMatcher_Iso18013_malformedCbor_tagBreakAndOverflows() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+        harness.provisionStandardDocuments()
+        val credentialDatabase = Cbor.encode(
+            calculateCredentialDatabase(
+                appName = "Test App",
+                documentStore = harness.documentStore,
+                documentTypeRepository = harness.documentTypeRepository,
+                selectedProtocols = DigitalCredentialsCredman.create().supportedProtocols,
+            )
+        )
+
+        suspend fun runIsoDeviceRequest(deviceRequestBytes: ByteArray): String {
+            var result = runMatcher(
+                request = buildJsonObject {
+                    putJsonArray("requests") {
+                        addJsonObject {
+                            put("protocol", "org-iso-mdoc")
+                            putJsonObject("data") {
+                                put("deviceRequest", deviceRequestBytes.toBase64Url())
+                            }
+                        }
+                    }
+                }.toString().encodeToByteArray(),
+                credentialDatabase = credentialDatabase,
+            )
+            for (docId in harness.documentStore.listDocumentIds()) {
+                val doc = harness.documentStore.lookupDocument(docId)!!
+                result = result.replace(docId, "__${doc.displayName!!}__")
+            }
+            return result
+        }
+
+        fun wrapItemsRequest(itemsRequestBytes: ByteArray): ByteArray = Cbor.encode(
+            buildCborMap {
+                put("version", "1.0")
+                putCborArray("docRequests") {
+                    addCborMap {
+                        putTaggedEncodedCbor("itemsRequest", itemsRequestBytes)
+                    }
+                }
+            }
+        )
+
+        val malformedPayloads = listOf(
+            // GHSA-99m9-f8p8-p944 PoC 1: {"version": tag(24, break), "docRequests": []}
+            "a26776657273696f6ed818ff6b646f63526571756573747380".fromHex(),
+            // Top-level semantic tag followed by break
+            "d818ff".fromHex(),
+            // ItemsRequest with tag+break as nameSpaces map key
+            wrapItemsRequest(
+                "a267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1d818ffa16a676976656e5f6e616d65f4".fromHex()
+            ),
+            // ItemsRequest with tag+break as intent_to_retain value
+            wrapItemsRequest(
+                "a267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1716f72672e69736f2e31383031332e352e31a16a676976656e5f6e616d65d818ff".fromHex()
+            ),
+            // ItemsRequest with tag+break as dataElementIdentifierMapping key
+            wrapItemsRequest(
+                "a367646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1615fa162656cf46b72657175657374496e666fa1781c64617461456c656d656e744964656e7469666965724d617070696e67a1d818ff82716f72672e69736f2e31383031332e352e316a676976656e5f6e616d65".fromHex()
+            ),
+            // Odd-length indefinite map
+            "bf6776657273696f6eff".fromHex(),
+            // Break stop code inside definite-length array and definite-length map
+            "8201ff".fromHex(),
+            "a16161ff".fromHex(),
+            // 32-bit map entry count wrap (0x80000000 * 2) and 64-bit array/bstr length truncations
+            "ba80000000".fromHex(),
+            "9b0000000100000000".fromHex(),
+            "5b0000000100000000".fromHex(),
+        )
+        for (payload in malformedPayloads) {
+            Assert.assertEquals("", runIsoDeviceRequest(payload))
+        }
+
+        // Positive control: valid indefinite-length CBOR DeviceRequest still matches the mDL.
+        val validIndefiniteDeviceRequest =
+            "bf6776657273696f6e63312e306b646f6352657175657374739fbf6c6974656d7352657175657374d818584ca267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573bf716f72672e69736f2e31383031332e352e31bf6a676976656e5f6e616d65f4ffffffffff".fromHex()
+        Assert.assertEquals(
+            """
+                Set
+                  set_id 0 org-iso-mdoc
+                  SetEntry set_index 0
+                    cred_id 0 org-iso-mdoc __Driving License__
+                    Given name: Erika
+            """.trimIndent().trim() + "\n",
+            runIsoDeviceRequest(validIndefiniteDeviceRequest),
+        )
+    }
+
+    @Test
+    fun testMatcher_malformedDerAki32BitWrap() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+        val readerAki = ByteString(harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+        harness.provisionMdoc(
+            displayName = "Driving License",
+            docType = DrivingLicense.MDL_DOCTYPE,
+            data = mapOf(
+                DrivingLicense.MDL_NAMESPACE to listOf(
+                    "given_name" to Tstr("Erika"),
+                )
+            ),
+            readerIdentifiers = listOf(readerAki),
+        )
+        val credentialDatabase = Cbor.encode(
+            calculateCredentialDatabase(
+                appName = "Test App",
+                documentStore = harness.documentStore,
+                documentTypeRepository = harness.documentTypeRepository,
+                selectedProtocols = DigitalCredentialsCredman.create().supportedProtocols,
+            )
+        )
+
+        suspend fun runRawRequest(protocol: String, dataObj: JsonObject): String {
+            var result = runMatcher(
+                request = buildJsonObject {
+                    putJsonArray("requests") {
+                        addJsonObject {
+                            put("protocol", protocol)
+                            put("data", dataObj)
+                        }
+                    }
+                }.toString().encodeToByteArray(),
+                credentialDatabase = credentialDatabase,
+            )
+            for (docId in harness.documentStore.listDocumentIds()) {
+                val doc = harness.documentStore.lookupDocument(docId)!!
+                result = result.replace(docId, "__${doc.displayName!!}__")
+            }
+            return result
+        }
+
+        // GHSA-99m9-f8p8-p944 PoC 2: 11-byte DER SEQUENCE claiming length 0xffffffff (wraps on 32-bit)
+        val malformedDerCert = "3084ffffffff300b000100".fromHex()
+        val itemsRequestBytes = Cbor.encode(
+            buildCborMap {
+                put("docType", DrivingLicense.MDL_DOCTYPE)
+                putCborMap("nameSpaces") {
+                    putCborMap(DrivingLicense.MDL_NAMESPACE) {
+                        put("given_name", false)
+                    }
+                }
+            }
+        )
+
+        // 1. ISO 18013-5 readerAuth unprotected x5chain as single bstr
+        val isoReaderAuthBstr = Cbor.encode(
+            buildCborMap {
+                put("version", "1.0")
+                putCborArray("docRequests") {
+                    addCborMap {
+                        putTaggedEncodedCbor("itemsRequest", itemsRequestBytes)
+                        putCborArray("readerAuth") {
+                            add(byteArrayOf())
+                            addCborMap { put(33, malformedDerCert) }
+                            add(Simple.NULL)
+                            add(byteArrayOf())
+                        }
+                    }
+                }
+            }
+        )
+        Assert.assertEquals(
+            "",
+            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthBstr.toBase64Url()) })
+        )
+
+        // 2. ISO 18013-5 readerAuth unprotected x5chain as array of bstr
+        val isoReaderAuthArray = Cbor.encode(
+            buildCborMap {
+                put("version", "1.0")
+                putCborArray("docRequests") {
+                    addCborMap {
+                        putTaggedEncodedCbor("itemsRequest", itemsRequestBytes)
+                        putCborArray("readerAuth") {
+                            add(byteArrayOf())
+                            addCborMap {
+                                put(33, buildCborArray { add(malformedDerCert) })
+                            }
+                            add(Simple.NULL)
+                            add(byteArrayOf())
+                        }
+                    }
+                }
+            }
+        )
+        Assert.assertEquals(
+            "",
+            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthArray.toBase64Url()) })
+        )
+
+        // 3. ISO 18013-5 v1.1 readerAuthAll protected header x5chain
+        val protectedX5Chain = Cbor.encode(buildCborMap { put(33, malformedDerCert) })
+        val isoReaderAuthAll = Cbor.encode(
+            buildCborMap {
+                put("version", "1.1")
+                putCborArray("docRequests") {
+                    addCborMap {
+                        putTaggedEncodedCbor("itemsRequest", itemsRequestBytes)
+                    }
+                }
+                putCborArray("readerAuthAll") {
+                    addCborArray {
+                        add(protectedX5Chain)
+                        addCborMap {}
+                        add(Simple.NULL)
+                        add(byteArrayOf())
+                    }
+                }
+            }
+        )
+        Assert.assertEquals(
+            "",
+            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthAll.toBase64Url()) })
+        )
+
+        // 4. OpenID4VP signed and multisigned x5c headers
+        val malformedHeader = buildJsonObject {
+            put("alg", "ES256")
+            putJsonArray("x5c") { add(JsonPrimitive(malformedDerCert.toBase64Url())) }
+        }.toString().encodeToByteArray().toBase64Url()
+        val dcqlPayload = """
+            {
+              "nonce": "n-123",
+              "dcql_query": {
+                "credentials": [{
+                  "id": "mdl",
+                  "format": "mso_mdoc",
+                  "meta": { "doctype_value": "${DrivingLicense.MDL_DOCTYPE}" },
+                  "claims": [{ "path": ["${DrivingLicense.MDL_NAMESPACE}", "given_name"] }]
+                }]
+              }
+            }
+        """.trimIndent().encodeToByteArray().toBase64Url()
+        Assert.assertEquals(
+            "",
+            runRawRequest(
+                "openid4vp-v1-signed",
+                buildJsonObject { put("request", "$malformedHeader.$dcqlPayload.AAAA") }
+            )
+        )
+        Assert.assertEquals(
+            "",
+            runRawRequest(
+                "openid4vp-v1-multisigned",
+                buildJsonObject {
+                    put("payload", dcqlPayload)
+                    putJsonArray("signatures") {
+                        addJsonObject {
+                            put("protected", malformedHeader)
+                            put("signature", "AAAA")
+                        }
+                    }
+                }
+            )
+        )
+
+        // 5. Positive control: valid reader cert matching readerIdentifiers succeeds
+        val positiveControl = testMatcherDcql(
+            signRequest = true,
+            encryptionKey = null,
+            harnessInitializer = { h ->
+                val aki = ByteString(h.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+                h.provisionMdoc(
+                    displayName = "Driving License",
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    data = mapOf(
+                        DrivingLicense.MDL_NAMESPACE to listOf(
+                            "given_name" to Tstr("Erika"),
+                        )
+                    ),
+                    readerIdentifiers = listOf(aki),
+                )
+            },
+            dcql = mdlDcqlString,
+        )
+        Assert.assertTrue(positiveControl.contains("__Driving License__"))
     }
 }
