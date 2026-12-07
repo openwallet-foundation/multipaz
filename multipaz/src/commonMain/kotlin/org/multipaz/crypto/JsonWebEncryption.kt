@@ -13,6 +13,7 @@ import kotlinx.serialization.json.put
 import org.multipaz.securearea.KeyInvalidatedException
 import org.multipaz.securearea.KeyLockedException
 import org.multipaz.util.appendInt32
+import org.multipaz.util.appendInt64
 import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.deflate
 import org.multipaz.util.fromBase64Url
@@ -23,7 +24,7 @@ import kotlin.math.ceil
 import kotlin.random.Random
 
 /**
- *  JSON Web Encryption (JWE) support routines
+ * JSON Web Encryption (JWE) support routines.
  */
 object JsonWebEncryption {
     /**
@@ -32,6 +33,92 @@ object JsonWebEncryption {
      */
     const val DEFAULT_MAX_DECOMPRESSED_SIZE: Int = 2 * 1024 * 1024
 
+    private data class EncAlgSpec(
+        val keyDataLenBits: Int,
+        val ivLenBytes: Int,
+        val tagLenBytes: Int,
+        val isGcm: Boolean,
+        val cipherAlg: Algorithm,
+        val hmacAlg: Algorithm? = null,
+    )
+
+    private val encAlgPreferenceOrder: List<Algorithm> = listOf(
+        Algorithm.A256GCM,
+        Algorithm.A192GCM,
+        Algorithm.A128GCM,
+        Algorithm.A256CBC_HS512,
+        Algorithm.A192CBC_HS384,
+        Algorithm.A128CBC_HS256,
+    )
+
+    private fun specForEncAlg(encAlg: Algorithm): EncAlgSpec = when (encAlg) {
+        Algorithm.A128GCM -> EncAlgSpec(
+            keyDataLenBits = 128,
+            ivLenBytes = 12,
+            tagLenBytes = 16,
+            isGcm = true,
+            cipherAlg = Algorithm.A128GCM,
+        )
+        Algorithm.A192GCM -> EncAlgSpec(
+            keyDataLenBits = 192,
+            ivLenBytes = 12,
+            tagLenBytes = 16,
+            isGcm = true,
+            cipherAlg = Algorithm.A192GCM,
+        )
+        Algorithm.A256GCM -> EncAlgSpec(
+            keyDataLenBits = 256,
+            ivLenBytes = 12,
+            tagLenBytes = 16,
+            isGcm = true,
+            cipherAlg = Algorithm.A256GCM,
+        )
+        Algorithm.A128CBC_HS256 -> EncAlgSpec(
+            keyDataLenBits = 256,
+            ivLenBytes = 16,
+            tagLenBytes = 16,
+            isGcm = false,
+            cipherAlg = Algorithm.A128CBC,
+            hmacAlg = Algorithm.HMAC_SHA256,
+        )
+        Algorithm.A192CBC_HS384 -> EncAlgSpec(
+            keyDataLenBits = 384,
+            ivLenBytes = 16,
+            tagLenBytes = 24,
+            isGcm = false,
+            cipherAlg = Algorithm.A192CBC,
+            hmacAlg = Algorithm.HMAC_SHA384,
+        )
+        Algorithm.A256CBC_HS512 -> EncAlgSpec(
+            keyDataLenBits = 512,
+            ivLenBytes = 16,
+            tagLenBytes = 32,
+            isGcm = false,
+            cipherAlg = Algorithm.A256CBC,
+            hmacAlg = Algorithm.HMAC_SHA512,
+        )
+        else -> throw IllegalArgumentException("encAlg $encAlg not supported")
+    }
+
+    /**
+     * Returns the JWE `enc` content encryption algorithms supported on this platform in preference order.
+     */
+    fun supportedEncAlgorithms(): List<Algorithm> {
+        val supportedCiphers = Crypto.supportedEncryptionAlgorithms
+        return encAlgPreferenceOrder.filter { specForEncAlg(it).cipherAlg in supportedCiphers }
+    }
+
+    private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
+        if (a.size != b.size) {
+            return false
+        }
+        var diff = 0
+        for (i in a.indices) {
+            diff = diff or (a[i].toInt() xor b[i].toInt())
+        }
+        return diff == 0
+    }
+
     /**
      * Encrypts a claim set using ECDH-ES.
      *
@@ -39,14 +126,16 @@ object JsonWebEncryption {
      *
      * @param claimsSet the claims set to encrypt.
      * @param recipientPublicKey the public key to encrypt to.
-     * @param encAlg the encryption algorithm, [Algorithm.A128GCM], [Algorithm.A192GCM], or [Algorithm.A256GCM].
+     * @param encAlg the encryption algorithm, one of [Algorithm.A128GCM], [Algorithm.A192GCM],
+     *   [Algorithm.A256GCM], [Algorithm.A128CBC_HS256], [Algorithm.A192CBC_HS384], or
+     *   [Algorithm.A256CBC_HS512].
      * @param apu agreement PartyUInfo (apu) parameter or `null`.
      * @param apv agreement PartyVInfo (apv) parameter or `null`.
      * @param random the [Random] used to generate a nonce.
      * @param kid if not `null`, this will be included as the value for the `kid` parameter in the header.
-     * @param compressionLevel The compression level to use for DEFLATE compression or `null` to not compress.
+     * @param compressionLevel The compression level (`1..9`) to use for DEFLATE compression or `null` to not compress.
      * @return the compact serialization of the JWE.
-     * @throws IllegalArgumentException if the encryption algorithm is not supported.
+     * @throws IllegalArgumentException if the encryption algorithm or compression level is not supported.
      */
     @Throws(
         IllegalArgumentException::class,
@@ -62,11 +151,15 @@ object JsonWebEncryption {
         kid: String? = null,
         compressionLevel: Int? = null
     ): String {
-        val keyDataLenBits = when (encAlg) {
-            Algorithm.A128GCM -> 128
-            Algorithm.A192GCM -> 192
-            Algorithm.A256GCM -> 256
-            else -> throw IllegalArgumentException("encAlg $encAlg not supported")
+        require(compressionLevel == null || compressionLevel in 1..9) {
+            "compressionLevel must be in 1..9 or null, was $compressionLevel"
+        }
+        require(recipientPublicKey.curve.supportsKeyAgreement) {
+            "recipientPublicKey curve ${recipientPublicKey.curve} does not support key agreement"
+        }
+        val spec = specForEncAlg(encAlg)
+        require(spec.cipherAlg in Crypto.supportedEncryptionAlgorithms) {
+            "encAlg $encAlg is not supported on this platform"
         }
 
         return Crypto.createEcPrivateKey(recipientPublicKey.curve).use { senderEphemeralKey ->
@@ -87,36 +180,78 @@ object JsonWebEncryption {
             val contentEncryptionKey = Crypto.keyAgreement(senderEphemeralKey, recipientPublicKey).use { sharedSecret ->
                 concatKDF(
                     sharedSecretZ = sharedSecret,
-                    keyDataLenBits = keyDataLenBits,
+                    keyDataLenBits = spec.keyDataLenBits,
                     algorithmId = buildByteString { appendInt32(algId.size); append(algId) },
-                    partyUInfo =  buildByteString { val info = apu ?: ByteString(); appendInt32(info.size); append(info) },
-                    partyVInfo =  buildByteString { val info = apv ?: ByteString(); appendInt32(info.size); append(info) },
-                    suppPubInfo = buildByteString { appendInt32(keyDataLenBits) }
+                    partyUInfo = buildByteString { val info = apu ?: ByteString(); appendInt32(info.size); append(info) },
+                    partyVInfo = buildByteString { val info = apv ?: ByteString(); appendInt32(info.size); append(info) },
+                    suppPubInfo = buildByteString { appendInt32(spec.keyDataLenBits) }
                 )
             }
-            // 96 bits (12 bytes) is a recommended IV size, but AndroidOpenSSL provider requires
-            // it, so just go with that recommendation.
-            val nonce = random.nextBytes(12)
+            val nonce = random.nextBytes(spec.ivLenBytes)
             val uncompressed = Json.encodeToString(claimsSet).encodeToByteArray()
             val messageToEncrypt = if (compressionLevel != null) {
                 uncompressed.deflate(compressionLevel)
             } else {
                 uncompressed
             }
-            val cipherTextWithTag = contentEncryptionKey.use { cek ->
-                Crypto.encrypt(
-                    algorithm = encAlg,
-                    key = cek,
-                    nonce = nonce,
-                    messagePlaintext = messageToEncrypt,
-                    aad = protectedHeaderB64.encodeToByteArray(),
-                )
+            val aad = protectedHeaderB64.encodeToByteArray()
+            val (cipherText, authTag) = contentEncryptionKey.use { cek ->
+                if (spec.isGcm) {
+                    val cipherTextWithTag = Crypto.encrypt(
+                        algorithm = encAlg,
+                        key = cek,
+                        nonce = nonce,
+                        messagePlaintext = messageToEncrypt,
+                        aad = aad,
+                    )
+                    // Auth tag is a single block which is always 16 bytes long for AES-GCM.
+                    Pair(
+                        cipherTextWithTag.copyOfRange(0, cipherTextWithTag.size - spec.tagLenBytes),
+                        cipherTextWithTag.copyOfRange(
+                            cipherTextWithTag.size - spec.tagLenBytes,
+                            cipherTextWithTag.size
+                        )
+                    )
+                } else {
+                    val cekBytes = cek.encoded
+                    var macKeyBytes: ByteArray? = null
+                    var encKeyBytes: ByteArray? = null
+                    try {
+                        val keyHalfBytes = cekBytes.size / 2
+                        macKeyBytes = cekBytes.copyOfRange(0, keyHalfBytes)
+                        encKeyBytes = cekBytes.copyOfRange(keyHalfBytes, cekBytes.size)
+                        val ct = SecretKey(encKeyBytes).use { encKey ->
+                            Crypto.encrypt(
+                                algorithm = spec.cipherAlg,
+                                key = encKey,
+                                nonce = nonce,
+                                messagePlaintext = messageToEncrypt,
+                                aad = null,
+                            )
+                        }
+                        val macInput = buildByteString {
+                            append(aad)
+                            append(nonce)
+                            append(ct)
+                            appendInt64(aad.size.toLong() * 8L)
+                        }.toByteArray()
+                        val fullMac = SecretKey(macKeyBytes).use { macKey ->
+                            Crypto.mac(
+                                algorithm = spec.hmacAlg!!,
+                                key = macKey,
+                                message = macInput,
+                            )
+                        }
+                        Pair(ct, fullMac.copyOfRange(0, spec.tagLenBytes))
+                    } finally {
+                        cekBytes.secureZero()
+                        macKeyBytes?.secureZero()
+                        encKeyBytes?.secureZero()
+                    }
+                }
             }
-            // Auth tag is a single block which is always 16 bytes long for AES, irrespective of
-            // the key length.
-            val cipherText = cipherTextWithTag.copyOfRange(0, cipherTextWithTag.size - 16)
-            val authTag = cipherTextWithTag.copyOfRange(cipherTextWithTag.size - 16, cipherTextWithTag.size)
-            protectedHeaderB64 + "." + "." + nonce.toBase64Url() + "." + cipherText.toBase64Url() + "." + authTag.toBase64Url()
+            val tagB64 = authTag.toBase64Url()
+            "$protectedHeaderB64..${nonce.toBase64Url()}.${cipherText.toBase64Url()}.$tagB64"
         }
     }
 
@@ -130,12 +265,20 @@ object JsonWebEncryption {
      * @param maxDecompressedSize the maximum allowed size in bytes for the decompressed payload when
      *   the protected header specifies compression (`zip`). Defaults to
      *   [DEFAULT_MAX_DECOMPRESSED_SIZE]. Passing `0` rejects compressed JWE payloads.
+     * @param allowedEncAlgorithms optional allowlist of permitted JWE `enc` algorithms; if non-null,
+     *   any JWE using an algorithm outside this set is rejected before key agreement.
+     * @param expectedKid optional expected JWE `kid` protected header value; if non-null, the
+     *   protected header must contain a matching `kid`.
+     * @param expectedApv optional expected raw `apv` bytes; if non-null and `apv` is present in the
+     *   protected header, it must match [expectedApv].
+     * @param requireApv if `true`, requires the `apv` header parameter to be present (and match
+     *   [expectedApv] if non-null).
      * @return the decrypted claims set.
      * @throws IllegalArgumentException if [maxDecompressedSize] is negative, if the JWE format,
      *   encrypted key, IV length, authentication tag length, `epk`, critical (`crit`) header
-     *   parameters, compression (`zip`), or algorithm is invalid or unsupported, or if the
-     *   decompressed payload exceeds [maxDecompressedSize] bytes.
-     * @throws IllegalStateException if decryption fails.
+     *   parameters, `kid`, `apv`, compression (`zip`), or algorithm is invalid, disallowed, or
+     *   unsupported, or if the decompressed payload exceeds [maxDecompressedSize] bytes.
+     * @throws IllegalStateException if decryption or authentication tag verification fails.
      * @throws KeyLockedException if the key needs unlocking.
      * @throws KeyInvalidatedException if the key is no longer usable.
      */
@@ -150,6 +293,10 @@ object JsonWebEncryption {
         encryptedJwt: String,
         recipientKey: AsymmetricKey,
         maxDecompressedSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE,
+        allowedEncAlgorithms: Set<Algorithm>? = null,
+        expectedKid: String? = null,
+        expectedApv: ByteString? = null,
+        requireApv: Boolean = false,
     ): JsonObject {
         require(maxDecompressedSize >= 0) {
             "maxDecompressedSize must be non-negative, was $maxDecompressedSize"
@@ -179,11 +326,20 @@ object JsonWebEncryption {
             "JWE 'enc' header parameter must be a string"
         }
         val encAlg = Algorithm.fromJoseAlgorithmIdentifier(encElement.content)
-        val keyDataLenBits = when (encAlg) {
-            Algorithm.A128GCM -> 128
-            Algorithm.A192GCM -> 192
-            Algorithm.A256GCM -> 256
-            else -> throw IllegalArgumentException("encAlg $encAlg not supported")
+        val spec = specForEncAlg(encAlg)
+        require(spec.cipherAlg in Crypto.supportedEncryptionAlgorithms) {
+            "encAlg $encAlg is not supported on this platform"
+        }
+        if (allowedEncAlgorithms != null) {
+            require(encAlg in allowedEncAlgorithms) {
+                "JWE 'enc' algorithm '${encElement.content}' is not allowed"
+            }
+        }
+        if (expectedKid != null) {
+            val kidElement = protectedHeader["kid"] as? JsonPrimitive
+            require(kidElement != null && kidElement.isString && kidElement.content == expectedKid) {
+                "JWE 'kid' header parameter does not match expected key id"
+            }
         }
 
         val compressionAlgorithm = protectedHeader["zip"]?.let { zipElement ->
@@ -201,42 +357,102 @@ object JsonWebEncryption {
             }
         }
 
+        val apu = extractOptionalBase64UrlHeaderParam(protectedHeader, "apu")
+        val apvElement = protectedHeader["apv"]
+        val apv = extractOptionalBase64UrlHeaderParam(protectedHeader, "apv")
+        if (apvElement == null) {
+            require(!requireApv) { "JWE 'apv' header parameter is required" }
+        } else if (expectedApv != null) {
+            require(apv.toByteArray().contentEquals(expectedApv.toByteArray())) {
+                "JWE 'apv' does not match expected value"
+            }
+        }
+
         val iv = ivB64.fromBase64Url()
-        require(iv.size == 12) {
-            "JWE AES-GCM IV must be 12 bytes, got ${iv.size}"
+        require(iv.size == spec.ivLenBytes) {
+            "JWE IV must be ${spec.ivLenBytes} bytes for ${encElement.content}, got ${iv.size}"
         }
         val authTag = authenticationTagB64.fromBase64Url()
-        require(authTag.size == 16) {
-            "JWE AES-GCM authentication tag must be 16 bytes, got ${authTag.size}"
+        require(authTag.size == spec.tagLenBytes) {
+            "JWE authentication tag must be ${spec.tagLenBytes} bytes for ${encElement.content}, got ${authTag.size}"
         }
         val cipherText = cipherTextB64.fromBase64Url()
 
         val epkElement = protectedHeader["epk"] as? JsonObject
             ?: throw IllegalArgumentException("JWE 'epk' header parameter must be a JSON object")
         val senderEphemeralKey = EcPublicKey.fromJwk(epkElement)
-
-        val apu = extractOptionalBase64UrlHeaderParam(protectedHeader, "apu")
-        val apv = extractOptionalBase64UrlHeaderParam(protectedHeader, "apv")
+        require(senderEphemeralKey.curve.supportsKeyAgreement) {
+            "JWE 'epk' curve ${senderEphemeralKey.curve} does not support key agreement"
+        }
+        val recipientPublicKey = recipientKey.publicKey
+        require(recipientPublicKey is EcPublicKey) {
+            "JWE ECDH-ES recipient key must be an EcPublicKey"
+        }
+        require(senderEphemeralKey.curve == recipientPublicKey.curve) {
+            "JWE 'epk' curve ${senderEphemeralKey.curve} does not match recipient key curve ${recipientPublicKey.curve}"
+        }
 
         val algId = encAlg.joseAlgorithmIdentifier!!.encodeToByteArray()
         val contentEncryptionKey = recipientKey.keyAgreement(senderEphemeralKey).use { sharedSecret ->
             concatKDF(
                 sharedSecretZ = sharedSecret,
-                keyDataLenBits = keyDataLenBits,
+                keyDataLenBits = spec.keyDataLenBits,
                 algorithmId = buildByteString { appendInt32(algId.size); append(algId) },
-                partyUInfo =  buildByteString { appendInt32(apu.size); append(apu) },
-                partyVInfo =  buildByteString { appendInt32(apv.size); append(apv) },
-                suppPubInfo = buildByteString { appendInt32(keyDataLenBits) }
+                partyUInfo = buildByteString { appendInt32(apu.size); append(apu) },
+                partyVInfo = buildByteString { appendInt32(apv.size); append(apv) },
+                suppPubInfo = buildByteString { appendInt32(spec.keyDataLenBits) }
             )
         }
+        val aad = protectedHeaderB64.encodeToByteArray()
         val clearText = contentEncryptionKey.use { cek ->
-            Crypto.decrypt(
-                algorithm = encAlg,
-                key = cek,
-                nonce = iv,
-                aad = protectedHeaderB64.encodeToByteArray(),
-                messageCiphertext = cipherText + authTag
-            )
+            if (spec.isGcm) {
+                Crypto.decrypt(
+                    algorithm = encAlg,
+                    key = cek,
+                    nonce = iv,
+                    aad = aad,
+                    messageCiphertext = cipherText + authTag
+                )
+            } else {
+                val cekBytes = cek.encoded
+                var macKeyBytes: ByteArray? = null
+                var encKeyBytes: ByteArray? = null
+                try {
+                    val keyHalfBytes = cekBytes.size / 2
+                    macKeyBytes = cekBytes.copyOfRange(0, keyHalfBytes)
+                    encKeyBytes = cekBytes.copyOfRange(keyHalfBytes, cekBytes.size)
+                    val macInput = buildByteString {
+                        append(aad)
+                        append(iv)
+                        append(cipherText)
+                        appendInt64(aad.size.toLong() * 8L)
+                    }.toByteArray()
+                    val fullMac = SecretKey(macKeyBytes).use { macKey ->
+                        Crypto.mac(
+                            algorithm = spec.hmacAlg!!,
+                            key = macKey,
+                            message = macInput,
+                        )
+                    }
+                    val expectedTag = fullMac.copyOfRange(0, spec.tagLenBytes)
+                    if (!constantTimeEquals(expectedTag, authTag)) {
+                        throw IllegalStateException("JWE authentication tag verification failed")
+                    }
+                    SecretKey(encKeyBytes).use { encKey ->
+                        Crypto.decrypt(
+                            algorithm = spec.cipherAlg,
+                            key = encKey,
+                            nonce = iv,
+                            messageCiphertext = cipherText,
+                            aad = null,
+                        )
+                    }
+                } finally {
+                    cekBytes.secureZero()
+                    macKeyBytes?.secureZero()
+                    encKeyBytes?.secureZero()
+                }
+            }
         }
 
         val payloadBytes = if (compressionAlgorithm == "DEF") {

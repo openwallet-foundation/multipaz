@@ -1,6 +1,7 @@
 package org.multipaz.openid.dcql
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -20,8 +21,11 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonArray
 import kotlinx.serialization.json.addJsonObject
+import org.multipaz.cbor.CborInt
 import org.multipaz.claim.Claim
 import org.multipaz.claim.findMatchingClaim
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.credential.Credential
 import org.multipaz.crypto.EcCurve
 import org.multipaz.documenttype.DocumentTypeRepository
@@ -29,6 +33,7 @@ import org.multipaz.mdoc.credential.KeyBoundMdocCredential
 import org.multipaz.mdoc.credential.KeylessMdocCredential
 import org.multipaz.mdoc.credential.MdocCredential
 import org.multipaz.mdoc.zkp.ZkSystemSpec
+import org.multipaz.openid.OpenID4VPVpFormatsSupported
 import org.multipaz.presentment.FaceMatchingMode
 import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.PresentmentCredentialMatchSourceOpenID4VP
@@ -44,6 +49,7 @@ import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.RequestedClaim
 import org.multipaz.request.Requester
 import org.multipaz.request.RequesterIdentity
+import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
@@ -81,6 +87,91 @@ private fun hasMatchingZkSystem(
     return zkSystemSpecs.any { spec ->
         val zkSystem = zkRepo.lookup(spec.system) ?: return@any false
         zkSystem.getMatchingSystemSpec(listOf(spec), requestedClaims) != null
+    }
+}
+
+internal suspend fun credentialSatisfiesVpFormats(
+    credential: Credential,
+    format: String,
+    vpFormatsSupported: OpenID4VPVpFormatsSupported?,
+): Boolean {
+    if (vpFormatsSupported == null) {
+        return true
+    }
+    return when (format) {
+        OpenID4VPVpFormatsSupported.FORMAT_MSO_MDOC,
+        OpenID4VPVpFormatsSupported.FORMAT_MSO_MDOC_ZK -> {
+            val mdocFormat = vpFormatsSupported.mdocFormatFor(format) ?: return false
+            if (credential !is MdocCredential) {
+                return false
+            }
+            if (mdocFormat.issuerAuthAlgValues != null) {
+                val algItem = credential.issuerAuth.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)]
+                    as? CborInt ?: return false
+                val algLong = algItem.asNumber
+                if (algLong !in Int.MIN_VALUE..Int.MAX_VALUE) {
+                    return false
+                }
+                val issuerLeafKey = credential.issuerCertChain.certificates.firstOrNull()?.publicKey
+                if (!OpenID4VPVpFormatsSupported.matchesCoseAlgorithm(
+                        wireAlgId = algLong.toInt(),
+                        publicKey = issuerLeafKey,
+                        allowedAlgIds = mdocFormat.issuerAuthAlgValues,
+                    )
+                ) {
+                    return false
+                }
+            }
+            if (credential is KeyBoundMdocCredential && mdocFormat.deviceAuthAlgValues != null) {
+                val keyInfo = credential.secureArea.getKeyInfo(credential.alias)
+                if (OpenID4VPVpFormatsSupported.selectMdocDeviceSignatureAlgorithm(
+                        keyAlgorithm = keyInfo.algorithm,
+                        publicKey = keyInfo.publicKey,
+                        allowedAlgIds = mdocFormat.deviceAuthAlgValues,
+                    ) == null
+                ) {
+                    return false
+                }
+            }
+            true
+        }
+        OpenID4VPVpFormatsSupported.FORMAT_DC_SD_JWT -> {
+            val sdJwtFormat = vpFormatsSupported.sdJwtVc ?: return false
+            if (credential !is SdJwtVcCredential) {
+                return false
+            }
+            if (sdJwtFormat.sdJwtAlgValues != null) {
+                val sdJwt = try {
+                    SdJwt.fromCompactSerialization(credential.issuerProvidedData.decodeToString())
+                } catch (_: IllegalArgumentException) {
+                    return false
+                }
+                val issuerAlg = (sdJwt.jwtHeader["alg"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    ?: return false
+                val issuerLeafKey = sdJwt.x5c?.certificates?.firstOrNull()?.publicKey
+                if (!OpenID4VPVpFormatsSupported.matchesJoseAlgorithm(
+                        wireAlg = issuerAlg,
+                        publicKey = issuerLeafKey,
+                        allowedAlgs = sdJwtFormat.sdJwtAlgValues,
+                    )
+                ) {
+                    return false
+                }
+            }
+            if (credential is KeyBoundSdJwtVcCredential && sdJwtFormat.kbJwtAlgValues != null) {
+                val keyInfo = credential.secureArea.getKeyInfo(credential.alias)
+                if (OpenID4VPVpFormatsSupported.selectSdJwtKbAlgorithm(
+                        keyAlgorithm = keyInfo.algorithm,
+                        publicKey = keyInfo.publicKey,
+                        allowedAlgs = sdJwtFormat.kbJwtAlgValues,
+                    ) == null
+                ) {
+                    return false
+                }
+            }
+            true
+        }
+        else -> false
     }
 }
 
@@ -150,6 +241,8 @@ data class DcqlQuery(
      * @param requesterIdentities identities presented by the verifier in signed requests.
      * @param appId optional application identifier of the caller.
      * @param origin optional origin of the caller.
+     * @param vpFormatsSupported optional verifier `vp_formats_supported` constraints from
+     *   `client_metadata`, or `null` to skip format/algorithm filtering.
      * @return the resulting [PresentmentData] if the query was successful.
      * @throws [DcqlCredentialQueryException] if it's not possible satisfy the query.
      */
@@ -161,6 +254,7 @@ data class DcqlQuery(
         requesterIdentities: List<RequesterIdentity> = emptyList(),
         appId: String? = null,
         origin: String? = null,
+        vpFormatsSupported: OpenID4VPVpFormatsSupported? = null,
     ): PresentmentData {
         val trustedIdentityCache = mutableMapOf<RequesterIdentity, Boolean>()
         suspend fun isTrustedIdentity(identity: RequesterIdentity): Boolean {
@@ -186,12 +280,59 @@ data class DcqlQuery(
 
         val credentialQueryIdToResponse = mutableMapOf<String, QueryResponse>()
         for (credentialQuery in credentialQueries) {
+            if (vpFormatsSupported != null && !vpFormatsSupported.supportsFormat(credentialQuery.format)) {
+                credentialQueryIdToResponse[credentialQuery.id] = QueryResponse(
+                    credentialQuery = credentialQuery,
+                    credentialSetQuery = null,
+                    matches = emptyList(),
+                )
+                continue
+            }
             val txForQuery = transactionDataMap[credentialQuery.id] ?: emptyList()
             val isZk = credentialQuery.format == "mso_mdoc_zk"
             val zkSystemSpecs = if (isZk) credentialQuery.parseZkSystemSpecs() else emptyList()
             val allowKeyless = !credentialQuery.keyBindingRequired &&
                 !isZk &&
-                txForQuery.isEmpty()
+                txForQuery.isEmpty() &&
+                credentialQuery.mdocDocType != "org.iso.18013.5.1.mDL"
+            fun matchesQueryMeta(cred: Credential): Boolean = when (credentialQuery.format) {
+                "mso_mdoc", "mso_mdoc_zk" -> when (cred) {
+                    is KeyBoundMdocCredential -> cred.docType == credentialQuery.mdocDocType
+                    is KeylessMdocCredential -> allowKeyless && cred.docType == credentialQuery.mdocDocType
+                    else -> false
+                }
+                "dc+sd-jwt" -> when (cred) {
+                    is KeyBoundSdJwtVcCredential ->
+                        credentialQuery.vctValues!!.contains(cred.vct) ||
+                            cred.otherVcts.any { credentialQuery.vctValues.contains(it) }
+                    is KeylessSdJwtVcCredential -> allowKeyless && (
+                        credentialQuery.vctValues!!.contains(cred.vct) ||
+                            cred.otherVcts.any { credentialQuery.vctValues.contains(it) }
+                        )
+                    else -> false
+                }
+                else -> false
+            }
+            suspend fun matchesIssuerIdentifiers(cred: Credential): Boolean {
+                if (credentialQuery.issuerIdentifiers.isEmpty()) {
+                    return true
+                }
+                val credIssuerCertChain = when (cred) {
+                    is MdocCredential -> cred.issuerCertChain
+                    is SdJwtVcCredential -> try {
+                        cred.getIssuerCertChain()
+                    } catch (_: IllegalArgumentException) {
+                        null
+                    }
+                    else -> null
+                } ?: return false
+                val requiredIssuerIdentifiers = credentialQuery.issuerIdentifiers.toSet()
+                return credIssuerCertChain.certificates.any { cert ->
+                    cert.authorityKeyIdentifier?.let { aki ->
+                        requiredIssuerIdentifiers.contains(ByteString(aki))
+                    } ?: false
+                }
+            }
             val credsSatisfyingMeta = when (credentialQuery.format) {
                 "mso_mdoc", "mso_mdoc_zk" -> {
                     val ret = mutableListOf<Credential>()
@@ -199,11 +340,18 @@ data class DcqlQuery(
                         val document =
                             presentmentSource.documentStore.lookupDocument(documentId) ?: continue
                         val certifiedCreds = document.getCertifiedCredentials()
-                        val matched = certifiedCreds.find {
-                            it is KeyBoundMdocCredential && it.docType == credentialQuery.mdocDocType
-                        } ?: if (allowKeyless && credentialQuery.mdocDocType != "org.iso.18013.5.1.mDL") {
+                        val keyBoundCandidates = certifiedCreds.filter {
+                            it is KeyBoundMdocCredential && matchesQueryMeta(it)
+                        }
+                        val matched = keyBoundCandidates.find {
+                            matchesIssuerIdentifiers(it) &&
+                                credentialSatisfiesVpFormats(it, credentialQuery.format, vpFormatsSupported)
+                        } ?: if (allowKeyless) {
                             certifiedCreds.find {
-                                it is KeylessMdocCredential && it.docType == credentialQuery.mdocDocType
+                                it is KeylessMdocCredential &&
+                                    matchesQueryMeta(it) &&
+                                    matchesIssuerIdentifiers(it) &&
+                                    credentialSatisfiesVpFormats(it, credentialQuery.format, vpFormatsSupported)
                             }
                         } else {
                             null
@@ -221,17 +369,18 @@ data class DcqlQuery(
                         val document =
                             presentmentSource.documentStore.lookupDocument(documentId) ?: continue
                         val certifiedCreds = document.getCertifiedCredentials()
-                        val matched = certifiedCreds.find {
-                            it is KeyBoundSdJwtVcCredential && (
-                                credentialQuery.vctValues!!.contains(it.vct) ||
-                                    it.otherVcts.any { otherVct -> credentialQuery.vctValues.contains(otherVct) }
-                            )
+                        val keyBoundCandidates = certifiedCreds.filter {
+                            it is KeyBoundSdJwtVcCredential && matchesQueryMeta(it)
+                        }
+                        val matched = keyBoundCandidates.find {
+                            matchesIssuerIdentifiers(it) &&
+                                credentialSatisfiesVpFormats(it, credentialQuery.format, vpFormatsSupported)
                         } ?: if (allowKeyless) {
                             certifiedCreds.find {
-                                it is KeylessSdJwtVcCredential && (
-                                    credentialQuery.vctValues!!.contains(it.vct) ||
-                                        it.otherVcts.any { otherVct -> credentialQuery.vctValues.contains(otherVct) }
-                                )
+                                it is KeylessSdJwtVcCredential &&
+                                    matchesQueryMeta(it) &&
+                                    matchesIssuerIdentifiers(it) &&
+                                    credentialSatisfiesVpFormats(it, credentialQuery.format, vpFormatsSupported)
                             }
                         } else {
                             null
@@ -278,29 +427,6 @@ data class DcqlQuery(
                 }
             }
 
-            // Filter candidate credentials by issuerIdentifiers (trusted_authorities)
-            val credsSatisfyingIssuer = if (credentialQuery.issuerIdentifiers.isNotEmpty()) {
-                credsSatisfyingReader.filter { cred ->
-                    val credIssuerCertChain = when (cred) {
-                        is MdocCredential -> cred.issuerCertChain
-                        is SdJwtVcCredential -> cred.getIssuerCertChain()
-                        else -> null
-                    }
-                    if (credIssuerCertChain == null) {
-                        false
-                    } else {
-                        val requiredIssuerIdentifiers = credentialQuery.issuerIdentifiers.toSet()
-                        credIssuerCertChain.certificates.any { cert ->
-                            cert.authorityKeyIdentifier?.let { aki ->
-                                requiredIssuerIdentifiers.contains(ByteString(aki))
-                            } ?: false
-                        }
-                    }
-                }
-            } else {
-                credsSatisfyingReader
-            }
-
             val matches = mutableListOf<QueryResponseMatch>()
             suspend fun buildCandidateMatch(
                 cred: Credential,
@@ -321,13 +447,24 @@ data class DcqlQuery(
                 ) {
                     return null
                 }
-                val credential = presentmentSource.selectCredential(
+                val credential = presentmentSource.selectCredentialFiltered(
                     document = cred.document,
                     requestedClaims = matchingClaimValues.keys.toList(),
                     keyAgreementPossible = effectiveKeyAgreementPossible,
                     credential = cred,
                     keyBindingRequired = !allowKeyless,
-                ) ?: throw DcqlCredentialQueryException("Error selecting credential with id ${credentialQuery.id}")
+                    predicate = { candidate ->
+                        matchesQueryMeta(candidate) &&
+                            matchesIssuerIdentifiers(candidate) &&
+                            credentialSatisfiesVpFormats(candidate, credentialQuery.format, vpFormatsSupported)
+                    },
+                ) ?: return null
+                if (!matchesQueryMeta(credential) ||
+                    !matchesIssuerIdentifiers(credential) ||
+                    !credentialSatisfiesVpFormats(credential, credentialQuery.format, vpFormatsSupported)
+                ) {
+                    return null
+                }
                 val additionalDisclosedClaims = if (credential is SdJwtVcCredential) {
                     val requestedPaths = matchingClaimValues.keys
                         .filterIsInstance<JsonRequestedClaim>()
@@ -355,7 +492,7 @@ data class DcqlQuery(
                 )
             }
             // We sort on displayName b/c otherwise it's sorted on Document.identifier which can be unpredictable
-            for (cred in credsSatisfyingIssuer.sortedBy { it.document.displayName }) {
+            for (cred in credsSatisfyingReader.sortedBy { it.document.displayName }) {
                 val claimsInCredential = try {
                     cred.getClaims(documentTypeRepository = presentmentSource.documentTypeRepository)
                 } catch (err: IllegalStateException) {

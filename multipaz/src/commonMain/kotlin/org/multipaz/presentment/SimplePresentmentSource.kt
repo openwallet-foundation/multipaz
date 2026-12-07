@@ -142,6 +142,7 @@ class SimplePresentmentSource(
         keyAgreementPossible: List<EcCurve>,
         keyBindingRequired: Boolean,
         now: Instant,
+        predicate: suspend (Credential) -> Boolean,
     ): Credential? {
         if (!preferSignatureToKeyAgreement && keyAgreementPossible.isNotEmpty()) {
             val kaCred = document.findCredentialOfType<KeyBoundMdocCredential>(
@@ -150,18 +151,27 @@ class SimplePresentmentSource(
             ) { cred ->
                 val keyInfo = cred.secureArea.getKeyInfo(cred.alias)
                 keyInfo.algorithm.isKeyAgreement &&
-                    keyInfo.algorithm.curve?.let { keyAgreementPossible.contains(it) } == true
+                    keyInfo.algorithm.curve?.let { keyAgreementPossible.contains(it) } == true &&
+                    predicate(cred)
             }
             if (kaCred != null) {
                 return kaCred
             }
         }
-        val sigCred = document.findCredentialOfType<KeyBoundMdocCredential>(domains = domainsMdocSignature, now = now)
+        val sigCred = document.findCredentialOfType<KeyBoundMdocCredential>(
+            domains = domainsMdocSignature,
+            now = now,
+            predicate = predicate,
+        )
         if (sigCred != null) {
             return sigCred
         }
         if (!keyBindingRequired) {
-            return document.findCredentialOfType<KeylessMdocCredential>(domains = domainsKeylessMdoc, now = now)
+            return document.findCredentialOfType<KeylessMdocCredential>(
+                domains = domainsKeylessMdoc,
+                now = now,
+                predicate = predicate,
+            )
         }
         return null
     }
@@ -170,12 +180,21 @@ class SimplePresentmentSource(
         document: Document,
         keyBindingRequired: Boolean,
         now: Instant,
+        predicate: suspend (Credential) -> Boolean,
     ): Credential? {
-        document.findCredentialOfType<KeyBoundSdJwtVcCredential>(domains = domainsKeyBoundSdJwt, now = now)?.let {
+        document.findCredentialOfType<KeyBoundSdJwtVcCredential>(
+            domains = domainsKeyBoundSdJwt,
+            now = now,
+            predicate = predicate,
+        )?.let {
             return it
         }
         if (!keyBindingRequired) {
-            return document.findCredentialOfType<KeylessSdJwtVcCredential>(domains = domainsKeylessSdJwt, now = now)
+            return document.findCredentialOfType<KeylessSdJwtVcCredential>(
+                domains = domainsKeylessSdJwt,
+                now = now,
+                predicate = predicate,
+            )
         }
         return null
     }
@@ -186,6 +205,22 @@ class SimplePresentmentSource(
         keyAgreementPossible: List<EcCurve>,
         credential: Credential?,
         keyBindingRequired: Boolean,
+    ): Credential? = selectCredentialFiltered(
+        document = document,
+        requestedClaims = requestedClaims,
+        keyAgreementPossible = keyAgreementPossible,
+        credential = credential,
+        keyBindingRequired = keyBindingRequired,
+        predicate = { true },
+    )
+
+    override suspend fun selectCredentialFiltered(
+        document: Document,
+        requestedClaims: List<RequestedClaim>,
+        keyAgreementPossible: List<EcCurve>,
+        credential: Credential?,
+        keyBindingRequired: Boolean,
+        predicate: suspend (Credential) -> Boolean,
     ): Credential? {
         val now = Clock.System.now()
         if (requestedClaims.isNotEmpty()) {
@@ -195,11 +230,13 @@ class SimplePresentmentSource(
                     keyAgreementPossible = keyAgreementPossible,
                     keyBindingRequired = keyBindingRequired,
                     now = now,
+                    predicate = predicate,
                 )
                 is JsonRequestedClaim -> selectSdJwtCredential(
                     document = document,
                     keyBindingRequired = keyBindingRequired,
                     now = now,
+                    predicate = predicate,
                 )
             }
         }
@@ -210,21 +247,25 @@ class SimplePresentmentSource(
                     keyAgreementPossible = keyAgreementPossible,
                     keyBindingRequired = keyBindingRequired,
                     now = now,
+                    predicate = predicate,
                 )
                 is SdJwtVcCredential -> selectSdJwtCredential(
                     document = document,
                     keyBindingRequired = keyBindingRequired,
                     now = now,
+                    predicate = predicate,
                 )
                 else -> selectMdocCredential(
                     document = document,
                     keyAgreementPossible = keyAgreementPossible,
                     keyBindingRequired = keyBindingRequired,
                     now = now,
+                    predicate = predicate,
                 ) ?: selectSdJwtCredential(
                     document = document,
                     keyBindingRequired = keyBindingRequired,
                     now = now,
+                    predicate = predicate,
                 )
             }
         }
@@ -233,10 +274,12 @@ class SimplePresentmentSource(
             keyAgreementPossible = keyAgreementPossible,
             keyBindingRequired = keyBindingRequired,
             now = now,
+            predicate = predicate,
         ) ?: selectSdJwtCredential(
             document = document,
             keyBindingRequired = keyBindingRequired,
             now = now,
+            predicate = predicate,
         )
     }
 

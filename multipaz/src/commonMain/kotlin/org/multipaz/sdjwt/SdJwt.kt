@@ -24,6 +24,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
+import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.SignatureVerificationException
@@ -985,21 +986,42 @@ class SdJwt private constructor(
      * @param nonce the nonce, obtained from the verifier.
      * @param audience the audience, obtained from the verifier.
      * @param creationTime the time the presentation was made.
-     * @param additionalClaimBuilderAction builder block to add extra claims into SD-JWT+KB body
+     * @param kbJwtAlgorithmHeader optional explicit JOSE `alg` header override for the Key Binding
+     *   JWT, or `null` to use the signing key's default JOSE algorithm.
+     * @param additionalClaimBuilderAction builder block to add extra claims into SD-JWT+KB body.
+     * @throws IllegalArgumentException if [signingKey] does not match `cnf` or if
+     *   [kbJwtAlgorithmHeader] is incompatible with [signingKey].
      */
     suspend fun present(
         signingKey: AsymmetricKey,
         nonce: String,
         audience: String,
         creationTime: Instant = Clock.System.now(),
+        kbJwtAlgorithmHeader: String? = null,
         additionalClaimBuilderAction: JsonObjectBuilder.() -> Unit = {}
     ): SdJwtKb {
         require(signingKey.publicKey == this.kbKey) {
             "Public part of signing key does not match key in `cnf` claim"
         }
+        if (kbJwtAlgorithmHeader != null) {
+            val pubKey = signingKey.publicKey
+            val isCompatible = if (pubKey is EcPublicKey && pubKey.curve.supportsSigning) {
+                kbJwtAlgorithmHeader == pubKey.curve.defaultSigningAlgorithmFullySpecified.joseAlgorithmIdentifier ||
+                    kbJwtAlgorithmHeader == pubKey.curve.defaultSigningAlgorithm.joseAlgorithmIdentifier
+            } else {
+                signingKey.algorithm.isSigning &&
+                    kbJwtAlgorithmHeader == signingKey.algorithm.joseAlgorithmIdentifier
+            }
+            require(isCompatible) {
+                "kbJwtAlgorithmHeader '$kbJwtAlgorithmHeader' is incompatible with signing key"
+            }
+        }
         val kbJwt = buildJwt(
             type = "kb+jwt",
             key = signingKey,
+            header = {
+                kbJwtAlgorithmHeader?.let { put("alg", it) }
+            },
             creationTime = creationTime
         ) {
             put("nonce", nonce)
