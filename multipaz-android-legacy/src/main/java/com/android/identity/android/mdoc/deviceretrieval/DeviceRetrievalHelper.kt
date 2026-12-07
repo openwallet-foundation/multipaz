@@ -32,6 +32,7 @@ import com.android.identity.mdoc.engagement.EngagementParser
 import org.multipaz.mdoc.origininfo.OriginInfo
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
@@ -68,7 +69,10 @@ class DeviceRetrievalHelper internal constructor(
     private var encodedSessionTranscript: ByteArray? = null
     private var transport: DataTransport? = null
     private var receivedSessionTerminated = false
+    @Volatile
     private var inhibitCallbacks = false
+    @Volatile
+    private var sessionClosed = false
     private var reverseEngagementReaderEngagement: ByteArray? = null
     private var reverseEngagementOriginInfos: List<OriginInfo>? = null
     private var reverseEngagementEncodedEReaderKey: ByteArray? = null
@@ -152,17 +156,39 @@ class DeviceRetrievalHelper internal constructor(
         }
     }
 
+    private fun sendStatusAndClose(
+        currentTransport: DataTransport,
+        status: Long,
+        error: Throwable,
+    ) {
+        sessionClosed = true
+        try {
+            currentTransport.sendMessage(SessionEncryption.encodeStatus(status))
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logger.w(TAG, "Error sending status $status to peer", e)
+        }
+        try {
+            currentTransport.close()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logger.w(TAG, "Error closing transport", e)
+        }
+        reportError(error)
+    }
+
     fun start() {
-        transport!!.setListener(object : DataTransport.Listener {
+        val initialTransport = transport ?: return
+        initialTransport.setListener(object : DataTransport.Listener {
             override fun onConnecting() {
                 Logger.d(TAG, "onConnecting")
             }
 
             override fun onDisconnected() {
                 Logger.d(TAG, "onDisconnected")
-                if (transport != null) {
-                    transport!!.close()
-                }
+                sessionClosed = true
+                val currentTransport = transport
+                currentTransport?.close()
                 if (!receivedSessionTerminated) {
                     reportError(Error("Peer disconnected without proper session termination"))
                 } else {
@@ -172,44 +198,71 @@ class DeviceRetrievalHelper internal constructor(
 
             override fun onConnected() {
                 Logger.d(TAG, "onConnected")
+                val currentTransport = transport ?: return
                 if (reverseEngagementReaderEngagement != null) {
                     Logger.d(TAG, "onConnected for reverse engagement")
-                    val generator = EngagementGenerator(
-                        eDeviceKey.publicKey,
-                        EngagementGenerator.ENGAGEMENT_VERSION_1_1
-                    )
-                    generator.addOriginInfos(reverseEngagementOriginInfos!!)
-                    _deviceEngagement = generator.generate()
+                    try {
+                        val generator = EngagementGenerator(
+                            eDeviceKey.publicKey,
+                            EngagementGenerator.ENGAGEMENT_VERSION_1_1
+                        )
+                        reverseEngagementOriginInfos?.let { generator.addOriginInfos(it) }
+                        _deviceEngagement = generator.generate()
 
-                    // 18013-7 says to use ReaderEngagementBytes for Handover when ReaderEngagement
-                    // is available and neither QR or NFC is used.
-                    _handover = Cbor.encode(Tagged(24, Bstr(reverseEngagementReaderEngagement!!)))
+                        // 18013-7 says to use ReaderEngagementBytes for Handover when ReaderEngagement
+                        // is available and neither QR or NFC is used.
+                        _handover = Cbor.encode(Tagged(24, Bstr(reverseEngagementReaderEngagement!!)))
 
-                    // 18013-7 says to transmit DeviceEngagementBytes in MessageData
-                    val builder = CborMap.builder()
-                    builder.put(
-                        "deviceEngagementBytes",
-                        Cbor.encode(Tagged(24, Bstr(_deviceEngagement!!)))
-                    )
-                    val messageData = Cbor.encode(builder.end().build())
-                    Logger.dCbor(TAG, "MessageData for reverse engagement to send", messageData)
-                    transport!!.sendMessage(messageData)
+                        // 18013-7 says to transmit DeviceEngagementBytes in MessageData
+                        val builder = CborMap.builder()
+                        builder.put(
+                            "deviceEngagementBytes",
+                            Cbor.encode(Tagged(24, Bstr(_deviceEngagement!!)))
+                        )
+                        val messageData = Cbor.encode(builder.end().build())
+                        Logger.dCbor(TAG, "MessageData for reverse engagement to send", messageData)
+                        currentTransport.sendMessage(messageData)
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        Logger.w(TAG, "Error handling reverse engagement connection", e)
+                        sessionClosed = true
+                        try {
+                            currentTransport.close()
+                        } catch (closeException: Exception) {
+                            if (closeException is CancellationException) throw closeException
+                            Logger.w(TAG, "Error closing transport", closeException)
+                        }
+                        reportError(
+                            IllegalStateException("Error handling reverse engagement connection", e)
+                        )
+                    }
                 } else {
-                    throw IllegalStateException("Unexpected onConnected callback")
+                    sessionClosed = true
+                    try {
+                        currentTransport.close()
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        Logger.w(TAG, "Error closing transport", e)
+                    }
+                    reportError(IllegalStateException("Unexpected onConnected callback"))
                 }
             }
 
             override fun onError(error: Throwable) {
-                if (transport != null) {
-                    transport!!.close()
-                }
+                sessionClosed = true
+                val currentTransport = transport
+                currentTransport?.close()
                 reportError(error)
             }
 
             override fun onMessageReceived() {
-                val data = transport!!.getMessage()
+                if (inhibitCallbacks || sessionClosed) {
+                    return
+                }
+                val currentTransport = transport ?: return
+                val data = currentTransport.getMessage()
                 if (data == null) {
-                    reportError(Error("onMessageReceived but no message"))
+                    reportError(IllegalStateException("onMessageReceived but no message"))
                     return
                 }
                 processMessageReceived(data)
@@ -218,109 +271,182 @@ class DeviceRetrievalHelper internal constructor(
             override fun onTransportSpecificSessionTermination() {
                 Logger.d(TAG, "Received transport-specific session termination")
                 receivedSessionTerminated = true
-                if (transport != null) {
-                    transport!!.close()
-                }
+                sessionClosed = true
+                val currentTransport = transport
+                currentTransport?.close()
                 reportDeviceDisconnected(true)
             }
         }, listenerExecutor)
-        val data = transport!!.getMessage()
-        data?.let { processMessageReceived(it) }
-        if (reverseEngagementReaderEngagement != null) {
-            // Get EReaderKey
-            val parser = EngagementParser(reverseEngagementReaderEngagement!!)
-            val readerEngagement = parser.parse()
-            reverseEngagementEncodedEReaderKey = Cbor.decode(readerEngagement.eSenderKeyBytes).asTagged.asBstr
+        while (!inhibitCallbacks && !sessionClosed) {
+            val currentTransport = transport ?: break
+            if (currentTransport.inhibitCallbacks) break
+            val data = currentTransport.getMessage() ?: break
+            processMessageReceived(data)
+        }
+        val readerEngagementBytes = reverseEngagementReaderEngagement
+        if (!inhibitCallbacks && readerEngagementBytes != null) {
+            try {
+                // Get EReaderKey
+                val parser = EngagementParser(readerEngagementBytes)
+                val readerEngagement = parser.parse()
+                val eSenderKeyItem = Cbor.decode(readerEngagement.eSenderKeyBytes)
+                require(eSenderKeyItem is Tagged && eSenderKeyItem.tagNumber == Tagged.ENCODED_CBOR) {
+                    "Expected CBOR tag ${Tagged.ENCODED_CBOR} on eSenderKeyBytes"
+                }
+                reverseEngagementEncodedEReaderKey = eSenderKeyItem.taggedItem.asBstr
 
-            // This is reverse engagement, we actually haven't connected yet...
-            val encodedEDeviceKeyBytes: ByteArray = Cbor.encode(
-                Tagged(
-                    24, Bstr(
-                        Cbor.encode(eDeviceKey.toCoseKey().toDataItem())
+                // This is reverse engagement, we actually haven't connected yet...
+                val encodedEDeviceKeyBytes: ByteArray = Cbor.encode(
+                    Tagged(
+                        24, Bstr(
+                            Cbor.encode(eDeviceKey.toCoseKey().toDataItem())
+                        )
                     )
                 )
-            )
-            transport!!.setEDeviceKeyBytes(encodedEDeviceKeyBytes)
-            transport!!.connect()
+                val currentTransport = transport ?: return
+                currentTransport.setEDeviceKeyBytes(encodedEDeviceKeyBytes)
+                currentTransport.connect()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Logger.w(TAG, "Error setting up reverse engagement", e)
+                sessionClosed = true
+                val currentTransport = transport
+                try {
+                    currentTransport?.close()
+                } catch (closeException: Exception) {
+                    if (closeException is CancellationException) throw closeException
+                    Logger.w(TAG, "Error closing transport", closeException)
+                }
+                reportError(IllegalStateException("Error setting up reverse engagement", e))
+            }
         }
     }
 
+    private data class SessionSetupError(
+        val status: Long,
+        val cause: Exception,
+    )
+
     // Returns nothing if everything parses correctly or session encryption has already been set
-    // up, otherwise the status code (10, 11, 20 as per 18013-5 table 20) to include in the
-    // SessionData response.
-    private fun ensureSessionEncryption(data: ByteArray): Long? {
+    // up, otherwise the status code (10, 11 as per 18013-5 table 20) and cause to include in
+    // the SessionData response and onError callback.
+    private fun ensureSessionEncryption(data: ByteArray): SessionSetupError? {
         if (sessionEncryption != null) {
             return null
         }
 
-        // For reverse engagement, we get EReaderKeyBytes via Reverse Engagement...
+        // Step A: decode SessionEstablishment/SessionData CBOR and eReaderKey.
         val encodedEReaderKey: ByteArray
-        if (reverseEngagementEncodedEReaderKey != null) {
-            encodedEReaderKey = reverseEngagementEncodedEReaderKey!!
-            // This is unnecessary but a nice warning regardless...
+        val readerKey: EcPublicKey
+        try {
             val map = Cbor.decode(data)
-            if (map.hasKey("eReaderKey")) {
-                Logger.w(TAG, "Ignoring eReaderKey in SessionEstablishment since we "
-                            + "already got this get in ReaderEngagement")
+            require(map is CborMap) { "SessionEstablishment message must be a CBOR map" }
+            if (reverseEngagementEncodedEReaderKey != null) {
+                encodedEReaderKey = reverseEngagementEncodedEReaderKey!!
+                // This is unnecessary but a nice warning regardless...
+                if (map.hasKey("eReaderKey")) {
+                    Logger.w(
+                        TAG,
+                        "Ignoring eReaderKey in SessionEstablishment since we " +
+                            "already got this get in ReaderEngagement"
+                    )
+                }
+            } else {
+                // This is the first message. Extract eReaderKey to set up session encryption...
+                val eReaderKeyItem = map["eReaderKey"]
+                require(eReaderKeyItem is Tagged && eReaderKeyItem.tagNumber == Tagged.ENCODED_CBOR) {
+                    "Expected CBOR tag ${Tagged.ENCODED_CBOR} on eReaderKey"
+                }
+                encodedEReaderKey = eReaderKeyItem.taggedItem.asBstr
             }
-        } else {
-            // This is the first message. Extract eReaderKey to set up session encryption...
-            val map = Cbor.decode(data)
-            encodedEReaderKey = try {
-                map["eReaderKey"].asTagged.asBstr
-            } catch (e: Exception) {
-                Logger.w(TAG, "Error extracting eReaderKey", e)
-                return Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING
-            }
+            readerKey = Cbor.decode(encodedEReaderKey).asCoseKey.ecPublicKey
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logger.w(TAG, "Error decoding SessionEstablishment or eReaderKey", e)
+            return SessionSetupError(Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING, e)
         }
-        _eReaderKey = Cbor.decode(encodedEReaderKey).asCoseKey.ecPublicKey
-        encodedSessionTranscript = Cbor.encode(
-            CborArray.builder()
-                .add(Tagged(24, Bstr(_deviceEngagement!!)))
-                .add(Tagged(24, Bstr(encodedEReaderKey)))
-                .add(RawCbor(_handover!!))
-                .end()
-                .build()
-        )
-        sessionEncryption = SessionEncryption(
-            MdocRole.MDOC,
-            eDeviceKey,
-            _eReaderKey!!,
-            encodedSessionTranscript!!
-        )
-        reportEReaderKeyReceived(_eReaderKey!!)
+
+        // Step B: build SessionTranscript and derive SessionEncryption keys.
+        val newEncodedSessionTranscript: ByteArray
+        val newSessionEncryption: SessionEncryption
+        try {
+            val deviceEngagementBytes = checkNotNull(_deviceEngagement) {
+                "DeviceEngagement is not set"
+            }
+            val handoverBytes = checkNotNull(_handover) {
+                "Handover is not set"
+            }
+            newEncodedSessionTranscript = Cbor.encode(
+                CborArray.builder()
+                    .add(Tagged(24, Bstr(deviceEngagementBytes)))
+                    .add(Tagged(24, Bstr(encodedEReaderKey)))
+                    .add(RawCbor(handoverBytes))
+                    .end()
+                    .build()
+            )
+            newSessionEncryption = SessionEncryption(
+                MdocRole.MDOC,
+                eDeviceKey,
+                readerKey,
+                newEncodedSessionTranscript
+            )
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logger.w(TAG, "Error setting up session encryption", e)
+            return SessionSetupError(Constants.SESSION_DATA_STATUS_ERROR_SESSION_ENCRYPTION, e)
+        }
+
+        _eReaderKey = readerKey
+        encodedSessionTranscript = newEncodedSessionTranscript
+        sessionEncryption = newSessionEncryption
         return null
     }
 
     private fun processMessageReceived(data: ByteArray) {
+        if (inhibitCallbacks || sessionClosed) {
+            return
+        }
+        val currentTransport = transport ?: return
         Logger.dCbor(TAG, "SessionData received", data)
-        val status = ensureSessionEncryption(data)
-        if (status != null) {
-            transport!!.sendMessage(SessionEncryption.encodeStatus(status))
-            transport!!.close()
-            reportError(Error("Error decoding EReaderKey in SessionEstablishment, returning status $status"))
+        val isNewSession = (sessionEncryption == null)
+        val setupError = ensureSessionEncryption(data)
+        if (setupError != null) {
+            sendStatusAndClose(
+                currentTransport = currentTransport,
+                status = setupError.status,
+                error = IllegalStateException(
+                    "Error decoding EReaderKey in SessionEstablishment, returning status ${setupError.status}",
+                    setupError.cause
+                )
+            )
             return
         }
 
         val decryptedMessage = try {
             sessionEncryption!!.decryptMessage(data)
-        } catch(e: Exception) {
-            when (e) {
-                is IllegalArgumentException,
-                is IllegalStateException,
-                is NullPointerException -> {
-                    Logger.d(TAG, "Decryption failed!")
-                    transport!!.sendMessage(
-                        sessionEncryption!!.encryptMessage(
-                            null, Constants.SESSION_DATA_STATUS_SESSION_TERMINATION
-                        )
-                    )
-                    transport!!.close()
-                    reportError(Error("Error decrypting message from reader"))
-                    return
-                }
-                else -> throw e
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logger.d(TAG, "Decryption failed!", e)
+            if (isNewSession) {
+                _eReaderKey = null
+                encodedSessionTranscript = null
+                sessionEncryption = null
             }
+            val errorStatus = if (e is IllegalArgumentException) {
+                Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING
+            } else {
+                Constants.SESSION_DATA_STATUS_ERROR_SESSION_ENCRYPTION
+            }
+            sendStatusAndClose(
+                currentTransport = currentTransport,
+                status = errorStatus,
+                error = IllegalStateException("Error decrypting message from reader", e)
+            )
+            return
+        }
+
+        if (isNewSession) {
+            reportEReaderKeyReceived(_eReaderKey!!)
         }
 
         // If there's data in the message, assume it's DeviceRequest (ISO 18013-5
@@ -332,17 +458,20 @@ class DeviceRetrievalHelper internal constructor(
         } else {
             // No data, so status must be set.
             if (decryptedMessage.second == null) {
-                transport!!.close()
+                sessionClosed = true
+                currentTransport.close()
                 reportError(Error("No data and no status in SessionData"))
             } else {
                 val statusCode = decryptedMessage.second
                 Logger.d(TAG, "Message received from reader with status: $statusCode")
                 if (statusCode == Constants.SESSION_DATA_STATUS_SESSION_TERMINATION) {
                     receivedSessionTerminated = true
-                    transport!!.close()
+                    sessionClosed = true
+                    currentTransport.close()
                     reportDeviceDisconnected(false)
                 } else {
-                    transport!!.close()
+                    sessionClosed = true
+                    currentTransport.close()
                     reportError(Error("Expected status code 20, got $statusCode instead"))
                 }
             }
@@ -400,6 +529,7 @@ class DeviceRetrievalHelper internal constructor(
      */
     fun disconnect() {
         inhibitCallbacks = true
+        sessionClosed = true
         if (transport == null) {
             Logger.d(TAG, "disconnect: ignoring call because transport is unset")
             return
@@ -490,7 +620,8 @@ class DeviceRetrievalHelper internal constructor(
 
         /**
          * Called when an unrecoverable error happens, for example if the remote device
-         * disconnects unexpectedly (e.g. without first sending a session termination request).
+         * disconnects unexpectedly (e.g. without first sending a session termination request),
+         * sends malformed CBOR, uses an unsupported key or curve, or sends an undecryptable message.
          *
          * If this is called the application should call [disconnect] and the object should no
          * longer be used.
@@ -542,7 +673,7 @@ class DeviceRetrievalHelper internal constructor(
          *
          * @param transport the transport to use.
          * @param readerEngagement the bytes of the `ReaderEngagement` CBOR.
-         * @param originInfos a set of origin infos describing how reader engagement was obtained.
+         * @param originInfos a set of origin infos describing how reader engagement was obtained, or `null`.
          * @return the builder.
          */
         fun useReverseEngagement(
@@ -557,6 +688,11 @@ class DeviceRetrievalHelper internal constructor(
 
         /**
          * Builds the [DeviceRetrievalHelper] and starts presentation.
+         *
+         * If reverse engagement is configured and `readerEngagement` is malformed, or if an
+         * already-queued initial message on the transport fails to decode or decrypt, the helper
+         * closes the transport and delivers the failure to [Listener.onError] rather than
+         * throwing out of [build].
          *
          * @return the helper, ready to be used.
          * @throws IllegalStateException if engagement direction hasn't been configured.

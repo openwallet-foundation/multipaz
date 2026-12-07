@@ -20,6 +20,7 @@ import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodBle
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod.Companion.combine
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod.Companion.disambiguate
 import com.android.identity.mdoc.engagement.EngagementGenerator
+import kotlinx.coroutines.CancellationException
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
@@ -624,7 +625,13 @@ class NfcEngagementHelper private constructor(
             // DataTransport.parseNdefRecord() for details.
             //
             if (r.tnf == NdefRecord.TNF_MIME_MEDIA || r.tnf == NdefRecord.TNF_EXTERNAL_TYPE) {
-                val cm = NfcUtil.fromNdefRecord(r, false)
+                val cm = try {
+                    NfcUtil.fromNdefRecord(r, false)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Logger.w(TAG, "Failed to parse NDEF carrier record", e)
+                    null
+                }
                 if (cm != null) {
                     Logger.d(TAG, "Found connectionMethod: $cm")
                     parsedCms.add(cm)

@@ -148,4 +148,63 @@ class EcPointDecompressionTest {
             EcPublicKey.fromCoseKey(coseOffCurveUncompressed)
         }
     }
+
+    @Test
+    fun rejectsMissingCrvOrXInCoseKey() {
+        assertFailsWith<IllegalArgumentException> {
+            EcPublicKey.fromCoseKey(CoseKey(emptyMap()))
+        }
+        for (missingFieldKey in listOf(
+            CoseKey(
+                mapOf(
+                    Cose.COSE_KEY_KTY.toCoseLabel to 999.toDataItem(),
+                )
+            ),
+            CoseKey(
+                mapOf(
+                    Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_EC2.toDataItem(),
+                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteArray(32)),
+                    Cose.COSE_KEY_PARAM_Y.toCoseLabel to Simple.TRUE,
+                )
+            ),
+            CoseKey(
+                mapOf(
+                    Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_EC2.toDataItem(),
+                    Cose.COSE_KEY_PARAM_CRV.toCoseLabel to EcCurve.P256.coseCurveIdentifier.toDataItem(),
+                    Cose.COSE_KEY_PARAM_Y.toCoseLabel to Simple.TRUE,
+                )
+            ),
+            CoseKey(
+                mapOf(
+                    Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_EC2.toDataItem(),
+                    Cose.COSE_KEY_PARAM_CRV.toCoseLabel to (1L + (1L shl 32)).toDataItem(),
+                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteArray(32)),
+                    Cose.COSE_KEY_PARAM_Y.toCoseLabel to Simple.TRUE,
+                )
+            ),
+            CoseKey(
+                mapOf(
+                    Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_OKP.toDataItem(),
+                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteArray(32)),
+                )
+            ),
+            CoseKey(
+                mapOf(
+                    Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_OKP.toDataItem(),
+                    Cose.COSE_KEY_PARAM_CRV.toCoseLabel to EcCurve.X25519.coseCurveIdentifier.toDataItem(),
+                )
+            ),
+            CoseKey(
+                mapOf(
+                    Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_OKP.toDataItem(),
+                    Cose.COSE_KEY_PARAM_CRV.toCoseLabel to (EcCurve.X25519.coseCurveIdentifier.toLong() + (1L shl 32)).toDataItem(),
+                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteArray(32)),
+                )
+            ),
+        )) {
+            assertFailsWith<IllegalArgumentException> {
+                EcPublicKey.fromCoseKey(missingFieldKey)
+            }
+        }
+    }
 }

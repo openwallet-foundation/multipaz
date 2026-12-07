@@ -22,6 +22,8 @@ import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodBle
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodHttp
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodNfc
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodWifiAware
+import kotlinx.coroutines.CancellationException
+import org.multipaz.util.Logger
 import java.util.ArrayDeque
 import java.util.Queue
 import java.util.concurrent.Executor
@@ -65,8 +67,8 @@ abstract class DataTransport(
 
     @Volatile
     var inhibitCallbacks = false
-    private var listener: Listener? = null
-    private var listenerExecutor: Executor? = null
+    @Volatile
+    private var listenerAndExecutor: Pair<Listener, Executor>? = null
     private val messageQueueLock = Any()
     private val messageReceivedQueue: Queue<ByteArray> = ArrayDeque()
     private var messageReceivedQueueBytes: Long = 0L
@@ -161,8 +163,7 @@ abstract class DataTransport(
      */
     fun setListener(listener: Listener?, executor: Executor?) {
         check(!(listener != null && executor == null)) { "Passing null Executor for non-null Listener" }
-        this.listener = listener
-        listenerExecutor = executor
+        listenerAndExecutor = if (listener == null) null else Pair(listener, executor!!)
     }
 
     /**
@@ -189,42 +190,35 @@ abstract class DataTransport(
     var isConnected = false
         private set
 
+    private fun dispatchToListener(callback: (Listener) -> Unit) {
+        val (currentListener, currentExecutor) = listenerAndExecutor ?: return
+        currentExecutor.execute {
+            if (!inhibitCallbacks) {
+                try {
+                    callback(currentListener)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Logger.w(TAG, "Uncaught exception in DataTransport.Listener callback", e)
+                    if (!inhibitCallbacks) {
+                        currentListener.onError(e)
+                    }
+                }
+            }
+        }
+    }
+
     // Note: The report*() methods are safe to call from any thread.
     protected fun reportConnecting() {
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
-                if (!inhibitCallbacks) {
-                    listener.onConnecting()
-                }
-            })
-        }
+        dispatchToListener { it.onConnecting() }
     }
 
     protected fun reportConnected() {
         isConnected = true
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
-                if (!inhibitCallbacks) {
-                    listener.onConnected()
-                }
-            })
-        }
+        dispatchToListener { it.onConnected() }
     }
 
     protected fun reportDisconnected() {
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
-                if (!inhibitCallbacks) {
-                    listener.onDisconnected()
-                }
-            })
-        }
+        dispatchToListener { it.onDisconnected() }
     }
 
     protected fun reportMessageReceived(data: ByteArray) {
@@ -252,43 +246,27 @@ abstract class DataTransport(
             reportError(Error(overflowError))
             return
         }
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
-                if (!inhibitCallbacks) {
-                    listener.onMessageReceived()
-                }
-            })
-        }
+        dispatchToListener { it.onMessageReceived() }
     }
 
     protected fun reportTransportSpecificSessionTermination() {
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
-                if (!inhibitCallbacks) {
-                    listener.onTransportSpecificSessionTermination()
-                }
-            })
-        }
+        dispatchToListener { it.onTransportSpecificSessionTermination() }
     }
 
     protected fun reportError(error: Throwable) {
-        val listener = listener
-        val executor = listenerExecutor
-        if (listener != null && executor != null) {
-            executor.execute(Runnable {
-                if (!inhibitCallbacks) {
-                    listener.onError(error)
-                }
-            })
+        val (currentListener, currentExecutor) = listenerAndExecutor ?: return
+        currentExecutor.execute {
+            if (!inhibitCallbacks) {
+                currentListener.onError(error)
+            }
         }
     }
 
     /**
      * Interface for listener.
+     *
+     * Any non-fatal [Exception] (other than [CancellationException]) thrown from non-error
+     * listener callbacks is caught and forwarded to [onError].
      */
     interface Listener {
         /**
@@ -347,6 +325,7 @@ abstract class DataTransport(
     }
 
     companion object {
+        private const val TAG = "DataTransport"
         internal const val MAX_QUEUED_MESSAGES = 64
         internal const val MAX_QUEUED_BYTES = 16 * 1024 * 1024L
 

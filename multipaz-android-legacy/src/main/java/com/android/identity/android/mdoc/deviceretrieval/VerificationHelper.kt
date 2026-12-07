@@ -36,6 +36,7 @@ import com.android.identity.android.util.NfcUtil
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
+import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
@@ -44,6 +45,7 @@ import org.multipaz.crypto.EcPublicKey
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.engagement.EngagementGenerator
 import com.android.identity.mdoc.engagement.EngagementParser
+import kotlinx.coroutines.CancellationException
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
 import kotlin.time.Clock
@@ -337,21 +339,33 @@ class VerificationHelper internal constructor(
         check(dataTransport == null) { "Cannot be called after connect()" }
         val uri = Uri.parse(qrDeviceEngagement)
         if (uri != null && uri.scheme != null && uri.scheme == "mdoc") {
-            val encodedDeviceEngagement = Base64.decode(
-                uri.encodedSchemeSpecificPart,
-                Base64.URL_SAFE or Base64.NO_PADDING
-            )
-            if (encodedDeviceEngagement != null) {
-                Logger.dCbor(TAG, "Device Engagement from QR code", encodedDeviceEngagement)
-                val handover = Simple.NULL
-                setDeviceEngagement(encodedDeviceEngagement, handover, EngagementMethod.QR_CODE)
-                val engagementParser = EngagementParser(encodedDeviceEngagement)
-                val engagement = engagementParser.parse()
-                val connectionMethods: List<MdocConnectionMethod> = engagement.connectionMethods
-                if (!connectionMethods.isEmpty()) {
-                    reportDeviceEngagementReceived(connectionMethods)
-                    return
+            try {
+                val encodedDeviceEngagement = Base64.decode(
+                    uri.encodedSchemeSpecificPart,
+                    Base64.URL_SAFE or Base64.NO_PADDING
+                )
+                if (encodedDeviceEngagement != null) {
+                    Logger.dCbor(TAG, "Device Engagement from QR code", encodedDeviceEngagement)
+                    val handover = Simple.NULL
+                    setDeviceEngagement(encodedDeviceEngagement, handover, EngagementMethod.QR_CODE)
+                    val engagementParser = EngagementParser(encodedDeviceEngagement)
+                    val engagement = engagementParser.parse()
+                    val connectionMethods: List<MdocConnectionMethod> = engagement.connectionMethods
+                    if (!connectionMethods.isEmpty()) {
+                        reportDeviceEngagementReceived(connectionMethods)
+                        return
+                    }
                 }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Logger.w(TAG, "Invalid QR Code device engagement text", e)
+                reportError(
+                    IllegalArgumentException(
+                        "Invalid QR Code device engagement text: $qrDeviceEngagement",
+                        e
+                    )
+                )
+                return
             }
         }
         reportError(
@@ -554,6 +568,37 @@ class VerificationHelper internal constructor(
 
     private fun startNfcHandover() {
         startNfcHandover(AndroidIsoDepTransceiver(nfcIsoDep!!), runAsync = true)
+    }
+
+    internal fun setReverseEngagementTransportForTesting(
+        transport: DataTransport,
+        readerEngagement: ByteArray,
+    ) {
+        this.readerEngagement = readerEngagement
+        this.dataTransport = transport
+        transport.setListener(object : DataTransport.Listener {
+            override fun onConnecting() {}
+
+            override fun onConnected() {}
+
+            override fun onDisconnected() {
+                transport.close()
+            }
+
+            override fun onError(error: Throwable) {
+                transport.close()
+                reportError(error)
+            }
+
+            override fun onMessageReceived() {
+                handleOnMessageReceived()
+            }
+
+            override fun onTransportSpecificSessionTermination() {
+                transport.close()
+                reportDeviceDisconnected(true)
+            }
+        }, listenerExecutor)
     }
 
     internal fun addNegotiatedHandoverListeningTransportForTesting(transport: DataTransport) {
@@ -787,7 +832,8 @@ class VerificationHelper internal constructor(
      * @param engagementMethod, an [EngagementMethod], the [EngagementMethod] used to retrieve the
      *  engagement data, used for tracking the provenance of the session.
      *
-     * @throws IllegalStateException if called after [connect].
+     * @throws IllegalArgumentException if [deviceEngagement] is malformed or contains an unsupported key.
+     * @throws IllegalStateException if Device Engagement has already been set or called after [connect].
      */
     fun setDeviceEngagement(
         deviceEngagement: ByteArray,
@@ -795,9 +841,6 @@ class VerificationHelper internal constructor(
         engagementMethod: EngagementMethod
     ) {
         check(this.deviceEngagement == null) { "Device Engagement already set" }
-        this.deviceEngagement = deviceEngagement
-        this.engagementMethod = engagementMethod
-        timestampEngagementReceived = Clock.System.now().toEpochMilliseconds()
         val engagementParser = EngagementParser(deviceEngagement)
         val engagement = engagementParser.parse()
         val eDeviceKey: EcPublicKey = engagement.eSenderKey
@@ -805,29 +848,36 @@ class VerificationHelper internal constructor(
         // Create reader ephemeral key with key to match device ephemeral key's curve... this
         // can take a long time (hundreds of milliseconds) so use the precalculated key
         // to avoid delaying the transaction...
-        ephemeralKey = Crypto.createEcPrivateKey(engagement.eSenderKey.curve)
+        val newEphemeralKey = Crypto.createEcPrivateKey(engagement.eSenderKey.curve)
         val encodedEReaderKeyPub: ByteArray = Cbor.encode(
-            ephemeralKey!!.publicKey.toCoseKey().toDataItem()
+            newEphemeralKey.publicKey.toCoseKey().toDataItem()
         )
-        encodedSessionTranscript = Cbor.encode(
+        val newEncodedSessionTranscript = Cbor.encode(
             CborArray.builder()
-                .add(Tagged(24, Bstr(this.deviceEngagement!!)))
+                .add(Tagged(24, Bstr(deviceEngagement)))
                 .add(Tagged(24, Bstr(encodedEReaderKeyPub)))
                 .add(handover)
                 .end()
                 .build()
         )
-        Logger.dCbor(TAG, "SessionTranscript", encodedSessionTranscript!!)
-        sessionEncryptionReader = SessionEncryption(
+        Logger.dCbor(TAG, "SessionTranscript", newEncodedSessionTranscript)
+        val newSessionEncryption = SessionEncryption(
             MdocRole.MDOC_READER,
-            ephemeralKey!!,
+            newEphemeralKey,
             eDeviceKey,
-            encodedSessionTranscript!!
+            newEncodedSessionTranscript
         )
         if (readerEngagement != null) {
             // No need to include EReaderKey in first message...
-            sessionEncryptionReader!!.setSendSessionEstablishment(false)
+            newSessionEncryption.setSendSessionEstablishment(false)
         }
+
+        this.deviceEngagement = deviceEngagement
+        this.engagementMethod = engagementMethod
+        timestampEngagementReceived = Clock.System.now().toEpochMilliseconds()
+        ephemeralKey = newEphemeralKey
+        encodedSessionTranscript = newEncodedSessionTranscript
+        sessionEncryptionReader = newSessionEncryption
     }
 
     /**
@@ -917,14 +967,16 @@ class VerificationHelper internal constructor(
             }
 
             override fun onDisconnected() {
-                Logger.d(TAG, "onDisconnected for $dataTransport")
-                dataTransport!!.close()
+                val currentTransport = dataTransport
+                Logger.d(TAG, "onDisconnected for $currentTransport")
+                currentTransport?.close()
                 reportError(Error("Peer disconnected without proper session termination"))
             }
 
             override fun onError(error: Throwable) {
-                Logger.d(TAG, "onError for $dataTransport: $error")
-                dataTransport!!.close()
+                val currentTransport = dataTransport
+                Logger.d(TAG, "onError for $currentTransport: $error")
+                currentTransport?.close()
                 reportError(error)
             }
 
@@ -934,7 +986,8 @@ class VerificationHelper internal constructor(
 
             override fun onTransportSpecificSessionTermination() {
                 Logger.d(TAG, "Received onTransportSpecificSessionTermination")
-                dataTransport!!.close()
+                val currentTransport = dataTransport
+                currentTransport?.close()
                 reportDeviceDisconnected(true)
             }
         }
@@ -959,29 +1012,46 @@ class VerificationHelper internal constructor(
     }
 
     private fun handleReverseEngagementMessageData(data: ByteArray) {
-        Logger.dCbor(TAG, "MessageData", data)
-        val map = Cbor.decode(data)
-        if (!map.hasKey("deviceEngagementBytes")) {
-            dataTransport!!.close()
-            reportError(Error("Error extracting DeviceEngagement from MessageData"))
-            return
+        val currentTransport = dataTransport
+        try {
+            Logger.dCbor(TAG, "MessageData", data)
+            val map = Cbor.decode(data)
+            require(map is CborMap) { "MessageData must be a CBOR map" }
+            if (!map.hasKey("deviceEngagementBytes")) {
+                currentTransport?.close()
+                reportError(IllegalStateException("Error extracting DeviceEngagement from MessageData"))
+                return
+            }
+            val deviceEngagementItem = map["deviceEngagementBytes"]
+            require(
+                deviceEngagementItem is Tagged &&
+                    deviceEngagementItem.tagNumber == Tagged.ENCODED_CBOR
+            ) {
+                "Expected CBOR tag ${Tagged.ENCODED_CBOR} on deviceEngagementBytes"
+            }
+            val encodedDeviceEngagement = deviceEngagementItem.taggedItem.asBstr
+            Logger.dCbor(TAG, "Extracted DeviceEngagement", encodedDeviceEngagement)
+
+            // 18013-7 says to use ReaderEngagementBytes for Handover when ReaderEngagement
+            // is available and neither QR or NFC is used.
+            val handover = Tagged(24, Bstr(readerEngagement!!))
+            setDeviceEngagement(encodedDeviceEngagement, handover, EngagementMethod.REVERSE)
+
+            // Tell the application it can start sending requests...
+            reportDeviceConnected()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logger.w(TAG, "Error decoding DeviceEngagement in MessageData", e)
+            currentTransport?.close()
+            reportError(IllegalStateException("Error decoding DeviceEngagement in MessageData", e))
         }
-        val encodedDeviceEngagement = map["deviceEngagementBytes"].asTagged.asBstr
-        Logger.dCbor(TAG, "Extracted DeviceEngagement", encodedDeviceEngagement)
-
-        // 18013-7 says to use ReaderEngagementBytes for Handover when ReaderEngagement
-        // is available and neither QR or NFC is used.
-        val handover = Tagged(24, Bstr(readerEngagement!!))
-        setDeviceEngagement(encodedDeviceEngagement, handover, EngagementMethod.REVERSE)
-
-        // Tell the application it can start sending requests...
-        reportDeviceConnected()
     }
 
     private fun handleOnMessageReceived() {
-        val data = dataTransport!!.getMessage()
+        val currentTransport = dataTransport ?: return
+        val data = currentTransport.getMessage()
         if (data == null) {
-            reportError(Error("onMessageReceived but no message"))
+            reportError(IllegalStateException("onMessageReceived but no message"))
             return
         }
         Logger.dCbor(TAG, "SessionData received", data)
@@ -1002,8 +1072,9 @@ class VerificationHelper internal constructor(
         val decryptedMessage = try {
             sessionEncryptionReader!!.decryptMessage(data)
         } catch (e: Exception) {
-            dataTransport!!.close()
-            reportError(Error("Error decrypting message from device", e))
+            if (e is CancellationException) throw e
+            currentTransport.close()
+            reportError(IllegalStateException("Error decrypting message from device", e))
             return
         }
 
@@ -1017,7 +1088,7 @@ class VerificationHelper internal constructor(
         } else {
             // No data, so status must be set...
             if (decryptedMessage.second == null) {
-                dataTransport!!.close()
+                currentTransport.close()
                 reportError(Error("No data and no status in SessionData"))
                 return
             }
@@ -1029,10 +1100,10 @@ class VerificationHelper internal constructor(
             val statusCode = decryptedMessage.second
             Logger.d(TAG, "SessionData with status code $statusCode")
             if (statusCode == Constants.SESSION_DATA_STATUS_SESSION_TERMINATION) {
-                dataTransport!!.close()
+                currentTransport.close()
                 reportDeviceDisconnected(false)
             } else {
-                dataTransport!!.close()
+                currentTransport.close()
                 reportError(Error("Expected status code 20, got $statusCode instead"))
             }
         }
@@ -1116,7 +1187,7 @@ class VerificationHelper internal constructor(
         }
         if (dataTransport != null) {
             // Only send session termination message if the session was actually established.
-            val sessionEstablished = sessionEncryptionReader!!.numMessagesEncrypted > 0
+            val sessionEstablished = (sessionEncryptionReader?.numMessagesEncrypted ?: 0) > 0
             if (sendSessionTerminationMessage && sessionEstablished) {
                 if (useTransportSpecificSessionTermination &&
                     dataTransport!!.supportsTransportSpecificTerminationMessage()

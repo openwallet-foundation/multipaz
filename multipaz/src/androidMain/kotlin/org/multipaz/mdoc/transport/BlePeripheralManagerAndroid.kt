@@ -340,12 +340,13 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             preparedWrite: Boolean,
             responseNeeded: Boolean,
             offset: Int,
-            value: ByteArray
+            value: ByteArray?
         ) {
+            val bytes = value ?: ByteArray(0)
             Logger.d(
                 TAG,
                 "onCharacteristicWriteRequest: ${device.address} $requestId $offset " +
-                        "${characteristic.uuid} ${value.toHex()}"
+                        "${characteristic.uuid} ${bytes.toHex()}"
             )
             val srv = server ?: return
             if (srv !== gattServer) return
@@ -364,7 +365,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             }
             callback.onCharacteristicWriteRequest(
                 uuid = UUID.fromJavaUuid(characteristic.uuid),
-                value = value,
+                value = bytes,
                 maxWriteSizeForCentral = null
             )
         }
@@ -376,13 +377,14 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             preparedWrite: Boolean,
             responseNeeded: Boolean,
             offset: Int,
-            value: ByteArray
+            value: ByteArray?
         ) {
+            val bytes = value ?: ByteArray(0)
             if (Logger.isDebugEnabled) {
                 Logger.d(
                     TAG,
                     "onDescriptorWriteRequest: ${device.address} ${descriptor.characteristic.uuid} " +
-                            "$offset ${value.toHex()}"
+                            "$offset ${bytes.toHex()}"
                 )
             }
             val srv = server ?: return

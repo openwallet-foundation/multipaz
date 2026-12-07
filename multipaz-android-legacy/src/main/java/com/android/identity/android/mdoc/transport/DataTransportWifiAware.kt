@@ -629,22 +629,34 @@ Content-Type: application/CBOR
             val channelInfoOperatingClass: Long? = null
             val payload = ByteBuffer.wrap(record.payload).order(ByteOrder.LITTLE_ENDIAN)
             while (payload.remaining() > 0) {
-                val len = payload.get().toInt()
-                val type = payload.get().toInt()
-                val offset = payload.position()
-                if (type == 0x03 && len > 1) {
+                val len = payload.get().toInt() and 0xff
+                if (len == 0) {
+                    continue
+                }
+                if (payload.remaining() < len) {
+                    Logger.w(
+                        TAG,
+                        "Invalid LTV field length $len with ${payload.remaining()} bytes remaining"
+                    )
+                    return null
+                }
+                val type = payload.get().toInt() and 0xff
+                val valueLen = len - 1
+                if (type == 0x03 && valueLen > 0) {
                     // passphrase
-                    val encodedPassphrase = ByteArray(len - 1)
-                    payload[encodedPassphrase, 0, len - 1]
-                    passphraseInfoPassphrase = String(encodedPassphrase, )
-                } else if (type == 0x04 && len > 1) {
-                    bandInfoSupportedBands = ByteArray(len - 1)
-                    payload[bandInfoSupportedBands, 0, len - 1]
+                    val encodedPassphrase = ByteArray(valueLen)
+                    payload.get(encodedPassphrase)
+                    passphraseInfoPassphrase = String(encodedPassphrase, Charsets.UTF_8)
+                } else if (type == 0x04 && valueLen > 0) {
+                    bandInfoSupportedBands = ByteArray(valueLen)
+                    payload.get(bandInfoSupportedBands)
                 } else {
                     // TODO: add support for other options...
                     Logger.d(TAG, "Skipping unknown type $type of length $len")
+                    if (valueLen > 0) {
+                        payload.position(payload.position() + valueLen)
+                    }
                 }
-                payload.position(offset + len - 1)
             }
             return MdocConnectionMethodWifiAware(
                 passphraseInfoPassphrase,

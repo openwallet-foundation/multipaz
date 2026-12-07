@@ -159,16 +159,25 @@ sealed class EcPublicKey(
          *
          * @param coseKey the COSE Key.
          * @return the public key.
+         * @throws IllegalArgumentException if the COSE Key is malformed, uses an unsupported key
+         *   type or curve, or contains invalid/off-curve key parameters.
          */
-        fun fromCoseKey(coseKey: CoseKey): EcPublicKey =
-            when (coseKey.keyType) {
+        fun fromCoseKey(coseKey: CoseKey): EcPublicKey {
+            val keyType = coseKey.labels[Cose.COSE_KEY_KTY.toCoseLabel]
+                ?: throw IllegalArgumentException("Missing key type (1) in COSE_Key")
+            return when (keyType) {
                 Cose.COSE_KEY_TYPE_EC2.toDataItem() -> {
-                    val curve = EcCurve.fromInt(
-                        coseKey.labels[Cose.COSE_KEY_PARAM_CRV.toCoseLabel]!!.asNumber.toInt()
-                    )
+                    val crvItem = coseKey.labels[Cose.COSE_KEY_PARAM_CRV.toCoseLabel]
+                        ?: throw IllegalArgumentException("Missing curve (-1) in EC2 COSE_Key")
+                    val crvNumber = crvItem.asNumber
+                    require(crvNumber in Int.MIN_VALUE..Int.MAX_VALUE) {
+                        "Out-of-range curve ($crvNumber) in EC2 COSE_Key"
+                    }
+                    val curve = EcCurve.fromInt(crvNumber.toInt())
                     requireDoubleCoordinateCurve(curve)
                     val keySizeOctets = (curve.bitSize + 7) / 8
-                    val x = coseKey.labels[Cose.COSE_KEY_PARAM_X.toCoseLabel]!!.asBstr
+                    val x = (coseKey.labels[Cose.COSE_KEY_PARAM_X.toCoseLabel]
+                        ?: throw IllegalArgumentException("Missing x coordinate (-2) in EC2 COSE_Key")).asBstr
                     require(x.size == keySizeOctets) {
                         "Expected $keySizeOctets-byte x coordinate for $curve, got ${x.size}"
                     }
@@ -192,10 +201,15 @@ sealed class EcPublicKey(
                 }
 
                 Cose.COSE_KEY_TYPE_OKP.toDataItem() -> {
-                    val curve = EcCurve.fromInt(
-                        coseKey.labels[Cose.COSE_KEY_PARAM_CRV.toCoseLabel]!!.asNumber.toInt()
-                    )
-                    val x = coseKey.labels[Cose.COSE_KEY_PARAM_X.toCoseLabel]!!.asBstr
+                    val crvItem = coseKey.labels[Cose.COSE_KEY_PARAM_CRV.toCoseLabel]
+                        ?: throw IllegalArgumentException("Missing curve (-1) in OKP COSE_Key")
+                    val crvNumber = crvItem.asNumber
+                    require(crvNumber in Int.MIN_VALUE..Int.MAX_VALUE) {
+                        "Out-of-range curve ($crvNumber) in OKP COSE_Key"
+                    }
+                    val curve = EcCurve.fromInt(crvNumber.toInt())
+                    val x = (coseKey.labels[Cose.COSE_KEY_PARAM_X.toCoseLabel]
+                        ?: throw IllegalArgumentException("Missing x coordinate (-2) in OKP COSE_Key")).asBstr
                     val expectedSize = ecOkpPublicKeySize(curve)
                     require(x.size == expectedSize) {
                         "Expected $expectedSize-byte x coordinate for $curve, got ${x.size}"
@@ -204,9 +218,10 @@ sealed class EcPublicKey(
                 }
 
                 else -> {
-                    throw IllegalArgumentException("Unknown key type $coseKey.keyType")
+                    throw IllegalArgumentException("Unknown key type $keyType")
                 }
             }
+        }
 
         /**
          * Creates a [EcPublicKey] from a JSON Web Key according to
