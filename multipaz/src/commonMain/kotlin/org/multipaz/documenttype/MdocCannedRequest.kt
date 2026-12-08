@@ -15,6 +15,8 @@ import kotlin.collections.component1
 import kotlin.collections.component2
 import kotlin.collections.iterator
 
+private val INVALID_DCQL_CLAIM_ID_CHARS = Regex("[^A-Za-z0-9_-]")
+
 /**
  * A class representing a request for a particular set of namespaces and data elements for a particular document type.
  *
@@ -68,13 +70,34 @@ data class MdocCannedRequest(
                         }
                     }
                 }
-                var claimCount = 0
+                val hasClaimSets = portraitEquivalenceRequest != null && portraitEquivalenceRequest.includePortrait
+                val usedClaimIds = mutableSetOf<String>()
+                fun allocateClaimId(rawName: String, fallbackIndex: Int): String {
+                    val base = rawName.trim()
+                        .replace(INVALID_DCQL_CLAIM_ID_CHARS, "_")
+                        .trim('_')
+                        .ifEmpty { "claim_$fallbackIndex" }
+                    var candidate = base
+                    var suffix = 2
+                    while (candidate in usedClaimIds) {
+                        candidate = "${base}_$suffix"
+                        suffix++
+                    }
+                    usedClaimIds += candidate
+                    return candidate
+                }
+                val baseClaimIds = mutableListOf<String>()
+                var chv1ClaimId: String? = null
+                var portraitClaimId: String? = null
+                var claimIndex = 0
                 putJsonArray("claims") {
                     for (ns in namespacesToRequest) {
                         for ((de, intentToRetain) in ns.dataElementsToRequest) {
                             addJsonObject {
-                                if (portraitEquivalenceRequest != null && portraitEquivalenceRequest.includePortrait) {
-                                    put("id", "c${claimCount++}")
+                                if (hasClaimSets) {
+                                    val cid = allocateClaimId(de.attribute.identifier, claimIndex++)
+                                    baseClaimIds += cid
+                                    put("id", cid)
                                 }
                                 putJsonArray("path") {
                                     add(JsonPrimitive(ns.namespace))
@@ -86,8 +109,10 @@ data class MdocCannedRequest(
                     }
                     portraitEquivalenceRequest?.let { portraitEquivalenceRequest ->
                         addJsonObject {
-                            if (portraitEquivalenceRequest.includePortrait) {
-                                put("id", "pe_chv1")
+                            if (hasClaimSets) {
+                                val cid = allocateClaimId(ISO_23220_5_CHV_1_DATA_ELEMENT, claimIndex++)
+                                chv1ClaimId = cid
+                                put("id", cid)
                             }
                             putJsonArray("path") {
                                 add(JsonPrimitive(ISO_23220_5_CHV_1_NAMESPACE))
@@ -100,7 +125,9 @@ data class MdocCannedRequest(
                                 "portraitEquivalenceData must be set when includePortrait is true"
                             }
                             addJsonObject {
-                                put("id", "pe_portrait")
+                                val cid = allocateClaimId(peData.dataElementName, claimIndex++)
+                                portraitClaimId = cid
+                                put("id", cid)
                                 putJsonArray("path") {
                                     add(JsonPrimitive(peData.namespace))
                                     add(JsonPrimitive(peData.dataElementName))
@@ -110,19 +137,15 @@ data class MdocCannedRequest(
                         }
                     }
                 }
-                if (portraitEquivalenceRequest != null && portraitEquivalenceRequest.includePortrait) {
+                if (hasClaimSets) {
                     putJsonArray("claim_sets") {
                         addJsonArray {
-                            for (n in 0 until claimCount) {
-                                add("c$n")
-                            }
-                            add("pe_chv1")
+                            baseClaimIds.forEach { add(it) }
+                            add(chv1ClaimId!!)
                         }
                         addJsonArray {
-                            for (n in 0 until claimCount) {
-                                add("c$n")
-                            }
-                            add("pe_portrait")
+                            baseClaimIds.forEach { add(it) }
+                            add(portraitClaimId!!)
                         }
                     }
                 }

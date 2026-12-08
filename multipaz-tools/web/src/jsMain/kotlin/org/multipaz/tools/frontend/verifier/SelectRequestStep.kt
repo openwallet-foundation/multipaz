@@ -775,17 +775,3 @@ private fun react.ChildrenBuilder.renderMultiDocCard(
         }
     }
 }
-
-private fun react.ChildrenBuilder.badgeChip(text: String, bgHex: String, fgHex: String) {
-    span {
-        css {
-            background = Color(bgHex)
-            color = Color(fgHex)
-            padding = Padding(2.px, 7.px)
-            borderRadius = 10.px
-            fontSize = 11.px
-            fontWeight = FontWeight.bold
-        }
-        +text
-    }
-}

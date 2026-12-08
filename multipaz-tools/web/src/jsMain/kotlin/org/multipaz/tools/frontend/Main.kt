@@ -23,6 +23,7 @@ import react.useState
 import web.cssom.*
 import web.dom.Element
 import org.multipaz.tools.frontend.verifier.Iso180135VerifierComponent
+import org.multipaz.tools.frontend.verifier.openid4vp.OpenId4VpVerifierComponent
 import org.multipaz.util.Platform
 
 val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -60,6 +61,7 @@ fun pathToTab(path: String): String {
         "/iso18013-7-annex-c" -> "annex-c-parse"
         "/annexC" -> "annex-c-parse"
         "/verifier" -> "iso18013-5-verifier"
+        "/verifier-openid4vp", "/openid4vp-verifier" -> "openid4vp-verifier"
         "/msoNamespaces" -> "mso-namespaces-view"
         "/sdjwt" -> "sd-jwt-inspect"
         "/compress" -> "compress"
@@ -96,6 +98,7 @@ fun tabToPath(tab: String): String {
         "device-request-parse" -> "/mdocDeviceRequest"
         "annex-c-parse" -> "/iso18013-7-annex-c"
         "iso18013-5-verifier" -> "/verifier"
+        "openid4vp-verifier" -> "/verifier-openid4vp"
         "mso-namespaces-view" -> "/msoNamespaces"
         "sd-jwt-inspect" -> "/sdjwt"
         "compress" -> "/compress"
@@ -276,6 +279,7 @@ val App = FC {
                 )),
                 Category("identity", "ISO mdoc & SD-JWT", listOf(
                     "iso18013-5-verifier" to "ISO 18013-5 Verifier",
+                    "openid4vp-verifier" to "OpenID4VP Verifier",
                     "mdoc-view" to "ISO mdoc DeviceResponse Parser",
                     "device-request-parse" to "ISO mdoc DeviceRequest Parser",
                     "annex-c-parse" to "ISO 18013-7 Annex C Parser",
@@ -398,13 +402,14 @@ val App = FC {
             css {
                 flexGrow = number(1.0)
                 padding = Padding(40.px, 24.px)
-                maxWidth = if (activeTab == "iso18013-5-verifier") 1360.px else 1200.px
+                maxWidth = if (activeTab == "iso18013-5-verifier" || activeTab == "openid4vp-verifier") 1360.px else 1200.px
                 width = 100.pct
                 margin = "0px auto".unsafeCast<Margin>()
             }
 
             when (activeTab) {
                 "iso18013-5-verifier" -> Iso180135VerifierComponent { key = "iso18013-5-verifier" }
+                "openid4vp-verifier" -> OpenId4VpVerifierComponent { key = "openid4vp-verifier" }
                 "cbor-decode" -> CborDecoderComponent { key = "cbor-decode" }
                 "cdn-decode" -> CdnDecoderComponent { key = "cdn-decode" }
                 "mdoc-view" -> MdocViewerComponent { key = "mdoc-view" }

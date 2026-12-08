@@ -335,9 +335,10 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                 css { margin = 0.px; fontSize = 14.px; color = Color("#94a3b8"); lineHeight = number(1.55) }
                 +(
                     "Core parsing, encoding, key generation, X.509 issuance, and credential verification " +
-                        "execute locally on your device. Only three narrow server capabilities touch " +
-                        "multipaz-tools/server (opt-in short links, /verifier trust roots & test-key " +
-                        "certification, and opt-in Annex A relay), and each is listed explicitly below."
+                        "execute locally on your device. Only four narrow server capabilities touch " +
+                        "multipaz-tools/server (opt-in short links, /verifier & /verifier-openid4vp trust " +
+                        "roots & test-key certification, opt-in Annex A relay, and opt-in OpenID4VP URI " +
+                        "Scheme relay), and each is listed explicitly below."
                     )
             }
 
@@ -486,9 +487,9 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "or private payloads.",
                 )
                 renderServerCard(
-                    title = "2. Verifier — Built-in Trust Roots & Key Certification (/verifier only)",
-                    badge = "Verifier Tool",
-                    triggers = "Opening /verifier fetches the server's three public test reader root CAs (p384, " +
+                    title = "2. Verifiers — Built-in Trust Roots & Key Certification (/verifier & /verifier-openid4vp)",
+                    badge = "Verifier Tools",
+                    triggers = "Opening /verifier or /verifier-openid4vp fetches the server's three public test reader root CAs (p384, " +
                         "mldsa65, pqt) and server-configured built-in trusted issuer roots (IACA X.509 " +
                         "certificates and Signed VICALs). Certification is called only for the built-in test " +
                         "reader key pools; self-signed ephemeral and imported keys never call certify-keys.",
@@ -523,7 +524,27 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "completion or cancellation, and expired after 5 minutes (Cache-Control: no-store).",
                 )
                 renderServerCard(
-                    title = "4. Static Assets, Typography & Local Browser Storage",
+                    title = "4. OpenID4VP Verifier — URI Scheme Relay (/verifier-openid4vp, Opt-in)",
+                    badge = "URI Scheme Only",
+                    triggers = "Used only when you start a cross-device or deep-link URI Scheme session from " +
+                        "/verifier-openid4vp (request_uri GET/POST or request= by value direct_post relay). " +
+                        "Never used by W3C Digital Credentials API.",
+                    endpoints = listOf(
+                        "POST /api/openid4vp/sessions",
+                        "PUT /api/openid4vp/sessions/{id}/request-object",
+                        "POST /api/openid4vp/sessions/{id}/request-object",
+                        "GET /api/openid4vp/sessions/{id}/poll",
+                        "DELETE /api/openid4vp/sessions/{id}",
+                        "GET/POST /api/openid4vp/s/{id}/request",
+                        "POST /api/openid4vp/s/{id}/response",
+                    ),
+                    dataAndRetention = "Temporarily relays signed Request Objects and opaque encrypted JWE " +
+                        "(direct_post.jwt) or direct_post form payloads. ECDH-ES response decryption keys and " +
+                        "verifier private keys stay strictly in browser memory. Held in RAM only, deleted on " +
+                        "completion or cancellation, and expired after 5 minutes (Cache-Control: no-store).",
+                )
+                renderServerCard(
+                    title = "5. Static Assets, Typography & Local Browser Storage",
                     badge = "Host & Browser",
                     triggers = "Page load serves the compiled static bundle (/multipaz-tools.js) from this origin " +
                         "with a strict Content-Security-Policy (connect-src 'self').",
@@ -554,6 +575,7 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                 css { display = Display.flex; flexWrap = FlexWrap.wrap; gap = 10.px }
                 listOf(
                     "iso18013-5-verifier" to "Try ISO 18013-5 Verifier",
+                    "openid4vp-verifier" to "Try OpenID4VP Verifier",
                     "cbor-decode" to "Open CBOR Decoder",
                     "key-generator" to "Open Key Generator",
                 ).forEach { (tabId, label) ->

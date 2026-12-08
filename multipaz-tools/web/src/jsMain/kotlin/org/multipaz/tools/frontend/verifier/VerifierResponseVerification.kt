@@ -59,8 +59,8 @@ data class EvaluatedResponseVerification(
     val issuerTrustSummary: String,
 )
 
-private val ANNEX_A_SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*$")
-private val DISALLOWED_ANNEX_A_SCHEMES = setOf(
+private val CUSTOM_URI_SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*$")
+private val DISALLOWED_CUSTOM_URI_SCHEMES = setOf(
     "javascript",
     "data",
     "vbscript",
@@ -75,13 +75,19 @@ private val DISALLOWED_ANNEX_A_SCHEMES = setOf(
 )
 private val READER_ROOT_URL_REGEX = Regex("^/verifier/reader-root/[a-zA-Z0-9_-]+\\.(pem|der)$")
 
-internal fun validateAnnexAScheme(scheme: String): String? {
-    val trimmed = scheme.trim().ifEmpty { "mdoc" }
+internal fun validateCustomUriScheme(scheme: String, defaultScheme: String): String? {
+    val trimmed = scheme.trim().ifEmpty { defaultScheme }
     val clean = if (trimmed.endsWith("://")) trimmed.dropLast(3) else trimmed
-    if (!ANNEX_A_SCHEME_REGEX.matches(clean)) return null
-    if (clean.lowercase() in DISALLOWED_ANNEX_A_SCHEMES) return null
+    if (!CUSTOM_URI_SCHEME_REGEX.matches(clean)) return null
+    if (clean.lowercase() in DISALLOWED_CUSTOM_URI_SCHEMES) return null
     return clean
 }
+
+internal fun validateAnnexAScheme(scheme: String): String? =
+    validateCustomUriScheme(scheme, "mdoc")
+
+internal fun validateOpenId4VpScheme(scheme: String): String? =
+    validateCustomUriScheme(scheme, "openid4vp")
 
 internal fun isSafeReaderRootUrl(url: String): Boolean =
     READER_ROOT_URL_REGEX.matches(url.trim())
