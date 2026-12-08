@@ -1,8 +1,5 @@
 package org.multipaz.openid
 
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-
 /**
  * Standard OpenID4VP 1.0 Section 8.5 and OAuth 2.0 error codes.
  */
@@ -88,50 +85,4 @@ internal fun validateOpenID4VPErrorDescription(errorDescription: String) {
             "OpenID4VP 'error_description' contains control character"
         }
     }
-}
-
-/**
- * Extracts and validates an OpenID4VP 1.0 Section 8.5 error payload from [obj] and throws
- * [OpenID4VPErrorResponseException] carrying [responseState].
- */
-internal fun extractOpenID4VPErrorFromJson(
-    obj: JsonObject,
-    responseState: String?,
-): Nothing {
-    val errorPrim = obj["error"] as? JsonPrimitive
-    require(errorPrim != null && errorPrim.isString) {
-        "'error' in OpenID4VP response must be a string"
-    }
-    val errorDescription = if (obj.containsKey("error_description")) {
-        val descPrim = obj["error_description"] as? JsonPrimitive
-        require(descPrim != null && descPrim.isString) {
-            "'error_description' in OpenID4VP response must be a string"
-        }
-        descPrim.content
-    } else {
-        null
-    }
-    throw OpenID4VPErrorResponseException(
-        error = errorPrim.content,
-        errorDescription = errorDescription,
-        state = responseState,
-    )
-}
-
-/**
- * Extracts and validates an OpenID4VP 1.0 Section 8.5 error payload from form-encoded [params]
- * and throws [OpenID4VPErrorResponseException] carrying [responseState].
- */
-internal fun extractOpenID4VPErrorFromParams(
-    params: Map<String, String>,
-    responseState: String?,
-): Nothing {
-    val error = params["error"]
-        ?: throw IllegalArgumentException("'error' in OpenID4VP response is missing")
-    val errorDescription = params["error_description"]
-    throw OpenID4VPErrorResponseException(
-        error = error,
-        errorDescription = errorDescription,
-        state = responseState,
-    )
 }
