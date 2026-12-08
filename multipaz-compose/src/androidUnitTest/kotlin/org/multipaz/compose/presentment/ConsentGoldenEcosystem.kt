@@ -892,6 +892,7 @@ internal class ConsentGoldenEcosystem private constructor(
             val transactionDataRendererRepository = TransactionDataRendererRepository().apply {
                 addRenderer(GoldenTransitFareTransaction.identifier, goldenTransitFareRenderer)
                 addRenderer(GoldenAp2MandateTransaction.identifier, goldenAp2MandateRenderer)
+                addRenderer(PaymentTransaction.identifier, PaymentTransactionRendererCompose)
             }
 
             val storage = DeterministicStorage()

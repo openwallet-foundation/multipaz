@@ -1238,6 +1238,7 @@ private suspend fun getQueryResult(
         documentStore = documentStore!!,
         documentTypeRepository = documentTypeRepository,
         requesterHistory = requesterHistory,
+        transactionDataRendererRepository = transactionDataRendererRepository,
         getFaceMatcherFn = { faceMatcherRepository?.defaultMatcher },
         resolveTrustFn = { requester ->
             for (requesterIdentity in requester.requesterIdentities) {

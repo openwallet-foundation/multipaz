@@ -12,6 +12,15 @@ import SwiftUI
 @preconcurrency import Multipaz
 import Multipaz
 
+/// The renderers the consent prompt uses for transaction data: the SDK's own for the SDK's own
+/// types. A type with no renderer here is refused, so a transaction type the extension does not
+/// know is never approved blind.
+func getTransactionDataRenderers() -> TransactionDataRendererRepository {
+    let renderers = TransactionDataRendererRepository()
+    renderers.addDefaultSwiftUiRenderers()
+    return renderers
+}
+
 func getPresentmentSource() async -> PresentmentSource {
     let storage = IosStorage(
         storageFileUrl: FileManager.default.containerURL(
@@ -65,13 +74,21 @@ func getPresentmentSource() async -> PresentmentSource {
             return nil
         },
         showConsentPromptFn: { requester, trustedRequesterIdentity, presentmentData, preselectedDocuments, onDocumentsInFocus in
-            try! await promptModelSilentConsent(
-                requester: requester,
-                trustedRequesterIdentity: trustedRequesterIdentity,
-                presentmentData: presentmentData,
-                preselectedDocuments: preselectedDocuments,
-                onDocumentsInFocus: { documents in onDocumentsInFocus(documents) }
-            )
+            // Silent consent: nothing is drawn, so any transaction data was already refused — this
+            // source holds no renderers, and promptModelSilentConsent() never approves what it
+            // cannot show. This catch sees the other errors only.
+            do {
+                return try await promptModelSilentConsent(
+                    requester: requester,
+                    trustedRequesterIdentity: trustedRequesterIdentity,
+                    presentmentData: presentmentData,
+                    preselectedDocuments: preselectedDocuments,
+                    onDocumentsInFocus: { documents in onDocumentsInFocus(documents) }
+                )
+            } catch {
+                Logger.shared.e(tag: "DocumentProviderExtension", msg: "Consent refused: \(error)")
+                return nil
+            }
         },
         preferSignatureToKeyAgreement: false,
         domainsMdocSignature: ["mdoc_user_auth", "mdoc_no_user_auth"],
@@ -98,7 +115,8 @@ struct DocumentProviderExtension: IdentityDocumentProvider {
                     requestContext: context,
                     getPresentmentSource: {
                         return await getPresentmentSource()
-                    }
+                    },
+                    transactionDataRendererRepository: getTransactionDataRenderers()
                 )
             }
         }
@@ -108,7 +126,8 @@ struct DocumentProviderExtension: IdentityDocumentProvider {
                     requestContext: context,
                     getPresentmentSource: {
                         return await getPresentmentSource()
-                    }
+                    },
+                    transactionDataRendererRepository: getTransactionDataRenderers()
                 )
             }
         }
@@ -118,7 +137,8 @@ struct DocumentProviderExtension: IdentityDocumentProvider {
                     requestContext: context,
                     getPresentmentSource: {
                         return await getPresentmentSource()
-                    }
+                    },
+                    transactionDataRendererRepository: getTransactionDataRenderers()
                 )
             }
         }
@@ -128,7 +148,8 @@ struct DocumentProviderExtension: IdentityDocumentProvider {
                 requestContext: context,
                 getPresentmentSource: {
                     return await getPresentmentSource()
-                }
+                },
+                transactionDataRendererRepository: getTransactionDataRenderers()
             )
         }
 #endif

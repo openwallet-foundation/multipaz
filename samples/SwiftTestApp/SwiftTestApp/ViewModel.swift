@@ -13,9 +13,18 @@ class ViewModel {
     var showRequestInDetails: Bool = false
     private let swiftTestAppTransactionDataRenderers = makeSwiftTestAppTransactionDataRenderers()
 
-    /// The renderers the consent prompt uses for transaction data, or `nil` for the built-in rendering.
-    var transactionDataRendererRepository: TransactionDataRendererRepository? {
-        useTransactionDataRenderers ? swiftTestAppTransactionDataRenderers : nil
+    /// The SDK's renderers for the SDK's own transaction types, used when the app's own are off.
+    private static func makeDefaultTransactionDataRenderers() -> TransactionDataRendererRepository {
+        let renderers = TransactionDataRendererRepository()
+        renderers.addDefaultSwiftUiRenderers()
+        return renderers
+    }
+    private let defaultTransactionDataRenderers = ViewModel.makeDefaultTransactionDataRenderers()
+
+    /// The renderers the consent prompt uses for transaction data: the app's own when the setting
+    /// is on, the SDK's for its own types otherwise. A type with no renderer in either is refused.
+    var transactionDataRendererRepository: TransactionDataRendererRepository {
+        useTransactionDataRenderers ? swiftTestAppTransactionDataRenderers : defaultTransactionDataRenderers
     }
     var pendingToastMessage: String? = nil
 
@@ -455,17 +464,26 @@ class ViewModel {
                 }
                 return nil
             },
+            transactionDataRendererRepository: self.transactionDataRendererRepository,
             showConsentPromptFn: { requester, trustedRequesterIdentity, presentmentData, preselectedDocuments, onDocumentsInFocus in
-                try! await promptModelRequestConsent(
-                    requester: requester,
-                    trustedRequesterIdentity: trustedRequesterIdentity,
-                    presentmentData: presentmentData,
-                    preselectedDocuments: preselectedDocuments,
-                    onDocumentsInFocus: { documents in onDocumentsInFocus(documents) },
-                    transactionDataRendererRepository: self.transactionDataRendererRepository,
-                    requesterHistory: self.requesterHistory,
-                    consentOptions: ConsentOptions(showRequestInDetails: self.showRequestInDetails)
-                )
+                // The source above already refused transaction data its renderers cannot show, so
+                // a missing-renderer refusal never reaches this catch: prompt errors end the
+                // request as a dismissal, the way a cancelled prompt does.
+                do {
+                    return try await promptModelRequestConsent(
+                        requester: requester,
+                        trustedRequesterIdentity: trustedRequesterIdentity,
+                        presentmentData: presentmentData,
+                        preselectedDocuments: preselectedDocuments,
+                        onDocumentsInFocus: { documents in onDocumentsInFocus(documents) },
+                        transactionDataRendererRepository: self.transactionDataRendererRepository,
+                        requesterHistory: self.requesterHistory,
+                        consentOptions: ConsentOptions(showRequestInDetails: self.showRequestInDetails)
+                    )
+                } catch {
+                    Logger.shared.e(tag: "ViewModel", msg: "Consent refused: \(error)")
+                    return nil
+                }
             },
             preferSignatureToKeyAgreement: false,
             domainsMdocSignature: ["mdoc_user_auth", "mdoc_no_user_auth"],

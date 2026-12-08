@@ -1,6 +1,10 @@
 package org.multipaz.compose.presentment
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import org.multipaz.presentment.TransactionDataContext
 import org.multipaz.prompt.TransactionDataRenderer
 
@@ -27,3 +31,16 @@ open class TransactionDataRendererCompose(
     val summary: @Composable (context: TransactionDataContext) -> Unit,
     val details: (@Composable (context: TransactionDataContext) -> Unit)? = null,
 ) : TransactionDataRenderer()
+
+/**
+ * The heading of a transaction type's data in the consent prompt.
+ */
+@Composable
+internal fun TransactionHeaderText(text: String) {
+    Text(
+        modifier = Modifier.fillMaxWidth(),
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+}

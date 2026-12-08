@@ -109,6 +109,7 @@ import org.multipaz.facenet.FaceNetFaceMatcher
 import org.multipaz.facenet.FaceNetModelConfig
 import org.multipaz.facematch.FaceMatcherRepository
 import org.multipaz.facematch.FacePose
+import org.multipaz.compose.presentment.addDefaultComposeRenderers
 import org.multipaz.prompt.ConsentOptions
 import org.multipaz.prompt.PromptModel
 import org.multipaz.prompt.TransactionDataRendererRepository
@@ -259,12 +260,21 @@ class App private constructor (val promptModel: PromptModel) {
         private set
 
     /**
+     * The SDK's renderers for the SDK's own transaction types, used when the app's own are off.
+     */
+    private val defaultTransactionDataRenderers = TransactionDataRendererRepository().apply {
+        addDefaultComposeRenderers()
+    }
+
+    /**
      * Gets the renderers the consent prompt uses for transaction data.
      *
-     * @return the app's renderers if enabled in the settings, otherwise `null` for the built-in rendering.
+     * @return the app's renderers if enabled in the settings, otherwise the SDK's renderers for
+     *   the SDK's own transaction types. A type with no renderer in either is refused.
      */
-    fun getTransactionDataRendererRepository(): TransactionDataRendererRepository? =
-        if (settingsModel.presentmentUseTransactionDataRenderers.value) testAppTransactionDataRenderers else null
+    fun getTransactionDataRendererRepository(): TransactionDataRendererRepository =
+        if (settingsModel.presentmentUseTransactionDataRenderers.value) testAppTransactionDataRenderers
+        else defaultTransactionDataRenderers
 
     fun getPresentmentSource(): PresentmentSource {
         val useAuth = settingsModel.presentmentRequireAuthentication.value
@@ -286,6 +296,7 @@ class App private constructor (val promptModel: PromptModel) {
                 }
             },
             resolveTrustFn = ::resolveTrust,
+            transactionDataRendererRepository = transactionDataRendererRepository,
             showConsentPromptFn = if (settingsModel.presentmentShowConsentPrompt.value) {
                 { requester, trustedRequesterIdentity, presentmentData, preselectedDocuments, onDocumentsInFocus ->
                     promptModelRequestConsent(
@@ -1668,8 +1679,6 @@ class App private constructor (val promptModel: PromptModel) {
                 }
                 composable<ConsentPromptDestination> { backStackEntry ->
                     WithAppBar(navController, "Consent Prompt use-cases") {
-                        val useTransactionDataRenderers =
-                            settingsModel.presentmentUseTransactionDataRenderers.collectAsState().value
                         val showRequestInDetails =
                             settingsModel.presentmentShowRequestInDetails.collectAsState().value
                         ConsentPromptScreen(
@@ -1677,8 +1686,7 @@ class App private constructor (val promptModel: PromptModel) {
                             faceMatcherRepository = faceMatcherRepository,
                             promptModel = promptModel,
                             showToast = { message -> showToast(message) },
-                            transactionDataRendererRepository =
-                                if (useTransactionDataRenderers) testAppTransactionDataRenderers else null,
+                            transactionDataRendererRepository = getTransactionDataRendererRepository(),
                             initialShowRequestInDetails = showRequestInDetails,
                         )
                     }

@@ -43,6 +43,9 @@ import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.openid.OpenID4VPErrorCode
 import org.multipaz.openid.OpenID4VPWalletMetadata
+import org.multipaz.openid.dcql.DcqlQuery
+import org.multipaz.prompt.TransactionDataRendererNotAvailableException
+import org.multipaz.request.OpenID4VPRequesterIdentity
 import org.multipaz.openid.vp.AuthorizationRequest
 import org.multipaz.openid.vp.AuthorizationResponse
 import org.multipaz.util.Constants
@@ -186,6 +189,8 @@ internal fun parseQueryParameters(uri: String) = uri.substringAfter('?', "").par
  * @throws FaceNotMatchedException if face matching failed or was canceled.
  * @throws PresentmentCanceledException if the user canceled in a consent prompt.
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
+ * @throws TransactionDataRendererNotAvailableException if [presentmentData] holds a transaction type
+ *   with no renderer in [source]'s transaction data renderer repository.
  */
 @Throws(
     AuthenticationFailedException::class,
@@ -194,7 +199,8 @@ internal fun parseQueryParameters(uri: String) = uri.substringAfter('?', "").par
     IllegalArgumentException::class,
     IllegalStateException::class,
     PresentmentCanceledException::class,
-    PresentmentCannotSatisfyRequestException::class
+    PresentmentCannotSatisfyRequestException::class,
+    TransactionDataRendererNotAvailableException::class
 )
 suspend fun uriSchemePresentment(
     source: PresentmentSource,

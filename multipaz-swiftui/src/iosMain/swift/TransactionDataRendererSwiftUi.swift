@@ -30,45 +30,60 @@ open class TransactionDataRendererSwiftUi: TransactionDataRenderer {
     }
 }
 
-/// One block of transaction data in the consent prompt, drawn either by the application or by the library.
+/// One block of transaction data in the consent prompt: all items of one type, drawn by its renderer.
 enum TransactionDataBlock {
     /// All items of a transaction type the application has a ``TransactionDataRendererSwiftUi`` for, drawn together.
     case wallet(identifier: String, items: [TransactionData<AnyObject>], renderer: TransactionDataRendererSwiftUi)
-
-    /// A single item drawn by the built-in rendering.
-    case builtIn(item: TransactionData<AnyObject>)
 }
 
 /// Splits the transaction data of a credential into the blocks the consent prompt draws.
 ///
-/// Items of a transaction type with a ``TransactionDataRendererSwiftUi`` in the repository are drawn
-/// together, in the place of the first of them. Every other item keeps the built-in rendering, one
-/// item at a time, in request order. Renderers made for another UI toolkit are ignored.
+/// Every item of a transaction type with a ``TransactionDataRendererSwiftUi`` in the repository is
+/// drawn together, in the place of the first of them. A type with no usable renderer never reaches
+/// here: the consent prompt refuses the request before it is shown, see
+/// `checkMissingTransactionDataRenderer()`. Renderers made for another UI toolkit are ignored.
 func transactionDataBlocks(
     _ transactionData: [TransactionData<AnyObject>],
     repository: TransactionDataRendererRepository?
 ) -> [TransactionDataBlock] {
     var seenIdentifiers = Set<String>()
-    var renderers: [String: TransactionDataRendererSwiftUi] = [:]
     var blocks: [TransactionDataBlock] = []
     for item in transactionData {
         let identifier = item.type.identifier
         let isFirstOfType = seenIdentifiers.insert(identifier).inserted
-        if isFirstOfType,
-           let renderer = repository?.getRenderer(identifier: identifier) as? TransactionDataRendererSwiftUi {
-            renderers[identifier] = renderer
+        // The consent prompt refuses transaction data without a usable renderer before it is shown:
+        // reaching here without one is a bug in the prompt, so fail loudly instead of drawing nothing.
+        guard let renderer = repository?.getRenderer(identifier: identifier) as? TransactionDataRendererSwiftUi else {
+            fatalError("No usable renderer for transaction type '\(identifier)', which the prompt should have refused")
         }
-        if let renderer = renderers[identifier] {
-            if isFirstOfType {
-                blocks.append(.wallet(
-                    identifier: identifier,
-                    items: transactionData.filter { $0.type.identifier == identifier },
-                    renderer: renderer
-                ))
-            }
-        } else {
-            blocks.append(.builtIn(item: item))
+        if isFirstOfType {
+            blocks.append(.wallet(
+                identifier: identifier,
+                items: transactionData.filter { $0.type.identifier == identifier },
+                renderer: renderer
+            ))
         }
     }
     return blocks
+}
+
+extension TransactionDataRendererRepository {
+    /// Adds this toolkit's renderers for the SDK's own transaction types — currently
+    /// ``PaymentTransactionRendererSwiftUi`` for `PaymentTransaction` and
+    /// ``PingTransactionRendererSwiftUi`` for `PingTransaction`.
+    ///
+    /// Called once, where the wallet creates its presentment source. A transaction type with no
+    /// renderer in the repository is refused, so a wallet upgrading the SDK should call this to
+    /// keep approving the SDK's own types; types the wallet defines itself still need the
+    /// wallet's own renderers.
+    public func addDefaultSwiftUiRenderers() {
+        addRenderer(
+            identifier: PaymentTransaction.shared.identifier,
+            renderer: PaymentTransactionRendererSwiftUi()
+        )
+        addRenderer(
+            identifier: PingTransaction.shared.identifier,
+            renderer: PingTransactionRendererSwiftUi()
+        )
+    }
 }
