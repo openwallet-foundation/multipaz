@@ -12,6 +12,8 @@ import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.mdoc.zkp.ZkSystemRepository
 import org.multipaz.openid.OpenID4VPClientMetadata
 import org.multipaz.openid.dcql.DcqlQuery
+import org.multipaz.openid.vp.AuthorizationRequest
+import org.multipaz.openid.vp.VpToken
 import org.multipaz.presentment.TransactionData
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.parseToJsonElementBounded
@@ -41,6 +43,14 @@ class OpenID4VPPresentmentRecord(
     val mdocSessionTranscript: DataItem?,
     val expectedAudience: String? = null,
 ): PresentmentRecord() {
+    /**
+     * Parses [vpToken] into a strongly-typed [VpToken].
+     *
+     * @throws IllegalArgumentException if [vpToken] is malformed or violates Section 8.1 encoding.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun parseVpToken(): VpToken = VpToken.fromJsonString(vpToken)
+
     override suspend fun verifyNonce(nonce: ByteString) {
         val vpNonce = Json.parseToJsonElementBounded(vpRequest)
             .jsonObject["nonce"]!!.jsonPrimitive.content
@@ -54,7 +64,27 @@ class OpenID4VPPresentmentRecord(
         documentTypeRepository: DocumentTypeRepository?,
         zkSystemRepository: ZkSystemRepository?
     ): List<VerifiedPresentation> {
+        val parsedVpToken = try {
+            VpToken.fromJsonString(vpToken)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException(e.message ?: "Invalid vp_token", e)
+        }
         val request = Json.parseToJsonElementBounded(vpRequest).jsonObject
+        val hasEmptyTransactionData = (request["transaction_data"] as? JsonArray)?.isEmpty() == true
+        if (request.containsKey("response_type") &&
+            request.containsKey("response_mode") &&
+            !hasEmptyTransactionData
+        ) {
+            val authRequest = AuthorizationRequest.fromJson(request)
+            return parsedVpToken.verify(
+                authorizationRequest = authRequest,
+                sessionTranscript = mdocSessionTranscript,
+                atTime = atTime,
+                documentTypeRepository = documentTypeRepository,
+                zkSystemRepository = zkSystemRepository,
+                expectedAudience = expectedAudience,
+            )
+        }
         val clientMetadata = request["client_metadata"]?.let { elem ->
             val obj = elem as? JsonObject
                 ?: throw IllegalArgumentException("'client_metadata' in request must be a JSON object")
@@ -90,9 +120,8 @@ class OpenID4VPPresentmentRecord(
                 clientId to null
             }
         }
-        return VerificationUtil.verifyOpenID4VPResponse(
+        return parsedVpToken.verifyInternal(
             now = atTime,
-            vpToken = Json.parseToJsonElementBounded(vpToken).jsonObject,
             sessionTranscript = mdocSessionTranscript,
             nonce = nonce,
             documentTypeRepository = documentTypeRepository,
@@ -100,9 +129,9 @@ class OpenID4VPPresentmentRecord(
             transactionDataMap = transactionDataMap,
             queryData = queryData.associateBy { it.id!! },
             expectedAudience = derivedAudience,
-            expectedAudiences = derivedAudiences,
             dcqlQuery = dcqlQuery,
             vpFormatsSupported = clientMetadata?.vpFormatsSupported,
+            expectedAudiences = derivedAudiences,
         )
     }
 

@@ -1,7 +1,6 @@
 package org.multipaz.verification
 
 import kotlinx.io.bytestring.ByteString
-import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -67,8 +66,10 @@ import org.multipaz.openid.OpenID4VP
 import org.multipaz.openid.OpenID4VPClientMetadata
 import org.multipaz.openid.OpenID4VPErrorResponseException
 import org.multipaz.openid.OpenID4VPVpFormatsSupported
-import org.multipaz.openid.extractOpenID4VPErrorFromJson
 import org.multipaz.openid.dcql.DcqlQuery
+import org.multipaz.openid.vp.AuthorizationResponse
+import org.multipaz.openid.vp.VpToken
+import org.multipaz.openid.vp.computeOpenID4VPSessionTranscript
 import org.multipaz.presentment.TransactionData
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
@@ -906,116 +907,37 @@ object VerificationUtil {
             "openid4vp-v1-multisigned",
             "openid4vp-v1-unsigned" -> {
                 val dataObj = response["data"]!!.jsonObject
-                if (responseEncryptionKey != null && !dataObj.containsKey("response") &&
-                    dataObj.containsKey("error")
-                ) {
-                    if (dataObj.containsKey("vp_token")) {
-                        throw IllegalStateException("'error' and 'vp_token' cannot both be present in response")
-                    }
-                    val responseState = if (dataObj.containsKey("state")) {
-                        val statePrim = dataObj["state"] as? JsonPrimitive
-                        if (statePrim == null || !statePrim.isString || statePrim.content.isEmpty()) {
-                            throw IllegalStateException("Invalid 'state' in OpenID4VP response")
-                        }
-                        statePrim.content
-                    } else {
-                        null
-                    }
-                    if (expectedState != null && responseState != expectedState) {
-                        throw IllegalStateException("State mismatch in OpenID4VP response")
-                    }
-                    extractOpenID4VPErrorFromJson(dataObj, responseState)
+                val nonceStr = nonce.toByteArray().toBase64Url()
+                val parsed = AuthorizationResponse.parseDcApiDataInternal(
+                    data = dataObj,
+                    responseEncryptionKey = responseEncryptionKey,
+                    expectedNonce = nonceStr,
+                    clientMetadata = clientMetadata,
+                    expectedState = expectedState,
+                    rejectUnexpectedState = false,
+                    maxDecompressedSize = maxDecompressedSize,
+                    requireApv = requireApv,
+                    defaultAllowedEncAlgorithms = null,
+                    envelopeError = { msg -> throw IllegalStateException(msg) },
+                    mutualExclusionError = { msg -> throw IllegalStateException(msg) },
+                    vpTokenTypeError = { msg -> throw IllegalStateException(msg) },
+                    unexpectedResponseError = { msg -> throw IllegalStateException(msg) },
+                )
+                val success = when (parsed) {
+                    is AuthorizationResponse.Error -> throw parsed.toException()
+                    is AuthorizationResponse.Success -> parsed
                 }
-                val responseObj = if (responseEncryptionKey != null) {
-                    if (dataObj.containsKey("error") || dataObj.containsKey("vp_token")) {
-                        throw IllegalStateException(
-                            "Unencrypted 'error' or 'vp_token' cannot appear alongside 'response'"
-                        )
-                    }
-                    val encryptedResponse = (dataObj["response"] as? JsonPrimitive)
-                        ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
-                        ?: throw IllegalStateException("Expected encrypted 'response' parameter")
-                    val allowedEncAlgorithms = clientMetadata?.resolvedAllowedEncAlgorithms()
-                    val expectedKid = clientMetadata?.findKidForKey(responseEncryptionKey.publicKey)
-                    val expectedApv = nonce.toByteArray().toBase64Url().encodeToByteString()
-                    JsonWebEncryption.decrypt(
-                        encryptedJwt = encryptedResponse,
-                        recipientKey = responseEncryptionKey,
-                        maxDecompressedSize = maxDecompressedSize,
-                        allowedEncAlgorithms = allowedEncAlgorithms,
-                        expectedKid = expectedKid,
-                        expectedApv = expectedApv,
-                        requireApv = requireApv,
-                    )
-                } else {
-                    if (dataObj.containsKey("response")) {
-                        throw IllegalStateException("Response is encrypted but no key was provided for decryption")
-                    }
-                    // OpenID4VP 1.0 unencrypted dc_api places vp_token directly in data
-                    dataObj
-                }
-                val responseState = if (responseObj.containsKey("state")) {
-                    val statePrim = responseObj["state"] as? JsonPrimitive
-                    if (statePrim == null || !statePrim.isString || statePrim.content.isEmpty()) {
-                        throw IllegalStateException("Invalid 'state' in OpenID4VP response")
-                    }
-                    statePrim.content
-                } else {
-                    null
-                }
-                if (expectedState != null && responseState != expectedState) {
-                    throw IllegalStateException("State mismatch in OpenID4VP response")
-                }
-                if (responseEncryptionKey != null && dataObj.containsKey("state")) {
-                    val outerStatePrim = dataObj["state"] as? JsonPrimitive
-                    if (outerStatePrim == null || !outerStatePrim.isString || outerStatePrim.content.isEmpty()) {
-                        throw IllegalStateException("Invalid outer 'state' in OpenID4VP response")
-                    }
-                    val outerState = outerStatePrim.content
-                    if (outerState != responseState ||
-                        (expectedState != null && outerState != expectedState)
-                    ) {
-                        throw IllegalStateException("Mismatched outer 'state' in OpenID4VP response")
-                    }
-                }
-                if (responseObj.containsKey("error")) {
-                    if (responseObj.containsKey("vp_token")) {
-                        throw IllegalStateException("'error' and 'vp_token' cannot both be present in response")
-                    }
-                    extractOpenID4VPErrorFromJson(responseObj, responseState)
-                }
-                val vpToken = responseObj["vp_token"] as? JsonObject
-                    ?: throw IllegalStateException("'vp_token' is missing or invalid in response")
-
-                val responseEncryptionKeyJwkThumbprint =
-                    responseEncryptionKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)?.toByteArray()
-                val handoverInfo = buildCborArray {
-                    val jwkThumbPrint = if (responseEncryptionKeyJwkThumbprint == null) {
-                        Simple.NULL
-                    } else {
-                        Bstr(responseEncryptionKeyJwkThumbprint)
-                    }
-                    // B.2.6.2. Invocation via the Digital Credentials API
-                    add(origin)
-                    add(nonce.toByteArray().toBase64Url())
-                    add(jwkThumbPrint)
-                }
-                val encodedHandoverInfo = Cbor.encode(handoverInfo)
-                Logger.dCbor(TAG, "handoverInfo", encodedHandoverInfo)
-                val encodedHandoverInfoDigest = Crypto.digest(Algorithm.SHA256, encodedHandoverInfo)
-                val sessionTranscript = buildCborArray {
-                    add(Simple.NULL) // DeviceEngagementBytes
-                    add(Simple.NULL) // EReaderKeyBytes
-                    addCborArray {
-                        add("OpenID4VPDCAPIHandover")
-                        add(encodedHandoverInfoDigest)
-                    }
-                }
+                val sessionTranscript = computeOpenID4VPSessionTranscript(
+                    requestorId = origin,
+                    nonce = nonceStr,
+                    responseEncryptionKey = responseEncryptionKey?.publicKey,
+                    responseUri = null,
+                )
                 Logger.dCbor(TAG, "sessionTranscript", Cbor.encode(sessionTranscript))
                 return OpenID4VPDcResponse(
-                    vpToken = vpToken,
+                    vpToken = success.vpToken.toJson(),
                     sessionTranscript = sessionTranscript,
-                    state = responseState,
+                    state = success.state,
                 )
             }
 
@@ -1113,142 +1035,24 @@ object VerificationUtil {
         vpFormatsSupported: OpenID4VPVpFormatsSupported? = null,
         expectedAudiences: Set<String>? = null,
     ): List<VerifiedPresentation> {
-        require(expectedAudience == null || expectedAudiences == null) {
-            "Specify at most one of expectedAudience or expectedAudiences"
+        val parsedVpToken = try {
+            VpToken.fromJson(vpToken)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException(e.message ?: "Invalid vp_token", e)
         }
-        val verifiedPresentations = mutableListOf<VerifiedPresentation>()
-        val presentationsByQueryId = mutableMapOf<String, MutableList<VerifiedPresentation>>()
-        for ((credId, credValue) in vpToken.entries) {
-            val credQueryData = queryData[credId]
-                ?: throw IllegalStateException("Unknown credential query id '$credId' in vp_token")
-            val creds = credValue as? JsonArray
-                ?: throw IllegalStateException(
-                    "Invalid presentation value for credential query '$credId' in vp_token: expected JSON array"
-                )
-            if (creds.isEmpty()) {
-                throw IllegalStateException("Empty presentation list for credential query '$credId' in vp_token")
-            }
-            if (!credQueryData.multiple && creds.size > 1) {
-                throw IllegalStateException(
-                    "Multiple presentations (${creds.size}) returned for credential query '$credId' with multiple=false"
-                )
-            }
-            val transactionData = transactionDataMap[credId] ?: listOf()
-            val queryPresentations = presentationsByQueryId.getOrPut(credId) { mutableListOf() }
-            for (cred in creds) {
-                val credPrim = cred as? JsonPrimitive
-                if (credPrim == null || !credPrim.isString || credPrim.content.isEmpty()) {
-                    throw IllegalStateException(
-                        "Invalid presentation entry for credential query '$credId' in vp_token: " +
-                            "expected non-empty string"
-                    )
-                }
-                val credBase64 = credPrim.content
-                when (credQueryData) {
-                    is SdJwtQueryData -> {
-                        val sdJwtFormat = if (vpFormatsSupported != null) {
-                            vpFormatsSupported.sdJwtVc
-                                ?: throw IllegalStateException(
-                                    "Format '${OpenID4VPVpFormatsSupported.FORMAT_DC_SD_JWT}' is not in " +
-                                        "vp_formats_supported"
-                                )
-                        } else {
-                            null
-                        }
-                        val sdjwtVerifiedPresentation = verifySdJwtPresentation(
-                            compactSerialization = credBase64,
-                            nonce = nonce,
-                            documentTypeRepository = documentTypeRepository,
-                            transactionData = transactionData,
-                            identifier = credId,
-                            now = now,
-                            expectedAudience = expectedAudience,
-                            keyBindingRequired = credQueryData.keyBindingRequired,
-                            allowedSdJwtAlgorithms = sdJwtFormat?.sdJwtAlgValues,
-                            allowedKbJwtAlgorithms = sdJwtFormat?.kbJwtAlgValues,
-                            expectedAudiences = expectedAudiences,
-                        ) as JsonVerifiedPresentation
-                        val matchesVct = sdjwtVerifiedPresentation.vct in credQueryData.vct ||
-                            (documentTypeRepository != null &&
-                                credQueryData.vct.any {
-                                    documentTypeRepository.vctMatches(sdjwtVerifiedPresentation.vct, it)
-                                })
-                        if (!matchesVct) {
-                            throw IllegalStateException(
-                                "Presented SD-JWT vct '${sdjwtVerifiedPresentation.vct}' is not in allowed vct_values ${credQueryData.vct} for query '$credId'"
-                            )
-                        }
-                        verifiedPresentations.add(sdjwtVerifiedPresentation)
-                        queryPresentations.add(sdjwtVerifiedPresentation)
-                    }
-                    is MdocQueryData -> {
-                        val mdocFormat = if (vpFormatsSupported != null) {
-                            val format = if (credQueryData.zkRequired) {
-                                OpenID4VPVpFormatsSupported.FORMAT_MSO_MDOC_ZK
-                            } else {
-                                OpenID4VPVpFormatsSupported.FORMAT_MSO_MDOC
-                            }
-                            vpFormatsSupported.mdocFormatFor(format)
-                                ?: throw IllegalStateException(
-                                    "Format '$format' is not in vp_formats_supported"
-                                )
-                        } else {
-                            null
-                        }
-                        val transcript = sessionTranscript
-                            ?: throw IllegalStateException("Missing sessionTranscript for mdoc query '$credId'")
-                        val mdocVerifiedPresentations = verifySingleDocMdocDeviceResponse(
-                            now = now,
-                            deviceResponse = Cbor.decode(credBase64.fromBase64Url()),
-                            sessionTranscript = transcript,
-                            documentTypeRepository = documentTypeRepository,
-                            zkSystemRepository = if (credQueryData.zkRequested) zkSystemRepository else null,
-                            transactionData = transactionData,
-                            vpTokenIdentifier = credId,
-                            keyBindingRequired = credQueryData.keyBindingRequired,
-                            mdocFormat = mdocFormat,
-                        )
-                        check(mdocVerifiedPresentations.size == 1)
-                        val mdocPresentation = mdocVerifiedPresentations.single() as MdocVerifiedPresentation
-                        if (credQueryData.keyBindingRequired && !mdocPresentation.keyBound) {
-                            throw IllegalStateException(
-                                "Key binding is required for query '$credId', but mdoc presentation is not key-bound"
-                            )
-                        }
-                        if (!credQueryData.zkRequested && mdocPresentation.zkpUsed) {
-                            throw IllegalStateException(
-                                "Unexpected ZK presentation for non-ZK query '$credId'"
-                            )
-                        }
-                        if (credQueryData.zkRequired && !mdocPresentation.zkpUsed) {
-                            throw IllegalStateException(
-                                "Expected ZK presentation for 'mso_mdoc_zk' query '$credId'"
-                            )
-                        }
-                        if (mdocPresentation.zkpUsed &&
-                            credQueryData.zkSystemSpecIds != null &&
-                            mdocPresentation.zkSystemSpecId !in credQueryData.zkSystemSpecIds
-                        ) {
-                            throw IllegalStateException(
-                                "Presented ZK system spec '${mdocPresentation.zkSystemSpecId}' is not in allowed zk_system_type ${credQueryData.zkSystemSpecIds} for query '$credId'"
-                            )
-                        }
-                        if (mdocPresentation.docType != credQueryData.docType) {
-                            throw IllegalStateException(
-                                "Presented mdoc docType '${mdocPresentation.docType}' does not match requested docType '${credQueryData.docType}' for query '$credId'"
-                            )
-                        }
-                        verifiedPresentations.add(mdocPresentation)
-                        queryPresentations.add(mdocPresentation)
-                    }
-                }
-            }
-        }
-        dcqlQuery.checkResponseSatisfiesQuery(
-            presentationsByQueryId = presentationsByQueryId,
+        return parsedVpToken.verifyInternal(
+            now = now,
+            sessionTranscript = sessionTranscript,
+            nonce = nonce,
             documentTypeRepository = documentTypeRepository,
+            zkSystemRepository = zkSystemRepository,
+            transactionDataMap = transactionDataMap,
+            queryData = queryData,
+            expectedAudience = expectedAudience,
+            dcqlQuery = dcqlQuery,
+            vpFormatsSupported = vpFormatsSupported,
+            expectedAudiences = expectedAudiences,
         )
-        return verifiedPresentations
     }
 
     /**
@@ -2258,30 +2062,10 @@ object VerificationUtil {
         requestorId: String,
         nonce: String,
         responseUri: String?
-    ): DataItem {
-        val jwkThumbPrint = encryptionPrivateKey?.publicKey
-            ?.toJwkThumbprint(Algorithm.SHA256)?.toByteArray()?.toDataItem()
-        val handoverInfo = Cbor.encode(
-            buildCborArray {
-                add(requestorId)
-                add(nonce)
-                add(jwkThumbPrint ?: Simple.NULL)
-                responseUri?.let { add(it) }
-            }
-        )
-        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
-        return buildCborArray {
-            add(Simple.NULL) // DeviceEngagementBytes
-            add(Simple.NULL) // EReaderKeyBytes
-            addCborArray {
-                val handoverId = if (responseUri == null) {
-                    "OpenID4VPDCAPIHandover"
-                } else {
-                    "OpenID4VPHandover"
-                }
-                add(handoverId)
-                add(handoverInfoDigest)
-            }
-        }
-    }
+    ): DataItem = computeOpenID4VPSessionTranscript(
+        requestorId = requestorId,
+        nonce = nonce,
+        responseEncryptionKey = encryptionPrivateKey?.publicKey,
+        responseUri = responseUri,
+    )
 }

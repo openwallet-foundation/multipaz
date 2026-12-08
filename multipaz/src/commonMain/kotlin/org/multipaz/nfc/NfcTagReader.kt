@@ -42,7 +42,9 @@ interface NfcTagReader {
      * return a value (which must include a reference to the tag) and the return value of [tagInteractionFunc]
      * is returned. When eventually done with the tag, [NfcIsoTag.close] must be called to release resources.
      * Depending on the platform the dialog may be kept visible, for example this is true on iOS where the
-     * dialog is drawn by the operating system.
+     * dialog is drawn by the operating system. If the deferred processing failed, call
+     * `NfcIsoTag.close(errorMessage)` instead so the dialog ends with an error indication rather than a
+     * success indication.
      *
      * If [tagInteractionFunc] throws an exception which isn't [NfcTagLostException] the message in
      * the [Throwable] is briefly displayed in the dialog with an error indication, and the exception is

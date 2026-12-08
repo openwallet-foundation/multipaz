@@ -1,10 +1,7 @@
 package org.multipaz.presentment
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -17,23 +14,19 @@ import org.multipaz.cbor.buildCborArray
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.Hpke
-import org.multipaz.crypto.JsonWebSignature
-import org.multipaz.crypto.X509CertChain
 import org.multipaz.document.Document
 import org.multipaz.eventlogger.EventPresentmentDigitalCredentialsMdocApi
 import org.multipaz.eventlogger.EventPresentmentDigitalCredentialsOpenID4VP
 import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.openid.OpenID4VP
+import org.multipaz.openid.vp.AuthorizationRequest
 import org.multipaz.prompt.PromptDismissedException
 import org.multipaz.prompt.PromptModel
 import org.multipaz.prompt.PromptModelNotAvailableException
 import org.multipaz.prompt.PromptUiNotAvailableException
-import org.multipaz.request.OpenID4VPRequesterIdentity
-import org.multipaz.request.RequesterIdentity
 import org.multipaz.util.Logger
 import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
-import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -199,36 +192,17 @@ private suspend fun digitalCredentialsOpenID4VPProtocol(
     val requestSizeBytes = requestJson.encodeToByteArray().size
     try {
         require(origin.isNotBlank()) { "invalid_request: caller origin must not be blank" }
-        val requesterIdentities = mutableListOf<RequesterIdentity>()
-        val (req, requestJwt) = when (protocol) {
-            "openid4vp-v1-unsigned" -> {
-                require(
-                    !data.containsKey("request") &&
-                        !data.containsKey("signatures") &&
-                        !data.containsKey("payload")
-                ) {
-                    "invalid_request: unsigned request must not contain 'request', 'signatures', or 'payload'"
-                }
-                data to null
-            }
-            "openid4vp-v1-signed" -> {
-                parseSingleSignedOpenID4VPRequest(data["request"], requesterIdentities)
-            }
-            "openid4vp-v1-multisigned" -> {
-                parseMultisignedOpenID4VPRequest(data, requesterIdentities)
-            }
-            else -> throw IllegalStateException("Unexpected protocol $protocol")
-        }
+        val authRequest = AuthorizationRequest.fromDcApiData(protocol, data)
+        authRequest.verifySignatures()
+        authRequest.validateOrigin(origin)
         val responseObject = OpenID4VP.generateResponse(
             preselectedDocuments = preselectedDocuments,
             source = source,
             appId = appId,
             origin = origin,
-            request = req,
-            requesterIdentities = requesterIdentities,
+            authorizationRequest = authRequest,
             expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
             onDocumentsInFocus = onDocumentsInFocus,
-            requestJwt = requestJwt,
         )
 
         val responseJsonStr = Json.encodeToString(responseObject.response)
@@ -282,114 +256,6 @@ private suspend fun digitalCredentialsOpenID4VPProtocol(
         )
         throw error
     }
-}
-
-private fun requireJwtType(headerObj: JsonObject) {
-    val typPrimitive = headerObj["typ"] as? JsonPrimitive
-    require(typPrimitive != null && typPrimitive.isString && typPrimitive.content == "oauth-authz-req+jwt") {
-        "invalid_request: expected JWT type oauth-authz-req+jwt, got ${headerObj["typ"]}"
-    }
-}
-
-private fun requireStringField(obj: JsonObject, name: String): String {
-    val primitive = obj[name] as? JsonPrimitive
-        ?: throw IllegalArgumentException("invalid_request: missing or invalid '$name'")
-    require(primitive.isString && primitive.content.isNotEmpty()) {
-        "invalid_request: '$name' must be a non-empty string"
-    }
-    return primitive.content
-}
-
-private suspend fun parseSingleSignedOpenID4VPRequest(
-    requestElement: JsonElement?,
-    requesterIdentities: MutableList<RequesterIdentity>,
-): Pair<JsonObject, String> {
-    val requestPrimitive = requestElement as? JsonPrimitive
-        ?: throw IllegalArgumentException("invalid_request: 'request' must be a compact JWS string")
-    require(requestPrimitive.isString && requestPrimitive.content.isNotEmpty()) {
-        "invalid_request: 'request' must be a non-empty compact JWS string"
-    }
-    val jwsCompact = requestPrimitive.content
-    val splits = jwsCompact.split(".")
-    require(splits.size == 3) { "invalid_request: malformed JWS" }
-    val headerObj = Json.parseToJsonElementBounded(
-        splits[0].fromBase64Url().decodeToString()
-    ) as? JsonObject ?: throw IllegalArgumentException("invalid_request: JWS header must be a JSON object")
-    requireJwtType(headerObj)
-    val info = JsonWebSignature.getInfo(jwsCompact)
-    val x5c = info.x5c ?: throw IllegalArgumentException("invalid_request: 'x5c' missing in signed request JWS")
-    require(x5c.certificates.isNotEmpty()) {
-        "invalid_request: 'x5c' certificate chain must not be empty"
-    }
-    JsonWebSignature.verify(jwsCompact, x5c.certificates.first().publicKey)
-    val clientId = requireStringField(info.claimsSet, "client_id")
-    requesterIdentities.add(OpenID4VPRequesterIdentity.fromSignedRequest(x5c, clientId))
-    x5c.validate()
-    OpenID4VP.validateRequestObjectClaims(info.claimsSet)
-    return info.claimsSet to jwsCompact
-}
-
-private suspend fun parseMultisignedOpenID4VPRequest(
-    data: JsonObject,
-    requesterIdentities: MutableList<RequesterIdentity>,
-): Pair<JsonObject, String> {
-    // OpenID4VP 1.0 Appendix A.3.2.2 does not say where in `data` the JWS JSON Serialization of a
-    // multisigned request goes: read it both as `data` itself and as the value of `request`.
-    val multisignedRequest = if (data.containsKey("request")) {
-        data["request"] as? JsonObject
-            ?: throw IllegalArgumentException(
-                "invalid_request: 'request' must be a JSON object for openid4vp-v1-multisigned"
-            )
-    } else {
-        data
-    }
-    val payload = requireStringField(multisignedRequest, "payload")
-    val payloadObj = Json.parseToJsonElementBounded(
-        payload.fromBase64Url().decodeToString()
-    ) as? JsonObject ?: throw IllegalArgumentException(
-        "invalid_request: multisigned payload must be a JSON object"
-    )
-    require(!payloadObj.containsKey("client_id")) {
-        "invalid_request: 'client_id' must not be present in multisigned request payload"
-    }
-    val signatures = multisignedRequest["signatures"] as? JsonArray
-        ?: throw IllegalArgumentException("invalid_request: 'signatures' is missing or invalid in multisigned request")
-    require(signatures.isNotEmpty()) {
-        "invalid_request: 'signatures' must not be empty in multisigned request"
-    }
-    for (item in signatures) {
-        val sigObj = item as? JsonObject
-            ?: throw IllegalArgumentException("invalid_request: 'signatures' entry must be a JSON object")
-        val header = requireStringField(sigObj, "protected")
-        val signature = requireStringField(sigObj, "signature")
-        val headerObj = Json.parseToJsonElementBounded(
-            header.fromBase64Url().decodeToString()
-        ) as? JsonObject ?: throw IllegalArgumentException("invalid_request: protected header must be a JSON object")
-        val rawClientId = (headerObj["client_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        if (rawClientId != null && (rawClientId.startsWith("origin:") || rawClientId.startsWith("web-origin:"))) {
-            throw IllegalArgumentException(
-                "invalid_request: reserved origin prefix in multisigned header client_id '$rawClientId'"
-            )
-        }
-        if (!headerObj.containsKey("x5c")) {
-            // we only support X509-certified keys, ignore others
-            continue
-        }
-        requireJwtType(headerObj)
-        val x5c = X509CertChain.fromX5c(headerObj["x5c"]!!)
-        require(x5c.certificates.isNotEmpty()) {
-            "invalid_request: 'x5c' certificate chain must not be empty"
-        }
-        JsonWebSignature.verify("$header.$payload.$signature", x5c.certificates.first().publicKey)
-        val clientId = requireStringField(headerObj, "client_id")
-        requesterIdentities.add(OpenID4VPRequesterIdentity.fromSignedRequest(x5c, clientId))
-        x5c.validate()
-    }
-    require(requesterIdentities.isNotEmpty()) {
-        "invalid_request: multisigned request contains no supported X.509 signatures"
-    }
-    OpenID4VP.validateRequestObjectClaims(payloadObj)
-    return payloadObj to Json.encodeToString(JsonObject.serializer(), multisignedRequest)
 }
 
 @OptIn(ExperimentalEncodingApi::class)

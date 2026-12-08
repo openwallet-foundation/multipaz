@@ -80,9 +80,9 @@ private fun hasMatchingZkSystem(
     requestedClaims: List<RequestedClaim>,
 ): Boolean {
     val zkRepo = presentmentSource.zkSystemRepository ?: return false
-    return zkSystemSpecs.any { spec ->
-        val zkSystem = zkRepo.lookup(spec.system) ?: return@any false
-        zkSystem.getMatchingSystemSpec(listOf(spec), requestedClaims) != null
+    return zkSystemSpecs.groupBy { it.system }.any { (systemName, specsForSystem) ->
+        val zkSystem = zkRepo.lookup(systemName) ?: return@any false
+        zkSystem.getMatchingSystemSpec(specsForSystem, requestedClaims) != null
     }
 }
 

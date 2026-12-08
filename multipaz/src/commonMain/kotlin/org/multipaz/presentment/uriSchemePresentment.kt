@@ -28,7 +28,6 @@ import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
-import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.document.Document
 import org.multipaz.eventlogger.EventPresentmentData
 import org.multipaz.eventlogger.EventPresentmentIso18013AnnexA
@@ -42,12 +41,13 @@ import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.openid.OpenID4VP
-import org.multipaz.openid.OpenID4VPClientMetadata
 import org.multipaz.openid.OpenID4VPErrorCode
 import org.multipaz.openid.OpenID4VPWalletMetadata
 import org.multipaz.openid.dcql.DcqlQuery
 import org.multipaz.prompt.TransactionDataRendererNotAvailableException
 import org.multipaz.request.OpenID4VPRequesterIdentity
+import org.multipaz.openid.vp.AuthorizationRequest
+import org.multipaz.openid.vp.AuthorizationResponse
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
 import org.multipaz.util.decodeFromStringBounded
@@ -87,27 +87,19 @@ private suspend fun parseRedirectUriResponse(
     }
 }
 
-private fun isVpFormatMismatch(requestObject: JsonObject): Boolean {
-    return try {
-        val clientMetaObj = requestObject["client_metadata"] as? JsonObject ?: return false
-        val vpFormatsSupported = OpenID4VPClientMetadata.fromJson(clientMetaObj).vpFormatsSupported
-            ?: return false
-        val dcqlObj = requestObject["dcql_query"] as? JsonObject ?: return false
-        val dcql = DcqlQuery.fromJson(dcqlObj)
-        !OpenID4VP.hasSatisfiableFormat(dcql, vpFormatsSupported)
-    } catch (_: IllegalArgumentException) {
-        false
-    }
+private fun isVpFormatMismatch(authorizationRequest: AuthorizationRequest): Boolean {
+    val vpFormatsSupported = authorizationRequest.clientMetadata?.vpFormatsSupported ?: return false
+    return !OpenID4VP.hasSatisfiableFormat(authorizationRequest.dcqlQuery, vpFormatsSupported)
 }
 
 private fun mapExceptionToOpenID4VPError(
     error: Exception,
-    requestObject: JsonObject,
+    authorizationRequest: AuthorizationRequest,
 ): String = when (error) {
     is PresentmentCanceledException,
     is AuthenticationFailedException,
     is FaceNotMatchedException -> OpenID4VPErrorCode.ACCESS_DENIED
-    is PresentmentCannotSatisfyRequestException -> if (isVpFormatMismatch(requestObject)) {
+    is PresentmentCannotSatisfyRequestException -> if (isVpFormatMismatch(authorizationRequest)) {
         OpenID4VPErrorCode.VP_FORMATS_NOT_SUPPORTED
     } else {
         OpenID4VPErrorCode.ACCESS_DENIED
@@ -125,19 +117,24 @@ private fun mapExceptionToOpenID4VPError(
     else -> OpenID4VPErrorCode.INVALID_REQUEST
 }
 
+private fun Map<String, String>.toFormUrlEncodedBytes(): ByteArray =
+    Parameters.build {
+        for ((key, value) in this@toFormUrlEncodedBytes) {
+            append(key, value)
+        }
+    }.formUrlEncode().encodeToByteArray()
+
 private suspend fun postOpenID4VPErrorBestEffort(
     httpClient: HttpClient,
     responseUri: String,
-    requestObject: JsonObject,
+    authorizationRequest: AuthorizationRequest,
     errorCode: String,
     onErrorRedirectUri: (redirectUri: String) -> Unit,
 ) {
-    val state = (requestObject["state"] as? JsonPrimitive)
-        ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
-    val errorBody = Parameters.build {
-        append("error", errorCode)
-        state?.let { append("state", it) }
-    }.formUrlEncode().encodeToByteArray()
+    val errorBody = AuthorizationResponse.Error(
+        error = errorCode,
+        state = authorizationRequest.state,
+    ).toDirectPostParams().toFormUrlEncodedBytes()
     try {
         val errorResponse = httpClient.post(responseUri) {
             contentType(ContentType.Application.FormUrlEncoded)
@@ -293,48 +290,20 @@ suspend fun uriSchemePresentment(
         waitingForRequestTime = Clock.System.now() - tBeforeFetch
         requestSizeBytes = reqJwtBytes.size
         reqJwt = reqJwtBytes.decodeToString()
-        val info = JsonWebSignature.getInfo(reqJwt)
-        val requestObject = info.claimsSet
-        val clientIdPrimitive = requestObject["client_id"] as? JsonPrimitive
-        val requestClientId = if (
-            clientIdPrimitive != null && clientIdPrimitive.isString && clientIdPrimitive.content.isNotEmpty()
-        ) {
-            clientIdPrimitive.content
-        } else {
-            throw IllegalArgumentException("'client_id' is not given in the request")
-        }
+        val authRequest = AuthorizationRequest.fromJwt(reqJwt)
         val launchClientId = parameters["client_id"]
-        require(launchClientId == null || launchClientId == requestClientId) {
-            "Launch URI client_id '$launchClientId' does not match Request Object client_id '$requestClientId'"
-        }
-        val x5c = info.x5c ?: throw IllegalArgumentException("'x5c' missing in signed request")
-        val requesterIdentity = OpenID4VPRequesterIdentity.fromSignedRequest(
-            certChain = x5c,
-            clientId = requestClientId
+        val verifiedIdentities = authRequest.verifySignatures(
+            expectedClientId = launchClientId,
+            expectedWalletNonce = sentWalletNonce,
         )
-        JsonWebSignature.verify(reqJwt, requesterIdentity.certChain.certificates.first().publicKey)
-        requesterIdentity.certChain.validate()
-        check(info.type == "oauth-authz-req+jwt") {
-            "Expected JWT type oauth-authz-req+jwt, got ${info.type}"
-        }
-        OpenID4VP.validateRequestObjectClaims(requestObject)
-        if (sentWalletNonce != null) {
-            val returnedWalletNonce = (requestObject["wallet_nonce"] as? JsonPrimitive)
-                ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
-                ?: throw IllegalArgumentException("Missing or invalid 'wallet_nonce' in Request Object")
-            require(returnedWalletNonce == sentWalletNonce) {
-                "Request Object 'wallet_nonce' does not match submitted 'wallet_nonce'"
-            }
-        } else if (requestObject.containsKey("wallet_nonce")) {
-            val noncePrim = requestObject["wallet_nonce"] as? JsonPrimitive
-            require(noncePrim != null && noncePrim.isString && noncePrim.content.isNotEmpty()) {
-                "Invalid 'wallet_nonce' in Request Object"
-            }
+        val requesterIdentity = verifiedIdentities.single()
+        require(authRequest.responseMode.isDirectPost) {
+            "invalid_request: response_mode '${authRequest.responseMode.wireValue}' is not allowed for DIRECT_POST"
         }
 
         val responseUri = OpenID4VP.validateDirectPostResponseUri(
             source = source,
-            request = requestObject,
+            request = authRequest,
             requesterIdentity = requesterIdentity,
             appId = appId,
             origin = origin,
@@ -346,11 +315,9 @@ suspend fun uriSchemePresentment(
                 source = source,
                 appId = appId,
                 origin = origin ?: "",
-                request = requestObject,
-                requesterIdentities = listOf(requesterIdentity),
+                authorizationRequest = authRequest,
                 expectedResponseMode = OpenID4VP.ResponseMode.DIRECT_POST,
                 onDocumentsInFocus = onDocumentsInFocus,
-                requestJwt = reqJwt,
             )
         } catch (e: CancellationException) {
             throw e
@@ -359,8 +326,8 @@ suspend fun uriSchemePresentment(
                 postOpenID4VPErrorBestEffort(
                     httpClient = httpClient,
                     responseUri = responseUri,
-                    requestObject = requestObject,
-                    errorCode = mapExceptionToOpenID4VPError(e, requestObject),
+                    authorizationRequest = authRequest,
+                    errorCode = mapExceptionToOpenID4VPError(e, authRequest),
                     onErrorRedirectUri = onErrorRedirectUri,
                 )
             }
@@ -369,26 +336,15 @@ suspend fun uriSchemePresentment(
         responseGenerationTime = Clock.System.now() - tBeforeGen
         val response = responseObject.response
 
-        val postBodyBytes = when ((requestObject["response_mode"] as? JsonPrimitive)?.content) {
-            "direct_post" -> {
-                val vpTokenObj = response["vp_token"] as? JsonObject
-                    ?: throw IllegalStateException("Missing 'vp_token' in direct_post response")
-                Parameters.build {
-                    append("vp_token", Json.encodeToString(JsonObject.serializer(), vpTokenObj))
-                    responseObject.state?.let { append("state", it) }
-                }.formUrlEncode().encodeToByteArray()
-            }
-            "direct_post.jwt" -> {
-                val encryptedResponse = (response["response"] as? JsonPrimitive)
-                    ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
-                    ?: throw IllegalStateException("Missing encrypted 'response' in direct_post.jwt response")
-                // Per OpenID4VP 1.0 Section 8.3, `state` is inside the encrypted JWE payload,
-                // not plaintext form data.
-                Parameters.build {
-                    append("response", encryptedResponse)
-                }.formUrlEncode().encodeToByteArray()
-            }
-            else -> throw IllegalArgumentException("Unexpected response_mode")
+        val postBodyBytes = if (!authRequest.responseMode.isEncrypted) {
+            responseObject.toAuthorizationResponse().toDirectPostParams().toFormUrlEncodedBytes()
+        } else {
+            val encryptedResponse = (response["response"] as? JsonPrimitive)
+                ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
+                ?: throw IllegalStateException("Missing encrypted 'response' in direct_post.jwt response")
+            // Per OpenID4VP 1.0 Section 8.3, `state` is inside the encrypted JWE payload,
+            // not plaintext form data.
+            mapOf("response" to encryptedResponse).toFormUrlEncodedBytes()
         }
         responseSizeBytes = postBodyBytes.size
 

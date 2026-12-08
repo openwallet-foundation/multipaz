@@ -4,13 +4,11 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.openid.OpenID4VPErrorResponseException
-import org.multipaz.openid.extractOpenID4VPErrorFromJson
-import org.multipaz.openid.extractOpenID4VPErrorFromParams
+import org.multipaz.openid.vp.AuthorizationRequest
+import org.multipaz.openid.vp.AuthorizationResponse
 
 import kotlinx.io.bytestring.ByteString
-import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
@@ -29,13 +27,10 @@ import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.Hpke
 import org.multipaz.crypto.JsonWebEncryption
-import org.multipaz.openid.OpenID4VPClientMetadata
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
-import kotlin.collections.component1
-import kotlin.collections.component2
 
 /**
  * A serializable object that encapsulates all the information needed to process a verification
@@ -97,18 +92,7 @@ class VerificationSession(
                 }
             }
             findOrNull<DcOpenID4VPRequest>()?.let { request ->
-                addJsonObject {
-                    val parsedRequest =
-                        Json.parseToJsonElementBounded(request.openID4VPRequest).jsonObject
-                    put("protocol", if (!OpenID4VPRequest.isSignedRequest(parsedRequest)) {
-                        "openid4vp-v1-unsigned"
-                    } else if (OpenID4VPRequest.isMultisignedRequest(parsedRequest)) {
-                        "openid4vp-v1-multisigned"
-                    } else {
-                        "openid4vp-v1-signed"
-                    })
-                    put("data", parsedRequest)
-                }
+                add(request.parseAuthorizationRequest().toDcApiRequest())
             }
         }
     }
@@ -174,14 +158,12 @@ class VerificationSession(
             "verifierIdentity.clientId '${verifierIdentity.clientId}' does not match " +
                 "session requestorId '${request.requestorId}'"
         }
-        val baseRequest = Json.parseToJsonElementBounded(request.openID4VPRequest).jsonObject
-        return OpenID4VP.buildRequestObjectForRequestUriPost(
-            baseRequest = baseRequest,
+        return request.parseAuthorizationRequest().forRequestUriPost(
             verifierIdentity = verifierIdentity,
             postedData = postedData,
             expiresIn = expiresIn,
             audience = audience,
-        )
+        ).requestJwt!!
     }
 
     /**
@@ -209,12 +191,28 @@ class VerificationSession(
         requireApv: Boolean = false,
     ): PresentmentRecord {
         val request = find<OpenID4VPUriSchemeRequest>()
-        return processOpenID4VPResponse(
-            request = request,
-            dcData = postedData,
+        val authRequest = request.parseAuthorizationRequest()
+        val encryptionKey = request.responseEncryptionKey?.let {
+            AsymmetricKey.anonymous(
+                privateKey = it,
+                algorithm = it.curve.defaultKeyAgreementAlgorithm,
+            )
+        }
+        val response = AuthorizationResponse.fromDirectPostParams(
+            params = postedData,
+            authorizationRequest = authRequest,
+            responseEncryptionKey = encryptionKey,
             maxDecompressedSize = maxDecompressedSize,
             requireApv = requireApv,
         )
+        return when (response) {
+            is AuthorizationResponse.Error -> throw response.toException()
+            is AuthorizationResponse.Success -> buildOpenID4VPPresentmentRecord(
+                request = request,
+                authRequest = authRequest,
+                vpTokenJson = response.vpToken.toJsonString(),
+            )
+        }
     }
 
     /**
@@ -369,6 +367,29 @@ class VerificationSession(
          */
         abstract val openID4VPRequest: String
 
+        /**
+         * Parses [openID4VPRequest] into a strongly-typed [AuthorizationRequest].
+         *
+         * Note: For signed or multisigned requests, callers must call
+         * [AuthorizationRequest.verifySignatures] before accessing
+         * [AuthorizationRequest.requesterIdentities].
+         *
+         * @throws IllegalArgumentException if [openID4VPRequest] is malformed.
+         */
+        @Throws(IllegalArgumentException::class)
+        fun parseAuthorizationRequest(): AuthorizationRequest {
+            val parsedRequest = Json.parseToJsonElementBounded(openID4VPRequest).jsonObject
+            return when {
+                !isSignedRequest(parsedRequest) -> AuthorizationRequest.fromJson(parsedRequest)
+                isMultisignedRequest(parsedRequest) -> AuthorizationRequest.fromMultisignedJws(parsedRequest)
+                else -> {
+                    val jwt = (parsedRequest["request"] as? JsonPrimitive)?.content
+                        ?: throw IllegalArgumentException("Missing 'request' JWT in signed OpenID4VPRequest")
+                    AuthorizationRequest.fromJwt(jwt)
+                }
+            }
+        }
+
         companion object {
             /**
              * Heuristic to determine if the request was signed (or multi-signed).
@@ -478,190 +499,28 @@ class VerificationSession(
         maxDecompressedSize: Int = JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE,
         requireApv: Boolean = false,
     ): PresentmentRecord {
-        if (dcData.containsKey("response")) {
-            val prim = dcData["response"] as? JsonPrimitive
-            require(prim != null && prim.isString) {
-                "'response' must be a string"
-            }
+        val authRequest = request.parseAuthorizationRequest()
+        val encryptionKey = request.responseEncryptionKey?.let {
+            AsymmetricKey.anonymous(
+                privateKey = it,
+                algorithm = it.curve.defaultKeyAgreementAlgorithm,
+            )
         }
-        if (dcData.containsKey("state")) {
-            val prim = dcData["state"] as? JsonPrimitive
-            require(prim != null && prim.isString) {
-                "'state' must be a string"
-            }
-        }
-        if (dcData.containsKey("vp_token")) {
-            require(dcData["vp_token"] is JsonObject) {
-                "'vp_token' must be a JSON object"
-            }
-        }
-        if (dcData.containsKey("error")) {
-            val prim = dcData["error"] as? JsonPrimitive
-            require(prim != null && prim.isString) {
-                "'error' must be a string"
-            }
-        }
-        if (dcData.containsKey("error_description")) {
-            val prim = dcData["error_description"] as? JsonPrimitive
-            require(prim != null && prim.isString) {
-                "'error_description' must be a string"
-            }
-        }
-        return processOpenID4VPResponse(
-            request = request,
-            dcData = dcData.mapValues { (_, value) ->
-                if (value is JsonPrimitive) {
-                    value.content
-                } else {
-                    value.toString()
-                }
-            },
+        val response = AuthorizationResponse.fromDcApiData(
+            data = dcData,
+            authorizationRequest = authRequest,
+            responseEncryptionKey = encryptionKey,
             maxDecompressedSize = maxDecompressedSize,
             requireApv = requireApv,
         )
-    }
-
-    private fun extractJsonRequest(request: OpenID4VPRequest): JsonObject {
-        val parsedRequest = Json.parseToJsonElementBounded(request.openID4VPRequest).jsonObject
-        val isSigned = OpenID4VPRequest.isSignedRequest(parsedRequest)
-        return if (!isSigned) {
-            parsedRequest
-        } else {
-            val payload = if (OpenID4VPRequest.isMultisignedRequest(parsedRequest)) {
-                parsedRequest["payload"]!!.jsonPrimitive.content
-            } else {
-                // Single-signed request, extract JWT body
-                parsedRequest["request"]!!.jsonPrimitive.content.split('.')[1]
-            }
-            Json.parseToJsonElementBounded(payload.fromBase64Url().decodeToString()).jsonObject
+        return when (response) {
+            is AuthorizationResponse.Error -> throw response.toException()
+            is AuthorizationResponse.Success -> buildOpenID4VPPresentmentRecord(
+                request = request,
+                authRequest = authRequest,
+                vpTokenJson = response.vpToken.toJsonString(),
+            )
         }
-    }
-
-    private suspend fun processOpenID4VPResponse(
-        request: OpenID4VPRequest,
-        dcData: Map<String, String>,
-        maxDecompressedSize: Int = JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE,
-        requireApv: Boolean = false,
-    ): PresentmentRecord {
-        val jsonRequest = extractJsonRequest(request)
-        val nonceFromRequest = jsonRequest["nonce"]!!.jsonPrimitive.content
-        val expectedState = if (jsonRequest.containsKey("state")) {
-            val statePrim = jsonRequest["state"] as? JsonPrimitive
-            require(statePrim != null && statePrim.isString && statePrim.content.isNotEmpty()) {
-                "'state' in request must be a non-empty string"
-            }
-            statePrim.content
-        } else {
-            null
-        }
-        val clientMetadata = jsonRequest["client_metadata"]?.let { elem ->
-            val obj = elem as? JsonObject
-                ?: throw IllegalArgumentException("'client_metadata' in request must be a JSON object")
-            OpenID4VPClientMetadata.fromJson(obj)
-        }
-        val responseEncryptionKey = request.responseEncryptionKey
-        val vpToken = if (responseEncryptionKey != null) {
-            if (dcData.containsKey("response")) {
-                require(!dcData.containsKey("error")) {
-                    "'error' cannot be present alongside encrypted 'response'"
-                }
-                require(!dcData.containsKey("vp_token")) {
-                    "'vp_token' cannot be present alongside encrypted 'response'"
-                }
-                val encryptedData = dcData["response"]!!
-                val decryptedResponse = JsonWebEncryption.decrypt(
-                    encryptedJwt = encryptedData,
-                    recipientKey = AsymmetricKey.anonymous(
-                        privateKey = responseEncryptionKey,
-                        algorithm = responseEncryptionKey.curve.defaultKeyAgreementAlgorithm
-                    ),
-                    maxDecompressedSize = maxDecompressedSize,
-                    allowedEncAlgorithms = clientMetadata?.resolvedAllowedEncAlgorithms()
-                        ?: setOf(Algorithm.A128GCM),
-                    expectedKid = clientMetadata?.findKidForKey(responseEncryptionKey.publicKey),
-                    expectedApv = nonceFromRequest.encodeToByteString(),
-                    requireApv = requireApv,
-                )
-                val responseState = if (decryptedResponse.containsKey("state")) {
-                    val statePrim = decryptedResponse["state"] as? JsonPrimitive
-                    require(statePrim != null && statePrim.isString && statePrim.content.isNotEmpty()) {
-                        "'state' in response must be a non-empty string"
-                    }
-                    statePrim.content
-                } else {
-                    null
-                }
-                if (expectedState != null) {
-                    if (responseState != expectedState) {
-                        throw InvalidRequestException("State mismatch")
-                    }
-                } else if (responseState != null) {
-                    throw InvalidRequestException("Unexpected 'state' in response")
-                }
-                if (dcData.containsKey("state")) {
-                    if (expectedState == null || dcData["state"] != expectedState) {
-                        throw InvalidRequestException("State mismatch")
-                    }
-                }
-                if (decryptedResponse.containsKey("error")) {
-                    require(!decryptedResponse.containsKey("vp_token")) {
-                        "'error' and 'vp_token' cannot both be present in response"
-                    }
-                    extractOpenID4VPErrorFromJson(decryptedResponse, responseState)
-                }
-                val vpTokenObj = decryptedResponse["vp_token"] as? JsonObject
-                    ?: throw IllegalArgumentException("'vp_token' is missing or invalid")
-                vpTokenObj.toString()
-            } else if (dcData.containsKey("error")) {
-                require(!dcData.containsKey("vp_token")) {
-                    "'error' and 'vp_token' cannot both be present in response"
-                }
-                val responseState = dcData["state"]
-                if (expectedState != null) {
-                    if (responseState != expectedState) {
-                        throw InvalidRequestException("State mismatch")
-                    }
-                } else if (dcData.containsKey("state")) {
-                    throw InvalidRequestException("Unexpected 'state' in response")
-                }
-                extractOpenID4VPErrorFromParams(dcData, responseState)
-            } else {
-                throw InvalidRequestException("'response' parameter is missing")
-            }
-        } else {
-            if (dcData.containsKey("response")) {
-                throw IllegalArgumentException(
-                    "Unexpected 'response' parameter for unencrypted OpenID4VP response"
-                )
-            }
-            if (dcData.containsKey("error")) {
-                require(!dcData.containsKey("vp_token")) {
-                    "'error' and 'vp_token' cannot both be present in response"
-                }
-                val responseState = dcData["state"]
-                if (expectedState != null) {
-                    if (responseState != expectedState) {
-                        throw InvalidRequestException("State mismatch")
-                    }
-                } else if (dcData.containsKey("state")) {
-                    throw InvalidRequestException("Unexpected 'state' in response")
-                }
-                extractOpenID4VPErrorFromParams(dcData, responseState)
-            }
-            val rawVpToken = dcData["vp_token"]
-                ?: throw IllegalArgumentException("'vp_token' is missing or invalid")
-            val vpTokenObj = Json.parseToJsonElementBounded(rawVpToken) as? JsonObject
-                ?: throw IllegalArgumentException("'vp_token' is missing or invalid")
-            if (expectedState != null) {
-                if (dcData["state"] != expectedState) {
-                    throw InvalidRequestException("State mismatch")
-                }
-            } else if (dcData.containsKey("state")) {
-                throw InvalidRequestException("Unexpected 'state' in response")
-            }
-            vpTokenObj.toString()
-        }
-        return processOpenID4VPToken(request, vpToken, jsonRequest)
     }
 
     private suspend fun processDcIso18013Response(dcData: JsonObject): PresentmentRecord {
@@ -695,28 +554,27 @@ class VerificationSession(
         )
     }
 
-    private suspend fun processOpenID4VPToken(
+    private suspend fun buildOpenID4VPPresentmentRecord(
         request: OpenID4VPRequest,
-        vpToken: String,
-        jsonRequest: JsonObject,
+        authRequest: AuthorizationRequest,
+        vpTokenJson: String,
     ): PresentmentRecord {
-        val queryData = QueryData.fromDcql(jsonRequest["dcql_query"]!!.jsonObject)
-        val nonceFromRequest = jsonRequest["nonce"]!!.jsonPrimitive.content
-        val sessionTranscript = if (queryData.find { it is MdocQueryData } == null) {
-            // No mdocs, session transcript is not needed
+        val rawClaims = authRequest.rawClaimsJson ?: authRequest.toJson()
+        val hasMdoc = authRequest.dcqlQuery.credentialQueries.any {
+            it.format == "mso_mdoc" || it.format == "mso_mdoc_zk"
+        }
+        val sessionTranscript = if (!hasMdoc) {
             null
         } else {
-            VerificationUtil.vpSessionTranscript(
-                encryptionPrivateKey = request.responseEncryptionKey,
-                requestorId = request.requestorId,
-                nonce = nonceFromRequest,
-                responseUri = jsonRequest["response_uri"]?.jsonPrimitive?.content
+            authRequest.computeSessionTranscript(
+                origin = if (request is DcOpenID4VPRequest) request.requestorId else null,
+                clientId = if (request is OpenID4VPUriSchemeRequest) request.requestorId else authRequest.clientId,
+                responseEncryptionKey = request.responseEncryptionKey?.publicKey,
             )
         }
-        val expectedOrigins = jsonRequest["expected_origins"] as? JsonArray
         val expectedAudience = when (request) {
             is DcOpenID4VPRequest -> {
-                if (!expectedOrigins.isNullOrEmpty()) {
+                if (!authRequest.expectedOrigins.isNullOrEmpty()) {
                     null
                 } else {
                     "origin:${request.requestorId}"
@@ -725,8 +583,8 @@ class VerificationSession(
             is OpenID4VPUriSchemeRequest -> request.requestorId
         }
         return OpenID4VPPresentmentRecord(
-            vpToken = vpToken,
-            vpRequest = jsonRequest.toString(),
+            vpToken = vpTokenJson,
+            vpRequest = rawClaims.toString(),
             mdocSessionTranscript = sessionTranscript,
             expectedAudience = expectedAudience,
         )
