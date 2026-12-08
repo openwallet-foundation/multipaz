@@ -75,6 +75,8 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
         std::map<std::string, std::string> claimDisplayNames;
         std::set<std::string> wildcardPaths;
         bool hasWildcardPathsMetadata = false;
+        std::vector<CredentialProfile> credentialProfiles;
+        bool hasCredentialProfiles = false;
         std::map resultingClaims = std::map<std::string, Claim>();
 
         auto& docProtocolsPtr = cred->get("protocols");
@@ -144,6 +146,51 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
                     if ((*it)->asBstr() != nullptr) {
                         readerIdentifiers.push_back((*it)->asBstr()->value());
                     }
+                }
+            }
+
+            const auto& profilesPtr = mdoc->get("credentialProfiles");
+            if (profilesPtr != nullptr && profilesPtr->asArray() != nullptr) {
+                hasCredentialProfiles = true;
+                auto arr = profilesPtr->asArray();
+                for (auto it = arr->begin(); it != arr->end(); ++it) {
+                    auto pMap = (*it)->asMap();
+                    if (pMap == nullptr) {
+                        continue;
+                    }
+                    CredentialProfile profile;
+                    const auto& pKeyBound = pMap->get("keyBound");
+                    if (pKeyBound != nullptr && pKeyBound->asBool() != nullptr) {
+                        profile.keyBound = pKeyBound->asBool()->value();
+                    }
+                    const auto& pIssuerIds = pMap->get("issuerIdentifiers");
+                    if (pIssuerIds != nullptr && pIssuerIds->asArray() != nullptr) {
+                        auto idArr = pIssuerIds->asArray();
+                        for (auto idIt = idArr->begin(); idIt != idArr->end(); ++idIt) {
+                            if ((*idIt)->asBstr() != nullptr) {
+                                profile.issuerIdentifiers.push_back((*idIt)->asBstr()->value());
+                            }
+                        }
+                    }
+                    const auto& pIssuerAlgs = pMap->get("issuerAlgs");
+                    if (pIssuerAlgs != nullptr && pIssuerAlgs->asArray() != nullptr) {
+                        auto algArr = pIssuerAlgs->asArray();
+                        for (auto algIt = algArr->begin(); algIt != algArr->end(); ++algIt) {
+                            if ((*algIt)->asInt() != nullptr) {
+                                profile.mdocIssuerAlgs.push_back((*algIt)->asInt()->value());
+                            }
+                        }
+                    }
+                    const auto& pDeviceAlgs = pMap->get("deviceAlgs");
+                    if (pDeviceAlgs != nullptr && pDeviceAlgs->asArray() != nullptr) {
+                        auto algArr = pDeviceAlgs->asArray();
+                        for (auto algIt = algArr->begin(); algIt != algArr->end(); ++algIt) {
+                            if ((*algIt)->asInt() != nullptr) {
+                                profile.mdocDeviceAlgs.push_back((*algIt)->asInt()->value());
+                            }
+                        }
+                    }
+                    credentialProfiles.push_back(std::move(profile));
                 }
             }
 
@@ -278,6 +325,51 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
                 }
             }
 
+            const auto& profilesPtr = sdjwt->get("credentialProfiles");
+            if (profilesPtr != nullptr && profilesPtr->asArray() != nullptr) {
+                hasCredentialProfiles = true;
+                auto arr = profilesPtr->asArray();
+                for (auto it = arr->begin(); it != arr->end(); ++it) {
+                    auto pMap = (*it)->asMap();
+                    if (pMap == nullptr) {
+                        continue;
+                    }
+                    CredentialProfile profile;
+                    const auto& pKeyBound = pMap->get("keyBound");
+                    if (pKeyBound != nullptr && pKeyBound->asBool() != nullptr) {
+                        profile.keyBound = pKeyBound->asBool()->value();
+                    }
+                    const auto& pIssuerIds = pMap->get("issuerIdentifiers");
+                    if (pIssuerIds != nullptr && pIssuerIds->asArray() != nullptr) {
+                        auto idArr = pIssuerIds->asArray();
+                        for (auto idIt = idArr->begin(); idIt != idArr->end(); ++idIt) {
+                            if ((*idIt)->asBstr() != nullptr) {
+                                profile.issuerIdentifiers.push_back((*idIt)->asBstr()->value());
+                            }
+                        }
+                    }
+                    const auto& pIssuerAlgs = pMap->get("issuerAlgs");
+                    if (pIssuerAlgs != nullptr && pIssuerAlgs->asArray() != nullptr) {
+                        auto algArr = pIssuerAlgs->asArray();
+                        for (auto algIt = algArr->begin(); algIt != algArr->end(); ++algIt) {
+                            if ((*algIt)->asTstr() != nullptr) {
+                                profile.sdJwtIssuerAlgs.push_back((*algIt)->asTstr()->value());
+                            }
+                        }
+                    }
+                    const auto& pKbAlgs = pMap->get("kbAlgs");
+                    if (pKbAlgs != nullptr && pKbAlgs->asArray() != nullptr) {
+                        auto algArr = pKbAlgs->asArray();
+                        for (auto algIt = algArr->begin(); algIt != algArr->end(); ++algIt) {
+                            if ((*algIt)->asTstr() != nullptr) {
+                                profile.sdJwtKbAlgs.push_back((*algIt)->asTstr()->value());
+                            }
+                        }
+                    }
+                    credentialProfiles.push_back(std::move(profile));
+                }
+            }
+
             const auto& wildcardPathsPtr = sdjwt->get("wildcardPaths");
             if (wildcardPathsPtr != nullptr && wildcardPathsPtr->asArray() != nullptr) {
                 hasWildcardPathsMetadata = true;
@@ -332,7 +424,9 @@ CredentialDatabase::CredentialDatabase(const uint8_t* encodedDatabase, size_t en
                 noClaimsRequestedText,
                 keyBound,
                 wildcardPaths,
-                hasWildcardPathsMetadata
+                hasWildcardPathsMetadata,
+                credentialProfiles,
+                hasCredentialProfiles
             )
         );
     }

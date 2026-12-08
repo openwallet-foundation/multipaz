@@ -111,15 +111,21 @@ data class DcqlCredentialQuery(
                         "Presented mdoc docType '${mdocPresentation.docType}' does not match requested docType '$mdocDocType' for query '$id'"
                     )
                 }
-                val allowedZkSpecs = (meta["zk_system_type"] as? JsonArray)?.map { specElem ->
-                    val specObj = specElem as? JsonObject
-                        ?: throw IllegalStateException("Invalid entry in 'zk_system_type' for query '$id'")
-                    val idPrim = specObj["id"] as? JsonPrimitive
-                        ?: throw IllegalStateException("Missing 'id' in 'zk_system_type' for query '$id'")
-                    if (!idPrim.isString || idPrim.content.isEmpty()) {
-                        throw IllegalStateException("Invalid 'id' in 'zk_system_type' for query '$id'")
+                val allowedZkSpecs = meta["zk_system_type"]?.let { zkElem ->
+                    val zkArray = zkElem as? JsonArray
+                        ?: throw IllegalStateException(
+                            "'zk_system_type' in meta must be a JSON array for query '$id'"
+                        )
+                    zkArray.map { specElem ->
+                        val specObj = specElem as? JsonObject
+                            ?: throw IllegalStateException("Invalid entry in 'zk_system_type' for query '$id'")
+                        val idPrim = specObj["id"] as? JsonPrimitive
+                            ?: throw IllegalStateException("Missing 'id' in 'zk_system_type' for query '$id'")
+                        if (!idPrim.isString || idPrim.content.isEmpty()) {
+                            throw IllegalStateException("Invalid 'id' in 'zk_system_type' for query '$id'")
+                        }
+                        idPrim.content
                     }
-                    idPrim.content
                 }
                 if (allowedZkSpecs != null && mdocPresentation.zkSystemSpecId !in allowedZkSpecs) {
                     throw IllegalStateException(
@@ -184,9 +190,11 @@ data class DcqlCredentialQuery(
         for (entryElem in zkSystemTypeArray) {
             val entry = entryElem as? JsonObject
                 ?: throw IllegalArgumentException("Each entry in 'zk_system_type' must be a JSON object for query '$id'")
-            val system = (entry["system"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val system = (entry["system"] as? JsonPrimitive)
+                ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
                 ?: throw IllegalArgumentException("Missing 'system' in 'zk_system_type' entry for query '$id'")
-            val specId = (entry["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val specId = (entry["id"] as? JsonPrimitive)
+                ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
                 ?: throw IllegalArgumentException("Missing 'id' in 'zk_system_type' entry for query '$id'")
             val item = ZkSystemSpec(specId, system)
             for ((key, value) in entry) {

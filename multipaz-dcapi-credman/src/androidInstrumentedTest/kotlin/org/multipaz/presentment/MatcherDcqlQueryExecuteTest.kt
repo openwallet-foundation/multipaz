@@ -11,8 +11,20 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.junit.Assert
 import org.junit.Test
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.RawCbor
+import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.Tstr
+import org.multipaz.cbor.buildCborMap
+import org.multipaz.cbor.toDataItem
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseLabel
+import org.multipaz.cose.CoseNumberLabel
+import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
@@ -21,9 +33,16 @@ import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.digitalcredentials.DigitalCredentialsCredman
 import org.multipaz.digitalcredentials.calculateCredentialDatabase
+import org.multipaz.documenttype.knowntypes.DrivingLicense
 import org.multipaz.documenttype.knowntypes.EUPersonalID
+import org.multipaz.mdoc.credential.KeyBoundMdocCredential
+import org.multipaz.mdoc.issuersigned.buildIssuerNamespaces
+import org.multipaz.mdoc.mso.MobileSecurityObject
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.openid.OpenID4VP
+import org.multipaz.openid.OpenID4VPClientMetadata
+import org.multipaz.openid.OpenID4VPVpFormatsSupported
+import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.util.toBase64Url
 import org.multipaz.verification.VerifierIdentity
 import kotlin.random.Random
@@ -55,6 +74,7 @@ class MatcherDcqlQueryExecuteTest {
         encryptionKey: EcPrivateKey?,
         harnessInitializer: suspend (harness: DocumentStoreTestHarness) -> Unit,
         dcql: String,
+        clientMetadata: OpenID4VPClientMetadata? = null,
     ): String {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
@@ -91,7 +111,8 @@ class MatcherDcqlQueryExecuteTest {
             },
             responseMode = OpenID4VP.ResponseMode.DC_API,
             responseUri = null,
-            dcqlQuery = Json.decodeFromString(JsonObject.serializer(), dcql)
+            dcqlQuery = Json.decodeFromString(JsonObject.serializer(), dcql),
+            clientMetadata = clientMetadata,
         )
         val protocolName = if (signRequest) "openid4vp-v1-signed" else "openid4vp-v1-unsigned"
 
@@ -1104,5 +1125,173 @@ class MatcherDcqlQueryExecuteTest {
             """.trimIndent().trim() + "\n",
             withCredentialSetsDump
         )
+    }
+
+    @Test
+    fun test_OpenID4VP_vpFormatsSupported_filtering() = runTest {
+        val mdlDcql =
+            """
+                {
+                  "credentials": [{
+                    "id": "mDL",
+                    "format": "mso_mdoc",
+                    "meta": { "doctype_value": "org.iso.18013.5.1.mDL" },
+                    "claims": [
+                      { "path": ["org.iso.18013.5.1", "age_over_21"] }
+                    ]
+                  }]
+                }
+            """.trimIndent().trim()
+
+        // Disjoint algorithm list -> no match
+        val mismatchedDump = testExecuteDcqlQuery(
+            signRequest = true,
+            encryptionKey = null,
+            harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+            dcql = mdlDcql,
+            clientMetadata = OpenID4VPClientMetadata(
+                vpFormatsSupported = OpenID4VPVpFormatsSupported(
+                    msoMdoc = OpenID4VPVpFormatsSupported.MsoMdocFormat(
+                        issuerAuthAlgValues = listOf(-36),
+                    ),
+                ),
+            ),
+        )
+        Assert.assertEquals("", mismatchedDump)
+
+        // Matching ES256 (-7) -> matches mDL
+        val matchedDump = testExecuteDcqlQuery(
+            signRequest = true,
+            encryptionKey = null,
+            harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+            dcql = mdlDcql,
+            clientMetadata = OpenID4VPClientMetadata(
+                vpFormatsSupported = OpenID4VPVpFormatsSupported(
+                    msoMdoc = OpenID4VPVpFormatsSupported.MsoMdocFormat(
+                        issuerAuthAlgValues = listOf(-7),
+                        deviceAuthAlgValues = listOf(-7),
+                    ),
+                ),
+            ),
+        )
+        Assert.assertTrue(matchedDump.contains("credential mDL"))
+    }
+
+    @Test
+    fun test_OpenID4VP_multiProfileSameDocument() = runTest {
+        val mdlDcql =
+            """
+                {
+                  "credentials": [{
+                    "id": "mDL",
+                    "format": "mso_mdoc",
+                    "meta": { "doctype_value": "org.iso.18013.5.1.mDL" },
+                    "claims": [
+                      { "path": ["org.iso.18013.5.1", "given_name"] }
+                    ]
+                  }]
+                }
+            """.trimIndent().trim()
+
+        val initializer: suspend (harness: DocumentStoreTestHarness) -> Unit = { harness ->
+            harness.provisionStandardDocuments()
+            val p384DsPriv = Crypto.createEcPrivateKey(EcCurve.P384)
+            val p384DsCert = MdocUtil.generateDsCertificate(
+                iacaKey = harness.iacaKey,
+                dsKey = p384DsPriv.publicKey,
+                subject = X500Name.fromName("CN=Test P384 DS"),
+                serial = ASN1Integer(99),
+                validFrom = harness.validFrom,
+                validUntil = harness.validUntil,
+            )
+            val p384DsKey = AsymmetricKey.X509CertifiedExplicit(
+                privateKey = p384DsPriv,
+                certChain = X509CertChain(listOf(p384DsCert) + harness.iacaKey.certChain.certificates),
+            )
+            val cred = KeyBoundMdocCredential.create(
+                document = harness.docMdl,
+                asReplacementForIdentifier = null,
+                domain = "mdoc_p384",
+                secureArea = harness.softwareSecureArea,
+                docType = DrivingLicense.MDL_DOCTYPE,
+                createKeySettings = SoftwareCreateKeySettings.Builder()
+                    .setAlgorithm(Algorithm.ESP384)
+                    .build(),
+            )
+            val namespaces = buildIssuerNamespaces {
+                addNamespace(DrivingLicense.MDL_NAMESPACE) {
+                    addDataElement("given_name", Tstr("Erika"))
+                }
+            }
+            val mso = MobileSecurityObject(
+                version = "1.0",
+                docType = DrivingLicense.MDL_DOCTYPE,
+                signedAt = harness.signedAt,
+                validFrom = harness.validFrom,
+                validUntil = harness.validUntil,
+                expectedUpdate = null,
+                digestAlgorithm = Algorithm.SHA256,
+                valueDigests = namespaces.getValueDigests(Algorithm.SHA256),
+                deviceKey = cred.getAttestation().publicKey,
+            )
+            val taggedMso = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso.toDataItem()))))
+            val encodedIssuerAuth = Cbor.encode(
+                Cose.coseSign1Sign(
+                    p384DsKey,
+                    taggedMso,
+                    true,
+                    protectedHeaders = mapOf<CoseLabel, DataItem>(
+                        CoseNumberLabel(Cose.COSE_LABEL_ALG) to
+                            Algorithm.ES384.coseAlgorithmIdentifier!!.toDataItem(),
+                    ),
+                    unprotectedHeaders = mapOf<CoseLabel, DataItem>(
+                        CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to p384DsKey.certChain.toDataItem(),
+                    ),
+                ).toDataItem()
+            )
+            cred.certify(
+                ByteString(
+                    Cbor.encode(
+                        buildCborMap {
+                            put("nameSpaces", namespaces.toDataItem())
+                            put("issuerAuth", RawCbor(encodedIssuerAuth))
+                        }
+                    )
+                )
+            )
+        }
+
+        // Requesting ES384 (-35) matches via the P-384 credential profile on the same mDL Document
+        val p384Dump = testExecuteDcqlQuery(
+            signRequest = true,
+            encryptionKey = null,
+            harnessInitializer = initializer,
+            dcql = mdlDcql,
+            clientMetadata = OpenID4VPClientMetadata(
+                vpFormatsSupported = OpenID4VPVpFormatsSupported(
+                    msoMdoc = OpenID4VPVpFormatsSupported.MsoMdocFormat(
+                        issuerAuthAlgValues = listOf(-35),
+                        deviceAuthAlgValues = listOf(-35),
+                    ),
+                ),
+            ),
+        )
+        Assert.assertTrue(p384Dump.contains("credential mDL"))
+
+        // Requesting EdDSA (-8) matches neither P-256 nor P-384 profile
+        val noneDump = testExecuteDcqlQuery(
+            signRequest = true,
+            encryptionKey = null,
+            harnessInitializer = initializer,
+            dcql = mdlDcql,
+            clientMetadata = OpenID4VPClientMetadata(
+                vpFormatsSupported = OpenID4VPVpFormatsSupported(
+                    msoMdoc = OpenID4VPVpFormatsSupported.MsoMdocFormat(
+                        issuerAuthAlgValues = listOf(-8),
+                    ),
+                ),
+            ),
+        )
+        Assert.assertEquals("", noneDump)
     }
 }

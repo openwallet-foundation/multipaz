@@ -1,10 +1,14 @@
 package org.multipaz.openid
 
+import io.ktor.http.Parameters
 import io.ktor.http.URLProtocol
+import io.ktor.http.formUrlEncode
 import io.ktor.http.parseUrl
 import kotlinx.io.bytestring.decodeToString
 import kotlin.time.Clock
 import kotlinx.io.bytestring.encodeToByteString
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -30,6 +34,7 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.JsonWebEncryption
+import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.document.Document
 import org.multipaz.documenttype.TransactionUserInput
@@ -70,6 +75,7 @@ import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
 import org.multipaz.securearea.KeyLockedException
 import org.multipaz.util.Logger
+import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toNumericDateInstant
 import org.multipaz.verification.VerifierIdentity
@@ -91,11 +97,25 @@ object OpenID4VP {
     const val DEFAULT_REQUEST_OBJECT_AUDIENCE: String = "https://self-issued.me/v2"
 
     private val MAX_REQUEST_CLOCK_SKEW: Duration = 5.minutes
+    private val SCHEME_REGEX = Regex("^[A-Za-z][A-Za-z0-9+.-]*$")
 
     enum class ResponseMode {
         DIRECT_POST,
         DC_API,
     }
+
+    /**
+     * Parsed form parameters received by a verifier at its `request_uri` endpoint when the
+     * wallet uses `request_uri_method=post`.
+     *
+     * @property walletMetadata parsed [OpenID4VPWalletMetadata] sent by the wallet, or `null`.
+     * @property walletNonce `wallet_nonce` string sent by the wallet to bind the Request Object,
+     *   or `null`.
+     */
+    data class RequestUriPostParameters(
+        val walletMetadata: OpenID4VPWalletMetadata? = null,
+        val walletNonce: String? = null,
+    )
 
     /**
      * Generates an OpenID4VP 1.0 request.
@@ -124,11 +144,14 @@ object OpenID4VP {
      *   `null` to omit `exp`. Defaults to [DEFAULT_REQUEST_OBJECT_EXPIRES_IN].
      * @param audience optional `aud` claim for signed Request Objects, or `null` to omit `aud`.
      *   Defaults to [DEFAULT_REQUEST_OBJECT_AUDIENCE].
+     * @param walletNonce optional `wallet_nonce` claim echoed in signed Request Objects returned
+     *   in response to `request_uri_method=post`, or `null` to omit.
      * @return the OpenID4VP request.
      * @throws IllegalArgumentException if [responseUri], [origin], [expectedOrigins], [expiresIn],
-     *   or [audience] is invalid for [responseMode], if any entry in [verifierIdentities] has a
-     *   null/blank `clientId` or uses a reserved origin prefix, or if [responseEncryptionKey],
-     *   [responseEncryptionKeyId], and [clientMetadata] are inconsistent or unsupported.
+     *   [audience], or [walletNonce] is invalid for [responseMode], if any entry in
+     *   [verifierIdentities] has a null/blank `clientId` or uses a reserved origin prefix, or if
+     *   [responseEncryptionKey], [responseEncryptionKeyId], and [clientMetadata] are inconsistent
+     *   or unsupported.
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
     suspend fun generateRequest(
@@ -146,6 +169,7 @@ object OpenID4VP {
         expectedOrigins: List<String>? = null,
         expiresIn: Duration? = DEFAULT_REQUEST_OBJECT_EXPIRES_IN,
         audience: String? = DEFAULT_REQUEST_OBJECT_AUDIENCE,
+        walletNonce: String? = null,
     ): JsonObject {
         when (responseMode) {
             ResponseMode.DC_API -> {
@@ -178,6 +202,12 @@ object OpenID4VP {
         }
         require(audience == null || audience.isNotBlank()) {
             "audience must not be blank"
+        }
+        if (walletNonce != null) {
+            require(walletNonce.isNotBlank()) { "walletNonce must not be blank" }
+            require(verifierIdentities.isNotEmpty()) {
+                "walletNonce is only supported for signed OpenID4VP requests"
+            }
         }
         for (identity in verifierIdentities) {
             val cid = identity.clientId
@@ -266,6 +296,7 @@ object OpenID4VP {
             }
             if (verifierIdentities.isNotEmpty()) {
                 audience?.let { put("aud", it) }
+                walletNonce?.let { put("wallet_nonce", it) }
             }
             put("dcql_query", dcqlQuery)
             put("nonce", nonce)
@@ -972,28 +1003,12 @@ object OpenID4VP {
         requireNotNull(responseUri) {
             "invalid_request: response_uri is required for direct_post client_id '$clientId'"
         }
-        require(responseUri.startsWith("https://", ignoreCase = true)) {
-            "invalid_request: response_uri must use https for client_id '$clientId'"
-        }
-        val rawAuthority = responseUri.substringAfter("://")
-            .substringBefore("/")
-            .substringBefore("?")
-            .substringBefore("#")
-        require(!rawAuthority.contains('@') && !rawAuthority.contains('\\')) {
-            "invalid_request: response_uri must not contain userinfo or backslashes for " +
-                "client_id '$clientId'"
-        }
-        val parsedUrl = parseUrl(responseUri)
-            ?: throw IllegalArgumentException("invalid_request: invalid response_uri '$responseUri'")
-        require(parsedUrl.protocol == URLProtocol.HTTPS) {
-            "invalid_request: response_uri must use https for client_id '$clientId'"
-        }
-        require(parsedUrl.user == null && parsedUrl.password == null) {
-            "invalid_request: response_uri must not contain userinfo for client_id '$clientId'"
-        }
-        require(parsedUrl.host.isNotEmpty()) {
-            "invalid_request: response_uri must have a non-empty host for client_id '$clientId'"
-        }
+        requireHttpsUri(
+            uri = responseUri,
+            label = "invalid_request: response_uri",
+            suffix = " for client_id '$clientId'",
+        )
+        val parsedUrl = parseUrl(responseUri)!!
         if (clientId != null && clientId.startsWith("x509_san_dns:")) {
             val dnsName = clientId.removePrefix("x509_san_dns:")
             if (trustedRequesterIdentity == null) {
@@ -1089,6 +1104,327 @@ object OpenID4VP {
             element.toNumericDateInstant(claimName)
         } catch (e: IllegalStateException) {
             throw IllegalArgumentException("invalid_request: invalid '$claimName' claim in Request Object", e)
+        }
+    }
+
+    internal fun requireHttpsUri(uri: String, label: String, suffix: String = "") {
+        require(uri.startsWith("https://", ignoreCase = true)) {
+            "$label must use https$suffix"
+        }
+        val rawAuthority = uri.substringAfter("://")
+            .substringBefore("/")
+            .substringBefore("?")
+            .substringBefore("#")
+        require(!rawAuthority.contains('@') && !rawAuthority.contains('\\')) {
+            "$label must not contain userinfo or backslashes$suffix"
+        }
+        val parsedUrl = parseUrl(uri)
+            ?: throw IllegalArgumentException("Invalid $label '$uri'$suffix")
+        require(parsedUrl.protocol == URLProtocol.HTTPS) {
+            "$label must use https$suffix"
+        }
+        require(parsedUrl.user == null && parsedUrl.password == null) {
+            "$label must not contain userinfo$suffix"
+        }
+        require(parsedUrl.host.isNotEmpty()) {
+            "$label must have a non-empty host$suffix"
+        }
+    }
+
+    /**
+     * Validates that [request] uses `direct_post` or `direct_post.jwt`, omits `redirect_uri`,
+     * and binds a valid HTTPS `response_uri` to [requesterIdentity].
+     */
+    internal suspend fun validateDirectPostResponseUri(
+        source: PresentmentSource,
+        request: JsonObject,
+        requesterIdentity: OpenID4VPRequesterIdentity,
+        appId: String?,
+        origin: String?,
+    ): String {
+        val responseModeText = requireStringClaim(request, "response_mode")
+        val (responseUri, responseMode) = validateResponseModeAndUri(
+            request = request,
+            responseModeText = responseModeText,
+            expectedResponseMode = ResponseMode.DIRECT_POST,
+        )
+        require(!request.containsKey("redirect_uri")) {
+            "invalid_request: 'redirect_uri' must not be present for response_mode '$responseModeText'"
+        }
+        validateRequesterIdentities(
+            request = request,
+            requesterIdentities = listOf(requesterIdentity),
+            responseMode = responseMode,
+        )
+        val trustedRequesterIdentity = source.resolveTrust(
+            Requester(
+                requesterIdentities = listOf(requesterIdentity),
+                appId = appId,
+                origin = origin,
+            )
+        )
+        val activeIdentity = (trustedRequesterIdentity?.identity as? OpenID4VPRequesterIdentity)
+            ?: requesterIdentity
+        validateResponseUri(
+            responseMode = responseMode,
+            responseUri = responseUri,
+            requesterIdentity = activeIdentity,
+            trustedRequesterIdentity = trustedRequesterIdentity,
+        )
+        return responseUri!!
+    }
+
+    /**
+     * Builds an OpenID4VP 1.0 authorization request URI for invoking a wallet via URI scheme.
+     *
+     * @param clientId the verifier Client Identifier (e.g., `x509_san_dns:verifier.example`).
+     * @param requestUri the HTTPS `request_uri` from which the wallet fetches the Request Object.
+     * @param requestUriMethod optional HTTP method hint (`"get"` or `"post"`), or `null` to omit.
+     * @param scheme custom URI scheme name, defaulting to `"openid4vp"`.
+     * @return the formatted OpenID4VP authorization request URI.
+     * @throws IllegalArgumentException if [scheme], [clientId], [requestUri], or
+     *   [requestUriMethod] is invalid.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun buildAuthorizationRequestUri(
+        clientId: String,
+        requestUri: String,
+        requestUriMethod: String? = null,
+        scheme: String = "openid4vp",
+    ): String {
+        require(SCHEME_REGEX.matches(scheme)) {
+            "Invalid URI scheme '$scheme'"
+        }
+        require(clientId.isNotBlank()) {
+            "clientId must not be blank"
+        }
+        require(!clientId.startsWith("origin:") && !clientId.startsWith("web-origin:")) {
+            "clientId '$clientId' uses a reserved origin prefix forbidden in OpenID4VP requests"
+        }
+        requireHttpsUri(requestUri, "request_uri")
+        require(requestUriMethod == null || requestUriMethod == "get" || requestUriMethod == "post") {
+            "requestUriMethod must be null, 'get', or 'post', got '$requestUriMethod'"
+        }
+        val query = Parameters.build {
+            append("client_id", clientId)
+            append("request_uri", requestUri)
+            requestUriMethod?.let { append("request_uri_method", it) }
+        }.formUrlEncode()
+        return "$scheme://?$query"
+    }
+
+    /**
+     * Parses form parameters POSTed to a verifier's `request_uri` endpoint (`request_uri_method=post`).
+     *
+     * @param postedData decoded URL-encoded form parameters.
+     * @return the parsed [RequestUriPostParameters].
+     * @throws IllegalArgumentException if `wallet_metadata` or `wallet_nonce` is present and
+     *   malformed or blank.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun parseRequestUriPost(postedData: Map<String, String>): RequestUriPostParameters {
+        val walletMetadata = if (postedData.containsKey("wallet_metadata")) {
+            val raw = postedData["wallet_metadata"]!!
+            require(raw.isNotBlank()) { "'wallet_metadata' must not be blank" }
+            OpenID4VPWalletMetadata.fromJsonString(raw)
+        } else {
+            null
+        }
+        val walletNonce = if (postedData.containsKey("wallet_nonce")) {
+            val raw = postedData["wallet_nonce"]!!
+            require(raw.isNotBlank()) { "'wallet_nonce' must not be blank" }
+            raw
+        } else {
+            null
+        }
+        return RequestUriPostParameters(
+            walletMetadata = walletMetadata,
+            walletNonce = walletNonce,
+        )
+    }
+
+    /**
+     * Builds a freshly signed OpenID4VP Request Object compact JWS for a `request_uri_method=post`
+     * request, validating optional wallet capabilities (`wallet_metadata`), intersecting
+     * `vp_formats_supported`, and embedding `wallet_nonce` when provided.
+     *
+     * Callers are responsible for serving this compact JWS with media type
+     * `application/oauth-authz-req+jwt`.
+     *
+     * @param baseRequest the base OpenID4VP request (either a `{ "request": "<jwt>" }` wrapper or a
+     *   raw Request Object claims [JsonObject]; multisigned requests are not supported).
+     * @param verifierIdentity the verifier signing key and `client_id` used to sign the response.
+     * @param postedData form parameters received on the `request_uri` POST (`wallet_metadata`,
+     *   `wallet_nonce`).
+     * @param expiresIn expiration duration (`exp`) for the signed Request Object, or `null` to omit
+     *   `exp`. Defaults to [DEFAULT_REQUEST_OBJECT_EXPIRES_IN].
+     * @param audience `aud` claim value to set on the signed Request Object, or `null` to omit `aud`.
+     *   Defaults to [DEFAULT_REQUEST_OBJECT_AUDIENCE].
+     * @return compact JWS serialization (`application/oauth-authz-req+jwt`).
+     * @throws IllegalArgumentException if [baseRequest], [verifierIdentity], [postedData], [expiresIn],
+     *   or [audience] is invalid or incompatible with the advertised `wallet_metadata`.
+     */
+    @Throws(IllegalArgumentException::class, CancellationException::class)
+    suspend fun buildRequestObjectForRequestUriPost(
+        baseRequest: JsonObject,
+        verifierIdentity: VerifierIdentity,
+        postedData: Map<String, String>,
+        expiresIn: Duration? = DEFAULT_REQUEST_OBJECT_EXPIRES_IN,
+        audience: String? = DEFAULT_REQUEST_OBJECT_AUDIENCE,
+    ): String {
+        val signerClientId = verifierIdentity.clientId
+        require(!signerClientId.isNullOrBlank()) {
+            "verifierIdentity.clientId must be non-blank"
+        }
+        require(!signerClientId.startsWith("origin:") && !signerClientId.startsWith("web-origin:")) {
+            "verifierIdentity.clientId '$signerClientId' uses a reserved origin prefix forbidden in " +
+                "OpenID4VP requests"
+        }
+        require(expiresIn == null || expiresIn > Duration.ZERO) {
+            "expiresIn must be positive"
+        }
+        require(audience == null || audience.isNotBlank()) {
+            "audience must not be blank"
+        }
+        require(!baseRequest.containsKey("signatures")) {
+            "Multisigned requests are not supported for request_uri compact JWS responses"
+        }
+        val baseClaims = if (baseRequest.containsKey("request")) {
+            val reqPrim = baseRequest["request"] as? JsonPrimitive
+            require(reqPrim != null && reqPrim.isString && reqPrim.content.isNotEmpty()) {
+                "baseRequest['request'] must be a non-empty string"
+            }
+            try {
+                JsonWebSignature.getInfo(reqPrim.content).claimsSet
+            } catch (e: SerializationException) {
+                throw IllegalArgumentException("Invalid JWT payload in baseRequest['request']", e)
+            }
+        } else {
+            baseRequest
+        }
+        baseClaims["client_id"]?.let { cidElem ->
+            val cidPrim = cidElem as? JsonPrimitive
+            require(cidPrim != null && cidPrim.isString && cidPrim.content == signerClientId) {
+                "baseRequest client_id '${cidElem}' does not match signer '$signerClientId'"
+            }
+        }
+        val postParams = parseRequestUriPost(postedData)
+        val walletMetadata = postParams.walletMetadata
+        var updatedClientMetadataJson: JsonObject? = baseClaims["client_metadata"]?.let { elem ->
+            elem as? JsonObject
+                ?: throw IllegalArgumentException("baseRequest['client_metadata'] must be a JSON object")
+        }
+
+        if (walletMetadata != null) {
+            walletMetadata.clientIdPrefixesSupported?.let { prefixes ->
+                val prefix = if (':' in signerClientId) {
+                    signerClientId.substringBefore(':')
+                } else {
+                    "pre-registered"
+                }
+                require(prefix in prefixes) {
+                    "Wallet does not support client_id prefix '$prefix' ($prefixes)"
+                }
+            }
+            walletMetadata.responseTypesSupported?.let { responseTypes ->
+                val responseType = (baseClaims["response_type"] as? JsonPrimitive)
+                    ?.takeIf { it.isString && it.content.isNotEmpty() }?.content ?: "vp_token"
+                require(responseType in responseTypes) {
+                    "Wallet does not support response_type '$responseType' ($responseTypes)"
+                }
+            }
+            walletMetadata.responseModesSupported?.let { responseModes ->
+                val responseMode = (baseClaims["response_mode"] as? JsonPrimitive)
+                    ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
+                    ?: throw IllegalArgumentException("Missing 'response_mode' in baseRequest")
+                require(responseMode in responseModes) {
+                    "Wallet does not support response_mode '$responseMode' ($responseModes)"
+                }
+            }
+            walletMetadata.requestObjectSigningAlgValuesSupported?.let { allowedAlgs ->
+                val signingAlg = verifierIdentity.key.algorithm.joseAlgorithmIdentifier
+                    ?: (verifierIdentity.key.publicKey as? EcPublicKey)
+                        ?.curve?.defaultSigningAlgorithmFullySpecified?.joseAlgorithmIdentifier
+                    ?: throw IllegalArgumentException(
+                        "Verifier signing key algorithm ${verifierIdentity.key.algorithm} has no JOSE identifier"
+                    )
+                require(
+                    OpenID4VPVpFormatsSupported.matchesJoseAlgorithm(
+                        wireAlg = signingAlg,
+                        publicKey = verifierIdentity.key.publicKey,
+                        allowedAlgs = allowedAlgs,
+                    )
+                ) {
+                    "Wallet does not support Request Object signing algorithm '$signingAlg' ($allowedAlgs)"
+                }
+            }
+            walletMetadata.vpFormatsSupported?.let { walletVpFormats ->
+                val dcqlObj = baseClaims["dcql_query"] as? JsonObject
+                    ?: throw IllegalArgumentException("Missing or non-object 'dcql_query' in baseRequest")
+                val dcql = DcqlQuery.fromJson(dcqlObj)
+                val rawClientMeta = updatedClientMetadataJson
+                if (rawClientMeta != null && rawClientMeta.containsKey("vp_formats_supported")) {
+                    val clientMeta = OpenID4VPClientMetadata.fromJson(rawClientMeta)
+                    val intersected = clientMeta.vpFormatsSupported!!.intersect(walletVpFormats)
+                        ?: throw IllegalArgumentException(
+                            "No mutually supported formats between client_metadata and wallet_metadata"
+                        )
+                    require(hasSatisfiableFormat(dcql, intersected)) {
+                        "Mutually supported vp_formats_supported cannot satisfy the requested dcql_query"
+                    }
+                    updatedClientMetadataJson = buildJsonObject {
+                        for ((k, v) in rawClientMeta) {
+                            if (k == "vp_formats_supported") {
+                                put("vp_formats_supported", intersected.toJson())
+                            } else {
+                                put(k, v)
+                            }
+                        }
+                    }
+                } else {
+                    require(hasSatisfiableFormat(dcql, walletVpFormats)) {
+                        "Wallet vp_formats_supported cannot satisfy the requested dcql_query"
+                    }
+                }
+            }
+        }
+
+        return buildJwt(
+            key = verifierIdentity.key,
+            type = "oauth-authz-req+jwt",
+            expiresIn = expiresIn,
+        ) {
+            for ((key, value) in baseClaims) {
+                when (key) {
+                    "iat", "exp", "aud", "client_id", "wallet_nonce", "client_metadata" -> Unit
+                    else -> put(key, value)
+                }
+            }
+            put("client_id", signerClientId)
+            updatedClientMetadataJson?.let { put("client_metadata", it) }
+            audience?.let { put("aud", it) }
+            postParams.walletNonce?.let { put("wallet_nonce", it) }
+        }
+    }
+
+    internal fun hasSatisfiableFormat(
+        dcql: DcqlQuery,
+        vpFormats: OpenID4VPVpFormatsSupported,
+    ): Boolean {
+        if (dcql.credentialSetQueries.isEmpty()) {
+            return dcql.credentialQueries.all { vpFormats.supportsFormat(it.format) }
+        }
+        val formatById = dcql.credentialQueries.associate { it.id to it.format }
+        val requiredSets = dcql.credentialSetQueries.filter { it.required }
+        fun optionSatisfiable(credentialIds: List<String>): Boolean =
+            credentialIds.all { cid ->
+                val format = formatById[cid]
+                format != null && vpFormats.supportsFormat(format)
+            }
+        return if (requiredSets.isNotEmpty()) {
+            requiredSets.all { cs -> cs.options.any { opt -> optionSatisfiable(opt.credentialIds) } }
+        } else {
+            dcql.credentialSetQueries.any { cs -> cs.options.any { opt -> optionSatisfiable(opt.credentialIds) } }
         }
     }
 

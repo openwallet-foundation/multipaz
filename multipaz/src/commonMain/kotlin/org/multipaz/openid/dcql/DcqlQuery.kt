@@ -858,6 +858,24 @@ data class DcqlQuery(
                             "doctype_value",
                             "meta of credential query '$id'",
                         )
+                        meta["zk_system_type"]?.let { zkElem ->
+                            val zkArray = zkElem as? JsonArray
+                                ?: throw IllegalArgumentException(
+                                    "'meta.zk_system_type' in credential query '$id' must be a JSON array"
+                                )
+                            zkArray.forEach { specElem ->
+                                val specObj = specElem as? JsonObject
+                                    ?: throw IllegalArgumentException(
+                                        "'meta.zk_system_type' entry in credential query '$id' " +
+                                            "must be a JSON object"
+                                    )
+                                requireNonEmptyString(
+                                    specObj,
+                                    "id",
+                                    "'meta.zk_system_type' entry in credential query '$id'",
+                                )
+                            }
+                        }
                     }
                     "dc+sd-jwt" -> {
                         val vctArr = meta["vct_values"] as? JsonArray

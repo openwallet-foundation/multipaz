@@ -3262,28 +3262,40 @@ class OpenID4VPClientMetadataTest {
                 put("alg", "ES256")
             }
         )
-        for ((badMeta, expectedException) in listOf(
-            buildJsonObject {
-                putJsonObject("jwks") {
-                    putJsonArray("keys") { add(uriSigOnlyJwk) }
-                }
-            } to IllegalArgumentException::class,
-            buildJsonObject {
-                putJsonObject("jwks") { putJsonArray("keys") { add(validUriEncJwk) } }
-                putJsonArray("encrypted_response_enc_values_supported") { add("A999GCM") }
-            } to IllegalArgumentException::class,
-            buildJsonObject {
-                putJsonObject("jwks") { putJsonArray("keys") { add(validUriEncJwk) } }
-                put(
-                    "vp_formats_supported",
-                    OpenID4VPVpFormatsSupported(
-                        sdJwtVc = OpenID4VPVpFormatsSupported.defaultSdJwtVcFormat(),
-                    ).toJson(),
-                )
-            } to PresentmentCannotSatisfyRequestException::class,
+        for ((badMeta, expectedException, expectedErrorCode) in listOf(
+            Triple(
+                buildJsonObject {
+                    putJsonObject("jwks") {
+                        putJsonArray("keys") { add(uriSigOnlyJwk) }
+                    }
+                },
+                IllegalArgumentException::class,
+                OpenID4VPErrorCode.INVALID_REQUEST,
+            ),
+            Triple(
+                buildJsonObject {
+                    putJsonObject("jwks") { putJsonArray("keys") { add(validUriEncJwk) } }
+                    putJsonArray("encrypted_response_enc_values_supported") { add("A999GCM") }
+                },
+                IllegalArgumentException::class,
+                OpenID4VPErrorCode.INVALID_REQUEST,
+            ),
+            Triple(
+                buildJsonObject {
+                    putJsonObject("jwks") { putJsonArray("keys") { add(validUriEncJwk) } }
+                    put(
+                        "vp_formats_supported",
+                        OpenID4VPVpFormatsSupported(
+                            sdJwtVc = OpenID4VPVpFormatsSupported.defaultSdJwtVcFormat(),
+                        ).toJson(),
+                    )
+                },
+                PresentmentCannotSatisfyRequestException::class,
+                OpenID4VPErrorCode.VP_FORMATS_NOT_SUPPORTED,
+            ),
         )) {
-            var postCount = 0
-            val factory = mockFactory(signUriRequestWithMeta(badMeta)) { postCount++ }
+            val postedBodies = mutableListOf<String>()
+            val factory = mockFactory(signUriRequestWithMeta(badMeta)) { postedBodies.add(it) }
             try {
                 uriSchemePresentment(
                     source = harness.presentmentSource,
@@ -3300,7 +3312,32 @@ class OpenID4VPClientMetadataTest {
                     "Expected $expectedException but got ${e::class}",
                 )
             }
-            assertEquals(0, postCount, "Rejected URI scheme request must not POST to response_uri")
+            assertEquals(1, postedBodies.size, "Rejected URI scheme request must POST Section 8.5 error")
+            val postedErrorParams = postedBodies.single().parseUrlEncodedParameters()
+            assertEquals(expectedErrorCode, postedErrorParams["error"])
+            assertEquals(null, postedErrorParams["vp_token"])
+            assertEquals(null, postedErrorParams["response"])
+
+            var suppressedPostCount = 0
+            val suppressedFactory = mockFactory(signUriRequestWithMeta(badMeta)) { suppressedPostCount++ }
+            try {
+                uriSchemePresentment(
+                    source = harness.presentmentSource,
+                    uri = "openid4vp://?request_uri=https%3A%2F%2F$DNS_NAME%2Foid4vp%2Freq",
+                    appId = null,
+                    origin = ORIGIN,
+                    httpClientEngineFactory = suppressedFactory,
+                    sendErrorResponse = false,
+                )
+                error("Expected uriSchemePresentment to fail")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                assertTrue(
+                    expectedException.isInstance(e),
+                    "Expected $expectedException but got ${e::class}",
+                )
+            }
+            assertEquals(0, suppressedPostCount, "sendErrorResponse=false must suppress error POSTs")
         }
 
         // URI scheme positive control -> VerificationSession.processOpenID4VPUriSchemeResponse(requireApv=true)
