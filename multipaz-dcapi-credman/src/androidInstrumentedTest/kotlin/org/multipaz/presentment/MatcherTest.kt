@@ -6988,4 +6988,36 @@ class MatcherTest {
         )
         Assert.assertTrue(positiveControl.contains("__Driving License__"))
     }
+
+    @Test
+    fun testMatcher_orgIsoMdocIssuerIdentifiersRejected() = runTest {
+        suspend fun runWithIssuerIds(issuerIds: List<ByteString>): String = testMatcherIso18013(
+            harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+            deviceRequestBuilder = { _, sessionTranscript ->
+                buildDeviceRequest(
+                    sessionTranscript = sessionTranscript,
+                    deviceRequestInfo = SINGLE_DOC_REQUEST_INFO,
+                    version = "1.1",
+                ) {
+                    addDocRequest(
+                        docType = DrivingLicense.MDL_DOCTYPE,
+                        nameSpaces = mapOf(
+                            DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)
+                        ),
+                        docRequestInfo = DocRequestInfo(issuerIdentifiers = issuerIds),
+                    )
+                }
+            },
+        )
+
+        // Non-matching issuer AKI must fail closed and yield no matches
+        val rejected = runWithIssuerIds(listOf(ByteString(0x01, 0x02, 0x03, 0x04)))
+        Assert.assertEquals("", rejected)
+
+        // Positive control: matching IACA AKI matches mDL
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+        val matched = runWithIssuerIds(listOf(ByteString(harness.iacaCert.subjectKeyIdentifier!!)))
+        Assert.assertTrue(matched.contains("__mDL__"))
+    }
 }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -27,14 +28,18 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.CborInt
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.MapBuilder
+import org.multipaz.cbor.addCborMap
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
 import org.multipaz.cbor.putCborMap
 import org.multipaz.claim.organizeByNamespace
 import org.multipaz.context.AndroidUiContext
 import org.multipaz.context.applicationContext
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.credential.Credential
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
@@ -52,6 +57,8 @@ import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.mdoc.credential.KeyBoundMdocCredential
 import org.multipaz.mdoc.credential.KeylessMdocCredential
 import org.multipaz.mdoc.credential.MdocCredential
+import org.multipaz.openid.OpenID4VPVpFormatsSupported
+import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
@@ -240,6 +247,9 @@ private suspend fun exportMdocCredential(
     val issuerIdentifiers = credential.issuerCertChain.certificates.mapNotNull {
         it.authorityKeyIdentifier
     }
+    val matchingCreds = document.getCertifiedCredentials()
+        .filterIsInstance<MdocCredential>()
+        .filter { it.docType == credential.docType }
     return buildCborMap {
         put("title", displayName)
         put("subtitle", displayNameSub)
@@ -262,6 +272,50 @@ private suspend fun exportMdocCredential(
             if (document.readerIdentifiers.isNotEmpty()) {
                 putCborArray("readerIdentifiers") {
                     document.readerIdentifiers.forEach { add(it.toByteArray()) }
+                }
+            }
+            putCborArray("credentialProfiles") {
+                for (cred in matchingCreds) {
+                    val credIssuerIds = cred.issuerCertChain.certificates.mapNotNull {
+                        it.authorityKeyIdentifier
+                    }
+                    val algItem = cred.issuerAuth.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)]
+                        as? CborInt
+                    val issuerAlgs = if (
+                        algItem != null && algItem.asNumber in Int.MIN_VALUE..Int.MAX_VALUE
+                    ) {
+                        OpenID4VPVpFormatsSupported.compatibleMdocIssuerAlgorithms(
+                            wireAlgId = algItem.asNumber.toInt(),
+                            publicKey = cred.issuerCertChain.certificates.firstOrNull()?.publicKey,
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    val deviceAlgs = if (cred is KeyBoundMdocCredential) {
+                        val keyInfo = cred.secureArea.getKeyInfo(cred.alias)
+                        OpenID4VPVpFormatsSupported.compatibleMdocDeviceAlgorithms(
+                            keyAlgorithm = keyInfo.algorithm,
+                            publicKey = keyInfo.publicKey,
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    addCborMap {
+                        put("keyBound", cred is KeyBoundMdocCredential)
+                        if (credIssuerIds.isNotEmpty()) {
+                            putCborArray("issuerIdentifiers") {
+                                credIssuerIds.forEach { add(it) }
+                            }
+                        }
+                        putCborArray("issuerAlgs") {
+                            issuerAlgs.forEach { add(it) }
+                        }
+                        if (cred is KeyBoundMdocCredential) {
+                            putCborArray("deviceAlgs") {
+                                deviceAlgs.forEach { add(it) }
+                            }
+                        }
+                    }
                 }
             }
             if (omitClaims) {
@@ -365,6 +419,9 @@ private suspend fun exportSdJwtVcCredential(
     val issuerIdentifiers = credential.getIssuerCertChain()?.certificates?.mapNotNull {
         it.authorityKeyIdentifier
     } ?: emptyList()
+    val matchingCreds = document.getCertifiedCredentials()
+        .filterIsInstance<SdJwtVcCredential>()
+        .filter { it.vct == credential.vct }
     return buildCborMap {
         put("title", displayName)
         put("subtitle", displayNameSub)
@@ -392,6 +449,53 @@ private suspend fun exportSdJwtVcCredential(
             if (document.readerIdentifiers.isNotEmpty()) {
                 putCborArray("readerIdentifiers") {
                     document.readerIdentifiers.forEach { add(it.toByteArray()) }
+                }
+            }
+            putCborArray("credentialProfiles") {
+                for (cred in matchingCreds) {
+                    val credIssuerIds = cred.getIssuerCertChain()?.certificates?.mapNotNull {
+                        it.authorityKeyIdentifier
+                    } ?: emptyList()
+                    val issuerAlgs = try {
+                        val sdJwt = SdJwt.fromCompactSerialization(cred.issuerProvidedData.decodeToString())
+                        val wireAlg = (sdJwt.jwtHeader["alg"] as? JsonPrimitive)
+                            ?.takeIf { it.isString }?.content
+                        if (wireAlg != null) {
+                            OpenID4VPVpFormatsSupported.compatibleSdJwtIssuerAlgorithms(
+                                wireAlg = wireAlg,
+                                publicKey = sdJwt.x5c?.certificates?.firstOrNull()?.publicKey,
+                            )
+                        } else {
+                            emptyList()
+                        }
+                    } catch (_: IllegalArgumentException) {
+                        emptyList()
+                    }
+                    val kbAlgs = if (cred is KeyBoundSdJwtVcCredential) {
+                        val keyInfo = cred.secureArea.getKeyInfo(cred.alias)
+                        OpenID4VPVpFormatsSupported.compatibleSdJwtKbAlgorithms(
+                            keyAlgorithm = keyInfo.algorithm,
+                            publicKey = keyInfo.publicKey,
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    addCborMap {
+                        put("keyBound", cred is KeyBoundSdJwtVcCredential)
+                        if (credIssuerIds.isNotEmpty()) {
+                            putCborArray("issuerIdentifiers") {
+                                credIssuerIds.forEach { add(it) }
+                            }
+                        }
+                        putCborArray("issuerAlgs") {
+                            issuerAlgs.forEach { add(it) }
+                        }
+                        if (cred is KeyBoundSdJwtVcCredential) {
+                            putCborArray("kbAlgs") {
+                                kbAlgs.forEach { add(it) }
+                            }
+                        }
+                    }
                 }
             }
             if (omitClaims) {

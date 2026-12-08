@@ -15,6 +15,38 @@ extern "C" {
 
 namespace {
 constexpr int kMaxPathSegments = 32;
+
+bool isValidDcqlId(const std::string& s) {
+    if (s.empty()) {
+        return false;
+    }
+    for (unsigned char c : s) {
+        bool ok = (c >= 'A' && c <= 'Z') ||
+                  (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') ||
+                  c == '_' || c == '-';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isValidBase64UrlNoPad(const std::string& s) {
+    if (s.empty() || (s.size() % 4 == 1)) {
+        return false;
+    }
+    for (unsigned char c : s) {
+        bool ok = (c >= 'A' && c <= 'Z') ||
+                  (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') ||
+                  c == '_' || c == '-';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
 }
 
 std::optional<DcqlQuery> DcqlQuery::parse(cJSON* dcqlQuery) {
@@ -26,14 +58,16 @@ std::optional<DcqlQuery> DcqlQuery::parse(cJSON* dcqlQuery) {
     auto dcqlCredentialSetQueries = std::vector<DcqlCredentialSetQuery>();
 
     cJSON* credentials = cJSON_GetObjectItemCaseSensitive(dcqlQuery, "credentials");
-    if (!cJSON_IsArray(credentials)) {
+    if (!cJSON_IsArray(credentials) || cJSON_GetArraySize(credentials) == 0) {
         return std::nullopt;
     }
     cJSON* credentialSets = cJSON_GetObjectItemCaseSensitive(dcqlQuery, "credential_sets");
-    if (credentialSets != nullptr && !cJSON_IsArray(credentialSets)) {
+    if (credentialSets != nullptr &&
+        (!cJSON_IsArray(credentialSets) || cJSON_GetArraySize(credentialSets) == 0)) {
         return std::nullopt;
     }
 
+    std::set<std::string> seenCredentialIds;
     cJSON* credential;
     cJSON_ArrayForEach(credential, credentials) {
         if (!cJSON_IsObject(credential)) {
@@ -46,10 +80,13 @@ std::optional<DcqlQuery> DcqlQuery::parse(cJSON* dcqlQuery) {
 
         cJSON* idJson = cJSON_GetObjectItemCaseSensitive(credential, "id");
         const char* idRaw = cJSON_IsString(idJson) ? cJSON_GetStringValue(idJson) : nullptr;
-        if (idRaw == nullptr || idRaw[0] == '\0') {
+        if (idRaw == nullptr) {
             return std::nullopt;
         }
         std::string id(idRaw);
+        if (!isValidDcqlId(id) || !seenCredentialIds.insert(id).second) {
+            return std::nullopt;
+        }
 
         cJSON* formatJson = cJSON_GetObjectItemCaseSensitive(credential, "format");
         const char* formatRaw = cJSON_IsString(formatJson) ? cJSON_GetStringValue(formatJson) : nullptr;
@@ -69,15 +106,32 @@ std::optional<DcqlQuery> DcqlQuery::parse(cJSON* dcqlQuery) {
                 return std::nullopt;
             }
             mdocDocType = std::string(doctypeRaw);
+            cJSON* zkSystemType = cJSON_GetObjectItemCaseSensitive(meta, "zk_system_type");
+            if (zkSystemType != nullptr) {
+                if (!cJSON_IsArray(zkSystemType)) {
+                    return std::nullopt;
+                }
+                cJSON* specElem;
+                cJSON_ArrayForEach(specElem, zkSystemType) {
+                    if (!cJSON_IsObject(specElem)) {
+                        return std::nullopt;
+                    }
+                    cJSON* specId = cJSON_GetObjectItemCaseSensitive(specElem, "id");
+                    const char* specIdRaw = cJSON_IsString(specId) ? cJSON_GetStringValue(specId) : nullptr;
+                    if (specIdRaw == nullptr || specIdRaw[0] == '\0') {
+                        return std::nullopt;
+                    }
+                }
+            }
         } else if (format == "dc+sd-jwt") {
             cJSON* vctValuesObj = cJSON_GetObjectItemCaseSensitive(meta, "vct_values");
-            if (!cJSON_IsArray(vctValuesObj)) {
+            if (!cJSON_IsArray(vctValuesObj) || cJSON_GetArraySize(vctValuesObj) == 0) {
                 return std::nullopt;
             }
             cJSON* vctValueObj;
             cJSON_ArrayForEach(vctValueObj, vctValuesObj) {
                 const char* vctRaw = cJSON_IsString(vctValueObj) ? cJSON_GetStringValue(vctValueObj) : nullptr;
-                if (vctRaw == nullptr) {
+                if (vctRaw == nullptr || vctRaw[0] == '\0') {
                     return std::nullopt;
                 }
                 vctValues.push_back(std::string(vctRaw));
@@ -102,11 +156,11 @@ std::optional<DcqlQuery> DcqlQuery::parse(cJSON* dcqlQuery) {
             cJSON* claimIdObj = cJSON_GetObjectItemCaseSensitive(claim, "id");
             if (claimIdObj != nullptr) {
                 const char* claimIdRaw = cJSON_IsString(claimIdObj) ? cJSON_GetStringValue(claimIdObj) : nullptr;
-                if (claimIdRaw == nullptr || claimIdRaw[0] == '\0') {
+                if (claimIdRaw == nullptr) {
                     return std::nullopt;
                 }
                 claimId = std::string(claimIdRaw);
-                if (!seenClaimIds.insert(claimId).second) {
+                if (!isValidDcqlId(claimId) || !seenClaimIds.insert(claimId).second) {
                     return std::nullopt;
                 }
             } else {
@@ -165,7 +219,7 @@ std::optional<DcqlQuery> DcqlQuery::parse(cJSON* dcqlQuery) {
             bool hasValuesConstraint = false;
             cJSON* valuesObj = cJSON_GetObjectItemCaseSensitive(claim, "values");
             if (valuesObj != nullptr) {
-                if (!cJSON_IsArray(valuesObj)) {
+                if (!cJSON_IsArray(valuesObj) || cJSON_GetArraySize(valuesObj) == 0) {
                     return std::nullopt;
                 }
                 hasValuesConstraint = true;
@@ -249,34 +303,45 @@ std::optional<DcqlQuery> DcqlQuery::parse(cJSON* dcqlQuery) {
         }
 
         std::vector<std::vector<uint8_t>> issuerIdentifiers;
+        bool hasTrustedAuthorities = false;
         cJSON* trustedAuthorities = cJSON_GetObjectItemCaseSensitive(credential, "trusted_authorities");
         if (trustedAuthorities != nullptr) {
-            if (!cJSON_IsArray(trustedAuthorities)) {
+            if (!cJSON_IsArray(trustedAuthorities) || cJSON_GetArraySize(trustedAuthorities) == 0) {
                 return std::nullopt;
             }
+            hasTrustedAuthorities = true;
             cJSON* ta;
             cJSON_ArrayForEach(ta, trustedAuthorities) {
                 if (!cJSON_IsObject(ta)) {
                     return std::nullopt;
                 }
                 cJSON* type = cJSON_GetObjectItemCaseSensitive(ta, "type");
-                if (type != nullptr && cJSON_IsString(type)) {
-                    const char* typeRaw = cJSON_GetStringValue(type);
-                    if (typeRaw != nullptr && std::string(typeRaw) == "aki") {
-                        cJSON* taValues = cJSON_GetObjectItemCaseSensitive(ta, "values");
-                        if (taValues != nullptr && cJSON_IsArray(taValues)) {
-                            cJSON* val;
-                            cJSON_ArrayForEach(val, taValues) {
-                                if (cJSON_IsString(val)) {
-                                    const char* valRaw = cJSON_GetStringValue(val);
-                                    if (valRaw != nullptr) {
-                                        std::string decoded = base64UrlDecode(valRaw);
-                                        issuerIdentifiers.push_back(
-                                                std::vector<uint8_t>(decoded.begin(), decoded.end()));
-                                    }
-                                }
-                            }
+                const char* typeRaw = cJSON_IsString(type) ? cJSON_GetStringValue(type) : nullptr;
+                if (typeRaw == nullptr || typeRaw[0] == '\0') {
+                    return std::nullopt;
+                }
+                cJSON* taValues = cJSON_GetObjectItemCaseSensitive(ta, "values");
+                if (!cJSON_IsArray(taValues) || cJSON_GetArraySize(taValues) == 0) {
+                    return std::nullopt;
+                }
+                std::string typeStr(typeRaw);
+                cJSON* val;
+                cJSON_ArrayForEach(val, taValues) {
+                    const char* valRaw = cJSON_IsString(val) ? cJSON_GetStringValue(val) : nullptr;
+                    if (valRaw == nullptr || valRaw[0] == '\0') {
+                        return std::nullopt;
+                    }
+                    if (typeStr == "aki") {
+                        std::string valStr(valRaw);
+                        if (!isValidBase64UrlNoPad(valStr)) {
+                            return std::nullopt;
                         }
+                        std::string decoded = base64UrlDecode(valStr);
+                        if (decoded.empty()) {
+                            return std::nullopt;
+                        }
+                        issuerIdentifiers.push_back(
+                                std::vector<uint8_t>(decoded.begin(), decoded.end()));
                     }
                 }
             }
@@ -321,7 +386,8 @@ std::optional<DcqlQuery> DcqlQuery::parse(cJSON* dcqlQuery) {
                 false,
                 multiple,
                 keyBindingRequired,
-                hasTransactionData
+                hasTransactionData,
+                hasTrustedAuthorities
         ));
     }
 
@@ -343,7 +409,7 @@ std::optional<DcqlQuery> DcqlQuery::parse(cJSON* dcqlQuery) {
         }
         cJSON* option;
         cJSON_ArrayForEach(option, optionsArr) {
-            if (!cJSON_IsArray(option)) {
+            if (!cJSON_IsArray(option) || cJSON_GetArraySize(option) == 0) {
                 return std::nullopt;
             }
             auto credentialIds = std::vector<std::string>();
@@ -352,10 +418,14 @@ std::optional<DcqlQuery> DcqlQuery::parse(cJSON* dcqlQuery) {
                 const char* cidRaw = cJSON_IsString(credIdElem)
                     ? cJSON_GetStringValue(credIdElem)
                     : nullptr;
-                if (cidRaw == nullptr || cidRaw[0] == '\0') {
+                if (cidRaw == nullptr) {
                     return std::nullopt;
                 }
-                credentialIds.push_back(std::string(cidRaw));
+                std::string cidStr(cidRaw);
+                if (!isValidDcqlId(cidStr) || seenCredentialIds.find(cidStr) == seenCredentialIds.end()) {
+                    return std::nullopt;
+                }
+                credentialIds.push_back(cidStr);
             }
             options.push_back(DcqlCredentialSetOption(credentialIds));
         }
@@ -450,22 +520,32 @@ std::optional<DcqlResponse> DcqlQuery::execute(CredentialDatabase* credentialDat
 
     std::map<std::string, QueryResponse> credentialQueryIdToResponse;
     for (auto& query: dcqlCredentialQueries) {
+        if (vpFormatsSupported.present) {
+            bool fmtSupported = false;
+            if (query.format == "mso_mdoc") {
+                fmtSupported = vpFormatsSupported.msoMdoc.present;
+            } else if (query.format == "mso_mdoc_zk") {
+                fmtSupported = vpFormatsSupported.msoMdocZk.present;
+            } else if (query.format == "dc+sd-jwt") {
+                fmtSupported = vpFormatsSupported.dcSdJwt.present;
+            }
+            if (!fmtSupported) {
+                credentialQueryIdToResponse[query.id] = QueryResponse(&query, {});
+                continue;
+            }
+        }
         bool allowKeyless = !query.keyBindingRequired &&
             query.format != "mso_mdoc_zk" &&
             !query.hasTransactionData;
+        bool isMdocFormat = query.format == "mso_mdoc" || query.format == "mso_mdoc_zk";
+        bool isMdlDocType = isMdocFormat && query.mdocDocType == "org.iso.18013.5.1.mDL";
         std::vector<Credential*> credsSatifyingMeta;
         for (auto& cred: credentialDatabase->credentials) {
             if (!cred.supportsProtocol(protocol)) {
                 continue;
             }
-            if (!cred.keyBound && !allowKeyless) {
-                continue;
-            }
-            if (query.format == "mso_mdoc" || query.format == "mso_mdoc_zk") {
+            if (isMdocFormat) {
                 if (cred.mdocDocType != query.mdocDocType) {
-                    continue;
-                }
-                if (!cred.keyBound && query.mdocDocType == "org.iso.18013.5.1.mDL") {
                     continue;
                 }
             } else if (query.format == "dc+sd-jwt") {
@@ -500,20 +580,125 @@ std::optional<DcqlResponse> DcqlQuery::execute(CredentialDatabase* credentialDat
                     continue;
                 }
             }
-            if (!query.issuerIdentifiers.empty()) {
-                bool matchesIssuer = false;
+            auto issuerIdsMatch = [&](const std::vector<std::vector<uint8_t>>& profileIssuerIds) -> bool {
+                if (!query.hasTrustedAuthorities) {
+                    return true;
+                }
+                if (query.issuerIdentifiers.empty()) {
+                    return false;
+                }
                 for (const auto& requestedId : query.issuerIdentifiers) {
-                    for (const auto& credId : cred.issuerIdentifiers) {
+                    for (const auto& credId : profileIssuerIds) {
                         if (credId == requestedId) {
-                            matchesIssuer = true;
-                            break;
+                            return true;
                         }
                     }
-                    if (matchesIssuer) break;
                 }
-                if (!matchesIssuer) {
-                    continue;
+                return false;
+            };
+            bool satisfiesProfile = false;
+            if (cred.hasCredentialProfiles) {
+                for (const auto& profile : cred.credentialProfiles) {
+                    if (!profile.keyBound && (!allowKeyless || isMdlDocType)) {
+                        continue;
+                    }
+                    if (!issuerIdsMatch(profile.issuerIdentifiers)) {
+                        continue;
+                    }
+                    if (vpFormatsSupported.present) {
+                        if (isMdocFormat) {
+                            const MdocVpFormat& fmt = (query.format == "mso_mdoc")
+                                ? vpFormatsSupported.msoMdoc
+                                : vpFormatsSupported.msoMdocZk;
+                            if (fmt.hasIssuerAuthAlgValues) {
+                                bool algMatch = false;
+                                for (int64_t a : profile.mdocIssuerAlgs) {
+                                    if (std::find(fmt.issuerAuthAlgValues.begin(),
+                                                  fmt.issuerAuthAlgValues.end(),
+                                                  a) != fmt.issuerAuthAlgValues.end()) {
+                                        algMatch = true;
+                                        break;
+                                    }
+                                }
+                                if (!algMatch) {
+                                    continue;
+                                }
+                            }
+                            if (profile.keyBound && fmt.hasDeviceAuthAlgValues) {
+                                bool algMatch = false;
+                                for (int64_t a : profile.mdocDeviceAlgs) {
+                                    if (std::find(fmt.deviceAuthAlgValues.begin(),
+                                                  fmt.deviceAuthAlgValues.end(),
+                                                  a) != fmt.deviceAuthAlgValues.end()) {
+                                        algMatch = true;
+                                        break;
+                                    }
+                                }
+                                if (!algMatch) {
+                                    continue;
+                                }
+                            }
+                        } else if (query.format == "dc+sd-jwt") {
+                            const SdJwtVpFormat& fmt = vpFormatsSupported.dcSdJwt;
+                            if (fmt.hasSdJwtAlgValues) {
+                                bool algMatch = false;
+                                for (const auto& a : profile.sdJwtIssuerAlgs) {
+                                    if (std::find(fmt.sdJwtAlgValues.begin(),
+                                                  fmt.sdJwtAlgValues.end(),
+                                                  a) != fmt.sdJwtAlgValues.end()) {
+                                        algMatch = true;
+                                        break;
+                                    }
+                                }
+                                if (!algMatch) {
+                                    continue;
+                                }
+                            }
+                            if (profile.keyBound && fmt.hasKbJwtAlgValues) {
+                                bool algMatch = false;
+                                for (const auto& a : profile.sdJwtKbAlgs) {
+                                    if (std::find(fmt.kbJwtAlgValues.begin(),
+                                                  fmt.kbJwtAlgValues.end(),
+                                                  a) != fmt.kbJwtAlgValues.end()) {
+                                        algMatch = true;
+                                        break;
+                                    }
+                                }
+                                if (!algMatch) {
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    satisfiesProfile = true;
+                    break;
                 }
+            } else {
+                satisfiesProfile = true;
+                if (!cred.keyBound && (!allowKeyless || isMdlDocType)) {
+                    satisfiesProfile = false;
+                }
+                if (satisfiesProfile && !issuerIdsMatch(cred.issuerIdentifiers)) {
+                    satisfiesProfile = false;
+                }
+                if (satisfiesProfile && vpFormatsSupported.present) {
+                    if (isMdocFormat) {
+                        const MdocVpFormat& fmt = (query.format == "mso_mdoc")
+                            ? vpFormatsSupported.msoMdoc
+                            : vpFormatsSupported.msoMdocZk;
+                        if (fmt.hasIssuerAuthAlgValues || (cred.keyBound && fmt.hasDeviceAuthAlgValues)) {
+                            satisfiesProfile = false;
+                        }
+                    } else if (query.format == "dc+sd-jwt") {
+                        const SdJwtVpFormat& fmt = vpFormatsSupported.dcSdJwt;
+                        if (fmt.hasSdJwtAlgValues || (cred.keyBound && fmt.hasKbJwtAlgValues)) {
+                            satisfiesProfile = false;
+                        }
+                    }
+                }
+            }
+            if (!satisfiesProfile) {
+                continue;
             }
             credsSatifyingMeta.push_back(&cred);
         }

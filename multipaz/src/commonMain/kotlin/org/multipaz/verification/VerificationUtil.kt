@@ -65,7 +65,9 @@ import org.multipaz.mdoc.zkp.ZkSystemRepository
 import org.multipaz.mdoc.zkp.ZkSystemSpec
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.openid.OpenID4VPClientMetadata
+import org.multipaz.openid.OpenID4VPErrorResponseException
 import org.multipaz.openid.OpenID4VPVpFormatsSupported
+import org.multipaz.openid.extractOpenID4VPErrorFromJson
 import org.multipaz.openid.dcql.DcqlQuery
 import org.multipaz.presentment.TransactionData
 import org.multipaz.request.JsonRequestedClaim
@@ -886,6 +888,8 @@ object VerificationUtil {
      * @param expectedState optional expected OpenID4VP `state` parameter; when non-null, requires
      *   the response's `state` to match exactly.
      * @return a [OpenID4VPDcResponse] or [MdocApiDcResponse] with the cleartext response.
+     * @throws OpenID4VPErrorResponseException if the wallet returned an OpenID4VP 1.0 Section 8.5
+     *   error response.
      */
     suspend fun decryptDcResponse(
         response: JsonObject,
@@ -902,7 +906,32 @@ object VerificationUtil {
             "openid4vp-v1-multisigned",
             "openid4vp-v1-unsigned" -> {
                 val dataObj = response["data"]!!.jsonObject
+                if (responseEncryptionKey != null && !dataObj.containsKey("response") &&
+                    dataObj.containsKey("error")
+                ) {
+                    if (dataObj.containsKey("vp_token")) {
+                        throw IllegalStateException("'error' and 'vp_token' cannot both be present in response")
+                    }
+                    val responseState = if (dataObj.containsKey("state")) {
+                        val statePrim = dataObj["state"] as? JsonPrimitive
+                        if (statePrim == null || !statePrim.isString || statePrim.content.isEmpty()) {
+                            throw IllegalStateException("Invalid 'state' in OpenID4VP response")
+                        }
+                        statePrim.content
+                    } else {
+                        null
+                    }
+                    if (expectedState != null && responseState != expectedState) {
+                        throw IllegalStateException("State mismatch in OpenID4VP response")
+                    }
+                    extractOpenID4VPErrorFromJson(dataObj, responseState)
+                }
                 val responseObj = if (responseEncryptionKey != null) {
+                    if (dataObj.containsKey("error") || dataObj.containsKey("vp_token")) {
+                        throw IllegalStateException(
+                            "Unencrypted 'error' or 'vp_token' cannot appear alongside 'response'"
+                        )
+                    }
                     val encryptedResponse = (dataObj["response"] as? JsonPrimitive)
                         ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
                         ?: throw IllegalStateException("Expected encrypted 'response' parameter")
@@ -925,8 +954,6 @@ object VerificationUtil {
                     // OpenID4VP 1.0 unencrypted dc_api places vp_token directly in data
                     dataObj
                 }
-                val vpToken = responseObj["vp_token"] as? JsonObject
-                    ?: throw IllegalStateException("'vp_token' is missing or invalid in response")
                 val responseState = if (responseObj.containsKey("state")) {
                     val statePrim = responseObj["state"] as? JsonPrimitive
                     if (statePrim == null || !statePrim.isString || statePrim.content.isEmpty()) {
@@ -951,6 +978,14 @@ object VerificationUtil {
                         throw IllegalStateException("Mismatched outer 'state' in OpenID4VP response")
                     }
                 }
+                if (responseObj.containsKey("error")) {
+                    if (responseObj.containsKey("vp_token")) {
+                        throw IllegalStateException("'error' and 'vp_token' cannot both be present in response")
+                    }
+                    extractOpenID4VPErrorFromJson(responseObj, responseState)
+                }
+                val vpToken = responseObj["vp_token"] as? JsonObject
+                    ?: throw IllegalStateException("'vp_token' is missing or invalid in response")
 
                 val responseEncryptionKeyJwkThumbprint =
                     responseEncryptionKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)?.toByteArray()

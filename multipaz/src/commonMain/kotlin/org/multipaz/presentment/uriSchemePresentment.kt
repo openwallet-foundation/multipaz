@@ -8,14 +8,13 @@ import io.ktor.client.request.accept
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
-import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.contentType
 import io.ktor.http.formUrlEncode
-import io.ktor.http.parseUrl
 import io.ktor.http.parseUrlEncodedParameters
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -43,6 +42,10 @@ import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.openid.OpenID4VP
+import org.multipaz.openid.OpenID4VPClientMetadata
+import org.multipaz.openid.OpenID4VPErrorCode
+import org.multipaz.openid.OpenID4VPWalletMetadata
+import org.multipaz.openid.dcql.DcqlQuery
 import org.multipaz.request.OpenID4VPRequesterIdentity
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
@@ -50,32 +53,102 @@ import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Duration
 
 private const val TAG = "uriSchemePresentment"
 
-private fun requireHttpsUri(uri: String, label: String) {
-    require(uri.startsWith("https://", ignoreCase = true)) {
-        "$label must use https"
+private suspend fun parseRedirectUriResponse(
+    httpResponse: HttpResponse,
+    targetUri: String,
+): String? {
+    val bodyText = (httpResponse.body() as ByteArray).decodeToString()
+    check(httpResponse.status == HttpStatusCode.OK) {
+        val truncatedBody = bodyText.take(1024)
+        "Unexpected HTTP response ${httpResponse.status} from $targetUri: $truncatedBody"
     }
-    val rawAuthority = uri.substringAfter("://")
-        .substringBefore("/")
-        .substringBefore("?")
-        .substringBefore("#")
-    require(!rawAuthority.contains('@') && !rawAuthority.contains('\\')) {
-        "$label must not contain userinfo or backslashes"
+    if (bodyText.isBlank()) {
+        return null
     }
-    val parsedUrl = parseUrl(uri)
-        ?: throw IllegalArgumentException("Invalid $label '$uri'")
-    require(parsedUrl.protocol == URLProtocol.HTTPS) {
-        "$label must use https"
+    val contentType = httpResponse.contentType()
+    check(contentType != null && contentType.match(ContentType.Application.Json)) {
+        "Expected ${ContentType.Application.Json}, got $contentType"
     }
-    require(parsedUrl.user == null && parsedUrl.password == null) {
-        "$label must not contain userinfo"
+    val postResponseBody = Json.decodeFromStringBounded(JsonObject.serializer(), bodyText)
+    return postResponseBody["redirect_uri"]?.let { element ->
+        val primitive = element as? JsonPrimitive
+        require(primitive != null && primitive.isString && primitive.content.isNotEmpty()) {
+            "redirect_uri must be a non-empty string"
+        }
+        OpenID4VP.requireHttpsUri(primitive.content, "redirect_uri")
+        primitive.content
     }
-    require(parsedUrl.host.isNotEmpty()) {
-        "$label must have a non-empty host"
+}
+
+private fun isVpFormatMismatch(requestObject: JsonObject): Boolean {
+    return try {
+        val clientMetaObj = requestObject["client_metadata"] as? JsonObject ?: return false
+        val vpFormatsSupported = OpenID4VPClientMetadata.fromJson(clientMetaObj).vpFormatsSupported
+            ?: return false
+        val dcqlObj = requestObject["dcql_query"] as? JsonObject ?: return false
+        val dcql = DcqlQuery.fromJson(dcqlObj)
+        !OpenID4VP.hasSatisfiableFormat(dcql, vpFormatsSupported)
+    } catch (_: IllegalArgumentException) {
+        false
+    }
+}
+
+private fun mapExceptionToOpenID4VPError(
+    error: Exception,
+    requestObject: JsonObject,
+): String = when (error) {
+    is PresentmentCanceledException,
+    is AuthenticationFailedException,
+    is FaceNotMatchedException -> OpenID4VPErrorCode.ACCESS_DENIED
+    is PresentmentCannotSatisfyRequestException -> if (isVpFormatMismatch(requestObject)) {
+        OpenID4VPErrorCode.VP_FORMATS_NOT_SUPPORTED
+    } else {
+        OpenID4VPErrorCode.ACCESS_DENIED
+    }
+    is IllegalStateException -> if (error.message?.startsWith("Problem processing transaction") == true) {
+        OpenID4VPErrorCode.INVALID_TRANSACTION_DATA
+    } else {
+        OpenID4VPErrorCode.INVALID_REQUEST
+    }
+    is IllegalArgumentException -> if (error.message?.contains("transaction_data") == true) {
+        OpenID4VPErrorCode.INVALID_TRANSACTION_DATA
+    } else {
+        OpenID4VPErrorCode.INVALID_REQUEST
+    }
+    else -> OpenID4VPErrorCode.INVALID_REQUEST
+}
+
+private suspend fun postOpenID4VPErrorBestEffort(
+    httpClient: HttpClient,
+    responseUri: String,
+    requestObject: JsonObject,
+    errorCode: String,
+    onErrorRedirectUri: (redirectUri: String) -> Unit,
+) {
+    val state = (requestObject["state"] as? JsonPrimitive)
+        ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
+    val errorBody = Parameters.build {
+        append("error", errorCode)
+        state?.let { append("state", it) }
+    }.formUrlEncode().encodeToByteArray()
+    try {
+        val errorResponse = httpClient.post(responseUri) {
+            contentType(ContentType.Application.FormUrlEncoded)
+            setBody(errorBody)
+        }
+        parseRedirectUriResponse(errorResponse, responseUri)?.let { errRedirectUri ->
+            onErrorRedirectUri(errRedirectUri)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Logger.w(TAG, "Failed posting OpenID4VP error '$errorCode' to $responseUri", e)
     }
 }
 
@@ -104,6 +177,14 @@ internal fun parseQueryParameters(uri: String) = uri.substringAfter('?', "").par
  *   first shown. If the user selects a different set of documents in the prompt, this will be called again.
  * @param onTelemetry callback invoked with the final [PresentmentTelemetry]. This is guaranteed to
  *   be called both before returning normally and before an exception is thrown.
+ * @param walletMetadata optional [OpenID4VPWalletMetadata] sent when `request_uri_method=post`;
+ *   defaults to [OpenID4VPWalletMetadata.default] scoped to `source.zkSystemRepository`.
+ * @param sendErrorResponse whether to POST OpenID4VP Section 8.5 error parameters (`error` and
+ *   optional `state`) to the validated `response_uri` when request processing, satisfaction, or
+ *   user consent fails after `response_uri` validation. Defaults to `true`.
+ * @param onErrorRedirectUri optional callback invoked with a validated `https://` `redirect_uri`
+ *   returned by `response_uri` in response to an OpenID4VP Section 8.5 error POST.
+ * @param random source of randomness used to generate `wallet_nonce` for `request_uri_method=post`.
  * @return the redirect URI, caller should open this in the user's default browser.
  * @throws IllegalArgumentException if the launch URI or Request Object parameters are invalid.
  * @throws AuthenticationFailedException if user authentication failed or was canceled.
@@ -128,6 +209,10 @@ suspend fun uriSchemePresentment(
     httpClientEngineFactory: HttpClientEngineFactory<*>,
     onDocumentsInFocus: (documents: List<Document>) -> Unit = {},
     onTelemetry: (telemetry: PresentmentTelemetry) -> Unit = {},
+    walletMetadata: OpenID4VPWalletMetadata? = null,
+    sendErrorResponse: Boolean = true,
+    onErrorRedirectUri: (redirectUri: String) -> Unit = {},
+    random: Random = Crypto.secureRandom,
 ): String? {
     if (uri.startsWith("mdoc://")) {
         return mdocUriSchemePresentment(
@@ -157,7 +242,7 @@ suspend fun uriSchemePresentment(
         // TODO: maybe also support `request` in addition to `request_uri`, that is, the case
         //   where the request is passed by value instead of reference
         val requestUri = parameters["request_uri"] ?: throw IllegalStateException("No request_uri")
-        requireHttpsUri(requestUri, "request_uri")
+        OpenID4VP.requireHttpsUri(requestUri, "request_uri")
         val requestUriMethod = parameters["request_uri_method"] ?: "get"
 
         val httpClient = HttpClient(httpClientEngineFactory) {
@@ -165,13 +250,26 @@ suspend fun uriSchemePresentment(
             install(HttpTimeout)
         }
         val requestObjectMediaType = ContentType("application", "oauth-authz-req+jwt")
+        var sentWalletNonce: String? = null
         val tBeforeFetch = Clock.System.now()
         val httpResponse = when (requestUriMethod) {
             "post" -> {
-                // TODO: include wallet capabilities as POST body as per 5.10
+                val generatedNonce = random.nextBytes(16).toBase64Url()
+                sentWalletNonce = generatedNonce
+                val metadata = walletMetadata ?: OpenID4VPWalletMetadata.default(
+                    includeMsoMdocZk = source.zkSystemRepository != null,
+                )
+                val postBody = Parameters.build {
+                    append(
+                        "wallet_metadata",
+                        Json.encodeToString(JsonObject.serializer(), metadata.toJson()),
+                    )
+                    append("wallet_nonce", generatedNonce)
+                }.formUrlEncode().encodeToByteArray()
                 httpClient.post(requestUri) {
                     contentType(ContentType.Application.FormUrlEncoded)
                     accept(requestObjectMediaType)
+                    setBody(postBody)
                 }
             }
             "get" -> httpClient.get(requestUri) {
@@ -216,27 +314,54 @@ suspend fun uriSchemePresentment(
             "Expected JWT type oauth-authz-req+jwt, got ${info.type}"
         }
         OpenID4VP.validateRequestObjectClaims(requestObject)
-
-        val responseUriPrimitive = requestObject["response_uri"] as? JsonPrimitive
-        val responseUri = if (
-            responseUriPrimitive != null && responseUriPrimitive.isString && responseUriPrimitive.content.isNotEmpty()
-        ) {
-            responseUriPrimitive.content
-        } else {
-            throw IllegalArgumentException("response_uri not set in request")
+        if (sentWalletNonce != null) {
+            val returnedWalletNonce = (requestObject["wallet_nonce"] as? JsonPrimitive)
+                ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
+                ?: throw IllegalArgumentException("Missing or invalid 'wallet_nonce' in Request Object")
+            require(returnedWalletNonce == sentWalletNonce) {
+                "Request Object 'wallet_nonce' does not match submitted 'wallet_nonce'"
+            }
+        } else if (requestObject.containsKey("wallet_nonce")) {
+            val noncePrim = requestObject["wallet_nonce"] as? JsonPrimitive
+            require(noncePrim != null && noncePrim.isString && noncePrim.content.isNotEmpty()) {
+                "Invalid 'wallet_nonce' in Request Object"
+            }
         }
-        val tBeforeGen = Clock.System.now()
-        responseObject = OpenID4VP.generateResponse(
-            preselectedDocuments = listOf(),
+
+        val responseUri = OpenID4VP.validateDirectPostResponseUri(
             source = source,
-            appId = appId,
-            origin = origin ?: "",
             request = requestObject,
-            requesterIdentities = listOf(requesterIdentity),
-            expectedResponseMode = OpenID4VP.ResponseMode.DIRECT_POST,
-            onDocumentsInFocus = onDocumentsInFocus,
-            requestJwt = reqJwt,
+            requesterIdentity = requesterIdentity,
+            appId = appId,
+            origin = origin,
         )
+        val tBeforeGen = Clock.System.now()
+        responseObject = try {
+            OpenID4VP.generateResponse(
+                preselectedDocuments = listOf(),
+                source = source,
+                appId = appId,
+                origin = origin ?: "",
+                request = requestObject,
+                requesterIdentities = listOf(requesterIdentity),
+                expectedResponseMode = OpenID4VP.ResponseMode.DIRECT_POST,
+                onDocumentsInFocus = onDocumentsInFocus,
+                requestJwt = reqJwt,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (sendErrorResponse) {
+                postOpenID4VPErrorBestEffort(
+                    httpClient = httpClient,
+                    responseUri = responseUri,
+                    requestObject = requestObject,
+                    errorCode = mapExceptionToOpenID4VPError(e, requestObject),
+                    onErrorRedirectUri = onErrorRedirectUri,
+                )
+            }
+            throw e
+        }
         responseGenerationTime = Clock.System.now() - tBeforeGen
         val response = responseObject.response
 
@@ -268,29 +393,8 @@ suspend fun uriSchemePresentment(
             contentType(ContentType.Application.FormUrlEncoded)
             setBody(postBodyBytes)
         }
-        val bodyText = (postResponseResponse.body() as ByteArray).decodeToString()
         sendingResponseTime = Clock.System.now() - tBeforePost
-        check(postResponseResponse.status == HttpStatusCode.OK) {
-            val truncatedBody = bodyText.take(1024)
-            "Unexpected HTTP response ${postResponseResponse.status} from $responseUri: $truncatedBody"
-        }
-        redirectUri = if (bodyText.isBlank()) {
-            null
-        } else {
-            val contentType = postResponseResponse.contentType()
-            check(contentType != null && contentType.match(ContentType.Application.Json)) {
-                "Expected ${ContentType.Application.Json}, got $contentType"
-            }
-            val postResponseBody = Json.decodeFromStringBounded(JsonObject.serializer(), bodyText)
-            postResponseBody["redirect_uri"]?.let { element ->
-                val primitive = element as? JsonPrimitive
-                require(primitive != null && primitive.isString && primitive.content.isNotEmpty()) {
-                    "redirect_uri must be a non-empty string"
-                }
-                requireHttpsUri(primitive.content, "redirect_uri")
-                primitive.content
-            }
-        }
+        redirectUri = parseRedirectUriResponse(postResponseResponse, responseUri)
     } catch (e: Throwable) {
         outcome = classifyPresentmentException(e)
         throw e
@@ -377,7 +481,7 @@ private suspend fun mdocUriSchemePresentment(
             .firstOrNull()
             ?: throw IllegalArgumentException("No MdocConnectionMethod.Http method found")
         val readerUrl = httpRetrievalMethod.uri
-        requireHttpsUri(readerUrl, "reader_url")
+        OpenID4VP.requireHttpsUri(readerUrl, "reader_url")
 
         // TODO: handle this curve not being supported...
         val eDeviceKey = Crypto.createEcPrivateKey(eReaderKey.curve)

@@ -32,6 +32,15 @@ struct Claim {
     bool omitValue = false;
 };
 
+struct CredentialProfile {
+    bool keyBound = true;
+    std::vector<std::vector<uint8_t>> issuerIdentifiers;
+    std::vector<int64_t> mdocIssuerAlgs;
+    std::vector<int64_t> mdocDeviceAlgs;
+    std::vector<std::string> sdJwtIssuerAlgs;
+    std::vector<std::string> sdJwtKbAlgs;
+};
+
 struct Credential {
     std::string title;
     std::string subtitle;
@@ -78,6 +87,9 @@ struct Credential {
     // string to use the default text.
     std::string noClaimsRequestedText;
 
+    std::vector<CredentialProfile> credentialProfiles;
+    bool hasCredentialProfiles = false;
+
     // Maps from claimName to Claim.
     std::map<std::string, Claim> claims;
 
@@ -104,7 +116,9 @@ struct Credential {
         std::string noClaimsRequestedText_ = "",
         bool keyBound_ = true,
         std::set<std::string> wildcardPaths_ = {},
-        bool hasWildcardPathsMetadata_ = false
+        bool hasWildcardPathsMetadata_ = false,
+        std::vector<CredentialProfile> credentialProfiles_ = {},
+        bool hasCredentialProfiles_ = false
     ) : title(std::move(title_)),
         subtitle(std::move(subtitle_)),
         bitmap(std::move(bitmap_)),
@@ -124,7 +138,9 @@ struct Credential {
         claimDisplayNames(std::move(claimDisplayNames_)),
         wildcardPaths(std::move(wildcardPaths_)),
         hasWildcardPathsMetadata(hasWildcardPathsMetadata_),
-        noClaimsRequestedText(std::move(noClaimsRequestedText_)) {}
+        noClaimsRequestedText(std::move(noClaimsRequestedText_)),
+        credentialProfiles(std::move(credentialProfiles_)),
+        hasCredentialProfiles(hasCredentialProfiles_) {}
 
     std::string lookupClaimDisplayName(
         const std::vector<std::string>& path,

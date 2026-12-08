@@ -1,3 +1,5 @@
+#include <cmath>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <algorithm>
@@ -11,6 +13,262 @@
 #include "logger.h"
 
 using namespace std;
+
+namespace {
+
+bool hasNonWhitespace(const char* s) {
+    if (s == nullptr) {
+        return false;
+    }
+    for (size_t i = 0; s[i] != '\0'; ++i) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isValidBase64UrlNoPad(const char* s) {
+    if (s == nullptr || s[0] == '\0') {
+        return false;
+    }
+    size_t len = 0;
+    for (; s[len] != '\0'; ++len) {
+        unsigned char c = static_cast<unsigned char>(s[len]);
+        bool ok = (c >= 'A' && c <= 'Z') ||
+                  (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') ||
+                  c == '_' || c == '-';
+        if (!ok) {
+            return false;
+        }
+    }
+    return len > 0 && (len % 4 != 1);
+}
+
+bool parseInt32Array(cJSON* arr, std::vector<int64_t>& out) {
+    if (!cJSON_IsArray(arr) || cJSON_GetArraySize(arr) == 0) {
+        return false;
+    }
+    cJSON* elem;
+    cJSON_ArrayForEach(elem, arr) {
+        if (!cJSON_IsNumber(elem)) {
+            return false;
+        }
+        double d = elem->valuedouble;
+        if (!std::isfinite(d) || std::floor(d) != d ||
+            d < -2147483648.0 || d > 2147483647.0) {
+            return false;
+        }
+        out.push_back(static_cast<int64_t>(d));
+    }
+    return true;
+}
+
+bool parseNonEmptyStringArray(cJSON* arr, std::vector<std::string>& out, bool requireNonBlank) {
+    if (!cJSON_IsArray(arr) || cJSON_GetArraySize(arr) == 0) {
+        return false;
+    }
+    cJSON* elem;
+    cJSON_ArrayForEach(elem, arr) {
+        const char* raw = cJSON_IsString(elem) ? cJSON_GetStringValue(elem) : nullptr;
+        if (raw == nullptr || raw[0] == '\0') {
+            return false;
+        }
+        if (requireNonBlank && !hasNonWhitespace(raw)) {
+            return false;
+        }
+        out.push_back(std::string(raw));
+    }
+    return true;
+}
+
+bool isSupportedJweEnc(const std::string& enc) {
+    return enc == "A128GCM" ||
+           enc == "A192GCM" ||
+           enc == "A256GCM" ||
+           enc == "A128CBC-HS256" ||
+           enc == "A192CBC-HS384" ||
+           enc == "A256CBC-HS512";
+}
+
+bool parseVpFormatsSupported(cJSON* vpFormatsObj, VpFormatsSupported& out) {
+    if (!cJSON_IsObject(vpFormatsObj) || vpFormatsObj->child == nullptr) {
+        return false;
+    }
+    out.present = true;
+    for (cJSON* entry = vpFormatsObj->child; entry != nullptr; entry = entry->next) {
+        if (entry->string == nullptr || !cJSON_IsObject(entry)) {
+            return false;
+        }
+        std::string fmtName(entry->string);
+        if (fmtName == "mso_mdoc" || fmtName == "mso_mdoc_zk") {
+            MdocVpFormat& fmt = (fmtName == "mso_mdoc") ? out.msoMdoc : out.msoMdocZk;
+            fmt.present = true;
+            cJSON* issuerAlgs = cJSON_GetObjectItemCaseSensitive(entry, "issuerauth_alg_values");
+            if (issuerAlgs != nullptr) {
+                fmt.hasIssuerAuthAlgValues = true;
+                if (!parseInt32Array(issuerAlgs, fmt.issuerAuthAlgValues)) {
+                    return false;
+                }
+            }
+            cJSON* deviceAlgs = cJSON_GetObjectItemCaseSensitive(entry, "deviceauth_alg_values");
+            if (deviceAlgs != nullptr) {
+                fmt.hasDeviceAuthAlgValues = true;
+                if (!parseInt32Array(deviceAlgs, fmt.deviceAuthAlgValues)) {
+                    return false;
+                }
+            }
+        } else if (fmtName == "dc+sd-jwt") {
+            out.dcSdJwt.present = true;
+            cJSON* sdAlgs = cJSON_GetObjectItemCaseSensitive(entry, "sd-jwt_alg_values");
+            if (sdAlgs != nullptr) {
+                out.dcSdJwt.hasSdJwtAlgValues = true;
+                if (!parseNonEmptyStringArray(sdAlgs, out.dcSdJwt.sdJwtAlgValues, true)) {
+                    return false;
+                }
+            }
+            cJSON* kbAlgs = cJSON_GetObjectItemCaseSensitive(entry, "kb-jwt_alg_values");
+            if (kbAlgs != nullptr) {
+                out.dcSdJwt.hasKbJwtAlgValues = true;
+                if (!parseNonEmptyStringArray(kbAlgs, out.dcSdJwt.kbJwtAlgValues, true)) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+enum class EncJwkStatus {
+    NotEligible,
+    Eligible,
+    InvalidKid,
+};
+
+bool isSupportedEcCurve(const std::string& crv) {
+    return crv == "P-256" ||
+           crv == "P-384" ||
+           crv == "P-521" ||
+           crv == "brainpoolP256r1" ||
+           crv == "brainpoolP320r1" ||
+           crv == "brainpoolP384r1" ||
+           crv == "brainpoolP512r1";
+}
+
+bool isSupportedOkpCurve(const std::string& crv) {
+    return crv == "X25519" || crv == "X448";
+}
+
+EncJwkStatus checkEncryptionJwk(cJSON* jwk, bool requireExplicitUseEnc) {
+    if (!cJSON_IsObject(jwk)) {
+        return EncJwkStatus::NotEligible;
+    }
+    cJSON* useItem = cJSON_GetObjectItemCaseSensitive(jwk, "use");
+    if (requireExplicitUseEnc) {
+        const char* useRaw = cJSON_IsString(useItem) ? cJSON_GetStringValue(useItem) : nullptr;
+        if (useRaw == nullptr || std::string(useRaw) != "enc") {
+            return EncJwkStatus::NotEligible;
+        }
+    } else if (useItem != nullptr) {
+        return EncJwkStatus::NotEligible;
+    }
+
+    cJSON* keyOpsItem = cJSON_GetObjectItemCaseSensitive(jwk, "key_ops");
+    if (keyOpsItem != nullptr) {
+        if (!cJSON_IsArray(keyOpsItem)) {
+            return EncJwkStatus::NotEligible;
+        }
+        bool hasKeyAgreementOp = false;
+        cJSON* opElem;
+        cJSON_ArrayForEach(opElem, keyOpsItem) {
+            const char* opRaw = cJSON_IsString(opElem) ? cJSON_GetStringValue(opElem) : nullptr;
+            if (opRaw == nullptr) {
+                return EncJwkStatus::NotEligible;
+            }
+            std::string opStr(opRaw);
+            if (opStr == "deriveKey" || opStr == "deriveBits") {
+                hasKeyAgreementOp = true;
+            }
+        }
+        if (!hasKeyAgreementOp) {
+            return EncJwkStatus::NotEligible;
+        }
+    }
+
+    cJSON* algItem = cJSON_GetObjectItemCaseSensitive(jwk, "alg");
+    const char* algRaw = cJSON_IsString(algItem) ? cJSON_GetStringValue(algItem) : nullptr;
+    if (algRaw == nullptr || std::string(algRaw) != "ECDH-ES") {
+        return EncJwkStatus::NotEligible;
+    }
+
+    cJSON* ktyItem = cJSON_GetObjectItemCaseSensitive(jwk, "kty");
+    const char* ktyRaw = cJSON_IsString(ktyItem) ? cJSON_GetStringValue(ktyItem) : nullptr;
+    if (ktyRaw == nullptr) {
+        return EncJwkStatus::NotEligible;
+    }
+    std::string kty(ktyRaw);
+
+    cJSON* crvItem = cJSON_GetObjectItemCaseSensitive(jwk, "crv");
+    const char* crvRaw = cJSON_IsString(crvItem) ? cJSON_GetStringValue(crvItem) : nullptr;
+    if (crvRaw == nullptr) {
+        return EncJwkStatus::NotEligible;
+    }
+    std::string crv(crvRaw);
+
+    if (kty == "EC") {
+        if (!isSupportedEcCurve(crv)) {
+            return EncJwkStatus::NotEligible;
+        }
+        cJSON* xItem = cJSON_GetObjectItemCaseSensitive(jwk, "x");
+        cJSON* yItem = cJSON_GetObjectItemCaseSensitive(jwk, "y");
+        const char* xRaw = cJSON_IsString(xItem) ? cJSON_GetStringValue(xItem) : nullptr;
+        const char* yRaw = cJSON_IsString(yItem) ? cJSON_GetStringValue(yItem) : nullptr;
+        if (!isValidBase64UrlNoPad(xRaw) || !isValidBase64UrlNoPad(yRaw)) {
+            return EncJwkStatus::NotEligible;
+        }
+    } else if (kty == "OKP") {
+        if (!isSupportedOkpCurve(crv)) {
+            return EncJwkStatus::NotEligible;
+        }
+        cJSON* xItem = cJSON_GetObjectItemCaseSensitive(jwk, "x");
+        const char* xRaw = cJSON_IsString(xItem) ? cJSON_GetStringValue(xItem) : nullptr;
+        if (!isValidBase64UrlNoPad(xRaw)) {
+            return EncJwkStatus::NotEligible;
+        }
+    } else {
+        return EncJwkStatus::NotEligible;
+    }
+
+    cJSON* kidItem = cJSON_GetObjectItemCaseSensitive(jwk, "kid");
+    if (kidItem != nullptr) {
+        const char* kidRaw = cJSON_IsString(kidItem) ? cJSON_GetStringValue(kidItem) : nullptr;
+        if (!hasNonWhitespace(kidRaw)) {
+            return EncJwkStatus::InvalidKid;
+        }
+    }
+    return EncJwkStatus::Eligible;
+}
+
+bool hasEligibleEncryptionJwk(cJSON* keysArr) {
+    for (int pass = 0; pass < 2; ++pass) {
+        bool requireExplicitUseEnc = (pass == 0);
+        cJSON* jwk;
+        cJSON_ArrayForEach(jwk, keysArr) {
+            EncJwkStatus status = checkEncryptionJwk(jwk, requireExplicitUseEnc);
+            if (status == EncJwkStatus::InvalidKid) {
+                return false;
+            }
+            if (status == EncJwkStatus::Eligible) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
 
 // Helper to extract AKIs from a COSE_Sign1 structure
 static void extractAkisFromCoseSign1(const cppbor::Item* coseSign1Item, std::vector<std::vector<uint8_t>>& outAkis) {
@@ -523,7 +781,8 @@ std::unique_ptr<MdocRequest> MdocRequest::parseMdocApi(
                 isVersion10,
                 multiple,
                 keyBindingRequired,
-                hasTransactionData
+                hasTransactionData,
+                !issuerIdentifiers.empty()
         ));
     }
 
@@ -753,6 +1012,106 @@ std::unique_ptr<OpenID4VPRequest> OpenID4VPRequest::parseOpenID4VP(
         return nullptr;
     }
 
+    cJSON* responseTypeItem = cJSON_GetObjectItemCaseSensitive(payloadJson, "response_type");
+    if (responseTypeItem != nullptr) {
+        const char* rtRaw = cJSON_IsString(responseTypeItem) ? cJSON_GetStringValue(responseTypeItem) : nullptr;
+        if (rtRaw == nullptr || std::string(rtRaw) != "vp_token") {
+            cJSON_Delete(parsedPayload);
+            return nullptr;
+        }
+    }
+
+    cJSON* responseModeItem = cJSON_GetObjectItemCaseSensitive(payloadJson, "response_mode");
+    const char* rmRaw = cJSON_IsString(responseModeItem) ? cJSON_GetStringValue(responseModeItem) : nullptr;
+    if (rmRaw == nullptr) {
+        cJSON_Delete(parsedPayload);
+        return nullptr;
+    }
+    std::string responseMode(rmRaw);
+    if (responseMode != "dc_api" && responseMode != "dc_api.jwt") {
+        cJSON_Delete(parsedPayload);
+        return nullptr;
+    }
+
+    if (cJSON_GetObjectItemCaseSensitive(payloadJson, "redirect_uri") != nullptr ||
+        cJSON_GetObjectItemCaseSensitive(payloadJson, "response_uri") != nullptr) {
+        cJSON_Delete(parsedPayload);
+        return nullptr;
+    }
+
+    VpFormatsSupported vpFormats;
+    cJSON* clientMetaItem = cJSON_GetObjectItemCaseSensitive(payloadJson, "client_metadata");
+    if (responseMode == "dc_api.jwt" && !cJSON_IsObject(clientMetaItem)) {
+        cJSON_Delete(parsedPayload);
+        return nullptr;
+    }
+    if (clientMetaItem != nullptr) {
+        if (!cJSON_IsObject(clientMetaItem)) {
+            cJSON_Delete(parsedPayload);
+            return nullptr;
+        }
+        if (cJSON_GetObjectItemCaseSensitive(clientMetaItem, "jwks_uri") != nullptr) {
+            cJSON_Delete(parsedPayload);
+            return nullptr;
+        }
+        std::vector<std::string> encValues;
+        cJSON* encValuesItem = cJSON_GetObjectItemCaseSensitive(
+            clientMetaItem, "encrypted_response_enc_values_supported");
+        if (encValuesItem != nullptr) {
+            if (!parseNonEmptyStringArray(encValuesItem, encValues, true)) {
+                cJSON_Delete(parsedPayload);
+                return nullptr;
+            }
+            if (responseMode == "dc_api.jwt") {
+                bool anySupported = false;
+                for (const auto& enc : encValues) {
+                    if (isSupportedJweEnc(enc)) {
+                        anySupported = true;
+                        break;
+                    }
+                }
+                if (!anySupported) {
+                    cJSON_Delete(parsedPayload);
+                    return nullptr;
+                }
+            }
+        }
+        cJSON* vpFormatsItem = cJSON_GetObjectItemCaseSensitive(clientMetaItem, "vp_formats_supported");
+        if (vpFormatsItem != nullptr) {
+            if (!parseVpFormatsSupported(vpFormatsItem, vpFormats)) {
+                cJSON_Delete(parsedPayload);
+                return nullptr;
+            }
+        }
+        cJSON* jwksItem = cJSON_GetObjectItemCaseSensitive(clientMetaItem, "jwks");
+        cJSON* keysArr = nullptr;
+        if (jwksItem != nullptr) {
+            if (!cJSON_IsObject(jwksItem)) {
+                cJSON_Delete(parsedPayload);
+                return nullptr;
+            }
+            keysArr = cJSON_GetObjectItemCaseSensitive(jwksItem, "keys");
+            if (!cJSON_IsArray(keysArr)) {
+                cJSON_Delete(parsedPayload);
+                return nullptr;
+            }
+            cJSON* keyObj;
+            cJSON_ArrayForEach(keyObj, keysArr) {
+                if (!cJSON_IsObject(keyObj)) {
+                    cJSON_Delete(parsedPayload);
+                    return nullptr;
+                }
+            }
+        }
+        if (responseMode == "dc_api.jwt") {
+            if (keysArr == nullptr || cJSON_GetArraySize(keysArr) == 0 ||
+                !hasEligibleEncryptionJwk(keysArr)) {
+                cJSON_Delete(parsedPayload);
+                return nullptr;
+            }
+        }
+    }
+
     cJSON* query = cJSON_GetObjectItemCaseSensitive(payloadJson, "dcql_query");
     auto dcqlQueryOpt = DcqlQuery::parse(query);
     if (!dcqlQueryOpt.has_value()) {
@@ -760,6 +1119,7 @@ std::unique_ptr<OpenID4VPRequest> OpenID4VPRequest::parseOpenID4VP(
         return nullptr;
     }
     DcqlQuery dcqlQuery = std::move(*dcqlQueryOpt);
+    dcqlQuery.vpFormatsSupported = std::move(vpFormats);
     if (!readerAuthAkis.empty()) {
         for (auto& cq : dcqlQuery.dcqlCredentialQueries) {
             cq.readerAuthAkis = readerAuthAkis;

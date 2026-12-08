@@ -285,6 +285,32 @@ data class OpenID4VPVpFormatsSupported(
         }
     }
 
+    /**
+     * Computes the intersection of this [OpenID4VPVpFormatsSupported] with [other], returning
+     * `null` if no credential format has mutually compatible algorithms.
+     */
+    fun intersect(other: OpenID4VPVpFormatsSupported): OpenID4VPVpFormatsSupported? {
+        val mergedMdoc = intersectMsoMdocFormat(msoMdoc, other.msoMdoc)
+        val mergedMdocZk = intersectMsoMdocFormat(msoMdocZk, other.msoMdocZk)
+        val mergedSdJwt = intersectSdJwtVcFormat(sdJwtVc, other.sdJwtVc)
+        val mergedOther = buildMap {
+            for (format in otherFormats.keys) {
+                if (other.otherFormats.containsKey(format)) {
+                    put(format, otherFormats[format]!!)
+                }
+            }
+        }
+        if (mergedMdoc == null && mergedMdocZk == null && mergedSdJwt == null && mergedOther.isEmpty()) {
+            return null
+        }
+        return OpenID4VPVpFormatsSupported(
+            msoMdoc = mergedMdoc,
+            msoMdocZk = mergedMdocZk,
+            sdJwtVc = mergedSdJwt,
+            otherFormats = mergedOther,
+        )
+    }
+
     companion object {
         /** Format identifier for ISO/IEC 18013-5 mdoc credentials (`"mso_mdoc"`). */
         const val FORMAT_MSO_MDOC = "mso_mdoc"
@@ -454,6 +480,92 @@ data class OpenID4VPVpFormatsSupported(
             )
         }
 
+        private fun <T> intersectAlgLists(first: List<T>?, second: List<T>?): Pair<Boolean, List<T>?> {
+            if (first == null) return true to second
+            if (second == null) return true to first
+            val secondSet = second.toSet()
+            val merged = first.filter { it in secondSet }
+            return if (merged.isEmpty()) false to null else true to merged
+        }
+
+        private fun intersectMsoMdocFormat(
+            first: MsoMdocFormat?,
+            second: MsoMdocFormat?,
+        ): MsoMdocFormat? {
+            if (first == null || second == null) {
+                return null
+            }
+            val (issuerOk, mergedIssuer) = intersectAlgLists(first.issuerAuthAlgValues, second.issuerAuthAlgValues)
+            val (deviceOk, mergedDevice) = intersectAlgLists(first.deviceAuthAlgValues, second.deviceAuthAlgValues)
+            if (!issuerOk || !deviceOk) {
+                return null
+            }
+            return MsoMdocFormat(
+                issuerAuthAlgValues = mergedIssuer,
+                deviceAuthAlgValues = mergedDevice,
+            )
+        }
+
+        private fun intersectSdJwtVcFormat(
+            first: SdJwtVcFormat?,
+            second: SdJwtVcFormat?,
+        ): SdJwtVcFormat? {
+            if (first == null || second == null) {
+                return null
+            }
+            val (sdJwtOk, mergedSdJwt) = intersectAlgLists(first.sdJwtAlgValues, second.sdJwtAlgValues)
+            val (kbJwtOk, mergedKbJwt) = intersectAlgLists(first.kbJwtAlgValues, second.kbJwtAlgValues)
+            if (!sdJwtOk || !kbJwtOk) {
+                return null
+            }
+            return SdJwtVcFormat(
+                sdJwtAlgValues = mergedSdJwt,
+                kbJwtAlgValues = mergedKbJwt,
+            )
+        }
+
+        /**
+         * Returns the COSE algorithm identifiers from `issuerauth_alg_values` that match an mdoc
+         * `IssuerAuth` signed with [wireAlgId] and issuer leaf [publicKey] per OpenID4VP 1.0
+         * Appendix B.2.2.
+         */
+        fun compatibleMdocIssuerAlgorithms(
+            wireAlgId: Int,
+            publicKey: PublicKey?,
+        ): List<Int> = buildList {
+            add(wireAlgId)
+            if (publicKey is EcPublicKey && publicKey.curve.supportsSigning) {
+                val polyId = publicKey.curve.defaultSigningAlgorithm.coseAlgorithmIdentifier
+                val fullySpecId = publicKey.curve.defaultSigningAlgorithmFullySpecified.coseAlgorithmIdentifier
+                if (polyId != null && fullySpecId != null && wireAlgId == polyId && fullySpecId != polyId) {
+                    add(fullySpecId)
+                }
+            }
+        }
+
+        /**
+         * Returns all COSE algorithm identifiers compatible with signing an mdoc `DeviceSignature`
+         * using [keyAlgorithm] and [publicKey], or an empty list if [keyAlgorithm] cannot sign with
+         * [publicKey].
+         */
+        fun compatibleMdocDeviceAlgorithms(
+            keyAlgorithm: Algorithm,
+            publicKey: PublicKey,
+        ): List<Int> {
+            if (!isSigningKeyCompatible(keyAlgorithm, publicKey)) {
+                return emptyList()
+            }
+            if (publicKey is EcPublicKey) {
+                val curve = publicKey.curve
+                val polyId = curve.defaultSigningAlgorithm.takeIf { it != Algorithm.UNSET }?.coseAlgorithmIdentifier
+                val fullySpecId = curve.defaultSigningAlgorithmFullySpecified
+                    .takeIf { it != Algorithm.UNSET }
+                    ?.coseAlgorithmIdentifier
+                return listOfNotNull(polyId, fullySpecId).distinct()
+            }
+            return listOfNotNull(keyAlgorithm.coseAlgorithmIdentifier)
+        }
+
         /**
          * Checks whether a COSE structure signed with [wireAlgId] and [publicKey] satisfies
          * [allowedAlgIds] according to OpenID4VP 1.0 Appendix B.2.2.
@@ -466,19 +578,7 @@ data class OpenID4VPVpFormatsSupported(
             wireAlgId: Int,
             publicKey: PublicKey?,
             allowedAlgIds: List<Int>,
-        ): Boolean {
-            if (wireAlgId in allowedAlgIds) {
-                return true
-            }
-            if (publicKey is EcPublicKey && publicKey.curve.supportsSigning) {
-                val polyId = publicKey.curve.defaultSigningAlgorithm.coseAlgorithmIdentifier
-                val fullySpecId = publicKey.curve.defaultSigningAlgorithmFullySpecified.coseAlgorithmIdentifier
-                if (polyId != null && fullySpecId != null && wireAlgId == polyId && fullySpecId in allowedAlgIds) {
-                    return true
-                }
-            }
-            return false
-        }
+        ): Boolean = compatibleMdocIssuerAlgorithms(wireAlgId, publicKey).any { it in allowedAlgIds }
 
         private fun isSigningKeyCompatible(
             keyAlgorithm: Algorithm,
@@ -554,6 +654,47 @@ data class OpenID4VPVpFormatsSupported(
         }
 
         /**
+         * Returns the JOSE `alg` identifiers from `sd-jwt_alg_values` that match an SD-JWT signed
+         * with [wireAlg] and issuer leaf [publicKey] per OpenID4VP 1.0 Appendix B.3.2.
+         */
+        fun compatibleSdJwtIssuerAlgorithms(
+            wireAlg: String,
+            publicKey: PublicKey?,
+        ): List<String> = buildList {
+            add(wireAlg)
+            if (wireAlg == Algorithm.EDDSA.joseAlgorithmIdentifier &&
+                publicKey is EcPublicKey &&
+                publicKey.curve.defaultSigningAlgorithm == Algorithm.EDDSA
+            ) {
+                val fullySpecJose = publicKey.curve.defaultSigningAlgorithmFullySpecified.joseAlgorithmIdentifier
+                if (fullySpecJose != null && fullySpecJose != wireAlg) {
+                    add(fullySpecJose)
+                }
+            }
+        }
+
+        /**
+         * Returns all JOSE `alg` identifiers compatible with signing an SD-JWT Key Binding JWT
+         * using [keyAlgorithm] and [publicKey], or an empty list if [keyAlgorithm] cannot sign with
+         * [publicKey].
+         */
+        fun compatibleSdJwtKbAlgorithms(
+            keyAlgorithm: Algorithm,
+            publicKey: PublicKey,
+        ): List<String> {
+            if (!isSigningKeyCompatible(keyAlgorithm, publicKey)) {
+                return emptyList()
+            }
+            if (publicKey is EcPublicKey) {
+                val curve = publicKey.curve
+                val fullySpecJose = curve.defaultSigningAlgorithmFullySpecified.joseAlgorithmIdentifier
+                val polyJose = curve.defaultSigningAlgorithm.joseAlgorithmIdentifier
+                return listOfNotNull(fullySpecJose, polyJose).distinct()
+            }
+            return listOfNotNull(keyAlgorithm.joseAlgorithmIdentifier)
+        }
+
+        /**
          * Checks whether a JOSE structure signed with [wireAlg] and [publicKey] satisfies
          * [allowedAlgs] according to OpenID4VP 1.0 Appendix B.3.2.
          *
@@ -565,21 +706,7 @@ data class OpenID4VPVpFormatsSupported(
             wireAlg: String,
             publicKey: PublicKey?,
             allowedAlgs: List<String>,
-        ): Boolean {
-            if (wireAlg in allowedAlgs) {
-                return true
-            }
-            if (wireAlg == Algorithm.EDDSA.joseAlgorithmIdentifier &&
-                publicKey is EcPublicKey &&
-                publicKey.curve.defaultSigningAlgorithm == Algorithm.EDDSA
-            ) {
-                val fullySpecJose = publicKey.curve.defaultSigningAlgorithmFullySpecified.joseAlgorithmIdentifier
-                if (fullySpecJose != null && fullySpecJose in allowedAlgs) {
-                    return true
-                }
-            }
-            return false
-        }
+        ): Boolean = compatibleSdJwtIssuerAlgorithms(wireAlg, publicKey).any { it in allowedAlgs }
 
         /**
          * Selects the JOSE `alg` header string for signing an SD-JWT KB-JWT with a key whose

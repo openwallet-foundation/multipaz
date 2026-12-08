@@ -133,16 +133,24 @@ sealed class QueryData {
                         }
                         val isZk = format == "mso_mdoc_zk"
                         val zkSystemSpecIds = if (isZk) {
-                            (meta["zk_system_type"] as? JsonArray)?.map { specElem ->
-                                val specObj = specElem as? JsonObject
+                            meta["zk_system_type"]?.let { zkElem ->
+                                val zkArray = zkElem as? JsonArray
                                     ?: throw IllegalArgumentException(
-                                        "'meta.zk_system_type' entry is invalid in credential query '$id'"
+                                        "'meta.zk_system_type' in credential query '$id' " +
+                                            "must be a JSON array"
                                     )
-                                requireNonEmptyString(
-                                    specObj,
-                                    "id",
-                                    "'meta.zk_system_type' entry in credential query '$id'",
-                                )
+                                zkArray.map { specElem ->
+                                    val specObj = specElem as? JsonObject
+                                        ?: throw IllegalArgumentException(
+                                            "'meta.zk_system_type' entry is invalid in " +
+                                                "credential query '$id'"
+                                        )
+                                    requireNonEmptyString(
+                                        specObj,
+                                        "id",
+                                        "'meta.zk_system_type' entry in credential query '$id'",
+                                    )
+                                }
                             }
                         } else {
                             emptyList()
