@@ -1,12 +1,17 @@
 package org.multipaz.mdoc.presentment
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.buildCborArray
@@ -26,14 +31,26 @@ import org.multipaz.mdoc.request.DocRequestInfo
 import org.multipaz.mdoc.request.DocumentSet
 import org.multipaz.mdoc.request.EncryptionParameters
 import org.multipaz.mdoc.request.UseCase
+import org.multipaz.mdoc.request.ZkRequest
 import org.multipaz.mdoc.request.buildDeviceRequest
+import org.multipaz.mdoc.response.DeviceResponse
+import org.multipaz.mdoc.response.MdocDocument
 import org.multipaz.mdoc.util.MdocUtil
+import org.multipaz.mdoc.zkp.ZkDocument
+import org.multipaz.mdoc.zkp.ZkDocumentData
+import org.multipaz.mdoc.zkp.ZkSystem
+import org.multipaz.mdoc.zkp.ZkSystemRepository
+import org.multipaz.mdoc.zkp.ZkSystemSpec
+import org.multipaz.openid.OpenID4VP
 import org.multipaz.presentment.DocumentStoreTestHarness
 import org.multipaz.presentment.PresentmentData
+import org.multipaz.presentment.SimplePresentmentSource
 import org.multipaz.presentment.mdocPresentment
 import org.multipaz.presentment.mdocPresentmentGenerateResponse
 import org.multipaz.presentment.mdocPresentmentObtainConsent
 import org.multipaz.presentment.prettyPrint
+import org.multipaz.prompt.promptModelSilentConsent
+import org.multipaz.request.RequestedClaim
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.trustmanagement.TrustMetadata
 import org.multipaz.util.fromBase64Url
@@ -46,7 +63,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Instant
 
 class MdocPresentmentTest {
 
@@ -383,5 +402,163 @@ class MdocPresentmentTest {
             "Erika",
             dr.documents[0].issuerNamespaces.data[DrivingLicense.MDL_NAMESPACE]!!["given_name"]!!.dataElementValue.asTstr
         )
+    }
+
+    @Test
+    fun testZkSpecSelectionPrefersHighestVersionAcrossMdocAndOpenId4Vp() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+        harness.provisionStandardDocuments()
+
+        val v6Spec = ZkSystemSpec(id = "mock_v6", system = "mock_zk").apply {
+            addParam("version", 6)
+            addParam("num_attributes", 1)
+        }
+        val v7Spec = ZkSystemSpec(id = "mock_v7", system = "mock_zk").apply {
+            addParam("version", 7)
+            addParam("num_attributes", 1)
+        }
+        val mockZkSystem = object : ZkSystem {
+            override val name = "mock_zk"
+            override val systemSpecs = listOf(v7Spec, v6Spec)
+
+            override fun generateProof(
+                zkSystemSpec: ZkSystemSpec,
+                document: MdocDocument,
+                sessionTranscript: DataItem,
+                timestamp: Instant,
+            ): ZkDocument = ZkDocument(
+                documentData = ZkDocumentData(
+                    zkSystemSpecId = zkSystemSpec.id,
+                    docType = document.docType,
+                    timestamp = timestamp.truncateToWholeSeconds(),
+                    issuerSigned = document.issuerNamespaces.data.mapValues { (_, items) ->
+                        items.mapValues { (_, item) -> item.dataElementValue }
+                    },
+                    deviceSigned = emptyMap(),
+                    msoX5chain = document.issuerCertChain,
+                ),
+                proof = ByteString(1, 2, 3),
+            )
+
+            override fun verifyProof(
+                zkDocument: ZkDocument,
+                zkSystemSpec: ZkSystemSpec,
+                sessionTranscript: DataItem,
+                atTime: Instant,
+                maxTimestampDrift: Duration,
+            ) {}
+
+            override fun getMatchingSystemSpec(
+                zkSystemSpecs: List<ZkSystemSpec>,
+                requestedClaims: List<RequestedClaim>,
+            ): ZkSystemSpec? = zkSystemSpecs
+                .filter {
+                    it.system == name &&
+                        it.getParam<Long>("num_attributes") == requestedClaims.size.toLong()
+                }
+                .maxByOrNull { it.getParam<Long>("version") ?: Long.MIN_VALUE }
+        }
+
+        val autoConsentSource = SimplePresentmentSource(
+            documentStore = harness.documentStore,
+            documentTypeRepository = harness.documentTypeRepository,
+            zkSystemRepository = ZkSystemRepository().add(mockZkSystem),
+            resolveTrustFn = { _ -> null },
+            showConsentPromptFn = ::promptModelSilentConsent,
+            preferSignatureToKeyAgreement = true,
+            domainsMdocSignature = listOf("mdoc"),
+            domainsMdocKeyAgreement = listOf("mdoc_key_agreement"),
+            domainsKeylessMdoc = listOf("mdoc_keyless"),
+            domainsKeyBoundSdJwt = listOf("sdjwt"),
+            domainsKeylessSdJwt = listOf("sdjwt_keyless"),
+        )
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+
+        // ISO 18013-5: requester lists v6 before v7 -> mdocPresentment must select v7.
+        val deviceRequest = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            deviceRequestInfo = DeviceRequestInfo.fromValues(
+                useCases = listOf(
+                    UseCase(
+                        mandatory = true,
+                        documentSets = listOf(DocumentSet(docRequestIds = listOf(0))),
+                        purposeHints = emptyMap(),
+                    )
+                )
+            ),
+        ) {
+            addDocRequest(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("age_over_18" to false)),
+                docRequestInfo = DocRequestInfo(
+                    zkRequest = ZkRequest(
+                        systemSpecs = listOf(v6Spec, v7Spec),
+                        zkRequired = true,
+                    )
+                ),
+            )
+        }
+        val selection = mdocPresentmentObtainConsent(
+            deviceRequest = deviceRequest,
+            source = autoConsentSource,
+            keyAgreementPossible = emptyList(),
+            requesterAppId = null,
+            requesterOrigin = "https://verifier.example.com",
+        )
+        val mdocResponse = mdocPresentmentGenerateResponse(
+            selection = selection,
+            deviceRequest = deviceRequest,
+            eReaderKey = null,
+            sessionTranscript = sessionTranscript,
+            source = autoConsentSource,
+            requesterAppId = null,
+            requesterOrigin = "https://verifier.example.com",
+        )
+        assertEquals("mock_v7", mdocResponse.deviceResponse.zkDocuments.single().documentData.zkSystemSpecId)
+
+        // OpenID4VP DCQL: requester lists v6 before v7 -> OpenID4VP.generateResponse must select v7.
+        val dcql = Json.parseToJsonElement(
+            """
+                {
+                  "credentials": [{
+                    "id": "mdl_zk",
+                    "format": "mso_mdoc_zk",
+                    "meta": {
+                      "doctype_value": "${DrivingLicense.MDL_DOCTYPE}",
+                      "zk_system_type": [
+                        {"system": "mock_zk", "id": "mock_v6", "version": 6, "num_attributes": 1},
+                        {"system": "mock_zk", "id": "mock_v7", "version": 7, "num_attributes": 1}
+                      ]
+                    },
+                    "claims": [
+                      {"path": ["${DrivingLicense.MDL_NAMESPACE}", "age_over_18"]}
+                    ]
+                  }]
+                }
+            """.trimIndent()
+        ).jsonObject
+        val openIdRequest = OpenID4VP.generateRequest(
+            origin = "https://verifier.example.com",
+            nonce = "nonce-zk-v7",
+            responseEncryptionKey = null,
+            verifierIdentities = emptyList(),
+            responseMode = OpenID4VP.ResponseMode.DC_API,
+            responseUri = null,
+            dcqlQuery = dcql,
+        )
+        val openIdResponse = OpenID4VP.generateResponse(
+            preselectedDocuments = emptyList(),
+            source = autoConsentSource,
+            appId = null,
+            origin = "https://verifier.example.com",
+            request = openIdRequest,
+            requesterIdentities = emptyList(),
+            expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
+        )
+        val encodedDr = openIdResponse.vpToken["vp_token"]!!.jsonObject["mdl_zk"]!!
+            .jsonArray[0].jsonPrimitive.content.fromBase64Url()
+        val openIdDr = DeviceResponse.fromDataItem(Cbor.decode(encodedDr))
+        assertEquals("mock_v7", openIdDr.zkDocuments.single().documentData.zkSystemSpecId)
     }
 }

@@ -6,11 +6,17 @@ import kotlinx.datetime.format
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.CborInt
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.buildCborMap
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseLabel
+import org.multipaz.cose.CoseNumberLabel
+import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
 import org.multipaz.crypto.X509Cert
+import org.multipaz.mdoc.devicesigned.DeviceAuth
 import org.multipaz.util.Logger
 import org.multipaz.mdoc.zkp.ProofVerificationFailureException
 import org.multipaz.mdoc.zkp.ZkDocument
@@ -250,19 +256,70 @@ class LongfellowZkSystem(): ZkSystem {
         return Pair(spec, longfellowSpec)
     }
 
+    private fun validateSingleEs256ProtectedHeader(
+        structureName: String,
+        circuitVersion: Long,
+        protectedHeaders: Map<CoseLabel, DataItem>,
+    ) {
+        val algLabel = CoseNumberLabel(Cose.COSE_LABEL_ALG)
+        val expectedAlg = Algorithm.ES256.coseAlgorithmIdentifier!!.toLong()
+        val actualAlg = (protectedHeaders[algLabel] as? CborInt)?.asNumber
+        if (protectedHeaders.size != 1 || actualAlg != expectedAlg) {
+            throw IllegalArgumentException(
+                "Longfellow ZK v$circuitVersion requires $structureName protectedHeaders to contain " +
+                    "only alg=ES256 ($expectedAlg); got keys=${protectedHeaders.keys} (alg=$actualAlg)"
+            )
+        }
+    }
+
     override fun generateProof(
         zkSystemSpec: ZkSystemSpec,
         document: MdocDocument,
         sessionTranscript: DataItem,
         timestamp: Instant
     ): ZkDocument {
-        require(document.deviceAuth != null) {
-            "Longfellow ZKP requires a key-bound mdoc with deviceAuth"
+        val deviceAuth = document.deviceAuth
+        require(deviceAuth is DeviceAuth.Signature) {
+            "Longfellow ZKP requires a key-bound mdoc with ECDSA deviceSignature " +
+                "(got ${deviceAuth?.let { it::class.simpleName } ?: "null"})"
+        }
+        require(document.deviceNamespaces.data.isEmpty()) {
+            "Longfellow ZKP does not support device-signed data elements"
         }
         val longfellowZkSystemSpec = getLongfellowZkSystemSpec(zkSystemSpec)
             ?: throw IllegalArgumentException("Circuit not found for system spec: $zkSystemSpec")
         val circuitBytes = getCircuitBytes(zkSystemSpec)
             ?: throw IllegalArgumentException("Circuit not found for system spec: $zkSystemSpec")
+
+        if (longfellowZkSystemSpec.version <= 7L) {
+            validateSingleEs256ProtectedHeader(
+                structureName = "issuerAuth",
+                circuitVersion = longfellowZkSystemSpec.version,
+                protectedHeaders = document.issuerAuth.protectedHeaders,
+            )
+            validateSingleEs256ProtectedHeader(
+                structureName = "deviceSignature",
+                circuitVersion = longfellowZkSystemSpec.version,
+                protectedHeaders = deviceAuth.signature.protectedHeaders,
+            )
+            val mso = try {
+                document.mso
+            } catch (e: Exception) {
+                throw IllegalArgumentException("Failed to decode MSO from issuerAuth", e)
+            }
+            val deviceKey = mso.deviceKey as? EcPublicKeyDoubleCoordinate
+            require(deviceKey != null && deviceKey.curve == EcCurve.P256) {
+                "Longfellow ZKP requires an EC P-256 deviceKey in MSO"
+            }
+            require(
+                mso.deviceKeyAuthorizedNamespaces.isEmpty() &&
+                    mso.deviceKeyAuthorizedDataElements.isEmpty() &&
+                    mso.deviceKeyInfo.isEmpty()
+            ) {
+                "Longfellow ZK v${longfellowZkSystemSpec.version} requires MSO deviceKeyInfo to " +
+                    "contain only deviceKey (keyAuthorizations and keyInfo are not supported)"
+            }
+        }
 
         Logger.i(TAG, "Generating proof using $zkSystemSpec")
 
