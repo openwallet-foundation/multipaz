@@ -1,5 +1,7 @@
 package org.multipaz.mdoc.zkp.longfellow
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import org.multipaz.mdoc.zkp.ZkSystemRepository
 import org.multipaz.mdoc.zkp.ZkSystemSpec
@@ -24,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 class SystemTest {
@@ -184,5 +187,19 @@ class SystemTest {
             request = deviceRequest,
         )
         assertEquals(1, presentations.size)
+    }
+
+    @Test
+    fun testInitialize() = runTest {
+        // Concurrent and repeated initialize() calls must be safe and idempotent on all targets.
+        listOf(
+            async { LongfellowZkSystem.initialize() },
+            async { LongfellowZkSystem.initialize() },
+            async { LongfellowZkSystem.initialize() },
+        ).awaitAll()
+        LongfellowZkSystem.initialize()
+
+        val system = LongfellowZkSystem().apply { addDefaultCircuits() }
+        assertTrue(system.systemSpecs.isNotEmpty())
     }
 }

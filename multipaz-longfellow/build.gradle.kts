@@ -84,6 +84,44 @@ val generatePayloads by tasks.registering(GeneratePayloadsTask::class) {
     outputDir.set(layout.buildDirectory.dir("generated/source/payloads/main"))
 }
 
+abstract class GenerateWasmPayloadTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val wasmFile: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val dir = outputDir.get().asFile
+        val packageDir = File(dir, "org/multipaz/mdoc/zkp/longfellow")
+        packageDir.mkdirs()
+        val outFile = File(packageDir, "WasmPayload.kt")
+        val bytes = wasmFile.get().asFile.readBytes()
+        val base64String = Base64.encode(bytes)
+        val chunks = base64String.chunked(30000)
+        outFile.bufferedWriter().use { writer ->
+            writer.write("@file:OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)\n")
+            writer.write("package org.multipaz.mdoc.zkp.longfellow\n\n")
+            writer.write("import kotlin.io.encoding.Base64\n\n")
+            writer.write("private val wasmChunks = arrayOf(\n")
+            chunks.forEach { chunk ->
+                writer.write("    \"$chunk\",\n")
+            }
+            writer.write(")\n\n")
+            writer.write("internal val wasmPayload: ByteArray by lazy {\n")
+            writer.write("    Base64.decode(wasmChunks.joinToString(\"\"))\n")
+            writer.write("}\n")
+        }
+    }
+}
+
+val generateWasmPayload by tasks.registering(GenerateWasmPayloadTask::class) {
+    wasmFile.set(layout.projectDirectory.file("src/webMain/wasm/libzkp.wasm"))
+    outputDir.set(layout.buildDirectory.dir("generated/source/wasmPayload/webMain"))
+}
+
 kotlin {
     jvmToolchain(21)
 
@@ -107,8 +145,6 @@ kotlin {
         js {
             outputModuleName = "multipaz-longfellow"
             browser {
-                // Longfellow is currently not implemented for this target
-                testTask { enabled = false }
             }
             binaries.executable()
         }
@@ -116,8 +152,6 @@ kotlin {
         wasmJs {
             outputModuleName = "multipaz-longfellow"
             browser {
-                // Longfellow is currently not implemented for this target
-                testTask { enabled = false }
             }
             binaries.executable()
         }
@@ -205,6 +239,15 @@ kotlin {
                     artifact {
                         type = "aar"
                     }
+                }
+            }
+        }
+
+        if (!disableWebTargets) {
+            val webMain by getting {
+                kotlin.srcDir(generateWasmPayload)
+                dependencies {
+                    implementation(libs.kotlin.wrappers.web)
                 }
             }
         }

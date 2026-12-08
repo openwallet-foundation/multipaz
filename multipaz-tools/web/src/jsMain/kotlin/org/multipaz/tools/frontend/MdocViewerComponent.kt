@@ -783,7 +783,7 @@ val MdocViewerComponent = FC {
                                     color = Color("#94a3b8")
                                     fontSize = 13.px
                                 }
-                                +"⚠️ Note: Zero-Knowledge proof verification is not available in Kotlin/JS client-side environment. Inspecting payload data structure:"
+                                +"ℹ️ Note: Cryptographic Zero-Knowledge proof verification requires the SessionTranscript (use the ISO 18013-5 Verifier). Inspecting payload data structure:"
                             }
 
                             div {
