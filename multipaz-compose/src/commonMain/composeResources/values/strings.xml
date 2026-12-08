@@ -17,6 +17,7 @@
     <string name="presentment_activity_authentication_failed">Authentication failed</string>
     <string name="presentment_activity_face_match_failed">Face match failed</string>
     <string name="presentment_activity_removed_too_fast">Device was removed before sharing completed</string>
+    <string name="presentment_activity_transaction_details_cant_be_shown">Its transaction details can't be shown</string>
     <string name="presentment_activity_open_wallet">Open %1$s</string>
     <string name="presentment_activity_app_name_default">Wallet</string>
     <string name="presentment_activity_no_documents_available">No documents available</string>
@@ -173,8 +174,6 @@
     <string name="credential_presentment_payment_tx_amount_with_tip">Amount: %1$s %2$s (tip: %3$s %4$s)</string>
     <string name="credential_presentment_payment_tx_add_tip">Add tip</string>
     <string name="credential_presentment_payment_tx_no_tip">No tip</string>
-    <string name="credential_presentment_generic_tx_also_approved">This %1$s transaction will also be approved:</string>
-    <string name="credential_presentment_generic_tx_approved">This %1$s transaction will be approved:</string>
     <string name="claim_value_boolean_true">True</string>
     <string name="claim_value_boolean_false">False</string>
 

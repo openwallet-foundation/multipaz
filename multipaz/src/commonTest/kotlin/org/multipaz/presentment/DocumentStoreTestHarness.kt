@@ -48,7 +48,8 @@ import org.multipaz.mdoc.issuersigned.IssuerNamespaces
 import org.multipaz.mdoc.issuersigned.buildIssuerNamespaces
 import org.multipaz.mdoc.mso.MobileSecurityObject
 import org.multipaz.mdoc.util.MdocUtil
-import org.multipaz.prompt.promptModelSilentConsent
+import org.multipaz.prompt.approvingSilentConsent
+import org.multipaz.prompt.approvingSilentConsentRenderers
 import org.multipaz.request.TrustedRequesterIdentity
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
@@ -166,7 +167,8 @@ class DocumentStoreTestHarness {
                 }
                 null
             },
-            showConsentPromptFn = ::promptModelSilentConsent,
+            transactionDataRendererRepository = approvingSilentConsentRenderers,
+            showConsentPromptFn = approvingSilentConsent,
             preferSignatureToKeyAgreement = true,
             domainsMdocSignature = listOf("mdoc"),
             domainsMdocKeyAgreement = listOf("mdoc_key_agreement"),

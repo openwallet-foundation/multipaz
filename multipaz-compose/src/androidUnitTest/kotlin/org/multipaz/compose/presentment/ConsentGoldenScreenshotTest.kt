@@ -182,6 +182,7 @@ class ConsentGoldenScreenshotTest {
                                     onDocumentsInFocus = {},
                                     onConfirm = {},
                                     onCancel = {},
+                                    onError = {},
                                 )
                             }
                         }
@@ -623,8 +624,8 @@ class ConsentGoldenScreenshotTest {
         // Category 2: 02_transactions
         // =========================================================================================
         val cat2Dir = "02_transactions"
-        val cat2Title = "2. Transactions — Built-In & Custom Transaction Renderers"
-        val cat2Desc = "Requests attaching transaction data payloads, including built-in SCA payment rendering and custom Compose transaction renderers."
+        val cat2Title = "2. Transactions — SDK & Custom Transaction Renderers"
+        val cat2Desc = "Requests attaching transaction data payloads, including the SDK's SCA payment rendering and custom Compose transaction renderers."
 
         // 2.1 payment_with_claims
         run {
@@ -2036,7 +2037,7 @@ class ConsentGoldenScreenshotTest {
                 requesterSummary = "Utopia Marketplace — Over-the-Internet (ISO 18013-7)",
                 protocolSummary = "Digital Payment Credential + PaymentTransaction ($42.50 USD)",
                 riskBadge = "NORMAL (da-DK)",
-                description = "Danish localization of the built-in PaymentTransaction card showing payee ('Modtager'), amount ('Beløb: 42.50 USD' -> 'Beløb: 51.00 USD (drikkepenge: 8.50 USD)'), and tip selector chips ('Tilføj drikkepenge', 'Ingen drikkepenge').",
+                description = "Danish localization of the SDK payment renderer's PaymentTransaction card showing payee ('Modtager'), amount ('Beløb: 42.50 USD' -> 'Beløb: 51.00 USD (drikkepenge: 8.50 USD)'), and tip selector chips ('Tilføj drikkepenge', 'Ingen drikkepenge').",
                 requester = req,
                 trustedRequesterIdentity = trusted,
                 presentmentData = pd,
@@ -2192,7 +2193,7 @@ class ConsentGoldenScreenshotTest {
                 requesterSummary = "Utopia Marketplace — Over-the-Internet (ISO 18013-7)",
                 protocolSummary = "Digital Payment Credential + PaymentTransaction ($42.50 USD)",
                 riskBadge = "NORMAL (ar-SA RTL)",
-                description = "Arabic RTL rendering of the built-in PaymentTransaction card with right-aligned payee/amount rows and RTL tip selector chips.",
+                description = "Arabic RTL rendering of the SDK payment renderer's PaymentTransaction card with right-aligned payee/amount rows and RTL tip selector chips.",
                 requester = req,
                 trustedRequesterIdentity = trusted,
                 presentmentData = pd,

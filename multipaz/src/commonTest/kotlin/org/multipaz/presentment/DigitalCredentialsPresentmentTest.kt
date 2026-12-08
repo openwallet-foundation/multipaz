@@ -81,6 +81,8 @@ import org.multipaz.prompt.FaceMatcherPromptDialogModel
 import org.multipaz.prompt.PromptDialogModel
 import org.multipaz.prompt.PromptModel
 import org.multipaz.prompt.Reason
+import org.multipaz.prompt.approvingSilentConsent
+import org.multipaz.prompt.approvingSilentConsentRenderers
 import org.multipaz.prompt.promptModelSilentConsent
 import org.multipaz.request.RequestedClaim
 import org.multipaz.request.Requester
@@ -420,7 +422,8 @@ class DigitalCredentialsPresentmentTest {
         val presentmentSource = SimplePresentmentSource(
             documentStore = documentStoreTestHarness.documentStore,
             documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
-            showConsentPromptFn = ::promptModelSilentConsent,
+            transactionDataRendererRepository = approvingSilentConsentRenderers,
+            showConsentPromptFn = approvingSilentConsent,
             preferSignatureToKeyAgreement = true,
             domainsMdocSignature = listOf("mdoc"),
             domainsKeyBoundSdJwt = listOf("sdjwt"),

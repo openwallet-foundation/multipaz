@@ -109,8 +109,6 @@
     <string name="credential_presentment_payment_tx_amount_with_tip">Beløb: %1$s %2$s (drikkepenge: %3$s %4$s)</string>
     <string name="credential_presentment_payment_tx_add_tip">Tilføj drikkepenge</string>
     <string name="credential_presentment_payment_tx_no_tip">Ingen drikkepenge</string>
-    <string name="credential_presentment_generic_tx_also_approved">Denne %1$s-transaktion vil også blive godkendt:</string>
-    <string name="credential_presentment_generic_tx_approved">Denne %1$s-transaktion vil blive godkendt:</string>
     <string name="claim_value_boolean_true">Ja</string>
     <string name="claim_value_boolean_false">Nej</string>
     <string name="certificate_viewer_sub_basic_info">Grundlæggende information</string>

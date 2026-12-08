@@ -13,6 +13,9 @@ import org.multipaz.mdoc.credential.KeylessMdocCredential
 import org.multipaz.mdoc.credential.MdocCredential
 import org.multipaz.mdoc.zkp.ZkSystemRepository
 import org.multipaz.prompt.ShowConsentPromptFn
+import org.multipaz.prompt.TransactionDataRendererNotAvailableException
+import org.multipaz.prompt.TransactionDataRendererRepository
+import org.multipaz.prompt.checkMissingTransactionDataRenderer
 import org.multipaz.prompt.promptModelRequestConsent
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
@@ -23,6 +26,7 @@ import org.multipaz.request.TrustedRequesterIdentity
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -39,7 +43,13 @@ import kotlin.time.Instant
  * @property requesterHistory a [RequesterHistory] for tracking relying party interactions or `null`.
  * @property getFaceMatcherFn a function returning the [FaceMatcher] to use or `null`.
  * @property resolveTrustFn a function which can be used to determine if a requester is trusted.
- * @property showConsentPrompt a [ShowConsentPromptFn] used show a consent prompt is required.
+ * @property transactionDataRendererRepository the [TransactionDataRendererRepository] holding a renderer
+ *   for every transaction type this wallet can show. A request holding a type with no renderer here is
+ *   refused before any prompt is shown, also when [showConsentPromptFn] is given: a custom function is
+ *   only reached for types the wallet declared. The default prompt draws with this repository; a custom
+ *   function passes its own, usually this one, to [promptModelRequestConsent].
+ * @property showConsentPromptFn a [ShowConsentPromptFn] used to show a consent prompt when required, or `null`
+ *   for [promptModelRequestConsent] with [transactionDataRendererRepository].
  * @property preferSignatureToKeyAgreement whether to use mdoc ECDSA authentication even if mdoc MAC authentication
  *   is possible (ISO mdoc only).
  * @property domainsMdocSignature the domains to use for [KeyBoundMdocCredential] instances using
@@ -59,7 +69,8 @@ class SimplePresentmentSource(
     override val requesterHistory: RequesterHistory? = null,
     private val getFaceMatcherFn: () -> FaceMatcher? = { null },
     private val resolveTrustFn: suspend (requester: Requester) -> TrustedRequesterIdentity? = { null },
-    private val showConsentPromptFn: ShowConsentPromptFn = ::promptModelRequestConsent,
+    val transactionDataRendererRepository: TransactionDataRendererRepository? = null,
+    private val showConsentPromptFn: ShowConsentPromptFn? = null,
     private val getBadgesFn: suspend (document: Document) -> List<DocumentBadge> = { document -> emptyList() },
     private val getFaceMatchingModeFn: suspend (
         credential: Credential,
@@ -84,6 +95,7 @@ class SimplePresentmentSource(
         return resolveTrustFn(requester)
     }
 
+    @Throws(CancellationException::class, TransactionDataRendererNotAvailableException::class)
     override suspend fun showConsentPrompt(
         requester: Requester,
         trustedRequesterIdentity: TrustedRequesterIdentity?,
@@ -91,12 +103,27 @@ class SimplePresentmentSource(
         preselectedDocuments: List<Document>,
         onDocumentsInFocus: (documents: List<Document>) -> Unit
     ): PresentmentSelection? {
-        return showConsentPromptFn(
-            requester,
-            trustedRequesterIdentity,
-            presentmentData,
-            preselectedDocuments,
-            onDocumentsInFocus
+        val customFn = showConsentPromptFn
+        if (customFn != null) {
+            // A custom prompt draws the data its own way, so which toolkit a renderer is made for is
+            // not known here: the repository is the wallet's declaration of the types it can show.
+            checkMissingTransactionDataRenderer(presentmentData.allTransactionData, transactionDataRendererRepository) { true }
+                ?.let { throw TransactionDataRendererNotAvailableException(it) }
+            return customFn(
+                requester,
+                trustedRequesterIdentity,
+                presentmentData,
+                preselectedDocuments,
+                onDocumentsInFocus
+            )
+        }
+        return promptModelRequestConsent(
+            requester = requester,
+            trustedRequesterIdentity = trustedRequesterIdentity,
+            presentmentData = presentmentData,
+            preselectedDocuments = preselectedDocuments,
+            onDocumentsInFocus = onDocumentsInFocus,
+            transactionDataRendererRepository = transactionDataRendererRepository,
         )
     }
 

@@ -117,6 +117,7 @@ import org.multipaz.multipaz_compose.generated.resources.presentment_activity_nf
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_open_wallet
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_removed_too_fast
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_something_went_wrong
+import org.multipaz.multipaz_compose.generated.resources.presentment_activity_transaction_details_cant_be_shown
 import org.multipaz.presentment.AuthenticationFailedException
 import org.multipaz.presentment.DocumentChooserData
 import org.multipaz.presentment.FaceNotMatchedException
@@ -127,6 +128,7 @@ import org.multipaz.presentment.PresentmentModel
 import org.multipaz.presentment.PresentmentSource
 import org.multipaz.prompt.AndroidPromptModel
 import org.multipaz.prompt.PromptModel
+import org.multipaz.prompt.TransactionDataRendererNotAvailableException
 import org.multipaz.util.Logger
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
@@ -621,6 +623,11 @@ fun PresentmentActivityContent(
                                                     is Iso18013PresentmentNfcDisconnectedException -> {
                                                         ShowFailure(stringResource(
                                                             Res.string.presentment_activity_removed_too_fast
+                                                        ))
+                                                    }
+                                                    is TransactionDataRendererNotAvailableException -> {
+                                                        ShowFailure(stringResource(
+                                                            Res.string.presentment_activity_transaction_details_cant_be_shown
                                                         ))
                                                     }
                                                     else -> {

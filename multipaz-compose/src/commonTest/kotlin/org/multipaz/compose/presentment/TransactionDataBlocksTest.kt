@@ -8,6 +8,8 @@ import org.multipaz.prompt.TransactionDataRenderer
 import org.multipaz.prompt.TransactionDataRendererRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class TransactionDataBlocksTest {
 
@@ -27,22 +29,42 @@ class TransactionDataBlocksTest {
         addRenderer(TypeA.identifier, rendererA)
     }
 
+    // The consent prompt refuses transaction data without a renderer before it is shown, so
+    // reaching `transactionDataBlocks()` without one is a bug in the prompt: it fails loudly.
     @Test
-    fun withoutRepositoryEveryItemIsBuiltInInRequestOrder() {
-        val items = listOf(item(TypeA, "a1"), item(TypeB, "b1"), item(TypeA, "a2"))
-
-        val blocks = transactionDataBlocks(items, transactionDataRendererRepository = null)
-
-        assertEquals(items.map { TransactionDataBlock.BuiltIn(it) }, blocks)
+    fun withoutRepositoryFailsWithTheType() {
+        val e = assertFailsWith<IllegalStateException> {
+            transactionDataBlocks(
+                listOf(item(TypeA, "a1")),
+                transactionDataRendererRepository = null
+            )
+        }
+        assertTrue(e.message!!.contains(TypeA.identifier))
     }
 
     @Test
-    fun typeWithoutRendererIsBuiltIn() {
-        val items = listOf(item(TypeB, "b1"), item(TypeB, "b2"))
+    fun typeWithoutRendererFailsWithTheType() {
+        val e = assertFailsWith<IllegalStateException> {
+            transactionDataBlocks(
+                listOf(item(TypeB, "b1")),
+                transactionDataRendererRepository = repositoryA
+            )
+        }
+        assertTrue(e.message!!.contains(TypeB.identifier))
+    }
 
-        val blocks = transactionDataBlocks(items, transactionDataRendererRepository = repositoryA)
-
-        assertEquals(items.map { TransactionDataBlock.BuiltIn(it) }, blocks)
+    @Test
+    fun rendererForAnotherToolkitFailsWithTheType() {
+        val swiftUiLike = object : TransactionDataRenderer() {}
+        val repository = TransactionDataRendererRepository().apply {
+            addRenderer(TypeA.identifier, swiftUiLike)
+        }
+        assertFailsWith<IllegalStateException> {
+            transactionDataBlocks(
+                listOf(item(TypeA, "a1")),
+                transactionDataRendererRepository = repository
+            )
+        }
     }
 
     @Test
@@ -56,35 +78,29 @@ class TransactionDataBlocksTest {
     }
 
     @Test
-    fun walletGroupTakesThePlaceOfItsFirstItem() {
+    fun everyTypeIsDrawnAtThePlaceOfItsFirstItem() {
+        val rendererB = TransactionDataRendererCompose(summary = { })
+        val repository = TransactionDataRendererRepository().apply {
+            addRenderer(TypeA.identifier, rendererA)
+            addRenderer(TypeB.identifier, rendererB)
+        }
         val b1 = item(TypeB, "b1")
         val a1 = item(TypeA, "a1")
         val b2 = item(TypeB, "b2")
         val a2 = item(TypeA, "a2")
 
-        val blocks = transactionDataBlocks(listOf(b1, a1, b2, a2), transactionDataRendererRepository = repositoryA)
+        val blocks = transactionDataBlocks(
+            listOf(b1, a1, b2, a2),
+            transactionDataRendererRepository = repository
+        )
 
         assertEquals(
             listOf(
-                TransactionDataBlock.BuiltIn(b1),
+                TransactionDataBlock.Wallet(TypeB.identifier, listOf(b1, b2), rendererB),
                 TransactionDataBlock.Wallet(TypeA.identifier, listOf(a1, a2), rendererA),
-                TransactionDataBlock.BuiltIn(b2),
             ),
             blocks
         )
-    }
-
-    @Test
-    fun rendererForAnotherToolkitKeepsBuiltInRendering() {
-        val swiftUiLike = object : TransactionDataRenderer() {}
-        val repository = TransactionDataRendererRepository().apply {
-            addRenderer(TypeA.identifier, swiftUiLike)
-        }
-        val a1 = item(TypeA, "a1")
-
-        val blocks = transactionDataBlocks(listOf(a1), transactionDataRendererRepository = repository)
-
-        assertEquals(listOf(TransactionDataBlock.BuiltIn(a1)), blocks)
     }
 
     @Test
@@ -94,17 +110,20 @@ class TransactionDataBlocksTest {
         val repository = object : TransactionDataRendererRepository() {
             override fun getRenderer(identifier: String): TransactionDataRenderer? {
                 looked.add(identifier)
-                return if (identifier == TypeB.identifier) rendererB else null
+                return if (identifier == TypeB.identifier) rendererB else rendererA
             }
         }
         val a1 = item(TypeA, "a1")
         val b1 = item(TypeB, "b1")
 
-        val blocks = transactionDataBlocks(listOf(a1, b1), transactionDataRendererRepository = repository)
+        val blocks = transactionDataBlocks(
+            listOf(a1, b1),
+            transactionDataRendererRepository = repository
+        )
 
         assertEquals(
             listOf(
-                TransactionDataBlock.BuiltIn(a1),
+                TransactionDataBlock.Wallet(TypeA.identifier, listOf(a1), rendererA),
                 TransactionDataBlock.Wallet(TypeB.identifier, listOf(b1), rendererB),
             ),
             blocks
