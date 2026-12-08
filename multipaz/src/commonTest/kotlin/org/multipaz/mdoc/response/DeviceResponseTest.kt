@@ -134,6 +134,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -1589,6 +1590,21 @@ class DeviceResponseTest {
             )
         }
 
+        // Check that EncryptedDocuments.decrypt() validates the issuer certificate chain at atTime
+        val certBeforeValidityError = assertFailsWith(IllegalStateException::class) {
+            drParsed.encryptedDocuments[0].decrypt(
+                recipientPrivateKey = AsymmetricKey.AnonymousExplicit(encryptionKey),
+                encryptionParameters = encryptionParameters,
+                sessionTranscript = sessionTranscript,
+                atTime = LocalDate.parse("2021-01-01").atStartOfDayIn(TimeZone.UTC),
+                deviceRequest = deviceRequest,
+            )
+        }
+        assertTrue(
+            certBeforeValidityError.cause!!.message!!.contains("Issuer certificate chain validation failed"),
+            "Unexpected error: ${certBeforeValidityError.cause?.message}"
+        )
+
         // Check that EncryptedDocuments.decrypt() verifies the decrypted documents
         assertEquals(
             "Failed verification of creationTime",
@@ -1597,7 +1613,7 @@ class DeviceResponseTest {
                     recipientPrivateKey = AsymmetricKey.AnonymousExplicit(encryptionKey),
                     encryptionParameters = encryptionParameters,
                     sessionTranscript = sessionTranscript,
-                    atTime = LocalDate.parse("2021-01-01").atStartOfDayIn(TimeZone.UTC),
+                    atTime = euPidTimeSigned + 10.minutes,
                     deviceRequest = deviceRequest,
                 )
             }.cause!!.message

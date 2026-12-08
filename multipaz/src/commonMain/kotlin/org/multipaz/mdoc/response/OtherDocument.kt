@@ -15,6 +15,7 @@ import org.multipaz.mdoc.util.validateDocRequestIds
 import org.multipaz.presentment.TransactionData
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
+import org.multipaz.sdjwt.validateSdJwtVcHeaderAndCertChain
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.zlibInflate
 import kotlin.coroutines.cancellation.CancellationException
@@ -156,10 +157,8 @@ data class OtherDocument(
     ) {
         val (sdJwt, sdJwtKb, _) = parsedSdJwt ?: parseSdJwtPresentation(maxDecompressedSize = maxDecompressedSize)
 
-        val issuerCertChain = sdJwt.x5c
-            ?: throw IllegalStateException("Issuer-signed key not in `x5c` in header")
-        val issuerLeafCert = issuerCertChain.certificates.firstOrNull()
-            ?: throw IllegalStateException("Certificate chain in `x5c` header is empty")
+        val issuerCertChain = validateSdJwtVcHeaderAndCertChain(sdJwt = sdJwt, atTime = atTime)
+        val issuerLeafCert = issuerCertChain.certificates.first()
 
         val expectedAudience: String?
         if (sdJwtKb != null) {

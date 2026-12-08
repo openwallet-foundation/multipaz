@@ -88,18 +88,25 @@ data class DeviceResponse internal constructor(
      *
      * The following checks are performed for each [OtherDocument] instance in [otherDocuments]:
      *  - For document format `dc+sd-jwt`:
-     *    - The SD-JWT+KB is constructed from decompressing [OtherDocument.data]
-     *    - Verification is done with [org.multipaz.sdjwt.SdJwtKb.verify] using the issuer signing key
-     *      from the leaf certificate in the [org.multipaz.sdjwt.SdJwt.x5c], both `nonce` and `aud`
-     *      derived from `base64url(SHA-256(SessionTranscriptBytes))` per ISO/IEC 18013-5 Second
-     *      Edition Annex H.2, and creation-time checked against the passed-in [atTime].
-     *    - The credential's validity period includes the passed-in [atTime].
+     *    - The SD-JWT or SD-JWT+KB is constructed from decompressing [OtherDocument.data]
+     *    - Validates the issuer JWT `typ` header (`dc+sd-jwt`, `vc+sd-jwt`, `application/dc+sd-jwt`,
+     *      or `application/vc+sd-jwt`), validates the `x5c` certificate chain at [atTime], and
+     *      ensures that if the leaf certificate specifies `keyUsage` it includes `DIGITAL_SIGNATURE`.
+     *    - Verification is done with [org.multipaz.sdjwt.SdJwtKb.verify] (or `SdJwt.verify` for keyless
+     *      credentials when permitted) using the issuer signing key from the leaf certificate in
+     *      [org.multipaz.sdjwt.SdJwt.x5c], both `nonce` and `aud` derived from
+     *      `base64url(SHA-256(SessionTranscriptBytes))` per ISO/IEC 18013-5 Second Edition
+     *      Annex H.2, creation-time checked against [atTime], and transaction data hashes and
+     *      requested `hashAlgorithms` allowlists enforced.
+     *    - The credential's validity period (`nbf`/`exp`) includes the passed-in [atTime].
      *
      * The following checks are expected to be done by the application:
      * - Determining whether the issuer's document signing certificate is trusted.
      *   An application can use [org.multipaz.trustmanagement.TrustManagerInterface] to do this.
+     * - Checking profile-specific issuer policies (such as SD-JWT VC `iss` vs. leaf certificate SAN
+     *   or `vct` policy checks) if required by the deployment profile.
      * - Checking whether any X.509 certificates in the issuer chain are revoked (e.g. via CRL or OCSP)
-     *   and whether the MSO itself is revoked (e.g. via [org.multipaz.revocation.RevocationChecker]
+     *   and whether the MSO/credential itself is revoked (e.g. via [org.multipaz.revocation.RevocationChecker]
      *   against [org.multipaz.mdoc.mso.MobileSecurityObject.revocationStatus]). Neither check is
      *   performed automatically by this method.
      * - Checking the integrity of any Zero-Knowledge Proofs for documents returned in [zkDocuments].
