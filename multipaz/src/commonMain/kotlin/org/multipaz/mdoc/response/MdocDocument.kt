@@ -573,7 +573,10 @@ class MdocDocument(
          * @param deviceKey a [AsymmetricKey] used to generate a signature or MAC.
          * @param errors the errors to return.
          * @param docRequestIds optional list of `DocRequest` indices satisfied by this document.
+         * @param deviceSignatureAlgorithm optional explicit COSE signature algorithm to advertise in
+         *   the `DeviceSignature` protected header instead of the default curve algorithm, or `null`.
          * @return a [MdocDocument].
+         * @throws IllegalArgumentException if [deviceSignatureAlgorithm] is incompatible with [deviceKey].
          */
         suspend fun fromNamespaces(
             sessionTranscript: DataItem,
@@ -585,6 +588,7 @@ class MdocDocument(
             deviceKey: AsymmetricKey,
             errors: Map<String, Map<String, Int>> = emptyMap(),
             docRequestIds: List<Int>? = null,
+            deviceSignatureAlgorithm: Algorithm? = null,
         ): MdocDocument {
             val deviceAuthentication = buildCborArray {
                 add("DeviceAuthentication")
@@ -631,8 +635,35 @@ class MdocDocument(
                 }
                 DeviceAuth.Mac(deviceMac)
             } else {
-                // Make sure we're not using fully-specified algorithms for EC curves (e.g. -7 instead of -9)
-                val coseAlg = deviceKey.algorithm.curve?.defaultSigningAlgorithm ?: deviceKey.algorithm
+                val coseAlg = if (deviceSignatureAlgorithm != null) {
+                    require(deviceSignatureAlgorithm.coseAlgorithmIdentifier != null) {
+                        "deviceSignatureAlgorithm $deviceSignatureAlgorithm has no COSE identifier"
+                    }
+                    val pubKey = deviceKey.publicKey
+                    if (pubKey is EcPublicKey) {
+                        val curve = pubKey.curve
+                        require(
+                            curve.supportsSigning && (
+                                deviceSignatureAlgorithm == curve.defaultSigningAlgorithm ||
+                                    deviceSignatureAlgorithm == curve.defaultSigningAlgorithmFullySpecified
+                                )
+                        ) {
+                            "deviceSignatureAlgorithm $deviceSignatureAlgorithm is incompatible with curve $curve"
+                        }
+                    } else {
+                        require(
+                            deviceSignatureAlgorithm.isSigning &&
+                                deviceSignatureAlgorithm == deviceKey.algorithm
+                        ) {
+                            "deviceSignatureAlgorithm $deviceSignatureAlgorithm is incompatible with key algorithm " +
+                                "${deviceKey.algorithm}"
+                        }
+                    }
+                    deviceSignatureAlgorithm
+                } else {
+                    // Make sure we're not using fully-specified algorithms for EC curves (e.g. -7 instead of -9)
+                    deviceKey.algorithm.curve?.defaultSigningAlgorithm ?: deviceKey.algorithm
+                }
                 val deviceSignature = Cose.coseSign1Sign(
                     signingKey = deviceKey,
                     message = deviceAuthenticationBytes,
@@ -698,7 +729,11 @@ class MdocDocument(
          * @param iso18013AgeOverSubstitution `true` to apply ISO/IEC 18013-5 Clause 13.4.6 nearest
          *   `age_over_NN` substitution and max-2 capping for mDL (`org.iso.18013.5.1.mDL`), `false`
          *   for exact claim path protocols such as OpenID4VP DCQL.
+         * @param deviceSignatureAlgorithm optional explicit COSE signature algorithm to advertise in
+         *   the `DeviceSignature` protected header instead of the default curve algorithm, or `null`.
          * @return a [MdocDocument].
+         * @throws IllegalArgumentException if [deviceSignatureAlgorithm] is incompatible with the
+         *   credential's key.
          */
         suspend fun fromPresentment(
             sessionTranscript: DataItem,
@@ -709,6 +744,7 @@ class MdocDocument(
             errors: Map<String, Map<String, Int>> = emptyMap(),
             docRequestIds: List<Int>? = null,
             iso18013AgeOverSubstitution: Boolean = true,
+            deviceSignatureAlgorithm: Algorithm? = null,
         ): MdocDocument {
             val issuerAuth = credential.issuerAuth
             val filteredIssuerNamespaces = credential.issuerNamespaces.filter(
@@ -732,6 +768,7 @@ class MdocDocument(
                     ),
                     errors = errors,
                     docRequestIds = docRequestIds,
+                    deviceSignatureAlgorithm = deviceSignatureAlgorithm,
                 )
                 is KeylessMdocCredential -> {
                     require(deviceNamespaces.data.isEmpty()) {

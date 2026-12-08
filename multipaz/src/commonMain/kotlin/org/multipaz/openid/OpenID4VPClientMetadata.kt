@@ -1,0 +1,936 @@
+package org.multipaz.openid
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.Crypto
+import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.EcPublicKey
+import org.multipaz.crypto.HybridPublicKey
+import org.multipaz.crypto.JsonWebEncryption
+import org.multipaz.crypto.MlDsaPublicKey
+import org.multipaz.crypto.PublicKey
+import org.multipaz.crypto.RsaPublicKey
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * Supported verifiable presentation formats (`vp_formats_supported`) within OpenID4VP
+ * `client_metadata`.
+ *
+ * Reference: OpenID4VP 1.0 Section 5.1, Appendix B.2, and Appendix B.3.
+ *
+ * @property msoMdoc parameters for `mso_mdoc` format, or `null` if unsupported.
+ * @property msoMdocZk parameters for `mso_mdoc_zk` format, or `null` if unsupported.
+ * @property sdJwtVc parameters for `dc+sd-jwt` format, or `null` if unsupported.
+ * @property otherFormats additional format entries keyed by format identifier.
+ */
+data class OpenID4VPVpFormatsSupported(
+    val msoMdoc: MsoMdocFormat? = null,
+    val msoMdocZk: MsoMdocFormat? = null,
+    val sdJwtVc: SdJwtVcFormat? = null,
+    val otherFormats: Map<String, JsonObject> = emptyMap(),
+) {
+    /**
+     * Format parameters for ISO mdoc (`mso_mdoc` and `mso_mdoc_zk`).
+     *
+     * For `mso_mdoc_zk`, verifier-side enforcement of [issuerAuthAlgValues] checks that the leaf
+     * document-signing public key in `ZkDocument.documentData.msoX5chain` is compatible with at
+     * least one permitted algorithm, while [deviceAuthAlgValues] cannot be verified because
+     * `ZkDocument` does not expose device key or `DeviceAuth` algorithm metadata (verifiers fail
+     * closed when [deviceAuthAlgValues] is non-null).
+     *
+     * @property issuerAuthAlgValues allowed COSE algorithm identifiers for `IssuerAuth`, or
+     *   `null` if unrestricted.
+     * @property deviceAuthAlgValues allowed COSE algorithm identifiers for `DeviceAuth`, or
+     *   `null` if unrestricted.
+     */
+    data class MsoMdocFormat(
+        val issuerAuthAlgValues: List<Int>? = null,
+        val deviceAuthAlgValues: List<Int>? = null,
+    ) {
+        init {
+            require(issuerAuthAlgValues == null || issuerAuthAlgValues.isNotEmpty()) {
+                "issuerauth_alg_values must not be empty"
+            }
+            require(deviceAuthAlgValues == null || deviceAuthAlgValues.isNotEmpty()) {
+                "deviceauth_alg_values must not be empty"
+            }
+        }
+
+        /**
+         * Serializes this format object to JSON.
+         */
+        fun toJson(): JsonObject = buildJsonObject {
+            issuerAuthAlgValues?.let { values ->
+                putJsonArray(ISSUERAUTH_ALG_VALUES) {
+                    values.forEach { add(it) }
+                }
+            }
+            deviceAuthAlgValues?.let { values ->
+                putJsonArray(DEVICEAUTH_ALG_VALUES) {
+                    values.forEach { add(it) }
+                }
+            }
+        }
+
+        companion object {
+            private const val ISSUERAUTH_ALG_VALUES = "issuerauth_alg_values"
+            private const val DEVICEAUTH_ALG_VALUES = "deviceauth_alg_values"
+
+            /**
+             * Constructs [MsoMdocFormat] from [Algorithm] enumerations using their COSE identifiers.
+             *
+             * @throws IllegalArgumentException if any algorithm lacks a COSE identifier.
+             */
+            @Throws(IllegalArgumentException::class)
+            fun fromAlgorithms(
+                issuerAuthAlgorithms: List<Algorithm>? = null,
+                deviceAuthAlgorithms: List<Algorithm>? = null,
+            ): MsoMdocFormat {
+                val issuerIds = issuerAuthAlgorithms?.map { alg ->
+                    alg.coseAlgorithmIdentifier
+                        ?: throw IllegalArgumentException("Algorithm $alg has no COSE identifier")
+                }
+                val deviceIds = deviceAuthAlgorithms?.map { alg ->
+                    alg.coseAlgorithmIdentifier
+                        ?: throw IllegalArgumentException("Algorithm $alg has no COSE identifier")
+                }
+                return MsoMdocFormat(
+                    issuerAuthAlgValues = issuerIds,
+                    deviceAuthAlgValues = deviceIds,
+                )
+            }
+
+            /**
+             * Parses [MsoMdocFormat] from a JSON object.
+             *
+             * @throws IllegalArgumentException if any algorithm list is malformed or empty.
+             */
+            @Throws(IllegalArgumentException::class)
+            fun fromJson(json: JsonObject): MsoMdocFormat {
+                return MsoMdocFormat(
+                    issuerAuthAlgValues = parseCoseAlgArray(
+                        json[ISSUERAUTH_ALG_VALUES],
+                        ISSUERAUTH_ALG_VALUES
+                    ),
+                    deviceAuthAlgValues = parseCoseAlgArray(
+                        json[DEVICEAUTH_ALG_VALUES],
+                        DEVICEAUTH_ALG_VALUES
+                    ),
+                )
+            }
+
+            private fun parseCoseAlgArray(elem: JsonElement?, fieldName: String): List<Int>? {
+                if (elem == null) {
+                    return null
+                }
+                val arr = elem as? JsonArray
+                    ?: throw IllegalArgumentException("'$fieldName' must be a JSON array")
+                require(arr.isNotEmpty()) { "'$fieldName' must not be empty" }
+                return arr.map { entry ->
+                    val prim = entry as? JsonPrimitive
+                        ?: throw IllegalArgumentException("'$fieldName' entries must be integers")
+                    require(!prim.isString && prim.booleanOrNull == null) {
+                        "'$fieldName' entries must be integers"
+                    }
+                    prim.content.toIntOrNull()
+                        ?: throw IllegalArgumentException("'$fieldName' entry '$prim' is not a valid integer")
+                }
+            }
+        }
+    }
+
+    /**
+     * Format parameters for IETF SD-JWT VC (`dc+sd-jwt`).
+     *
+     * @property sdJwtAlgValues allowed JOSE algorithm identifiers for the issuer-signed SD-JWT,
+     *   or `null` if unrestricted.
+     * @property kbJwtAlgValues allowed JOSE algorithm identifiers for the Key Binding JWT, or
+     *   `null` if unrestricted.
+     */
+    data class SdJwtVcFormat(
+        val sdJwtAlgValues: List<String>? = null,
+        val kbJwtAlgValues: List<String>? = null,
+    ) {
+        init {
+            require(sdJwtAlgValues == null || (sdJwtAlgValues.isNotEmpty() && sdJwtAlgValues.all { it.isNotBlank() })) {
+                "sd-jwt_alg_values must be non-empty and contain no blank values"
+            }
+            require(kbJwtAlgValues == null || (kbJwtAlgValues.isNotEmpty() && kbJwtAlgValues.all { it.isNotBlank() })) {
+                "kb-jwt_alg_values must be non-empty and contain no blank values"
+            }
+        }
+
+        /**
+         * Serializes this format object to JSON.
+         */
+        fun toJson(): JsonObject = buildJsonObject {
+            sdJwtAlgValues?.let { values ->
+                putJsonArray(SD_JWT_ALG_VALUES) {
+                    values.forEach { add(it) }
+                }
+            }
+            kbJwtAlgValues?.let { values ->
+                putJsonArray(KB_JWT_ALG_VALUES) {
+                    values.forEach { add(it) }
+                }
+            }
+        }
+
+        companion object {
+            private const val SD_JWT_ALG_VALUES = "sd-jwt_alg_values"
+            private const val KB_JWT_ALG_VALUES = "kb-jwt_alg_values"
+
+            /**
+             * Constructs [SdJwtVcFormat] from [Algorithm] enumerations using their JOSE identifiers.
+             *
+             * @throws IllegalArgumentException if any algorithm lacks a JOSE identifier.
+             */
+            @Throws(IllegalArgumentException::class)
+            fun fromAlgorithms(
+                sdJwtAlgorithms: List<Algorithm>? = null,
+                kbJwtAlgorithms: List<Algorithm>? = null,
+            ): SdJwtVcFormat {
+                val sdJwtNames = sdJwtAlgorithms?.map { alg ->
+                    alg.joseAlgorithmIdentifier
+                        ?: throw IllegalArgumentException("Algorithm $alg has no JOSE identifier")
+                }
+                val kbJwtNames = kbJwtAlgorithms?.map { alg ->
+                    alg.joseAlgorithmIdentifier
+                        ?: throw IllegalArgumentException("Algorithm $alg has no JOSE identifier")
+                }
+                return SdJwtVcFormat(
+                    sdJwtAlgValues = sdJwtNames,
+                    kbJwtAlgValues = kbJwtNames,
+                )
+            }
+
+            /**
+             * Parses [SdJwtVcFormat] from a JSON object.
+             *
+             * @throws IllegalArgumentException if any algorithm list is malformed or empty.
+             */
+            @Throws(IllegalArgumentException::class)
+            fun fromJson(json: JsonObject): SdJwtVcFormat {
+                return SdJwtVcFormat(
+                    sdJwtAlgValues = parseJoseAlgArray(json[SD_JWT_ALG_VALUES], SD_JWT_ALG_VALUES),
+                    kbJwtAlgValues = parseJoseAlgArray(json[KB_JWT_ALG_VALUES], KB_JWT_ALG_VALUES),
+                )
+            }
+
+            private fun parseJoseAlgArray(elem: JsonElement?, fieldName: String): List<String>? {
+                if (elem == null) {
+                    return null
+                }
+                val arr = elem as? JsonArray
+                    ?: throw IllegalArgumentException("'$fieldName' must be a JSON array")
+                require(arr.isNotEmpty()) { "'$fieldName' must not be empty" }
+                return arr.map { entry ->
+                    val prim = entry as? JsonPrimitive
+                        ?: throw IllegalArgumentException("'$fieldName' entries must be strings")
+                    require(prim.isString && prim.content.isNotBlank()) {
+                        "'$fieldName' entries must be non-blank strings"
+                    }
+                    prim.content
+                }
+            }
+        }
+    }
+
+    init {
+        require(otherFormats.keys.none { it == FORMAT_MSO_MDOC || it == FORMAT_MSO_MDOC_ZK || it == FORMAT_DC_SD_JWT }) {
+            "Known formats ('$FORMAT_MSO_MDOC', '$FORMAT_MSO_MDOC_ZK', '$FORMAT_DC_SD_JWT') must use typed properties"
+        }
+        require(msoMdoc != null || msoMdocZk != null || sdJwtVc != null || otherFormats.isNotEmpty()) {
+            "vp_formats_supported must declare at least one format"
+        }
+    }
+
+    /**
+     * Returns `true` if [format] is declared in this object.
+     */
+    fun supportsFormat(format: String): Boolean = when (format) {
+        FORMAT_MSO_MDOC -> msoMdoc != null
+        FORMAT_MSO_MDOC_ZK -> msoMdocZk != null
+        FORMAT_DC_SD_JWT -> sdJwtVc != null
+        else -> otherFormats.containsKey(format)
+    }
+
+    /**
+     * Returns the [MsoMdocFormat] for [format] if [format] is `"mso_mdoc"` or `"mso_mdoc_zk"`,
+     * or `null` otherwise.
+     */
+    fun mdocFormatFor(format: String): MsoMdocFormat? = when (format) {
+        FORMAT_MSO_MDOC -> msoMdoc
+        FORMAT_MSO_MDOC_ZK -> msoMdocZk
+        else -> null
+    }
+
+    /**
+     * Serializes this object to JSON.
+     */
+    fun toJson(): JsonObject = buildJsonObject {
+        msoMdoc?.let { put(FORMAT_MSO_MDOC, it.toJson()) }
+        msoMdocZk?.let { put(FORMAT_MSO_MDOC_ZK, it.toJson()) }
+        sdJwtVc?.let { put(FORMAT_DC_SD_JWT, it.toJson()) }
+        for ((format, config) in otherFormats) {
+            put(format, config)
+        }
+    }
+
+    companion object {
+        /** Format identifier for ISO/IEC 18013-5 mdoc credentials (`"mso_mdoc"`). */
+        const val FORMAT_MSO_MDOC = "mso_mdoc"
+
+        /** Format identifier for ZK-proven ISO mdoc credentials (`"mso_mdoc_zk"`). */
+        const val FORMAT_MSO_MDOC_ZK = "mso_mdoc_zk"
+
+        /** Format identifier for IETF SD-JWT VC credentials (`"dc+sd-jwt"`). */
+        const val FORMAT_DC_SD_JWT = "dc+sd-jwt"
+
+        private val preferredSigningCurves = listOf(
+            EcCurve.P256,
+            EcCurve.P384,
+            EcCurve.P521,
+            EcCurve.BRAINPOOLP256R1,
+            EcCurve.BRAINPOOLP320R1,
+            EcCurve.BRAINPOOLP384R1,
+            EcCurve.BRAINPOOLP512R1,
+            EcCurve.ED25519,
+            EcCurve.ED448,
+        )
+
+        private val preferredRsaSigningAlgorithms = listOf(
+            Algorithm.RS256,
+            Algorithm.RS384,
+            Algorithm.RS512,
+            Algorithm.PS256,
+            Algorithm.PS384,
+            Algorithm.PS512,
+        )
+
+        private val preferredMlDsaSigningAlgorithms = listOf(
+            Algorithm.ML_DSA_44,
+            Algorithm.ML_DSA_65,
+            Algorithm.ML_DSA_87,
+        )
+
+        private val preferredHybridSigningAlgorithms = listOf(
+            Algorithm.ML_DSA_44_ES256,
+            Algorithm.ML_DSA_65_ES256,
+            Algorithm.ML_DSA_65_ES384,
+            Algorithm.ML_DSA_87_ES384,
+            Algorithm.ML_DSA_44_ED25519,
+        )
+
+        private fun supportedSigningCurves(): List<EcCurve> {
+            val supported = Crypto.supportedCurves
+            return preferredSigningCurves.filter { it in supported && it.supportsSigning }
+        }
+
+        private fun supportedNonEcSigningAlgorithms(): List<Algorithm> = buildList {
+            addAll(preferredRsaSigningAlgorithms)
+            val supportedMlDsa = Crypto.supportedMlDsaAlgorithms
+            addAll(preferredMlDsaSigningAlgorithms.filter { it in supportedMlDsa })
+            val supportedHybrid = Crypto.supportedHybridSigningAlgorithms
+            addAll(preferredHybridSigningAlgorithms.filter { it in supportedHybrid })
+        }
+
+        /**
+         * Returns the default [MsoMdocFormat] advertising all COSE signing algorithms supported
+         * on this platform.
+         */
+        fun defaultMsoMdocFormat(): MsoMdocFormat {
+            val algs = buildList {
+                for (curve in supportedSigningCurves()) {
+                    curve.defaultSigningAlgorithm.coseAlgorithmIdentifier?.let { add(it) }
+                    curve.defaultSigningAlgorithmFullySpecified.coseAlgorithmIdentifier?.let { add(it) }
+                }
+                for (alg in supportedNonEcSigningAlgorithms()) {
+                    alg.coseAlgorithmIdentifier?.let { add(it) }
+                }
+            }.distinct()
+            return MsoMdocFormat(
+                issuerAuthAlgValues = algs,
+                deviceAuthAlgValues = algs,
+            )
+        }
+
+        /**
+         * Returns the default [MsoMdocFormat] for `mso_mdoc_zk`.
+         */
+        fun defaultMsoMdocZkFormat(): MsoMdocFormat = MsoMdocFormat()
+
+        /**
+         * Returns the default [SdJwtVcFormat] advertising all JOSE signing algorithms supported
+         * on this platform.
+         */
+        fun defaultSdJwtVcFormat(): SdJwtVcFormat {
+            val algs = buildList {
+                for (curve in supportedSigningCurves()) {
+                    curve.defaultSigningAlgorithmFullySpecified.joseAlgorithmIdentifier?.let { add(it) }
+                    curve.defaultSigningAlgorithm.joseAlgorithmIdentifier?.let { add(it) }
+                }
+                for (alg in supportedNonEcSigningAlgorithms()) {
+                    alg.joseAlgorithmIdentifier?.let { add(it) }
+                }
+            }.distinct()
+            return SdJwtVcFormat(
+                sdJwtAlgValues = algs,
+                kbJwtAlgValues = algs,
+            )
+        }
+
+        /**
+         * Returns default [OpenID4VPVpFormatsSupported] advertising `mso_mdoc` and `dc+sd-jwt`.
+         */
+        fun default(): OpenID4VPVpFormatsSupported = OpenID4VPVpFormatsSupported(
+            msoMdoc = defaultMsoMdocFormat(),
+            sdJwtVc = defaultSdJwtVcFormat(),
+        )
+
+        /**
+         * Returns default [OpenID4VPVpFormatsSupported] scoped to the credential formats queried in
+         * [dcqlQuery], or [default] if none of the known formats appear in [dcqlQuery].
+         */
+        fun defaultFor(dcqlQuery: JsonObject): OpenID4VPVpFormatsSupported {
+            val credentials = dcqlQuery["credentials"] as? JsonArray ?: return default()
+            var hasMdoc = false
+            var hasMdocZk = false
+            var hasSdJwt = false
+            for (entry in credentials) {
+                val formatPrim = (entry as? JsonObject)?.get("format") as? JsonPrimitive ?: continue
+                if (!formatPrim.isString) continue
+                when (formatPrim.content) {
+                    FORMAT_MSO_MDOC -> hasMdoc = true
+                    FORMAT_MSO_MDOC_ZK -> hasMdocZk = true
+                    FORMAT_DC_SD_JWT -> hasSdJwt = true
+                }
+            }
+            if (!hasMdoc && !hasMdocZk && !hasSdJwt) {
+                return default()
+            }
+            return OpenID4VPVpFormatsSupported(
+                msoMdoc = if (hasMdoc) defaultMsoMdocFormat() else null,
+                msoMdocZk = if (hasMdocZk) defaultMsoMdocZkFormat() else null,
+                sdJwtVc = if (hasSdJwt) defaultSdJwtVcFormat() else null,
+            )
+        }
+
+        /**
+         * Parses [OpenID4VPVpFormatsSupported] from a JSON object.
+         *
+         * @throws IllegalArgumentException if [json] is empty or contains malformed format entries.
+         */
+        @Throws(IllegalArgumentException::class)
+        fun fromJson(json: JsonObject): OpenID4VPVpFormatsSupported {
+            require(json.isNotEmpty()) { "vp_formats_supported must not be empty" }
+            var msoMdoc: MsoMdocFormat? = null
+            var msoMdocZk: MsoMdocFormat? = null
+            var sdJwtVc: SdJwtVcFormat? = null
+            val otherFormats = mutableMapOf<String, JsonObject>()
+            for ((format, value) in json) {
+                val obj = value as? JsonObject
+                    ?: throw IllegalArgumentException("vp_formats_supported['$format'] must be a JSON object")
+                when (format) {
+                    FORMAT_MSO_MDOC -> msoMdoc = MsoMdocFormat.fromJson(obj)
+                    FORMAT_MSO_MDOC_ZK -> msoMdocZk = MsoMdocFormat.fromJson(obj)
+                    FORMAT_DC_SD_JWT -> sdJwtVc = SdJwtVcFormat.fromJson(obj)
+                    else -> otherFormats[format] = obj
+                }
+            }
+            return OpenID4VPVpFormatsSupported(
+                msoMdoc = msoMdoc,
+                msoMdocZk = msoMdocZk,
+                sdJwtVc = sdJwtVc,
+                otherFormats = otherFormats,
+            )
+        }
+
+        /**
+         * Checks whether a COSE structure signed with [wireAlgId] and [publicKey] satisfies
+         * [allowedAlgIds] according to OpenID4VP 1.0 Appendix B.2.2.
+         *
+         * Matches if [wireAlgId] appears directly in [allowedAlgIds], or if [wireAlgId] is the
+         * polymorphic COSE algorithm for [publicKey]'s curve and the corresponding fully-specified
+         * algorithm identifier appears in [allowedAlgIds].
+         */
+        fun matchesCoseAlgorithm(
+            wireAlgId: Int,
+            publicKey: PublicKey?,
+            allowedAlgIds: List<Int>,
+        ): Boolean {
+            if (wireAlgId in allowedAlgIds) {
+                return true
+            }
+            if (publicKey is EcPublicKey && publicKey.curve.supportsSigning) {
+                val polyId = publicKey.curve.defaultSigningAlgorithm.coseAlgorithmIdentifier
+                val fullySpecId = publicKey.curve.defaultSigningAlgorithmFullySpecified.coseAlgorithmIdentifier
+                if (polyId != null && fullySpecId != null && wireAlgId == polyId && fullySpecId in allowedAlgIds) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun isSigningKeyCompatible(
+            keyAlgorithm: Algorithm,
+            publicKey: PublicKey,
+        ): Boolean = when (publicKey) {
+            is EcPublicKey -> publicKey.curve.supportsSigning && (
+                keyAlgorithm == publicKey.curve.defaultSigningAlgorithm ||
+                    keyAlgorithm == publicKey.curve.defaultSigningAlgorithmFullySpecified
+                )
+            is RsaPublicKey -> keyAlgorithm.isSigning && (
+                keyAlgorithm in preferredRsaSigningAlgorithms || keyAlgorithm.keySizeBits != null
+                )
+            is MlDsaPublicKey -> keyAlgorithm.isMlDsa && keyAlgorithm == publicKey.algorithm
+            is HybridPublicKey -> keyAlgorithm.isHybridSigning && keyAlgorithm == publicKey.algorithm
+            else -> false
+        }
+
+        internal fun isPublicKeyCompatibleWithCoseAlgorithms(
+            publicKey: PublicKey,
+            allowedAlgIds: List<Int>,
+        ): Boolean = when (publicKey) {
+            is EcPublicKey -> publicKey.curve.supportsSigning && (
+                publicKey.curve.defaultSigningAlgorithm.coseAlgorithmIdentifier in allowedAlgIds ||
+                    publicKey.curve.defaultSigningAlgorithmFullySpecified.coseAlgorithmIdentifier in allowedAlgIds
+                )
+            is RsaPublicKey -> preferredRsaSigningAlgorithms.any { it.coseAlgorithmIdentifier in allowedAlgIds }
+            is MlDsaPublicKey -> publicKey.algorithm.coseAlgorithmIdentifier in allowedAlgIds
+            is HybridPublicKey -> publicKey.algorithm.coseAlgorithmIdentifier in allowedAlgIds
+            else -> false
+        }
+
+        /**
+         * Selects the COSE [Algorithm] for signing an mdoc `DeviceSignature` with a key whose
+         * algorithm is [keyAlgorithm] and public key is [publicKey], constrained by [allowedAlgIds].
+         *
+         * Returns `null` if the key is a non-signing key, [keyAlgorithm] is incompatible with
+         * [publicKey], or no compatible algorithm satisfies [allowedAlgIds].
+         */
+        fun selectMdocDeviceSignatureAlgorithm(
+            keyAlgorithm: Algorithm,
+            publicKey: PublicKey,
+            allowedAlgIds: List<Int>?,
+        ): Algorithm? {
+            if (!isSigningKeyCompatible(keyAlgorithm, publicKey)) {
+                return null
+            }
+            if (publicKey is EcPublicKey) {
+                val curve = publicKey.curve
+                val polyAlg = curve.defaultSigningAlgorithm.takeIf {
+                    it != Algorithm.UNSET && it.coseAlgorithmIdentifier != null
+                }
+                val fullySpecAlg = curve.defaultSigningAlgorithmFullySpecified.takeIf {
+                    it != Algorithm.UNSET && it.coseAlgorithmIdentifier != null
+                }
+                if (polyAlg == null && fullySpecAlg == null) {
+                    return null
+                }
+                if (allowedAlgIds == null) {
+                    return polyAlg ?: fullySpecAlg
+                }
+                for (algId in allowedAlgIds) {
+                    if (polyAlg != null && algId == polyAlg.coseAlgorithmIdentifier) {
+                        return polyAlg
+                    }
+                    if (fullySpecAlg != null && algId == fullySpecAlg.coseAlgorithmIdentifier) {
+                        return fullySpecAlg
+                    }
+                }
+                return null
+            }
+            val coseId = keyAlgorithm.coseAlgorithmIdentifier ?: return null
+            return if (allowedAlgIds == null || coseId in allowedAlgIds) keyAlgorithm else null
+        }
+
+        /**
+         * Checks whether a JOSE structure signed with [wireAlg] and [publicKey] satisfies
+         * [allowedAlgs] according to OpenID4VP 1.0 Appendix B.3.2.
+         *
+         * Matches if [wireAlg] appears directly in [allowedAlgs], or if [wireAlg] is `"EdDSA"`
+         * and [publicKey] is on an EdDSA curve (`Ed25519` or `Ed448`) whose fully-specified
+         * algorithm (`"Ed25519"` or `"Ed448"`) appears in [allowedAlgs].
+         */
+        fun matchesJoseAlgorithm(
+            wireAlg: String,
+            publicKey: PublicKey?,
+            allowedAlgs: List<String>,
+        ): Boolean {
+            if (wireAlg in allowedAlgs) {
+                return true
+            }
+            if (wireAlg == Algorithm.EDDSA.joseAlgorithmIdentifier &&
+                publicKey is EcPublicKey &&
+                publicKey.curve.defaultSigningAlgorithm == Algorithm.EDDSA
+            ) {
+                val fullySpecJose = publicKey.curve.defaultSigningAlgorithmFullySpecified.joseAlgorithmIdentifier
+                if (fullySpecJose != null && fullySpecJose in allowedAlgs) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /**
+         * Selects the JOSE `alg` header string for signing an SD-JWT KB-JWT with a key whose
+         * algorithm is [keyAlgorithm] and public key is [publicKey], constrained by [allowedAlgs].
+         *
+         * Returns `null` if the key is a non-signing key, [keyAlgorithm] is incompatible with
+         * [publicKey], or no compatible algorithm satisfies [allowedAlgs].
+         */
+        fun selectSdJwtKbAlgorithm(
+            keyAlgorithm: Algorithm,
+            publicKey: PublicKey,
+            allowedAlgs: List<String>?,
+        ): String? {
+            if (!isSigningKeyCompatible(keyAlgorithm, publicKey)) {
+                return null
+            }
+            if (publicKey is EcPublicKey) {
+                val curve = publicKey.curve
+                val fullySpecJose = curve.defaultSigningAlgorithmFullySpecified.joseAlgorithmIdentifier
+                val polyJose = curve.defaultSigningAlgorithm.joseAlgorithmIdentifier?.takeIf {
+                    it != fullySpecJose
+                }
+                if (fullySpecJose == null && polyJose == null) {
+                    return null
+                }
+                if (allowedAlgs == null) {
+                    return fullySpecJose ?: polyJose
+                }
+                for (alg in allowedAlgs) {
+                    if (fullySpecJose != null && alg == fullySpecJose) {
+                        return fullySpecJose
+                    }
+                    if (polyJose != null && alg == polyJose) {
+                        return polyJose
+                    }
+                }
+                return null
+            }
+            val joseAlg = keyAlgorithm.joseAlgorithmIdentifier ?: return null
+            return if (allowedAlgs == null || joseAlg in allowedAlgs) joseAlg else null
+        }
+    }
+}
+
+/**
+ * OpenID4VP 1.0 `client_metadata` authorization request parameter.
+ *
+ * Reference: OpenID4VP 1.0 Section 5.1 and Section 8.3.
+ *
+ * @property vpFormatsSupported supported presentation formats and signing algorithms.
+ * @property jwks verifier JWK entries (typically containing response encryption public keys).
+ * @property encryptedResponseEncValuesSupported supported JWE `enc` content encryption
+ *   algorithms for encrypted responses, or `null` if omitted (implying `["A128GCM"]`).
+ */
+data class OpenID4VPClientMetadata(
+    val vpFormatsSupported: OpenID4VPVpFormatsSupported? = null,
+    val jwks: List<JsonObject> = emptyList(),
+    val encryptedResponseEncValuesSupported: List<String>? = null,
+) {
+    /**
+     * A selected response encryption key from [jwks].
+     *
+     * @property publicKey the parsed elliptic curve public key.
+     * @property kid optional JWK key identifier (`kid`) to copy into the JWE protected header.
+     * @property alg the JWE `alg` value declared on the selected JWK (e.g. `"ECDH-ES"`).
+     */
+    data class SelectedEncryptionKey(
+        val publicKey: EcPublicKey,
+        val kid: String?,
+        val alg: String,
+    )
+
+    init {
+        require(
+            encryptedResponseEncValuesSupported == null ||
+                (encryptedResponseEncValuesSupported.isNotEmpty() &&
+                    encryptedResponseEncValuesSupported.all { it.isNotBlank() })
+        ) {
+            "encrypted_response_enc_values_supported must be non-empty and contain no blank values"
+        }
+    }
+
+    /**
+     * Serializes this `client_metadata` object to JSON.
+     */
+    fun toJson(): JsonObject = buildJsonObject {
+        vpFormatsSupported?.let { put(VP_FORMATS_SUPPORTED, it.toJson()) }
+        if (jwks.isNotEmpty()) {
+            put(
+                JWKS,
+                buildJsonObject {
+                    putJsonArray(KEYS) {
+                        jwks.forEach { add(it) }
+                    }
+                }
+            )
+        }
+        encryptedResponseEncValuesSupported?.let { algs ->
+            putJsonArray(ENCRYPTED_RESPONSE_ENC_VALUES_SUPPORTED) {
+                algs.forEach { add(it) }
+            }
+        }
+    }
+
+    private fun isEncryptionJwkEligible(
+        jwk: JsonObject,
+        requireExplicitUseEnc: Boolean,
+    ): Boolean {
+        val useElem = jwk["use"]
+        if (requireExplicitUseEnc) {
+            val usePrim = useElem as? JsonPrimitive ?: return false
+            if (!usePrim.isString || usePrim.content != "enc") return false
+        } else {
+            if (useElem != null) return false
+        }
+
+        val keyOpsElem = jwk["key_ops"]
+        if (keyOpsElem != null) {
+            val opsArr = keyOpsElem as? JsonArray ?: return false
+            val ops = opsArr.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            if (ops.size != opsArr.size) return false
+            if ("deriveKey" !in ops && "deriveBits" !in ops) return false
+        }
+
+        val algPrim = jwk["alg"] as? JsonPrimitive ?: return false
+        if (!algPrim.isString || algPrim.content != "ECDH-ES") return false
+
+        val ktyPrim = jwk["kty"] as? JsonPrimitive ?: return false
+        return ktyPrim.isString && (ktyPrim.content == "EC" || ktyPrim.content == "OKP")
+    }
+
+    /**
+     * Selects a compatible ECDH-ES response encryption public key from [jwks].
+     *
+     * Prefers keys with `use == "enc"`, falling back to keys that omit `use`. Rejects keys whose
+     * `alg` is absent or not `"ECDH-ES"` per OpenID4VP 1.0 Section 8.3.
+     *
+     * @return the selected [SelectedEncryptionKey].
+     * @throws IllegalArgumentException if [jwks] is empty, contains a malformed `kid` on a
+     *   candidate key, or has no supported ECDH-ES encryption key.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun selectEncryptionKey(): SelectedEncryptionKey {
+        require(jwks.isNotEmpty()) {
+            "invalid_request: 'jwks' must contain at least one key in client_metadata"
+        }
+        for (requireExplicitUseEnc in listOf(true, false)) {
+            for (jwk in jwks) {
+                if (!isEncryptionJwkEligible(jwk, requireExplicitUseEnc)) continue
+
+                val kid = jwk["kid"]?.let { kidElem ->
+                    val kidPrim = kidElem as? JsonPrimitive
+                    require(kidPrim != null && kidPrim.isString && kidPrim.content.isNotBlank()) {
+                        "invalid_request: JWK 'kid' in client_metadata.jwks must be a non-blank string"
+                    }
+                    kidPrim.content
+                }
+
+                val ecKey = try {
+                    EcPublicKey.fromJwk(jwk)
+                } catch (_: IllegalArgumentException) {
+                    continue
+                }
+                if (!ecKey.curve.supportsKeyAgreement || ecKey.curve !in Crypto.supportedCurves) {
+                    continue
+                }
+                return SelectedEncryptionKey(
+                    publicKey = ecKey,
+                    kid = kid,
+                    alg = "ECDH-ES",
+                )
+            }
+        }
+        throw IllegalArgumentException(
+            "invalid_request: no supported ECDH-ES response encryption key found in client_metadata.jwks"
+        )
+    }
+
+    /**
+     * Selects the preferred mutually supported JWE `enc` content encryption algorithm according
+     * to [encryptedResponseEncValuesSupported] (defaulting to `["A128GCM"]` when omitted per
+     * OpenID4VP 1.0 Section 8.3).
+     *
+     * @throws IllegalArgumentException if no advertised `enc` algorithm is supported.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun selectResponseEncAlgorithm(): Algorithm {
+        val advertised = (encryptedResponseEncValuesSupported ?: listOf(DEFAULT_ENC_ALGORITHM)).toSet()
+        return JsonWebEncryption.supportedEncAlgorithms().firstOrNull { alg ->
+            alg.joseAlgorithmIdentifier in advertised
+        } ?: throw IllegalArgumentException(
+            "invalid_request: no mutually supported JWE 'enc' algorithm in encrypted_response_enc_values_supported"
+        )
+    }
+
+    /**
+     * Returns the set of supported JWE `enc` [Algorithm]s permitted by
+     * [encryptedResponseEncValuesSupported] (defaulting to `{A128GCM}` when omitted).
+     *
+     * @throws IllegalArgumentException if none of the advertised `enc` values are supported.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun resolvedAllowedEncAlgorithms(): Set<Algorithm> {
+        val advertised = (encryptedResponseEncValuesSupported ?: listOf(DEFAULT_ENC_ALGORITHM)).toSet()
+        val allowed = JsonWebEncryption.supportedEncAlgorithms().filter { alg ->
+            alg.joseAlgorithmIdentifier in advertised
+        }.toSet()
+        require(allowed.isNotEmpty()) {
+            "No supported JWE 'enc' algorithm in encrypted_response_enc_values_supported"
+        }
+        return allowed
+    }
+
+    /**
+     * Finds the `kid` for the eligible ECDH-ES encryption entry in [jwks] matching [publicKey]
+     * by RFC 7638 JWK thumbprint.
+     *
+     * Matches the same encryption-key eligibility rules and two-pass preference order (`use == "enc"`
+     * before omitted `use`, valid `key_ops`, `alg == "ECDH-ES"`, `"EC"`/`"OKP"` key type) as
+     * [selectEncryptionKey]. Returns `null` if [jwks] is empty or if the matching JWK has no `kid`.
+     *
+     * @throws IllegalArgumentException if [jwks] is non-empty and [publicKey] is not a key-agreement
+     *   [EcPublicKey], if no eligible entry matches [publicKey], or if the matching entry has a
+     *   malformed/blank `kid`.
+     */
+    @Throws(IllegalArgumentException::class, CancellationException::class)
+    suspend fun findKidForKey(publicKey: PublicKey): String? {
+        if (jwks.isEmpty()) {
+            return null
+        }
+        require(publicKey is EcPublicKey && publicKey.curve.supportsKeyAgreement) {
+            "Encryption publicKey must be a key-agreement EcPublicKey"
+        }
+        val targetThumbprint = publicKey.toJwkThumbprint(Algorithm.SHA256)
+        for (requireExplicitUseEnc in listOf(true, false)) {
+            for (jwk in jwks) {
+                if (!isEncryptionJwkEligible(jwk, requireExplicitUseEnc)) continue
+                val ecKey = try {
+                    EcPublicKey.fromJwk(jwk)
+                } catch (_: IllegalArgumentException) {
+                    continue
+                }
+                if (!ecKey.curve.supportsKeyAgreement) {
+                    continue
+                }
+                if (ecKey.toJwkThumbprint(Algorithm.SHA256) == targetThumbprint) {
+                    return jwk["kid"]?.let { kidElem ->
+                        val kidPrim = kidElem as? JsonPrimitive
+                        require(kidPrim != null && kidPrim.isString && kidPrim.content.isNotBlank()) {
+                            "JWK 'kid' in client_metadata.jwks must be a non-blank string"
+                        }
+                        kidPrim.content
+                    }
+                }
+            }
+        }
+        throw IllegalArgumentException(
+            "Encryption key does not match any eligible ECDH-ES key in client_metadata.jwks"
+        )
+    }
+
+    companion object {
+        private const val VP_FORMATS_SUPPORTED = "vp_formats_supported"
+        private const val JWKS = "jwks"
+        private const val KEYS = "keys"
+        private const val ENCRYPTED_RESPONSE_ENC_VALUES_SUPPORTED = "encrypted_response_enc_values_supported"
+        private val DEFAULT_ENC_ALGORITHM = Algorithm.A128GCM.joseAlgorithmIdentifier!!
+
+        /**
+         * Default `encrypted_response_enc_values_supported` list advertised by Multipaz verifiers.
+         */
+        val DEFAULT_ENCRYPTED_RESPONSE_ENC_VALUES: List<String> = listOf(
+            Algorithm.A256GCM.joseAlgorithmIdentifier!!,
+            Algorithm.A128GCM.joseAlgorithmIdentifier!!,
+        )
+
+        /**
+         * Creates an OpenID4VP encryption JWK JSON object for [publicKey].
+         *
+         * @param publicKey the recipient's key-agreement public key.
+         * @param kid optional `kid` parameter; omitted if `null`.
+         * @param alg the JWE `alg` parameter, defaulting to `"ECDH-ES"`.
+         * @throws IllegalArgumentException if [publicKey]'s curve does not support key agreement,
+         *   [kid] is blank, or [alg] is blank.
+         */
+        @Throws(IllegalArgumentException::class, CancellationException::class)
+        suspend fun createEncryptionJwk(
+            publicKey: EcPublicKey,
+            kid: String? = null,
+            alg: String = "ECDH-ES",
+        ): JsonObject {
+            require(publicKey.curve.supportsKeyAgreement) {
+                "Curve ${publicKey.curve} does not support key agreement"
+            }
+            require(kid == null || kid.isNotBlank()) { "kid must not be blank" }
+            require(alg.isNotBlank()) { "alg must not be blank" }
+            return publicKey.toJwk(
+                additionalClaims = buildJsonObject {
+                    kid?.let { put("kid", it) }
+                    put("alg", alg)
+                    put("use", "enc")
+                }
+            )
+        }
+
+        /**
+         * Parses [OpenID4VPClientMetadata] from a JSON object.
+         *
+         * @throws IllegalArgumentException if any recognized metadata field is malformed.
+         */
+        @Throws(IllegalArgumentException::class)
+        fun fromJson(json: JsonObject): OpenID4VPClientMetadata {
+            val vpFormatsSupported = json[VP_FORMATS_SUPPORTED]?.let { elem ->
+                val obj = elem as? JsonObject
+                    ?: throw IllegalArgumentException("'$VP_FORMATS_SUPPORTED' must be a JSON object")
+                OpenID4VPVpFormatsSupported.fromJson(obj)
+            }
+            val jwks = json[JWKS]?.let { elem ->
+                val jwksObj = elem as? JsonObject
+                    ?: throw IllegalArgumentException("'$JWKS' must be a JSON object")
+                val keysArr = jwksObj[KEYS] as? JsonArray
+                    ?: throw IllegalArgumentException("'$JWKS.$KEYS' must be a JSON array")
+                keysArr.map { entry ->
+                    entry as? JsonObject
+                        ?: throw IllegalArgumentException("Each entry in '$JWKS.$KEYS' must be a JSON object")
+                }
+            } ?: emptyList()
+            val encValues = json[ENCRYPTED_RESPONSE_ENC_VALUES_SUPPORTED]?.let { elem ->
+                val arr = elem as? JsonArray
+                    ?: throw IllegalArgumentException(
+                        "'$ENCRYPTED_RESPONSE_ENC_VALUES_SUPPORTED' must be a JSON array"
+                    )
+                require(arr.isNotEmpty()) {
+                    "'$ENCRYPTED_RESPONSE_ENC_VALUES_SUPPORTED' must not be empty"
+                }
+                arr.map { entry ->
+                    val prim = entry as? JsonPrimitive
+                        ?: throw IllegalArgumentException(
+                            "'$ENCRYPTED_RESPONSE_ENC_VALUES_SUPPORTED' entries must be strings"
+                        )
+                    require(prim.isString && prim.content.isNotBlank()) {
+                        "'$ENCRYPTED_RESPONSE_ENC_VALUES_SUPPORTED' entries must be non-blank strings"
+                    }
+                    prim.content
+                }
+            }
+            return OpenID4VPClientMetadata(
+                vpFormatsSupported = vpFormatsSupported,
+                jwks = jwks,
+                encryptedResponseEncValuesSupported = encValues,
+            )
+        }
+    }
+}

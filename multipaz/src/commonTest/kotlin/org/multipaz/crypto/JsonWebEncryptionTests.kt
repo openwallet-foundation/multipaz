@@ -68,13 +68,20 @@ class JsonWebEncryptionTests {
 
     @Test fun roundTripNoPartyInfo() = roundtrip(EcCurve.P256, Algorithm.A128GCM, false, usePartyInfo = false)
 
+    @Test fun roundTrip_P256_A128CBC_HS256() = roundtrip(EcCurve.P256, Algorithm.A128CBC_HS256, false)
+    @Test fun roundTrip_P384_A128CBC_HS256() = roundtrip(EcCurve.P384, Algorithm.A128CBC_HS256, false)
+    @Test fun roundTrip_P256_A192CBC_HS384() = roundtrip(EcCurve.P256, Algorithm.A192CBC_HS384, false)
+    @Test fun roundTrip_P256_A256CBC_HS512() = roundtrip(EcCurve.P256, Algorithm.A256CBC_HS512, false)
+    @Test fun roundTrip_P384_A256CBC_HS512() = roundtrip(EcCurve.P384, Algorithm.A256CBC_HS512, false)
+    @Test fun roundTripCompression_A128CBC_HS256() = roundtrip(EcCurve.P256, Algorithm.A128CBC_HS256, true)
+
     fun roundtrip(curve: EcCurve, encAlg: Algorithm, useCompression: Boolean, usePartyInfo: Boolean = true) = runTest {
         // TODO: use assumeTrue() when available in kotlin-test
         if (!Crypto.supportedCurves.contains(curve)) {
             println("Curve $curve not supported on platform")
             return@runTest
         }
-        if (!Crypto.supportedEncryptionAlgorithms.contains(encAlg)) {
+        if (!JsonWebEncryption.supportedEncAlgorithms().contains(encAlg)) {
             println("Encryption algorithm $encAlg not supported on platform")
             return@runTest
         }
@@ -532,6 +539,255 @@ class JsonWebEncryptionTests {
                     JsonWebEncryption.decrypt(badPartyJwe, recipientAsymmetricKey)
                 }
             }
+        }
+    }
+
+    @Test
+    fun aesCbcHmacTamperAndLengthChecks() = runTest {
+        val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val recipientAsymmetricKey = AsymmetricKey.anonymous(
+            privateKey = recipientKey,
+            algorithm = recipientKey.curve.defaultKeyAgreementAlgorithm
+        )
+        val claims = buildJsonObject { put("sub", "alice") }
+
+        for (encAlg in listOf(
+            Algorithm.A128CBC_HS256,
+            Algorithm.A192CBC_HS384,
+            Algorithm.A256CBC_HS512,
+        )) {
+            if (encAlg !in JsonWebEncryption.supportedEncAlgorithms()) continue
+            val jwe = JsonWebEncryption.encrypt(
+                claimsSet = claims,
+                recipientPublicKey = recipientKey.publicKey,
+                encAlg = encAlg,
+                apu = "apu-1".encodeToByteString(),
+                apv = "apv-1".encodeToByteString(),
+            )
+            assertEquals(claims, JsonWebEncryption.decrypt(jwe, recipientAsymmetricKey))
+
+            val parts = jwe.split('.').toMutableList()
+            fun flipFirstByte(b64: String): String {
+                val bytes = b64.fromBase64Url()
+                bytes[0] = (bytes[0].toInt() xor 0x01).toByte()
+                return bytes.toBase64Url()
+            }
+
+            // Tampered ciphertext fails MAC check
+            val tamperedCt = parts.toMutableList().apply { this[3] = flipFirstByte(this[3]) }.joinToString(".")
+            assertFailsWith<IllegalStateException> {
+                JsonWebEncryption.decrypt(tamperedCt, recipientAsymmetricKey)
+            }
+
+            // Tampered tag fails MAC check
+            val tamperedTag = parts.toMutableList().apply { this[4] = flipFirstByte(this[4]) }.joinToString(".")
+            assertFailsWith<IllegalStateException> {
+                JsonWebEncryption.decrypt(tamperedTag, recipientAsymmetricKey)
+            }
+
+            // Tampered AAD (header copy with extra benign claim) fails MAC check
+            val hdr = Json.decodeFromString<JsonObject>(
+                parts[0].fromBase64Url().decodeToString()
+            )
+            val tamperedHdrB64 = buildJsonObject {
+                for ((k, v) in hdr) put(k, v)
+                put("extra", "tamper")
+            }.toString().encodeToByteArray().toBase64Url()
+            val tamperedAad = parts.toMutableList().apply { this[0] = tamperedHdrB64 }.joinToString(".")
+            assertFailsWith<IllegalStateException> {
+                JsonWebEncryption.decrypt(tamperedAad, recipientAsymmetricKey)
+            }
+
+            // Wrong IV length (12 bytes instead of 16 bytes for CBC)
+            val wrongIv = parts.toMutableList().apply {
+                this[2] = ByteArray(12).toBase64Url()
+            }.joinToString(".")
+            assertFailsWith<IllegalArgumentException> {
+                JsonWebEncryption.decrypt(wrongIv, recipientAsymmetricKey)
+            }
+
+            // Wrong tag length
+            val wrongTag = parts.toMutableList().apply {
+                this[4] = ByteArray(8).toBase64Url()
+            }.joinToString(".")
+            assertFailsWith<IllegalArgumentException> {
+                JsonWebEncryption.decrypt(wrongTag, recipientAsymmetricKey)
+            }
+        }
+    }
+
+    @Test
+    fun decryptHeaderPolicyAndCurveGuards() = runTest {
+        val p256Key = Crypto.createEcPrivateKey(EcCurve.P256)
+        val claims = buildJsonObject { put("ok", true) }
+        val apvBytes = "expected-nonce".encodeToByteString()
+        val jweWithKidAndApv = JsonWebEncryption.encrypt(
+            claimsSet = claims,
+            recipientPublicKey = p256Key.publicKey,
+            encAlg = Algorithm.A128GCM,
+            apu = null,
+            apv = apvBytes,
+            kid = "enc-key-1",
+        )
+        val jweWithoutApv = JsonWebEncryption.encrypt(
+            claimsSet = claims,
+            recipientPublicKey = p256Key.publicKey,
+            encAlg = Algorithm.A128GCM,
+            apu = null,
+            apv = null,
+            kid = "enc-key-1",
+        )
+
+        // Use a locked key for pre-key-agreement checks to prove header policy rejects before key agreement
+        val storage = EphemeralStorage()
+        val sa = SoftwareSecureArea.create(storage)
+        val lockedKeyInfo = sa.createKey(
+            alias = "lockedEnc",
+            createKeySettings = SoftwareCreateKeySettings.Builder()
+                .setAlgorithm(Algorithm.ECDH_P256)
+                .setPassphraseRequired(true, "passphrase", null)
+                .build(),
+        )
+        val lockedSaKey = AsymmetricKey.anonymous(
+            secureArea = sa,
+            alias = lockedKeyInfo.alias,
+            algorithm = Algorithm.ECDH_P256,
+        )
+        val unlockedRecipientKey = AsymmetricKey.anonymous(
+            privateKey = p256Key,
+            algorithm = Algorithm.ECDH_P256,
+        )
+
+        // Valid policy succeeds
+        assertEquals(
+            claims,
+            JsonWebEncryption.decrypt(
+                encryptedJwt = jweWithKidAndApv,
+                recipientKey = unlockedRecipientKey,
+                allowedEncAlgorithms = setOf(Algorithm.A128GCM, Algorithm.A256GCM),
+                expectedKid = "enc-key-1",
+                expectedApv = apvBytes,
+                requireApv = true,
+            )
+        )
+
+        val lockedPubKey = lockedKeyInfo.publicKey as EcPublicKey
+        val jweLockedWithKidAndApv = JsonWebEncryption.encrypt(
+            claimsSet = claims,
+            recipientPublicKey = lockedPubKey,
+            encAlg = Algorithm.A128GCM,
+            apu = null,
+            apv = apvBytes,
+            kid = "enc-key-1",
+        )
+        val jweLockedWithoutApv = JsonWebEncryption.encrypt(
+            claimsSet = claims,
+            recipientPublicKey = lockedPubKey,
+            encAlg = Algorithm.A128GCM,
+            apu = null,
+            apv = null,
+            kid = "enc-key-1",
+        )
+        val jweLockedNoKid = JsonWebEncryption.encrypt(
+            claimsSet = claims,
+            recipientPublicKey = lockedPubKey,
+            encAlg = Algorithm.A128GCM,
+            apu = null,
+            apv = apvBytes,
+        )
+
+        // Positive sanity: decryption without policy failure reaches keyAgreement and throws KeyLockedException
+        assertFailsWith<KeyLockedException> {
+            JsonWebEncryption.decrypt(
+                encryptedJwt = jweLockedWithKidAndApv,
+                recipientKey = lockedSaKey,
+            )
+        }
+
+        // Disallowed enc rejected BEFORE keyAgreement
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(
+                encryptedJwt = jweLockedWithKidAndApv,
+                recipientKey = lockedSaKey,
+                allowedEncAlgorithms = setOf(Algorithm.A256GCM),
+            )
+        }
+
+        // Wrong kid rejected BEFORE keyAgreement
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(
+                encryptedJwt = jweLockedWithKidAndApv,
+                recipientKey = lockedSaKey,
+                expectedKid = "other-kid",
+            )
+        }
+
+        // Missing kid rejected BEFORE keyAgreement
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(
+                encryptedJwt = jweLockedNoKid,
+                recipientKey = lockedSaKey,
+                expectedKid = "enc-key-1",
+            )
+        }
+
+        // Wrong apv rejected BEFORE keyAgreement
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(
+                encryptedJwt = jweLockedWithKidAndApv,
+                recipientKey = lockedSaKey,
+                expectedApv = "wrong-nonce".encodeToByteString(),
+            )
+        }
+
+        // Missing apv rejected when requireApv=true BEFORE keyAgreement, accepted when requireApv=false
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(
+                encryptedJwt = jweLockedWithoutApv,
+                recipientKey = lockedSaKey,
+                expectedApv = apvBytes,
+                requireApv = true,
+            )
+        }
+        assertEquals(
+            claims,
+            JsonWebEncryption.decrypt(
+                encryptedJwt = jweWithoutApv,
+                recipientKey = unlockedRecipientKey,
+                expectedApv = apvBytes,
+                requireApv = false,
+            )
+        )
+
+        // Curve mismatch between epk (P-384) and recipientKey (P-256) rejected BEFORE keyAgreement
+        val p384Jwe = JsonWebEncryption.encrypt(
+            claimsSet = claims,
+            recipientPublicKey = Crypto.createEcPrivateKey(EcCurve.P384).publicKey,
+            encAlg = Algorithm.A128GCM,
+            apu = null,
+            apv = null,
+        )
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.decrypt(
+                encryptedJwt = p384Jwe,
+                recipientKey = lockedSaKey,
+            )
+        }
+
+        // Non-key-agreement curve (Ed25519) rejected cleanly on encrypt
+        val ed25519PublicKey: EcPublicKey = if (EcCurve.ED25519 in Crypto.supportedCurves) {
+            Crypto.createEcPrivateKey(EcCurve.ED25519).publicKey
+        } else {
+            EcPublicKeyOkp(EcCurve.ED25519, ByteArray(32) { 1 })
+        }
+        assertFailsWith<IllegalArgumentException> {
+            JsonWebEncryption.encrypt(
+                claimsSet = claims,
+                recipientPublicKey = ed25519PublicKey,
+                encAlg = Algorithm.A128GCM,
+                apu = null,
+                apv = null,
+            )
         }
     }
 }

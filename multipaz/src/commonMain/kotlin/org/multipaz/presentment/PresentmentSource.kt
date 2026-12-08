@@ -114,6 +114,21 @@ abstract class PresentmentSource(
         keyBindingRequired: Boolean = true,
     ): Credential?
 
+    internal open suspend fun selectCredentialFiltered(
+        document: Document,
+        requestedClaims: List<RequestedClaim>,
+        keyAgreementPossible: List<EcCurve>,
+        credential: Credential? = null,
+        keyBindingRequired: Boolean = true,
+        predicate: suspend (Credential) -> Boolean,
+    ): Credential? = selectCredential(
+        document = document,
+        requestedClaims = requestedClaims,
+        keyAgreementPossible = keyAgreementPossible,
+        credential = credential,
+        keyBindingRequired = keyBindingRequired,
+    )?.takeIf { predicate(it) }
+
     /**
      * Gets a list of badges for a document.
      *
@@ -189,6 +204,22 @@ abstract class PresentmentSource(
             keyAgreementPossible = keyAgreementPossible,
             credential = credential,
             keyBindingRequired = keyBindingRequired,
+        )
+
+        override suspend fun selectCredentialFiltered(
+            document: Document,
+            requestedClaims: List<RequestedClaim>,
+            keyAgreementPossible: List<EcCurve>,
+            credential: Credential?,
+            keyBindingRequired: Boolean,
+            predicate: suspend (Credential) -> Boolean,
+        ): Credential? = this@PresentmentSource.selectCredentialFiltered(
+            document = document,
+            requestedClaims = requestedClaims,
+            keyAgreementPossible = keyAgreementPossible,
+            credential = credential,
+            keyBindingRequired = keyBindingRequired,
+            predicate = predicate,
         )
 
         override suspend fun getBadges(document: Document): List<DocumentBadge> =

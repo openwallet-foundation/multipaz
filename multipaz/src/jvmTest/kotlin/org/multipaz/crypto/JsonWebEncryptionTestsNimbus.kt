@@ -26,6 +26,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.Test
 import org.multipaz.util.appendInt32
+import org.multipaz.util.fromBase64Url
 import org.multipaz.verification.VerificationUtil
 import java.io.ByteArrayOutputStream
 import java.security.interfaces.ECPrivateKey
@@ -42,6 +43,9 @@ class JsonWebEncryptionTestsNimbus {
     @Test fun testEncryptEcdhEs_A128GCM() = runTest { testEncryptEcdhEs(Algorithm.A128GCM, false) }
     @Test fun testEncryptEcdhEs_A192GCM() = runTest { testEncryptEcdhEs(Algorithm.A192GCM, false) }
     @Test fun testEncryptEcdhEs_A256GCM() = runTest { testEncryptEcdhEs(Algorithm.A256GCM, false) }
+    @Test fun testEncryptEcdhEs_A128CBC_HS256() = runTest { testEncryptEcdhEs(Algorithm.A128CBC_HS256, false) }
+    @Test fun testEncryptEcdhEs_A192CBC_HS384() = runTest { testEncryptEcdhEs(Algorithm.A192CBC_HS384, false) }
+    @Test fun testEncryptEcdhEs_A256CBC_HS512() = runTest { testEncryptEcdhEs(Algorithm.A256CBC_HS512, false) }
 
     @Test fun testEncryptEcdhEs_Compression() = runTest { testEncryptEcdhEs(Algorithm.A128GCM, true) }
 
@@ -84,6 +88,9 @@ class JsonWebEncryptionTestsNimbus {
     @Test fun testDecryptEcdhEs_A128GCM() = runTest { testDecryptEcdhEs(Algorithm.A128GCM, false) }
     @Test fun testDecryptEcdhEs_A192GCM() = runTest { testDecryptEcdhEs(Algorithm.A192GCM, false) }
     @Test fun testDecryptEcdhEs_A256GCM() = runTest { testDecryptEcdhEs(Algorithm.A256GCM, false) }
+    @Test fun testDecryptEcdhEs_A128CBC_HS256() = runTest { testDecryptEcdhEs(Algorithm.A128CBC_HS256, false) }
+    @Test fun testDecryptEcdhEs_A192CBC_HS384() = runTest { testDecryptEcdhEs(Algorithm.A192CBC_HS384, false) }
+    @Test fun testDecryptEcdhEs_A256CBC_HS512() = runTest { testDecryptEcdhEs(Algorithm.A256CBC_HS512, false) }
 
     @Test fun testDecryptEcdhEs_Compression() = runTest { testDecryptEcdhEs(Algorithm.A128GCM, true) }
 
@@ -165,10 +172,13 @@ class JsonWebEncryptionTestsNimbus {
         val compressedPayload = baos.toByteArray()
         assertTrue(compressedPayload.size < 128 * 1024)
 
+        val testNonce = ByteString(ByteArray(16))
         val jwe = Crypto.createEcPrivateKey(EcCurve.P256).use { senderEphemeralKey ->
+            val apvBytes = testNonce.toByteArray().toBase64Url().encodeToByteArray()
             val protectedHeader = buildJsonObject {
                 put("alg", "ECDH-ES")
                 put("enc", Algorithm.A128GCM.joseAlgorithmIdentifier)
+                put("apv", apvBytes.toBase64Url())
                 put("epk", senderEphemeralKey.publicKey.toJwk())
                 put("zip", "DEF")
             }
@@ -180,7 +190,7 @@ class JsonWebEncryptionTestsNimbus {
                     keyDataLenBits = 128,
                     algorithmId = buildByteString { appendInt32(algId.size); append(algId) },
                     partyUInfo = buildByteString { appendInt32(0) },
-                    partyVInfo = buildByteString { appendInt32(0) },
+                    partyVInfo = buildByteString { appendInt32(apvBytes.size); append(apvBytes) },
                     suppPubInfo = buildByteString { appendInt32(128) }
                 )
             }
@@ -206,7 +216,7 @@ class JsonWebEncryptionTestsNimbus {
         assertFailsWith<IllegalArgumentException> {
             VerificationUtil.decryptDcResponse(
                 response = response,
-                nonce = ByteString(ByteArray(16)),
+                nonce = testNonce,
                 origin = "https://verifier.invalid",
                 responseEncryptionKey = AsymmetricKey.anonymous(
                     privateKey = verifierKey,

@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.cbor.DataItem
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.mdoc.zkp.ZkSystemRepository
+import org.multipaz.openid.OpenID4VPClientMetadata
 import org.multipaz.openid.dcql.DcqlQuery
 import org.multipaz.presentment.TransactionData
 import org.multipaz.rpc.handler.InvalidRequestException
@@ -51,6 +52,11 @@ class OpenID4VPPresentmentRecord(
         zkSystemRepository: ZkSystemRepository?
     ): List<VerifiedPresentation> {
         val request = Json.parseToJsonElementBounded(vpRequest).jsonObject
+        val clientMetadata = request["client_metadata"]?.let { elem ->
+            val obj = elem as? JsonObject
+                ?: throw IllegalArgumentException("'client_metadata' in request must be a JSON object")
+            OpenID4VPClientMetadata.fromJson(obj)
+        }
         val transactionDataMap = getTransactionData(request, documentTypeRepository)
         val nonce = request["nonce"]!!.jsonPrimitive.content
         val dcqlJson = request["dcql_query"]!!.jsonObject
@@ -76,6 +82,7 @@ class OpenID4VPPresentmentRecord(
             queryData = queryData.associateBy { it.id!! },
             expectedAudience = audience,
             dcqlQuery = dcqlQuery,
+            vpFormatsSupported = clientMetadata?.vpFormatsSupported,
         )
     }
 

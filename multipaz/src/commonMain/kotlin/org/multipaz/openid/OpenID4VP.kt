@@ -35,6 +35,7 @@ import org.multipaz.document.Document
 import org.multipaz.documenttype.TransactionUserInput
 import org.multipaz.eventlogger.EventPresentmentData
 import org.multipaz.webtoken.buildJwt
+import org.multipaz.mdoc.credential.KeyBoundMdocCredential
 import org.multipaz.mdoc.credential.MdocCredential
 import org.multipaz.mdoc.response.DeviceResponse
 import org.multipaz.mdoc.response.MdocDocument
@@ -98,9 +99,17 @@ object OpenID4VP {
      * @param jsonTransactionData strings from `transaction_data` array *before* base64url encoding,
      *   see OpenID4VP 1.0 section 8.4.
      * @param state OpenID4VP state parameter (optional)
+     * @param clientMetadata optional `client_metadata` configuration for `vp_formats_supported`,
+     *   `jwks`, and `encrypted_response_enc_values_supported`. If `null`, defaults are derived
+     *   from [dcqlQuery] and [responseEncryptionKey].
+     * @param responseEncryptionKeyId optional JWK `kid` for [responseEncryptionKey]. When `null`
+     *   and [clientMetadata] does not supply `jwks`, defaults to the RFC 7638 SHA-256 JWK
+     *   thumbprint of [responseEncryptionKey].
      * @return the OpenID4VP request.
-     * @throws IllegalArgumentException if [responseUri] or [origin] is invalid for [responseMode], or
-     *   if any entry in [verifierIdentities] has a null/blank `clientId` or uses a reserved origin prefix.
+     * @throws IllegalArgumentException if [responseUri] or [origin] is invalid for [responseMode],
+     *   if any entry in [verifierIdentities] has a null/blank `clientId` or uses a reserved origin
+     *   prefix, or if [responseEncryptionKey], [responseEncryptionKeyId], and [clientMetadata] are
+     *   inconsistent or unsupported.
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
     suspend fun generateRequest(
@@ -112,7 +121,9 @@ object OpenID4VP {
         responseUri: String?,
         dcqlQuery: JsonObject,
         jsonTransactionData: List<String> = emptyList(),
-        state: String? = null
+        state: String? = null,
+        clientMetadata: OpenID4VPClientMetadata? = null,
+        responseEncryptionKeyId: String? = null,
     ): JsonObject {
         when (responseMode) {
             ResponseMode.DC_API -> {
@@ -136,12 +147,61 @@ object OpenID4VP {
                 "clientId '$cid' uses a reserved origin prefix forbidden in OpenID4VP requests"
             }
         }
-        val responseEncryptionKeyJwk = responseEncryptionKey?.let {
-            it.toJwk(additionalClaims = buildJsonObject {
-                put("kid", "response-encryption-key")
-                put("alg", "ECDH-ES")
-                put("use", "enc")
-            })
+        require(responseEncryptionKeyId == null || responseEncryptionKeyId.isNotBlank()) {
+            "responseEncryptionKeyId must not be blank"
+        }
+        require(responseEncryptionKey != null || responseEncryptionKeyId == null) {
+            "responseEncryptionKeyId requires responseEncryptionKey"
+        }
+        if (responseEncryptionKey == null) {
+            require(clientMetadata == null || clientMetadata.jwks.isEmpty()) {
+                "clientMetadata.jwks must be empty when responseEncryptionKey is null"
+            }
+            require(clientMetadata == null || clientMetadata.encryptedResponseEncValuesSupported == null) {
+                "clientMetadata.encryptedResponseEncValuesSupported requires responseEncryptionKey"
+            }
+        }
+        val resolvedJwks = if (responseEncryptionKey != null) {
+            require(responseEncryptionKey.curve.supportsKeyAgreement) {
+                "responseEncryptionKey curve ${responseEncryptionKey.curve} does not support key agreement"
+            }
+            if (clientMetadata != null && clientMetadata.jwks.isNotEmpty()) {
+                val kidInJwks = clientMetadata.findKidForKey(responseEncryptionKey)
+                require(responseEncryptionKeyId == null || kidInJwks == responseEncryptionKeyId) {
+                    "responseEncryptionKeyId '$responseEncryptionKeyId' does not match kid '$kidInJwks' " +
+                        "in clientMetadata.jwks"
+                }
+                val selected = clientMetadata.selectEncryptionKey()
+                require(selected.publicKey == responseEncryptionKey) {
+                    "clientMetadata.jwks primary encryption key does not match responseEncryptionKey"
+                }
+                clientMetadata.jwks
+            } else {
+                val kid = responseEncryptionKeyId
+                    ?: responseEncryptionKey.toJwkThumbprint(Algorithm.SHA256).toByteArray().toBase64Url()
+                listOf(
+                    OpenID4VPClientMetadata.createEncryptionJwk(
+                        publicKey = responseEncryptionKey,
+                        kid = kid,
+                    )
+                )
+            }
+        } else {
+            emptyList()
+        }
+        val resolvedClientMetadata = OpenID4VPClientMetadata(
+            vpFormatsSupported = clientMetadata?.vpFormatsSupported
+                ?: OpenID4VPVpFormatsSupported.defaultFor(dcqlQuery),
+            jwks = resolvedJwks,
+            encryptedResponseEncValuesSupported = if (responseEncryptionKey != null) {
+                clientMetadata?.encryptedResponseEncValuesSupported
+                    ?: OpenID4VPClientMetadata.DEFAULT_ENCRYPTED_RESPONSE_ENC_VALUES
+            } else {
+                null
+            },
+        )
+        if (responseEncryptionKey != null) {
+            resolvedClientMetadata.resolvedAllowedEncAlgorithms()
         }
         val jsonBuildBlock: JsonObjectBuilder.() -> Unit = {
             put("response_type", "vp_token")
@@ -164,36 +224,7 @@ object OpenID4VP {
             put("dcql_query", dcqlQuery)
             put("nonce", nonce)
             state?.let { put("state", it) }
-            putJsonObject("client_metadata") {
-                // TODO: take parameters for all these
-                put("vp_formats_supported", buildJsonObject {
-                    putJsonObject("mso_mdoc") {
-                        putJsonArray("issuerauth_alg_values") {
-                            add(Algorithm.ESP256.coseAlgorithmIdentifier)
-                            add(Algorithm.ES256.coseAlgorithmIdentifier)
-                        }
-                        putJsonArray("deviceauth_alg_values") {
-                            add(Algorithm.ESP256.coseAlgorithmIdentifier)
-                            add(Algorithm.ES256.coseAlgorithmIdentifier)
-                        }
-                    }
-                    putJsonObject("dc+sd-jwt") {
-                        putJsonArray("sd-jwt_alg_values") {
-                            add(Algorithm.ESP256.joseAlgorithmIdentifier)
-                        }
-                        putJsonArray("kb-jwt_alg_values") {
-                            add(Algorithm.ESP256.joseAlgorithmIdentifier)
-                        }
-                    }
-                })
-                if (responseEncryptionKeyJwk != null) {
-                    putJsonObject("jwks") {
-                        putJsonArray("keys") {
-                            add(responseEncryptionKeyJwk)
-                        }
-                    }
-                }
-            }
+            put("client_metadata", resolvedClientMetadata.toJson())
             if (jsonTransactionData.isNotEmpty()) {
                 put("transaction_data", JsonArray(jsonTransactionData.map {
                     JsonPrimitive(it.encodeToByteArray().toBase64Url())
@@ -266,12 +297,15 @@ object OpenID4VP {
      * @param requestJwt optional signed request JWS (compact JWS or JWS JSON Serialization)
      *   attached to [PresentmentRequest.OpenID4VP.requestJwt] for developer inspection, or `null`
      *   for unsigned requests.
+     * @param jweCompressionLevel optional DEFLATE compression level (`1..9`) to apply when
+     *   encrypting the response as a JWE (`zip="DEF"`), or `null` for no compression (default).
      * @return the generated response according to OpenID4VP Section 8 Response.
      * @throws IllegalArgumentException if [request] or [requesterIdentities] violates OpenID4VP 1.0
      *   parameters for [expectedResponseMode], including invalid/mismatched `response_mode`,
      *   missing/forbidden/mismatched `response_uri` (including `https://` requirements and
      *   `x509_san_dns:` leaf certificate SAN matching), blank `origin` on DC API,
-     *   missing/invalid/non-matching `expected_origins`, or disallowed/unbound `client_id` prefixes.
+     *   missing/invalid/non-matching `expected_origins`, disallowed/unbound `client_id` prefixes,
+     *   invalid [jweCompressionLevel], or malformed/unsupported `client_metadata`.
      * @throws AuthenticationFailedException if user authentication failed or was canceled.
      * @throws FaceNotMatchedException if face matching failed or was canceled.
      * @throws PresentmentCanceledException if the user canceled in a consent prompt.
@@ -299,8 +333,13 @@ object OpenID4VP {
         onDocumentsInFocus: (documents: List<Document>) -> Unit = {},
         random: Random = Crypto.secureRandom,
         requestJwt: String? = null,
+        jweCompressionLevel: Int? = null,
     ): OpenID4VPResponse {
         Logger.dJson(TAG, "request", request)
+
+        require(jweCompressionLevel == null || jweCompressionLevel in 1..9) {
+            "jweCompressionLevel must be null or in 1..9, got $jweCompressionLevel"
+        }
 
         val nonce = requireStringClaim(request, "nonce")
         val responseModeText = requireStringClaim(request, "response_mode")
@@ -328,31 +367,25 @@ object OpenID4VP {
             responseMode = responseMode,
         )
 
+        val clientMetadata = request["client_metadata"]?.let { elem ->
+            val obj = elem as? JsonObject
+                ?: throw IllegalArgumentException("invalid_request: 'client_metadata' must be a JSON object")
+            OpenID4VPClientMetadata.fromJson(obj)
+        }
+
         // Get public key to encrypt response against...
         var reEncAlg: Algorithm = Algorithm.UNSET
         var reKid: String? = null
         val reReaderPublicKey: EcPublicKey? = when (responseModeText) {
             "dc_api", "direct_post" -> null
             "dc_api.jwt", "direct_post.jwt" -> {
-                val clientMetadata = request["client_metadata"]!!.jsonObject
-                val jwks = clientMetadata["jwks"]!!.jsonObject
-                val keys = jwks["keys"]!!.jsonArray
-                val jwk = keys[0].jsonObject
-                val encKey = EcPublicKey.fromJwk(jwk)
-                reKid = jwk["kid"]?.jsonPrimitive?.content
-                val alg = jwk["alg"]?.jsonPrimitive?.content
-                /* comment back when digital-credentials.dev have been fixed
-                if (alg == null) {
-                    throw IllegalStateException("alg not set on response encryption key")
+                require(clientMetadata != null) {
+                    "invalid_request: 'client_metadata' is required for response_mode '$responseModeText'"
                 }
-                if (alg != "ECDH-ES") {
-                    throw IllegalStateException("alg is '$alg' but only ECDH-ES is supported")
-                }
-
-                 */
-                // TODO: check encrypted_response_enc_values_supported
-                reEncAlg = Algorithm.A128GCM
-                encKey
+                val selectedKey = clientMetadata.selectEncryptionKey()
+                reKid = selectedKey.kid
+                reEncAlg = clientMetadata.selectResponseEncAlgorithm()
+                selectedKey.publicKey
             }
 
             else -> throw IllegalStateException("Unexpected response_mode $responseModeText")
@@ -407,6 +440,7 @@ object OpenID4VP {
                 requesterIdentities = requesterIdentities,
                 appId = appId,
                 origin = origin,
+                vpFormatsSupported = clientMetadata?.vpFormatsSupported,
             ).copy(
                 request = PresentmentRequest.OpenID4VP(
                     request = request,
@@ -431,16 +465,15 @@ object OpenID4VP {
         val keyUnlockDataProvider = mdocPresentmentAuthenticateUser(selection)
         val faceMatchedCredentials = mdocPerformFaceMatching(selection, source)
 
-        var usingZk = false
         val credentialsPresented = mutableSetOf<Credential>()
         try {
             withContext(keyUnlockDataProvider) {
                 selection.matches.forEach { match ->
                     match.source as PresentmentCredentialMatchSourceOpenID4VP
                     val requestIsForZk = match.source.credentialQuery.format == "mso_mdoc_zk"
-                    if (requestIsForZk) {
-                        usingZk = true
-                    }
+                    val mdocFormat = clientMetadata?.vpFormatsSupported?.mdocFormatFor(
+                        match.source.credentialQuery.format
+                    )
                     val credentialResponse = if (match.source.credentialQuery.mdocDocType != null) {
                         openID4VPMsoMdoc(
                             match = match,
@@ -452,6 +485,7 @@ object OpenID4VP {
                             responseUri = responseUri,
                             requestIsForZk = requestIsForZk,
                             faceMatchedCredentials = faceMatchedCredentials,
+                            mdocFormat = mdocFormat,
                         )
                     } else if (match.source.credentialQuery.vctValues != null) {
                         openID4VPSdJwt(
@@ -459,7 +493,8 @@ object OpenID4VP {
                             origin = origin,
                             clientId = clientId,
                             nonce = nonce,
-                            responseMode = responseMode
+                            responseMode = responseMode,
+                            sdJwtFormat = clientMetadata?.vpFormatsSupported?.sdJwtVc,
                         )
                     } else {
                         throw IllegalArgumentException("Expected ISO mdoc or IETF SD-JWT, got neither")
@@ -486,9 +521,6 @@ object OpenID4VP {
         }
         Logger.dJson(TAG, "vpToken", vpToken)
 
-        // If using ZKP the response will be huge so compression helps
-        val compressionLevel = if (usingZk) 9 else null
-
         val walletGeneratedNonce = random.nextBytes(16).toBase64Url()
         val response = if (reReaderPublicKey != null) {
             buildJsonObject {
@@ -501,7 +533,7 @@ object OpenID4VP {
                         apv = nonce.encodeToByteString(),
                         random = random,
                         kid = reKid,
-                        compressionLevel = compressionLevel
+                        compressionLevel = jweCompressionLevel
                     )
                 )
             }
@@ -539,6 +571,7 @@ object OpenID4VP {
         requestIsForZk: Boolean,
         faceMatchedCredentials: List<Credential> = emptyList(),
         onDocumentsInFocus: (documents: List<Document>) -> Unit = {},
+        mdocFormat: OpenID4VPVpFormatsSupported.MsoMdocFormat? = null,
     ): String {
         match.source as PresentmentCredentialMatchSourceOpenID4VP
         val requestedClaims = match.claims.keys.filterIsInstance<MdocRequestedClaim>()
@@ -616,12 +649,28 @@ object OpenID4VP {
         Logger.dCbor(TAG, "encodedSessionTranscript", encodedSessionTranscript)
 
         val mdocCredential = match.credential as MdocCredential
+        val deviceSignatureAlgorithm = if (mdocCredential is KeyBoundMdocCredential &&
+            mdocFormat?.deviceAuthAlgValues != null
+        ) {
+            val keyInfo = mdocCredential.secureArea.getKeyInfo(mdocCredential.alias)
+            OpenID4VPVpFormatsSupported.selectMdocDeviceSignatureAlgorithm(
+                keyAlgorithm = keyInfo.algorithm,
+                publicKey = keyInfo.publicKey,
+                allowedAlgIds = mdocFormat.deviceAuthAlgValues,
+            ) ?: throw IllegalStateException(
+                "Selected mdoc credential does not support any algorithm in deviceauth_alg_values " +
+                    "${mdocFormat.deviceAuthAlgValues}"
+            )
+        } else {
+            null
+        }
         val document = MdocDocument.fromPresentment(
             sessionTranscript = Cbor.decode(encodedSessionTranscript),
             credential = mdocCredential,
             requestedClaims = requestedClaims,
             deviceNamespaces = computeDeviceNamespaces(match, faceMatchedCredentials),
             iso18013AgeOverSubstitution = false,
+            deviceSignatureAlgorithm = deviceSignatureAlgorithm,
         )
         val deviceResponse = buildDeviceResponse(
             sessionTranscript = Cbor.decode(encodedSessionTranscript),
@@ -729,7 +778,8 @@ object OpenID4VP {
         origin: String?,
         clientId: String?,
         nonce: String,
-        responseMode: ResponseMode
+        responseMode: ResponseMode,
+        sdJwtFormat: OpenID4VPVpFormatsSupported.SdJwtVcFormat? = null,
     ): String {
         match.source as PresentmentCredentialMatchSourceOpenID4VP
         val sdjwtVcCredential = match.credential as SdJwtVcCredential
@@ -747,6 +797,17 @@ object OpenID4VP {
                 match.transactionData,
                 match.transactionUserInput
             )
+            val kbJwtAlgorithmHeader = sdJwtFormat?.kbJwtAlgValues?.let { allowedKbAlgs ->
+                val keyInfo = sdjwtVcCredential.secureArea.getKeyInfo(sdjwtVcCredential.alias)
+                OpenID4VPVpFormatsSupported.selectSdJwtKbAlgorithm(
+                    keyAlgorithm = keyInfo.algorithm,
+                    publicKey = keyInfo.publicKey,
+                    allowedAlgs = allowedKbAlgs,
+                ) ?: throw IllegalStateException(
+                    "Selected SD-JWT credential does not support any algorithm in kb-jwt_alg_values " +
+                        "$allowedKbAlgs"
+                )
+            }
             filteredSdJwt.present(
                 signingKey = AsymmetricKey.anonymous(
                     alias = sdjwtVcCredential.alias,
@@ -762,7 +823,8 @@ object OpenID4VP {
                     ResponseMode.DIRECT_POST -> clientId!!
                     ResponseMode.DC_API -> "origin:$origin"
                 },
-                creationTime = Clock.System.now()
+                creationTime = Clock.System.now(),
+                kbJwtAlgorithmHeader = kbJwtAlgorithmHeader,
             ) {
                 if (!match.transactionData.isEmpty()) {
                     for ((key, response) in transactionResponse) {

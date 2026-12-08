@@ -579,15 +579,15 @@ class DocumentStoreTestHarness {
         )
     }
 
-    private suspend fun addMdocCredentialWithData(
+    suspend fun addMdocCredentialWithData(
         document: Document,
         docType: String,
         issuerNamespaces: IssuerNamespaces,
-        signedAt: Instant,
-        validFrom: Instant,
-        validUntil: Instant,
-        dsKey: AsymmetricKey.X509Certified,
-        keyAuthorizedNamespaces: List<String>,
+        signedAt: Instant = this.signedAt,
+        validFrom: Instant = this.validFrom,
+        validUntil: Instant = this.validUntil,
+        dsKey: AsymmetricKey.X509Certified = this.dsKey,
+        keyAuthorizedNamespaces: List<String> = emptyList(),
         keyAuthorizedDataElements: Map<String, List<String>> = emptyMap(),
         createKeySettings: CreateKeySettings? = null,
         domain: String = "mdoc",
@@ -839,21 +839,22 @@ class DocumentStoreTestHarness {
         )
     }
 
-    private suspend fun addSdJwtVcCredentialWithData(
+    suspend fun addSdJwtVcCredentialWithData(
         document: Document,
         vct: String,
         identityAttributes: JsonObject,
-        signedAt: Instant,
-        validFrom: Instant,
-        validUntil: Instant,
-        dsKey: AsymmetricKey.X509Certified,
+        signedAt: Instant = this.signedAt,
+        validFrom: Instant = this.validFrom,
+        validUntil: Instant = this.validUntil,
+        dsKey: AsymmetricKey.X509Certified = this.dsKey,
         createKeySettings: CreateKeySettings? = null,
         otherVcts: List<String> = emptyList(),
+        domain: String = "sdjwt",
     ) {
         val credential = KeyBoundSdJwtVcCredential.create(
             document = document,
             asReplacementForIdentifier = null,
-            domain = "sdjwt",
+            domain = domain,
             secureArea = softwareSecureArea,
             vct = vct,
             createKeySettings = createKeySettings ?: SoftwareCreateKeySettings.Builder().build(),

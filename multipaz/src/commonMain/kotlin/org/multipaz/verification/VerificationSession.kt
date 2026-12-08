@@ -1,6 +1,7 @@
 package org.multipaz.verification
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -15,10 +16,12 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.annotation.CborSerializable
+import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.Hpke
 import org.multipaz.crypto.JsonWebEncryption
+import org.multipaz.openid.OpenID4VPClientMetadata
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
@@ -106,13 +109,24 @@ class VerificationSession(
      * Processes OpenID4VP response for URI scheme request.
      *
      * @param postedData decoded values for parameters posted to response endpoint.
+     * @param maxDecompressedSize maximum allowed size in bytes for a compressed JWE response
+     *   payload (`zip=DEF`). Defaults to [JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE].
+     * @param requireApv if `true`, requires encrypted JWE responses to include an `apv` header
+     *   matching the request `nonce`.
      * @return self-contained verifiable presentation record
      */
     suspend fun processOpenID4VPUriSchemeResponse(
-        postedData: Map<String, String>
+        postedData: Map<String, String>,
+        maxDecompressedSize: Int = JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE,
+        requireApv: Boolean = false,
     ): PresentmentRecord {
         val request = find<OpenID4VPUriSchemeRequest>()
-        return processOpenID4VPResponse(request, postedData)
+        return processOpenID4VPResponse(
+            request = request,
+            dcData = postedData,
+            maxDecompressedSize = maxDecompressedSize,
+            requireApv = requireApv,
+        )
     }
 
     /**
@@ -146,11 +160,17 @@ class VerificationSession(
      * response.
      *
      * @param dcResponse W3C DC API response as JSON object
+     * @param maxDecompressedSize maximum allowed size in bytes for a compressed JWE response
+     *   payload (`zip=DEF`). Defaults to [JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE].
+     * @param requireApv if `true`, requires encrypted OpenID4VP JWE responses to include an
+     *   `apv` header matching the request `nonce`.
      * @return [PresentmentRecord] object that can be used to verify the presentation and extract
      *   requested claim values
      */
     suspend fun processDcResponse(
         dcResponse: JsonObject,
+        maxDecompressedSize: Int = JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE,
+        requireApv: Boolean = false,
     ): PresentmentRecord {
         val protocol = (dcResponse["protocol"] as? JsonPrimitive)?.content
             ?: throw IllegalArgumentException("'protocol' is missing or invalid in DC API response")
@@ -160,7 +180,12 @@ class VerificationSession(
             "org-iso-mdoc" -> processDcIso18013Response(dcData)
             "openid4vp-v1-unsigned",
             "openid4vp-v1-signed",
-            "openid4vp-v1-multisigned" -> processDcOpenID4VPResponse(dcData, find<DcOpenID4VPRequest>())
+            "openid4vp-v1-multisigned" -> processDcOpenID4VPResponse(
+                dcData = dcData,
+                request = find<DcOpenID4VPRequest>(),
+                maxDecompressedSize = maxDecompressedSize,
+                requireApv = requireApv,
+            )
             else -> throw IllegalArgumentException("unknown protocol: '$protocol'")
         }
     }
@@ -353,14 +378,21 @@ class VerificationSession(
     private suspend fun processDcOpenID4VPResponse(
         dcData: JsonObject,
         request: OpenID4VPRequest,
+        maxDecompressedSize: Int = JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE,
+        requireApv: Boolean = false,
     ): PresentmentRecord {
-        return processOpenID4VPResponse(request, dcData.mapValues { (_, value) ->
-            if (value is JsonPrimitive) {
-                value.content
-            } else {
-                value.toString()
-            }
-        })
+        return processOpenID4VPResponse(
+            request = request,
+            dcData = dcData.mapValues { (_, value) ->
+                if (value is JsonPrimitive) {
+                    value.content
+                } else {
+                    value.toString()
+                }
+            },
+            maxDecompressedSize = maxDecompressedSize,
+            requireApv = requireApv,
+        )
     }
 
     private fun extractJsonRequest(request: OpenID4VPRequest): JsonObject {
@@ -381,26 +413,34 @@ class VerificationSession(
 
     private suspend fun processOpenID4VPResponse(
         request: OpenID4VPRequest,
-        dcData: Map<String, String>
+        dcData: Map<String, String>,
+        maxDecompressedSize: Int = JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE,
+        requireApv: Boolean = false,
     ): PresentmentRecord {
         val jsonRequest = extractJsonRequest(request)
         val nonceFromRequest = jsonRequest["nonce"]!!.jsonPrimitive.content
+        val clientMetadata = jsonRequest["client_metadata"]?.let { elem ->
+            val obj = elem as? JsonObject
+                ?: throw IllegalArgumentException("'client_metadata' in request must be a JSON object")
+            OpenID4VPClientMetadata.fromJson(obj)
+        }
         val responseEncryptionKey = request.responseEncryptionKey
         val vpToken = if (responseEncryptionKey != null) {
             val encryptedData = dcData["response"]
                 ?: throw InvalidRequestException("'response' parameter is missing")
             val decryptedResponse = JsonWebEncryption.decrypt(
-                encryptedData,
-                AsymmetricKey.anonymous(
+                encryptedJwt = encryptedData,
+                recipientKey = AsymmetricKey.anonymous(
                     privateKey = responseEncryptionKey,
                     algorithm = responseEncryptionKey.curve.defaultKeyAgreementAlgorithm
-                )
+                ),
+                maxDecompressedSize = maxDecompressedSize,
+                allowedEncAlgorithms = clientMetadata?.resolvedAllowedEncAlgorithms()
+                    ?: setOf(Algorithm.A128GCM),
+                expectedKid = clientMetadata?.findKidForKey(responseEncryptionKey.publicKey),
+                expectedApv = nonceFromRequest.encodeToByteString(),
+                requireApv = requireApv,
             ).jsonObject
-            JsonWebEncryption.extractProtectedHeaderApvBytes(encryptedData)?.let { apvBytes ->
-                require(apvBytes.toByteArray().contentEquals(nonceFromRequest.encodeToByteArray())) {
-                    "JWE 'apv' does not match expected nonce"
-                }
-            }
             decryptedResponse["vp_token"]?.toString()
                 ?: throw IllegalArgumentException("'vp_token' is missing or invalid")
         } else {
