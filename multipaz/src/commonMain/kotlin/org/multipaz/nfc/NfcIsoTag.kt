@@ -73,6 +73,19 @@ abstract class NfcIsoTag {
     abstract suspend fun close()
 
     /**
+     * Closes the tag and releases all resources, reporting that the interaction failed.
+     *
+     * On platforms where the operating system draws the scanning dialog, such as iOS, the dialog is
+     * dismissed showing [errorMessage] with an error indication instead of a success indication. On
+     * other platforms this is the same as [close].
+     *
+     * @param errorMessage the message to show in the dialog.
+     */
+    open suspend fun close(errorMessage: String) {
+        close()
+    }
+
+    /**
      * Updates the message in the Scan NFC dialog
      *
      * @param message the new message to show.

@@ -29,6 +29,7 @@ internal class NfcIsoTagIos(
         get() = 0xfeff
 
     internal var closeCalled = false
+    internal var closeErrorMessage: String? = null
     internal var invalidateSessionOnClose = false
 
     override suspend fun close() {
@@ -39,6 +40,18 @@ internal class NfcIsoTagIos(
         if (invalidateSessionOnClose) {
             Logger.i(TAG, "close: Invalidating session")
             session.invalidateSession()
+        }
+    }
+
+    override suspend fun close(errorMessage: String) {
+        if (closeCalled) {
+            return
+        }
+        closeCalled = true
+        closeErrorMessage = errorMessage
+        if (invalidateSessionOnClose) {
+            Logger.i(TAG, "close: Invalidating session with error message")
+            session.invalidateSessionWithErrorMessage(errorMessage)
         }
     }
 
