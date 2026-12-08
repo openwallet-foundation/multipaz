@@ -1,45 +1,30 @@
 package org.multipaz.openid
 
-import io.ktor.http.Parameters
 import io.ktor.http.URLProtocol
-import io.ktor.http.formUrlEncode
 import io.ktor.http.parseUrl
+import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.decodeToString
-import kotlin.time.Clock
-import kotlinx.io.bytestring.encodeToByteString
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
-import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
-import org.multipaz.cbor.Simple
-import org.multipaz.cbor.addCborArray
-import org.multipaz.cbor.buildCborArray
 import org.multipaz.credential.Credential
 import org.multipaz.credential.SecureAreaBoundCredential
 import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPublicKey
-import org.multipaz.crypto.JsonWebEncryption
-import org.multipaz.crypto.JsonWebSignature
-import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.document.Document
+import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.TransactionUserInput
 import org.multipaz.eventlogger.EventPresentmentData
-import org.multipaz.webtoken.buildJwt
 import org.multipaz.mdoc.credential.KeyBoundMdocCredential
 import org.multipaz.mdoc.credential.MdocCredential
 import org.multipaz.mdoc.response.DeviceResponse
@@ -48,15 +33,19 @@ import org.multipaz.mdoc.response.buildDeviceResponse
 import org.multipaz.mdoc.zkp.ZkSystem
 import org.multipaz.mdoc.zkp.ZkSystemSpec
 import org.multipaz.openid.dcql.DcqlCredentialQueryException
-import kotlinx.coroutines.withContext
 import org.multipaz.openid.dcql.DcqlQuery
+import org.multipaz.openid.vp.AuthorizationRequest
+import org.multipaz.openid.vp.AuthorizationResponse
+import org.multipaz.openid.vp.VpToken
+import org.multipaz.openid.vp.buildAuthorizationRequest
+import org.multipaz.openid.vp.buildVpToken
+import org.multipaz.openid.vp.computeOpenID4VPSessionTranscript
 import org.multipaz.presentment.AuthenticationFailedException
 import org.multipaz.presentment.FaceNotMatchedException
 import org.multipaz.presentment.PresentmentCanceledException
 import org.multipaz.presentment.PresentmentCannotSatisfyRequestException
 import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.PresentmentCredentialMatchSourceOpenID4VP
-import org.multipaz.presentment.PresentmentData
 import org.multipaz.presentment.PresentmentRequest
 import org.multipaz.presentment.PresentmentSource
 import org.multipaz.presentment.PresentmentUnlockReason
@@ -75,14 +64,13 @@ import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
 import org.multipaz.securearea.KeyLockedException
 import org.multipaz.util.Logger
-import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toNumericDateInstant
 import org.multipaz.verification.VerifierIdentity
-import org.multipaz.webtoken.buildMultisignedJwt
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.random.Random
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
@@ -97,7 +85,6 @@ object OpenID4VP {
     const val DEFAULT_REQUEST_OBJECT_AUDIENCE: String = "https://self-issued.me/v2"
 
     private val MAX_REQUEST_CLOCK_SKEW: Duration = 5.minutes
-    private val SCHEME_REGEX = Regex("^[A-Za-z][A-Za-z0-9+.-]*$")
 
     enum class ResponseMode {
         DIRECT_POST,
@@ -171,171 +158,38 @@ object OpenID4VP {
         audience: String? = DEFAULT_REQUEST_OBJECT_AUDIENCE,
         walletNonce: String? = null,
     ): JsonObject {
-        when (responseMode) {
-            ResponseMode.DC_API -> {
-                require(responseUri == null) { "responseUri must be null for DC_API response mode" }
-                if (expectedOrigins != null) {
-                    require(verifierIdentities.isNotEmpty()) {
-                        "expectedOrigins is only supported for signed DC_API requests"
-                    }
-                    require(expectedOrigins.isNotEmpty()) {
-                        "expectedOrigins must not be empty"
-                    }
-                    require(expectedOrigins.all { it.isNotBlank() }) {
-                        "expectedOrigins entries must not be blank"
-                    }
-                } else if (verifierIdentities.isNotEmpty()) {
-                    require(origin.isNotBlank()) { "origin must be non-blank for signed DC_API requests" }
-                }
-            }
-            ResponseMode.DIRECT_POST -> {
-                require(expectedOrigins == null) {
-                    "expectedOrigins is only supported for signed DC_API requests"
-                }
-                require(!responseUri.isNullOrBlank()) {
-                    "responseUri must be non-blank for DIRECT_POST response mode"
-                }
-            }
-        }
-        require(expiresIn == null || expiresIn > Duration.ZERO) {
-            "expiresIn must be positive"
-        }
-        require(audience == null || audience.isNotBlank()) {
-            "audience must not be blank"
-        }
-        if (walletNonce != null) {
-            require(walletNonce.isNotBlank()) { "walletNonce must not be blank" }
-            require(verifierIdentities.isNotEmpty()) {
-                "walletNonce is only supported for signed OpenID4VP requests"
-            }
-        }
-        for (identity in verifierIdentities) {
-            val cid = identity.clientId
-            require(!cid.isNullOrBlank()) {
-                "clientId must be non-blank for signed OpenID4VP requests"
-            }
-            require(!cid.startsWith("origin:") && !cid.startsWith("web-origin:")) {
-                "clientId '$cid' uses a reserved origin prefix forbidden in OpenID4VP requests"
-            }
-        }
-        require(responseEncryptionKeyId == null || responseEncryptionKeyId.isNotBlank()) {
-            "responseEncryptionKeyId must not be blank"
-        }
-        require(responseEncryptionKey != null || responseEncryptionKeyId == null) {
-            "responseEncryptionKeyId requires responseEncryptionKey"
-        }
-        if (responseEncryptionKey == null) {
-            require(clientMetadata == null || clientMetadata.jwks.isEmpty()) {
-                "clientMetadata.jwks must be empty when responseEncryptionKey is null"
-            }
-            require(clientMetadata == null || clientMetadata.encryptedResponseEncValuesSupported == null) {
-                "clientMetadata.encryptedResponseEncValuesSupported requires responseEncryptionKey"
-            }
-        }
-        val resolvedJwks = if (responseEncryptionKey != null) {
-            require(responseEncryptionKey.curve.supportsKeyAgreement) {
-                "responseEncryptionKey curve ${responseEncryptionKey.curve} does not support key agreement"
-            }
-            if (clientMetadata != null && clientMetadata.jwks.isNotEmpty()) {
-                val kidInJwks = clientMetadata.findKidForKey(responseEncryptionKey)
-                require(responseEncryptionKeyId == null || kidInJwks == responseEncryptionKeyId) {
-                    "responseEncryptionKeyId '$responseEncryptionKeyId' does not match kid '$kidInJwks' " +
-                        "in clientMetadata.jwks"
-                }
-                val selected = clientMetadata.selectEncryptionKey()
-                require(selected.publicKey == responseEncryptionKey) {
-                    "clientMetadata.jwks primary encryption key does not match responseEncryptionKey"
-                }
-                clientMetadata.jwks
+        val authResponseMode = when (responseMode) {
+            ResponseMode.DC_API -> if (responseEncryptionKey != null) {
+                AuthorizationRequest.ResponseMode.DC_API_JWT
             } else {
-                val kid = responseEncryptionKeyId
-                    ?: responseEncryptionKey.toJwkThumbprint(Algorithm.SHA256).toByteArray().toBase64Url()
-                listOf(
-                    OpenID4VPClientMetadata.createEncryptionJwk(
-                        publicKey = responseEncryptionKey,
-                        kid = kid,
-                    )
-                )
+                AuthorizationRequest.ResponseMode.DC_API
             }
-        } else {
-            emptyList()
-        }
-        val resolvedClientMetadata = OpenID4VPClientMetadata(
-            vpFormatsSupported = clientMetadata?.vpFormatsSupported
-                ?: OpenID4VPVpFormatsSupported.defaultFor(dcqlQuery),
-            jwks = resolvedJwks,
-            encryptedResponseEncValuesSupported = if (responseEncryptionKey != null) {
-                clientMetadata?.encryptedResponseEncValuesSupported
-                    ?: OpenID4VPClientMetadata.DEFAULT_ENCRYPTED_RESPONSE_ENC_VALUES
+            ResponseMode.DIRECT_POST -> if (responseEncryptionKey != null) {
+                AuthorizationRequest.ResponseMode.DIRECT_POST_JWT
             } else {
-                null
-            },
-        )
-        if (responseEncryptionKey != null) {
-            resolvedClientMetadata.resolvedAllowedEncAlgorithms()
-        }
-        val jsonBuildBlock: JsonObjectBuilder.() -> Unit = {
-            put("response_type", "vp_token")
-            put("response_mode",
-                when (responseMode) {
-                    ResponseMode.DC_API -> if (responseEncryptionKey != null) "dc_api.jwt" else "dc_api"
-                    ResponseMode.DIRECT_POST -> if (responseEncryptionKey != null) "direct_post.jwt" else "direct_post"
-                }
-            )
-            responseUri?.let { put("response_uri", it)}
-            if (verifierIdentities.size == 1) {
-                // for multisign request, client_id goes into the header instead
-                put("client_id", verifierIdentities.first().clientId!!)
-            }
-            if (verifierIdentities.isNotEmpty() && responseMode == ResponseMode.DC_API) {
-                putJsonArray("expected_origins") {
-                    for (expectedOrigin in (expectedOrigins ?: listOf(origin))) {
-                        add(expectedOrigin)
-                    }
-                }
-            }
-            if (verifierIdentities.isNotEmpty()) {
-                audience?.let { put("aud", it) }
-                walletNonce?.let { put("wallet_nonce", it) }
-            }
-            put("dcql_query", dcqlQuery)
-            put("nonce", nonce)
-            state?.let { put("state", it) }
-            put("client_metadata", resolvedClientMetadata.toJson())
-            if (jsonTransactionData.isNotEmpty()) {
-                put("transaction_data", JsonArray(jsonTransactionData.map {
-                    JsonPrimitive(it.encodeToByteArray().toBase64Url())
-                }))
+                AuthorizationRequest.ResponseMode.DIRECT_POST
             }
         }
-
-        return if (verifierIdentities.isEmpty()) {
-            // unsigned request
-            buildJsonObject {
-                jsonBuildBlock()
+        return buildAuthorizationRequest(
+            responseMode = authResponseMode,
+            nonce = nonce,
+            dcqlQuery = DcqlQuery.fromJson(dcqlQuery),
+        ) {
+            this.origin = origin
+            this.expectedOrigins = expectedOrigins
+            this.responseUri = responseUri
+            this.state = state
+            this.responseEncryptionKey = responseEncryptionKey
+            this.responseEncryptionKeyId = responseEncryptionKeyId
+            this.clientMetadata = clientMetadata
+            this.expiresIn = expiresIn
+            this.audience = audience
+            this.walletNonce = walletNonce
+            addVerifierIdentities(verifierIdentities)
+            for (tx in jsonTransactionData) {
+                addTransactionData(tx)
             }
-        } else if (verifierIdentities.size == 1) {
-            // single signature, compact serialization
-            buildJsonObject {
-                put(
-                    "request", buildJwt(
-                        key = verifierIdentities.first().key,
-                        type = "oauth-authz-req+jwt",
-                        expiresIn = expiresIn,
-                        builderAction = jsonBuildBlock,
-                    )
-                )
-            }
-        } else {
-            // multisigned request
-            buildMultisignedJwt(
-                keys = verifierIdentities.map { it.key },
-                type = "oauth-authz-req+jwt",
-                expiresIn = expiresIn,
-                builderAction = jsonBuildBlock,
-                header = { index -> put("client_id", verifierIdentities[index].clientId!!) }
-            )
-        }
+        }.toDcApiData()
     }
 
     /**
@@ -351,7 +205,115 @@ object OpenID4VP {
         val vpToken: JsonObject,
         val eventData: EventPresentmentData,
         val state: String?,
+    ) {
+        /**
+         * Converts this response payload into a typed [org.multipaz.openid.vp.AuthorizationResponse.Success].
+         *
+         * @throws IllegalArgumentException if [vpToken] or [state] is malformed.
+         */
+        @Throws(IllegalArgumentException::class)
+        fun toAuthorizationResponse(): AuthorizationResponse.Success {
+            val vpTokenObj = vpToken["vp_token"] as? JsonObject
+                ?: throw IllegalArgumentException("Missing or invalid 'vp_token' in OpenID4VPResponse")
+            return AuthorizationResponse.Success(
+                vpToken = VpToken.fromJson(vpTokenObj),
+                state = state,
+            )
+        }
+    }
+
+    /**
+     * Generates an OpenID4VP 1.0 response from a typed [AuthorizationRequest].
+     *
+     * Signed or multisigned [authorizationRequest] instances must have already had
+     * [AuthorizationRequest.verifySignatures] called before invoking this method; otherwise
+     * [IllegalStateException] is thrown before consent.
+     *
+     * @param preselectedDocuments documents preselected earlier (e.g. OS credential picker) or empty.
+     * @param source object for application to provide data and policy.
+     * @param appId local application identifier, or `null`.
+     * @param origin requester origin, or `null` if not known.
+     * @param authorizationRequest parsed and verified [AuthorizationRequest].
+     * @param expectedResponseMode response mode permitted by the transport over which
+     *   [authorizationRequest] arrived.
+     * @param onDocumentsInFocus called with the documents currently selected for the user.
+     * @param random source of randomness used for response encryption nonce generation.
+     * @param jweCompressionLevel optional DEFLATE compression level (`1..9`) when encrypting as JWE.
+     * @return the generated [OpenID4VPResponse].
+     * @throws IllegalArgumentException if [authorizationRequest], origin binding, or `client_metadata`
+     *   violates OpenID4VP 1.0 requirements for [expectedResponseMode].
+     * @throws IllegalStateException if signatures on a signed [authorizationRequest] have not been
+     *   verified via [AuthorizationRequest.verifySignatures], or if `transaction_data` cannot be
+     *   processed by [source]'s `documentTypeRepository`.
+     * @throws AuthenticationFailedException if user authentication failed or was canceled.
+     * @throws FaceNotMatchedException if face matching failed or was canceled.
+     * @throws PresentmentCanceledException if the user canceled in a consent prompt.
+     * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
+     */
+    @Throws(
+        AuthenticationFailedException::class,
+        CancellationException::class,
+        Exception::class,
+        IllegalArgumentException::class,
+        IllegalStateException::class,
+        PresentmentCanceledException::class,
+        PresentmentCannotSatisfyRequestException::class,
+        FaceNotMatchedException::class
     )
+    suspend fun generateResponse(
+        preselectedDocuments: List<Document>,
+        source: PresentmentSource,
+        appId: String?,
+        origin: String?,
+        authorizationRequest: AuthorizationRequest,
+        expectedResponseMode: ResponseMode,
+        onDocumentsInFocus: (documents: List<Document>) -> Unit = {},
+        random: Random = Crypto.secureRandom,
+        jweCompressionLevel: Int? = null,
+    ): OpenID4VPResponse {
+        require(jweCompressionLevel == null || jweCompressionLevel in 1..9) {
+            "jweCompressionLevel must be null or in 1..9, got $jweCompressionLevel"
+        }
+        val actualResponseMode = authorizationRequest.responseMode.toOpenID4VPResponseMode()
+        require(actualResponseMode == expectedResponseMode) {
+            "invalid_request: response_mode '${authorizationRequest.responseMode.wireValue}' is not " +
+                "allowed for $expectedResponseMode"
+        }
+        // Fails closed with IllegalStateException if signed request has not been verified yet.
+        val requesterIdentities = authorizationRequest.requesterIdentities
+        if (actualResponseMode == ResponseMode.DC_API) {
+            authorizationRequest.validateOrigin(origin)
+        }
+        if (actualResponseMode == ResponseMode.DIRECT_POST) {
+            require(!authorizationRequest.isMultisigned) {
+                "invalid_request: multisigned requests are not supported for direct_post"
+            }
+            require(requesterIdentities.isNotEmpty()) {
+                "invalid_request: signed requester identity is required for DIRECT_POST response mode"
+            }
+        }
+        if (requesterIdentities.isNotEmpty()) {
+            authorizationRequest.validateRequestObjectClaims()
+        }
+        val rawRequestJson = authorizationRequest.rawClaimsJson ?: authorizationRequest.toJson()
+        val encParams = authorizationRequest.resolveResponseEncryptionParameters()
+        return generateResponseInternal(
+            preselectedDocuments = preselectedDocuments,
+            source = source,
+            appId = appId,
+            origin = origin,
+            authorizationRequest = authorizationRequest,
+            rawRequestJson = rawRequestJson,
+            validatedIdentities = requesterIdentities,
+            responseMode = actualResponseMode,
+            reReaderPublicKey = encParams?.publicKey,
+            reKid = encParams?.kid,
+            reEncAlg = encParams?.encAlgorithm ?: Algorithm.UNSET,
+            onDocumentsInFocus = onDocumentsInFocus,
+            random = random,
+            jweCompressionLevel = jweCompressionLevel,
+        )
+    }
 
     /**
      * Generates an OpenID4VP 1.0 response.
@@ -419,8 +381,6 @@ object OpenID4VP {
         requestJwt: String? = null,
         jweCompressionLevel: Int? = null,
     ): OpenID4VPResponse {
-        Logger.dJson(TAG, "request", request)
-
         require(jweCompressionLevel == null || jweCompressionLevel in 1..9) {
             "jweCompressionLevel must be null or in 1..9, got $jweCompressionLevel"
         }
@@ -429,20 +389,8 @@ object OpenID4VP {
         require(responseType == "vp_token") {
             "invalid_request: unsupported response_type '$responseType'"
         }
-        val nonce = requireStringClaim(request, "nonce")
         val responseModeText = requireStringClaim(request, "response_mode")
-        val state = request["state"]?.let { elem ->
-            val prim = elem as? JsonPrimitive
-            require(prim != null && prim.isString && prim.content.isNotEmpty()) {
-                "invalid_request: 'state' must be a non-empty string"
-            }
-            prim.content
-        }
-
-        // TODO: when we're done implementing all the features, read through spec and make sure we check
-        //   each and every parameter and throw helpful errors.
-
-        val (responseUri, responseMode) = validateResponseModeAndUri(
+        val (_, responseMode) = validateResponseModeAndUri(
             request = request,
             responseModeText = responseModeText,
             expectedResponseMode = expectedResponseMode,
@@ -450,7 +398,6 @@ object OpenID4VP {
         require(!request.containsKey("redirect_uri")) {
             "invalid_request: 'redirect_uri' must not be present for response_mode '$responseModeText'"
         }
-        // TODO: in the future, maybe flat out reject requests that doesn't use encrypted response
 
         if (responseMode == ResponseMode.DC_API) {
             validateDcApiOriginBinding(
@@ -459,79 +406,94 @@ object OpenID4VP {
                 requesterIdentities = requesterIdentities,
             )
         }
-        validateRequesterIdentities(
+        val validatedIdentities = validateRequesterIdentities(
             request = request,
             requesterIdentities = requesterIdentities,
             responseMode = responseMode,
         )
-        if (requesterIdentities.isNotEmpty()) {
+        if (validatedIdentities.isNotEmpty()) {
             validateRequestObjectClaims(request)
         }
 
-        val clientMetadata = request["client_metadata"]?.let { elem ->
-            val obj = elem as? JsonObject
-                ?: throw IllegalArgumentException("invalid_request: 'client_metadata' must be a JSON object")
-            OpenID4VPClientMetadata.fromJson(obj)
+        val authRequest = AuthorizationRequest.fromJson(request)
+        val encParams = authRequest.resolveResponseEncryptionParameters()
+        return generateResponseInternal(
+            preselectedDocuments = preselectedDocuments,
+            source = source,
+            appId = appId,
+            origin = origin,
+            authorizationRequest = authRequest,
+            rawRequestJson = request,
+            validatedIdentities = validatedIdentities,
+            responseMode = responseMode,
+            reReaderPublicKey = encParams?.publicKey,
+            reKid = encParams?.kid,
+            reEncAlg = encParams?.encAlgorithm ?: Algorithm.UNSET,
+            onDocumentsInFocus = onDocumentsInFocus,
+            random = random,
+            jweCompressionLevel = jweCompressionLevel,
+            requestJwtOverride = requestJwt,
+        )
+    }
+
+    private fun resolveTransactionDataForPresentment(
+        authorizationRequest: AuthorizationRequest,
+        source: PresentmentSource,
+    ): Map<String, List<TransactionData<*>>> {
+        if (authorizationRequest.transactionData.isEmpty()) {
+            return emptyMap()
         }
-
-        // Get public key to encrypt response against...
-        var reEncAlg: Algorithm = Algorithm.UNSET
-        var reKid: String? = null
-        val reReaderPublicKey: EcPublicKey? = when (responseModeText) {
-            "dc_api", "direct_post" -> null
-            "dc_api.jwt", "direct_post.jwt" -> {
-                require(clientMetadata != null) {
-                    "invalid_request: 'client_metadata' is required for response_mode '$responseModeText'"
-                }
-                val selectedKey = clientMetadata.selectEncryptionKey()
-                reKid = selectedKey.kid
-                reEncAlg = clientMetadata.selectResponseEncAlgorithm()
-                selectedKey.publicKey
-            }
-
-            else -> throw IllegalStateException("Unexpected response_mode $responseModeText")
+        val parsed = try {
+            source.documentTypeRepository.parseJsonTransactions(authorizationRequest.transactionData)
+        } catch (err: IllegalArgumentException) {
+            throw IllegalStateException("Problem processing transaction(s)", err)
         }
+        val credentialQueryIds = authorizationRequest.dcqlQuery.credentialQueries.map { it.id }.toSet()
+        for (credId in parsed.keys) {
+            require(credId in credentialQueryIds) {
+                "invalid_request: transaction_data credential_id '$credId' does not match any " +
+                    "DCQL credential query"
+            }
+        }
+        try {
+            requireSingleHashAlgorithmForSdJwtQueries(parsed, authorizationRequest.dcqlQuery)
+        } catch (err: IllegalArgumentException) {
+            throw IllegalStateException("Problem processing transaction(s)", err)
+        }
+        return parsed
+    }
 
-        val vpTokens = mutableMapOf<String, MutableList<String>>()
-        val dcqlQueryObj = request["dcql_query"] as? JsonObject
-            ?: throw IllegalArgumentException("invalid_request: missing or invalid 'dcql_query'")
-        val dcqlQuery = DcqlQuery.fromJson(dcqlQueryObj)
-        val credentialQueryIds = dcqlQuery.credentialQueries.map { it.id }.toSet()
-        val transactionDataMap = request["transaction_data"]?.let { list ->
-            require(list is JsonArray && list.isNotEmpty()) {
-                "invalid_request: 'transaction_data' must be a non-empty JSON array"
-            }
-            val encodedItems = list.map { entry ->
-                val prim = entry as? JsonPrimitive
-                require(prim != null && prim.isString && prim.content.isNotEmpty()) {
-                    "invalid_request: 'transaction_data' entries must be non-empty strings"
-                }
-                prim.content
-            }
-            val parsed = try {
-                source.documentTypeRepository.parseJsonTransactions(encodedItems)
-            } catch (err: IllegalArgumentException) {
-                throw IllegalStateException("Problem processing transaction(s)", err)
-            }
-            for (credId in parsed.keys) {
-                require(credId in credentialQueryIds) {
-                    "invalid_request: transaction_data credential_id '$credId' does not match any " +
-                        "DCQL credential query"
-                }
-            }
-            try {
-                requireSingleHashAlgorithmForSdJwtQueries(parsed, dcqlQuery)
-            } catch (err: IllegalArgumentException) {
-                throw IllegalStateException("Problem processing transaction(s)", err)
-            }
-            parsed
-        } ?: emptyMap()
+    @OptIn(ExperimentalEncodingApi::class)
+    private suspend fun generateResponseInternal(
+        preselectedDocuments: List<Document>,
+        source: PresentmentSource,
+        appId: String?,
+        origin: String?,
+        authorizationRequest: AuthorizationRequest,
+        rawRequestJson: JsonObject,
+        validatedIdentities: List<OpenID4VPRequesterIdentity>,
+        responseMode: ResponseMode,
+        reReaderPublicKey: EcPublicKey?,
+        reKid: String?,
+        reEncAlg: Algorithm,
+        onDocumentsInFocus: (documents: List<Document>) -> Unit,
+        random: Random,
+        jweCompressionLevel: Int?,
+        requestJwtOverride: String? = authorizationRequest.requestJwt,
+    ): OpenID4VPResponse {
+        Logger.dJson(TAG, "request", rawRequestJson)
+        val nonce = authorizationRequest.nonce
+        val state = authorizationRequest.state
+        val responseUri = authorizationRequest.responseUri
+        val clientMetadata = authorizationRequest.clientMetadata
+        val dcqlQuery = authorizationRequest.dcqlQuery
+        val transactionDataMap = resolveTransactionDataForPresentment(authorizationRequest, source)
+
         val requester = Requester(
-            requesterIdentities = requesterIdentities,
+            requesterIdentities = validatedIdentities,
             appId = appId,
             origin = origin
         )
-
         val trustedRequesterIdentity = source.resolveTrust(requester)
 
         // For unsigned requests, we must ignore client_id as per OpenID4VP 1.0 Appendix A.2:
@@ -539,12 +501,12 @@ object OpenID4VP {
         //   The client_id parameter MUST be omitted in unsigned requests defined in Appendix A.3.1.
         //   The Wallet MUST ignore any client_id parameter that is present in an unsigned request.
         val activeIdentity = (trustedRequesterIdentity?.identity as? OpenID4VPRequesterIdentity)
-            ?: (requester.requesterIdentities.firstOrNull() as? OpenID4VPRequesterIdentity)
+            ?: validatedIdentities.firstOrNull()
         val clientId: String? = activeIdentity?.clientId
-        if (clientId == null && request.containsKey("client_id")) {
+        if (clientId == null && rawRequestJson.containsKey("client_id")) {
             Logger.w(
                 TAG,
-                "Ignoring client_id value of ${request["client_id"]} for an unsigned request"
+                "Ignoring client_id value of ${rawRequestJson["client_id"]} for an unsigned request"
             )
         }
         validateResponseUri(
@@ -558,14 +520,14 @@ object OpenID4VP {
             dcqlQuery.execute(
                 presentmentSource = source,
                 transactionDataMap = transactionDataMap,
-                requesterIdentities = requesterIdentities,
+                requesterIdentities = validatedIdentities,
                 appId = appId,
                 origin = origin,
                 vpFormatsSupported = clientMetadata?.vpFormatsSupported,
             ).copy(
                 request = PresentmentRequest.OpenID4VP(
-                    request = request,
-                    requestJwt = requestJwt,
+                    request = rawRequestJson,
+                    requestJwt = requestJwtOverride,
                 )
             )
         } catch (e: DcqlCredentialQueryException) {
@@ -578,86 +540,71 @@ object OpenID4VP {
             presentmentData = presentmentData,
             preselectedDocuments = preselectedDocuments,
             onDocumentsInFocus = onDocumentsInFocus
-        )
-        if (selection == null) {
-            throw PresentmentCanceledException("User canceled at document selection time")
-        }
+        ) ?: throw PresentmentCanceledException("User canceled at document selection time")
 
         val keyUnlockDataProvider = mdocPresentmentAuthenticateUser(selection)
         val faceMatchedCredentials = mdocPerformFaceMatching(selection, source)
 
-        val credentialsPresented = mutableSetOf<Credential>()
-        try {
+        val vpToken = try {
             withContext(keyUnlockDataProvider) {
-                selection.matches.forEach { match ->
-                    match.source as PresentmentCredentialMatchSourceOpenID4VP
-                    val requestIsForZk = match.source.credentialQuery.format == "mso_mdoc_zk"
-                    val mdocFormat = clientMetadata?.vpFormatsSupported?.mdocFormatFor(
-                        match.source.credentialQuery.format
-                    )
-                    val credentialResponse = if (match.source.credentialQuery.mdocDocType != null) {
-                        openID4VPMsoMdoc(
-                            match = match,
-                            source = source,
-                            origin = origin,
-                            clientId = clientId,
-                            nonce = nonce,
-                            reReaderPublicKey = reReaderPublicKey,
-                            responseUri = responseUri,
-                            requestIsForZk = requestIsForZk,
-                            faceMatchedCredentials = faceMatchedCredentials,
-                            mdocFormat = mdocFormat,
+                buildVpToken {
+                    selection.matches.forEach { match ->
+                        match.source as PresentmentCredentialMatchSourceOpenID4VP
+                        val requestIsForZk = match.source.credentialQuery.format == "mso_mdoc_zk"
+                        val mdocFormat = clientMetadata?.vpFormatsSupported?.mdocFormatFor(
+                            match.source.credentialQuery.format
                         )
-                    } else if (match.source.credentialQuery.vctValues != null) {
-                        openID4VPSdJwt(
-                            match = match,
-                            origin = origin,
-                            clientId = clientId,
-                            nonce = nonce,
-                            responseMode = responseMode,
-                            sdJwtFormat = clientMetadata?.vpFormatsSupported?.sdJwtVc,
-                        )
-                    } else {
-                        throw IllegalArgumentException("Expected ISO mdoc or IETF SD-JWT, got neither")
+                        val credentialResponse = if (match.source.credentialQuery.mdocDocType != null) {
+                            openID4VPMsoMdoc(
+                                match = match,
+                                source = source,
+                                origin = origin,
+                                clientId = clientId,
+                                nonce = nonce,
+                                reReaderPublicKey = reReaderPublicKey,
+                                responseUri = responseUri,
+                                requestIsForZk = requestIsForZk,
+                                faceMatchedCredentials = faceMatchedCredentials,
+                                mdocFormat = mdocFormat,
+                            )
+                        } else if (match.source.credentialQuery.vctValues != null) {
+                            openID4VPSdJwt(
+                                match = match,
+                                origin = origin,
+                                clientId = clientId,
+                                nonce = nonce,
+                                responseMode = responseMode,
+                                sdJwtFormat = clientMetadata?.vpFormatsSupported?.sdJwtVc,
+                            )
+                        } else {
+                            throw IllegalArgumentException("Expected ISO mdoc or IETF SD-JWT, got neither")
+                        }
+                        addPresentation(match.source.credentialQuery.id, credentialResponse)
                     }
-                    vpTokens.getOrPut(match.source.credentialQuery.id) { mutableListOf() }.add(credentialResponse)
-                    credentialsPresented.add(match.credential)
                 }
             }
         } catch (e: KeyLockedException) {
             throw AuthenticationFailedException("User authentication failed", e)
         }
 
-        val vpToken = buildJsonObject {
-            putJsonObject("vp_token") {
-                for ((dcqlId, responses) in vpTokens) {
-                    putJsonArray(dcqlId) {
-                        responses.forEach { add(it) }
-                    }
-                }
-            }
-            state?.let { put("state", it) }
-        }
-        Logger.dJson(TAG, "vpToken", vpToken)
+        val authResponse = AuthorizationResponse.Success(
+            vpToken = vpToken,
+            state = state,
+        )
+        val vpTokenEnvelopeJson = authResponse.toJson()
+        Logger.dJson(TAG, "vpToken", vpTokenEnvelopeJson)
 
-        val walletGeneratedNonce = random.nextBytes(16).toBase64Url()
         val response = if (reReaderPublicKey != null) {
-            buildJsonObject {
-                put("response",
-                    JsonWebEncryption.encrypt(
-                        claimsSet = vpToken.jsonObject,
-                        recipientPublicKey = reReaderPublicKey,
-                        encAlg = reEncAlg,
-                        apu = walletGeneratedNonce.encodeToByteString(),
-                        apv = nonce.encodeToByteString(),
-                        random = random,
-                        kid = reKid,
-                        compressionLevel = jweCompressionLevel
-                    )
-                )
-            }
+            authResponse.toEncryptedDcApiData(
+                recipientPublicKey = reReaderPublicKey,
+                encAlgorithm = reEncAlg,
+                nonce = nonce,
+                kid = reKid,
+                compressionLevel = jweCompressionLevel,
+                random = random,
+            )
         } else {
-            vpToken
+            vpTokenEnvelopeJson
         }
 
         if (selection.matches.isNotEmpty()) {
@@ -669,7 +616,7 @@ object OpenID4VP {
 
         return OpenID4VPResponse(
             response = response,
-            vpToken = vpToken,
+            vpToken = vpTokenEnvelopeJson,
             eventData = EventPresentmentData.fromPresentmentSelection(
                 selection = selection,
                 requester = requester,
@@ -723,49 +670,14 @@ object OpenID4VP {
             }
         }
 
-        val reReaderPublicKeJwkThumbprint = reReaderPublicKey
-            ?.toJwkThumbprint(Algorithm.SHA256)
-            ?.toByteArray()
-        val handoverInfo = Cbor.encode(
-            buildCborArray {
-                val jwkThumbPrint = if (reReaderPublicKeJwkThumbprint == null) {
-                    Simple.NULL
-                } else {
-                    Bstr(reReaderPublicKeJwkThumbprint)
-                }
-                if (responseUri != null) {
-                    // B.2.6.1. Invocation via Redirects
-                    add(clientId!!)
-                    add(nonce)
-                    add(jwkThumbPrint)
-                    add(responseUri)
-                } else {
-                    // B.2.6.2. Invocation via the Digital Credentials API
-                    add(origin!!)
-                    add(nonce)
-                    add(jwkThumbPrint)
-                }
-            }
-        )
-        Logger.dCbor(TAG, "handoverInfo", handoverInfo)
-
-        val handoverString = if (responseUri != null) {
-            "OpenID4VPHandover"
-        } else {
-            "OpenID4VPDCAPIHandover"
-        }
-        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
         val encodedSessionTranscript = Cbor.encode(
-            buildCborArray {
-                add(Simple.NULL) // DeviceEngagementBytes
-                add(Simple.NULL) // EReaderKeyBytes
-                addCborArray {
-                    add(handoverString)
-                    add(handoverInfoDigest)
-                }
-            }
+            computeOpenID4VPSessionTranscript(
+                requestorId = if (responseUri != null) clientId!! else origin!!,
+                nonce = nonce,
+                responseEncryptionKey = reReaderPublicKey,
+                responseUri = responseUri,
+            )
         )
-        Logger.dCbor(TAG, "handoverInfo", handoverInfo)
         Logger.dCbor(TAG, "encodedSessionTranscript", encodedSessionTranscript)
 
         val mdocCredential = match.credential as MdocCredential
@@ -964,7 +876,7 @@ object OpenID4VP {
         request: JsonObject,
         requesterIdentities: List<RequesterIdentity>,
         responseMode: ResponseMode,
-    ) {
+    ): List<OpenID4VPRequesterIdentity> {
         if (responseMode == ResponseMode.DIRECT_POST) {
             require(requesterIdentities.isNotEmpty()) {
                 "invalid_request: signed requester identity is required for DIRECT_POST response mode"
@@ -989,6 +901,7 @@ object OpenID4VP {
                 "invalid_request: 'client_id' must not be present in multisigned request payload"
             }
         }
+        return openIdIdentities
     }
 
     private fun validateResponseUri(
@@ -1138,6 +1051,53 @@ object OpenID4VP {
      */
     internal suspend fun validateDirectPostResponseUri(
         source: PresentmentSource,
+        request: AuthorizationRequest,
+        requesterIdentity: OpenID4VPRequesterIdentity,
+        appId: String?,
+        origin: String?,
+    ): String {
+        require(request.responseMode.isDirectPost) {
+            "invalid_request: response_mode '${request.responseMode.wireValue}' is not allowed for DIRECT_POST"
+        }
+        require(!request.isMultisigned) {
+            "invalid_request: multisigned requests are not supported for direct_post"
+        }
+        val responseUri = request.responseUri
+            ?: throw IllegalArgumentException("invalid_request: missing or invalid 'response_uri'")
+        val requestClientId = request.clientId
+            ?: throw IllegalArgumentException("invalid_request: missing 'client_id'")
+        val validatedIdentity = OpenID4VPRequesterIdentity.fromSignedRequest(
+            requesterIdentity.certChain,
+            requesterIdentity.clientId,
+        )
+        require(requestClientId == validatedIdentity.clientId) {
+            "invalid_request: Request Object client_id '$requestClientId' does not match signed " +
+                "requester identity '${validatedIdentity.clientId}'"
+        }
+        val trustedRequesterIdentity = source.resolveTrust(
+            Requester(
+                requesterIdentities = listOf(validatedIdentity),
+                appId = appId,
+                origin = origin,
+            )
+        )
+        val activeIdentity = (trustedRequesterIdentity?.identity as? OpenID4VPRequesterIdentity)
+            ?: validatedIdentity
+        validateResponseUri(
+            responseMode = ResponseMode.DIRECT_POST,
+            responseUri = responseUri,
+            requesterIdentity = activeIdentity,
+            trustedRequesterIdentity = trustedRequesterIdentity,
+        )
+        return responseUri
+    }
+
+    /**
+     * Validates that [request] uses `direct_post` or `direct_post.jwt`, omits `redirect_uri`,
+     * and binds a valid HTTPS `response_uri` to [requesterIdentity].
+     */
+    internal suspend fun validateDirectPostResponseUri(
+        source: PresentmentSource,
         request: JsonObject,
         requesterIdentity: OpenID4VPRequesterIdentity,
         appId: String?,
@@ -1192,27 +1152,12 @@ object OpenID4VP {
         requestUri: String,
         requestUriMethod: String? = null,
         scheme: String = "openid4vp",
-    ): String {
-        require(SCHEME_REGEX.matches(scheme)) {
-            "Invalid URI scheme '$scheme'"
-        }
-        require(clientId.isNotBlank()) {
-            "clientId must not be blank"
-        }
-        require(!clientId.startsWith("origin:") && !clientId.startsWith("web-origin:")) {
-            "clientId '$clientId' uses a reserved origin prefix forbidden in OpenID4VP requests"
-        }
-        requireHttpsUri(requestUri, "request_uri")
-        require(requestUriMethod == null || requestUriMethod == "get" || requestUriMethod == "post") {
-            "requestUriMethod must be null, 'get', or 'post', got '$requestUriMethod'"
-        }
-        val query = Parameters.build {
-            append("client_id", clientId)
-            append("request_uri", requestUri)
-            requestUriMethod?.let { append("request_uri_method", it) }
-        }.formUrlEncode()
-        return "$scheme://?$query"
-    }
+    ): String = AuthorizationRequest.buildAuthorizationRequestUri(
+        clientId = clientId,
+        requestUri = requestUri,
+        requestUriMethod = requestUriMethod,
+        scheme = scheme,
+    )
 
     /**
      * Parses form parameters POSTed to a verifier's `request_uri` endpoint (`request_uri_method=post`).
@@ -1290,122 +1235,21 @@ object OpenID4VP {
         require(!baseRequest.containsKey("signatures")) {
             "Multisigned requests are not supported for request_uri compact JWS responses"
         }
-        val baseClaims = if (baseRequest.containsKey("request")) {
+        val authRequest = if (baseRequest.containsKey("request")) {
             val reqPrim = baseRequest["request"] as? JsonPrimitive
             require(reqPrim != null && reqPrim.isString && reqPrim.content.isNotEmpty()) {
                 "baseRequest['request'] must be a non-empty string"
             }
-            try {
-                JsonWebSignature.getInfo(reqPrim.content).claimsSet
-            } catch (e: SerializationException) {
-                throw IllegalArgumentException("Invalid JWT payload in baseRequest['request']", e)
-            }
+            AuthorizationRequest.fromJwt(reqPrim.content)
         } else {
-            baseRequest
+            AuthorizationRequest.fromJson(baseRequest)
         }
-        baseClaims["client_id"]?.let { cidElem ->
-            val cidPrim = cidElem as? JsonPrimitive
-            require(cidPrim != null && cidPrim.isString && cidPrim.content == signerClientId) {
-                "baseRequest client_id '${cidElem}' does not match signer '$signerClientId'"
-            }
-        }
-        val postParams = parseRequestUriPost(postedData)
-        val walletMetadata = postParams.walletMetadata
-        var updatedClientMetadataJson: JsonObject? = baseClaims["client_metadata"]?.let { elem ->
-            elem as? JsonObject
-                ?: throw IllegalArgumentException("baseRequest['client_metadata'] must be a JSON object")
-        }
-
-        if (walletMetadata != null) {
-            walletMetadata.clientIdPrefixesSupported?.let { prefixes ->
-                val prefix = if (':' in signerClientId) {
-                    signerClientId.substringBefore(':')
-                } else {
-                    "pre-registered"
-                }
-                require(prefix in prefixes) {
-                    "Wallet does not support client_id prefix '$prefix' ($prefixes)"
-                }
-            }
-            walletMetadata.responseTypesSupported?.let { responseTypes ->
-                val responseType = (baseClaims["response_type"] as? JsonPrimitive)
-                    ?.takeIf { it.isString && it.content.isNotEmpty() }?.content ?: "vp_token"
-                require(responseType in responseTypes) {
-                    "Wallet does not support response_type '$responseType' ($responseTypes)"
-                }
-            }
-            walletMetadata.responseModesSupported?.let { responseModes ->
-                val responseMode = (baseClaims["response_mode"] as? JsonPrimitive)
-                    ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
-                    ?: throw IllegalArgumentException("Missing 'response_mode' in baseRequest")
-                require(responseMode in responseModes) {
-                    "Wallet does not support response_mode '$responseMode' ($responseModes)"
-                }
-            }
-            walletMetadata.requestObjectSigningAlgValuesSupported?.let { allowedAlgs ->
-                val signingAlg = verifierIdentity.key.algorithm.joseAlgorithmIdentifier
-                    ?: (verifierIdentity.key.publicKey as? EcPublicKey)
-                        ?.curve?.defaultSigningAlgorithmFullySpecified?.joseAlgorithmIdentifier
-                    ?: throw IllegalArgumentException(
-                        "Verifier signing key algorithm ${verifierIdentity.key.algorithm} has no JOSE identifier"
-                    )
-                require(
-                    OpenID4VPVpFormatsSupported.matchesJoseAlgorithm(
-                        wireAlg = signingAlg,
-                        publicKey = verifierIdentity.key.publicKey,
-                        allowedAlgs = allowedAlgs,
-                    )
-                ) {
-                    "Wallet does not support Request Object signing algorithm '$signingAlg' ($allowedAlgs)"
-                }
-            }
-            walletMetadata.vpFormatsSupported?.let { walletVpFormats ->
-                val dcqlObj = baseClaims["dcql_query"] as? JsonObject
-                    ?: throw IllegalArgumentException("Missing or non-object 'dcql_query' in baseRequest")
-                val dcql = DcqlQuery.fromJson(dcqlObj)
-                val rawClientMeta = updatedClientMetadataJson
-                if (rawClientMeta != null && rawClientMeta.containsKey("vp_formats_supported")) {
-                    val clientMeta = OpenID4VPClientMetadata.fromJson(rawClientMeta)
-                    val intersected = clientMeta.vpFormatsSupported!!.intersect(walletVpFormats)
-                        ?: throw IllegalArgumentException(
-                            "No mutually supported formats between client_metadata and wallet_metadata"
-                        )
-                    require(hasSatisfiableFormat(dcql, intersected)) {
-                        "Mutually supported vp_formats_supported cannot satisfy the requested dcql_query"
-                    }
-                    updatedClientMetadataJson = buildJsonObject {
-                        for ((k, v) in rawClientMeta) {
-                            if (k == "vp_formats_supported") {
-                                put("vp_formats_supported", intersected.toJson())
-                            } else {
-                                put(k, v)
-                            }
-                        }
-                    }
-                } else {
-                    require(hasSatisfiableFormat(dcql, walletVpFormats)) {
-                        "Wallet vp_formats_supported cannot satisfy the requested dcql_query"
-                    }
-                }
-            }
-        }
-
-        return buildJwt(
-            key = verifierIdentity.key,
-            type = "oauth-authz-req+jwt",
+        return authRequest.forRequestUriPost(
+            verifierIdentity = verifierIdentity,
+            postedData = postedData,
             expiresIn = expiresIn,
-        ) {
-            for ((key, value) in baseClaims) {
-                when (key) {
-                    "iat", "exp", "aud", "client_id", "wallet_nonce", "client_metadata" -> Unit
-                    else -> put(key, value)
-                }
-            }
-            put("client_id", signerClientId)
-            updatedClientMetadataJson?.let { put("client_metadata", it) }
-            audience?.let { put("aud", it) }
-            postParams.walletNonce?.let { put("wallet_nonce", it) }
-        }
+            audience = audience,
+        ).requestJwt!!
     }
 
     internal fun hasSatisfiableFormat(
