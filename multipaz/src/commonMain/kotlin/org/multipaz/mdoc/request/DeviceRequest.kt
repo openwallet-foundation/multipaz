@@ -1162,9 +1162,9 @@ data class DeviceRequest private constructor(
     ): Boolean {
         val zkRequest = docRequest.docRequestInfo?.zkRequest ?: return false
         val zkRepo = presentmentSource.zkSystemRepository ?: return false
-        return zkRequest.systemSpecs.any { spec ->
-            val zkSystem = zkRepo.lookup(spec.system) ?: return@any false
-            zkSystem.getMatchingSystemSpec(listOf(spec), requestedClaims) != null
+        return zkRequest.systemSpecs.groupBy { it.system }.any { (systemName, specsForSystem) ->
+            val zkSystem = zkRepo.lookup(systemName) ?: return@any false
+            zkSystem.getMatchingSystemSpec(specsForSystem, requestedClaims) != null
         }
     }
 

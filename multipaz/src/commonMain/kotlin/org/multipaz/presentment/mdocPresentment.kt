@@ -370,14 +370,12 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
                 val requesterSupportedZkSpecs = docRequest.docRequestInfo.zkRequest.systemSpecs
                 val zkSystemRepository = source.zkSystemRepository
                 if (zkSystemRepository != null) {
-                    // Find the first ZK System spec that the requester supports and matches the document
-                    for (zkSpec in requesterSupportedZkSpecs) {
-                        val zkSystem = zkSystemRepository.lookup(zkSpec.system)
-                        if (zkSystem == null) {
-                            continue
-                        }
+                    // Group specs by ZK system (preserving requester system preference order) so
+                    // each ZkSystem can pick its best matching spec (e.g., highest circuit version).
+                    for ((systemName, specsForSystem) in requesterSupportedZkSpecs.groupBy { it.system }) {
+                        val zkSystem = zkSystemRepository.lookup(systemName) ?: continue
                         val matchingZkSystemSpec = zkSystem.getMatchingSystemSpec(
-                            zkSystemSpecs = listOf(zkSpec),
+                            zkSystemSpecs = specsForSystem,
                             requestedClaims = effectiveRequestedClaims
                         )
                         if (matchingZkSystemSpec != null) {

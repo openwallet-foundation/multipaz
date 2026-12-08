@@ -701,12 +701,13 @@ object OpenID4VP {
             val requesterSupportedZkSpecs = match.source.credentialQuery.parseZkSystemSpecs()
             val zkSystemRepository = source.zkSystemRepository
             if (zkSystemRepository != null) {
-                // Find the first ZK System that the requester supports and matches the document
-                for (zkSpec in requesterSupportedZkSpecs) {
-                    val zkSystem = zkSystemRepository.lookup(zkSpec.system) ?: continue
+                // Group specs by ZK system (preserving requester system preference order) so
+                // each ZkSystem can pick its best matching spec (e.g., highest circuit version).
+                for ((systemName, specsForSystem) in requesterSupportedZkSpecs.groupBy { it.system }) {
+                    val zkSystem = zkSystemRepository.lookup(systemName) ?: continue
 
                     val matchingZkSystemSpec = zkSystem.getMatchingSystemSpec(
-                        zkSystemSpecs = listOf(zkSpec),
+                        zkSystemSpecs = specsForSystem,
                         requestedClaims = requestedClaims
                     )
                     if (matchingZkSystemSpec != null) {
