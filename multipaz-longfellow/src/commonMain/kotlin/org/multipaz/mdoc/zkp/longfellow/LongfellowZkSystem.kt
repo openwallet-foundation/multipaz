@@ -68,6 +68,18 @@ class LongfellowZkSystem(): ZkSystem {
         private const val MIN_PROOF_BYTES = 160
         private const val MAX_PROOF_BYTES = 16 * 1024 * 1024
         private const val MAX_DOC_TYPE_BYTES = 256
+
+        /**
+         * Initializes the underlying Longfellow native or WebAssembly runtime.
+         *
+         * On Web targets (JS and WasmJS), this asynchronously compiles and instantiates the
+         * Longfellow WebAssembly module so subsequent synchronous [generateProof] and [verifyProof]
+         * calls do not need to compile WebAssembly on the main thread. Calling this method multiple
+         * times is safe and idempotent. On JVM, Android, and iOS targets this is a no-op.
+         */
+        suspend fun initialize() {
+            LongfellowNatives.initialize()
+        }
     }
 
     override val name: String

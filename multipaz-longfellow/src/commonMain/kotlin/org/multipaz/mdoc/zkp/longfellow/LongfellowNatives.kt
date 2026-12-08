@@ -3,6 +3,8 @@ package org.multipaz.mdoc.zkp.longfellow
 import kotlinx.io.bytestring.ByteString
 
 internal expect object LongfellowNatives {
+    suspend fun initialize()
+
     fun getLongfellowZkSystemSpec(numAttributes: Int): LongfellowZkSystemSpec
 
     fun generateCircuit(jzkSpec: LongfellowZkSystemSpec): ByteString
