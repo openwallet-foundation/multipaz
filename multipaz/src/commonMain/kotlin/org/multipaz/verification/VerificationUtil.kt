@@ -72,6 +72,7 @@ import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
+import org.multipaz.sdjwt.validateSdJwtVcHeaderAndCertChain
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
@@ -91,6 +92,22 @@ private const val TAG = "VerificationUtil"
  * Utility functions for requesting and verifying credentials.
  */
 object VerificationUtil {
+    private fun validateOpenId4VpExchangeProtocolIdentities(
+        exchangeProtocol: String,
+        verifierIdentities: List<VerifierIdentity>,
+    ) {
+        when (exchangeProtocol) {
+            "openid4vp-v1-unsigned" -> require(verifierIdentities.isEmpty()) {
+                "openid4vp-v1-unsigned requires empty verifierIdentities, got ${verifierIdentities.size}"
+            }
+            "openid4vp-v1-signed" -> require(verifierIdentities.size == 1) {
+                "openid4vp-v1-signed requires exactly 1 verifier identity, got ${verifierIdentities.size}"
+            }
+            "openid4vp-v1-multisigned" -> require(verifierIdentities.size >= 2) {
+                "openid4vp-v1-multisigned requires at least 2 verifier identities, got ${verifierIdentities.size}"
+            }
+        }
+    }
     /**
      * Utility function to generate a W3C Digital Credentials API request for requesting a single ISO mdoc credential.
      *
@@ -130,6 +147,8 @@ object VerificationUtil {
      * @param keyBindingRequired whether cryptographic key binding is required.
      * @param clientMetadata optional OpenID4VP `client_metadata` configuration.
      * @param responseEncryptionKeyId optional JWK `kid` for [responseEncryptionKey] in OpenID4VP.
+     * @param expectedOrigins optional list of caller origins for `expected_origins` in signed
+     *   OpenID4VP DC API requests.
      * @return a [JsonObject] with the request.
      */
     @Throws(CancellationException::class)
@@ -150,6 +169,7 @@ object VerificationUtil {
         keyBindingRequired: Boolean = true,
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
+        expectedOrigins: List<String>? = null,
     ): JsonObject {
         val requests = exchangeProtocols.map { exchangeProtocol ->
             generateSingleRequest(
@@ -171,6 +191,7 @@ object VerificationUtil {
                 keyBindingRequired = keyBindingRequired,
                 clientMetadata = clientMetadata,
                 responseEncryptionKeyId = responseEncryptionKeyId,
+                expectedOrigins = expectedOrigins,
             )
         }
         return buildJsonObject {
@@ -215,6 +236,8 @@ object VerificationUtil {
      *   version to use.
      * @param clientMetadata optional OpenID4VP `client_metadata` configuration.
      * @param responseEncryptionKeyId optional JWK `kid` for [responseEncryptionKey] in OpenID4VP.
+     * @param expectedOrigins optional list of caller origins for `expected_origins` in signed
+     *   OpenID4VP DC API requests.
      * @throws IllegalArgumentException if [dcql] contains features not supported by [DeviceRequest], for
      *   example a request for credentials that aren't ISO mdocs.
      * @return a [JsonObject] with the request.
@@ -233,6 +256,7 @@ object VerificationUtil {
         deviceRequestVersion: String? = null,
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
+        expectedOrigins: List<String>? = null,
     ): JsonObject {
         val requests = exchangeProtocols.map { exchangeProtocol ->
             generateSingleRequestDcql(
@@ -248,6 +272,7 @@ object VerificationUtil {
                 deviceRequestVersion = deviceRequestVersion,
                 clientMetadata = clientMetadata,
                 responseEncryptionKeyId = responseEncryptionKeyId,
+                expectedOrigins = expectedOrigins,
             )
         }
         return buildJsonObject {
@@ -268,12 +293,14 @@ object VerificationUtil {
         deviceRequestVersion: String? = null,
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
+        expectedOrigins: List<String>? = null,
     ): JsonObject = buildJsonObject {
         put("protocol", exchangeProtocol)
         when (exchangeProtocol) {
             "openid4vp-v1-unsigned",
             "openid4vp-v1-signed",
             "openid4vp-v1-multisigned" -> {
+                validateOpenId4VpExchangeProtocolIdentities(exchangeProtocol, verifierIdentities)
                 put(
                     "data",
                     OpenID4VP.generateRequest(
@@ -288,6 +315,7 @@ object VerificationUtil {
                         jsonTransactionData = jsonTransactionData,
                         clientMetadata = clientMetadata,
                         responseEncryptionKeyId = responseEncryptionKeyId,
+                        expectedOrigins = expectedOrigins,
                     )
                 )
             }
@@ -369,12 +397,14 @@ object VerificationUtil {
         keyBindingRequired: Boolean = true,
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
+        expectedOrigins: List<String>? = null,
     ): JsonObject = buildJsonObject {
         put("protocol", exchangeProtocol)
         when (exchangeProtocol) {
             "openid4vp-v1-unsigned",
             "openid4vp-v1-signed",
             "openid4vp-v1-multisigned"-> {
+                validateOpenId4VpExchangeProtocolIdentities(exchangeProtocol, verifierIdentities)
                 put(
                     "data",
                     OpenID4VP.generateRequest(
@@ -394,6 +424,7 @@ object VerificationUtil {
                         jsonTransactionData = jsonTransactionData,
                         clientMetadata = clientMetadata,
                         responseEncryptionKeyId = responseEncryptionKeyId,
+                        expectedOrigins = expectedOrigins,
                     )
                 )
             }
@@ -536,6 +567,8 @@ object VerificationUtil {
      * @param keyBindingRequired whether cryptographic key binding is required.
      * @param clientMetadata optional OpenID4VP `client_metadata` configuration.
      * @param responseEncryptionKeyId optional JWK `kid` for [responseEncryptionKey] in OpenID4VP.
+     * @param expectedOrigins optional list of caller origins for `expected_origins` in signed
+     *   OpenID4VP DC API requests.
      * @return a [JsonObject] with the request.
      */
     @Throws(CancellationException::class)
@@ -554,6 +587,7 @@ object VerificationUtil {
         keyBindingRequired: Boolean = true,
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
+        expectedOrigins: List<String>? = null,
     ): JsonObject {
         val requests = exchangeProtocols.map { exchangeProtocol ->
             buildJsonObject {
@@ -595,12 +629,14 @@ object VerificationUtil {
                                 issuerIdentifiers = issuerIdentifiers,
                                 deviceRequestVersion = deviceRequestVersion,
                                 keyBindingRequired = keyBindingRequired,
+                                expectedOrigins = expectedOrigins,
                             )["data"] as JsonObject
                         )
                     }
                     "openid4vp-v1-unsigned",
                     "openid4vp-v1-signed",
                     "openid4vp-v1-multisigned" -> {
+                        validateOpenId4VpExchangeProtocolIdentities(exchangeProtocol, verifierIdentities)
                         put(
                             "data",
                             OpenID4VP.generateRequest(
@@ -619,6 +655,7 @@ object VerificationUtil {
                                 jsonTransactionData = jsonTransactionData,
                                 clientMetadata = clientMetadata,
                                 responseEncryptionKeyId = responseEncryptionKeyId,
+                                expectedOrigins = expectedOrigins,
                             )
                         )
                     }
@@ -846,6 +883,8 @@ object VerificationUtil {
      *   JWE `enc` algorithms and expected `kid`.
      * @param requireApv if `true`, requires encrypted OpenID4VP JWE responses to include an
      *   `apv` protected header matching [nonce].
+     * @param expectedState optional expected OpenID4VP `state` parameter; when non-null, requires
+     *   the response's `state` to match exactly.
      * @return a [OpenID4VPDcResponse] or [MdocApiDcResponse] with the cleartext response.
      */
     suspend fun decryptDcResponse(
@@ -856,6 +895,7 @@ object VerificationUtil {
         maxDecompressedSize: Int = JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE,
         clientMetadata: OpenID4VPClientMetadata? = null,
         requireApv: Boolean = false,
+        expectedState: String? = null,
     ): DcResponse {
         when (val exchangeProtocol = response["protocol"]!!.jsonPrimitive.content) {
             "openid4vp-v1-signed",
@@ -863,7 +903,8 @@ object VerificationUtil {
             "openid4vp-v1-unsigned" -> {
                 val dataObj = response["data"]!!.jsonObject
                 val responseObj = if (responseEncryptionKey != null) {
-                    val encryptedResponse = dataObj["response"]?.jsonPrimitive?.content
+                    val encryptedResponse = (dataObj["response"] as? JsonPrimitive)
+                        ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
                         ?: throw IllegalStateException("Expected encrypted 'response' parameter")
                     val allowedEncAlgorithms = clientMetadata?.resolvedAllowedEncAlgorithms()
                     val expectedKid = clientMetadata?.findKidForKey(responseEncryptionKey.publicKey)
@@ -884,8 +925,32 @@ object VerificationUtil {
                     // OpenID4VP 1.0 unencrypted dc_api places vp_token directly in data
                     dataObj
                 }
-                val vpToken = responseObj["vp_token"]?.jsonObject
+                val vpToken = responseObj["vp_token"] as? JsonObject
                     ?: throw IllegalStateException("'vp_token' is missing or invalid in response")
+                val responseState = if (responseObj.containsKey("state")) {
+                    val statePrim = responseObj["state"] as? JsonPrimitive
+                    if (statePrim == null || !statePrim.isString || statePrim.content.isEmpty()) {
+                        throw IllegalStateException("Invalid 'state' in OpenID4VP response")
+                    }
+                    statePrim.content
+                } else {
+                    null
+                }
+                if (expectedState != null && responseState != expectedState) {
+                    throw IllegalStateException("State mismatch in OpenID4VP response")
+                }
+                if (responseEncryptionKey != null && dataObj.containsKey("state")) {
+                    val outerStatePrim = dataObj["state"] as? JsonPrimitive
+                    if (outerStatePrim == null || !outerStatePrim.isString || outerStatePrim.content.isEmpty()) {
+                        throw IllegalStateException("Invalid outer 'state' in OpenID4VP response")
+                    }
+                    val outerState = outerStatePrim.content
+                    if (outerState != responseState ||
+                        (expectedState != null && outerState != expectedState)
+                    ) {
+                        throw IllegalStateException("Mismatched outer 'state' in OpenID4VP response")
+                    }
+                }
 
                 val responseEncryptionKeyJwkThumbprint =
                     responseEncryptionKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)?.toByteArray()
@@ -914,7 +979,8 @@ object VerificationUtil {
                 Logger.dCbor(TAG, "sessionTranscript", Cbor.encode(sessionTranscript))
                 return OpenID4VPDcResponse(
                     vpToken = vpToken,
-                    sessionTranscript = sessionTranscript
+                    sessionTranscript = sessionTranscript,
+                    state = responseState,
                 )
             }
 
@@ -985,13 +1051,17 @@ object VerificationUtil {
      *  for that credential
      * @param queryData maps credential id in the query to information about the credential query
      *  in the request.
-     * @param expectedAudience the expected Key Binding JWT `aud` claim value.
+     * @param expectedAudience the expected Key Binding JWT `aud` claim value, or `null` when
+     *   [expectedAudiences] is used instead.
      * @param dcqlQuery the parsed [DcqlQuery] from the request to enforce claim and credential-set
      *  constraints.
      * @param vpFormatsSupported optional [OpenID4VPVpFormatsSupported] from `client_metadata`
      *   used to enforce allowed presentation formats and signing algorithms (for `mso_mdoc_zk`,
      *   `issuerauth_alg_values` validates the leaf document-signing key in `msoX5chain` and
      *   `deviceauth_alg_values` fails closed if configured).
+     * @param expectedAudiences optional set of allowed Key Binding JWT `aud` claim values (e.g.
+     *   derived from multi-origin `expected_origins`). Specify at most one of [expectedAudience]
+     *   or [expectedAudiences].
      * @return a list of [VerifiedPresentation], one for each credential in the response.
      */
     suspend fun verifyOpenID4VPResponse(
@@ -1006,13 +1076,20 @@ object VerificationUtil {
         expectedAudience: String?,
         dcqlQuery: DcqlQuery,
         vpFormatsSupported: OpenID4VPVpFormatsSupported? = null,
+        expectedAudiences: Set<String>? = null,
     ): List<VerifiedPresentation> {
+        require(expectedAudience == null || expectedAudiences == null) {
+            "Specify at most one of expectedAudience or expectedAudiences"
+        }
         val verifiedPresentations = mutableListOf<VerifiedPresentation>()
         val presentationsByQueryId = mutableMapOf<String, MutableList<VerifiedPresentation>>()
         for ((credId, credValue) in vpToken.entries) {
             val credQueryData = queryData[credId]
                 ?: throw IllegalStateException("Unknown credential query id '$credId' in vp_token")
-            val creds = credValue as? JsonArray ?: JsonArray(listOf(credValue))
+            val creds = credValue as? JsonArray
+                ?: throw IllegalStateException(
+                    "Invalid presentation value for credential query '$credId' in vp_token: expected JSON array"
+                )
             if (creds.isEmpty()) {
                 throw IllegalStateException("Empty presentation list for credential query '$credId' in vp_token")
             }
@@ -1024,7 +1101,14 @@ object VerificationUtil {
             val transactionData = transactionDataMap[credId] ?: listOf()
             val queryPresentations = presentationsByQueryId.getOrPut(credId) { mutableListOf() }
             for (cred in creds) {
-                val credBase64 = cred.jsonPrimitive.content
+                val credPrim = cred as? JsonPrimitive
+                if (credPrim == null || !credPrim.isString || credPrim.content.isEmpty()) {
+                    throw IllegalStateException(
+                        "Invalid presentation entry for credential query '$credId' in vp_token: " +
+                            "expected non-empty string"
+                    )
+                }
+                val credBase64 = credPrim.content
                 when (credQueryData) {
                     is SdJwtQueryData -> {
                         val sdJwtFormat = if (vpFormatsSupported != null) {
@@ -1047,6 +1131,7 @@ object VerificationUtil {
                             keyBindingRequired = credQueryData.keyBindingRequired,
                             allowedSdJwtAlgorithms = sdJwtFormat?.sdJwtAlgValues,
                             allowedKbJwtAlgorithms = sdJwtFormat?.kbJwtAlgValues,
+                            expectedAudiences = expectedAudiences,
                         ) as JsonVerifiedPresentation
                         val matchesVct = sdjwtVerifiedPresentation.vct in credQueryData.vct ||
                             (documentTypeRepository != null &&
@@ -1075,10 +1160,12 @@ object VerificationUtil {
                         } else {
                             null
                         }
+                        val transcript = sessionTranscript
+                            ?: throw IllegalStateException("Missing sessionTranscript for mdoc query '$credId'")
                         val mdocVerifiedPresentations = verifySingleDocMdocDeviceResponse(
                             now = now,
                             deviceResponse = Cbor.decode(credBase64.fromBase64Url()),
-                            sessionTranscript = sessionTranscript!!,
+                            sessionTranscript = transcript,
                             documentTypeRepository = documentTypeRepository,
                             zkSystemRepository = if (credQueryData.zkRequested) zkSystemRepository else null,
                             transactionData = transactionData,
@@ -1132,13 +1219,24 @@ object VerificationUtil {
     /**
      * Generates [VerifiedPresentation] from an SD-JWT / SD-JWT+KB presentation.
      *
+     * Verifies the issuer JWT `typ` header (`dc+sd-jwt`, `vc+sd-jwt`, `application/dc+sd-jwt`,
+     * or `application/vc+sd-jwt`), validates the `x5c` certificate chain at [now] (including
+     * leaf `DIGITAL_SIGNATURE` key usage when `keyUsage` is present), verifies the issuer SD-JWT
+     * and Key Binding JWT signatures (enforcing [nonce], [expectedAudience] / [expectedAudiences],
+     * KB-JWT `iat` drift, credential `nbf`/`exp`, allowed signing algorithms, and transaction data
+     * hashes against requested `hashAlgorithms` allowlists).
+     *
+     * Callers remain responsible for trust-anchor verification (e.g., via `TrustManagerInterface`),
+     * certificate/credential revocation checks, and profile-specific `iss`/SAN policies.
+     *
      * @param compactSerialization the compact serialization of the SD-JWT or SD-JWT+KB.
      * @param nonce the nonce used in the request.
      * @param documentTypeRepository a [DocumentTypeRepository] or `null`.
      * @param transactionData transaction data associated with the credential query.
      * @param identifier optional VP token credential query identifier.
-     * @param now the time at which to evaluate credential and KB-JWT validity.
-     * @param expectedAudience the expected KB-JWT `aud` claim value.
+     * @param now the time at which to evaluate credential, certificate chain, and KB-JWT validity.
+     * @param expectedAudience the expected KB-JWT `aud` claim value, or `null` when
+     *   [expectedAudiences] is supplied (if both are `null`, key-bound presentations fail closed).
      * @param keyBindingRequired whether a Key Binding JWT is required even if the
      *  credential does not contain a `cnf` claim.
      * @param docRequestIds optional list of `DocRequest` indices satisfied by this presentation.
@@ -1146,6 +1244,8 @@ object VerificationUtil {
      *   issuer-signed SD-JWT.
      * @param allowedKbJwtAlgorithms optional allowlist of JOSE `alg` values permitted for the
      *   Key Binding JWT.
+     * @param expectedAudiences optional set of allowed KB-JWT `aud` claim values. Specify at most
+     *   one of [expectedAudience] or [expectedAudiences].
      * @return a [VerifiedPresentation] instance.
      */
     suspend fun verifySdJwtPresentation(
@@ -1160,7 +1260,12 @@ object VerificationUtil {
         docRequestIds: List<Int>? = null,
         allowedSdJwtAlgorithms: List<String>? = null,
         allowedKbJwtAlgorithms: List<String>? = null,
+        expectedAudiences: Set<String>? = null,
     ): VerifiedPresentation {
+        require(expectedAudience == null || expectedAudiences == null) {
+            "Specify at most one of expectedAudience or expectedAudiences"
+        }
+        val resolvedAudiences = expectedAudiences ?: expectedAudience?.let { setOf(it) }
         val (sdJwt, sdJwtKb) = if (compactSerialization.endsWith("~")) {
             Pair(SdJwt.fromCompactSerialization(compactSerialization), null)
         } else {
@@ -1184,10 +1289,8 @@ object VerificationUtil {
             }
         }
 
-        val issuerCertChain = sdJwt.x5c
-            ?: throw IllegalStateException("Issuer-signed key not in `x5c` in header")
-        val issuerPublicKey = issuerCertChain.certificates.firstOrNull()?.publicKey
-            ?: throw IllegalStateException("Empty `x5c` certificate chain in SD-JWT header")
+        val issuerCertChain = validateSdJwtVcHeaderAndCertChain(sdJwt = sdJwt, atTime = now)
+        val issuerPublicKey = issuerCertChain.certificates.first().publicKey
         if (allowedSdJwtAlgorithms != null) {
             val issuerAlg = (sdJwt.jwtHeader["alg"] as? JsonPrimitive)
                 ?.takeIf { it.isString }?.content
@@ -1226,7 +1329,7 @@ object VerificationUtil {
                 issuerKey = issuerPublicKey,
                 checkNonce = { nonceInCredential -> nonceInCredential == nonce },
                 checkAudience = { audienceInCredential ->
-                    expectedAudience != null && audienceInCredential == expectedAudience
+                    resolvedAudiences != null && audienceInCredential in resolvedAudiences
                 },
                 checkCreationTime = { creationTime ->
                     val drift = (now - creationTime).absoluteValue
@@ -1885,6 +1988,8 @@ object VerificationUtil {
      * @param responseEncryptionKeyId optional JWK `kid` for the generated response encryption key
      * @param responseEncryptionKeyCurve elliptic curve for the generated response encryption key
      *   (must support key agreement; defaults to [EcCurve.P256])
+     * @param expectedOrigins optional list of caller origins for `expected_origins` on signed
+     *   `DC_OPENID4VP` requests (defaults to `listOf(origin)` when `null`)
      * @return a pair of the DC request and the session that is needed to process the response
      *  to that request
      */
@@ -1908,6 +2013,7 @@ object VerificationUtil {
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
         responseEncryptionKeyCurve: EcCurve = EcCurve.P256,
+        expectedOrigins: List<String>? = null,
     ): VerificationSession {
         require(responseEncryptionKeyCurve.supportsKeyAgreement) {
             "responseEncryptionKeyCurve $responseEncryptionKeyCurve does not support key agreement"
@@ -1921,6 +2027,19 @@ object VerificationUtil {
         require(clientMetadata == null || clientMetadata.jwks.isEmpty()) {
             "clientMetadata.jwks must be empty because generateVerificationSessionForDcql " +
                 "generates the response encryption key"
+        }
+        if (expectedOrigins != null) {
+            require(VerificationSession.RequestType.DC_OPENID4VP in requestTypes) {
+                "expectedOrigins requires VerificationSession.RequestType.DC_OPENID4VP"
+            }
+            require(verifierIdentities.isNotEmpty()) {
+                "expectedOrigins is only supported for signed DC_OPENID4VP requests"
+            }
+            if (origin != null) {
+                require(origin in expectedOrigins) {
+                    "origin '$origin' must be included in expectedOrigins"
+                }
+            }
         }
         val encryptionPrivateKey = if (encryptResponse) {
             Crypto.createEcPrivateKey(responseEncryptionKeyCurve)
@@ -1951,20 +2070,25 @@ object VerificationUtil {
         suspend fun createOpenIDRequest(
             responseMode: OpenID4VP.ResponseMode,
             responseUri: String? = null,
-            verifierIdentities: List<VerifierIdentity>
+            verifierIdentities: List<VerifierIdentity>,
+            requestExpectedOrigins: List<String>? = null,
         ): String = OpenID4VP.generateRequest(
             dcqlQuery = openIDDcqlJson,
             jsonTransactionData = transactionData ?: emptyList(),
             nonce = nonceStr,
             state = state,
-            origin = origin
-                ?: throw IllegalArgumentException("'origin' is required for OpenID4VP"),
+            origin = when (responseMode) {
+                OpenID4VP.ResponseMode.DIRECT_POST -> origin ?: ""
+                OpenID4VP.ResponseMode.DC_API -> origin
+                    ?: throw IllegalArgumentException("'origin' is required for OpenID4VP")
+            },
             responseEncryptionKey = encryptionPrivateKey?.publicKey,
             verifierIdentities = verifierIdentities,
             responseMode = responseMode,
             responseUri = responseUri,
             clientMetadata = clientMetadata,
             responseEncryptionKeyId = responseEncryptionKeyId,
+            expectedOrigins = requestExpectedOrigins,
         ).toString()
 
         val isVersion10 =
@@ -1993,14 +2117,18 @@ object VerificationUtil {
                         responseEncryptionKey = encryptionPrivateKey,
                         openID4VPRequest = createOpenIDRequest(
                             responseMode = OpenID4VP.ResponseMode.DC_API,
-                            verifierIdentities = verifierIdentities
+                            verifierIdentities = verifierIdentities,
+                            requestExpectedOrigins = expectedOrigins,
                         )
                     )
 
                 VerificationSession.RequestType.OPENID4VP_URI_SCHEME -> {
+                    require(verifierIdentities.isNotEmpty()) {
+                        "verifierIdentities must not be empty for OPENID4VP_URI_SCHEME"
+                    }
                     VerificationSession.OpenID4VPUriSchemeRequest(
                         requestorId = verifierIdentities.first().clientId
-                            ?: throw IllegalArgumentException("clientId is required for OpenID4VCI"),
+                            ?: throw IllegalArgumentException("clientId is required for OPENID4VP_URI_SCHEME"),
                         responseEncryptionKey = encryptionPrivateKey,
                         openID4VPRequest = createOpenIDRequest(
                             responseMode = OpenID4VP.ResponseMode.DIRECT_POST,

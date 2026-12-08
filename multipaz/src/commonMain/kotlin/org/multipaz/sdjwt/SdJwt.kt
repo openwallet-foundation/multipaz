@@ -2264,3 +2264,53 @@ private fun collectChildDisclosureHashes(
     }
 }
 
+private val ALLOWED_SD_JWT_VC_TYPES = setOf(
+    "dc+sd-jwt",
+    "vc+sd-jwt",
+    "application/dc+sd-jwt",
+    "application/vc+sd-jwt",
+)
+
+/**
+ * Validates the SD-JWT VC issuer JWT `typ` header and `x5c` certificate chain at [atTime].
+ *
+ * Enforces an SD-JWT VC `typ` header (`dc+sd-jwt`, `vc+sd-jwt`, `application/dc+sd-jwt`,
+ * or `application/vc+sd-jwt`), validates `x5c` certificate structure, signatures, chain
+ * constraints, and validity at [atTime], and ensures that when the leaf certificate specifies
+ * `keyUsage` it includes [X509KeyUsage.DIGITAL_SIGNATURE].
+ *
+ * Callers remain responsible for trust-anchor verification (e.g., via `TrustManagerInterface`),
+ * certificate/credential revocation checks, and profile-specific `iss`/SAN/`vct` policies.
+ */
+internal suspend fun validateSdJwtVcHeaderAndCertChain(
+    sdJwt: SdJwt,
+    atTime: Instant,
+): X509CertChain {
+    val typPrim = sdJwt.jwtHeader["typ"] as? JsonPrimitive
+    val typ = typPrim?.takeIf { it.isString }?.content?.lowercase()
+    if (typ == null || typ !in ALLOWED_SD_JWT_VC_TYPES) {
+        throw IllegalStateException(
+            "Invalid or missing SD-JWT VC 'typ' header '${sdJwt.jwtHeader["typ"]}'"
+        )
+    }
+    val issuerCertChain = sdJwt.x5c
+        ?: throw IllegalStateException("Issuer-signed key not in `x5c` in header")
+    val issuerLeafCert = issuerCertChain.certificates.firstOrNull()
+        ?: throw IllegalStateException("Empty `x5c` certificate chain in SD-JWT header")
+    try {
+        issuerCertChain.validate(validateAt = atTime)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw IllegalStateException("Issuer certificate chain validation failed: ${e.message}", e)
+    }
+    if (issuerLeafCert.keyUsage.isNotEmpty() &&
+        X509KeyUsage.DIGITAL_SIGNATURE !in issuerLeafCert.keyUsage
+    ) {
+        throw IllegalStateException(
+            "Issuer leaf certificate keyUsage does not include DIGITAL_SIGNATURE"
+        )
+    }
+    return issuerCertChain
+}
+

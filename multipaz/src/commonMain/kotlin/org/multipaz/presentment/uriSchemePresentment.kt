@@ -20,9 +20,6 @@ import io.ktor.http.parseUrlEncodedParameters
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
@@ -177,7 +174,9 @@ suspend fun uriSchemePresentment(
                     accept(requestObjectMediaType)
                 }
             }
-            "get" -> httpClient.get(requestUri)
+            "get" -> httpClient.get(requestUri) {
+                accept(requestObjectMediaType)
+            }
             else -> throw IllegalArgumentException("Unexpected method $requestUriMethod")
         }
         check(httpResponse.status == HttpStatusCode.OK) {
@@ -216,6 +215,7 @@ suspend fun uriSchemePresentment(
         check(info.type == "oauth-authz-req+jwt") {
             "Expected JWT type oauth-authz-req+jwt, got ${info.type}"
         }
+        OpenID4VP.validateRequestObjectClaims(requestObject)
 
         val responseUriPrimitive = requestObject["response_uri"] as? JsonPrimitive
         val responseUri = if (
@@ -240,24 +240,27 @@ suspend fun uriSchemePresentment(
         responseGenerationTime = Clock.System.now() - tBeforeGen
         val response = responseObject.response
 
-        val responseCs = when (requestObject["response_mode"]!!.jsonPrimitive.content) {
+        val postBodyBytes = when ((requestObject["response_mode"] as? JsonPrimitive)?.content) {
             "direct_post" -> {
-                // Return an unsecured JWT as per https://datatracker.ietf.org/doc/html/rfc7519#section-6
-                val protectedHeader = buildJsonObject { put("alg", "none") }
-                val headerb64 = Json.encodeToString(protectedHeader).encodeToByteArray().toBase64Url()
-                val bodyb64 = Json.encodeToString(response).encodeToByteArray().toBase64Url()
-                "$headerb64.$bodyb64."
+                val vpTokenObj = response["vp_token"] as? JsonObject
+                    ?: throw IllegalStateException("Missing 'vp_token' in direct_post response")
+                Parameters.build {
+                    append("vp_token", Json.encodeToString(JsonObject.serializer(), vpTokenObj))
+                    responseObject.state?.let { append("state", it) }
+                }.formUrlEncode().encodeToByteArray()
             }
             "direct_post.jwt" -> {
-                response["response"]!!.jsonPrimitive.content
+                val encryptedResponse = (response["response"] as? JsonPrimitive)
+                    ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
+                    ?: throw IllegalStateException("Missing encrypted 'response' in direct_post.jwt response")
+                // Per OpenID4VP 1.0 Section 8.3, `state` is inside the encrypted JWE payload,
+                // not plaintext form data.
+                Parameters.build {
+                    append("response", encryptedResponse)
+                }.formUrlEncode().encodeToByteArray()
             }
             else -> throw IllegalArgumentException("Unexpected response_mode")
         }
-
-        val postBodyBytes = Parameters.build {
-            append("response", responseCs)
-            // TODO: remember state
-        }.formUrlEncode().encodeToByteArray()
         responseSizeBytes = postBodyBytes.size
 
         val tBeforePost = Clock.System.now()
@@ -271,18 +274,22 @@ suspend fun uriSchemePresentment(
             val truncatedBody = bodyText.take(1024)
             "Unexpected HTTP response ${postResponseResponse.status} from $responseUri: $truncatedBody"
         }
-        val contentType = postResponseResponse.contentType()
-        check(contentType != null && contentType.match(ContentType.Application.Json)) {
-            "Expected ${ContentType.Application.Json}, got $contentType"
-        }
-        val postResponseBody = Json.decodeFromStringBounded(JsonObject.serializer(), bodyText)
-        redirectUri = postResponseBody["redirect_uri"]?.let { element ->
-            val primitive = element as? JsonPrimitive
-            require(primitive != null && primitive.isString && primitive.content.isNotEmpty()) {
-                "redirect_uri must be a non-empty string"
+        redirectUri = if (bodyText.isBlank()) {
+            null
+        } else {
+            val contentType = postResponseResponse.contentType()
+            check(contentType != null && contentType.match(ContentType.Application.Json)) {
+                "Expected ${ContentType.Application.Json}, got $contentType"
             }
-            requireHttpsUri(primitive.content, "redirect_uri")
-            primitive.content
+            val postResponseBody = Json.decodeFromStringBounded(JsonObject.serializer(), bodyText)
+            postResponseBody["redirect_uri"]?.let { element ->
+                val primitive = element as? JsonPrimitive
+                require(primitive != null && primitive.isString && primitive.content.isNotEmpty()) {
+                    "redirect_uri must be a non-empty string"
+                }
+                requireHttpsUri(primitive.content, "redirect_uri")
+                primitive.content
+            }
         }
     } catch (e: Throwable) {
         outcome = classifyPresentmentException(e)

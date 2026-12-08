@@ -198,7 +198,7 @@ object JsonWebSignature {
      * Information about a JSON Web Signature.
      *
      * @property claimsSet the claims set being signed.
-     * @property type the value of the `typ` header element of `null.
+     * @property type the value of the `typ` header element or `null`.
      * @property x5c the certificate chain in the `x5c` header element or `null`.
      */
     data class JwsInfo(
@@ -227,9 +227,16 @@ object JsonWebSignature {
             JsonObject.serializer(),
             bodyStr.fromBase64Url().decodeToString()
         )
+        val type = headerObj["typ"]?.let { typElem ->
+            val prim = typElem as? JsonPrimitive
+            require(prim != null && prim.isString) {
+                "JWS 'typ' header parameter must be a string"
+            }
+            prim.content
+        }
         return JwsInfo(
             claimsSet = claimsObj,
-            type = headerObj["typ"]!!.jsonPrimitive.content,
+            type = type,
             x5c = headerObj["x5c"]?.let { X509CertChain.fromX5c(it) }
         )
     }

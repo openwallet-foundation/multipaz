@@ -19,9 +19,8 @@ package org.multipaz.documenttype
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.presentment.TransactionData
 import org.multipaz.request.JsonRequestedClaim
@@ -204,6 +203,8 @@ class DocumentTypeRepository {
      *
      * @param base64UrlEncodedJson encoded transaction data (array of base64url-encoded items)
      * @return map of credential id to the list of applicable transaction data items
+     * @throws IllegalArgumentException if any item is malformed or references an unknown
+     *   transaction type.
      */
     fun parseJsonTransactions(
         base64UrlEncodedJson: List<String>,
@@ -212,16 +213,24 @@ class DocumentTypeRepository {
         for (base64UrlText in base64UrlEncodedJson) {
             val data = Json.parseToJsonElementBounded(
                 base64UrlText.fromBase64Url().decodeToString()
-            ).jsonObject
+            ) as? JsonObject
+                ?: throw IllegalArgumentException("Transaction data item must be a JSON object")
             val credentialIds = (data["credential_ids"] as? JsonArray)
                 ?: throw IllegalArgumentException("Missing 'credential_ids' in transaction data")
-            val typeId = (data["type"] as? JsonPrimitive)?.contentOrNull
+            require(credentialIds.isNotEmpty()) {
+                "'credential_ids' must not be empty in transaction data"
+            }
+            val typePrim = data["type"] as? JsonPrimitive
+            val typeId = typePrim?.takeIf { it.isString && it.content.isNotEmpty() }?.content
                 ?: throw IllegalArgumentException("Missing or invalid 'type' in transaction data")
             val type = getTransactionTypeByIdentifier(typeId)
                 ?: throw IllegalArgumentException("Unknown transaction type '$typeId'")
             val parsed = type.parseJson(base64UrlText.encodeToByteString())
-            for (id in credentialIds) {
-                map.getOrPut(id.jsonPrimitive.content) { mutableListOf() }.add(parsed)
+            for (idElem in credentialIds) {
+                val idPrim = idElem as? JsonPrimitive
+                val idStr = idPrim?.takeIf { it.isString && it.content.isNotEmpty() }?.content
+                    ?: throw IllegalArgumentException("Invalid credential id in 'credential_ids'")
+                map.getOrPut(idStr) { mutableListOf() }.add(parsed)
             }
         }
         return map.mapValues { (_, list) -> list.toList() }

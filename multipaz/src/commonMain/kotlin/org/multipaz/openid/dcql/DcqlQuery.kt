@@ -8,12 +8,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -314,8 +310,11 @@ data class DcqlQuery(
                 else -> false
             }
             suspend fun matchesIssuerIdentifiers(cred: Credential): Boolean {
-                if (credentialQuery.issuerIdentifiers.isEmpty()) {
+                if (!credentialQuery.hasTrustedAuthorities) {
                     return true
+                }
+                if (credentialQuery.issuerIdentifiers.isEmpty()) {
+                    return false
                 }
                 val credIssuerCertChain = when (cred) {
                     is MdocCredential -> cred.issuerCertChain
@@ -746,6 +745,41 @@ data class DcqlQuery(
         private const val MAX_JSON_DEPTH = 32
         private const val MAX_JSON_NODES = 10_000
         private const val MAX_PATH_SEGMENTS = 32
+        private val DCQL_ID_REGEX = Regex("^[a-zA-Z0-9_-]+$")
+
+        private fun requireNonEmptyString(
+            obj: JsonObject,
+            key: String,
+            context: String,
+        ): String {
+            val elem = obj[key]
+                ?: throw IllegalArgumentException("Missing '$key' in $context")
+            return requireNonEmptyStringElement(elem, key, context)
+        }
+
+        private fun requireNonEmptyStringElement(
+            elem: JsonElement,
+            fieldName: String,
+            context: String,
+        ): String {
+            val prim = elem as? JsonPrimitive
+            require(prim != null && prim.isString && prim.content.isNotEmpty()) {
+                "'$fieldName' must be a non-empty string in $context"
+            }
+            return prim.content
+        }
+
+        private fun optionalBoolean(
+            obj: JsonObject,
+            key: String,
+            context: String,
+        ): Boolean? {
+            val elem = obj[key] ?: return null
+            val prim = elem as? JsonPrimitive
+            val bool = prim?.takeIf { !it.isString }?.booleanOrNull
+                ?: throw IllegalArgumentException("'$key' must be a boolean in $context")
+            return bool
+        }
 
         private fun validateJsonBounds(root: JsonElement) {
             val stack = ArrayDeque<Pair<JsonElement, Int>>()
@@ -795,21 +829,47 @@ data class DcqlQuery(
             validateJsonBounds(dcql)
             val dcqlCredentialQueries = mutableListOf<DcqlCredentialQuery>()
             val dcqlCredentialSetQueries = mutableListOf<DcqlCredentialSetQuery>()
+            val seenCredentialIds = mutableSetOf<String>()
 
-            val credentials = dcql["credentials"]!!.jsonArray
+            val credentials = dcql["credentials"] as? JsonArray
+                ?: throw IllegalArgumentException("Missing or non-array 'credentials' in DCQL query")
+            require(credentials.isNotEmpty()) {
+                "'credentials' must not be empty in DCQL query"
+            }
             for (credential in credentials) {
-                val c = credential.jsonObject
-                val id = c["id"]!!.jsonPrimitive.content
-                val format = c["format"]!!.jsonPrimitive.content
-                val meta = c["meta"]!!.jsonObject
+                val c = credential as? JsonObject
+                    ?: throw IllegalArgumentException("Each entry in 'credentials' must be a JSON object")
+                val id = requireNonEmptyString(c, "id", "credential query")
+                require(DCQL_ID_REGEX.matches(id)) {
+                    "Invalid credential query id '$id': must match ^[a-zA-Z0-9_-]+$"
+                }
+                require(seenCredentialIds.add(id)) {
+                    "Duplicate credential query id '$id'"
+                }
+                val format = requireNonEmptyString(c, "format", "credential query '$id'")
+                val meta = c["meta"] as? JsonObject
+                    ?: throw IllegalArgumentException("Missing or non-object 'meta' in credential query '$id'")
                 var mdocDocType: String? = null
                 var vctValues: List<String>? = null
                 when (format) {
                     "mso_mdoc", "mso_mdoc_zk" -> {
-                        mdocDocType = meta["doctype_value"]!!.jsonPrimitive.content
+                        mdocDocType = requireNonEmptyString(
+                            meta,
+                            "doctype_value",
+                            "meta of credential query '$id'",
+                        )
                     }
                     "dc+sd-jwt" -> {
-                        vctValues = meta["vct_values"]!!.jsonArray.map { it.jsonPrimitive.content }
+                        val vctArr = meta["vct_values"] as? JsonArray
+                            ?: throw IllegalArgumentException(
+                                "Missing or non-array 'meta.vct_values' in credential query '$id'"
+                            )
+                        require(vctArr.isNotEmpty()) {
+                            "'meta.vct_values' must not be empty in credential query '$id'"
+                        }
+                        vctValues = vctArr.map {
+                            requireNonEmptyStringElement(it, "meta.vct_values", "credential query '$id'")
+                        }
                     }
                     else -> {
                         throw IllegalArgumentException("Credential format $format is not supported")
@@ -831,14 +891,18 @@ data class DcqlQuery(
                             )
                         val claimIdElem = cl["id"]
                         val claimId = if (claimIdElem != null) {
-                            val idPrimitive = claimIdElem as? JsonPrimitive
-                            require(idPrimitive != null && idPrimitive.isString && idPrimitive.content.isNotEmpty()) {
-                                "Claim 'id' must be a non-empty string in credential query '$id'"
+                            val claimIdStr = requireNonEmptyStringElement(
+                                claimIdElem,
+                                "id",
+                                "claim of credential query '$id'",
+                            )
+                            require(DCQL_ID_REGEX.matches(claimIdStr)) {
+                                "Invalid claim id '$claimIdStr' in credential query '$id'"
                             }
-                            require(!dcqlClaimIdToClaim.containsKey(idPrimitive.content)) {
-                                "Duplicate claim id '${idPrimitive.content}' in credential query '$id'"
+                            require(!dcqlClaimIdToClaim.containsKey(claimIdStr)) {
+                                "Duplicate claim id '$claimIdStr' in credential query '$id'"
                             }
-                            idPrimitive.content
+                            claimIdStr
                         } else {
                             null
                         }
@@ -854,6 +918,9 @@ data class DcqlQuery(
                                 ?: throw IllegalArgumentException(
                                     "'values' must be a JSON array in credential query '$id'"
                                 )
+                            require(arr.isNotEmpty()) {
+                                "'values' must not be empty in credential query '$id'"
+                            }
                             for (v in arr) {
                                 require(v is JsonPrimitive && v !is JsonNull) {
                                     "Each entry in 'values' must be a JSON string, boolean, or number in '$id'"
@@ -867,7 +934,11 @@ data class DcqlQuery(
                             }
                             arr
                         }
-                        val mdocIntentToRetain = cl["intent_to_retain"]?.jsonPrimitive?.boolean
+                        val mdocIntentToRetain = optionalBoolean(
+                            cl,
+                            "intent_to_retain",
+                            "claim in credential query '$id'",
+                        )
                         val requestedClaim = if (mdocDocType != null) {
                             require(path.size == 2) {
                                 "mdoc claim 'path' must have exactly 2 segments in credential query '$id'"
@@ -941,14 +1012,15 @@ data class DcqlQuery(
                             "Each claim_set in 'claim_sets' must not be empty in credential query '$id'"
                         }
                         val claimIdentifiers = cs.map { elem ->
-                            val idPrimitive = elem as? JsonPrimitive
-                            require(idPrimitive != null && idPrimitive.isString && idPrimitive.content.isNotEmpty()) {
-                                "Each claim identifier in 'claim_sets' must be a non-empty string in credential query '$id'"
+                            val idStr = requireNonEmptyStringElement(
+                                elem,
+                                "claim_sets",
+                                "credential query '$id'",
+                            )
+                            require(dcqlClaimIdToClaim.containsKey(idStr)) {
+                                "Unknown claim id '$idStr' in 'claim_sets' for credential query '$id'"
                             }
-                            require(dcqlClaimIdToClaim.containsKey(idPrimitive.content)) {
-                                "Unknown claim id '${idPrimitive.content}' in 'claim_sets' for credential query '$id'"
-                            }
-                            idPrimitive.content
+                            idStr
                         }
                         dcqlClaimSets.add(
                             DcqlClaimSet(
@@ -958,26 +1030,67 @@ data class DcqlQuery(
                     }
                 }
 
-                val trustedAuthorities = c["trusted_authorities"]?.jsonArray
+                val trustedAuthoritiesElem = c["trusted_authorities"]
                 val issuerIdentifiers = mutableListOf<ByteString>()
-                if (trustedAuthorities != null) {
+                var hasTrustedAuthorities = false
+                var rawTrustedAuthorities: JsonArray? = null
+                if (trustedAuthoritiesElem != null) {
+                    val trustedAuthorities = trustedAuthoritiesElem as? JsonArray
+                        ?: throw IllegalArgumentException(
+                            "'trusted_authorities' must be a JSON array in credential query '$id'"
+                        )
+                    require(trustedAuthorities.isNotEmpty()) {
+                        "'trusted_authorities' must not be empty in credential query '$id'"
+                    }
+                    hasTrustedAuthorities = true
+                    rawTrustedAuthorities = trustedAuthorities
                     for (taElem in trustedAuthorities) {
-                        val ta = taElem.jsonObject
-                        val type = ta["type"]?.jsonPrimitive?.content
-                        if (type == "aki") {
-                            val values = ta["values"]?.jsonArray
-                            if (values != null) {
-                                for (v in values) {
-                                    issuerIdentifiers.add(ByteString(v.jsonPrimitive.content.fromBase64Url()))
+                        val ta = taElem as? JsonObject
+                            ?: throw IllegalArgumentException(
+                                "Each entry in 'trusted_authorities' must be a JSON object in credential query '$id'"
+                            )
+                        val type = requireNonEmptyString(
+                            ta,
+                            "type",
+                            "trusted_authorities in credential query '$id'",
+                        )
+                        val taValues = ta["values"] as? JsonArray
+                            ?: throw IllegalArgumentException(
+                                "Missing or non-array 'values' in trusted_authorities for credential query '$id'"
+                            )
+                        require(taValues.isNotEmpty()) {
+                            "'values' in trusted_authorities must not be empty for credential query '$id'"
+                        }
+                        for (v in taValues) {
+                            val valueStr = requireNonEmptyStringElement(
+                                v,
+                                "trusted_authorities.values",
+                                "credential query '$id'",
+                            )
+                            if (type == "aki") {
+                                val decoded = try {
+                                    valueStr.fromBase64Url()
+                                } catch (e: IllegalArgumentException) {
+                                    throw IllegalArgumentException(
+                                        "Invalid base64url AKI '$valueStr' in trusted_authorities for query '$id'",
+                                        e,
+                                    )
                                 }
+                                require(decoded.isNotEmpty()) {
+                                    "Empty AKI in trusted_authorities for query '$id'"
+                                }
+                                issuerIdentifiers.add(ByteString(decoded))
                             }
                         }
                     }
                 }
 
-                val multiple = c["multiple"]?.jsonPrimitive?.booleanOrNull ?: false
-                val keyBindingRequired =
-                    c["require_cryptographic_holder_binding"]?.jsonPrimitive?.booleanOrNull ?: true
+                val multiple = optionalBoolean(c, "multiple", "credential query '$id'") ?: false
+                val keyBindingRequired = optionalBoolean(
+                    c,
+                    "require_cryptographic_holder_binding",
+                    "credential query '$id'",
+                ) ?: true
                 dcqlCredentialQueries.add(
                     DcqlCredentialQuery(
                         id = id,
@@ -987,6 +1100,8 @@ data class DcqlQuery(
                         mdocDocType = mdocDocType,
                         vctValues = vctValues,
                         issuerIdentifiers = issuerIdentifiers,
+                        hasTrustedAuthorities = hasTrustedAuthorities,
+                        rawTrustedAuthorities = rawTrustedAuthorities,
                         claims = dcqlClaims,
                         claimSets = dcqlClaimSets,
                         claimIdToClaim = dcqlClaimIdToClaim,
@@ -995,19 +1110,39 @@ data class DcqlQuery(
                 )
             }
 
-            val credentialSets = dcql["credential_sets"]?.jsonArray
-            if (credentialSets != null) {
+            dcql["credential_sets"]?.let { credSetsElem ->
+                val credentialSets = credSetsElem as? JsonArray
+                    ?: throw IllegalArgumentException("'credential_sets' must be a JSON array")
+                require(credentialSets.isNotEmpty()) {
+                    "'credential_sets' must not be empty"
+                }
                 for (credentialSet in credentialSets) {
-                    val s = credentialSet.jsonObject
-                    val required = s["required"]?.jsonPrimitive?.boolean ?: true
+                    val s = credentialSet as? JsonObject
+                        ?: throw IllegalArgumentException("Each entry in 'credential_sets' must be a JSON object")
+                    val required = optionalBoolean(s, "required", "credential_set") ?: true
 
                     val credentialSetOptions = mutableListOf<DcqlCredentialSetOption>()
-
-                    val options = s["options"]!!.jsonArray
+                    val options = s["options"] as? JsonArray
+                        ?: throw IllegalArgumentException("Missing or non-array 'options' in credential_set")
+                    require(options.isNotEmpty()) {
+                        "'options' in credential_set must not be empty"
+                    }
                     for (option in options) {
+                        val optArr = option as? JsonArray
+                            ?: throw IllegalArgumentException("Each option in 'options' must be a JSON array")
+                        require(optArr.isNotEmpty()) {
+                            "Each option in 'options' must not be empty"
+                        }
+                        val credIds = optArr.map { elem ->
+                            val cid = requireNonEmptyStringElement(elem, "options", "credential_set")
+                            require(cid in seenCredentialIds) {
+                                "Unknown credential id '$cid' in credential_set options"
+                            }
+                            cid
+                        }
                         credentialSetOptions.add(
                             DcqlCredentialSetOption(
-                                credentialIds = option.jsonArray.map { it.jsonPrimitive.content }
+                                credentialIds = credIds
                             )
                         )
                     }
@@ -1039,7 +1174,9 @@ private fun DcqlCredentialQuery.toJson(): JsonObject = buildJsonObject {
     if (!keyBindingRequired) {
         put("require_cryptographic_holder_binding", false)
     }
-    if (issuerIdentifiers.isNotEmpty()) {
+    if (rawTrustedAuthorities != null) {
+        put("trusted_authorities", rawTrustedAuthorities)
+    } else if (issuerIdentifiers.isNotEmpty()) {
         putJsonArray("trusted_authorities") {
             addJsonObject {
                 put("type", "aki")

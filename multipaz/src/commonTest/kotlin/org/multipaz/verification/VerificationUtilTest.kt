@@ -814,7 +814,8 @@ class VerificationUtilTest {
         val nonce = ByteString(Random.nextBytes(16))
         val origin = "https://example.com"
 
-        // 1. generateDcRequestDcql supports openid4vp-v1-multisigned
+        // 1. generateDcRequestDcql supports openid4vp-v1-multisigned with 2+ verifier identities
+        val secondaryIdentity = createTestVerifierIdentity()
         val dcqlJson = Json.decodeFromString<JsonObject>(
             """
             {
@@ -833,12 +834,16 @@ class VerificationUtilTest {
             nonce = nonce,
             origin = origin,
             responseEncryptionKey = null,
-            verifierIdentities = listOf(identity),
+            verifierIdentities = listOf(identity, secondaryIdentity),
         )
+        val multisignedEntry = multisignedReq["requests"]!!.jsonArray.single().jsonObject
         assertEquals(
             "openid4vp-v1-multisigned",
-            multisignedReq["requests"]!!.jsonArray.single().jsonObject["protocol"]!!.jsonPrimitive.content
+            multisignedEntry["protocol"]!!.jsonPrimitive.content
         )
+        val multisignedData = multisignedEntry["data"]!!.jsonObject
+        assertTrue(multisignedData.containsKey("payload"))
+        assertEquals(2, multisignedData["signatures"]!!.jsonArray.size)
 
         // 2. Plaintext 3-part JWT downgrade is rejected when responseEncryptionKey != null
         val headerB64 = """{"alg":"none"}""".encodeToByteArray().toBase64Url()

@@ -71,14 +71,26 @@ import org.multipaz.sdjwt.credential.SdJwtVcCredential
 import org.multipaz.securearea.KeyLockedException
 import org.multipaz.util.Logger
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toNumericDateInstant
 import org.multipaz.verification.VerifierIdentity
 import org.multipaz.webtoken.buildMultisignedJwt
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 object OpenID4VP {
     private const val TAG = "OpenID4VP"
+
+    /** Default validity duration for signed OpenID4VP Request Objects (`exp`). */
+    val DEFAULT_REQUEST_OBJECT_EXPIRES_IN: Duration = 5.minutes
+
+    /** Default `aud` claim emitted on signed OpenID4VP Request Objects. */
+    const val DEFAULT_REQUEST_OBJECT_AUDIENCE: String = "https://self-issued.me/v2"
+
+    private val MAX_REQUEST_CLOCK_SKEW: Duration = 5.minutes
 
     enum class ResponseMode {
         DIRECT_POST,
@@ -105,11 +117,18 @@ object OpenID4VP {
      * @param responseEncryptionKeyId optional JWK `kid` for [responseEncryptionKey]. When `null`
      *   and [clientMetadata] does not supply `jwks`, defaults to the RFC 7638 SHA-256 JWK
      *   thumbprint of [responseEncryptionKey].
+     * @param expectedOrigins optional list of caller origins for `expected_origins` on signed
+     *   [ResponseMode.DC_API] requests. When `null`, defaults to `listOf(origin)`. Must be `null`
+     *   for unsigned or [ResponseMode.DIRECT_POST] requests.
+     * @param expiresIn optional Request Object expiration duration (`exp`) for signed requests, or
+     *   `null` to omit `exp`. Defaults to [DEFAULT_REQUEST_OBJECT_EXPIRES_IN].
+     * @param audience optional `aud` claim for signed Request Objects, or `null` to omit `aud`.
+     *   Defaults to [DEFAULT_REQUEST_OBJECT_AUDIENCE].
      * @return the OpenID4VP request.
-     * @throws IllegalArgumentException if [responseUri] or [origin] is invalid for [responseMode],
-     *   if any entry in [verifierIdentities] has a null/blank `clientId` or uses a reserved origin
-     *   prefix, or if [responseEncryptionKey], [responseEncryptionKeyId], and [clientMetadata] are
-     *   inconsistent or unsupported.
+     * @throws IllegalArgumentException if [responseUri], [origin], [expectedOrigins], [expiresIn],
+     *   or [audience] is invalid for [responseMode], if any entry in [verifierIdentities] has a
+     *   null/blank `clientId` or uses a reserved origin prefix, or if [responseEncryptionKey],
+     *   [responseEncryptionKeyId], and [clientMetadata] are inconsistent or unsupported.
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
     suspend fun generateRequest(
@@ -124,19 +143,41 @@ object OpenID4VP {
         state: String? = null,
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
+        expectedOrigins: List<String>? = null,
+        expiresIn: Duration? = DEFAULT_REQUEST_OBJECT_EXPIRES_IN,
+        audience: String? = DEFAULT_REQUEST_OBJECT_AUDIENCE,
     ): JsonObject {
         when (responseMode) {
             ResponseMode.DC_API -> {
                 require(responseUri == null) { "responseUri must be null for DC_API response mode" }
-                if (verifierIdentities.isNotEmpty()) {
+                if (expectedOrigins != null) {
+                    require(verifierIdentities.isNotEmpty()) {
+                        "expectedOrigins is only supported for signed DC_API requests"
+                    }
+                    require(expectedOrigins.isNotEmpty()) {
+                        "expectedOrigins must not be empty"
+                    }
+                    require(expectedOrigins.all { it.isNotBlank() }) {
+                        "expectedOrigins entries must not be blank"
+                    }
+                } else if (verifierIdentities.isNotEmpty()) {
                     require(origin.isNotBlank()) { "origin must be non-blank for signed DC_API requests" }
                 }
             }
             ResponseMode.DIRECT_POST -> {
+                require(expectedOrigins == null) {
+                    "expectedOrigins is only supported for signed DC_API requests"
+                }
                 require(!responseUri.isNullOrBlank()) {
                     "responseUri must be non-blank for DIRECT_POST response mode"
                 }
             }
+        }
+        require(expiresIn == null || expiresIn > Duration.ZERO) {
+            "expiresIn must be positive"
+        }
+        require(audience == null || audience.isNotBlank()) {
+            "audience must not be blank"
         }
         for (identity in verifierIdentities) {
             val cid = identity.clientId
@@ -218,8 +259,13 @@ object OpenID4VP {
             }
             if (verifierIdentities.isNotEmpty() && responseMode == ResponseMode.DC_API) {
                 putJsonArray("expected_origins") {
-                    add(origin)
+                    for (expectedOrigin in (expectedOrigins ?: listOf(origin))) {
+                        add(expectedOrigin)
+                    }
                 }
+            }
+            if (verifierIdentities.isNotEmpty()) {
+                audience?.let { put("aud", it) }
             }
             put("dcql_query", dcqlQuery)
             put("nonce", nonce)
@@ -244,7 +290,8 @@ object OpenID4VP {
                     "request", buildJwt(
                         key = verifierIdentities.first().key,
                         type = "oauth-authz-req+jwt",
-                        builderAction = jsonBuildBlock
+                        expiresIn = expiresIn,
+                        builderAction = jsonBuildBlock,
                     )
                 )
             }
@@ -253,6 +300,7 @@ object OpenID4VP {
             buildMultisignedJwt(
                 keys = verifierIdentities.map { it.key },
                 type = "oauth-authz-req+jwt",
+                expiresIn = expiresIn,
                 builderAction = jsonBuildBlock,
                 header = { index -> put("client_id", verifierIdentities[index].clientId!!) }
             )
@@ -301,11 +349,16 @@ object OpenID4VP {
      *   encrypting the response as a JWE (`zip="DEF"`), or `null` for no compression (default).
      * @return the generated response according to OpenID4VP Section 8 Response.
      * @throws IllegalArgumentException if [request] or [requesterIdentities] violates OpenID4VP 1.0
-     *   parameters for [expectedResponseMode], including invalid/mismatched `response_mode`,
-     *   missing/forbidden/mismatched `response_uri` (including `https://` requirements and
-     *   `x509_san_dns:` leaf certificate SAN matching), blank `origin` on DC API,
-     *   missing/invalid/non-matching `expected_origins`, disallowed/unbound `client_id` prefixes,
+     *   parameters for [expectedResponseMode], including invalid/unsupported `response_type`,
+     *   invalid/mismatched `response_mode`, missing/forbidden/mismatched `response_uri`
+     *   (including `https://` requirements and `x509_san_dns:` leaf certificate SAN matching),
+     *   forbidden `redirect_uri`, invalid `state`, expired/future/wrong-`aud` Request Object
+     *   claims, blank `origin` on DC API, missing/invalid/non-matching `expected_origins`,
+     *   disallowed/unbound `client_id` prefixes, malformed `dcql_query` or `transaction_data`,
      *   invalid [jweCompressionLevel], or malformed/unsupported `client_metadata`.
+     * @throws IllegalStateException if `transaction_data` cannot be parsed or is unsupported
+     *   by [source]'s `documentTypeRepository` (e.g. unknown transaction type or incompatible hash
+     *   algorithms).
      * @throws AuthenticationFailedException if user authentication failed or was canceled.
      * @throws FaceNotMatchedException if face matching failed or was canceled.
      * @throws PresentmentCanceledException if the user canceled in a consent prompt.
@@ -341,8 +394,19 @@ object OpenID4VP {
             "jweCompressionLevel must be null or in 1..9, got $jweCompressionLevel"
         }
 
+        val responseType = requireStringClaim(request, "response_type")
+        require(responseType == "vp_token") {
+            "invalid_request: unsupported response_type '$responseType'"
+        }
         val nonce = requireStringClaim(request, "nonce")
         val responseModeText = requireStringClaim(request, "response_mode")
+        val state = request["state"]?.let { elem ->
+            val prim = elem as? JsonPrimitive
+            require(prim != null && prim.isString && prim.content.isNotEmpty()) {
+                "invalid_request: 'state' must be a non-empty string"
+            }
+            prim.content
+        }
 
         // TODO: when we're done implementing all the features, read through spec and make sure we check
         //   each and every parameter and throw helpful errors.
@@ -352,6 +416,9 @@ object OpenID4VP {
             responseModeText = responseModeText,
             expectedResponseMode = expectedResponseMode,
         )
+        require(!request.containsKey("redirect_uri")) {
+            "invalid_request: 'redirect_uri' must not be present for response_mode '$responseModeText'"
+        }
         // TODO: in the future, maybe flat out reject requests that doesn't use encrypted response
 
         if (responseMode == ResponseMode.DC_API) {
@@ -366,6 +433,9 @@ object OpenID4VP {
             requesterIdentities = requesterIdentities,
             responseMode = responseMode,
         )
+        if (requesterIdentities.isNotEmpty()) {
+            validateRequestObjectClaims(request)
+        }
 
         val clientMetadata = request["client_metadata"]?.let { elem ->
             val obj = elem as? JsonObject
@@ -392,18 +462,38 @@ object OpenID4VP {
         }
 
         val vpTokens = mutableMapOf<String, MutableList<String>>()
-        val dcqlQuery = DcqlQuery.fromJson(request["dcql_query"]!!.jsonObject)
+        val dcqlQueryObj = request["dcql_query"] as? JsonObject
+            ?: throw IllegalArgumentException("invalid_request: missing or invalid 'dcql_query'")
+        val dcqlQuery = DcqlQuery.fromJson(dcqlQueryObj)
+        val credentialQueryIds = dcqlQuery.credentialQueries.map { it.id }.toSet()
         val transactionDataMap = request["transaction_data"]?.let { list ->
-            if (list !is JsonArray) {
-                throw IllegalStateException("Invalid 'transaction_data'")
+            require(list is JsonArray && list.isNotEmpty()) {
+                "invalid_request: 'transaction_data' must be a non-empty JSON array"
             }
-            try {
-                source.documentTypeRepository.parseJsonTransactions(list.map {
-                    it.jsonPrimitive.content
-                }).also { requireSingleHashAlgorithmForSdJwtQueries(it, dcqlQuery) }
+            val encodedItems = list.map { entry ->
+                val prim = entry as? JsonPrimitive
+                require(prim != null && prim.isString && prim.content.isNotEmpty()) {
+                    "invalid_request: 'transaction_data' entries must be non-empty strings"
+                }
+                prim.content
+            }
+            val parsed = try {
+                source.documentTypeRepository.parseJsonTransactions(encodedItems)
             } catch (err: IllegalArgumentException) {
                 throw IllegalStateException("Problem processing transaction(s)", err)
             }
+            for (credId in parsed.keys) {
+                require(credId in credentialQueryIds) {
+                    "invalid_request: transaction_data credential_id '$credId' does not match any " +
+                        "DCQL credential query"
+                }
+            }
+            try {
+                requireSingleHashAlgorithmForSdJwtQueries(parsed, dcqlQuery)
+            } catch (err: IllegalArgumentException) {
+                throw IllegalStateException("Problem processing transaction(s)", err)
+            }
+            parsed
         } ?: emptyMap()
         val requester = Requester(
             requesterIdentities = requesterIdentities,
@@ -515,9 +605,7 @@ object OpenID4VP {
                     }
                 }
             }
-            (request["state"] as? JsonPrimitive)?.let {
-                put("state", it)
-            }
+            state?.let { put("state", it) }
         }
         Logger.dJson(TAG, "vpToken", vpToken)
 
@@ -556,7 +644,7 @@ object OpenID4VP {
                 requester = requester,
                 trustedRequesterIdentity = trustedRequesterIdentity,
             ),
-            state = (request["state"] as? JsonPrimitive)?.content
+            state = state
         )
     }
 
@@ -993,6 +1081,52 @@ object OpenID4VP {
         }
         require(origin in expectedOriginStrings) {
             "invalid_request: caller origin '$origin' does not match any entry in 'expected_origins'"
+        }
+    }
+
+    private fun parseRequestNumericDate(element: JsonElement, claimName: String): Instant {
+        return try {
+            element.toNumericDateInstant(claimName)
+        } catch (e: IllegalStateException) {
+            throw IllegalArgumentException("invalid_request: invalid '$claimName' claim in Request Object", e)
+        }
+    }
+
+    internal fun validateRequestObjectClaims(
+        request: JsonObject,
+        now: Instant = Clock.System.now(),
+    ) {
+        request["exp"]?.let { expElem ->
+            val exp = parseRequestNumericDate(expElem, "exp")
+            require(now < exp) {
+                "invalid_request: Request Object has expired"
+            }
+        }
+        request["nbf"]?.let { nbfElem ->
+            val nbf = parseRequestNumericDate(nbfElem, "nbf")
+            require(now >= nbf) {
+                "invalid_request: Request Object is not yet valid"
+            }
+        }
+        request["iat"]?.let { iatElem ->
+            val iat = parseRequestNumericDate(iatElem, "iat")
+            require(iat <= now + MAX_REQUEST_CLOCK_SKEW) {
+                "invalid_request: Request Object 'iat' is in the future"
+            }
+        }
+        request["aud"]?.let { audElem ->
+            val validAud = when (audElem) {
+                is JsonPrimitive -> audElem.isString && audElem.content == DEFAULT_REQUEST_OBJECT_AUDIENCE
+                is JsonArray -> {
+                    audElem.isNotEmpty() &&
+                        audElem.all { entry -> entry is JsonPrimitive && entry.isString } &&
+                        audElem.any { entry -> (entry as JsonPrimitive).content == DEFAULT_REQUEST_OBJECT_AUDIENCE }
+                }
+                else -> false
+            }
+            require(validAud) {
+                "invalid_request: invalid 'aud' claim in Request Object"
+            }
         }
     }
 

@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -171,15 +172,107 @@ fun List<Claim>.findMatchingClaims(requestedClaims: List<RequestedClaim>): List<
 }
 
 
+private fun canonicalJsonNumber(raw: String): String? {
+    if (raw.isEmpty()) return null
+    var idx = 0
+    val negative = raw[idx] == '-'
+    if (negative) {
+        idx++
+        if (idx >= raw.length) return null
+    }
+    val intStart = idx
+    while (idx < raw.length && raw[idx] in '0'..'9') {
+        idx++
+    }
+    val intDigits = raw.substring(intStart, idx)
+    if (intDigits.isEmpty()) return null
+
+    var fracDigits = ""
+    if (idx < raw.length && raw[idx] == '.') {
+        idx++
+        val fracStart = idx
+        while (idx < raw.length && raw[idx] in '0'..'9') {
+            idx++
+        }
+        fracDigits = raw.substring(fracStart, idx)
+        if (fracDigits.isEmpty()) return null
+    }
+
+    var expNegative = false
+    var expDigits = "0"
+    if (idx < raw.length && (raw[idx] == 'e' || raw[idx] == 'E')) {
+        idx++
+        if (idx >= raw.length) return null
+        if (raw[idx] == '+' || raw[idx] == '-') {
+            expNegative = raw[idx] == '-'
+            idx++
+            if (idx >= raw.length) return null
+        }
+        val expStart = idx
+        while (idx < raw.length && raw[idx] in '0'..'9') {
+            idx++
+        }
+        expDigits = raw.substring(expStart, idx)
+        if (expDigits.isEmpty()) return null
+    }
+    if (idx != raw.length) return null
+
+    val allDigits = intDigits + fracDigits
+    val firstNonZero = allDigits.indexOfFirst { it != '0' }
+    if (firstNonZero == -1) {
+        return "0"
+    }
+    val lastNonZero = allDigits.indexOfLast { it != '0' }
+    val sig = allDigits.substring(firstNonZero, lastNonZero + 1)
+
+    val trimmedExpDigits = expDigits.trimStart('0').ifEmpty { "0" }
+    val delta = (intDigits.length - 1 - firstNonZero).toLong()
+    val scale = if (trimmedExpDigits.length <= 16) {
+        val rawExp = trimmedExpDigits.toLong()
+        val signedExp = if (expNegative) -rawExp else rawExp
+        (signedExp + delta).toString()
+    } else {
+        "${if (expNegative) "-" else ""}$trimmedExpDigits+$delta"
+    }
+    val signPrefix = if (negative) "-" else ""
+    return "$signPrefix${sig}e$scale"
+}
+
+private fun jsonPrimitivesEqual(a: JsonPrimitive, b: JsonPrimitive): Boolean {
+    if (a is JsonNull || b is JsonNull) {
+        return a is JsonNull && b is JsonNull
+    }
+    if (a.isString || b.isString) {
+        return a.isString && b.isString && a.content == b.content
+    }
+    val aBool = a.booleanOrNull
+    val bBool = b.booleanOrNull
+    if (aBool != null || bBool != null) {
+        return aBool != null && bBool != null && aBool == bBool
+    }
+    val aLong = a.longOrNull
+    val bLong = b.longOrNull
+    if (aLong != null && bLong != null) {
+        return aLong == bLong
+    }
+    val canonA = canonicalJsonNumber(a.content) ?: return false
+    val canonB = canonicalJsonNumber(b.content) ?: return false
+    return canonA == canonB
+}
+
+private fun matchesAnyAllowedValue(candidate: JsonElement, values: JsonArray): Boolean {
+    return candidate is JsonPrimitive && values.any { it is JsonPrimitive && jsonPrimitivesEqual(candidate, it) }
+}
+
 private fun Claim.filterValueMatch(
-    values: JsonArray?
+    values: JsonArray?,
 ): Claim? {
     if (values == null) {
         return this
     }
     when (this) {
-        is JsonClaim -> if (values.contains(value)) return this
-        is MdocClaim -> if (values.contains(value.toJson())) return this
+        is JsonClaim -> if (matchesAnyAllowedValue(value, values)) return this
+        is MdocClaim -> if (matchesAnyAllowedValue(value.toJson(), values)) return this
     }
     return null
 }

@@ -325,6 +325,7 @@ private suspend fun parseSingleSignedOpenID4VPRequest(
     val clientId = requireStringField(info.claimsSet, "client_id")
     requesterIdentities.add(OpenID4VPRequesterIdentity.fromSignedRequest(x5c, clientId))
     x5c.validate()
+    OpenID4VP.validateRequestObjectClaims(info.claimsSet)
     return info.claimsSet to jwsCompact
 }
 
@@ -387,6 +388,7 @@ private suspend fun parseMultisignedOpenID4VPRequest(
     require(requesterIdentities.isNotEmpty()) {
         "invalid_request: multisigned request contains no supported X.509 signatures"
     }
+    OpenID4VP.validateRequestObjectClaims(payloadObj)
     return payloadObj to Json.encodeToString(JsonObject.serializer(), multisignedRequest)
 }
 
