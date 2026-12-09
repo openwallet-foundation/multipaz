@@ -14,6 +14,7 @@ import io.ktor.http.parseUrl
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
@@ -293,14 +294,26 @@ internal open class JsonParsing(val source: String) {
             return ByteString(decoded)
         }
         validateExternalHttpsUrl(uri, "$source display image URI")
-        val bytes = readBoundedBytes(
-            httpClient = httpClient,
-            uri = uri,
-            maxBytes = MAX_OPENID4VCI_IMAGE_BYTES,
-            label = "Display image",
-            throwOnNonOk = false,
-            validateRedirectTarget = true,
-        ) ?: return null
+        // Display images are only cosmetic, so an image which cannot be fetched (e.g. its host does not resolve,
+        // the connection fails or times out, or it is too large) is left out instead of failing the metadata.
+        val bytes = try {
+            readBoundedBytes(
+                httpClient = httpClient,
+                uri = uri,
+                maxBytes = MAX_OPENID4VCI_IMAGE_BYTES,
+                label = "Display image",
+                throwOnNonOk = false,
+                validateRedirectTarget = true,
+            )
+        } catch (e: TimeoutCancellationException) {
+            Logger.w(TAG, "$source: timed out fetching display image $uri", e)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "$source: ignoring display image $uri which could not be fetched", e)
+            null
+        } ?: return null
         return ByteString(bytes)
     }
 
