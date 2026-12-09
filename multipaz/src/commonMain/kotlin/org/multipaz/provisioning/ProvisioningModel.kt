@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.buildJsonObject
@@ -37,10 +39,12 @@ import org.multipaz.securearea.SecureArea
 import org.multipaz.securearea.SecureAreaProvider
 import org.multipaz.util.Logger
 import org.multipaz.webtoken.buildJwt
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlin.reflect.KClass
 import kotlin.reflect.safeCast
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "ProvisioningModel"
 
@@ -79,6 +83,8 @@ class ProvisioningModel(
     private val authorizationResponseChannel = Channel<AuthorizationResponse>()
 
     private var job: Job? = null
+    @Volatile
+    private var userCancelled = false
 
     val isActive: Boolean get() = job?.isActive ?: false
 
@@ -189,7 +195,7 @@ class ProvisioningModel(
         document: Document,
         authorizationData: ByteString,
         clientPreferences: OpenID4VCIClientPreferences,
-        backend: OpenID4VCIBackend,
+        backend: OpenID4VCIBackend
     ): Int {
         if (!documentProvisioningHandler.haveCredentialsToRefresh(document)) {
             return 0
@@ -226,6 +232,7 @@ class ProvisioningModel(
         if (isActive) {
             throw IllegalStateException("Existing job is active")
         }
+        userCancelled = false
         val deferred = CoroutineScope(coroutineContext).async {
             try {
                 mutableState.emit(Initial)
@@ -252,6 +259,9 @@ class ProvisioningModel(
                     documentProvisioningHandler = documentProvisioningHandler,
                     appData = appData,
                     eventLogger = eventLogger,
+                    cancellationNotificationEvent = {
+                        if (userCancelled) CredentialNotificationEvent.DELETED else null
+                    },
                     onRequestingCredentials = {
                         mutableState.emit(RequestingCredentials)
                     }
@@ -318,6 +328,7 @@ class ProvisioningModel(
     fun cancel() {
         job?.let {
             if (it.isActive) {
+                userCancelled = true
                 it.cancel()
             } else {
                 CoroutineScope(Dispatchers.Default).launch {
@@ -432,6 +443,7 @@ private suspend fun requestCredentials(
     documentProvisioningHandler: AbstractDocumentProvisioningHandler,
     appData: ByteString? = null,
     eventLogger: EventLogger?,
+    cancellationNotificationEvent: () -> CredentialNotificationEvent? = { null },
     onRequestingCredentials: suspend () -> Unit = {},
 ): Pair<Document, Int> {
     val issuerMetadata = provisioningClient.getMetadata()
@@ -452,6 +464,9 @@ private suspend fun requestCredentials(
     //
     var pendingCredentials: List<Credential> = listOf()
     var numCredentialsFetched = 0
+    var notificationPending = false
+    var hasCommittedCredentials = false
+    val wasProvisioned = targetDocument?.provisioned == true
     try {
         // get the initial set of credentials
         val keyInfo = if (credentialConfig.keyBindingType == KeyBindingType.Keyless) {
@@ -507,6 +522,7 @@ private suspend fun requestCredentials(
             // For keyless credentials, we can only get a single credential per call
             pendingCredentials.forEach { pendingCredential ->
                 onRequestingCredentials()
+                notificationPending = true
                 val credentials = provisioningClient.obtainCredentials(keyInfo)
                 val credentialData = credentials.certifications
                 if (credentialData.size != 1) {
@@ -530,12 +546,28 @@ private suspend fun requestCredentials(
                     )
                 }
                 pendingCredential.certify(issuerData)
+                pendingCredentials = pendingCredentials.filter { it != pendingCredential }
 
+                if (wasProvisioned) {
+                    notificationPending = false
+                    notifyCredentialResultBestEffort(
+                        provisioningClient,
+                        CredentialNotificationEvent.ACCEPTED
+                    )
+                }
                 documentProvisioningHandler.updateDocument(
                     document = document,
                     display = credentials.display,
                     documentAuthorizationData = provisioningClient.getAuthorizationData()
                 )
+                hasCommittedCredentials = true
+                notificationPending = false
+                if (!wasProvisioned) {
+                    notifyCredentialResultBestEffort(
+                        provisioningClient,
+                        CredentialNotificationEvent.ACCEPTED
+                    )
+                }
 
                 eventLogger?.addEvent(
                     EventProvisioning(
@@ -554,15 +586,13 @@ private suspend fun requestCredentials(
                     )
                 )
 
-                // Modify pendingCredentials so this now certified credential isn't removed on error
-                pendingCredentials = pendingCredentials.filter { it != pendingCredential }
-
                 numCredentialsFetched += 1
             }
         } else {
             // It's entirely possible we have no pending credentials in which case we are done
             if (pendingCredentials.isNotEmpty()) {
                 onRequestingCredentials()
+                notificationPending = true
                 val credentials = provisioningClient.obtainCredentials(keyInfo)
 
                 val credentialData = credentials.certifications
@@ -572,12 +602,15 @@ private suspend fun requestCredentials(
                 // here, some might have been created as pending in the previous calls to this
                 // method.
                 val credentialsFetched = mutableMapOf<String, MutableList<EventProvisioningCredentialData>>()
+                var failedCredentials = false
                 for ((credentialId, credentialData) in credentialData) {
                     val pendingCredential = document.lookupCredential(credentialId)
                     if (pendingCredential == null) {
                         Logger.e(TAG, "Credential '$credentialId' is not found")
+                        failedCredentials = true
                     } else if (pendingCredential.isCertified) {
                         Logger.e(TAG, "Credential '$credentialId' is already certified")
+                        failedCredentials = true
                     } else {
                         val validationResult = pendingCredential.validate(credentialData, Clock.System.now())
                         for (warning in validationResult.warnings) {
@@ -598,19 +631,39 @@ private suspend fun requestCredentials(
                         domainList.add(EventProvisioningCredentialData(credentialData))
                     }
                 }
-                pendingCredentials = listOf()
+                val acceptedBeforeUpdate =
+                    wasProvisioned && !failedCredentials && credentialData.isNotEmpty()
+                if (acceptedBeforeUpdate) {
+                    notificationPending = false
+                    notifyCredentialResultBestEffort(
+                        provisioningClient,
+                        CredentialNotificationEvent.ACCEPTED
+                    )
+                }
                 documentProvisioningHandler.updateDocument(
                     document = document,
                     display = credentials.display,
                     documentAuthorizationData = provisioningClient.getAuthorizationData()
                 )
+                if (credentialsFetched.isNotEmpty()) {
+                    hasCommittedCredentials = true
+                }
+                notificationPending = false
+                if (!acceptedBeforeUpdate && (failedCredentials || credentialData.isNotEmpty())) {
+                    notifyCredentialResultBestEffort(
+                        provisioningClient,
+                        if (failedCredentials) CredentialNotificationEvent.FAILURE
+                        else CredentialNotificationEvent.ACCEPTED
+                    )
+                }
 
                 eventLogger?.addEvent(
                     EventProvisioning(
                         issuerData = EventProvisioningIssuerDataOpenID4VCI(
                             display = issuerMetadata.display,
                             url = issuerMetadata.url,
-                            credentialId = credentialData.first().credentialId
+                            credentialId = credentialData.firstOrNull()?.credentialId
+                                ?: issuerMetadata.credentials.entries.first().key
                         ),
                         initialProvisioning = (targetDocument == null),
                         documentId = document.identifier,
@@ -638,17 +691,47 @@ private suspend fun requestCredentials(
         }
     } catch (err: Exception) {
         // Clean-up after failed provisioning and then rethrow - so we also handle CancellationException here
-        if (targetDocument == null) {
-            // Initial provisioning: failed
-            documentProvisioningHandler.cleanupDocumentOnError(document, err)
+        val notificationEvent = if (err is CancellationException) {
+            cancellationNotificationEvent()
         } else {
-            // Refresh: only delete the pending credentials
-            documentProvisioningHandler.cleanupCredentialsOnError(pendingCredentials, err)
+            CredentialNotificationEvent.FAILURE
+        }
+        withContext(NonCancellable) {
+            if (notificationPending && notificationEvent != null) {
+                val completed = withTimeoutOrNull(5.seconds) {
+                    notifyCredentialResultBestEffort(provisioningClient, notificationEvent)
+                    true
+                } ?: false
+                if (!completed) {
+                    Logger.w(TAG, "Timed out notifying issuer of credential result")
+                }
+            }
+            if (targetDocument == null && !hasCommittedCredentials) {
+                // Initial provisioning: failed
+                documentProvisioningHandler.cleanupDocumentOnError(document, err)
+            } else {
+                // Preserve credentials that were already committed and clean up any remaining
+                // uncertified credentials from this request.
+                documentProvisioningHandler.cleanupCredentialsOnError(pendingCredentials, err)
+            }
         }
         throw err
     }
 
     return Pair(document, numCredentialsFetched)
+}
+
+private suspend fun notifyCredentialResultBestEffort(
+    provisioningClient: ProvisioningClient,
+    event: CredentialNotificationEvent
+) {
+    try {
+        provisioningClient.notifyCredentialResult(event)
+    } catch (err: CancellationException) {
+        throw err
+    } catch (err: Exception) {
+        Logger.w(TAG, "Failed to notify issuer of credential result: $event", err)
+    }
 }
 
 private suspend fun openidProofOfPossession(
@@ -675,4 +758,3 @@ private suspend fun openidProofOfPossession(
         put("nonce", challenge)
     }
 }
-
