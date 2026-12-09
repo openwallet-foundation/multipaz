@@ -490,6 +490,16 @@ fun SettingsScreen(
             )
         }
         item {
+            SettingMultipleChoice(
+                title = "Preferred mdoc Signature Credential",
+                choices = TestAppSettingsModel.MDOC_SIGNATURE_PREFERENCES,
+                initialChoice = app.settingsModel.presentmentMdocSignaturePreference.collectAsState().value,
+                onChoiceSelected = { choice ->
+                    app.settingsModel.presentmentMdocSignaturePreference.value = choice
+                },
+            )
+        }
+        item {
             val choices = remember {
                 app.faceMatcherRepository.all.map { it.displayName } + listOf("None")
             }

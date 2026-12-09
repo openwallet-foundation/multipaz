@@ -81,6 +81,8 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
+import org.multipaz.crypto.HybridPrivateKey
+import org.multipaz.crypto.MlDsaPrivateKey
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
@@ -226,6 +228,8 @@ class App private constructor (val promptModel: PromptModel) {
     lateinit var revocationChecker: RevocationChecker
 
     lateinit var iacaKey: AsymmetricKey.X509Certified
+    lateinit var iacaKeyPq: AsymmetricKey.X509Certified
+    lateinit var iacaKeyPqt: AsymmetricKey.X509Certified
 
     lateinit var readerRootKey: AsymmetricKey.X509Certified
     lateinit var readerKey: AsymmetricKey.X509Certified
@@ -320,11 +324,10 @@ class App private constructor (val promptModel: PromptModel) {
             },
             getBadgesFn = ::getBadgesForDocument,
             preferSignatureToKeyAgreement = settingsModel.presentmentPreferSignatureToKeyAgreement.value,
-            domainsMdocSignature = if (useAuth) {
-                listOf(TestAppUtils.CREDENTIAL_DOMAIN_MDOC_USER_AUTH, TestAppUtils.CREDENTIAL_DOMAIN_MDOC_SOFTWARE)
-            } else {
-                listOf(TestAppUtils.CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH, TestAppUtils.CREDENTIAL_DOMAIN_MDOC_SOFTWARE)
-            },
+            domainsMdocSignature = TestAppUtils.mdocSignatureDomainsFor(
+                useAuth = useAuth,
+                preference = settingsModel.presentmentMdocSignaturePreference.value,
+            ),
             domainsMdocKeyAgreement = if (useAuth) {
                 listOf(TestAppUtils.CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH, TestAppUtils.CREDENTIAL_DOMAIN_MDOC_SOFTWARE)
             } else {
@@ -662,6 +665,54 @@ class App private constructor (val promptModel: PromptModel) {
             certChain = X509CertChain(listOf(iacaCert)),
             privateKey = iacaPrivateKey
         )
+
+        val iacaPrivateKeyPq = keyStorage.get("iacaKeyPq")?.let {
+            MlDsaPrivateKey.fromDataItem(Cbor.decode(it.toByteArray()))
+        } ?: run {
+            keyStorage.insert(
+                "iacaKeyPq",
+                ByteString(Cbor.encode(TestAppBundledIacas.iacaPrivateKeyPq.toDataItem()))
+            )
+            TestAppBundledIacas.iacaPrivateKeyPq
+        }
+        val iacaCertPq = keyStorage.get("iacaCertPq")?.let {
+            X509Cert.fromDataItem(Cbor.decode(it.toByteArray()))
+        } ?: run {
+            keyStorage.insert(
+                "iacaCertPq",
+                ByteString(Cbor.encode(TestAppBundledIacas.iacaCertPq.toDataItem()))
+            )
+            TestAppBundledIacas.iacaCertPq
+        }
+        iacaKeyPq = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(iacaCertPq)),
+            privateKey = iacaPrivateKeyPq,
+            algorithm = iacaPrivateKeyPq.algorithm,
+        )
+
+        val iacaPrivateKeyPqt = keyStorage.get("iacaKeyPqt")?.let {
+            HybridPrivateKey.fromDataItem(Cbor.decode(it.toByteArray()))
+        } ?: run {
+            keyStorage.insert(
+                "iacaKeyPqt",
+                ByteString(Cbor.encode(TestAppBundledIacas.iacaPrivateKeyPqt.toDataItem()))
+            )
+            TestAppBundledIacas.iacaPrivateKeyPqt
+        }
+        val iacaCertPqt = keyStorage.get("iacaCertPqt")?.let {
+            X509Cert.fromDataItem(Cbor.decode(it.toByteArray()))
+        } ?: run {
+            keyStorage.insert(
+                "iacaCertPqt",
+                ByteString(Cbor.encode(TestAppBundledIacas.iacaCertPqt.toDataItem()))
+            )
+            TestAppBundledIacas.iacaCertPqt
+        }
+        iacaKeyPqt = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(iacaCertPqt)),
+            privateKey = iacaPrivateKeyPqt,
+            algorithm = iacaPrivateKeyPqt.algorithm,
+        )
     }
 
     private suspend fun readerRootInit() {
@@ -730,6 +781,22 @@ class App private constructor (val promptModel: PromptModel) {
                         displayIconUrl = "https://www.multipaz.org/multipaz-logo-200x200.png",
                     ),
                     certificate = iacaKey.certChain.certificates.first()
+                ))
+                add(TrustEntryX509Cert(
+                    identifier = "${idCount++}",
+                    metadata = TrustMetadata(
+                        displayName = "OWF Multipaz TestApp Issuer (PQ)",
+                        displayIconUrl = "https://www.multipaz.org/multipaz-logo-200x200.png",
+                    ),
+                    certificate = iacaKeyPq.certChain.certificates.first()
+                ))
+                add(TrustEntryX509Cert(
+                    identifier = "${idCount++}",
+                    metadata = TrustMetadata(
+                        displayName = "OWF Multipaz TestApp Issuer (PQ/T)",
+                        displayIconUrl = "https://www.multipaz.org/multipaz-logo-200x200.png",
+                    ),
+                    certificate = iacaKeyPqt.certChain.certificates.first()
                 ))
                 add(TrustEntryX509Cert(
                     identifier = "${idCount++}",
@@ -1384,6 +1451,8 @@ class App private constructor (val promptModel: PromptModel) {
                             softwareSecureArea = softwareSecureArea,
                             settingsModel = settingsModel,
                             iacaKey = iacaKey,
+                            iacaKeyPq = iacaKeyPq,
+                            iacaKeyPqt = iacaKeyPqt,
                             showToast = { message: String -> showToast(message) },
                             onViewDocument = { documentId ->
                                 navController.navigate(DocumentViewerDestination(documentId))

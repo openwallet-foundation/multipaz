@@ -99,6 +99,8 @@ fun DocumentStoreScreen(
     softwareSecureArea: SoftwareSecureArea,
     settingsModel: TestAppSettingsModel,
     iacaKey: AsymmetricKey.X509Certified,
+    iacaKeyPq: AsymmetricKey.X509Certified,
+    iacaKeyPqt: AsymmetricKey.X509Certified,
     showToast: (message: String) -> Unit,
     onViewDocument: (documentId: String) -> Unit,
     onIssuerSelected: (issuerUrl: String) -> Unit
@@ -109,6 +111,38 @@ fun DocumentStoreScreen(
     val deviceKeyAlgorithm = remember { mutableStateOf<Algorithm>(Algorithm.ESP256) }
     val deviceKeyMacAlgorithm = remember { mutableStateOf<Algorithm>(Algorithm.ECDH_P256) }
     val documentSigningAlgorithm = remember { mutableStateOf<Algorithm>(Algorithm.ESP256) }
+    val supportedMlDsaAlgorithms = remember(iacaKeyPq) {
+        if (iacaKeyPq.algorithm in Crypto.supportedMlDsaAlgorithms) {
+            Algorithm.entries.filter { it.isMlDsa && it in Crypto.supportedMlDsaAlgorithms }
+        } else {
+            emptyList()
+        }
+    }
+    val supportedHybridAlgorithms = remember(iacaKeyPqt) {
+        if (iacaKeyPqt.algorithm in Crypto.supportedHybridSigningAlgorithms) {
+            Algorithm.entries.filter { it.isHybridSigning && it in Crypto.supportedHybridSigningAlgorithms }
+        } else {
+            emptyList()
+        }
+    }
+    val pqDocumentSigningAlgorithm = remember {
+        mutableStateOf(
+            if (Algorithm.ML_DSA_65 in supportedMlDsaAlgorithms) {
+                Algorithm.ML_DSA_65
+            } else {
+                supportedMlDsaAlgorithms.firstOrNull() ?: Algorithm.UNSET
+            }
+        )
+    }
+    val pqtDocumentSigningAlgorithm = remember {
+        mutableStateOf(
+            if (Algorithm.ML_DSA_65_ES256 in supportedHybridAlgorithms) {
+                Algorithm.ML_DSA_65_ES256
+            } else {
+                supportedHybridAlgorithms.firstOrNull() ?: Algorithm.UNSET
+            }
+        )
+    }
     val showProvisioningResult = remember { mutableStateOf<AnnotatedString?>(null) }
     val userAuthenticationTimeout = remember { mutableStateOf<Duration?>(10.seconds) }
     val documentInfos = documentModel.documentInfos.collectAsState().value
@@ -239,7 +273,6 @@ fun DocumentStoreScreen(
                             constraints
                         ) { true }
                         showToast("Registered with CSA")
-                        val dsKey = generateDsKeyAndCert(documentSigningAlgorithm.value, iacaKey)
                         provisionTestDocuments(
                             documentCreationMode = documentCreationMode.value,
                             showProvisioningResult = showProvisioningResult,
@@ -257,7 +290,12 @@ fun DocumentStoreScreen(
                                     .setValidityPeriod(validFrom, validUntil)
                                     .build()
                             },
-                            dsKey = dsKey,
+                            iacaKey = iacaKey,
+                            iacaKeyPq = iacaKeyPq,
+                            iacaKeyPqt = iacaKeyPqt,
+                            documentSigningAlgorithm = documentSigningAlgorithm.value,
+                            pqDocumentSigningAlgorithm = pqDocumentSigningAlgorithm.value,
+                            pqtDocumentSigningAlgorithm = pqtDocumentSigningAlgorithm.value,
                             showToast = showToast,
                             deviceKeyAlgorithm = deviceKeyAlgorithm.value,
                             deviceKeyMacAlgorithm = deviceKeyMacAlgorithm.value,
@@ -363,7 +401,6 @@ fun DocumentStoreScreen(
                                 "Unset DeviceKey MAC Algorithm or try another Secure Area.")
                         return@launch
                     }
-                    val dsKey = generateDsKeyAndCert(documentSigningAlgorithm.value, iacaKey)
                     provisionTestDocuments(
                         documentCreationMode = DocumentCreationMode.NORMAL,
                         showProvisioningResult = showProvisioningResult,
@@ -380,7 +417,12 @@ fun DocumentStoreScreen(
                                 validUntil = validUntil
                             )
                         },
-                        dsKey = dsKey,
+                        iacaKey = iacaKey,
+                        iacaKeyPq = iacaKeyPq,
+                        iacaKeyPqt = iacaKeyPqt,
+                        documentSigningAlgorithm = documentSigningAlgorithm.value,
+                        pqDocumentSigningAlgorithm = pqDocumentSigningAlgorithm.value,
+                        pqtDocumentSigningAlgorithm = pqtDocumentSigningAlgorithm.value,
                         showToast = showToast,
                         deviceKeyAlgorithm = deviceKeyAlgorithm.value,
                         deviceKeyMacAlgorithm = deviceKeyMacAlgorithm.value,
@@ -395,7 +437,6 @@ fun DocumentStoreScreen(
         item {
             TextButton(onClick = {
                 coroutineScope.launch {
-                    val dsKey = generateDsKeyAndCert(documentSigningAlgorithm.value, iacaKey)
                     provisionTestDocuments(
                         documentCreationMode = DocumentCreationMode.NORMAL,
                         showProvisioningResult = showProvisioningResult,
@@ -409,7 +450,12 @@ fun DocumentStoreScreen(
                                 .setUserAuthenticationRequired(true, setOf(SoftwareUserAuthType.PASSCODE, SoftwareUserAuthType.BIOMETRIC))
                                 .build()
                         },
-                        dsKey = dsKey,
+                        iacaKey = iacaKey,
+                        iacaKeyPq = iacaKeyPq,
+                        iacaKeyPqt = iacaKeyPqt,
+                        documentSigningAlgorithm = documentSigningAlgorithm.value,
+                        pqDocumentSigningAlgorithm = pqDocumentSigningAlgorithm.value,
+                        pqtDocumentSigningAlgorithm = pqtDocumentSigningAlgorithm.value,
                         showToast = showToast,
                         deviceKeyAlgorithm = deviceKeyAlgorithm.value,
                         deviceKeyMacAlgorithm = deviceKeyMacAlgorithm.value,
@@ -448,7 +494,6 @@ fun DocumentStoreScreen(
         item {
             TextButton(onClick = {
                 coroutineScope.launch {
-                    val dsKey = generateDsKeyAndCert(documentSigningAlgorithm.value, iacaKey)
                     provisionTestDocuments(
                         documentCreationMode = DocumentCreationMode.DCQL_TEST_DOCUMENTS,
                         showProvisioningResult = showProvisioningResult,
@@ -465,7 +510,12 @@ fun DocumentStoreScreen(
                                 validUntil = validUntil
                             )
                         },
-                        dsKey = dsKey,
+                        iacaKey = iacaKey,
+                        iacaKeyPq = iacaKeyPq,
+                        iacaKeyPqt = iacaKeyPqt,
+                        documentSigningAlgorithm = documentSigningAlgorithm.value,
+                        pqDocumentSigningAlgorithm = pqDocumentSigningAlgorithm.value,
+                        pqtDocumentSigningAlgorithm = pqtDocumentSigningAlgorithm.value,
                         showToast = showToast,
                         deviceKeyAlgorithm = deviceKeyAlgorithm.value,
                         deviceKeyMacAlgorithm = deviceKeyMacAlgorithm.value,
@@ -520,6 +570,26 @@ fun DocumentStoreScreen(
                 initialChoice = documentSigningAlgorithm.value.toString(),
                 onChoiceSelected = { choice ->
                     documentSigningAlgorithm.value = Algorithm.entries.find { it.name == choice }!!
+                },
+            )
+        }
+        item {
+            SettingMultipleChoice(
+                title = "PQ Document Signing Algorithm",
+                choices = listOf(Algorithm.UNSET.name) + supportedMlDsaAlgorithms.map { it.name },
+                initialChoice = pqDocumentSigningAlgorithm.value.toString(),
+                onChoiceSelected = { choice ->
+                    pqDocumentSigningAlgorithm.value = Algorithm.entries.find { it.name == choice }!!
+                },
+            )
+        }
+        item {
+            SettingMultipleChoice(
+                title = "PQ/T Document Signing Algorithm",
+                choices = listOf(Algorithm.UNSET.name) + supportedHybridAlgorithms.map { it.name },
+                initialChoice = pqtDocumentSigningAlgorithm.value.toString(),
+                onChoiceSelected = { choice ->
+                    pqtDocumentSigningAlgorithm.value = Algorithm.entries.find { it.name == choice }!!
                 },
             )
         }
@@ -589,14 +659,19 @@ private suspend fun generateDsKeyAndCert(
         algorithm.isHybridSigning -> Crypto.createHybridPrivateKey(algorithm)
         else -> Crypto.createEcPrivateKey(algorithm.curve!!)
     }
-    val dsCert = MdocUtil.generateDsCertificate(
-        iacaKey = iacaKey,
-        dsKey = dsKey.publicKey,
-        subject = X500Name.fromName("C=US,CN=OWF Multipaz TEST DS"),
-        serial = ASN1Integer.fromRandom(numBits = 128),
-        validFrom = dsCertValidFrom,
-        validUntil = dsCertsValidUntil,
-    )
+    val dsCert = try {
+        MdocUtil.generateDsCertificate(
+            iacaKey = iacaKey,
+            dsKey = dsKey.publicKey,
+            subject = X500Name.fromName("C=US,CN=OWF Multipaz TEST DS"),
+            serial = ASN1Integer.fromRandom(numBits = 128),
+            validFrom = dsCertValidFrom,
+            validUntil = dsCertsValidUntil,
+        )
+    } catch (e: Throwable) {
+        dsKey.close()
+        throw e
+    }
     // TODO: should we keep the whole chain here (from iacaKey?)
     return AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(dsCert)), dsKey, algorithm)
 }
@@ -614,7 +689,12 @@ private suspend fun provisionTestDocuments(
         validFrom: Instant,
         validUntil: Instant
     ) -> CreateKeySettings,
-    dsKey: AsymmetricKey.X509Certified,
+    iacaKey: AsymmetricKey.X509Certified,
+    iacaKeyPq: AsymmetricKey.X509Certified,
+    iacaKeyPqt: AsymmetricKey.X509Certified,
+    documentSigningAlgorithm: Algorithm,
+    pqDocumentSigningAlgorithm: Algorithm,
+    pqtDocumentSigningAlgorithm: Algorithm,
     deviceKeyAlgorithm: Algorithm,
     deviceKeyMacAlgorithm: Algorithm,
     numCredentialsPerDomain: Int,
@@ -641,18 +721,32 @@ private suspend fun provisionTestDocuments(
         showDocumentCreationDialog.value = false
         return
     }
+    var dsKey: AsymmetricKey.X509Certified? = null
+    var dsKeyPq: AsymmetricKey.X509Certified? = null
+    var dsKeyPqt: AsymmetricKey.X509Certified? = null
     try {
+        dsKey = generateDsKeyAndCert(documentSigningAlgorithm, iacaKey)
+        if (documentCreationMode == DocumentCreationMode.NORMAL) {
+            if (pqDocumentSigningAlgorithm != Algorithm.UNSET) {
+                dsKeyPq = generateDsKeyAndCert(pqDocumentSigningAlgorithm, iacaKeyPq)
+            }
+            if (pqtDocumentSigningAlgorithm != Algorithm.UNSET) {
+                dsKeyPqt = generateDsKeyAndCert(pqtDocumentSigningAlgorithm, iacaKeyPqt)
+            }
+        }
         val numDocsBegin = documentStore.listDocumentIds().size
         val timestampBegin = Clock.System.now()
         val openid4vciAttestationCompactSerialization = TestAppUtils.provisionTestDocuments(
-            documentCreationMode,
-            documentStore,
-            secureArea,
-            secureAreaCreateKeySettingsFunc,
-            dsKey,
-            deviceKeyAlgorithm,
-            deviceKeyMacAlgorithm,
-            numCredentialsPerDomain
+            documentCreationMode = documentCreationMode,
+            documentStore = documentStore,
+            secureArea = secureArea,
+            secureAreaCreateKeySettingsFunc = secureAreaCreateKeySettingsFunc,
+            dsKey = dsKey,
+            deviceKeyAlgorithm = deviceKeyAlgorithm,
+            deviceKeyMacAlgorithm = deviceKeyMacAlgorithm,
+            numCredentialsPerDomain = numCredentialsPerDomain,
+            dsKeyPq = dsKeyPq,
+            dsKeyPqt = dsKeyPqt,
         )
         val timestampEnd = Clock.System.now()
         val numDocsEnd = documentStore.listDocumentIds().size
@@ -660,6 +754,32 @@ private suspend fun provisionTestDocuments(
         val provisioningResult = buildAnnotatedString {
             Logger.i(TAG, "Created ${numDocsEnd - numDocsBegin} document(s) in ${timestampEnd - timestampBegin}.")
             append("Created ${numDocsEnd - numDocsBegin} document(s) in ${timestampEnd - timestampBegin}.")
+            if (documentCreationMode == DocumentCreationMode.NORMAL) {
+                append("\n\nMdoc signature profiles (DS / DeviceKey):")
+                append("\n• Traditional: $documentSigningAlgorithm / $deviceKeyAlgorithm")
+                val pqSummary = if (dsKeyPq != null) {
+                    val pqDeviceAlg = TestAppUtils.resolveDeviceKeyAlgorithm(
+                        preferredAlgorithm = pqDocumentSigningAlgorithm,
+                        fallbackAlgorithm = deviceKeyAlgorithm,
+                        supportedAlgorithms = secureArea.supportedAlgorithms,
+                    )
+                    "$pqDocumentSigningAlgorithm / $pqDeviceAlg"
+                } else {
+                    "Disabled"
+                }
+                append("\n• PQ: $pqSummary")
+                val pqtSummary = if (dsKeyPqt != null) {
+                    val pqtDeviceAlg = TestAppUtils.resolveDeviceKeyAlgorithm(
+                        preferredAlgorithm = pqtDocumentSigningAlgorithm,
+                        fallbackAlgorithm = deviceKeyAlgorithm,
+                        supportedAlgorithms = secureArea.supportedAlgorithms,
+                    )
+                    "$pqtDocumentSigningAlgorithm / $pqtDeviceAlg"
+                } else {
+                    "Disabled"
+                }
+                append("\n• PQ/T: $pqtSummary")
+            }
             if (openid4vciAttestationCompactSerialization != null) {
                 val prettyAttestation = prettyJson.encodeToString(JsonWebSignature.getInfo
                     (openid4vciAttestationCompactSerialization).claimsSet)
@@ -672,8 +792,12 @@ private suspend fun provisionTestDocuments(
         if (e is CancellationException) throw e
         e.printStackTrace()
         showToast("Error provisioning documents: $e")
+    } finally {
+        (dsKey as? AsymmetricKey.X509CertifiedExplicit)?.privateKey?.close()
+        (dsKeyPq as? AsymmetricKey.X509CertifiedExplicit)?.privateKey?.close()
+        (dsKeyPqt as? AsymmetricKey.X509CertifiedExplicit)?.privateKey?.close()
+        showDocumentCreationDialog.value = false
     }
-    showDocumentCreationDialog.value = false
 }
 
 @OptIn(ExperimentalSerializationApi::class)

@@ -101,8 +101,20 @@ object TestAppUtils {
     // This domain is for MdocCredential using mdoc ECDSA/EdDSA authentication and requiring user authentication.
     const val CREDENTIAL_DOMAIN_MDOC_USER_AUTH = "mdoc_user_auth"
 
+    // This domain is for MdocCredential using post-quantum ML-DSA authentication and requiring user authentication.
+    const val CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQ = "mdoc_user_auth_pq"
+
+    // This domain is for MdocCredential using PQ/T hybrid composite authentication and requiring user authentication.
+    const val CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQT = "mdoc_user_auth_pqt"
+
     // This domain is for MdocCredential using mdoc ECDSA/EdDSA authentication and not requiring user authentication.
     const val CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH = "mdoc_no_user_auth"
+
+    // This domain is for MdocCredential using post-quantum ML-DSA authentication and not requiring user authentication.
+    const val CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQ = "mdoc_no_user_auth_pq"
+
+    // This domain is for MdocCredential using PQ/T hybrid composite authentication and not requiring user authentication.
+    const val CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQT = "mdoc_no_user_auth_pqt"
 
     // This domain is for MdocCredential using mdoc MAC authentication and requiring user authentication.
     const val CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH = "mdoc_mac_user_auth"
@@ -213,6 +225,60 @@ object TestAppUtils {
         DigitalPaymentCredential.getDocumentType(),
     )
 
+    internal fun hybridPqComponent(algorithm: Algorithm): Algorithm? = when (algorithm) {
+        Algorithm.ML_DSA_44_ES256, Algorithm.ML_DSA_44_ED25519 -> Algorithm.ML_DSA_44
+        Algorithm.ML_DSA_65_ES256, Algorithm.ML_DSA_65_ES384 -> Algorithm.ML_DSA_65
+        Algorithm.ML_DSA_87_ES384 -> Algorithm.ML_DSA_87
+        else -> null
+    }
+
+    internal fun hybridTraditionalComponent(algorithm: Algorithm): Algorithm? = when (algorithm) {
+        Algorithm.ML_DSA_44_ES256, Algorithm.ML_DSA_65_ES256 -> Algorithm.ESP256
+        Algorithm.ML_DSA_65_ES384, Algorithm.ML_DSA_87_ES384 -> Algorithm.ESP384
+        Algorithm.ML_DSA_44_ED25519 -> Algorithm.ED25519
+        else -> null
+    }
+
+    internal fun resolveDeviceKeyAlgorithm(
+        preferredAlgorithm: Algorithm,
+        fallbackAlgorithm: Algorithm,
+        supportedAlgorithms: Collection<Algorithm>,
+    ): Algorithm {
+        if (preferredAlgorithm in supportedAlgorithms) {
+            return preferredAlgorithm
+        }
+        if (preferredAlgorithm.isHybridSigning) {
+            hybridPqComponent(preferredAlgorithm)?.let { pqAlg ->
+                if (pqAlg in supportedAlgorithms) {
+                    return pqAlg
+                }
+            }
+            hybridTraditionalComponent(preferredAlgorithm)?.let { tradAlg ->
+                if (tradAlg in supportedAlgorithms) {
+                    return tradAlg
+                }
+            }
+        }
+        return fallbackAlgorithm
+    }
+
+    internal fun mdocSignatureDomainsFor(
+        useAuth: Boolean,
+        preference: String,
+    ): List<String> {
+        val trad = if (useAuth) CREDENTIAL_DOMAIN_MDOC_USER_AUTH else CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH
+        val pq = if (useAuth) CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQ else CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQ
+        val pqt = if (useAuth) CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQT else CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQT
+        return when (preference) {
+            TestAppSettingsModel.MDOC_SIGNATURE_PREFERENCE_PQT ->
+                listOf(pqt, pq, trad, CREDENTIAL_DOMAIN_MDOC_SOFTWARE)
+            TestAppSettingsModel.MDOC_SIGNATURE_PREFERENCE_PQ ->
+                listOf(pq, pqt, trad, CREDENTIAL_DOMAIN_MDOC_SOFTWARE)
+            else ->
+                listOf(trad, pqt, pq, CREDENTIAL_DOMAIN_MDOC_SOFTWARE)
+        }
+    }
+
     suspend fun provisionTestDocuments(
         documentCreationMode: DocumentCreationMode,
         documentStore: DocumentStore,
@@ -228,9 +294,13 @@ object TestAppUtils {
         deviceKeyAlgorithm: Algorithm,
         deviceKeyMacAlgorithm: Algorithm,
         numCredentialsPerDomain: Int,
+        dsKeyPq: AsymmetricKey.X509Certified? = null,
+        dsKeyPqt: AsymmetricKey.X509Certified? = null,
     ): String? {
         require(deviceKeyAlgorithm.isSigning)
         require(deviceKeyMacAlgorithm == Algorithm.UNSET || deviceKeyMacAlgorithm.isKeyAgreement)
+        require(dsKeyPq == null || dsKeyPq.algorithm.isMlDsa)
+        require(dsKeyPqt == null || dsKeyPqt.algorithm.isHybridSigning)
         when (documentCreationMode) {
             DocumentCreationMode.EUPID_WITH_10_CREDENTIALS,
             DocumentCreationMode.EUPID_WITH_10_CREDENTIALS_BATCH -> {
@@ -360,7 +430,9 @@ object TestAppUtils {
                     deviceKeyAuthorizedNamespaces = listOf(PingTransaction.openId4VpMdocResponseNamespace),
                     deviceKeyAuthorizedDataElements = mapOf(
                         ISO_18013_TRANSACTION_DATA_NAMESPACE to listOf(PingTransaction.identifier)
-                    )
+                    ),
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 // A second, leaner mDL whose MSO is small enough for the Longfellow ZK circuits.
                 // The full mDL above overflows the circuit (MDOC_PROVER_TAGGED_MSO_TOO_BIG), so we
@@ -381,7 +453,9 @@ object TestAppUtils {
                     deviceKeyAuthorizedNamespaces = listOf(PingTransaction.openId4VpMdocResponseNamespace),
                     deviceKeyAuthorizedDataElements = mapOf(
                         ISO_18013_TRANSACTION_DATA_NAMESPACE to listOf(PingTransaction.identifier)
-                    )
+                    ),
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore,
@@ -394,7 +468,9 @@ object TestAppUtils {
                     PhotoID.getDocumentType(),
                     "Erika",
                     "Erika's Photo ID",
-                    Res.drawable.photo_id_card_art
+                    Res.drawable.photo_id_card_art,
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore,
@@ -407,7 +483,9 @@ object TestAppUtils {
                     PhotoID.getDocumentType(),
                     "Erika #2",
                     "Erika's Photo ID #2",
-                    Res.drawable.photo_id_card_art
+                    Res.drawable.photo_id_card_art,
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore,
@@ -421,7 +499,9 @@ object TestAppUtils {
                     "Erika",
                     "Erika's Photo ID (ZKP-friendly)",
                     Res.drawable.photo_id_card_art,
-                    zkFriendly = true
+                    zkFriendly = true,
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore,
@@ -438,7 +518,9 @@ object TestAppUtils {
                     deviceKeyAuthorizedNamespaces = listOf(PingTransaction.openId4VpMdocResponseNamespace),
                     deviceKeyAuthorizedDataElements = mapOf(
                         ISO_18013_TRANSACTION_DATA_NAMESPACE to listOf(PingTransaction.identifier)
-                    )
+                    ),
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore,
@@ -451,7 +533,9 @@ object TestAppUtils {
                     UtopiaMovieTicket.getDocumentType(),
                     "Erika",
                     "The Last Utopian",
-                    Res.drawable.movie_ticket_cart_art
+                    Res.drawable.movie_ticket_cart_art,
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore,
@@ -464,7 +548,9 @@ object TestAppUtils {
                     UtopiaMovieTicket.getDocumentType(),
                     "Erika",
                     "One flew over the Utopian Nest",
-                    Res.drawable.movie_ticket_cart_art
+                    Res.drawable.movie_ticket_cart_art,
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore,
@@ -477,7 +563,9 @@ object TestAppUtils {
                     UtopiaMovieTicket.getDocumentType(),
                     "Erika",
                     "Utopia! Utopia! Utopia!",
-                    Res.drawable.movie_ticket_cart_art
+                    Res.drawable.movie_ticket_cart_art,
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore,
@@ -491,7 +579,9 @@ object TestAppUtils {
                     "Erika",
                     "Erika's Age Verification Credential",
                     Res.drawable.av18_card_art,
-                    zkFriendly = true
+                    zkFriendly = true,
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore,
@@ -504,7 +594,9 @@ object TestAppUtils {
                     Loyalty.getDocumentType(),
                     "Erika",
                     "Erika's Loyalty ID",
-                    Res.drawable.card_utopia_wholesale
+                    Res.drawable.card_utopia_wholesale,
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore,
@@ -527,7 +619,9 @@ object TestAppUtils {
                             PaymentTransaction.identifier,
                             PingTransaction.identifier,
                         )
-                    )
+                    ),
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore = documentStore,
@@ -540,7 +634,9 @@ object TestAppUtils {
                     documentType = Aadhaar.getDocumentType(),
                     givenNameOverride = "Erika",
                     displayName = "Erika's Aadhaar",
-                    cardArtResource = Res.drawable.pid_card_art
+                    cardArtResource = Res.drawable.pid_card_art,
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 provisionDocument(
                     documentStore = documentStore,
@@ -553,7 +649,9 @@ object TestAppUtils {
                     documentType = IDPass.getDocumentType(),
                     givenNameOverride = "Erika",
                     displayName = "Erika's ID pass",
-                    cardArtResource = Res.drawable.pid_card_art
+                    cardArtResource = Res.drawable.pid_card_art,
+                    dsKeyPq = dsKeyPq,
+                    dsKeyPqt = dsKeyPqt,
                 )
                 return null
             }
@@ -738,6 +836,8 @@ object TestAppUtils {
         zkFriendly: Boolean = false,
         deviceKeyAuthorizedNamespaces: List<String> = emptyList(),
         deviceKeyAuthorizedDataElements: Map<String, List<String>> = emptyMap(),
+        dsKeyPq: AsymmetricKey.X509Certified? = null,
+        dsKeyPqt: AsymmetricKey.X509Certified? = null,
     ) {
         val cardArt = getDrawableResourceBytes(
             getSystemResourceEnvironment(),
@@ -773,6 +873,8 @@ object TestAppUtils {
                 zkFriendly = zkFriendly,
                 deviceKeyAuthorizedNamespaces = deviceKeyAuthorizedNamespaces,
                 deviceKeyAuthorizedDataElements = deviceKeyAuthorizedDataElements,
+                dsKeyPq = dsKeyPq,
+                dsKeyPqt = dsKeyPqt,
             )
         }
 
@@ -811,7 +913,7 @@ object TestAppUtils {
         }
     }
 
-    private suspend fun addMdocCredentials(
+    internal suspend fun addMdocCredentials(
         document: Document,
         documentType: DocumentType,
         secureArea: SecureArea,
@@ -834,7 +936,15 @@ object TestAppUtils {
         zkFriendly: Boolean = false,
         deviceKeyAuthorizedNamespaces: List<String> = emptyList(),
         deviceKeyAuthorizedDataElements: Map<String, List<String>> = emptyMap(),
+        dsKeyPq: AsymmetricKey.X509Certified? = null,
+        dsKeyPqt: AsymmetricKey.X509Certified? = null,
     ) {
+        require(dsKeyPq == null || dsKeyPq.algorithm.isMlDsa) {
+            "dsKeyPq must use an ML-DSA algorithm, got ${dsKeyPq?.algorithm}"
+        }
+        require(dsKeyPqt == null || dsKeyPqt.algorithm.isHybridSigning) {
+            "dsKeyPqt must use a PQ/T hybrid signing algorithm, got ${dsKeyPqt?.algorithm}"
+        }
         val isMovieTicket = documentType.mdocDocumentType?.docType == UtopiaMovieTicket.MOVIE_TICKET_DOCTYPE
         // AgeVerification already curates 13 sample elements (~764-byte MSO) specifically to stay
         // within Longfellow's [256, ~2200]-byte MSO bounds; filtering it down to only age_over_18
@@ -884,9 +994,8 @@ object TestAppUtils {
             )
         }
 
-        val signatureAlgorithm = dsKey.algorithm.curve?.defaultSigningAlgorithm ?: dsKey.algorithm
-
         if (!documentType.mdocDocumentType!!.keyBound) {
+            val signatureAlgorithm = dsKey.algorithm.curve?.defaultSigningAlgorithm ?: dsKey.algorithm
             val mdocCredential = KeylessMdocCredential.create(
                 document = document,
                 asReplacementForIdentifier = null,
@@ -946,38 +1055,53 @@ object TestAppUtils {
         }
 
         // Create authentication keys...
-        for (domain in listOf(
-            CREDENTIAL_DOMAIN_MDOC_USER_AUTH,
-            CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH,
-            CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH,
-            CREDENTIAL_DOMAIN_MDOC_MAC_NO_USER_AUTH
-        )) {
-            val userAuthenticationRequired = when (domain) {
-                CREDENTIAL_DOMAIN_MDOC_USER_AUTH, CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH -> true
-                else -> false
+        data class MdocDomainSpec(
+            val domain: String,
+            val userAuthRequired: Boolean,
+            val signingKey: AsymmetricKey.X509Certified,
+            val deviceAlgorithm: Algorithm,
+        )
+        val domainSpecs = buildList {
+            add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_USER_AUTH, true, dsKey, deviceKeyAlgorithm))
+            add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH, false, dsKey, deviceKeyAlgorithm))
+            if (deviceKeyMacAlgorithm != Algorithm.UNSET) {
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH, true, dsKey, deviceKeyMacAlgorithm))
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_MAC_NO_USER_AUTH, false, dsKey, deviceKeyMacAlgorithm))
             }
-            val algorithm = when (domain) {
-                CREDENTIAL_DOMAIN_MDOC_USER_AUTH -> deviceKeyAlgorithm
-                CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH -> deviceKeyAlgorithm
-                CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH -> deviceKeyMacAlgorithm
-                CREDENTIAL_DOMAIN_MDOC_MAC_NO_USER_AUTH ->  deviceKeyMacAlgorithm
-                else -> throw IllegalStateException()
+            if (dsKeyPq != null) {
+                val pqDeviceAlg = resolveDeviceKeyAlgorithm(
+                    preferredAlgorithm = dsKeyPq.algorithm,
+                    fallbackAlgorithm = deviceKeyAlgorithm,
+                    supportedAlgorithms = secureArea.supportedAlgorithms,
+                )
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQ, true, dsKeyPq, pqDeviceAlg))
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQ, false, dsKeyPq, pqDeviceAlg))
             }
-            if (algorithm == Algorithm.UNSET) {
-                continue
+            if (dsKeyPqt != null) {
+                val pqtDeviceAlg = resolveDeviceKeyAlgorithm(
+                    preferredAlgorithm = dsKeyPqt.algorithm,
+                    fallbackAlgorithm = deviceKeyAlgorithm,
+                    supportedAlgorithms = secureArea.supportedAlgorithms,
+                )
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQT, true, dsKeyPqt, pqtDeviceAlg))
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQT, false, dsKeyPqt, pqtDeviceAlg))
             }
+        }
+
+        for (spec in domainSpecs) {
+            val sigAlg = spec.signingKey.algorithm.curve?.defaultSigningAlgorithm ?: spec.signingKey.algorithm
 
             for (n in 1..numCredentialsPerDomain) {
                 val mdocCredential = KeyBoundMdocCredential.create(
                     document = document,
                     asReplacementForIdentifier = null,
-                    domain = domain,
+                    domain = spec.domain,
                     secureArea = secureArea,
                     docType = documentType.mdocDocumentType!!.docType,
                     createKeySettings = secureAreaCreateKeySettingsFunc(
                         "Challenge".encodeToByteString(),
-                        algorithm,
-                        userAuthenticationRequired,
+                        spec.deviceAlgorithm,
+                        spec.userAuthRequired,
                         validFrom,
                         validUntil
                     )
@@ -1012,24 +1136,24 @@ object TestAppUtils {
                 val protectedHeaders = buildMap<CoseLabel, DataItem> {
                     put(
                         CoseNumberLabel(Cose.COSE_LABEL_ALG),
-                        signatureAlgorithm.coseAlgorithmIdentifier!!.toDataItem()
+                        sigAlg.coseAlgorithmIdentifier!!.toDataItem()
                     )
-                    if (!zkFriendly) {
+                    if (!(zkFriendly && sigAlg == Algorithm.ES256)) {
                         put(
                             CoseNumberLabel(Cose.COSE_LABEL_X5T),
-                            dsKey.certChain.toCoseX5t()
+                            spec.signingKey.certChain.toCoseX5t()
                         )
                     }
                 }
                 val unprotectedHeaders = mapOf<CoseLabel, DataItem>(
                     Pair(
                         CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN),
-                        dsKey.certChain.toCoseX5Chain()
+                        spec.signingKey.certChain.toCoseX5Chain()
                     )
                 )
                 val encodedIssuerAuth = Cbor.encode(
                     Cose.coseSign1Sign(
-                        dsKey,
+                        spec.signingKey,
                         taggedEncodedMso,
                         true,
                         protectedHeaders,
