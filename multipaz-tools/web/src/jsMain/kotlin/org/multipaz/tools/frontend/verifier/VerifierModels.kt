@@ -10,6 +10,7 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonArray
 import kotlinx.serialization.json.addJsonObject
@@ -31,12 +32,24 @@ import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.ASN1TagClass
 import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.OID
+import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.CborArray
+import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
 import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.Simple
+import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.Tstr
+import org.multipaz.cbor.addCborArray
+import org.multipaz.cbor.buildCborArray
+import org.multipaz.cbor.buildCborMap
+import org.multipaz.cbor.putCborArray
+import org.multipaz.cbor.toDataItem
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
+import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.Algorithm
@@ -51,6 +64,7 @@ import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
+import org.multipaz.documenttype.DocumentAttribute
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.MultiDocumentCannedRequest
 import org.multipaz.documenttype.SingleDocumentCannedRequest
@@ -70,18 +84,25 @@ import org.multipaz.mdoc.request.ZkRequest
 import org.multipaz.mdoc.request.buildDeviceRequest
 import org.multipaz.mdoc.request.buildDeviceRequestFromDcql
 import org.multipaz.mdoc.response.DeviceResponse
+import org.multipaz.mdoc.util.mdocVersionCompareTo
+import org.multipaz.mdoc.vical.SignedVical
 import org.multipaz.mdoc.zkp.ZkSystemSpec
 import org.multipaz.mdoc.zkp.longfellow.LongfellowZkSystem
 import org.multipaz.tools.frontend.decodeInputToBytes
+import org.multipaz.trustmanagement.TrustEntry
+import org.multipaz.trustmanagement.TrustEntryVical
+import org.multipaz.trustmanagement.TrustEntryX509Cert
 import org.multipaz.utopia.knowntypes.PingTransaction
 import org.multipaz.utopia.knowntypes.addUtopiaTypes
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
+import kotlinx.coroutines.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 /**
  * Navigation steps in the ISO 18013-5 Verifier workflow.
@@ -311,9 +332,12 @@ data class DeviceRequestConfig(
     val useCases: List<UseCaseConfig> = emptyList(),
     val deviceRequestOtherInfo: List<OtherInfoEntryConfig> = emptyList(),
     val readerAuthAllKeyRefs: List<String> = listOf(KeyRefs.BUILTIN_P384),
+    val rawDeviceRequestCdnOverride: String? = null,
 )
 
 internal fun hasMissingV11UseCases(config: DeviceRequestConfig): Boolean {
+    if (config.rawDeviceRequestCdnOverride != null) return false
+    if (config.docRequests.isEmpty()) return false
     if (config.versionMode == "1.0") return false
     if (!config.deviceRequestInfoEnabled || config.useCases.isEmpty()) return true
     val validIndices = config.docRequests.indices
@@ -349,6 +373,199 @@ data class VerifierResponseResult(
     val decryptedEncryptedBlocks: List<DecryptedEncryptedBlockOutcome> = emptyList(),
 )
 
+internal const val MAX_ISSUER_IDENTIFIER_AKIS = 32
+internal const val MAX_ISSUER_IDENTIFIER_AKI_BYTES = 128
+
+private val AKI_BASE64URL_UNPADDED_REGEX = Regex("^[A-Za-z0-9_-]+$")
+private val AKI_HEX_CHARS_REGEX = Regex("^[0-9a-fA-F]+$")
+
+/**
+ * Issuer certificate Authority/Subject Key Identifier option surfaced from Trusted Issuers
+ * for quick selection across both ISO 18013-5 (`issuerIdentifiers`) and OpenID4VP
+ * (`trusted_authorities`).
+ */
+data class TrustedAuthorityOption(
+    val akiHex: String,
+    val akiBase64Url: String,
+    val label: String,
+    val docTypes: List<String> = emptyList(),
+)
+
+/**
+ * Collects unique Authority/Subject Key Identifier quick-pick options from active
+ * [TrustEntry] entries (standalone X.509 CA certs and verified, currently valid signed VICALs).
+ */
+suspend fun collectTrustedAuthorityOptions(
+    activeEntries: List<TrustEntry>,
+    atTime: Instant = Clock.System.now(),
+): List<TrustedAuthorityOption> {
+    val collected = linkedMapOf<String, TrustedAuthorityOption>()
+    fun addOption(
+        akiHex: String,
+        akiBase64Url: String,
+        label: String,
+        docTypes: List<String> = emptyList(),
+    ) {
+        val existing = collected[akiBase64Url]
+        if (existing == null) {
+            collected[akiBase64Url] = TrustedAuthorityOption(
+                akiHex = akiHex,
+                akiBase64Url = akiBase64Url,
+                label = label,
+                docTypes = docTypes.distinct(),
+            )
+        } else {
+            val mergedDocs = (existing.docTypes + docTypes).distinct()
+            collected[akiBase64Url] = existing.copy(docTypes = mergedDocs)
+        }
+    }
+    for (entry in activeEntries) {
+        when (entry) {
+            is TrustEntryX509Cert -> {
+                val akiBytes = entry.certificate.subjectKeyIdentifier
+                    ?.takeIf { it.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES }
+                    ?: continue
+                val label = entry.metadata.displayName
+                    ?: entry.certificate.subject.commonName
+                    ?: "Trusted Issuer X.509"
+                addOption(
+                    akiHex = akiBytes.toHex().lowercase(),
+                    akiBase64Url = akiBytes.toBase64Url(),
+                    label = label,
+                )
+            }
+            is TrustEntryVical -> {
+                try {
+                    val parsed = SignedVical.parse(
+                        encodedSignedVical = entry.encodedSignedVical.toByteArray(),
+                        disableSignatureVerification = false,
+                    )
+                    val vicalNotAfter = parsed.vical.notAfter
+                    if (atTime < parsed.vical.date || (vicalNotAfter != null && atTime > vicalNotAfter)) {
+                        continue
+                    }
+                    val vicalLabel = entry.metadata.displayName ?: parsed.vical.vicalProvider
+                    parsed.vical.certificateInfos.forEach { info ->
+                        val akiBytes = info.ski.toByteArray()
+                            .takeIf { it.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES }
+                            ?: return@forEach
+                        val issuerName = info.issuingAuthority
+                            ?: info.certificate.subject.commonName
+                            ?: vicalLabel
+                        addOption(
+                            akiHex = akiBytes.toHex().lowercase(),
+                            akiBase64Url = akiBytes.toBase64Url(),
+                            label = "$issuerName (VICAL)",
+                            docTypes = info.docTypes,
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Error) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+            }
+            else -> Unit
+        }
+    }
+    return collected.values.toList()
+}
+
+/**
+ * Parses an Authority/Subject Key Identifier entered in either hexadecimal (optional `0x` prefix,
+ * `:` separators, or whitespace) or unpadded base64url, returning `(canonicalLowercaseHex,
+ * canonicalBase64Url)`.
+ *
+ * @param raw user-entered AKI string.
+ * @param inputFormat `"hex"` or `"base64url"`.
+ * @throws IllegalArgumentException if [raw] is blank, oversized, malformed, or outside `1..128` bytes.
+ */
+fun parseIssuerIdentifierAki(raw: String, inputFormat: String = "hex"): Pair<String, String> {
+    val trimmed = raw.trim()
+    require(trimmed.isNotEmpty()) { "AKI input must not be empty" }
+    require(trimmed.length <= 512) { "AKI input exceeds 512 characters" }
+    val decoded = when (inputFormat) {
+        "hex" -> {
+            var clean = trimmed
+            if (clean.startsWith("0x", ignoreCase = true)) {
+                clean = clean.substring(2)
+            }
+            clean = clean.replace(":", "").replace(Regex("\\s+"), "")
+            require(clean.isNotEmpty() && AKI_HEX_CHARS_REGEX.matches(clean) && clean.length % 2 == 0) {
+                "AKI must be an even-length hexadecimal string (optional 0x prefix or ':' separators)"
+            }
+            clean.fromHex()
+        }
+        "base64url" -> {
+            require(AKI_BASE64URL_UNPADDED_REGEX.matches(trimmed)) {
+                "AKI must be unpadded base64url characters (A-Z, a-z, 0-9, '-', '_')"
+            }
+            try {
+                trimmed.fromBase64Url()
+            } catch (e: IllegalArgumentException) {
+                throw IllegalArgumentException("Invalid base64url AKI: ${e.message}", e)
+            }
+        }
+        else -> throw IllegalArgumentException("Unsupported AKI input format '$inputFormat'")
+    }
+    require(decoded.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES) {
+        "Decoded AKI must be between 1 and $MAX_ISSUER_IDENTIFIER_AKI_BYTES bytes"
+    }
+    return decoded.toHex().lowercase() to decoded.toBase64Url()
+}
+
+/**
+ * Parses a comma/whitespace/newline-separated list of hexadecimal issuer identifiers, enforcing
+ * byte-size bounds and [MAX_ISSUER_IDENTIFIER_AKIS].
+ *
+ * @throws IllegalArgumentException if any token is malformed or exceeds bounds.
+ */
+fun parseIssuerIdentifiersHexList(raw: String): List<String> {
+    val tokens = raw.split(Regex("[,\\s\\n]+"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    require(tokens.size <= MAX_ISSUER_IDENTIFIER_AKIS) {
+        "issuerIdentifiers exceeds maximum of $MAX_ISSUER_IDENTIFIER_AKIS entries"
+    }
+    return tokens.map { parseIssuerIdentifierAki(it, "hex").first }.distinct()
+}
+
+/**
+ * Non-throwing helper for UI display of `DocRequestConfig.issuerIdentifiersHex` entries.
+ */
+internal fun parseIssuerIdentifiersHexForDisplay(raw: String): List<String> =
+    raw.split(Regex("[,\\s\\n]+"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .map { tok ->
+            try {
+                parseIssuerIdentifierAki(tok, "hex").first
+            } catch (_: IllegalArgumentException) {
+                tok.lowercase()
+            }
+        }
+        .distinct()
+
+/**
+ * Collects top-level and 1-level nested JSON claim paths from [attributes].
+ */
+fun collectJsonClaimPaths(attributes: Collection<DocumentAttribute>): List<List<String>> = buildList {
+    attributes.forEach { attr ->
+        add(listOf(attr.identifier))
+        attr.embeddedAttributes.forEach { child ->
+            add(listOf(attr.identifier, child.identifier))
+        }
+    }
+}
+
+/**
+ * Returns the ISO 18013-5 element identifier synthesized for an SD-JWT claim [path] in namespace `"_"`,
+ * matching `deviceRequestAddQueries()`.
+ */
+fun sdJwtIsoElementId(path: List<String>): String =
+    "sdjwtkb_" + path.joinToString("_")
+
 fun newUiId(prefix: String): String = "$prefix-${Crypto.secureRandom.nextBytes(6).toHex()}"
 
 fun createVerifierDocTypeRepository(): DocumentTypeRepository =
@@ -376,9 +593,14 @@ fun keyDisplayLabel(publicKey: PublicKey): String = when (publicKey) {
 /**
  * Parses one or more X.509 certificates from PEM blocks, Base64/Base64Url, or Hex DER.
  */
+private const val MAX_CERT_CHAIN_INPUT_CHARS = 2 * 1024 * 1024
+
 fun parseX509CertChainFromInput(raw: String): X509CertChain {
     val trimmed = raw.trim()
     require(trimmed.isNotEmpty()) { "Certificate input is empty" }
+    require(trimmed.length <= MAX_CERT_CHAIN_INPUT_CHARS) {
+        "Certificate input exceeds maximum allowed length (2 MiB)"
+    }
     if (trimmed.contains("-----BEGIN")) {
         val blocks = Regex("-----BEGIN [^-]+-----[\\s\\S]*?-----END [^-]+-----")
             .findAll(trimmed)
@@ -630,7 +852,17 @@ fun configFromDeviceRequest(
             zkEnabled = dri?.zkRequest != null,
             zkRequired = dri?.zkRequest?.zkRequired ?: false,
             selectedZkCircuitIds = dri?.zkRequest?.systemSpecs?.map { it.id }?.toSet() ?: emptySet(),
-            issuerIdentifiersHex = dri?.issuerIdentifiers?.joinToString("\n") { it.toByteArray().toHex() } ?: "",
+            issuerIdentifiersHex = dri?.issuerIdentifiers?.let { ids ->
+                require(ids.size <= MAX_ISSUER_IDENTIFIER_AKIS) {
+                    "issuerIdentifiers exceeds maximum of $MAX_ISSUER_IDENTIFIER_AKIS entries"
+                }
+                ids.map { bs ->
+                    require(bs.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES) {
+                        "Decoded AKI must be between 1 and $MAX_ISSUER_IDENTIFIER_AKI_BYTES bytes"
+                    }
+                    bs.toByteArray().toHex().lowercase()
+                }.distinct().joinToString("\n")
+            } ?: "",
             encryption = encConfig,
             transactionData = txConfigs,
             alternativeDataElements = alts,
@@ -658,6 +890,14 @@ fun configFromDeviceRequest(
         )
     )
 
+    val devReqOtherInfo = devReq.deviceRequestInfo?.dataItem?.asMap?.entries?.mapNotNull { (k, v) ->
+        if (k is Tstr && k.asTstr != "useCases") {
+            OtherInfoEntryConfig(k.asTstr, Cdn.encode(v, CdnGeneratorOptions.Default))
+        } else {
+            null
+        }
+    }.orEmpty()
+
     val title = titleOverride ?: docRequests.joinToString(" + ") { it.docType }
     return DeviceRequestConfig(
         title = title.ifBlank { "Imported DeviceRequest" },
@@ -665,6 +905,7 @@ fun configFromDeviceRequest(
         docRequests = docRequests,
         deviceRequestInfoEnabled = devReq.deviceRequestInfo != null,
         useCases = useCases,
+        deviceRequestOtherInfo = devReqOtherInfo,
         readerAuthAllKeyRefs = if (hasReaderAuthAll && defaultKeyRef != null) listOf(defaultKeyRef) else emptyList(),
     )
 }
@@ -695,6 +936,425 @@ fun parseEncodedDeviceRequestInput(input: String): DeviceRequest {
     }
     require(bytes.isNotEmpty()) { "Decoded DeviceRequest payload is empty" }
     return DeviceRequest.fromDataItem(Cbor.decode(bytes))
+}
+
+/**
+ * Strips `readerAuth` / `readerAuthAll` COSE signatures from a decoded `DeviceRequest` CBOR map
+ * before seeding the editable Raw DeviceRequest CDN textarea.
+ */
+fun stripReaderAuthFromDeviceRequestDataItem(devReqItem: DataItem): DataItem {
+    if (devReqItem !is CborMap) return devReqItem
+    return buildCborMap {
+        for ((k, v) in devReqItem.asMap) {
+            if (k is Tstr && k.asTstr == "readerAuthAll") continue
+            if (k is Tstr && k.asTstr == "docRequests" && v is CborArray) {
+                putCborArray("docRequests") {
+                    for (entry in v.items) {
+                        if (entry is CborMap) {
+                            add(
+                                buildCborMap {
+                                    for ((dk, dv) in entry.asMap) {
+                                        if (dk is Tstr && dk.asTstr == "readerAuth") continue
+                                        put(dk, dv)
+                                    }
+                                }
+                            )
+                        } else {
+                            add(entry)
+                        }
+                    }
+                }
+            } else {
+                put(k, v)
+            }
+        }
+    }
+}
+
+/**
+ * Parses and validates raw CBOR Diagnostic Notation (CDN) into a `DeviceRequest` map + model.
+ */
+fun parseRawDeviceRequestCdn(rawCdn: String): Pair<CborMap, DeviceRequest> {
+    val trimmed = rawCdn.trim()
+    require(trimmed.isNotEmpty()) { "Raw DeviceRequest CDN is empty" }
+    require(trimmed.length <= MAX_DEVICE_REQUEST_INPUT_CHARS) {
+        "Raw DeviceRequest CDN exceeds maximum allowed size ($MAX_DEVICE_REQUEST_INPUT_CHARS chars)"
+    }
+    val parsed = Cdn.parse(trimmed)
+    require(parsed is CborMap) { "Raw DeviceRequest CDN must be a CBOR map" }
+    val devReq = DeviceRequest.fromDataItem(parsed)
+    require(devReq.docRequests.isNotEmpty()) { "Raw DeviceRequest must contain at least one docRequest" }
+    return parsed to devReq
+}
+
+/**
+ * Validates raw DeviceRequest CDN synchronously against live `readerAuthAll` signing selection.
+ *
+ * @return Pair `(hasExplicitReaderAuthAll, errorMessage)` where `errorMessage` is empty when valid.
+ */
+fun validateRawDeviceRequestCdn(
+    rawCdn: String,
+    readerAuthAllKeyRefs: List<String>,
+): Pair<Boolean, String> = try {
+    val (parsedMap, devReq) = parseRawDeviceRequestCdn(rawCdn)
+    val hasExplicit = parsedMap.hasKey("readerAuthAll")
+    if (!hasExplicit && readerAuthAllKeyRefs.isNotEmpty() && devReq.version.mdocVersionCompareTo("1.1") < 0) {
+        false to "DeviceRequest version '${devReq.version}' cannot be signed with readerAuthAll; " +
+            "click Clear in Reader Authentication above or use version 1.1."
+    } else {
+        hasExplicit to ""
+    }
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Error) {
+    throw e
+} catch (e: Throwable) {
+    false to (e.message ?: "Invalid DeviceRequest CDN")
+}
+
+/**
+ * Synchronously builds a clean unsigned `DeviceRequest` CDN seed when switching from visual mode
+ * before an async preview has finished or while visual config is incomplete.
+ */
+fun buildUnsignedDeviceRequestFallbackCdn(
+    config: DeviceRequestConfig,
+    allZkSpecs: List<ZkSystemSpec>,
+): String {
+    try {
+        require(config.docRequests.isNotEmpty())
+        val devReqInfo = buildDeviceRequestInfoFromConfig(config)
+        val explicitVersion = when (config.versionMode) {
+            "1.0" -> "1.0"
+            "1.1" -> "1.1"
+            else -> null
+        }
+        val builder = DeviceRequest.Builder(
+            sessionTranscript = Simple.NULL,
+            deviceRequestInfo = devReqInfo,
+            version = explicitVersion,
+        )
+        config.docRequests.forEachIndexed { docIdx, docReq ->
+            require(docReq.docType.isNotBlank()) { "DocRequest #$docIdx requires a DocType / VCT" }
+            val nsMap = collectDocRequestNamespaces(docIdx, docReq)
+            val docEnc = if (docReq.encryption.enabled && docReq.encryption.recipientPrivateKey != null) {
+                val nonceBytes = docReq.encryption.nonceHex.trim().takeIf { it.isNotEmpty() }
+                    ?.let { ByteString(it.fromHex()) }
+                EncryptionParameters.fromValues(
+                    recipientPublicKey = docReq.encryption.recipientPrivateKey.publicKey,
+                    recipientCertificates = emptyList(),
+                    nonce = nonceBytes,
+                )
+            } else {
+                null
+            }
+            val docReqInfo = buildDocRequestInfoFromConfig(docIdx, docReq, allZkSpecs, docEnc)
+            builder.addDocRequest(
+                docType = docReq.docType.trim(),
+                nameSpaces = nsMap,
+                docRequestInfo = docReqInfo,
+            )
+        }
+        return Cdn.encode(builder.build().toDataItem(), CdnGeneratorOptions.Pretty)
+    } catch (_: Throwable) {
+        val minimalBuilder = DeviceRequest.Builder(
+            sessionTranscript = Simple.NULL,
+            deviceRequestInfo = DeviceRequestInfo.fromValues(
+                useCases = listOf(
+                    UseCase(
+                        mandatory = true,
+                        documentSets = listOf(DocumentSet(listOf(0))),
+                        purposeHints = emptyMap(),
+                    )
+                )
+            ),
+            version = "1.1",
+        )
+        minimalBuilder.addDocRequest(
+            docType = "org.iso.18013.5.1.mDL",
+            nameSpaces = mapOf("org.iso.18013.5.1" to mapOf("given_name" to false)),
+        )
+        return Cdn.encode(minimalBuilder.build().toDataItem(), CdnGeneratorOptions.Pretty)
+    }
+}
+
+private fun buildDeviceRequestInfoFromConfig(config: DeviceRequestConfig): DeviceRequestInfo? {
+    val anyDocUsesSecondEdition = config.docRequests.any { dr ->
+        dr.alternativeDataElements.isNotEmpty() ||
+            dr.issuerIdentifiersHex.isNotBlank() ||
+            dr.uniqueDocSetRequired != "default" ||
+            dr.maximumResponseSize.isNotBlank() ||
+            dr.nonKeyBoundSupported != "default" ||
+            dr.zkEnabled ||
+            dr.encryption.enabled ||
+            dr.docFormat.isNotBlank() ||
+            dr.dataElementIdentifierMapping.isNotEmpty() ||
+            dr.transactionData.isNotEmpty() ||
+            dr.otherInfo.isNotEmpty()
+    }
+    val usesReaderAuthAll = config.readerAuthAllKeyRefs.isNotEmpty()
+    val effectiveDeviceRequestInfoNeeded =
+        config.versionMode == "1.1" ||
+            config.deviceRequestInfoEnabled ||
+            usesReaderAuthAll ||
+            anyDocUsesSecondEdition
+
+    if (config.versionMode == "1.0" && (usesReaderAuthAll || anyDocUsesSecondEdition || config.deviceRequestInfoEnabled)) {
+        throw IllegalArgumentException(
+            "DeviceRequest version 1.0 cannot include ReaderAuthAll, DeviceRequestInfo, or ISO 18013-5 2nd Edition DocRequestInfo features"
+        )
+    }
+    if (!effectiveDeviceRequestInfoNeeded) return null
+
+    val useCases = if (config.deviceRequestInfoEnabled && config.useCases.isNotEmpty()) {
+        config.useCases.map { uc ->
+            val validDocSets = uc.documentSets.map { ds ->
+                val ids = ds.docRequestIds.filter { it in config.docRequests.indices }
+                DocumentSet(ids.ifEmpty { listOf(0) })
+            }.ifEmpty { listOf(DocumentSet(config.docRequests.indices.toList())) }
+            UseCase(
+                mandatory = uc.mandatory,
+                documentSets = validDocSets,
+                purposeHints = uc.purposeHints.filter { it.namespace.isNotBlank() }
+                    .associate { it.namespace to it.code },
+            )
+        }
+    } else {
+        listOf(
+            UseCase(
+                mandatory = true,
+                documentSets = listOf(DocumentSet(config.docRequests.indices.toList())),
+                purposeHints = emptyMap(),
+            )
+        )
+    }
+    val otherInfoMap = config.deviceRequestOtherInfo
+        .filter { it.key.isNotBlank() && it.cdnValue.isNotBlank() }
+        .associate { entry -> entry.key.trim() to Cdn.parse(entry.cdnValue.trim()) }
+    return DeviceRequestInfo.fromValues(useCases = useCases, otherInfo = otherInfoMap)
+}
+
+private fun collectDocRequestNamespaces(
+    docIdx: Int,
+    docReq: DocRequestConfig,
+): Map<String, Map<String, Boolean>> {
+    val nsMap = linkedMapOf<String, Map<String, Boolean>>()
+    for (ns in docReq.namespaces) {
+        if (ns.name.isBlank()) continue
+        val elemMap = linkedMapOf<String, Boolean>()
+        for (el in ns.elements) {
+            if (el.name.isNotBlank()) {
+                elemMap[el.name.trim()] = el.intentToRetain
+            }
+        }
+        if (elemMap.isNotEmpty()) {
+            nsMap[ns.name.trim()] = elemMap
+        }
+    }
+    require(nsMap.isNotEmpty()) { "DocRequest #$docIdx (${docReq.docType}) has no data elements" }
+    return nsMap
+}
+
+private fun buildDocRequestInfoFromConfig(
+    docIdx: Int,
+    docReq: DocRequestConfig,
+    allZkSpecs: List<ZkSystemSpec>,
+    docEncryption: EncryptionParameters?,
+): DocRequestInfo? {
+    val issuerIds = parseIssuerIdentifiersHexList(docReq.issuerIdentifiersHex)
+        .map { hex -> ByteString(hex.fromHex()) }
+
+    val uniqueDoc = when (docReq.uniqueDocSetRequired) {
+        "true" -> true
+        "false" -> false
+        else -> null
+    }
+    val nonKeyBound = when (docReq.nonKeyBoundSupported) {
+        "true" -> true
+        "false" -> false
+        else -> null
+    }
+    val maxRespSize = docReq.maximumResponseSize.trim().takeIf { it.isNotEmpty() }?.let {
+        it.toLongOrNull() ?: throw IllegalArgumentException("Invalid maximumResponseSize '$it'")
+    }
+
+    val zkReq = if (docReq.zkEnabled) {
+        val specs = if (docReq.selectedZkCircuitIds.isEmpty()) {
+            allZkSpecs
+        } else {
+            allZkSpecs.filter { it.id in docReq.selectedZkCircuitIds }
+        }
+        require(specs.isNotEmpty()) { "Select at least one ZKP circuit for DocRequest #$docIdx" }
+        ZkRequest(systemSpecs = specs, zkRequired = docReq.zkRequired)
+    } else {
+        null
+    }
+
+    val txInfo = if (docReq.transactionData.isNotEmpty()) {
+        val txMap = linkedMapOf<String, DataItem>()
+        for (tx in docReq.transactionData) {
+            if (tx.typeIdentifier.isBlank()) continue
+            require(tx.cdnText.isNotBlank()) {
+                "Transaction data '${tx.typeIdentifier}' has empty CDN definition"
+            }
+            val dataItem = Cdn.parse(tx.cdnText.trim())
+            txMap[tx.typeIdentifier.trim()] = dataItem
+        }
+        if (txMap.isNotEmpty()) TransactionsInfo(txMap) else null
+    } else {
+        null
+    }
+
+    val alternatives = docReq.alternativeDataElements.mapNotNull { alt ->
+        val reqNs = alt.requestedElement.namespace.trim()
+        val reqId = alt.requestedElement.elementIdentifier.trim()
+        if (reqNs.isEmpty() || reqId.isEmpty()) return@mapNotNull null
+        val sets = alt.alternativeSets.mapNotNull { set ->
+            val refs = set.filter { it.namespace.isNotBlank() && it.elementIdentifier.isNotBlank() }
+                .map { ElementReference(it.namespace.trim(), it.elementIdentifier.trim()) }
+            refs.takeIf { it.isNotEmpty() }
+        }
+        sets.takeIf { it.isNotEmpty() }?.let {
+            AlternativeDataElementSet(ElementReference(reqNs, reqId), it)
+        }
+    }
+
+    val mappings = linkedMapOf<String, JsonArray>()
+    for (m in docReq.dataElementIdentifierMapping) {
+        if (m.dataElementName.isNotBlank() && m.jsonPathText.isNotBlank()) {
+            val trimmedPath = m.jsonPathText.trim()
+            validateJsonNestingDepth(trimmedPath)
+            mappings[m.dataElementName.trim()] = Json.parseToJsonElement(trimmedPath).jsonArray
+        }
+    }
+
+    val docOtherInfo = linkedMapOf<String, DataItem>()
+    for (entry in docReq.otherInfo) {
+        if (entry.key.isNotBlank() && entry.cdnValue.isNotBlank()) {
+            docOtherInfo[entry.key.trim()] = Cdn.parse(entry.cdnValue.trim())
+        }
+    }
+
+    val hasAnyDocRequestInfo =
+        alternatives.isNotEmpty() ||
+            issuerIds.isNotEmpty() ||
+            uniqueDoc != null ||
+            maxRespSize != null ||
+            zkReq != null ||
+            docEncryption != null ||
+            docReq.docFormat.isNotBlank() ||
+            mappings.isNotEmpty() ||
+            txInfo != null ||
+            nonKeyBound != null ||
+            docOtherInfo.isNotEmpty()
+
+    return if (hasAnyDocRequestInfo) {
+        DocRequestInfo(
+            alternativeDataElements = alternatives,
+            issuerIdentifiers = issuerIds,
+            uniqueDocSetRequired = uniqueDoc,
+            maximumResponseSize = maxRespSize,
+            zkRequest = zkReq,
+            docResponseEncryption = docEncryption,
+            docFormat = docReq.docFormat.trim().takeIf { it.isNotEmpty() },
+            dataElementIdentifierMapping = mappings,
+            transactionData = txInfo,
+            nonKeyBoundSupported = nonKeyBound,
+            otherInfo = docOtherInfo,
+        )
+    } else {
+        null
+    }
+}
+
+private suspend fun buildSignedDeviceRequestFromRawCdn(
+    rawCdn: String,
+    config: DeviceRequestConfig,
+    sessionTranscript: DataItem,
+    resolveSigningKey: suspend (keyRef: String) -> Pair<AsymmetricKey.X509Compatible, Boolean>,
+): BuiltDeviceRequestResult {
+    val (parsedMap, parsedDevReq) = parseRawDeviceRequestCdn(rawCdn)
+    var previewPlaceholderUsed = false
+    val docEncryptionPrivateKeys = mutableMapOf<Int, EcPrivateKey>()
+    var succeeded = false
+    try {
+        parsedDevReq.docRequests.forEachIndexed { idx, parsedDr ->
+            val encParams = parsedDr.docRequestInfo?.docResponseEncryption
+            val priorPrivKey = config.docRequests.getOrNull(idx)?.encryption?.recipientPrivateKey
+            if (encParams != null && priorPrivKey != null && priorPrivKey.publicKey == encParams.recipientPublicKey) {
+                docEncryptionPrivateKeys[idx] = priorPrivKey.duplicate()
+            }
+        }
+
+        val hasExplicitReaderAuthAll = parsedMap.hasKey("readerAuthAll")
+        val finalDevReq = if (!hasExplicitReaderAuthAll && config.readerAuthAllKeyRefs.isNotEmpty()) {
+            require(parsedDevReq.version.mdocVersionCompareTo("1.1") >= 0) {
+                "DeviceRequest version '${parsedDevReq.version}' cannot be signed with readerAuthAll; " +
+                    "click Clear in Reader Authentication above or use version 1.1."
+            }
+            val readerAuthenticationAll = buildCborArray {
+                add("ReaderAuthenticationAll")
+                add(sessionTranscript)
+                addCborArray {
+                    parsedMap["docRequests"].asArray.forEach { docReqItem ->
+                        add(docReqItem["itemsRequest"])
+                    }
+                }
+                parsedDevReq.deviceRequestInfo?.let {
+                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(it.dataItem))))
+                } ?: add(Simple.NULL)
+            }
+            val readerAuthenticationAllBytes = Cbor.encode(
+                Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(readerAuthenticationAll)))
+            )
+            val signatures = config.readerAuthAllKeyRefs.map { keyRef ->
+                val (signingKey, isPlaceholder) = resolveSigningKey(keyRef)
+                if (isPlaceholder) previewPlaceholderUsed = true
+                val signatureAlgorithm = signingKey.algorithm.curve?.defaultSigningAlgorithm ?: signingKey.algorithm
+                val protectedHeaders = mutableMapOf<CoseLabel, DataItem>(
+                    Cose.COSE_LABEL_ALG.toCoseLabel to signatureAlgorithm.coseAlgorithmIdentifier!!.toDataItem()
+                )
+                val unprotectedHeaders = mutableMapOf<CoseLabel, DataItem>()
+                signingKey.certChain?.let { certChain ->
+                    protectedHeaders[Cose.COSE_LABEL_X5T.toCoseLabel] = certChain.toCoseX5t()
+                    unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel] = certChain.toCoseX5Chain(excludeRoot = true)
+                }
+                Cose.coseSign1Sign(
+                    signingKey = signingKey,
+                    message = readerAuthenticationAllBytes,
+                    includeMessageInPayload = false,
+                    protectedHeaders = protectedHeaders,
+                    unprotectedHeaders = unprotectedHeaders,
+                )
+            }
+            val signedMap = buildCborMap {
+                for ((k, v) in parsedMap.asMap) {
+                    if (k is Tstr && k.asTstr == "readerAuthAll") continue
+                    put(k, v)
+                }
+                putCborArray("readerAuthAll") {
+                    signatures.forEach { add(it.toDataItem()) }
+                }
+            }
+            DeviceRequest.fromDataItem(signedMap)
+        } else {
+            parsedDevReq
+        }
+        succeeded = true
+        return BuiltDeviceRequestResult(
+            deviceRequest = finalDevReq,
+            docEncryptionPrivateKeys = docEncryptionPrivateKeys,
+            previewPlaceholderUsed = previewPlaceholderUsed,
+        )
+    } finally {
+        if (!succeeded) {
+            docEncryptionPrivateKeys.values.forEach { key ->
+                try {
+                    key.close()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
 }
 
 private const val MAX_DEVICE_REQUEST_INPUT_CHARS = 512 * 1024
@@ -745,19 +1405,27 @@ internal fun containsPrivateKeyMaterial(rawText: String): Boolean {
     val trimmed = rawText.trim()
     if (trimmed.isEmpty()) return false
     if (trimmed.contains("PRIVATE KEY", ignoreCase = true)) return true
+    if (trimmed.length > MAX_DEVICE_REQUEST_INPUT_CHARS) return true
     if (trimmed.startsWith("{")) {
-        return try {
-            if (trimmed.length > MAX_DEVICE_REQUEST_INPUT_CHARS) return true
+        try {
             validateJsonNestingDepth(trimmed)
             val obj = Json.parseToJsonElement(trimmed).jsonObject
-            obj.keys.any { it in JWK_PRIVATE_KEY_FIELDS }
+            return obj.keys.any { it in JWK_PRIVATE_KEY_FIELDS }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Error) {
+            throw e
         } catch (_: Throwable) {
-            false
+            // Fall through to CBOR/CDN inspection since COSE CDN maps also begin with '{'.
         }
     }
     return try {
         val di = try {
             Cdn.parse(trimmed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Error) {
+            throw e
         } catch (_: Throwable) {
             Cbor.decode(decodeInputToBytes(trimmed))
         }
@@ -773,6 +1441,10 @@ internal fun containsPrivateKeyMaterial(rawText: String): Boolean {
             4L -> map.containsKey(CoseNumberLabel(-1L).toDataItem())
             else -> map.containsKey(CoseNumberLabel(Cose.COSE_KEY_PARAM_D).toDataItem())
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Error) {
+        throw e
     } catch (_: Throwable) {
         false
     }
@@ -848,68 +1520,22 @@ suspend fun buildSignedDeviceRequest(
     allZkSpecs: List<ZkSystemSpec>,
     resolveSigningKey: suspend (keyRef: String) -> Pair<AsymmetricKey.X509Compatible, Boolean>,
 ): BuiltDeviceRequestResult {
+    config.rawDeviceRequestCdnOverride?.let { rawCdn ->
+        return buildSignedDeviceRequestFromRawCdn(
+            rawCdn = rawCdn,
+            config = config,
+            sessionTranscript = sessionTranscript,
+            resolveSigningKey = resolveSigningKey,
+        )
+    }
     require(config.docRequests.isNotEmpty()) { "At least one DocRequest must be configured" }
 
     var previewPlaceholderUsed = false
     val docEncryptionPrivateKeys = mutableMapOf<Int, EcPrivateKey>()
     var succeeded = false
     try {
-        // Determine whether 2nd-edition features require DeviceRequest 1.1 and non-empty UseCases
-        val anyDocUsesSecondEdition = config.docRequests.any { dr ->
-            dr.alternativeDataElements.isNotEmpty() ||
-                dr.issuerIdentifiersHex.isNotBlank() ||
-                dr.uniqueDocSetRequired != "default" ||
-                dr.maximumResponseSize.isNotBlank() ||
-                dr.nonKeyBoundSupported != "default" ||
-                dr.zkEnabled ||
-                dr.encryption.enabled ||
-                dr.docFormat.isNotBlank() ||
-                dr.dataElementIdentifierMapping.isNotEmpty() ||
-                dr.transactionData.isNotEmpty() ||
-                dr.otherInfo.isNotEmpty()
-        }
         val usesReaderAuthAll = config.readerAuthAllKeyRefs.isNotEmpty()
-        val effectiveDeviceRequestInfoNeeded =
-            config.versionMode == "1.1" ||
-                config.deviceRequestInfoEnabled ||
-                usesReaderAuthAll ||
-                anyDocUsesSecondEdition
-
-        if (config.versionMode == "1.0" && (usesReaderAuthAll || anyDocUsesSecondEdition || config.deviceRequestInfoEnabled)) {
-            throw IllegalArgumentException(
-                "DeviceRequest version 1.0 cannot include ReaderAuthAll, DeviceRequestInfo, or ISO 18013-5 2nd Edition DocRequestInfo features"
-            )
-        }
-
-        val devReqInfo: DeviceRequestInfo? = if (effectiveDeviceRequestInfoNeeded) {
-            val useCases = if (config.deviceRequestInfoEnabled && config.useCases.isNotEmpty()) {
-                config.useCases.map { uc ->
-                    val validDocSets = uc.documentSets.map { ds ->
-                        val ids = ds.docRequestIds.filter { it in config.docRequests.indices }
-                        DocumentSet(ids.ifEmpty { listOf(0) })
-                    }.ifEmpty { listOf(DocumentSet(config.docRequests.indices.toList())) }
-                    UseCase(
-                        mandatory = uc.mandatory,
-                        documentSets = validDocSets,
-                        purposeHints = uc.purposeHints.filter { it.namespace.isNotBlank() }.associate { it.namespace to it.code },
-                    )
-                }
-            } else {
-                listOf(
-                    UseCase(
-                        mandatory = true,
-                        documentSets = listOf(DocumentSet(config.docRequests.indices.toList())),
-                        purposeHints = emptyMap(),
-                    )
-                )
-            }
-            val otherInfoMap = config.deviceRequestOtherInfo
-                .filter { it.key.isNotBlank() && it.cdnValue.isNotBlank() }
-                .associate { entry -> entry.key.trim() to Cdn.parse(entry.cdnValue.trim()) }
-            DeviceRequestInfo.fromValues(useCases = useCases, otherInfo = otherInfoMap)
-        } else {
-            null
-        }
+        val devReqInfo = buildDeviceRequestInfoFromConfig(config)
 
         val explicitVersion = when (config.versionMode) {
             "1.0" -> "1.0"
@@ -924,53 +1550,8 @@ suspend fun buildSignedDeviceRequest(
         )
 
         config.docRequests.forEachIndexed { docIdx, docReq ->
-            val nsMap = linkedMapOf<String, Map<String, Boolean>>()
-            for (ns in docReq.namespaces) {
-                if (ns.name.isBlank()) continue
-                val elemMap = linkedMapOf<String, Boolean>()
-                for (el in ns.elements) {
-                    if (el.name.isNotBlank()) {
-                        elemMap[el.name.trim()] = el.intentToRetain
-                    }
-                }
-                if (elemMap.isNotEmpty()) {
-                    nsMap[ns.name.trim()] = elemMap
-                }
-            }
-            require(nsMap.isNotEmpty()) { "DocRequest #$docIdx (${docReq.docType}) has no data elements" }
-
-            val issuerIds = docReq.issuerIdentifiersHex
-                .split(Regex("[,\\s\\n]+"))
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .map { hex -> ByteString(hex.fromHex()) }
-
-            val uniqueDoc = when (docReq.uniqueDocSetRequired) {
-                "true" -> true
-                "false" -> false
-                else -> null
-            }
-            val nonKeyBound = when (docReq.nonKeyBoundSupported) {
-                "true" -> true
-                "false" -> false
-                else -> null
-            }
-            val maxRespSize = docReq.maximumResponseSize.trim().takeIf { it.isNotEmpty() }?.let {
-                it.toLongOrNull() ?: throw IllegalArgumentException("Invalid maximumResponseSize '$it'")
-            }
-
-            val zkReq = if (docReq.zkEnabled) {
-                val specs = if (docReq.selectedZkCircuitIds.isEmpty()) {
-                    allZkSpecs
-                } else {
-                    allZkSpecs.filter { it.id in docReq.selectedZkCircuitIds }
-                }
-                require(specs.isNotEmpty()) { "Select at least one ZKP circuit for DocRequest #$docIdx" }
-                ZkRequest(systemSpecs = specs, zkRequired = docReq.zkRequired)
-            } else {
-                null
-            }
-
+            require(docReq.docType.isNotBlank()) { "DocRequest #$docIdx requires a DocType / VCT" }
+            val nsMap = collectDocRequestNamespaces(docIdx, docReq)
             val docEncryption = if (docReq.encryption.enabled) {
                 val (params, privKey) = resolveDocEncryption(docReq.encryption)
                 if (privKey != null) {
@@ -980,82 +1561,7 @@ suspend fun buildSignedDeviceRequest(
             } else {
                 null
             }
-
-            val txInfo = if (docReq.transactionData.isNotEmpty()) {
-                val txMap = linkedMapOf<String, DataItem>()
-                for (tx in docReq.transactionData) {
-                    if (tx.typeIdentifier.isBlank()) continue
-                    require(tx.cdnText.isNotBlank()) {
-                        "Transaction data '${tx.typeIdentifier}' has empty CDN definition"
-                    }
-                    val dataItem = Cdn.parse(tx.cdnText.trim())
-                    txMap[tx.typeIdentifier.trim()] = dataItem
-                }
-                if (txMap.isNotEmpty()) TransactionsInfo(txMap) else null
-            } else {
-                null
-            }
-
-            val alternatives = docReq.alternativeDataElements.mapNotNull { alt ->
-                val reqNs = alt.requestedElement.namespace.trim()
-                val reqId = alt.requestedElement.elementIdentifier.trim()
-                if (reqNs.isEmpty() || reqId.isEmpty()) return@mapNotNull null
-                val sets = alt.alternativeSets.mapNotNull { set ->
-                    val refs = set.filter { it.namespace.isNotBlank() && it.elementIdentifier.isNotBlank() }
-                        .map { ElementReference(it.namespace.trim(), it.elementIdentifier.trim()) }
-                    refs.takeIf { it.isNotEmpty() }
-                }
-                sets.takeIf { it.isNotEmpty() }?.let {
-                    AlternativeDataElementSet(ElementReference(reqNs, reqId), it)
-                }
-            }
-
-            val mappings = linkedMapOf<String, JsonArray>()
-            for (m in docReq.dataElementIdentifierMapping) {
-                if (m.dataElementName.isNotBlank() && m.jsonPathText.isNotBlank()) {
-                    val trimmedPath = m.jsonPathText.trim()
-                    validateJsonNestingDepth(trimmedPath)
-                    mappings[m.dataElementName.trim()] = Json.parseToJsonElement(trimmedPath).jsonArray
-                }
-            }
-
-            val docOtherInfo = linkedMapOf<String, DataItem>()
-            for (entry in docReq.otherInfo) {
-                if (entry.key.isNotBlank() && entry.cdnValue.isNotBlank()) {
-                    docOtherInfo[entry.key.trim()] = Cdn.parse(entry.cdnValue.trim())
-                }
-            }
-
-            val hasAnyDocRequestInfo =
-                alternatives.isNotEmpty() ||
-                    issuerIds.isNotEmpty() ||
-                    uniqueDoc != null ||
-                    maxRespSize != null ||
-                    zkReq != null ||
-                    docEncryption != null ||
-                    docReq.docFormat.isNotBlank() ||
-                    mappings.isNotEmpty() ||
-                    txInfo != null ||
-                    nonKeyBound != null ||
-                    docOtherInfo.isNotEmpty()
-
-            val docReqInfo = if (hasAnyDocRequestInfo) {
-                DocRequestInfo(
-                    alternativeDataElements = alternatives,
-                    issuerIdentifiers = issuerIds,
-                    uniqueDocSetRequired = uniqueDoc,
-                    maximumResponseSize = maxRespSize,
-                    zkRequest = zkReq,
-                    docResponseEncryption = docEncryption,
-                    docFormat = docReq.docFormat.trim().takeIf { it.isNotEmpty() },
-                    dataElementIdentifierMapping = mappings,
-                    transactionData = txInfo,
-                    nonKeyBoundSupported = nonKeyBound,
-                    otherInfo = docOtherInfo,
-                )
-            } else {
-                null
-            }
+            val docReqInfo = buildDocRequestInfoFromConfig(docIdx, docReq, allZkSpecs, docEncryption)
 
             if (docReq.readerAuthKeyRef != null) {
                 val (signingKey, isPlaceholder) = resolveSigningKey(docReq.readerAuthKeyRef)
@@ -1112,6 +1618,11 @@ fun deviceRequestConfigToJsonObject(config: DeviceRequestConfig): JsonObject = b
     put("title", config.title)
     put("versionMode", config.versionMode)
     put("deviceRequestInfoEnabled", config.deviceRequestInfoEnabled)
+    config.rawDeviceRequestCdnOverride?.let { raw ->
+        if (!containsPrivateKeyMaterial(raw)) {
+            put("rawDeviceRequestCdnOverride", raw)
+        }
+    }
     putJsonArray("readerAuthAllKeyRefs") {
         config.readerAuthAllKeyRefs.forEach { add(it) }
     }
@@ -1349,6 +1860,13 @@ fun deviceRequestConfigFromJsonString(raw: String): DeviceRequestConfig {
             )
         }
 
+        val rawIssuerIdentifiersHex = dObj["issuerIdentifiersHex"]?.jsonPrimitive?.content ?: ""
+        val normalizedIssuerIdentifiersHex = if (rawIssuerIdentifiersHex.isBlank()) {
+            ""
+        } else {
+            parseIssuerIdentifiersHexList(rawIssuerIdentifiersHex).joinToString("\n")
+        }
+
         DocRequestConfig(
             docType = dObj["docType"]?.jsonPrimitive?.content ?: "org.iso.18013.5.1.mDL",
             namespaces = namespaces,
@@ -1360,7 +1878,7 @@ fun deviceRequestConfigFromJsonString(raw: String): DeviceRequestConfig {
             zkRequired = dObj["zkRequired"]?.jsonPrimitive?.booleanOrNull ?: false,
             selectedZkCircuitIds = dObj["selectedZkCircuitIds"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet()
                 ?: emptySet(),
-            issuerIdentifiersHex = dObj["issuerIdentifiersHex"]?.jsonPrimitive?.content ?: "",
+            issuerIdentifiersHex = normalizedIssuerIdentifiersHex,
             encryption = encryption,
             transactionData = txData,
             alternativeDataElements = alts,
@@ -1410,6 +1928,17 @@ fun deviceRequestConfigFromJsonString(raw: String): DeviceRequestConfig {
     val normalizedVersionMode = if (rawVersionMode == "1.0") "1.0" else "1.1"
     val parsedDeviceRequestInfoEnabled = obj["deviceRequestInfoEnabled"]?.jsonPrimitive?.booleanOrNull
         ?: (normalizedVersionMode != "1.0")
+    val rawDeviceRequestCdnOverride = (obj["rawDeviceRequestCdnOverride"] as? JsonPrimitive)
+        ?.takeIf { it.isString }
+        ?.content
+        ?.also { rawCdn ->
+            require(rawCdn.length <= MAX_DEVICE_REQUEST_INPUT_CHARS) {
+                "rawDeviceRequestCdnOverride exceeds maximum allowed size ($MAX_DEVICE_REQUEST_INPUT_CHARS chars)"
+            }
+            require(!containsPrivateKeyMaterial(rawCdn)) {
+                "Template rawDeviceRequestCdnOverride must not contain private key material"
+            }
+        }
 
     return DeviceRequestConfig(
         title = obj["title"]?.jsonPrimitive?.content ?: "Template Request",
@@ -1419,6 +1948,7 @@ fun deviceRequestConfigFromJsonString(raw: String): DeviceRequestConfig {
         useCases = useCases,
         deviceRequestOtherInfo = devOtherInfo,
         readerAuthAllKeyRefs = parsedReaderAuthAllKeyRefs,
+        rawDeviceRequestCdnOverride = rawDeviceRequestCdnOverride,
     )
 }
 

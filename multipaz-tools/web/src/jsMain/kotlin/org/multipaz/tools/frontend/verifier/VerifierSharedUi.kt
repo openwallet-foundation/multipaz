@@ -6,19 +6,27 @@
 package org.multipaz.tools.frontend.verifier
 
 import emotion.react.css
+import js.typedarrays.Int8Array
+import js.typedarrays.toByteArray
 import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.revocation.RevocationStatus
 import org.multipaz.trustmanagement.TrustResult
 import org.multipaz.util.fromBase64
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toHex
 import react.ChildrenBuilder
 import react.dom.html.ReactHTML.button
 import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.input
+import react.dom.html.ReactHTML.label
+import react.dom.html.ReactHTML.option
+import react.dom.html.ReactHTML.select
 import react.dom.html.ReactHTML.span
 import web.cssom.AlignItems
 import web.cssom.Border
@@ -31,8 +39,16 @@ import web.cssom.FontFamily
 import web.cssom.FontWeight
 import web.cssom.JustifyContent
 import web.cssom.LineStyle
+import web.cssom.None
 import web.cssom.Padding
+import web.cssom.TextAlign
+import web.cssom.WordBreak
+import web.cssom.number
+import web.cssom.pct
 import web.cssom.px
+import web.file.File
+import web.file.FileReader
+import web.html.InputType
 import kotlin.time.Instant
 
 /**
@@ -372,4 +388,579 @@ internal fun ChildrenBuilder.renderCertChainSection(
             }
         }
     }
+}
+
+private const val MAX_CERT_FILE_BYTES = 2L * 1024 * 1024
+
+/**
+ * Renders the shared clickable Trusted Issuers + manual/X.509 AKI picker used by both the
+ * ISO 18013-5 (`issuerIdentifiers`) and OpenID4VP (`trusted_authorities`) verifiers.
+ */
+internal fun ChildrenBuilder.renderIssuerIdentifiersSection(
+    title: String,
+    helpText: String,
+    wireFormat: String,
+    selectedAkis: List<String>,
+    targetDocType: String,
+    trustedAuthorityOptions: List<TrustedAuthorityOption>,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    inputFormat: String,
+    onChangeInputFormat: (String) -> Unit,
+    customAkiInput: String,
+    onChangeCustomAkiInput: (String) -> Unit,
+    certPasteInput: String,
+    onChangeCertPasteInput: (String) -> Unit,
+    showCertExtractor: Boolean,
+    onToggleCertExtractor: () -> Unit,
+    errorText: String?,
+    onChangeError: (String?) -> Unit,
+    onChangeSelectedAkis: (List<String>) -> Unit,
+    onOpenTrustedIssuers: (() -> Unit)? = null,
+) {
+    fun optionWireValue(opt: TrustedAuthorityOption): String =
+        if (wireFormat == "hex") opt.akiHex else opt.akiBase64Url
+
+    val cleanDocType = targetDocType.trim()
+    val sortedOptions = trustedAuthorityOptions.sortedByDescending { opt ->
+        cleanDocType.isNotBlank() && cleanDocType in opt.docTypes
+    }
+    val catalogValues = sortedOptions.map { optionWireValue(it) }.toSet()
+    val optionByWire = sortedOptions.associateBy { optionWireValue(it) }
+    val customSelected = selectedAkis.filter { it !in catalogValues }
+
+    fun addWireAki(akiHex: String, akiB64: String, clearCustom: Boolean = false, clearCert: Boolean = false) {
+        val wireVal = if (wireFormat == "hex") akiHex else akiB64
+        when {
+            wireVal in selectedAkis -> onChangeError("AKI is already added.")
+            selectedAkis.size >= MAX_ISSUER_IDENTIFIER_AKIS -> {
+                onChangeError("At most $MAX_ISSUER_IDENTIFIER_AKIS AKIs are supported.")
+            }
+            else -> {
+                onChangeError(null)
+                if (clearCustom) onChangeCustomAkiInput("")
+                if (clearCert) onChangeCertPasteInput("")
+                onChangeSelectedAkis(selectedAkis + wireVal)
+            }
+        }
+    }
+
+    div {
+        css {
+            background = Color(VerifierColors.SLATE_950)
+            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
+            borderRadius = 8.px
+            padding = 10.px
+            display = Display.flex
+            flexDirection = FlexDirection.column
+            gap = 8.px
+        }
+        button {
+            css {
+                width = 100.pct
+                textAlign = TextAlign.start
+                background = Color("transparent")
+                border = None.none
+                padding = 0.px
+                cursor = Cursor.pointer
+                display = Display.flex
+                justifyContent = JustifyContent.spaceBetween
+                alignItems = AlignItems.center
+                flexWrap = FlexWrap.wrap
+                gap = 8.px
+            }
+            onClick = { onToggleExpanded() }
+            span {
+                css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_300) }
+                +"${if (expanded) "▼" else "▶"} $title"
+            }
+            badgeChip(
+                text = if (selectedAkis.isEmpty()) "Any" else "${selectedAkis.size} AKI",
+                bgHex = if (selectedAkis.isEmpty()) VerifierColors.SLATE_800 else "#064e3b",
+                fgHex = if (selectedAkis.isEmpty()) VerifierColors.SLATE_300 else VerifierColors.EMERALD_400,
+            )
+        }
+
+        if (expanded) {
+            div {
+                css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
+                div {
+                    css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px }
+                    span {
+                        css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_400) }
+                        if (sortedOptions.isNotEmpty()) {
+                            +"Active Trusted Issuers (click to toggle)"
+                        } else {
+                            +"No active Trusted Issuers with SKIs configured."
+                        }
+                    }
+                    div {
+                        css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
+                        if (sortedOptions.isNotEmpty()) {
+                            button {
+                                css {
+                                    padding = Padding(2.px, 7.px)
+                                    borderRadius = 5.px
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                    background = Color(VerifierColors.SLATE_900)
+                                    color = Color(VerifierColors.SKY_400)
+                                    fontSize = 10.px
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = {
+                                    val combined = (selectedAkis + sortedOptions.map { optionWireValue(it) }).distinct()
+                                    if (combined.size > MAX_ISSUER_IDENTIFIER_AKIS) {
+                                        onChangeError("Added up to $MAX_ISSUER_IDENTIFIER_AKIS AKIs (maximum reached).")
+                                        onChangeSelectedAkis(combined.take(MAX_ISSUER_IDENTIFIER_AKIS))
+                                    } else {
+                                        onChangeError(null)
+                                        onChangeSelectedAkis(combined)
+                                    }
+                                }
+                                +"All Trusted"
+                            }
+                        }
+                        if (selectedAkis.isNotEmpty()) {
+                            button {
+                                css {
+                                    padding = Padding(2.px, 7.px)
+                                    borderRadius = 5.px
+                                    border = Border(1.px, LineStyle.solid, Color("#7f1d1d"))
+                                    background = Color("#450a0a")
+                                    color = Color("#fca5a5")
+                                    fontSize = 10.px
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = {
+                                    onChangeError(null)
+                                    onChangeSelectedAkis(emptyList())
+                                }
+                                +"Clear"
+                            }
+                        }
+                        if (onOpenTrustedIssuers != null) {
+                            button {
+                                css {
+                                    padding = Padding(2.px, 7.px)
+                                    borderRadius = 5.px
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                    background = Color(VerifierColors.SLATE_900)
+                                    color = Color(VerifierColors.EMERALD_400)
+                                    fontSize = 10.px
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = { onOpenTrustedIssuers() }
+                                +"Manage Trusted Issuers"
+                            }
+                        }
+                    }
+                }
+                if (sortedOptions.isNotEmpty()) {
+                    div {
+                        css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
+                        sortedOptions.forEach { opt ->
+                            val wireVal = optionWireValue(opt)
+                            val selected = wireVal in selectedAkis
+                            val matchesDoc = cleanDocType.isNotBlank() && cleanDocType in opt.docTypes
+                            val matchTag = if (matchesDoc) " [matches]" else ""
+                            button {
+                                key = "issuer-opt-${opt.akiBase64Url}"
+                                this.title = "${opt.label}${if (matchesDoc) " [matches $cleanDocType]" else ""} • AKI: $wireVal"
+                                css {
+                                    padding = Padding(3.px, 8.px)
+                                    borderRadius = 6.px
+                                    border = Border(
+                                        1.px,
+                                        LineStyle.solid,
+                                        Color(
+                                            when {
+                                                selected -> VerifierColors.EMERALD_400
+                                                matchesDoc -> VerifierColors.SKY_400
+                                                else -> VerifierColors.SLATE_700
+                                            }
+                                        ),
+                                    )
+                                    background = Color(if (selected) "#064e3b" else VerifierColors.SLATE_900)
+                                    color = Color(if (selected) VerifierColors.EMERALD_400 else VerifierColors.SLATE_300)
+                                    fontSize = 11.px
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = {
+                                    if (selected) {
+                                        onChangeError(null)
+                                        onChangeSelectedAkis(selectedAkis.filterNot { it == wireVal })
+                                    } else if (selectedAkis.size >= MAX_ISSUER_IDENTIFIER_AKIS) {
+                                        onChangeError("At most $MAX_ISSUER_IDENTIFIER_AKIS AKIs are supported.")
+                                    } else {
+                                        onChangeError(null)
+                                        onChangeSelectedAkis(selectedAkis + wireVal)
+                                    }
+                                }
+                                +if (selected) "✓ ${opt.label}$matchTag" else "${opt.label}$matchTag"
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (selectedAkis.isEmpty()) {
+                span {
+                    css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
+                    +"No AKI restrictions configured (any issuer is accepted by the wallet)."
+                }
+            } else if (customSelected.isNotEmpty()) {
+                div {
+                    css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
+                    customSelected.forEachIndexed { aIdx, aki ->
+                        val matchedLabel = optionByWire[aki]?.label
+                        div {
+                            key = "custom-aki-$aIdx-$aki"
+                            css {
+                                display = Display.flex
+                                alignItems = AlignItems.center
+                                gap = 6.px
+                                background = Color("#0c4a6e")
+                                color = Color("#e0f2fe")
+                                padding = Padding(3.px, 8.px)
+                                borderRadius = 6.px
+                                fontSize = 11.px
+                                fontFamily = FontFamily.monospace
+                                wordBreak = WordBreak.breakAll
+                            }
+                            +(if (matchedLabel != null) "$matchedLabel: $aki" else aki)
+                            button {
+                                this.title = "Remove issuer AKI"
+                                css {
+                                    background = Color("transparent")
+                                    border = None.none
+                                    color = Color("#93c5fd")
+                                    cursor = Cursor.pointer
+                                    padding = 0.px
+                                }
+                                onClick = {
+                                    onChangeError(null)
+                                    onChangeSelectedAkis(selectedAkis.filterNot { it == aki })
+                                }
+                                +"×"
+                            }
+                        }
+                    }
+                }
+            }
+
+            div {
+                css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap; alignItems = AlignItems.center }
+                select {
+                    this.title = "AKI input format"
+                    value = inputFormat
+                    onChange = { ev ->
+                        onChangeError(null)
+                        onChangeInputFormat(ev.target.value)
+                    }
+                    css {
+                        background = Color(VerifierColors.SLATE_900)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                        borderRadius = 6.px
+                        padding = Padding(4.px, 6.px)
+                        color = Color(VerifierColors.SLATE_300)
+                        fontSize = 11.px
+                    }
+                    option { value = "base64url"; +"Base64url" }
+                    option { value = "hex"; +"Hex" }
+                }
+                input {
+                    type = "text".unsafeCast<InputType>()
+                    this.title = if (inputFormat == "base64url") "Base64url trusted authority AKI" else "Hex trusted authority AKI"
+                    placeholder = if (inputFormat == "base64url") {
+                        "Base64url AKI (e.g. from issuer SKI)"
+                    } else {
+                        "Hex AKI (e.g. aabbcc... or aa:bb:cc)"
+                    }
+                    value = customAkiInput
+                    onChange = { ev ->
+                        onChangeError(null)
+                        onChangeCustomAkiInput(ev.target.value)
+                    }
+                    css {
+                        flexGrow = number(1.0)
+                        minWidth = 180.px
+                        background = Color(VerifierColors.SLATE_900)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                        borderRadius = 6.px
+                        padding = Padding(4.px, 8.px)
+                        color = Color(VerifierColors.SLATE_100)
+                        fontFamily = FontFamily.monospace
+                        fontSize = 11.px
+                    }
+                }
+                button {
+                    css {
+                        padding = Padding(4.px, 10.px)
+                        borderRadius = 6.px
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                        background = Color(VerifierColors.SLATE_800)
+                        color = Color(VerifierColors.SKY_400)
+                        fontSize = 11.px
+                        cursor = Cursor.pointer
+                    }
+                    onClick = {
+                        try {
+                            val (akiHex, akiB64) = parseIssuerIdentifierAki(customAkiInput, inputFormat)
+                            addWireAki(akiHex, akiB64, clearCustom = true)
+                        } catch (e: Exception) {
+                            onChangeError(e.message ?: "Invalid AKI")
+                        }
+                    }
+                    +"+ Add AKI"
+                }
+                button {
+                    css {
+                        padding = Padding(4.px, 10.px)
+                        borderRadius = 6.px
+                        border = Border(
+                            1.px,
+                            LineStyle.solid,
+                            Color(if (showCertExtractor) VerifierColors.SKY_400 else VerifierColors.SLATE_700),
+                        )
+                        background = Color(if (showCertExtractor) "#0c4a6e" else VerifierColors.SLATE_900)
+                        color = Color(if (showCertExtractor) "#e0f2fe" else VerifierColors.SLATE_300)
+                        fontSize = 11.px
+                        cursor = Cursor.pointer
+                    }
+                    onClick = { onToggleCertExtractor() }
+                    +if (showCertExtractor) "Hide Cert Extractor" else "Extract from X.509 Cert"
+                }
+            }
+
+            if (showCertExtractor) {
+                div {
+                    css {
+                        background = Color(VerifierColors.SLATE_900)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
+                        borderRadius = 6.px
+                        padding = 8.px
+                        display = Display.flex
+                        gap = 6.px
+                        flexWrap = FlexWrap.wrap
+                        alignItems = AlignItems.center
+                    }
+                    input {
+                        type = "text".unsafeCast<InputType>()
+                        this.title = "Paste X.509 certificate PEM, Hex, or Base64 to extract SKI"
+                        placeholder = "Paste X.509 cert (PEM / Hex / Base64) to extract SKI..."
+                        value = certPasteInput
+                        onChange = { ev ->
+                            onChangeError(null)
+                            onChangeCertPasteInput(ev.target.value)
+                        }
+                        css {
+                            flexGrow = number(1.0)
+                            minWidth = 200.px
+                            background = Color(VerifierColors.SLATE_950)
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                            borderRadius = 6.px
+                            padding = Padding(4.px, 8.px)
+                            color = Color(VerifierColors.SLATE_100)
+                            fontFamily = FontFamily.monospace
+                            fontSize = 11.px
+                        }
+                    }
+                    button {
+                        css {
+                            padding = Padding(4.px, 10.px)
+                            borderRadius = 6.px
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                            background = Color(VerifierColors.SLATE_800)
+                            color = Color(VerifierColors.SKY_400)
+                            fontSize = 11.px
+                            cursor = Cursor.pointer
+                        }
+                        onClick = {
+                            try {
+                                val chain = parseX509CertChainFromInput(certPasteInput)
+                                val skiBytes = chain.certificates.firstOrNull()?.subjectKeyIdentifier
+                                    ?.takeIf { it.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES }
+                                    ?: throw IllegalArgumentException("Certificate has no valid SubjectKeyIdentifier")
+                                addWireAki(skiBytes.toHex().lowercase(), skiBytes.toBase64Url(), clearCert = true)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Error) {
+                                throw e
+                            } catch (e: Throwable) {
+                                onChangeError(e.message ?: "Failed to parse certificate")
+                            }
+                        }
+                        +"+ Extract AKI"
+                    }
+                    label {
+                        css {
+                            padding = Padding(4.px, 10.px)
+                            borderRadius = 6.px
+                            background = Color(VerifierColors.SLATE_700)
+                            color = Color(VerifierColors.SLATE_100)
+                            fontSize = 11.px
+                            cursor = Cursor.pointer
+                        }
+                        +"📁 Cert File"
+                        input {
+                            type = "file".unsafeCast<InputType>()
+                            css { display = None.none }
+                            onChange = { ev ->
+                                val files = ev.target.asDynamic().files
+                                if (files != null && files.length > 0) {
+                                    val f = files[0].unsafeCast<File>()
+                                    if (f.size.toDouble() > MAX_CERT_FILE_BYTES) {
+                                        onChangeError("Certificate file exceeds maximum allowed size (2 MiB)")
+                                    } else {
+                                        val r = FileReader()
+                                        r.asDynamic().onload = {
+                                            try {
+                                                val buf = r.result.unsafeCast<js.buffer.ArrayBuffer>()
+                                                val bytes = Int8Array(buf).toByteArray()
+                                                val txt = bytes.decodeToString()
+                                                val isPrintableAscii = txt.isNotBlank() &&
+                                                    txt.all { it in '\u0020'..'\u007E' || it == '\n' || it == '\r' || it == '\t' }
+                                                val chain = if (txt.contains("-----BEGIN") || isPrintableAscii) {
+                                                    try {
+                                                        parseX509CertChainFromInput(txt)
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (e: Error) {
+                                                        throw e
+                                                    } catch (_: Exception) {
+                                                        parseX509CertChainFromInput(bytes.toHex())
+                                                    }
+                                                } else {
+                                                    parseX509CertChainFromInput(bytes.toHex())
+                                                }
+                                                val skiBytes = chain.certificates.firstOrNull()?.subjectKeyIdentifier
+                                                    ?.takeIf { it.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES }
+                                                    ?: throw IllegalArgumentException("Certificate has no valid SubjectKeyIdentifier")
+                                                addWireAki(skiBytes.toHex().lowercase(), skiBytes.toBase64Url())
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Error) {
+                                                throw e
+                                            } catch (e: Throwable) {
+                                                onChangeError(e.message ?: "Invalid cert file")
+                                            }
+                                        }
+                                        r.asDynamic().onerror = {
+                                            onChangeError("Failed to read selected certificate file")
+                                        }
+                                        r.readAsArrayBuffer(f)
+                                    }
+                                }
+                                ev.target.asDynamic().value = ""
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!errorText.isNullOrBlank()) {
+                span {
+                    css { fontSize = 10.px; color = Color("#fca5a5") }
+                    +errorText
+                }
+            }
+            span {
+                css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                +helpText
+            }
+        }
+    }
+}
+
+/**
+ * Renders credential revocation / status-list reference details (plain text URI, no clickable links).
+ */
+internal fun ChildrenBuilder.renderRevocationStatusSection(revocationStatus: RevocationStatus) {
+    div {
+        css {
+            background = Color(VerifierColors.SLATE_900)
+            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+            borderRadius = 8.px
+            padding = 8.px
+            display = Display.flex
+            flexDirection = FlexDirection.column
+            gap = 4.px
+        }
+        span {
+            css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }
+            +"Revocation / Status Reference"
+        }
+        when (revocationStatus) {
+            is RevocationStatus.StatusList -> {
+                span {
+                    css { fontSize = 11.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
+                    +"Token Status List • idx=${revocationStatus.idx} • uri=${revocationStatus.uri}"
+                }
+                revocationStatus.certificate?.let { cert ->
+                    span {
+                        css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                        +"Embedded status signing certificate: ${cert.subject.commonName ?: cert.subject.name}"
+                    }
+                }
+                span {
+                    css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                    +"Status list is not fetched live in-browser."
+                }
+            }
+            is RevocationStatus.IdentifierList -> {
+                span {
+                    css { fontSize = 11.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
+                    +"ISO Identifier List • id=${revocationStatus.id.toByteArray().toHex()} • uri=${revocationStatus.uri}"
+                }
+                revocationStatus.certificate?.let { cert ->
+                    span {
+                        css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                        +"Embedded status signing certificate: ${cert.subject.commonName ?: cert.subject.name}"
+                    }
+                }
+                span {
+                    css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                    +"Identifier list is not fetched live in-browser."
+                }
+            }
+            is RevocationStatus.Unknown -> {
+                span {
+                    css { fontSize = 11.px; color = Color(VerifierColors.AMBER_400) }
+                    +"Unrecognized revocation status structure present in credential."
+                }
+            }
+        }
+    }
+}
+
+internal fun ChildrenBuilder.renderOrderMoveButton(
+    label: String,
+    tooltip: String,
+    isDisabled: Boolean,
+    bgColor: String,
+    onAction: () -> Unit,
+) {
+    button {
+        disabled = isDisabled
+        title = tooltip
+        css {
+            padding = Padding(2.px, 6.px)
+            borderRadius = 4.px
+            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+            background = Color(bgColor)
+            color = Color(if (isDisabled) VerifierColors.SLATE_600 else VerifierColors.SLATE_300)
+            fontSize = 11.px
+            cursor = if (isDisabled) Cursor.notAllowed else Cursor.pointer
+        }
+        onClick = { if (!isDisabled) onAction() }
+        +label
+    }
+}
+
+internal fun <T> List<T>.swapped(indexA: Int, indexB: Int): List<T> {
+    val copy = toMutableList()
+    val tmp = copy[indexA]
+    copy[indexA] = copy[indexB]
+    copy[indexB] = tmp
+    return copy
 }

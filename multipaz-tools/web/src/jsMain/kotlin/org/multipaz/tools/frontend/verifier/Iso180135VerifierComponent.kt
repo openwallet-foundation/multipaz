@@ -8,6 +8,7 @@ package org.multipaz.tools.frontend.verifier
 import emotion.react.css
 import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
 import kotlinx.io.bytestring.ByteString
@@ -96,6 +97,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
     val builtInTrustCoordinator = react.useMemo(emptyArray<Any?>()) { BuiltInTrustStateCoordinator() }
     var trustEntries by useState<List<TrustEntry>>(emptyList())
     var trustEntriesVersion by useState(0)
+    var trustedAuthorityOptions by useState<List<TrustedAuthorityOption>>(emptyList())
     val activeTrustEntriesCount = (if (builtInTrustEnabled) builtInTrustEntries.size else 0) + trustEntries.size
 
     var importedKeys by useState<List<ImportedReaderKey>>(emptyList())
@@ -336,6 +338,27 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         }
     }
 
+    // Derive AKI quick-pick options from active Trusted Issuers (X.509 roots + VICAL certs)
+    useEffectWithCleanup(builtInTrustEntries, trustEntries, builtInTrustEnabled) {
+        var cancelled = false
+        val activeEntries = buildList {
+            addAll(trustEntries)
+            if (builtInTrustEnabled) {
+                addAll(builtInTrustEntries)
+            }
+        }
+        val job: Job = mainScope.launch {
+            val collected = collectTrustedAuthorityOptions(activeEntries)
+            if (!cancelled) {
+                trustedAuthorityOptions = collected
+            }
+        }
+        onCleanup {
+            cancelled = true
+            job.cancel()
+        }
+    }
+
     suspend fun resolveSigningKey(
         keyRef: String,
         allowPlaceholder: Boolean,
@@ -471,7 +494,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         runtime,
         previewPlaceholderKey,
     ) {
-        if (config.docRequests.isEmpty()) {
+        if (config.docRequests.isEmpty() && config.rawDeviceRequestCdnOverride == null) {
             previewDeviceRequest = null
             previewW3cJson = ""
             previewDevReqHex = ""
@@ -479,7 +502,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
             previewReaderEngagementHex = ""
             previewSignatures = emptyList()
             previewPlaceholderUsed = false
-            buildError = ""
+            buildError = "At least one DocRequest must be configured"
             return@useEffectWithCleanup
         }
 
@@ -1172,6 +1195,8 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                         gap = 20.px
                         alignItems = AlignItems.start
                     }
+                    val defaultKey = poolStatuses.firstOrNull { it.browserSupported }?.profileId
+                        ?.let { "builtin:$it" } ?: KeyRefs.BUILTIN_P384
                     RequestWorkbenchStep {
                         this.config = config
                         this.docTypeRepo = docTypeRepo
@@ -1179,9 +1204,23 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                         this.poolStatuses = poolStatuses
                         this.importedKeys = importedKeys
                         this.ephemeralKeys = ephemeralKeys
+                        this.trustedAuthorityOptions = trustedAuthorityOptions
+                        this.previewDeviceRequest = previewDeviceRequest
                         this.onChangeConfig = { updated -> updateConfig(updated) }
                         this.onBackToSelect = { step = VerifierStep.SELECT_REQUEST }
                         this.onOpenKeysModal = { showKeysModal = true }
+                        this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
+                        this.onImportDeviceRequest = { rawText ->
+                            val parsedDevReq = parseEncodedDeviceRequestInput(rawText)
+                            val importedCfg = configFromDeviceRequest(
+                                devReq = parsedDevReq,
+                                titleOverride = null,
+                                docTypeRepo = docTypeRepo,
+                                defaultKeyRef = defaultKey,
+                            )
+                            updateConfig(importedCfg)
+                            invokeError = ""
+                        }
                     }
                     RequestPreviewPanel {
                         this.config = config
@@ -1253,6 +1292,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                             shortLinkTargetPath = "/verifier#template=$b64"
                             showShortLinkModal = true
                         }
+                        this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
                         this.onOpenInParser = { path -> openExternalTool(path) }
                     }
                 }

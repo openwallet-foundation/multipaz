@@ -163,15 +163,6 @@ data class OpenId4VpClaimDraft(
 )
 
 /**
- * Issuer certificate option surfaced from Trusted Issuers for DCQL `trusted_authorities` quick selection.
- */
-data class OpenId4VpTrustedAuthorityOption(
-    val akiBase64Url: String,
-    val label: String,
-    val docTypes: List<String> = emptyList(),
-)
-
-/**
  * Parses a typed DCQL claim value filter (`"string"`, `"boolean"`, or `"number"`) into a JSON primitive.
  */
 fun parseOpenId4VpClaimValue(rawText: String, valueType: String): JsonPrimitive =

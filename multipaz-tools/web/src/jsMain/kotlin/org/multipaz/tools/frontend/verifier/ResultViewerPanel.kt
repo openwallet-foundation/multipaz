@@ -8,6 +8,9 @@ package org.multipaz.tools.frontend.verifier
 import emotion.react.css
 import kotlinx.browser.window
 import kotlinx.io.bytestring.ByteString
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
@@ -16,6 +19,7 @@ import org.multipaz.cbor.DataItem
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.documenttype.DocumentAttributeType
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.mdoc.devicesigned.DeviceAuth
 import org.multipaz.mdoc.response.DeviceResponse
@@ -24,6 +28,7 @@ import org.multipaz.mdoc.response.EncryptedDocumentsPlaintext
 import org.multipaz.mdoc.response.MdocDocument
 import org.multipaz.mdoc.response.OtherDocument
 import org.multipaz.mdoc.zkp.ZkDocument
+import org.multipaz.revocation.RevocationStatus
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.tools.frontend.CborDiagnosticViewer
@@ -61,7 +66,9 @@ import react.useEffectWithCleanup
 import react.useRef
 import react.useState
 import web.cssom.AlignItems
+import web.cssom.AlignSelf
 import web.cssom.Border
+import web.cssom.BorderCollapse
 import web.cssom.Color
 import web.cssom.Cursor
 import web.cssom.Display
@@ -104,10 +111,71 @@ private enum class ResultViewTab {
 private data class DecodedOtherDocState(
     val sdJwt: SdJwt? = null,
     val sdJwtKb: SdJwtKb? = null,
+    val disclosedClaims: JsonObject? = null,
+    val disclosedClaimsVerified: Boolean = false,
+    val revocationStatus: RevocationStatus? = null,
     val rawText: String? = null,
     val error: String? = null,
     val trustResult: TrustResult? = null,
 )
+
+private val IMAGE_CLAIM_LEAF_NAMES = setOf("portrait", "picture", "photo", "signature_usual_mark")
+private val SD_JWT_METADATA_KEYS = setOf(
+    "iss",
+    "iat",
+    "nbf",
+    "exp",
+    "cnf",
+    "vct",
+    "status",
+    "_sd",
+    "_sd_alg",
+    "_sd_jwt",
+)
+
+private fun flattenSdJwtClaims(
+    obj: JsonObject,
+    prefix: List<String> = emptyList(),
+    depth: Int = 0,
+): List<Pair<List<String>, JsonElement>> = buildList {
+    if (depth > 6) return@buildList
+    obj.forEach { (key, value) ->
+        if (depth == 0 && key in SD_JWT_METADATA_KEYS) return@forEach
+        val path = prefix + key
+        if (value is JsonObject && depth < 6) {
+            addAll(flattenSdJwtClaims(value, path, depth + 1))
+        } else {
+            add(path to value)
+        }
+    }
+}
+
+private suspend fun decodeSdJwtClaimsSafely(
+    sdJwt: SdJwt,
+    verifySignature: Boolean,
+): Pair<JsonObject?, Boolean> {
+    val issuerPubKey = if (verifySignature) sdJwt.x5c?.certificates?.firstOrNull()?.publicKey else null
+    if (issuerPubKey != null) {
+        try {
+            return sdJwt.verify(issuerKey = issuerPubKey) to true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Error) {
+            throw e
+        } catch (_: Throwable) {
+            // Fall through to unverified disclosure decoding
+        }
+    }
+    return try {
+        sdJwt.parseUnverifiedClaims() to false
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Error) {
+        throw e
+    } catch (_: Throwable) {
+        null to false
+    }
+}
 
 private data class DecryptedEncState(
     val plaintext: EncryptedDocumentsPlaintext? = null,
@@ -125,6 +193,8 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
     var encStates by useState<Map<Int, DecryptedEncState>>(emptyMap())
     var manualKeyInputs by useState<Map<Int, String>>(emptyMap())
     var manualNonceInputs by useState<Map<Int, String>>(emptyMap())
+    var expandedSdJwtCards by useState<Set<String>>(emptySet())
+    var trustEvalDone by useState(false)
     val evalGenRef = useRef(0)
     val lastResultRef = useRef<VerifierResponseResult>(null)
     val remainingBudgetRef = useRef(DeviceResponse.DEFAULT_MAX_TOTAL_OTHER_DOCUMENTS_DECOMPRESSED_SIZE)
@@ -187,9 +257,25 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 } else {
                     null
                 }
+                val revocationStatus = try {
+                    sdJwt.revocationStatus
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Error) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+                val (disclosedClaims, disclosedClaimsVerified) = decodeSdJwtClaimsSafely(
+                    sdJwt = sdJwt,
+                    verifySignature = canEvaluateTrust,
+                )
                 DecodedOtherDocState(
                     sdJwt = sdJwt,
                     sdJwtKb = sdJwtKb,
+                    disclosedClaims = disclosedClaims,
+                    disclosedClaimsVerified = disclosedClaimsVerified,
+                    revocationStatus = revocationStatus,
                     rawText = text,
                     trustResult = trust,
                 ) to nextBudget
@@ -333,12 +419,14 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             lastResultRef.current = res
             manualKeyInputs = emptyMap()
             manualNonceInputs = emptyMap()
+            expandedSdJwtCards = emptySet()
         }
 
         mdocTrusts = emptyMap()
         zkTrusts = emptyMap()
         otherStates = emptyMap()
         encStates = emptyMap()
+        trustEvalDone = false
 
         if (res == null || devResp == null) return@useEffectWithCleanup
 
@@ -488,6 +576,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             if (!isActive || evalGenRef.current != gen) return@launch
             remainingBudgetRef.current = remainingOtherBudget
             encStates = eMap
+            trustEvalDone = true
         }
         onCleanup {
             job.cancel()
@@ -811,6 +900,10 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 }
             }
 
+            mso?.revocationStatus?.let { revStatus ->
+                renderRevocationStatusSection(revStatus)
+            }
+
             if (issuerChain != null) {
                 renderCertChainSection("Issuer Certificate Chain", issuerChain, checkTime, props.onOpenX509Inspector)
             }
@@ -827,18 +920,27 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
     ) {
         val sdJwt = state?.sdJwt
         val isKeylessSdJwt = otherDoc.docFormat == "dc+sd-jwt" && sdJwt != null && state.sdJwtKb == null
+        val effectiveClaimsVerified = if (otherDoc.docFormat == "dc+sd-jwt" && sdJwt != null) {
+            claimsVerified && state.disclosedClaimsVerified
+        } else {
+            claimsVerified
+        }
         div {
             key = cardKey
             css {
                 background = Color(VerifierColors.SLATE_800)
-                border = Border(1.px, LineStyle.solid, Color(if (claimsVerified) VerifierColors.SLATE_700 else VerifierColors.RED_400))
+                border = Border(
+                    1.px,
+                    LineStyle.solid,
+                    Color(if (effectiveClaimsVerified) VerifierColors.SLATE_700 else VerifierColors.RED_400),
+                )
                 borderRadius = 12.px
                 padding = 16.px
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 10.px
             }
-            if (!claimsVerified) {
+            if (!effectiveClaimsVerified) {
                 div {
                     css {
                         background = Color("#450a0a")
@@ -849,7 +951,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         fontWeight = FontWeight.bold
                         color = Color("#fecaca")
                     }
-                    +"⚠ UNVERIFIED CLAIMS — DeviceResponse verification did not pass; treat this OtherDocument as unverified."
+                    +"⚠ UNVERIFIED CLAIMS — Issuer signature or DeviceResponse verification did not pass; treat this OtherDocument as unverified."
                 }
             }
             div {
@@ -905,7 +1007,12 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 }
             }
             if (otherDoc.docFormat == "dc+sd-jwt") {
-                renderTrustBadge(state?.trustResult, props.hasTrustedIssuers, props.onOpenTrustedIssuers, trustAllowed = claimsVerified)
+                renderTrustBadge(
+                    state?.trustResult,
+                    props.hasTrustedIssuers,
+                    props.onOpenTrustedIssuers,
+                    trustAllowed = effectiveClaimsVerified,
+                )
             }
             if (sdJwt != null) {
                 val sdValidFrom = try {
@@ -973,10 +1080,144 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                     +"Failed to decode ${otherDoc.docFormat}: ${state.error}"
                 }
                 state.sdJwt != null -> {
-                    renderSdJwtDetails(
-                        sdjwt = state.sdJwt,
-                        parsedSdJwtKb = state.sdJwtKb,
-                    )
+                    state.revocationStatus?.let { revStatus ->
+                        renderRevocationStatusSection(revStatus)
+                    }
+                    val claimsJson = state.disclosedClaims
+                    val claimRows = if (claimsJson != null) flattenSdJwtClaims(claimsJson) else emptyList()
+                    val jsonMeta = state.sdJwt.credentialType?.let { vct ->
+                        props.docTypeRepo.getDocumentTypeForJson(vct)?.jsonDocumentType
+                    }
+                    if (claimRows.isNotEmpty()) {
+                        table {
+                            css { width = 100.pct; borderCollapse = BorderCollapse.collapse; fontSize = 12.px }
+                            thead {
+                                tr {
+                                    th {
+                                        css {
+                                            textAlign = TextAlign.start
+                                            padding = 6.px
+                                            color = Color(VerifierColors.SLATE_400)
+                                            borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                        }
+                                        +"Claim Path"
+                                    }
+                                    th {
+                                        css {
+                                            textAlign = TextAlign.start
+                                            padding = 6.px
+                                            color = Color(VerifierColors.SLATE_400)
+                                            borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                        }
+                                        +"Value"
+                                    }
+                                }
+                            }
+                            tbody {
+                                claimRows.forEachIndexed { cIdx, (path, elem) ->
+                                    val rawPrimStr = (elem as? JsonPrimitive)?.takeIf { it.isString }?.content
+                                    val leafPathName = path.lastOrNull()?.lowercase()
+                                    val docAttr = jsonMeta?.let { jdt ->
+                                        if (path.size == 1) {
+                                            jdt.claims[path[0]]
+                                        } else {
+                                            jdt.claims[path[0]]?.embeddedAttributes?.find { it.identifier == path[1] }
+                                        }
+                                    }
+                                    val isPictureCandidate = rawPrimStr != null && (
+                                        docAttr?.type == DocumentAttributeType.Picture ||
+                                            leafPathName in IMAGE_CLAIM_LEAF_NAMES ||
+                                            rawPrimStr.trimStart().startsWith("data:image/", ignoreCase = true)
+                                        )
+                                    val safeImageDataUri = if (isPictureCandidate) {
+                                        decodeSafeRasterImageDataUri(rawPrimStr!!)
+                                    } else {
+                                        null
+                                    }
+                                    tr {
+                                        key = "sdjwt-claim-$cIdx"
+                                        td {
+                                            css {
+                                                padding = 6.px
+                                                borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                                fontFamily = FontFamily.monospace
+                                                color = Color(VerifierColors.SLATE_300)
+                                            }
+                                            +path.joinToString(".")
+                                        }
+                                        td {
+                                            css {
+                                                padding = 6.px
+                                                borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                                color = Color(VerifierColors.SLATE_100)
+                                                wordBreak = WordBreak.breakAll
+                                            }
+                                            if (safeImageDataUri != null) {
+                                                img {
+                                                    src = safeImageDataUri
+                                                    alt = leafPathName ?: "portrait"
+                                                    css {
+                                                        maxWidth = 120.px
+                                                        maxHeight = 140.px
+                                                        borderRadius = 6.px
+                                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                                    }
+                                                }
+                                            } else {
+                                                val displayVal = when (elem) {
+                                                    is JsonPrimitive -> if (elem.isString) elem.content else elem.toString()
+                                                    else -> elem.toString()
+                                                }
+                                                +displayVal
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (claimsJson != null) {
+                        p {
+                            css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); margin = 0.px }
+                            +"No disclosed identity claims."
+                        }
+                    }
+
+                    val isSdExpanded = cardKey in expandedSdJwtCards
+                    button {
+                        css {
+                            alignSelf = AlignSelf.flexStart
+                            padding = Padding(4.px, 10.px)
+                            borderRadius = 6.px
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                            background = Color(VerifierColors.SLATE_900)
+                            color = Color(VerifierColors.SKY_400)
+                            fontSize = 11.px
+                            cursor = Cursor.pointer
+                        }
+                        onClick = {
+                            expandedSdJwtCards = if (isSdExpanded) {
+                                expandedSdJwtCards - cardKey
+                            } else {
+                                expandedSdJwtCards + cardKey
+                            }
+                        }
+                        +if (isSdExpanded) "Hide Raw SD-JWT Inspector" else "Inspect Disclosed SD-JWT"
+                    }
+                    if (isSdExpanded) {
+                        div {
+                            css {
+                                background = Color(VerifierColors.SLATE_950)
+                                borderRadius = 8.px
+                                padding = 10.px
+                            }
+                            renderSdJwtDetails(
+                                sdjwt = state.sdJwt,
+                                parsedSdJwtKb = state.sdJwtKb,
+                                processedPayload = state.disclosedClaims,
+                                isPayloadVerified = effectiveClaimsVerified,
+                            )
+                        }
+                    }
                     state.sdJwt.x5c?.let { chain ->
                         renderCertChainSection("SD-JWT Issuer x5c Chain", chain, checkTime, props.onOpenX509Inspector)
                     }
@@ -1138,13 +1379,66 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
         res.verificationStatus == "verified" &&
         !res.zkpUnverified &&
         devResp.status == DeviceResponse.STATUS_OK
+    val allTrustResults: List<TrustResult?> = if (devResp != null) {
+        buildList {
+            clearDocs.indices.forEach { add(mdocTrusts[it]) }
+            devResp.zkDocuments.indices.forEach { add(zkTrusts[it]) }
+            devResp.otherDocuments.forEachIndexed { idx, other ->
+                if (other.docFormat == "dc+sd-jwt") {
+                    val st = otherStates[idx]
+                    add(if (st?.disclosedClaimsVerified == true) st.trustResult else null)
+                }
+            }
+            encStates.values.forEach { encState ->
+                val pt = encState.plaintext
+                if (pt != null) {
+                    pt.documents.indices.forEach { j -> add(encState.mdocTrusts.getOrNull(j)) }
+                    pt.zkDocuments.indices.forEach { j -> add(encState.zkTrusts.getOrNull(j)) }
+                    pt.otherDocuments.forEachIndexed { j, other ->
+                        if (other.docFormat == "dc+sd-jwt") {
+                            val st = encState.otherStates.getOrNull(j)
+                            add(if (st?.disclosedClaimsVerified == true) st.trustResult else null)
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        emptyList()
+    }
+    val hasUndecryptedBlocks = devResp != null &&
+        devResp.encryptedDocuments.indices.any { idx -> encStates[idx]?.plaintext == null }
+    val hasUnverifiedSdJwt = devResp != null && (
+        devResp.otherDocuments.withIndex().any { (idx, other) ->
+            other.docFormat == "dc+sd-jwt" && otherStates[idx]?.disclosedClaimsVerified != true
+        } || encStates.values.any { encState ->
+            val pt = encState.plaintext ?: return@any false
+            pt.otherDocuments.withIndex().any { (j, other) ->
+                other.docFormat == "dc+sd-jwt" && encState.otherStates.getOrNull(j)?.disclosedClaimsVerified != true
+            }
+        }
+    )
+    val hasCheckableCreds = allTrustResults.isNotEmpty()
+    val allTrustedNonTest = allTrustResults.all { tr ->
+        tr != null && tr.isTrusted && tr.trustPoints.none { it.metadata.testOnly }
+    }
     val checkTime = Clock.System.now()
     val (statusBg, statusFg, statusLabel) = when {
         res.transportError.isNotEmpty() -> Triple("#7f1d1d", "#fecaca", "TRANSPORT ERROR")
         res.verificationStatus == "failed" -> Triple("#7f1d1d", "#fecaca", "VERIFICATION FAILED")
         res.zkpUnverified -> Triple("#78350f", VerifierColors.AMBER_400, "UNVERIFIED • ZKP NOT CHECKED")
         res.verificationStatus == "partial" -> Triple("#78350f", VerifierColors.AMBER_400, "PARTIALLY VERIFIED")
-        verifiedOk -> Triple("#064e3b", VerifierColors.EMERALD_400, "SIGNATURE & DIGEST VERIFIED")
+        verifiedOk -> if (
+            trustEvalDone &&
+            hasCheckableCreds &&
+            !hasUndecryptedBlocks &&
+            !hasUnverifiedSdJwt &&
+            allTrustedNonTest
+        ) {
+            Triple("#064e3b", VerifierColors.EMERALD_400, "VERIFIED")
+        } else {
+            Triple("#78350f", VerifierColors.AMBER_400, "VERIFIED • CHECK TRUST")
+        }
         else -> Triple("#7f1d1d", "#fecaca", "VERIFICATION FAILED")
     }
 
