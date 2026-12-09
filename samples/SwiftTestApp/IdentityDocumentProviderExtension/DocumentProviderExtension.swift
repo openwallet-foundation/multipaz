@@ -91,7 +91,14 @@ func getPresentmentSource() async -> PresentmentSource {
             }
         },
         preferSignatureToKeyAgreement: false,
-        domainsMdocSignature: ["mdoc_user_auth", "mdoc_no_user_auth"],
+        domainsMdocSignature: [
+            "mdoc_user_auth",
+            "mdoc_user_auth_pqt",
+            "mdoc_user_auth_pq",
+            "mdoc_no_user_auth",
+            "mdoc_no_user_auth_pqt",
+            "mdoc_no_user_auth_pq",
+        ],
         domainsMdocKeyAgreement: [],
         domainsKeylessMdoc: ["mdoc_keyless"],
         domainsKeylessSdJwt: ["sdjwt_keyless"],

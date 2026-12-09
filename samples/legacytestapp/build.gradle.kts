@@ -67,6 +67,7 @@ dependencies {
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.biometrics)
+    implementation(libs.bouncy.castle.bcprov)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.datetime)
@@ -75,4 +76,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.ktor3)
     implementation(libs.ktor.client.android)
+
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
