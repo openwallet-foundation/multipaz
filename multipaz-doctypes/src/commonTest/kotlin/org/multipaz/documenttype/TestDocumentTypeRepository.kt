@@ -196,14 +196,14 @@ class TestDocumentTypeRepository {
                 "Document type ${tc.dt.displayName} claims size mismatch"
             )
             val pePortrait = claimsWithBoth.find {
-                it.jsonObject["id"]?.jsonPrimitive?.content == "pe_portrait"
+                it.jsonObject["id"]?.jsonPrimitive?.content == tc.portraitDataElement
             }!!.jsonObject
             val pePortraitPath = pePortrait["path"]!!.jsonArray
             assertEquals(tc.portraitNamespace, pePortraitPath[0].jsonPrimitive.content)
             assertEquals(tc.portraitDataElement, pePortraitPath[1].jsonPrimitive.content)
 
             val peChv1 = claimsWithBoth.find {
-                it.jsonObject["id"]?.jsonPrimitive?.content == "pe_chv1"
+                it.jsonObject["id"]?.jsonPrimitive?.content == ISO_23220_5_CHV_1_DATA_ELEMENT
             }!!.jsonObject
             val peChv1Path = peChv1["path"]!!.jsonArray
             assertEquals(ISO_23220_5_CHV_1_NAMESPACE, peChv1Path[0].jsonPrimitive.content)
@@ -211,6 +211,12 @@ class TestDocumentTypeRepository {
 
             val claimSets = credWithBoth["claim_sets"]!!.jsonArray
             assertEquals(2, claimSets.size)
+            val claimSet0 = claimSets[0].jsonArray.map { it.jsonPrimitive.content }
+            val claimSet1 = claimSets[1].jsonArray.map { it.jsonPrimitive.content }
+            assertEquals(tc.baseClaimCount + 1, claimSet0.size)
+            assertEquals(tc.baseClaimCount + 1, claimSet1.size)
+            assertEquals(ISO_23220_5_CHV_1_DATA_ELEMENT, claimSet0.last())
+            assertEquals(tc.portraitDataElement, claimSet1.last())
 
             val devReqBoth = buildDeviceRequestFromDcql(
                 sessionTranscript = Cbor.decode(byteArrayOf(0x80.toByte())),

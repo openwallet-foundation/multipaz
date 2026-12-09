@@ -7,8 +7,6 @@ package org.multipaz.tools.frontend.verifier
 
 import emotion.react.css
 import kotlinx.browser.window
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
@@ -496,210 +494,6 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
         }
     }
 
-    fun formatInstant(instant: Instant?): String {
-        if (instant == null) return "—"
-        val ldt = instant.toLocalDateTime(TimeZone.UTC)
-        val month = ldt.monthNumber.toString().padStart(2, '0')
-        val day = ldt.dayOfMonth.toString().padStart(2, '0')
-        val hour = ldt.hour.toString().padStart(2, '0')
-        val min = ldt.minute.toString().padStart(2, '0')
-        val sec = ldt.second.toString().padStart(2, '0')
-        return "${ldt.year}-$month-$day $hour:$min:${sec}Z"
-    }
-
-    fun formatTimestampMs(epochMs: Long): String {
-        if (epochMs <= 0L) return "—"
-        return formatInstant(Instant.fromEpochMilliseconds(epochMs))
-    }
-
-    fun detectImageMime(bytes: ByteArray): String? {
-        if (bytes.size < 4) return null
-        val b0 = bytes[0].toInt() and 0xFF
-        val b1 = bytes[1].toInt() and 0xFF
-        val b2 = bytes[2].toInt() and 0xFF
-        val b3 = bytes[3].toInt() and 0xFF
-        if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) return "image/jpeg"
-        if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) return "image/png"
-        return null
-    }
-
-    fun ChildrenBuilder.renderTrustBadge(trust: TrustResult?, trustAllowed: Boolean = true) {
-        val trusted = trustAllowed && trust?.isTrusted == true
-        val isTestOnly = trusted && trust!!.trustPoints.any { it.metadata.testOnly }
-        val disclaimers = if (trusted) {
-            trust!!.trustPoints.mapNotNull { it.metadata.disclaimer?.takeIf { d -> d.isNotBlank() } }.distinct()
-        } else {
-            emptyList()
-        }
-        val label = when {
-            !trustAllowed -> "⚠ Issuer Trust Not Evaluated (Unverified Claims)"
-            trust == null && !props.hasTrustedIssuers -> "Trust Not Checked (No Issuers Added)"
-            trust == null -> "Trust Not Evaluated"
-            trusted && isTestOnly -> {
-                val tpName = trust!!.trustPoints.firstOrNull()?.metadata?.displayName
-                    ?: trust.trustPoints.firstOrNull()?.certificate?.subject?.commonName
-                    ?: "Test IACA"
-                "⚠ Test Issuer: $tpName"
-            }
-            trusted -> {
-                val tpName = trust!!.trustPoints.firstOrNull()?.metadata?.displayName
-                    ?: trust.trustPoints.firstOrNull()?.certificate?.subject?.commonName
-                    ?: "Trusted IACA"
-                "✓ Trusted Issuer: $tpName"
-            }
-            else -> {
-                val err = trust.error?.message?.let { ": $it" } ?: ""
-                "⚠ Untrusted Issuer$err"
-            }
-        }
-        div {
-            css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
-            div {
-                css { display = Display.flex; alignItems = AlignItems.center; gap = 8.px; flexWrap = FlexWrap.wrap }
-                span {
-                    css {
-                        background = Color(
-                            when {
-                                !trustAllowed -> "#450a0a"
-                                trusted && isTestOnly -> "#78350f"
-                                trusted -> "#064e3b"
-                                trust == null -> "#334155"
-                                else -> "#78350f"
-                            }
-                        )
-                        color = Color(
-                            when {
-                                !trustAllowed -> "#fca5a5"
-                                trusted && isTestOnly -> VerifierColors.AMBER_400
-                                trusted -> VerifierColors.EMERALD_400
-                                trust == null -> VerifierColors.SLATE_300
-                                else -> VerifierColors.AMBER_400
-                            }
-                        )
-                        if (isTestOnly) {
-                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.AMBER_500))
-                        }
-                        padding = Padding(3.px, 10.px)
-                        borderRadius = 999.px
-                        fontSize = 11.px
-                        fontWeight = FontWeight.bold
-                    }
-                    +label
-                }
-                if (!trusted && trustAllowed) {
-                    button {
-                        css {
-                            background = Color("transparent")
-                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                            color = Color(VerifierColors.SKY_400)
-                            borderRadius = 6.px
-                            padding = Padding(2.px, 8.px)
-                            fontSize = 11.px
-                            cursor = Cursor.pointer
-                        }
-                        onClick = { props.onOpenTrustedIssuers() }
-                        +"Manage Trusted Issuers"
-                    }
-                }
-            }
-            if (disclaimers.isNotEmpty()) {
-                div {
-                    css {
-                        background = Color("#451a03")
-                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.AMBER_500))
-                        borderRadius = 6.px
-                        padding = Padding(4.px, 8.px)
-                        fontSize = 11.px
-                        color = Color("#fde68a")
-                    }
-                    +"Trust Notice: ${disclaimers.joinToString(" • ")}"
-                }
-            }
-        }
-    }
-
-    fun ChildrenBuilder.renderCertChainSection(
-        title: String,
-        certChain: X509CertChain,
-        checkTime: Instant,
-    ) {
-        div {
-            css {
-                background = Color(VerifierColors.SLATE_950)
-                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
-                borderRadius = 8.px
-                padding = 10.px
-                display = Display.flex
-                flexDirection = FlexDirection.column
-                gap = 6.px
-            }
-            div {
-                css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_400) }
-                +"$title (${certChain.certificates.size} certificate(s))"
-            }
-            certChain.certificates.forEachIndexed { idx, cert ->
-                val certExpired = checkTime > cert.validityNotAfter
-                val certNotYetValid = checkTime < cert.validityNotBefore
-                div {
-                    key = "$idx-${cert.subject.name}"
-                    css {
-                        display = Display.flex
-                        justifyContent = JustifyContent.spaceBetween
-                        alignItems = AlignItems.center
-                        gap = 8.px
-                        fontSize = 11.px
-                        flexWrap = FlexWrap.wrap
-                    }
-                    div {
-                        css { display = Display.flex; alignItems = AlignItems.center; gap = 6.px; flexWrap = FlexWrap.wrap }
-                        span {
-                            css { fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_300) }
-                            +"[$idx] ${cert.subject.name} (valid ${formatInstant(cert.validityNotBefore)} → ${formatInstant(cert.validityNotAfter)})"
-                        }
-                        if (certExpired) {
-                            span {
-                                css {
-                                    background = Color("#7f1d1d")
-                                    color = Color("#fecaca")
-                                    padding = Padding(1.px, 6.px)
-                                    borderRadius = 4.px
-                                    fontSize = 10.px
-                                    fontWeight = FontWeight.bold
-                                }
-                                +"EXPIRED"
-                            }
-                        } else if (certNotYetValid) {
-                            span {
-                                css {
-                                    background = Color("#78350f")
-                                    color = Color(VerifierColors.AMBER_400)
-                                    padding = Padding(1.px, 6.px)
-                                    borderRadius = 4.px
-                                    fontSize = 10.px
-                                    fontWeight = FontWeight.bold
-                                }
-                                +"NOT YET VALID"
-                            }
-                        }
-                    }
-                    button {
-                        css {
-                            padding = Padding(2.px, 8.px)
-                            borderRadius = 5.px
-                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
-                            background = Color(VerifierColors.SLATE_900)
-                            color = Color(VerifierColors.SKY_400)
-                            fontSize = 10.px
-                            cursor = Cursor.pointer
-                        }
-                        onClick = { props.onOpenX509Inspector(cert.toPem()) }
-                        +"Inspect /x509"
-                    }
-                }
-            }
-        }
-    }
-
     fun ChildrenBuilder.renderMdocCard(
         doc: MdocDocument,
         trustResult: TrustResult?,
@@ -814,7 +608,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 }
             }
 
-            renderTrustBadge(trustResult, trustAllowed = claimsVerified)
+            renderTrustBadge(trustResult, props.hasTrustedIssuers, props.onOpenTrustedIssuers, trustAllowed = claimsVerified)
 
             if (mso != null) {
                 val msoExpired = checkTime > mso.validUntil
@@ -1018,7 +812,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             }
 
             if (issuerChain != null) {
-                renderCertChainSection("Issuer Certificate Chain", issuerChain, checkTime)
+                renderCertChainSection("Issuer Certificate Chain", issuerChain, checkTime, props.onOpenX509Inspector)
             }
         }
     }
@@ -1111,7 +905,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 }
             }
             if (otherDoc.docFormat == "dc+sd-jwt") {
-                renderTrustBadge(state?.trustResult, trustAllowed = claimsVerified)
+                renderTrustBadge(state?.trustResult, props.hasTrustedIssuers, props.onOpenTrustedIssuers, trustAllowed = claimsVerified)
             }
             if (sdJwt != null) {
                 val sdValidFrom = try {
@@ -1184,7 +978,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         parsedSdJwtKb = state.sdJwtKb,
                     )
                     state.sdJwt.x5c?.let { chain ->
-                        renderCertChainSection("SD-JWT Issuer x5c Chain", chain, checkTime)
+                        renderCertChainSection("SD-JWT Issuer x5c Chain", chain, checkTime, props.onOpenX509Inspector)
                     }
                 }
                 else -> pre {
@@ -1286,7 +1080,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                     }
                 }
             }
-            renderTrustBadge(trustResult, trustAllowed = claimsVerified)
+            renderTrustBadge(trustResult, props.hasTrustedIssuers, props.onOpenTrustedIssuers, trustAllowed = claimsVerified)
             div {
                 css { fontSize = 11.px; color = Color(VerifierColors.SLATE_300) }
                 +"Timestamp: ${formatInstant(data.timestamp)} • Proof Size: ${zkDoc.proof.size} bytes"
@@ -1311,7 +1105,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 }
             }
             data.msoX5chain?.let { chain ->
-                renderCertChainSection("ZK MSO Certificate Chain", chain, checkTime)
+                renderCertChainSection("ZK MSO Certificate Chain", chain, checkTime, props.onOpenX509Inspector)
             }
         }
     }

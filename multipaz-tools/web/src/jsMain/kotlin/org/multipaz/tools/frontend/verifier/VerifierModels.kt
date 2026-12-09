@@ -24,9 +24,12 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.multipaz.asn1.ASN1
+import org.multipaz.asn1.ASN1Encoding
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.ASN1ObjectIdentifier
 import org.multipaz.asn1.ASN1Sequence
+import org.multipaz.asn1.ASN1TagClass
+import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.OID
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
@@ -1454,7 +1457,7 @@ fun buildPingTransactionCbor(
 
 /**
  * Generates an ephemeral single-use self-signed reader authentication key and X.509 certificate
- * with the ISO 18013-5 mDL Reader Auth extended key usage.
+ * with the ISO 18013-5 mDL Reader Auth extended key usage and an optional `dNSName` SAN extension.
  */
 suspend fun generateSelfSignedReaderKey(
     id: String,
@@ -1462,6 +1465,7 @@ suspend fun generateSelfSignedReaderKey(
     algorithm: Algorithm,
     subjectCn: String = "Multipaz Single-Use Reader",
     autoRotate: Boolean = true,
+    dnsName: String? = null,
 ): EphemeralReaderKey {
     val privateKey: PrivateKey = when (algorithm) {
         Algorithm.ESP256 -> Crypto.createEcPrivateKey(EcCurve.P256)
@@ -1479,8 +1483,9 @@ suspend fun generateSelfSignedReaderKey(
     val signingKey = AsymmetricKey.anonymous(privateKey, algorithm)
     val now = Clock.System.now()
     val cleanCn = subjectCn.trim().ifEmpty { "Multipaz Single-Use Reader" }.replace(",", " ")
+    val cleanDns = dnsName?.trim()?.takeIf { it.isNotEmpty() }?.replace(Regex("[\\r\\n\\u0000\\s]"), "")
     val subject = X500Name.fromName("CN=$cleanCn, O=Multipaz Tools Verifier")
-    val cert = X509Cert.Builder(
+    val certBuilder = X509Cert.Builder(
         publicKey = privateKey.publicKey,
         signingKey = signingKey,
         serialNumber = ASN1Integer.fromRandom(128),
@@ -1497,7 +1502,25 @@ suspend fun generateSelfSignedReaderKey(
             false,
             ASN1.encode(ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.ISO_18013_5_MDL_READER_AUTH.oid)))),
         )
-        .build()
+    if (!cleanDns.isNullOrEmpty()) {
+        certBuilder.addExtension(
+            OID.X509_EXTENSION_SUBJECT_ALT_NAME.oid,
+            false,
+            ASN1.encode(
+                ASN1Sequence(
+                    listOf(
+                        ASN1TaggedObject(
+                            ASN1TagClass.CONTEXT_SPECIFIC,
+                            ASN1Encoding.PRIMITIVE,
+                            2, // dNSName
+                            cleanDns.encodeToByteArray(),
+                        )
+                    )
+                )
+            ),
+        )
+    }
+    val cert = certBuilder.build()
 
     return EphemeralReaderKey(
         id = id,

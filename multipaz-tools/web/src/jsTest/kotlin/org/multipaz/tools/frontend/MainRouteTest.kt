@@ -16,6 +16,9 @@ class MainRouteTest {
     fun primaryToolRoutesRemainIntact() {
         assertEquals("cbor-decode", pathToTab("/cbor"))
         assertEquals("iso18013-5-verifier", pathToTab("/verifier"))
+        assertEquals("openid4vp-verifier", pathToTab("/verifier-openid4vp"))
+        assertEquals("openid4vp-verifier", pathToTab("/openid4vp-verifier"))
+        assertEquals("/verifier-openid4vp", tabToPath("openid4vp-verifier"))
         assertEquals("pkcs12-decode", pathToTab("/pkcs12"))
         assertEquals("cbor-decode", pathToTab("/nonexistent-route"))
     }

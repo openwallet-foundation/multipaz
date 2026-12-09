@@ -71,7 +71,10 @@ private val SecurityHeaders = createApplicationPlugin("SecurityHeaders") {
         call.response.headers.append("Referrer-Policy", "no-referrer")
         call.response.headers.append("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         val requestPath = call.request.path()
-        if (requestPath.startsWith("/api/annex-a/") || requestPath == "/api/verifier/certify-keys") {
+        if (requestPath.startsWith("/api/annex-a/") ||
+            requestPath.startsWith("/api/openid4vp/") ||
+            requestPath == "/api/verifier/certify-keys"
+        ) {
             call.response.headers.append(HttpHeaders.CacheControl, "no-store")
             call.response.headers.append(HttpHeaders.Pragma, "no-cache")
         } else if (
@@ -550,6 +553,7 @@ internal fun Application.configureToolsRouting(
     store: ShortLinkStore,
     readerCaService: ReaderCaService,
     annexARelayService: AnnexARelayService,
+    openId4VpRelayService: OpenId4VpRelayService = OpenId4VpRelayService(),
     trustedProxies: Set<String> = parseTrustedProxies(System.getenv("TRUSTED_PROXIES")),
     enableSpaStatic: Boolean = true,
     trustedIssuersService: TrustedIssuersService? = null,
@@ -564,6 +568,7 @@ internal fun Application.configureToolsRouting(
         configureShortLinkEndpoints(store = store, trustedProxies = trustedProxies)
         configureReaderCaEndpoints(readerCaService = readerCaService, trustedProxies = trustedProxies)
         configureAnnexARelayEndpoints(annexARelayService = annexARelayService, trustedProxies = trustedProxies)
+        configureOpenId4VpRelayEndpoints(relayService = openId4VpRelayService, trustedProxies = trustedProxies)
         trustedIssuersService?.let {
             configureTrustedIssuersEndpoints(trustedIssuersService = it)
         }
@@ -590,12 +595,14 @@ object Main {
             )
         }
         val annexARelayService = AnnexARelayService()
+        val openId4VpRelayService = OpenId4VpRelayService()
 
         val server = embeddedServer(Netty, port = port, host = "0.0.0.0") {
             configureToolsRouting(
                 store = store,
                 readerCaService = readerCaService,
                 annexARelayService = annexARelayService,
+                openId4VpRelayService = openId4VpRelayService,
                 trustedIssuersService = trustedIssuersService,
             )
         }

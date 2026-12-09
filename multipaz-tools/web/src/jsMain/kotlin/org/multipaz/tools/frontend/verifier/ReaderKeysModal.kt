@@ -113,6 +113,7 @@ val ReaderKeysModal: FC<ReaderKeysModalProps> = FC { props ->
     // Auto-generated single-use key builder state
     var genAlgorithmName by useState(Algorithm.ESP256.name)
     var genSubjectCn by useState("Multipaz Single-Use Reader")
+    var genDnsName by useState("")
     var genLabelInput by useState("")
     var genAutoRotate by useState(true)
     var isGenerating by useState(false)
@@ -891,6 +892,22 @@ val ReaderKeysModal: FC<ReaderKeysModalProps> = FC { props ->
                                 }
                                 input {
                                     type = "text".unsafeCast<InputType>()
+                                    placeholder = "Optional dNSName SAN (for OpenID4VP x509_san_dns)"
+                                    value = genDnsName
+                                    onChange = { genDnsName = it.target.value }
+                                    css {
+                                        flexGrow = web.cssom.number(1.0)
+                                        minWidth = 200.px
+                                        background = Color(VerifierColors.SLATE_900)
+                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                        borderRadius = 6.px
+                                        padding = Padding(7.px, 10.px)
+                                        color = Color(VerifierColors.SLATE_100)
+                                        fontSize = 12.px
+                                    }
+                                }
+                                input {
+                                    type = "text".unsafeCast<InputType>()
                                     placeholder = "Optional label"
                                     value = genLabelInput
                                     onChange = { genLabelInput = it.target.value }
@@ -941,6 +958,7 @@ val ReaderKeysModal: FC<ReaderKeysModalProps> = FC { props ->
                                                     algorithm = alg,
                                                     subjectCn = genSubjectCn,
                                                     autoRotate = genAutoRotate,
+                                                    dnsName = genDnsName.trim().ifEmpty { null },
                                                 )
                                                 props.onAddEphemeralKey(created)
                                                 genLabelInput = ""

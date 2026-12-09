@@ -637,13 +637,15 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         val updated = currentList.map { ek ->
             if (ek.id in usedIds && ek.autoRotate) {
                 try {
+                    val leaf = ek.certChain.certificates.firstOrNull()
                     val rotated = generateSelfSignedReaderKey(
                         id = ek.id,
                         label = ek.label,
                         algorithm = ek.algorithm,
-                        subjectCn = ek.certChain.certificates.firstOrNull()?.subject?.commonName
+                        subjectCn = leaf?.subject?.commonName
                             ?: "Multipaz Single-Use Reader",
                         autoRotate = true,
+                        dnsName = leaf?.subjectAlternativeNameDnsNames?.firstOrNull(),
                     )
                     retiredKeys += ek.privateKey
                     rotated
@@ -969,25 +971,13 @@ val Iso180135VerifierComponent: FC<Props> = FC {
     }
 
     fun openExternalTool(pathWithHash: String) {
-        val trimmed = pathWithHash.trim()
-        if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
+        if (!openExternalVerifierTool(pathWithHash)) {
             invokeError = "Blocked unsafe external tool path."
-            return
         }
-        window.open(trimmed, "_blank", "noopener,noreferrer")
     }
 
     fun openX509Inspector(pem: String) {
-        val payload = try {
-            parseX509CertChainFromInput(pem).certificates.first().encoded.toByteArray().toBase64Url()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Error) {
-            throw e
-        } catch (_: Throwable) {
-            js("encodeURIComponent").unsafeCast<(String) -> String>()(pem.trim())
-        }
-        openExternalTool("/x509#$payload")
+        openExternalTool(buildX509InspectorPath(pem))
     }
 
     // Track Pending Annex A & BLE built-ins & ephemerals in refs so callbacks read latest state
@@ -1367,13 +1357,15 @@ val Iso180135VerifierComponent: FC<Props> = FC {
             if (target != null) {
                 mainScope.launch {
                     try {
+                        val leaf = target.certChain.certificates.firstOrNull()
                         val rotated = generateSelfSignedReaderKey(
                             id = target.id,
                             label = target.label,
                             algorithm = target.algorithm,
-                            subjectCn = target.certChain.certificates.firstOrNull()?.subject?.commonName
+                            subjectCn = leaf?.subject?.commonName
                                 ?: "Multipaz Single-Use Reader",
                             autoRotate = target.autoRotate,
+                            dnsName = leaf?.subjectAlternativeNameDnsNames?.firstOrNull(),
                         )
                         ephemeralKeys = ephemeralKeys.map { if (it.id == id) rotated else it }
                         try {
