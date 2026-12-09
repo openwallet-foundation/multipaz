@@ -50,6 +50,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -134,15 +135,9 @@ class TestAppUtilsTest {
         )
     }
 
-    private suspend fun createBundledEcIaca(now: Instant): AsymmetricKey.X509CertifiedExplicit {
-        val priv = Crypto.createEcPrivateKey(EcCurve.P384)
-        val cert = MdocUtil.generateIacaCertificate(
-            iacaKey = AsymmetricKey.AnonymousExplicit(priv),
-            subject = X500Name.fromName("C=US,CN=OWF Multipaz TEST IACA"),
-            serial = ASN1Integer.fromRandom(numBits = 128),
-            validFrom = now - 1.days,
-            validUntil = now + 365.days,
-        )
+    private fun createBundledEcIaca(): AsymmetricKey.X509CertifiedExplicit {
+        val cert = TestAppBundledIacas.iacaCert
+        val priv = TestAppBundledIacas.iacaPrivateKey.duplicate()
         return AsymmetricKey.X509CertifiedExplicit(
             certChain = X509CertChain(listOf(cert)),
             privateKey = priv,
@@ -355,46 +350,89 @@ class TestAppUtilsTest {
 
     @Test
     fun testBundledPqAndPqtIacasValidateAndSignDsCerts() = runTest {
+        val checkTime = Instant.parse("2027-01-01T00:00:00Z")
+
+        val ecCert = TestAppBundledIacas.iacaCert
+        val pqCert = TestAppBundledIacas.iacaCertPq
+        val pqtCert = TestAppBundledIacas.iacaCertPqt
+
+        assertEquals("ab651be056c29053f1dd7f6ce487be68de60c9f5", ecCert.subjectKeyIdentifier?.toHex())
+        assertEquals("d5d4d51ff36aaa00a67a37b712f458b3d6e2f9e7", pqCert.subjectKeyIdentifier?.toHex())
+        assertEquals("3af41c45b30d4b074b629f7489d81ff0a8ede63f", pqtCert.subjectKeyIdentifier?.toHex())
+
+        assertTrue(Crypto.digest(Algorithm.SHA256, ecCert.encoded.toByteArray()).toHex().startsWith("3a7c05a9a461057c"))
+        assertTrue(Crypto.digest(Algorithm.SHA256, pqCert.encoded.toByteArray()).toHex().startsWith("73823bc6c0e1d546"))
+        assertTrue(Crypto.digest(Algorithm.SHA256, pqtCert.encoded.toByteArray()).toHex().startsWith("eeeffaea918efee3"))
+
+        assertEquals(EcCurve.P384, (ecCert.publicKey as EcPublicKey).curve)
+        assertEquals(true, ecCert.basicConstraints?.first)
+        assertEquals(true, pqCert.basicConstraints?.first)
+        assertEquals(true, pqtCert.basicConstraints?.first)
+        assertTrue(X509KeyUsage.KEY_CERT_SIGN in ecCert.keyUsage)
+        assertTrue(X509KeyUsage.KEY_CERT_SIGN in pqCert.keyUsage)
+        assertTrue(X509KeyUsage.KEY_CERT_SIGN in pqtCert.keyUsage)
+        ecCert.verify(ecCert.publicKey)
+        X509CertChain(listOf(ecCert)).validate(validateAt = checkTime)
+
+        val entries = TestAppBundledIacas.createBuiltInIssuerTrustEntries()
+        assertEquals(3, entries.size)
+        assertTrue(entries.all { it.metadata.testOnly })
+
+        val trustManager = ConfigurableTrustManager(
+            identifier = "testBundledIacas",
+            entries = entries,
+        )
+
+        val ecIaca = createBundledEcIaca()
+        val dsEc = generateDsKey(Algorithm.ESP256, ecIaca, checkTime)
+        val rogueEcPriv = Crypto.createEcPrivateKey(EcCurve.P384)
+        var dsEcRogue: AsymmetricKey.X509CertifiedExplicit? = null
+        try {
+            assertEquals(ecIaca.publicKey, ecCert.publicKey)
+            val ecTrust = trustManager.verify(dsEc.certChain.certificates, atTime = checkTime)
+            assertTrue(ecTrust.isTrusted)
+            assertEquals("OWF Multipaz TestApp Issuer", ecTrust.trustPoints.single().metadata.displayName)
+            assertTrue(ecTrust.trustPoints.single().metadata.testOnly)
+
+            val rogueEcCert = MdocUtil.generateIacaCertificate(
+                iacaKey = AsymmetricKey.AnonymousExplicit(rogueEcPriv),
+                subject = X500Name.fromName("C=US,CN=Rogue EC IACA"),
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = checkTime - 1.days,
+                validUntil = checkTime + 365.days,
+            )
+            val rogueEcIaca = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(rogueEcCert)), rogueEcPriv)
+            dsEcRogue = generateDsKey(Algorithm.ESP256, rogueEcIaca, checkTime)
+            assertFalse(trustManager.verify(dsEcRogue.certChain.certificates, atTime = checkTime).isTrusted)
+        } finally {
+            ecIaca.privateKey.close()
+            dsEc.privateKey.close()
+            rogueEcPriv.close()
+            dsEcRogue?.privateKey?.close()
+        }
+
         if (Algorithm.ML_DSA_65 !in Crypto.supportedMlDsaAlgorithms ||
+            Algorithm.ML_DSA_65_ES256 !in Crypto.supportedHybridSigningAlgorithms ||
             Algorithm.ML_DSA_65_ES384 !in Crypto.supportedHybridSigningAlgorithms
         ) {
             return@runTest
         }
-        val checkTime = Instant.parse("2027-01-01T00:00:00Z")
 
-        val pqCert = TestAppBundledIacas.iacaCertPq
-        val pqtCert = TestAppBundledIacas.iacaCertPqt
-        assertEquals("d5d4d51ff36aaa00a67a37b712f458b3d6e2f9e7", pqCert.subjectKeyIdentifier?.toHex())
-        assertEquals("3af41c45b30d4b074b629f7489d81ff0a8ede63f", pqtCert.subjectKeyIdentifier?.toHex())
-        assertEquals(true, pqCert.basicConstraints?.first)
-        assertEquals(true, pqtCert.basicConstraints?.first)
-        assertTrue(X509KeyUsage.KEY_CERT_SIGN in pqCert.keyUsage)
-        assertTrue(X509KeyUsage.KEY_CERT_SIGN in pqtCert.keyUsage)
+        assertEquals(Algorithm.ML_DSA_65, (pqCert.publicKey as MlDsaPublicKey).algorithm)
+        assertEquals(Algorithm.ML_DSA_65_ES384, (pqtCert.publicKey as HybridPublicKey).algorithm)
         pqCert.verify(pqCert.publicKey)
         pqtCert.verify(pqtCert.publicKey)
         X509CertChain(listOf(pqCert)).validate(validateAt = checkTime)
         X509CertChain(listOf(pqtCert)).validate(validateAt = checkTime)
 
-        val trustManager = ConfigurableTrustManager(
-            identifier = "testBundledIacas",
-            entries = listOf(
-                TrustEntryX509Cert(
-                    identifier = "pq",
-                    metadata = TrustMetadata(displayName = "OWF Multipaz TestApp Issuer (PQ)", testOnly = true),
-                    certificate = pqCert,
-                ),
-                TrustEntryX509Cert(
-                    identifier = "pqt",
-                    metadata = TrustMetadata(displayName = "OWF Multipaz TestApp Issuer (PQ/T)", testOnly = true),
-                    certificate = pqtCert,
-                ),
-            ),
-        )
-
         val pqIaca = createBundledPqIaca()
         val pqtIaca = createBundledPqtIaca()
         val dsPq = generateDsKey(Algorithm.ML_DSA_65, pqIaca, checkTime)
         val dsPqt = generateDsKey(Algorithm.ML_DSA_65_ES256, pqtIaca, checkTime)
+        val roguePqPriv = Crypto.createMlDsaPrivateKey(Algorithm.ML_DSA_65)
+        val roguePqtPriv = Crypto.createHybridPrivateKey(Algorithm.ML_DSA_65_ES384)
+        var dsPqRogue: AsymmetricKey.X509CertifiedExplicit? = null
+        var dsPqtRogue: AsymmetricKey.X509CertifiedExplicit? = null
         try {
             assertEquals(pqIaca.publicKey, pqCert.publicKey)
             assertEquals(pqtIaca.publicKey, pqtCert.publicKey)
@@ -402,15 +440,234 @@ class TestAppUtilsTest {
             val pqTrust = trustManager.verify(dsPq.certChain.certificates, atTime = checkTime)
             assertTrue(pqTrust.isTrusted)
             assertEquals("OWF Multipaz TestApp Issuer (PQ)", pqTrust.trustPoints.single().metadata.displayName)
+            assertTrue(pqTrust.trustPoints.single().metadata.testOnly)
 
             val pqtTrust = trustManager.verify(dsPqt.certChain.certificates, atTime = checkTime)
             assertTrue(pqtTrust.isTrusted)
             assertEquals("OWF Multipaz TestApp Issuer (PQ/T)", pqtTrust.trustPoints.single().metadata.displayName)
+            assertTrue(pqtTrust.trustPoints.single().metadata.testOnly)
+
+            val roguePqCert = MdocUtil.generateIacaCertificate(
+                iacaKey = AsymmetricKey.AnonymousExplicit(roguePqPriv, Algorithm.ML_DSA_65),
+                subject = X500Name.fromName("C=US,CN=Rogue PQ IACA"),
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = checkTime - 1.days,
+                validUntil = checkTime + 365.days,
+            )
+            val roguePqIaca = AsymmetricKey.X509CertifiedExplicit(
+                X509CertChain(listOf(roguePqCert)),
+                roguePqPriv,
+                Algorithm.ML_DSA_65,
+            )
+            dsPqRogue = generateDsKey(Algorithm.ML_DSA_65, roguePqIaca, checkTime)
+            assertFalse(trustManager.verify(dsPqRogue.certChain.certificates, atTime = checkTime).isTrusted)
+
+            val roguePqtCert = MdocUtil.generateIacaCertificate(
+                iacaKey = AsymmetricKey.AnonymousExplicit(roguePqtPriv, Algorithm.ML_DSA_65_ES384),
+                subject = X500Name.fromName("C=US,CN=Rogue PQT IACA"),
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = checkTime - 1.days,
+                validUntil = checkTime + 365.days,
+            )
+            val roguePqtIaca = AsymmetricKey.X509CertifiedExplicit(
+                X509CertChain(listOf(roguePqtCert)),
+                roguePqtPriv,
+                Algorithm.ML_DSA_65_ES384,
+            )
+            dsPqtRogue = generateDsKey(Algorithm.ML_DSA_65_ES256, roguePqtIaca, checkTime)
+            assertFalse(trustManager.verify(dsPqtRogue.certChain.certificates, atTime = checkTime).isTrusted)
         } finally {
             pqIaca.privateKey.close()
             pqtIaca.privateKey.close()
             dsPq.privateKey.close()
             dsPqt.privateKey.close()
+            roguePqPriv.close()
+            roguePqtPriv.close()
+            dsPqRogue?.privateKey?.close()
+            dsPqtRogue?.privateKey?.close()
+        }
+    }
+
+    @Test
+    fun testBundledToolsVerifierReaderRootsValidateAndVerify() = runTest {
+        val checkTime = Instant.parse("2027-01-01T00:00:00Z")
+
+        val ecRoot = TestAppBundledReaderRoots.toolsVerifierEcCert
+        val pqRoot = TestAppBundledReaderRoots.toolsVerifierPqCert
+        val pqtRoot = TestAppBundledReaderRoots.toolsVerifierPqtCert
+
+        assertEquals("79e938cd655b1694331a9886439f347d42ce74b9", ecRoot.subjectKeyIdentifier?.toHex())
+        assertEquals("eb441c1d4d67122269a3dc6a79b530ae712b94d1", pqRoot.subjectKeyIdentifier?.toHex())
+        assertEquals("41a0532afbb2f88a377a0481e8e850e624590960", pqtRoot.subjectKeyIdentifier?.toHex())
+
+        assertEquals(
+            "dad30cec9cf468bfeff97b33362891f759f59154fc9518879bf2d85e14f5b379",
+            Crypto.digest(Algorithm.SHA256, ecRoot.encoded.toByteArray()).toHex(),
+        )
+        assertEquals(
+            "483ba27789c938bf6f777b138245abcb846abafad8a3e715f4fbfe77883ffc19",
+            Crypto.digest(Algorithm.SHA256, pqRoot.encoded.toByteArray()).toHex(),
+        )
+        assertEquals(
+            "f8c28ab18350907933cc3ad9aff4a41fa232b8969f4371f0441e1ba3d22f7388",
+            Crypto.digest(Algorithm.SHA256, pqtRoot.encoded.toByteArray()).toHex(),
+        )
+
+        assertEquals(EcCurve.P384, (ecRoot.publicKey as EcPublicKey).curve)
+        for (root in listOf(ecRoot, pqRoot, pqtRoot)) {
+            assertEquals(true, root.basicConstraints?.first)
+            assertTrue(X509KeyUsage.KEY_CERT_SIGN in root.keyUsage)
+            assertFalse(X509KeyUsage.DIGITAL_SIGNATURE in root.keyUsage)
+        }
+        ecRoot.verify(ecRoot.publicKey)
+        X509CertChain(listOf(ecRoot)).validate(validateAt = checkTime)
+
+        val entries = TestAppBundledReaderRoots.createToolsVerifierTrustEntries()
+        assertEquals(3, entries.size)
+        for (entry in entries) {
+            assertTrue(entry.metadata.testOnly)
+            assertEquals("https://tools.multipaz.org", entry.metadata.privacyPolicyUrl)
+        }
+
+        val trustManager = ConfigurableTrustManager(
+            identifier = "testToolsReaderRoots",
+            entries = entries,
+        )
+        assertEquals(3, trustManager.getEntries().size)
+
+        // Raw CA roots lack DIGITAL_SIGNATURE keyUsage and must not verify directly as reader leaf certs.
+        assertFalse(trustManager.verify(listOf(ecRoot), atTime = checkTime, validateCaValidity = true).isTrusted)
+
+        val rogueEcRootPriv = Crypto.createEcPrivateKey(EcCurve.P384)
+        val rogueEcLeafPriv = Crypto.createEcPrivateKey(EcCurve.P384)
+        try {
+            val rogueEcRootCert = MdocUtil.generateReaderRootCertificate(
+                readerRootKey = AsymmetricKey.AnonymousExplicit(rogueEcRootPriv),
+                subject = X500Name.fromName("C=US,CN=Rogue EC Reader Root"),
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = checkTime - 1.days,
+                validUntil = checkTime + 365.days,
+            )
+            val rogueEcReaderCert = MdocUtil.generateReaderCertificate(
+                readerRootKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(rogueEcRootCert)), rogueEcRootPriv),
+                readerKey = rogueEcLeafPriv.publicKey,
+                subject = X500Name.fromName("C=US,CN=Rogue EC Reader"),
+                dnsName = null,
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = checkTime - 1.days,
+                validUntil = checkTime + 365.days,
+            )
+            assertFalse(trustManager.verify(listOf(rogueEcRootCert), atTime = checkTime).isTrusted)
+            assertFalse(trustManager.verify(listOf(rogueEcReaderCert, rogueEcRootCert), atTime = checkTime).isTrusted)
+
+            val ephemeralTrustManager = ConfigurableTrustManager(
+                identifier = "ephemeralEcReaderRoot",
+                entries = listOf(
+                    TrustEntryX509Cert("ec", TrustMetadata("Ephemeral EC Reader Root", testOnly = true), rogueEcRootCert)
+                ),
+            )
+            val ecLeafTrust = ephemeralTrustManager.verify(listOf(rogueEcReaderCert), atTime = checkTime, validateCaValidity = true)
+            assertTrue(ecLeafTrust.isTrusted)
+            assertEquals("Ephemeral EC Reader Root", ecLeafTrust.trustPoints.single().metadata.displayName)
+        } finally {
+            rogueEcRootPriv.close()
+            rogueEcLeafPriv.close()
+        }
+
+        if (Algorithm.ML_DSA_65 !in Crypto.supportedMlDsaAlgorithms ||
+            Algorithm.ML_DSA_65_ES384 !in Crypto.supportedHybridSigningAlgorithms
+        ) {
+            return@runTest
+        }
+
+        assertEquals(Algorithm.ML_DSA_65, (pqRoot.publicKey as MlDsaPublicKey).algorithm)
+        assertEquals(Algorithm.ML_DSA_65_ES384, (pqtRoot.publicKey as HybridPublicKey).algorithm)
+        pqRoot.verify(pqRoot.publicKey)
+        pqtRoot.verify(pqtRoot.publicKey)
+        X509CertChain(listOf(pqRoot)).validate(validateAt = checkTime)
+        X509CertChain(listOf(pqtRoot)).validate(validateAt = checkTime)
+
+        assertFalse(trustManager.verify(listOf(pqRoot), atTime = checkTime, validateCaValidity = true).isTrusted)
+        assertFalse(trustManager.verify(listOf(pqtRoot), atTime = checkTime, validateCaValidity = true).isTrusted)
+
+        val roguePqRootPriv = Crypto.createMlDsaPrivateKey(Algorithm.ML_DSA_65)
+        val roguePqLeafPriv = Crypto.createMlDsaPrivateKey(Algorithm.ML_DSA_65)
+        val roguePqtRootPriv = Crypto.createHybridPrivateKey(Algorithm.ML_DSA_65_ES384)
+        val roguePqtLeafPriv = Crypto.createHybridPrivateKey(Algorithm.ML_DSA_65_ES384)
+        try {
+            val roguePqRootCert = MdocUtil.generateReaderRootCertificate(
+                readerRootKey = AsymmetricKey.AnonymousExplicit(roguePqRootPriv, Algorithm.ML_DSA_65),
+                subject = X500Name.fromName("C=US,CN=Rogue PQ Reader Root"),
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = checkTime - 1.days,
+                validUntil = checkTime + 365.days,
+            )
+            val roguePqReaderCert = MdocUtil.generateReaderCertificate(
+                readerRootKey = AsymmetricKey.X509CertifiedExplicit(
+                    X509CertChain(listOf(roguePqRootCert)),
+                    roguePqRootPriv,
+                    Algorithm.ML_DSA_65,
+                ),
+                readerKey = roguePqLeafPriv.publicKey,
+                subject = X500Name.fromName("C=US,CN=Rogue PQ Reader"),
+                dnsName = null,
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = checkTime - 1.days,
+                validUntil = checkTime + 365.days,
+            )
+            assertFalse(trustManager.verify(listOf(roguePqRootCert), atTime = checkTime).isTrusted)
+            assertFalse(trustManager.verify(listOf(roguePqReaderCert, roguePqRootCert), atTime = checkTime).isTrusted)
+
+            val roguePqtRootCert = MdocUtil.generateReaderRootCertificate(
+                readerRootKey = AsymmetricKey.AnonymousExplicit(roguePqtRootPriv, Algorithm.ML_DSA_65_ES384),
+                subject = X500Name.fromName("C=US,CN=Rogue PQT Reader Root"),
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = checkTime - 1.days,
+                validUntil = checkTime + 365.days,
+            )
+            val roguePqtReaderCert = MdocUtil.generateReaderCertificate(
+                readerRootKey = AsymmetricKey.X509CertifiedExplicit(
+                    X509CertChain(listOf(roguePqtRootCert)),
+                    roguePqtRootPriv,
+                    Algorithm.ML_DSA_65_ES384,
+                ),
+                readerKey = roguePqtLeafPriv.publicKey,
+                subject = X500Name.fromName("C=US,CN=Rogue PQT Reader"),
+                dnsName = null,
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = checkTime - 1.days,
+                validUntil = checkTime + 365.days,
+            )
+            assertFalse(trustManager.verify(listOf(roguePqtRootCert), atTime = checkTime).isTrusted)
+            assertFalse(trustManager.verify(listOf(roguePqtReaderCert, roguePqtRootCert), atTime = checkTime).isTrusted)
+
+            val ephemeralPqPqtTrustManager = ConfigurableTrustManager(
+                identifier = "ephemeralPqPqtReaderRoots",
+                entries = listOf(
+                    TrustEntryX509Cert("pq", TrustMetadata("Ephemeral PQ Reader Root", testOnly = true), roguePqRootCert),
+                    TrustEntryX509Cert("pqt", TrustMetadata("Ephemeral PQ/T Reader Root", testOnly = true), roguePqtRootCert),
+                ),
+            )
+            val pqLeafTrust = ephemeralPqPqtTrustManager.verify(
+                listOf(roguePqReaderCert, roguePqRootCert),
+                atTime = checkTime,
+                validateCaValidity = true,
+            )
+            assertTrue(pqLeafTrust.isTrusted)
+            assertEquals("Ephemeral PQ Reader Root", pqLeafTrust.trustPoints.single().metadata.displayName)
+
+            val pqtLeafTrust = ephemeralPqPqtTrustManager.verify(
+                listOf(roguePqtReaderCert, roguePqtRootCert),
+                atTime = checkTime,
+                validateCaValidity = true,
+            )
+            assertTrue(pqtLeafTrust.isTrusted)
+            assertEquals("Ephemeral PQ/T Reader Root", pqtLeafTrust.trustPoints.single().metadata.displayName)
+        } finally {
+            roguePqRootPriv.close()
+            roguePqLeafPriv.close()
+            roguePqtRootPriv.close()
+            roguePqtLeafPriv.close()
         }
     }
 
@@ -426,7 +683,7 @@ class TestAppUtilsTest {
         val documentStore = createTestStore(softwareSecureArea)
         val document = documentStore.createDocument(displayName = "Test mDL", typeDisplayName = "Driving License")
 
-        val ecIaca = createBundledEcIaca(now)
+        val ecIaca = createBundledEcIaca()
         val pqIaca = createBundledPqIaca()
         val pqtIaca = createBundledPqtIaca()
         val dsKey = generateDsKey(Algorithm.ESP256, ecIaca, now)
@@ -534,7 +791,7 @@ class TestAppUtilsTest {
         }
         val now = Clock.System.now().truncateToWholeSeconds()
         val backing = SoftwareSecureArea.create(EphemeralStorage())
-        val ecIaca = createBundledEcIaca(now)
+        val ecIaca = createBundledEcIaca()
         val pqIaca = createBundledPqIaca()
         val pqtIaca = createBundledPqtIaca()
         val dsKey = generateDsKey(Algorithm.ESP256, ecIaca, now)
@@ -744,7 +1001,7 @@ class TestAppUtilsTest {
         val documentTypeRepository = DocumentTypeRepository().apply { addKnownTypes() }
         val document = documentStore.createDocument(displayName = "Test mDL", typeDisplayName = "Driving License")
 
-        val ecIaca = createBundledEcIaca(now)
+        val ecIaca = createBundledEcIaca()
         val pqIaca = createBundledPqIaca()
         val pqtIaca = createBundledPqtIaca()
         val dsKey = generateDsKey(Algorithm.ESP256, ecIaca, now)

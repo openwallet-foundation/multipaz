@@ -64,6 +64,7 @@ class ViewModel {
     var documentStore: DocumentStore!
     var documentModel: DocumentModel!
     var readerTrustManager: TrustManager!
+    var issuerTrustManager: TrustManager!
     var requesterHistory: RequesterHistory!
     var provisioningModel: ProvisioningModel!
     var provisioningSupport: ProvisioningSupport!
@@ -225,6 +226,20 @@ class ViewModel {
                     extensions: [:]
                 )
             )
+        try! await SwiftTestAppBundledCerts.shared.addToolsVerifierReaderRoots(
+            trustManager: readerTrustManager,
+            displayIcon: UIImage(named: "multipaz-logo")!.pngData()!.toByteString()
+        )
+        issuerTrustManager = TrustManager(
+            storage: storage,
+            identifier: "issuers",
+            partitionId: "default_issuers"
+        )
+        try! await issuerTrustManager.deleteAll()
+        try! await SwiftTestAppBundledCerts.shared.addTestAppIacas(
+            trustManager: issuerTrustManager,
+            displayIcon: UIImage(named: "multipaz-logo")!.pngData()!.toByteString()
+        )
         
         self.provisioningModel = ProvisioningModel(
             documentProvisioningHandler: DocumentProvisioningHandler.companion.create(
@@ -342,30 +357,6 @@ class ViewModel {
         let signedAt = now
         let validFrom = now
         let validUntil = Calendar.current.date(byAdding: .year, value: 1, to: validFrom)!
-        let iacaKey = try! await Crypto.shared.createEcPrivateKey(curve: EcCurve.p256)
-        let iacaCert = try! await MdocUtil.shared.generateIacaCertificate(
-            iacaKey: AsymmetricKey.AnonymousExplicit(privateKey: iacaKey, algorithm: Algorithm.esp256),
-            subject: X500Name.companion.fromName(name: "CN=Test IACA Key"),
-            serial: ASN1Integer.companion.fromRandom(numBits: 128, random: KotlinRandom.companion),
-            validFrom: validFrom.toKotlinInstant().truncateToWholeSeconds(),
-            validUntil: validUntil.toKotlinInstant().truncateToWholeSeconds(),
-            issuerAltNameUrl: "https://issuer.example.com",
-            crlUrl: "https://issuer.example.com/crl"
-        )
-        let dsKey = try! await Crypto.shared.createEcPrivateKey(curve: EcCurve.p256)
-        let dsCert = try! await MdocUtil.shared.generateDsCertificate(
-            iacaKey: AsymmetricKey.X509CertifiedExplicit(
-                certChain: X509CertChain(certificates: [iacaCert]),
-                privateKey: dsKey,
-                algorithm: Algorithm.esp256
-            ),
-            dsKey: dsKey.publicKey,
-            subject: X500Name.companion.fromName(name: "CN=Test DS Key"),
-            serial:  ASN1Integer.companion.fromRandom(numBits: 128, random: KotlinRandom.companion),
-            validFrom: validFrom.toKotlinInstant().truncateToWholeSeconds(),
-            validUntil: validUntil.toKotlinInstant().truncateToWholeSeconds(),
-            crlUrl: "https://issuer.example.com/crl"
-        )
         let document = try! await documentStore.createDocument(
             displayName: displayName,
             typeDisplayName: typeDisplayName,
@@ -384,50 +375,15 @@ class ViewModel {
                 ISO_23220_5_CHV_1_DATA_ELEMENT
             ]
         }
-        if documentType.mdocDocumentType?.keyBound == false {
-            let _ = try! await documentType.createKeylessMdocCredentialWithSampleData(
-                document: document,
-                dsKey: AsymmetricKey.X509CertifiedExplicit(
-                    certChain: X509CertChain(certificates: [dsCert]),
-                    privateKey: dsKey,
-                    algorithm: Algorithm.esp256
-                ),
-                signedAt: signedAt.toKotlinInstant().truncateToWholeSeconds(),
-                validFrom: validFrom.toKotlinInstant().truncateToWholeSeconds(),
-                validUntil: validUntil.toKotlinInstant().truncateToWholeSeconds(),
-                expectedUpdate: nil,
-                domain: "mdoc_keyless",
-                randomProvider: KotlinRandom.companion,
-                includeElement: { _, _ in KotlinBoolean(value: true) }
-            )
-        } else {
-            let _ = try! await documentType.createMdocCredentialWithSampleData(
-                document: document,
-                secureArea: secureArea,
-                createKeySettings: CreateKeySettings(
-                    algorithm: Algorithm.esp256,
-                    nonce: ByteStringBuilder(initialCapacity: 3).appendString(string: "123").toByteString(),
-                    userAuthenticationRequired: true,
-                    userAuthenticationTimeout: 0,
-                    validFrom: nil,
-                    validUntil: nil
-                ),
-                dsKey: AsymmetricKey.X509CertifiedExplicit(
-                    certChain: X509CertChain(certificates: [dsCert]),
-                    privateKey: dsKey,
-                    algorithm: Algorithm.esp256
-                ),
-                signedAt: signedAt.toKotlinInstant().truncateToWholeSeconds(),
-                validFrom: validFrom.toKotlinInstant().truncateToWholeSeconds(),
-                validUntil: validUntil.toKotlinInstant().truncateToWholeSeconds(),
-                expectedUpdate: nil,
-                domain: "mdoc_user_auth",
-                randomProvider: KotlinRandom.companion,
-                includeElement: { _, _ in KotlinBoolean(value: true) },
-                deviceKeyAuthorizedNamespaces: [],
-                deviceKeyAuthorizedDataElements: deviceKeyAuthorizedDataElements
-            )
-        }
+        try! await SwiftTestAppBundledCerts.shared.addSelfSignedMdocCredentials(
+            document: document,
+            documentType: documentType,
+            secureArea: secureArea,
+            signedAt: signedAt.toKotlinInstant().truncateToWholeSeconds(),
+            validFrom: validFrom.toKotlinInstant().truncateToWholeSeconds(),
+            validUntil: validUntil.toKotlinInstant().truncateToWholeSeconds(),
+            deviceKeyAuthorizedDataElements: deviceKeyAuthorizedDataElements
+        )
         try! await document.edit(editActionFn: { editor in
             editor.provisioned = true
         })
@@ -486,7 +442,14 @@ class ViewModel {
                 }
             },
             preferSignatureToKeyAgreement: false,
-            domainsMdocSignature: ["mdoc_user_auth", "mdoc_no_user_auth"],
+            domainsMdocSignature: [
+                "mdoc_user_auth",
+                "mdoc_user_auth_pqt",
+                "mdoc_user_auth_pq",
+                "mdoc_no_user_auth",
+                "mdoc_no_user_auth_pqt",
+                "mdoc_no_user_auth_pq",
+            ],
             domainsMdocKeyAgreement: [],
             domainsKeylessMdoc: ["mdoc_keyless"],
             domainsKeylessSdJwt: ["sdjwt_keyless"],

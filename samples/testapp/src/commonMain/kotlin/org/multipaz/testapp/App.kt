@@ -583,29 +583,6 @@ class App private constructor (val promptModel: PromptModel) {
     private val certsValidFrom = LocalDate.parse("2024-12-01").atStartOfDayIn(TimeZone.UTC)
     private val certsValidUntil = LocalDate.parse("2034-12-01").atStartOfDayIn(TimeZone.UTC)
 
-    private val bundledIacaKey: EcPrivateKey by lazy {
-        val iacaKeyPub = EcPublicKey.fromPem(
-            """
-                    -----BEGIN PUBLIC KEY-----
-                    MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE+QDye70m2O0llPXMjVjxVZz3m5k6agT+
-                    wih+L79b7jyqUl99sbeUnpxaLD+cmB3HK3twkA7fmVJSobBc+9CDhkh3mx6n+YoH
-                    5RulaSWThWBfMyRjsfVODkosHLCDnbPV
-                    -----END PUBLIC KEY-----
-                """.trimIndent().trim(),
-        )
-        EcPrivateKey.fromPem(
-            """
-                    -----BEGIN PRIVATE KEY-----
-                    MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDCcRuzXW3pW2h9W8pu5
-                    /CSR6JSnfnZVATq+408WPoNC3LzXqJEQSMzPsI9U1q+wZ2yhZANiAAT5APJ7vSbY
-                    7SWU9cyNWPFVnPebmTpqBP7CKH4vv1vuPKpSX32xt5SenFosP5yYHccre3CQDt+Z
-                    UlKhsFz70IOGSHebHqf5igflG6VpJZOFYF8zJGOx9U4OSiwcsIOds9U=
-                    -----END PRIVATE KEY-----
-                """.trimIndent().trim(),
-            iacaKeyPub
-        )
-    }
-
     private val bundledReaderRootKey: EcPrivateKey by lazy {
         val readerRootKeyPub = EcPublicKey.fromPem(
             """
@@ -644,22 +621,13 @@ class App private constructor (val promptModel: PromptModel) {
     private suspend fun iacaInit() {
         val iacaPrivateKey = keyStorage.get("iacaKey")?.let { EcPrivateKey.fromDataItem(Cbor.decode(it.toByteArray())) }
             ?: run {
-                keyStorage.insert("iacaKey", ByteString(Cbor.encode(bundledIacaKey.toDataItem())))
-                bundledIacaKey
+                keyStorage.insert("iacaKey", ByteString(Cbor.encode(TestAppBundledIacas.iacaPrivateKey.toDataItem())))
+                TestAppBundledIacas.iacaPrivateKey
             }
         val iacaCert = keyStorage.get("iacaCert")?.let { X509Cert.fromDataItem(Cbor.decode(it.toByteArray())) }
             ?: run {
-                val bundledIacaCert = MdocUtil.generateIacaCertificate(
-                    iacaKey = AsymmetricKey.anonymous(iacaPrivateKey),
-                    subject = X500Name.fromName("C=US,CN=OWF Multipaz TEST IACA"),
-                    serial = ASN1Integer.fromRandom(numBits = 128),
-                    validFrom = certsValidFrom,
-                    validUntil = certsValidUntil,
-                    issuerAltNameUrl = "https://github.com/openwallet-foundation-labs/identity-credential",
-                    crlUrl = "https://github.com/openwallet-foundation-labs/identity-credential/crl"
-                )
-                keyStorage.insert("iacaCert", ByteString(Cbor.encode(bundledIacaCert.toDataItem())))
-                bundledIacaCert
+                keyStorage.insert("iacaCert", ByteString(Cbor.encode(TestAppBundledIacas.iacaCert.toDataItem())))
+                TestAppBundledIacas.iacaCert
             }
         iacaKey = AsymmetricKey.X509CertifiedExplicit(
             certChain = X509CertChain(listOf(iacaCert)),
@@ -774,30 +742,14 @@ class App private constructor (val promptModel: PromptModel) {
             identifier = "builtInIssuerTrustManager",
             entries = buildList {
                 var idCount = 0
-                add(TrustEntryX509Cert(
-                    identifier = "${idCount++}",
-                    metadata = TrustMetadata(
-                        displayName = "OWF Multipaz TestApp Issuer",
-                        displayIconUrl = "https://www.multipaz.org/multipaz-logo-200x200.png",
-                    ),
-                    certificate = iacaKey.certChain.certificates.first()
-                ))
-                add(TrustEntryX509Cert(
-                    identifier = "${idCount++}",
-                    metadata = TrustMetadata(
-                        displayName = "OWF Multipaz TestApp Issuer (PQ)",
-                        displayIconUrl = "https://www.multipaz.org/multipaz-logo-200x200.png",
-                    ),
-                    certificate = iacaKeyPq.certChain.certificates.first()
-                ))
-                add(TrustEntryX509Cert(
-                    identifier = "${idCount++}",
-                    metadata = TrustMetadata(
-                        displayName = "OWF Multipaz TestApp Issuer (PQ/T)",
-                        displayIconUrl = "https://www.multipaz.org/multipaz-logo-200x200.png",
-                    ),
-                    certificate = iacaKeyPqt.certChain.certificates.first()
-                ))
+                val testAppIssuers = TestAppBundledIacas.createBuiltInIssuerTrustEntries(
+                    iacaCert = iacaKey.certChain.certificates.first(),
+                    iacaCertPq = iacaKeyPq.certChain.certificates.first(),
+                    iacaCertPqt = iacaKeyPqt.certChain.certificates.first(),
+                    startId = idCount,
+                )
+                addAll(testAppIssuers)
+                idCount += testAppIssuers.size
                 add(TrustEntryX509Cert(
                     identifier = "${idCount++}",
                     metadata = TrustMetadata(
@@ -823,11 +775,6 @@ class App private constructor (val promptModel: PromptModel) {
                     -----END CERTIFICATE-----
                 """.trimIndent()
                     )
-                ))
-                add(TrustEntryX509Cert(
-                    identifier = "${idCount++}",
-                    metadata = TrustMetadata(displayName = "OWF Multipaz TestApp Issuer"),
-                    certificate = iacaKey.certChain.certificates.first()
                 ))
             }
         )
@@ -880,6 +827,12 @@ class App private constructor (val promptModel: PromptModel) {
                 """.trimIndent()
                     ),
                 ))
+                // These are for https://tools.multipaz.org/verifier (trad EC, PQ, and PQ/T roots).
+                val toolsVerifierEntries = TestAppBundledReaderRoots.createToolsVerifierTrustEntries(
+                    startId = idCount,
+                )
+                addAll(toolsVerifierEntries)
+                idCount += toolsVerifierEntries.size
                 // This is for Multipaz Identity Reader app from https://apps.multipaz.org on devices in
                 // the GREEN boot state.
                 add(TrustEntryX509Cert(

@@ -112,6 +112,24 @@ func getPresentmentSource() async -> PresentmentSource {
             extensions: [:]
         )
     )
+    for (displayName, cert) in [
+        ("Multipaz Tools Verifier", TestAppBundledReaderRoots.shared.toolsVerifierEcCert),
+        ("Multipaz Tools Verifier (PQ)", TestAppBundledReaderRoots.shared.toolsVerifierPqCert),
+        ("Multipaz Tools Verifier (PQ/T)", TestAppBundledReaderRoots.shared.toolsVerifierPqtCert),
+    ] {
+        try! await readerTrustManager.addX509Cert(
+            certificate: cert,
+            metadata: TrustMetadata(
+                displayName: displayName,
+                displayIcon: nil,
+                displayIconUrl: "https://www.multipaz.org/multipaz-logo-200x200.png",
+                privacyPolicyUrl: "https://tools.multipaz.org",
+                disclaimer: nil,
+                testOnly: true,
+                extensions: [:]
+            )
+        )
+    }
     try! await readerTrustManager.addX509Cert(
         certificate: X509Cert.companion.fromPem(
             pemEncoding: """

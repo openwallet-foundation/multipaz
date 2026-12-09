@@ -1,19 +1,45 @@
 package org.multipaz.testapp
 
+import org.multipaz.crypto.EcPrivateKey
+import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.HybridPrivateKey
 import org.multipaz.crypto.HybridPublicKey
 import org.multipaz.crypto.MlDsaPrivateKey
 import org.multipaz.crypto.MlDsaPublicKey
 import org.multipaz.crypto.X509Cert
+import org.multipaz.trustmanagement.TrustEntryX509Cert
+import org.multipaz.trustmanagement.TrustMetadata
 
 /**
- * Bundled non-secret test-only IACA keys and self-signed certificates for post-quantum (PQ)
- * and hybrid (PQ/T) TestApp document issuance.
+ * Bundled non-secret test-only IACA keys and self-signed certificates for traditional EC,
+ * post-quantum (PQ), and hybrid (PQ/T) TestApp document issuance.
  *
  * These keys exist solely for local TestApp document generation and correspond to the
  * `test_only = true` entries in `multipaz-tools`'s `default_trusted_issuers.json`.
  */
 internal object TestAppBundledIacas {
+    internal const val IACA_CERT_PEM = """-----BEGIN CERTIFICATE-----
+MIICpjCCAi2gAwIBAgIQHyvMrE3RZ4oX+HFDYeHDtzAKBggqhkjOPQQDAzAuMR8wHQYDVQQDDBZP
+V0YgTXVsdGlwYXogVEVTVCBJQUNBMQswCQYDVQQGEwJVUzAeFw0yNDEyMDEwMDAwMDBaFw0zNDEy
+MDEwMDAwMDBaMC4xHzAdBgNVBAMMFk9XRiBNdWx0aXBheiBURVNUIElBQ0ExCzAJBgNVBAYTAlVT
+MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE+QDye70m2O0llPXMjVjxVZz3m5k6agT+wih+L79b7jyq
+Ul99sbeUnpxaLD+cmB3HK3twkA7fmVJSobBc+9CDhkh3mx6n+YoH5RulaSWThWBfMyRjsfVODkos
+HLCDnbPVo4IBDjCCAQowDgYDVR0PAQH/BAQDAgEGMBIGA1UdEwEB/wQIMAYBAf8CAQAwTAYDVR0S
+BEUwQ4ZBaHR0cHM6Ly9naXRodWIuY29tL29wZW53YWxsZXQtZm91bmRhdGlvbi1sYWJzL2lkZW50
+aXR5LWNyZWRlbnRpYWwwVgYDVR0fBE8wTTBLoEmgR4ZFaHR0cHM6Ly9naXRodWIuY29tL29wZW53
+YWxsZXQtZm91bmRhdGlvbi1sYWJzL2lkZW50aXR5LWNyZWRlbnRpYWwvY3JsMB0GA1UdDgQWBBSr
+ZRvgVsKQU/Hdf2zkh75o3mDJ9TAfBgNVHSMEGDAWgBSrZRvgVsKQU/Hdf2zkh75o3mDJ9TAKBggq
+hkjOPQQDAwNnADBkAjAciPNHDDsB4qeUja6RPzgFdOS3zbWTBXyPbjfRJDo3nrnXxirEEYh1YSID
+bs0/1scCMG/nV5cMCZbC3QASVS1H6170NR2KYQ/1C8uvuS/c1b0YyilAY9XXvQhISdWcKFRM/Q==
+-----END CERTIFICATE-----"""
+
+    private const val IACA_KEY_PEM = """-----BEGIN PRIVATE KEY-----
+MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDCcRuzXW3pW2h9W8pu5
+/CSR6JSnfnZVATq+408WPoNC3LzXqJEQSMzPsI9U1q+wZ2yhZANiAAT5APJ7vSbY
+7SWU9cyNWPFVnPebmTpqBP7CKH4vv1vuPKpSX32xt5SenFosP5yYHccre3CQDt+Z
+UlKhsFz70IOGSHebHqf5igflG6VpJZOFYF8zJGOx9U4OSiwcsIOds9U=
+-----END PRIVATE KEY-----"""
+
     internal const val IACA_CERT_PQ_PEM = """-----BEGIN CERTIFICATE-----
 MIIWeTCCCXagAwIBAgIQGoJ9w068AjPgtEPFZS/PfTALBglghkgBZQMEAxIwMzEkMCIGA1UEAwwb
 T1dGIE11bHRpcGF6IFRFU1QgSUFDQSAoUFEpMQswCQYDVQQGEwJVUzAeFw0yNDEyMDEwMDAwMDBa
@@ -236,6 +262,14 @@ MDO61EimKtGMd3bqc0Ubjrgd84gHZP/LJUeHqbiRFSITCGjECaA2rmL3KIgzNapj9qAHBgUrgQQA
 Ig==
 -----END PRIVATE KEY-----"""
 
+    val iacaCert: X509Cert by lazy {
+        X509Cert.fromPem(IACA_CERT_PEM)
+    }
+
+    val iacaPrivateKey: EcPrivateKey by lazy {
+        EcPrivateKey.fromPem(IACA_KEY_PEM, iacaCert.publicKey as EcPublicKey)
+    }
+
     val iacaCertPq: X509Cert by lazy {
         X509Cert.fromPem(IACA_CERT_PQ_PEM)
     }
@@ -250,5 +284,43 @@ Ig==
 
     val iacaPrivateKeyPqt: HybridPrivateKey by lazy {
         HybridPrivateKey.fromPem(IACA_KEY_PQT_PEM, iacaCertPqt.publicKey as HybridPublicKey)
+    }
+
+    internal fun createBuiltInIssuerTrustEntries(
+        iacaCert: X509Cert = this.iacaCert,
+        iacaCertPq: X509Cert = this.iacaCertPq,
+        iacaCertPqt: X509Cert = this.iacaCertPqt,
+        startId: Int = 0,
+    ): List<TrustEntryX509Cert> {
+        var idCount = startId
+        return listOf(
+            TrustEntryX509Cert(
+                identifier = "${idCount++}",
+                metadata = TrustMetadata(
+                    displayName = "OWF Multipaz TestApp Issuer",
+                    displayIconUrl = "https://www.multipaz.org/multipaz-logo-200x200.png",
+                    testOnly = true,
+                ),
+                certificate = iacaCert,
+            ),
+            TrustEntryX509Cert(
+                identifier = "${idCount++}",
+                metadata = TrustMetadata(
+                    displayName = "OWF Multipaz TestApp Issuer (PQ)",
+                    displayIconUrl = "https://www.multipaz.org/multipaz-logo-200x200.png",
+                    testOnly = true,
+                ),
+                certificate = iacaCertPq,
+            ),
+            TrustEntryX509Cert(
+                identifier = "${idCount++}",
+                metadata = TrustMetadata(
+                    displayName = "OWF Multipaz TestApp Issuer (PQ/T)",
+                    displayIconUrl = "https://www.multipaz.org/multipaz-logo-200x200.png",
+                    testOnly = true,
+                ),
+                certificate = iacaCertPqt,
+            ),
+        )
     }
 }

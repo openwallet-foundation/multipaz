@@ -32,7 +32,8 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPrivateKey
-import org.multipaz.crypto.EcPublicKey
+import org.multipaz.crypto.HybridPrivateKey
+import org.multipaz.crypto.MlDsaPrivateKey
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
@@ -99,7 +100,10 @@ class LegacyAppState private constructor(
     lateinit var documentStore: DocumentStore
     lateinit var documentModel: DocumentModel
     lateinit var iacaKey: AsymmetricKey.X509Certified
+    lateinit var iacaKeyPq: AsymmetricKey.X509Certified
+    lateinit var iacaKeyPqt: AsymmetricKey.X509Certified
     lateinit var readerRootKey: AsymmetricKey.X509Certified
+    lateinit var issuerTrustManager: ConfigurableTrustManager
     lateinit var readerTrustManager: ConfigurableTrustManager
     private lateinit var keyStorage: StorageTable
 
@@ -158,27 +162,72 @@ class LegacyAppState private constructor(
         val iacaPrivateKey = keyStorage.get("iacaKey")?.let {
             EcPrivateKey.fromDataItem(Cbor.decode(it.toByteArray()))
         } ?: run {
-            keyStorage.insert("iacaKey", ByteString(Cbor.encode(bundledIacaKey.toDataItem())))
-            bundledIacaKey
+            keyStorage.insert(
+                "iacaKey",
+                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaPrivateKey.toDataItem()))
+            )
+            LegacyTestAppBundledCerts.iacaPrivateKey
         }
         val iacaCert = keyStorage.get("iacaCert")?.let {
             X509Cert.fromDataItem(Cbor.decode(it.toByteArray()))
         } ?: run {
-            val cert = MdocUtil.generateIacaCertificate(
-                iacaKey = AsymmetricKey.anonymous(iacaPrivateKey),
-                subject = X500Name.fromName("C=US,CN=OWF Multipaz TEST IACA"),
-                serial = ASN1Integer.fromRandom(numBits = 128),
-                validFrom = certsValidFrom,
-                validUntil = certsValidUntil,
-                issuerAltNameUrl = "https://github.com/openwallet-foundation-labs/identity-credential",
-                crlUrl = "https://github.com/openwallet-foundation-labs/identity-credential/crl"
+            keyStorage.insert(
+                "iacaCert",
+                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaCert.toDataItem()))
             )
-            keyStorage.insert("iacaCert", ByteString(Cbor.encode(cert.toDataItem())))
-            cert
+            LegacyTestAppBundledCerts.iacaCert
         }
         iacaKey = AsymmetricKey.X509CertifiedExplicit(
             certChain = X509CertChain(listOf(iacaCert)),
             privateKey = iacaPrivateKey
+        )
+
+        val iacaPrivateKeyPq = keyStorage.get("iacaKeyPq")?.let {
+            MlDsaPrivateKey.fromDataItem(Cbor.decode(it.toByteArray()))
+        } ?: run {
+            keyStorage.insert(
+                "iacaKeyPq",
+                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaPrivateKeyPq.toDataItem()))
+            )
+            LegacyTestAppBundledCerts.iacaPrivateKeyPq
+        }
+        val iacaCertPq = keyStorage.get("iacaCertPq")?.let {
+            X509Cert.fromDataItem(Cbor.decode(it.toByteArray()))
+        } ?: run {
+            keyStorage.insert(
+                "iacaCertPq",
+                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaCertPq.toDataItem()))
+            )
+            LegacyTestAppBundledCerts.iacaCertPq
+        }
+        iacaKeyPq = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(iacaCertPq)),
+            privateKey = iacaPrivateKeyPq,
+            algorithm = iacaPrivateKeyPq.algorithm,
+        )
+
+        val iacaPrivateKeyPqt = keyStorage.get("iacaKeyPqt")?.let {
+            HybridPrivateKey.fromDataItem(Cbor.decode(it.toByteArray()))
+        } ?: run {
+            keyStorage.insert(
+                "iacaKeyPqt",
+                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaPrivateKeyPqt.toDataItem()))
+            )
+            LegacyTestAppBundledCerts.iacaPrivateKeyPqt
+        }
+        val iacaCertPqt = keyStorage.get("iacaCertPqt")?.let {
+            X509Cert.fromDataItem(Cbor.decode(it.toByteArray()))
+        } ?: run {
+            keyStorage.insert(
+                "iacaCertPqt",
+                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaCertPqt.toDataItem()))
+            )
+            LegacyTestAppBundledCerts.iacaCertPqt
+        }
+        iacaKeyPqt = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(iacaCertPqt)),
+            privateKey = iacaPrivateKeyPqt,
+            algorithm = iacaPrivateKeyPqt.algorithm,
         )
 
         val readerRootCert = keyStorage.get("readerRootCert")?.let {
@@ -198,6 +247,15 @@ class LegacyAppState private constructor(
         readerRootKey = AsymmetricKey.X509CertifiedExplicit(
             certChain = X509CertChain(listOf(readerRootCert)),
             privateKey = bundledReaderRootKey
+        )
+
+        issuerTrustManager = ConfigurableTrustManager(
+            identifier = "builtInIssuerTrustManager",
+            entries = LegacyTestAppBundledCerts.createBuiltInIssuerTrustEntries(
+                iacaCert = iacaCert,
+                iacaCertPq = iacaCertPq,
+                iacaCertPqt = iacaCertPqt,
+            )
         )
 
         readerTrustManager = ConfigurableTrustManager(
@@ -235,8 +293,39 @@ class LegacyAppState private constructor(
                         privacyPolicyUrl = "https://apps.multipaz.org"
                     ),
                     certificate = MULTIPAZ_IDENTITY_READER_CERT_UNTRUSTED_DEVICES
-                )
+                ),
+            ) + LegacyTestAppBundledCerts.createToolsVerifierReaderTrustEntries()
+        )
+    }
+
+    private suspend fun generateDsKeyAndCert(
+        algorithm: Algorithm,
+        iacaKey: AsymmetricKey.X509Certified,
+        validFrom: Instant,
+        validUntil: Instant,
+    ): AsymmetricKey.X509CertifiedExplicit {
+        val dsPrivateKey = when {
+            algorithm.isMlDsa -> Crypto.createMlDsaPrivateKey(algorithm)
+            algorithm.isHybridSigning -> Crypto.createHybridPrivateKey(algorithm)
+            else -> Crypto.createEcPrivateKey(algorithm.curve!!)
+        }
+        val dsCert = try {
+            MdocUtil.generateDsCertificate(
+                iacaKey = iacaKey,
+                dsKey = dsPrivateKey.publicKey,
+                subject = X500Name.fromName("C=US,CN=OWF Multipaz TEST DS"),
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = validFrom,
+                validUntil = validUntil,
             )
+        } catch (e: Throwable) {
+            dsPrivateKey.close()
+            throw e
+        }
+        return AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(dsCert)),
+            privateKey = dsPrivateKey,
+            algorithm = algorithm,
         )
     }
 
@@ -250,19 +339,6 @@ class LegacyAppState private constructor(
     suspend fun provisionHardCodedTestDocuments() {
         val dsCertValidFrom = Clock.System.now().truncateToWholeSeconds() - 1.days
         val dsCertValidUntil = dsCertValidFrom + 455.days
-        val dsPrivateKey = Crypto.createEcPrivateKey(Algorithm.ESP256.curve!!)
-        val dsCert = MdocUtil.generateDsCertificate(
-            iacaKey = iacaKey,
-            dsKey = dsPrivateKey.publicKey,
-            subject = X500Name.fromName("C=US,CN=OWF Multipaz TEST DS"),
-            serial = ASN1Integer.fromRandom(numBits = 128),
-            validFrom = dsCertValidFrom,
-            validUntil = dsCertValidUntil
-        )
-        val dsKey = AsymmetricKey.X509CertifiedExplicit(
-            certChain = X509CertChain(listOf(dsCert)),
-            privateKey = dsPrivateKey
-        )
 
         val hasKeyAgreement = AndroidKeystoreSecureArea.Capabilities().keyAgreementSupported
         val macAlgorithm = if (hasKeyAgreement) Algorithm.ECDH_P256 else Algorithm.UNSET
@@ -313,18 +389,44 @@ class LegacyAppState private constructor(
             )
         )
 
-        for (spec in specs) {
-            try {
-                provisionSingleMdoc(
-                    spec = spec,
-                    dsKey = dsKey,
-                    deviceKeyAlgorithm = Algorithm.ESP256,
-                    deviceKeyMacAlgorithm = macAlgorithm
-                )
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Logger.e(TAG, "Error provisioning ${spec.displayName}", e)
+        var dsKey: AsymmetricKey.X509CertifiedExplicit? = null
+        var dsKeyPq: AsymmetricKey.X509CertifiedExplicit? = null
+        var dsKeyPqt: AsymmetricKey.X509CertifiedExplicit? = null
+        try {
+            dsKey = generateDsKeyAndCert(Algorithm.ESP256, iacaKey, dsCertValidFrom, dsCertValidUntil)
+            if (Algorithm.ML_DSA_65 in Crypto.supportedMlDsaAlgorithms) {
+                dsKeyPq = generateDsKeyAndCert(Algorithm.ML_DSA_65, iacaKeyPq, dsCertValidFrom, dsCertValidUntil)
             }
+            if (Algorithm.ML_DSA_65_ES256 in Crypto.supportedHybridSigningAlgorithms &&
+                Algorithm.ML_DSA_65_ES384 in Crypto.supportedHybridSigningAlgorithms
+            ) {
+                dsKeyPqt = generateDsKeyAndCert(
+                    Algorithm.ML_DSA_65_ES256,
+                    iacaKeyPqt,
+                    dsCertValidFrom,
+                    dsCertValidUntil,
+                )
+            }
+
+            for (spec in specs) {
+                try {
+                    provisionSingleMdoc(
+                        spec = spec,
+                        dsKey = dsKey,
+                        deviceKeyAlgorithm = Algorithm.ESP256,
+                        deviceKeyMacAlgorithm = macAlgorithm,
+                        dsKeyPq = dsKeyPq,
+                        dsKeyPqt = dsKeyPqt,
+                    )
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Logger.e(TAG, "Error provisioning ${spec.displayName}", e)
+                }
+            }
+        } finally {
+            dsKey?.privateKey?.close()
+            dsKeyPq?.privateKey?.close()
+            dsKeyPqt?.privateKey?.close()
         }
     }
 
@@ -332,7 +434,9 @@ class LegacyAppState private constructor(
         spec: HardCodedDocSpec,
         dsKey: AsymmetricKey.X509Certified,
         deviceKeyAlgorithm: Algorithm,
-        deviceKeyMacAlgorithm: Algorithm
+        deviceKeyMacAlgorithm: Algorithm,
+        dsKeyPq: AsymmetricKey.X509Certified? = null,
+        dsKeyPqt: AsymmetricKey.X509Certified? = null,
     ) {
         val mdocDocType = spec.documentType.mdocDocumentType ?: return
         val cardArtBytes = renderCardArtPng(
@@ -395,8 +499,10 @@ class LegacyAppState private constructor(
                     Bstr(Cbor.encode(mso.toDataItem()))
                 )
             )
+            val sigAlg = dsKey.algorithm.curve?.defaultSigningAlgorithm ?: dsKey.algorithm
             val protectedHeaders = mapOf<CoseLabel, DataItem>(
-                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to sigAlg.coseAlgorithmIdentifier!!.toDataItem(),
+                CoseNumberLabel(Cose.COSE_LABEL_X5T) to dsKey.certChain.toCoseX5t(),
             )
             val unprotectedHeaders = mapOf<CoseLabel, DataItem>(
                 CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to dsKey.certChain.toCoseX5Chain()
@@ -420,24 +526,49 @@ class LegacyAppState private constructor(
             return
         }
 
-        val domains = listOf(
-            CREDENTIAL_DOMAIN_MDOC_USER_AUTH,
-            CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH,
-            CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH,
-            CREDENTIAL_DOMAIN_MDOC_MAC_NO_USER_AUTH
+        data class MdocDomainSpec(
+            val domain: String,
+            val userAuthRequired: Boolean,
+            val signingKey: AsymmetricKey.X509Certified,
+            val deviceAlgorithm: Algorithm,
         )
+        val domainSpecs = buildList {
+            if (secureArea.supportedAlgorithms.contains(deviceKeyAlgorithm)) {
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_USER_AUTH, true, dsKey, deviceKeyAlgorithm))
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH, false, dsKey, deviceKeyAlgorithm))
+            }
+            if (deviceKeyMacAlgorithm != Algorithm.UNSET &&
+                secureArea.supportedAlgorithms.contains(deviceKeyMacAlgorithm)
+            ) {
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH, true, dsKey, deviceKeyMacAlgorithm))
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_MAC_NO_USER_AUTH, false, dsKey, deviceKeyMacAlgorithm))
+            }
+            if (dsKeyPq != null) {
+                val pqDeviceAlg = LegacyTestAppBundledCerts.resolveDeviceKeyAlgorithm(
+                    preferredAlgorithm = dsKeyPq.algorithm,
+                    fallbackAlgorithm = deviceKeyAlgorithm,
+                    supportedAlgorithms = secureArea.supportedAlgorithms,
+                )
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQ, true, dsKeyPq, pqDeviceAlg))
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQ, false, dsKeyPq, pqDeviceAlg))
+            }
+            if (dsKeyPqt != null) {
+                val pqtDeviceAlg = LegacyTestAppBundledCerts.resolveDeviceKeyAlgorithm(
+                    preferredAlgorithm = dsKeyPqt.algorithm,
+                    fallbackAlgorithm = deviceKeyAlgorithm,
+                    supportedAlgorithms = secureArea.supportedAlgorithms,
+                )
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQT, true, dsKeyPqt, pqtDeviceAlg))
+                add(MdocDomainSpec(CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQT, false, dsKeyPqt, pqtDeviceAlg))
+            }
+        }
 
-        for (domain in domains) {
-            val userAuthenticationRequired =
-                domain == CREDENTIAL_DOMAIN_MDOC_USER_AUTH || domain == CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH
-            val algorithm = when (domain) {
-                CREDENTIAL_DOMAIN_MDOC_USER_AUTH, CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH -> deviceKeyAlgorithm
-                CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH, CREDENTIAL_DOMAIN_MDOC_MAC_NO_USER_AUTH -> deviceKeyMacAlgorithm
-                else -> Algorithm.UNSET
-            }
-            if (algorithm == Algorithm.UNSET || !secureArea.supportedAlgorithms.contains(algorithm)) {
-                continue
-            }
+        for (domainSpec in domainSpecs) {
+            val domain = domainSpec.domain
+            val userAuthenticationRequired = domainSpec.userAuthRequired
+            val algorithm = domainSpec.deviceAlgorithm
+            val signingKey = domainSpec.signingKey
+            val sigAlg = signingKey.algorithm.curve?.defaultSigningAlgorithm ?: signingKey.algorithm
 
             val mdocCredential = try {
                 KeyBoundMdocCredential.create(
@@ -484,7 +615,7 @@ class LegacyAppState private constructor(
                 expectedUpdate = null,
                 digestAlgorithm = Algorithm.SHA256,
                 valueDigests = issuerNamespaces.getValueDigests(Algorithm.SHA256),
-                deviceKey = mdocCredential.getAttestation().ecPublicKey,
+                deviceKey = mdocCredential.getAttestation().publicKey,
                 deviceKeyAuthorizedNamespaces = spec.authorizedNamespaces,
                 deviceKeyAuthorizedDataElements = spec.authorizedDataElements
             )
@@ -495,14 +626,15 @@ class LegacyAppState private constructor(
                 )
             )
             val protectedHeaders = mapOf<CoseLabel, DataItem>(
-                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to sigAlg.coseAlgorithmIdentifier!!.toDataItem(),
+                CoseNumberLabel(Cose.COSE_LABEL_X5T) to signingKey.certChain.toCoseX5t(),
             )
             val unprotectedHeaders = mapOf<CoseLabel, DataItem>(
-                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to dsKey.certChain.toCoseX5Chain()
+                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to signingKey.certChain.toCoseX5Chain()
             )
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
-                    dsKey,
+                    signingKey,
                     taggedEncodedMso,
                     true,
                     protectedHeaders,
@@ -543,9 +675,23 @@ class LegacyAppState private constructor(
             },
             preferSignatureToKeyAgreement = preferSignatureToKeyAgreement,
             domainsMdocSignature = if (requireAuthentication) {
-                listOf(CREDENTIAL_DOMAIN_MDOC_USER_AUTH, CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH)
+                listOf(
+                    CREDENTIAL_DOMAIN_MDOC_USER_AUTH,
+                    CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQT,
+                    CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQ,
+                    CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH,
+                    CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQT,
+                    CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQ,
+                )
             } else {
-                listOf(CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH, CREDENTIAL_DOMAIN_MDOC_USER_AUTH)
+                listOf(
+                    CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH,
+                    CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQT,
+                    CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQ,
+                    CREDENTIAL_DOMAIN_MDOC_USER_AUTH,
+                    CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQT,
+                    CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQ,
+                )
             },
             domainsMdocKeyAgreement = if (requireAuthentication) {
                 listOf(CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH, CREDENTIAL_DOMAIN_MDOC_MAC_NO_USER_AUTH)
@@ -641,7 +787,11 @@ class LegacyAppState private constructor(
         private const val TAG = "LegacyAppState"
 
         const val CREDENTIAL_DOMAIN_MDOC_USER_AUTH = "mdoc_user_auth"
+        const val CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQ = "mdoc_user_auth_pq"
+        const val CREDENTIAL_DOMAIN_MDOC_USER_AUTH_PQT = "mdoc_user_auth_pqt"
         const val CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH = "mdoc_no_user_auth"
+        const val CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQ = "mdoc_no_user_auth_pq"
+        const val CREDENTIAL_DOMAIN_MDOC_NO_USER_AUTH_PQT = "mdoc_no_user_auth_pqt"
         const val CREDENTIAL_DOMAIN_MDOC_MAC_USER_AUTH = "mdoc_mac_user_auth"
         const val CREDENTIAL_DOMAIN_MDOC_MAC_NO_USER_AUTH = "mdoc_mac_no_user_auth"
         const val CREDENTIAL_DOMAIN_MDOC_KEYLESS = "mdoc_keyless"
@@ -649,31 +799,8 @@ class LegacyAppState private constructor(
         private val certsValidFrom: Instant = LocalDate.parse("2024-12-01").atStartOfDayIn(TimeZone.UTC)
         private val certsValidUntil: Instant = LocalDate.parse("2034-12-01").atStartOfDayIn(TimeZone.UTC)
 
-        private val bundledIacaKey: EcPrivateKey by lazy {
-            val iacaKeyPub = EcPublicKey.fromPem(
-                """
-                -----BEGIN PUBLIC KEY-----
-                MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE+QDye70m2O0llPXMjVjxVZz3m5k6agT+
-                wih+L79b7jyqUl99sbeUnpxaLD+cmB3HK3twkA7fmVJSobBc+9CDhkh3mx6n+YoH
-                5RulaSWThWBfMyRjsfVODkosHLCDnbPV
-                -----END PUBLIC KEY-----
-                """.trimIndent().trim()
-            )
-            EcPrivateKey.fromPem(
-                """
-                -----BEGIN PRIVATE KEY-----
-                MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDCcRuzXW3pW2h9W8pu5
-                /CSR6JSnfnZVATq+408WPoNC3LzXqJEQSMzPsI9U1q+wZ2yhZANiAAT5APJ7vSbY
-                7SWU9cyNWPFVnPebmTpqBP7CKH4vv1vuPKpSX32xt5SenFosP5yYHccre3CQDt+Z
-                UlKhsFz70IOGSHebHqf5igflG6VpJZOFYF8zJGOx9U4OSiwcsIOds9U=
-                -----END PRIVATE KEY-----
-                """.trimIndent().trim(),
-                iacaKeyPub
-            )
-        }
-
         private val bundledReaderRootKey: EcPrivateKey by lazy {
-            bundledIacaKey
+            LegacyTestAppBundledCerts.iacaPrivateKey
         }
 
         private val MULTIPAZ_VERIFIER_READER_CERT by lazy {
