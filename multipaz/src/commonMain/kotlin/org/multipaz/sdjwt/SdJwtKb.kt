@@ -266,6 +266,15 @@ internal suspend fun verifySdJwtTransactionData(
     } catch (err: IllegalArgumentException) {
         throw IllegalStateException("Unknown or invalid transaction data hash algorithm", err)
     }
+    for (transaction in transactionData) {
+        val allowedAlgorithms = transaction.hashAlgorithms ?: listOf(Algorithm.SHA256)
+        if (hashAlgorithm !in allowedAlgorithms) {
+            throw IllegalStateException(
+                "Transaction data hash algorithm '${hashAlgorithm.hashAlgorithmName}' is not allowed for " +
+                    "transaction type '${transaction.type.identifier}'"
+            )
+        }
+    }
     transactionData.zip(hashesArray).forEach { (transaction, hash) ->
         if (hash !is JsonPrimitive || !hash.isString) {
             throw IllegalStateException("Invalid transaction data hash value")

@@ -93,7 +93,6 @@ class SessionEncryption(
         if (initialized) {
             return
         }
-        initialized = true
         val sharedSecret = Crypto.keyAgreement(eSelfKey, remotePublicKey)
         val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript)))
         val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
@@ -114,6 +113,7 @@ class SessionEncryption(
             skSelf = readerSK
             skRemote = deviceSK
         }
+        initialized = true
     }
 
     /**
@@ -300,7 +300,11 @@ class SessionEncryption(
          */
         fun getEReaderKey(sessionEstablishmentMessage: ByteArray): EReaderKey {
             val map = Cbor.decode(sessionEstablishmentMessage)
-            val encodedCoseKey = map["eReaderKey"].asTagged.asBstr
+            val item = map["eReaderKey"]
+            require(item is Tagged && item.tagNumber == Tagged.ENCODED_CBOR) {
+                "Expected CBOR tag ${Tagged.ENCODED_CBOR} on eReaderKey"
+            }
+            val encodedCoseKey = item.taggedItem.asBstr
             val publicKey = Cbor.decode(encodedCoseKey).asCoseKey.ecPublicKey
             return EReaderKey(publicKey, encodedCoseKey)
         }

@@ -4,7 +4,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.cbor.annotation.CborSerializable
 import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.response.allowsKeyless
@@ -21,57 +20,110 @@ sealed class QueryData {
     abstract val multiple: Boolean
 
     companion object {
+        private fun requireNonEmptyString(
+            obj: JsonObject,
+            key: String,
+            context: String,
+        ): String {
+            val prim = obj[key] as? JsonPrimitive
+            require(prim != null && prim.isString && prim.content.isNotEmpty()) {
+                "'$key' is missing or invalid in $context"
+            }
+            return prim.content
+        }
+
+        private fun optionalBoolean(
+            obj: JsonObject,
+            key: String,
+            context: String,
+        ): Boolean? {
+            val elem = obj[key] ?: return null
+            val prim = elem as? JsonPrimitive
+            return prim?.takeIf { !it.isString }?.booleanOrNull
+                ?: throw IllegalArgumentException("'$key' must be a boolean in $context")
+        }
+
         /**
          * Extract [QueryData] for each requested document from DCQL query.
          *
          * @param dcql DCQL query
          * @return [QueryData] for each requested document
+         * @throws IllegalArgumentException if [dcql] is malformed or unsupported
          */
         fun fromDcql(dcql: JsonObject): List<QueryData> {
             val credentials = dcql["credentials"] as? JsonArray
                 ?: throw IllegalArgumentException("'credentials' is missing or invalid")
+            require(credentials.isNotEmpty()) {
+                "'credentials' must not be empty"
+            }
             return credentials.map { credential ->
-                credential as? JsonObject
+                val c = credential as? JsonObject
                     ?: throw IllegalArgumentException("only objects are allowed in 'credentials' array")
-                val id = (credential["id"] as? JsonPrimitive)?.content
-                    ?: throw IllegalArgumentException("'id' is missing or invalid in a credential query")
-                val format = (credential["format"] as? JsonPrimitive)?.content
-                    ?: throw IllegalArgumentException("'format' is missing or invalid in credential query '$id'")
-                val meta = credential["meta"] as? JsonObject
+                val id = requireNonEmptyString(c, "id", "a credential query")
+                val format = requireNonEmptyString(c, "format", "credential query '$id'")
+                val meta = c["meta"] as? JsonObject
                     ?: throw IllegalArgumentException("'meta' is missing or invalid in credential query '$id'")
-                val claims = credential["claims"] as? JsonArray
-                    ?: throw IllegalArgumentException("'claims' is missing or invalid in credential query '$id'")
-                val multiple = (credential["multiple"] as JsonPrimitive?)?.booleanOrNull ?: false
+                val claimsElem = c["claims"]
+                val claims = if (claimsElem == null) {
+                    JsonArray(emptyList())
+                } else {
+                    claimsElem as? JsonArray
+                        ?: throw IllegalArgumentException("'claims' must be a JSON array in credential query '$id'")
+                }
+                val multiple = optionalBoolean(c, "multiple", "credential query '$id'") ?: false
                 when (format) {
                     "dc+sd-jwt" -> {
                         val vctArray = meta["vct_values"] as? JsonArray
-                            ?: throw IllegalArgumentException("'meta.vct_values' is missing or invalid in credential query '$id'")
-                        val keyBindingRequired =
-                            (credential["require_cryptographic_holder_binding"] as? JsonPrimitive)?.booleanOrNull ?: true
+                            ?: throw IllegalArgumentException(
+                                "'meta.vct_values' is missing or invalid in credential query '$id'"
+                            )
+                        require(vctArray.isNotEmpty()) {
+                            "'meta.vct_values' must not be empty in credential query '$id'"
+                        }
+                        val keyBindingRequired = optionalBoolean(
+                            c,
+                            "require_cryptographic_holder_binding",
+                            "credential query '$id'",
+                        ) ?: true
                         SdJwtQueryData(
                             id = id,
                             multiple = multiple,
-                            vct = vctArray.map {
-                                (it as? JsonPrimitive)?.content
-                                    ?: throw IllegalArgumentException("'meta.vct_values' is not an array of string in credential query '$id'")
+                            vct = vctArray.map { entry ->
+                                val prim = entry as? JsonPrimitive
+                                prim?.takeIf { it.isString && it.content.isNotEmpty() }?.content
+                                    ?: throw IllegalArgumentException(
+                                        "'meta.vct_values' is not an array of non-empty strings in credential " +
+                                            "query '$id'"
+                                    )
                             },
                             keyBindingRequired = keyBindingRequired,
                         )
                     }
                     "mso_mdoc", "mso_mdoc_zk" -> {
-                        val docType = (meta["doctype_value"] as? JsonPrimitive)?.content
-                            ?: throw IllegalArgumentException("'meta.doctype_value' is missing or invalid in credential query '$id'")
+                        val docType = requireNonEmptyString(meta, "doctype_value", "'meta' of credential query '$id'")
                         val namespaces = claims.map { claim ->
-                            claim as? JsonObject
+                            val cl = claim as? JsonObject
                                 ?: throw IllegalArgumentException("invalid claim in credential query '$id'")
-                            val path = claim["path"] as? JsonArray
-                                ?: throw IllegalArgumentException("claim path is missing or invalid in credential query '$id'")
-                            if (path.size != 2 || path[0] !is JsonPrimitive || path[1] !is JsonPrimitive) {
+                            val path = cl["path"] as? JsonArray
+                                ?: throw IllegalArgumentException(
+                                    "claim path is missing or invalid in credential query '$id'"
+                                )
+                            if (path.size != 2) {
                                 throw IllegalArgumentException("invalid claim path in credential query '$id'")
                             }
-                            path[0].jsonPrimitive.content to MdocQueryData.QueryClaim(
-                                name = path[1].jsonPrimitive.content,
-                                identifier = (claim["id"] as? JsonPrimitive)?.content
+                            val nsPrim = path[0] as? JsonPrimitive
+                            val dePrim = path[1] as? JsonPrimitive
+                            if (nsPrim == null || !nsPrim.isString || dePrim == null || !dePrim.isString) {
+                                throw IllegalArgumentException("invalid claim path in credential query '$id'")
+                            }
+                            val claimIdentifier = if (cl.containsKey("id")) {
+                                requireNonEmptyString(cl, "id", "claim in credential query '$id'")
+                            } else {
+                                null
+                            }
+                            nsPrim.content to MdocQueryData.QueryClaim(
+                                name = dePrim.content,
+                                identifier = claimIdentifier,
                             )
                         }.groupBy(keySelector = { it.first }).values.map { list ->
                             MdocQueryData.QueryNamespace(
@@ -81,11 +133,24 @@ sealed class QueryData {
                         }
                         val isZk = format == "mso_mdoc_zk"
                         val zkSystemSpecIds = if (isZk) {
-                            (meta["zk_system_type"] as? JsonArray)?.map { specElem ->
-                                val specObj = specElem as? JsonObject
-                                    ?: throw IllegalArgumentException("'meta.zk_system_type' entry is invalid in credential query '$id'")
-                                (specObj["id"] as? JsonPrimitive)?.content
-                                    ?: throw IllegalArgumentException("'meta.zk_system_type.id' is missing or invalid in credential query '$id'")
+                            meta["zk_system_type"]?.let { zkElem ->
+                                val zkArray = zkElem as? JsonArray
+                                    ?: throw IllegalArgumentException(
+                                        "'meta.zk_system_type' in credential query '$id' " +
+                                            "must be a JSON array"
+                                    )
+                                zkArray.map { specElem ->
+                                    val specObj = specElem as? JsonObject
+                                        ?: throw IllegalArgumentException(
+                                            "'meta.zk_system_type' entry is invalid in " +
+                                                "credential query '$id'"
+                                        )
+                                    requireNonEmptyString(
+                                        specObj,
+                                        "id",
+                                        "'meta.zk_system_type' entry in credential query '$id'",
+                                    )
+                                }
                             }
                         } else {
                             emptyList()
@@ -93,7 +158,11 @@ sealed class QueryData {
                         val keyBindingRequired = if (isZk) {
                             true
                         } else {
-                            (credential["require_cryptographic_holder_binding"] as? JsonPrimitive)?.booleanOrNull ?: true
+                            optionalBoolean(
+                                c,
+                                "require_cryptographic_holder_binding",
+                                "credential query '$id'",
+                            ) ?: true
                         }
                         MdocQueryData(
                             id = id,

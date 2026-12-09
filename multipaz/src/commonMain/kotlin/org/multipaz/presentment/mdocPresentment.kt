@@ -41,6 +41,7 @@ import org.multipaz.mdoc.zkp.ZkSystem
 import org.multipaz.mdoc.zkp.ZkSystemSpec
 import org.multipaz.openid.OpenID4VP.processTransactions
 import org.multipaz.prompt.PromptModel
+import org.multipaz.prompt.TransactionDataRendererNotAvailableException
 import org.multipaz.prompt.showFaceMatcherPrompt
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.RequestedClaim
@@ -77,12 +78,15 @@ private const val TAG = "mdocPresentment"
  * @return a [PresentmentSelection] containing the user's selection.
  * @throws PresentmentCanceledException if the user canceled in a consent prompt.
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
+ * @throws TransactionDataRendererNotAvailableException if [presentmentData] holds a transaction type
+ *   with no renderer in [source]'s transaction data renderer repository.
  */
 @Throws(
     CancellationException::class,
     IllegalStateException::class,
     PresentmentCanceledException::class,
-    PresentmentCannotSatisfyRequestException::class
+    PresentmentCannotSatisfyRequestException::class,
+    TransactionDataRendererNotAvailableException::class
 )
 suspend fun mdocPresentmentObtainConsent(
     deviceRequest: DeviceRequest,
@@ -370,14 +374,12 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
                 val requesterSupportedZkSpecs = docRequest.docRequestInfo.zkRequest.systemSpecs
                 val zkSystemRepository = source.zkSystemRepository
                 if (zkSystemRepository != null) {
-                    // Find the first ZK System spec that the requester supports and matches the document
-                    for (zkSpec in requesterSupportedZkSpecs) {
-                        val zkSystem = zkSystemRepository.lookup(zkSpec.system)
-                        if (zkSystem == null) {
-                            continue
-                        }
+                    // Group specs by ZK system (preserving requester system preference order) so
+                    // each ZkSystem can pick its best matching spec (e.g., highest circuit version).
+                    for ((systemName, specsForSystem) in requesterSupportedZkSpecs.groupBy { it.system }) {
+                        val zkSystem = zkSystemRepository.lookup(systemName) ?: continue
                         val matchingZkSystemSpec = zkSystem.getMatchingSystemSpec(
-                            zkSystemSpecs = listOf(zkSpec),
+                            zkSystemSpecs = specsForSystem,
                             requestedClaims = effectiveRequestedClaims
                         )
                         if (matchingZkSystemSpec != null) {
@@ -656,6 +658,8 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
  * @throws FaceNotMatchedException if face matching failed or was canceled.
  * @throws PresentmentCanceledException if the user canceled in a consent prompt.
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
+ * @throws TransactionDataRendererNotAvailableException if [presentmentData] holds a transaction type
+ *   with no renderer in [source]'s transaction data renderer repository.
  */
 @Throws(
     AuthenticationFailedException::class,
@@ -665,7 +669,8 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
     MdocTransportClosedException::class,
     Iso18013PresentmentTimeoutException::class,
     PresentmentCanceledException::class,
-    PresentmentCannotSatisfyRequestException::class
+    PresentmentCannotSatisfyRequestException::class,
+    TransactionDataRendererNotAvailableException::class
 )
 suspend fun mdocPresentment(
     deviceRequest: DeviceRequest,

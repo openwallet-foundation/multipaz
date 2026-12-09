@@ -225,7 +225,11 @@ class SessionEncryption(
          */
         fun getEReaderKey(sessionEstablishmentMessage: ByteArray): EReaderKey {
             val map = Cbor.decode(sessionEstablishmentMessage)
-            val encodedCoseKey = map["eReaderKey"].asTagged.asBstr
+            val eReaderKeyItem = map["eReaderKey"]
+            require(eReaderKeyItem is Tagged && eReaderKeyItem.tagNumber == Tagged.ENCODED_CBOR) {
+                "Expected CBOR tag ${Tagged.ENCODED_CBOR} on eReaderKey"
+            }
+            val encodedCoseKey = eReaderKeyItem.taggedItem.asBstr
             val publicKey = Cbor.decode(encodedCoseKey).asCoseKey.ecPublicKey
             return EReaderKey(publicKey, encodedCoseKey)
         }

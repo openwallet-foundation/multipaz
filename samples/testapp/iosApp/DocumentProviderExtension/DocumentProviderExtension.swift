@@ -57,6 +57,15 @@ private func initializeLogging() {
     Logger.shared.d(tag: TAG, msg: "Initialized logging")
 }
 
+/// The renderers the consent prompt uses for transaction data: the SDK's own for the SDK's own
+/// types. A type with no renderer here is refused, so a transaction type the extension does not
+/// know is never approved blind.
+func getTransactionDataRenderers() -> TransactionDataRendererRepository {
+    let renderers = TransactionDataRendererRepository()
+    renderers.addDefaultSwiftUiRenderers()
+    return renderers
+}
+
 func getPresentmentSource() async -> PresentmentSource {
     let storage = TestAppConfiguration.shared.storage
     let secureArea = try! await Platform.shared.getSecureArea(storage: storage)
@@ -166,13 +175,21 @@ func getPresentmentSource() async -> PresentmentSource {
             return nil
         },
         showConsentPromptFn: { requester, trustedRequesterIdentity, presentmentData, preselectedDocuments, onDocumentsInFocus in
-            try! await promptModelSilentConsent(
-                requester: requester,
-                trustedRequesterIdentity: trustedRequesterIdentity,
-                presentmentData: presentmentData,
-                preselectedDocuments: preselectedDocuments,
-                onDocumentsInFocus: { documents in onDocumentsInFocus(documents) }
-            )
+            // Silent consent: nothing is drawn, so any transaction data was already refused — this
+            // source holds no renderers, and promptModelSilentConsent() never approves what it
+            // cannot show. This catch sees the other errors only.
+            do {
+                return try await promptModelSilentConsent(
+                    requester: requester,
+                    trustedRequesterIdentity: trustedRequesterIdentity,
+                    presentmentData: presentmentData,
+                    preselectedDocuments: preselectedDocuments,
+                    onDocumentsInFocus: { documents in onDocumentsInFocus(documents) }
+                )
+            } catch {
+                Logger.shared.e(tag: "DocumentProviderExtension", msg: "Consent refused: \(error)")
+                return nil
+            }
         },
         preferSignatureToKeyAgreement: false,
         domainsMdocSignature: [TestAppUtils.shared.CREDENTIAL_DOMAIN_MDOC_USER_AUTH],
@@ -200,7 +217,8 @@ struct DocumentProviderExtension: IdentityDocumentProvider {
                     getPresentmentSource: {
                         initializeLogging()
                         return await getPresentmentSource()
-                    }
+                    },
+                    transactionDataRendererRepository: getTransactionDataRenderers()
                 )
             }
         }
@@ -211,7 +229,8 @@ struct DocumentProviderExtension: IdentityDocumentProvider {
                     getPresentmentSource: {
                         initializeLogging()
                         return await getPresentmentSource()
-                    }
+                    },
+                    transactionDataRendererRepository: getTransactionDataRenderers()
                 )
             }
         }
@@ -222,7 +241,8 @@ struct DocumentProviderExtension: IdentityDocumentProvider {
                     getPresentmentSource: {
                         initializeLogging()
                         return await getPresentmentSource()
-                    }
+                    },
+                    transactionDataRendererRepository: getTransactionDataRenderers()
                 )
             }
         }
@@ -233,7 +253,8 @@ struct DocumentProviderExtension: IdentityDocumentProvider {
                 getPresentmentSource: {
                     initializeLogging()
                     return await getPresentmentSource()
-                }
+                },
+                transactionDataRendererRepository: getTransactionDataRenderers()
             )
         }
 #endif

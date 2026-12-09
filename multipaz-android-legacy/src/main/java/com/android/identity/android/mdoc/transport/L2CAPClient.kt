@@ -21,6 +21,7 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresApi
+import kotlinx.coroutines.CancellationException
 import org.multipaz.util.Logger
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.buildByteString
@@ -60,9 +61,12 @@ internal class L2CAPClient(private val context: Context, val listener: Listener)
                 try {
                     socket = bluetoothDevice.createInsecureL2capChannel(psm)
                     socket!!.connect()
-                } catch (e: IOException) {
-                    Logger.e(TAG, "Error connecting to L2CAP socket: " + e.message, e)
-                    reportError(Error("Error connecting to L2CAP socket: " + e.message, e))
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Logger.e(TAG, "Error connecting to L2CAP socket: ${e.message}", e)
+                    reportError(
+                        IllegalStateException("Error connecting to L2CAP socket: ${e.message}", e)
+                    )
                     socket = null
                     return
                 }
@@ -135,11 +139,16 @@ internal class L2CAPClient(private val context: Context, val listener: Listener)
             reportError(Error("Error on listening input stream from socket L2CAP", e))
             return
         }
+        readFromInputStream(inputStream)
+    }
+
+    internal fun readFromInputStream(inputStream: InputStream) {
         while (true) {
             try {
                 val length = try {
                     inputStream.readNOctets(4U).getUInt32(0)
-                } catch (e: Throwable) {
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
                     reportPeerDisconnected()
                     break
                 }
@@ -149,8 +158,9 @@ internal class L2CAPClient(private val context: Context, val listener: Listener)
                 }
                 val message = inputStream.readNOctets(length)
                 reportMessageReceived(message)
-            } catch (e: IOException) {
-                reportError(Error("Error on listening input stream from socket L2CAP", e))
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                reportError(IllegalStateException("Error reading from L2CAP socket", e))
                 break
             }
         }

@@ -5,13 +5,15 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.cbor.DataItem
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.mdoc.zkp.ZkSystemRepository
+import org.multipaz.openid.OpenID4VPClientMetadata
 import org.multipaz.openid.dcql.DcqlQuery
+import org.multipaz.openid.vp.AuthorizationRequest
+import org.multipaz.openid.vp.VpToken
 import org.multipaz.presentment.TransactionData
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.parseToJsonElementBounded
@@ -29,7 +31,11 @@ import kotlin.time.Instant
  * @property mdocSessionTranscript CBOR `SessionTranscript` used for mdoc device authentication;
  *     required when any credential uses `mso_mdoc` format.
  * @property expectedAudience the expected Key Binding JWT `aud` claim value, or `null` to derive
- *     it from [vpRequest].
+ *     allowed audience(s) from [vpRequest]. For `dc_api` / `dc_api.jwt` requests with
+ *     `expected_origins`, all origins prefixed with `origin:` are permitted. For unsigned
+ *     `dc_api` requests without `expected_origins`, no audience is derived from `client_id`
+ *     and key-bound SD-JWT verification fails closed unless [expectedAudience] is explicitly
+ *     provided. Callers remain responsible for verifier trust-anchor and profile policy checks.
  */
 class OpenID4VPPresentmentRecord(
     val vpToken: String,
@@ -37,6 +43,14 @@ class OpenID4VPPresentmentRecord(
     val mdocSessionTranscript: DataItem?,
     val expectedAudience: String? = null,
 ): PresentmentRecord() {
+    /**
+     * Parses [vpToken] into a strongly-typed [VpToken].
+     *
+     * @throws IllegalArgumentException if [vpToken] is malformed or violates Section 8.1 encoding.
+     */
+    @Throws(IllegalArgumentException::class)
+    fun parseVpToken(): VpToken = VpToken.fromJsonString(vpToken)
+
     override suspend fun verifyNonce(nonce: ByteString) {
         val vpNonce = Json.parseToJsonElementBounded(vpRequest)
             .jsonObject["nonce"]!!.jsonPrimitive.content
@@ -50,32 +64,74 @@ class OpenID4VPPresentmentRecord(
         documentTypeRepository: DocumentTypeRepository?,
         zkSystemRepository: ZkSystemRepository?
     ): List<VerifiedPresentation> {
+        val parsedVpToken = try {
+            VpToken.fromJsonString(vpToken)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException(e.message ?: "Invalid vp_token", e)
+        }
         val request = Json.parseToJsonElementBounded(vpRequest).jsonObject
+        val hasEmptyTransactionData = (request["transaction_data"] as? JsonArray)?.isEmpty() == true
+        if (request.containsKey("response_type") &&
+            request.containsKey("response_mode") &&
+            !hasEmptyTransactionData
+        ) {
+            val authRequest = AuthorizationRequest.fromJson(request)
+            return parsedVpToken.verify(
+                authorizationRequest = authRequest,
+                sessionTranscript = mdocSessionTranscript,
+                atTime = atTime,
+                documentTypeRepository = documentTypeRepository,
+                zkSystemRepository = zkSystemRepository,
+                expectedAudience = expectedAudience,
+            )
+        }
+        val clientMetadata = request["client_metadata"]?.let { elem ->
+            val obj = elem as? JsonObject
+                ?: throw IllegalArgumentException("'client_metadata' in request must be a JSON object")
+            OpenID4VPClientMetadata.fromJson(obj)
+        }
         val transactionDataMap = getTransactionData(request, documentTypeRepository)
         val nonce = request["nonce"]!!.jsonPrimitive.content
         val dcqlJson = request["dcql_query"]!!.jsonObject
         val queryData = QueryData.fromDcql(dcqlJson)
         val dcqlQuery = DcqlQuery.fromJson(dcqlJson)
-        val audience = expectedAudience ?: run {
-            val responseMode = (request["response_mode"] as? JsonPrimitive)?.content
-            val expectedOrigins = request["expected_origins"] as? JsonArray
-            if (responseMode != null && responseMode.startsWith("dc_api") && !expectedOrigins.isNullOrEmpty()) {
-                "origin:${expectedOrigins.first().jsonPrimitive.content}"
-            } else {
-                (request["client_id"] as? JsonPrimitive)?.content
+        val responseMode = (request["response_mode"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val (derivedAudience, derivedAudiences) = when {
+            expectedAudience != null -> expectedAudience to null
+            responseMode != null && responseMode.startsWith("dc_api") -> {
+                val expectedOrigins = request["expected_origins"] as? JsonArray
+                if (!expectedOrigins.isNullOrEmpty()) {
+                    val origins = expectedOrigins.map { elem ->
+                        val prim = elem as? JsonPrimitive
+                        require(prim != null && prim.isString && prim.content.isNotEmpty()) {
+                            "Invalid entry in 'expected_origins'"
+                        }
+                        "origin:${prim.content}"
+                    }.toSet()
+                    null to origins
+                } else {
+                    // Unsigned dc_api requests have no expected_origins; never fall back to client_id.
+                    null to null
+                }
+            }
+            else -> {
+                val clientId = (request["client_id"] as? JsonPrimitive)
+                    ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
+                clientId to null
             }
         }
-        return VerificationUtil.verifyOpenID4VPResponse(
+        return parsedVpToken.verifyInternal(
             now = atTime,
-            vpToken = Json.parseToJsonElementBounded(vpToken).jsonObject,
             sessionTranscript = mdocSessionTranscript,
             nonce = nonce,
             documentTypeRepository = documentTypeRepository,
             zkSystemRepository = zkSystemRepository,
             transactionDataMap = transactionDataMap,
             queryData = queryData.associateBy { it.id!! },
-            expectedAudience = audience,
+            expectedAudience = derivedAudience,
             dcqlQuery = dcqlQuery,
+            vpFormatsSupported = clientMetadata?.vpFormatsSupported,
+            expectedAudiences = derivedAudiences,
         )
     }
 
@@ -84,14 +140,24 @@ class OpenID4VPPresentmentRecord(
             request: JsonObject,
             documentTypeRepository: DocumentTypeRepository?
         ): Map<String, List<TransactionData<*>>> {
-            val transactionData = request["transaction_data"]?.jsonArray
-            return if (transactionData.isNullOrEmpty()) {
-                emptyMap()
-            } else {
-                documentTypeRepository!!.parseJsonTransactions(transactionData.map {
-                    it.jsonPrimitive.content
-                })
+            val rawTxData = request["transaction_data"] ?: return emptyMap()
+            val transactionData = rawTxData as? JsonArray
+                ?: throw IllegalArgumentException("'transaction_data' must be a JSON array")
+            if (transactionData.isEmpty()) {
+                return emptyMap()
             }
+            val repo = documentTypeRepository
+                ?: throw IllegalArgumentException(
+                    "documentTypeRepository is required when request contains transaction_data"
+                )
+            val encodedItems = transactionData.map { elem ->
+                val prim = elem as? JsonPrimitive
+                require(prim != null && prim.isString && prim.content.isNotEmpty()) {
+                    "Each entry in 'transaction_data' must be a non-empty string"
+                }
+                prim.content
+            }
+            return repo.parseJsonTransactions(encodedItems)
         }
     }
 }

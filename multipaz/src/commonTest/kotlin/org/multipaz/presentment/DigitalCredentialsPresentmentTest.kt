@@ -81,6 +81,8 @@ import org.multipaz.prompt.FaceMatcherPromptDialogModel
 import org.multipaz.prompt.PromptDialogModel
 import org.multipaz.prompt.PromptModel
 import org.multipaz.prompt.Reason
+import org.multipaz.prompt.approvingSilentConsent
+import org.multipaz.prompt.approvingSilentConsentRenderers
 import org.multipaz.prompt.promptModelSilentConsent
 import org.multipaz.request.RequestedClaim
 import org.multipaz.request.Requester
@@ -420,7 +422,8 @@ class DigitalCredentialsPresentmentTest {
         val presentmentSource = SimplePresentmentSource(
             documentStore = documentStoreTestHarness.documentStore,
             documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
-            showConsentPromptFn = ::promptModelSilentConsent,
+            transactionDataRendererRepository = approvingSilentConsentRenderers,
+            showConsentPromptFn = approvingSilentConsent,
             preferSignatureToKeyAgreement = true,
             domainsMdocSignature = listOf("mdoc"),
             domainsKeyBoundSdJwt = listOf("sdjwt"),
@@ -499,6 +502,14 @@ class DigitalCredentialsPresentmentTest {
         )
         assertEquals(PresentmentOutcome.SUCCESS, telemetry?.outcome)
         assertEquals(PresentmentProtocol.W3C_DC_OPENID4VP, telemetry?.protocol)
+        val requestClaims = if (signRequest) {
+            val reqJws = request["request"]!!.jsonPrimitive.content
+            Json.decodeFromString<JsonObject>(
+                reqJws.split('.')[1].fromBase64Url().decodeToString()
+            )
+        } else {
+            request
+        }
         val decryptedDcResponse = if (encryptionKey != null) {
             val jweCompactSerialization = dcResponseObject["data"]!!.jsonObject["response"]!!.jsonPrimitive.content
             // From Section 8.3: If the selected public key contains a kid parameter, the JWE MUST
@@ -508,8 +519,15 @@ class DigitalCredentialsPresentmentTest {
                 JsonObject.serializer(),
                 jweCompactSerialization.split('.')[0].fromBase64Url().decodeToString()
             )
+            val expectedKid = requestClaims["client_metadata"]!!
+                .jsonObject["jwks"]!!
+                .jsonObject["keys"]!!
+                .jsonArray[0]
+                .jsonObject["kid"]!!
+                .jsonPrimitive
+                .content
             assertEquals(
-                "response-encryption-key",
+                expectedKid,
                 protectedHeader["kid"]!!.jsonPrimitive.content
             )
 

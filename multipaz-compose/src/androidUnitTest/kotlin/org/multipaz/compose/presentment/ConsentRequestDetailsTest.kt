@@ -148,6 +148,7 @@ class ConsentRequestDetailsTest {
                                 onDocumentsInFocus = {},
                                 onConfirm = {},
                                 onCancel = {},
+                                onError = {},
                             )
                         }
                     }

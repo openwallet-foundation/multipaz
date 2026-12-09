@@ -118,7 +118,8 @@ private class IosTagReader<T>(
                 session.beginSession()
             }
             if (tag.closeCalled) {
-                session.invalidateSession()
+                tag.closeErrorMessage?.let { session.invalidateSessionWithErrorMessage(it) }
+                    ?: session.invalidateSession()
             } else {
                 Logger.i(TAG, "NfcIsoTag.close() not yet called, keeping session alive until then")
                 tag.invalidateSessionOnClose = true

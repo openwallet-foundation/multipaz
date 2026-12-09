@@ -131,6 +131,18 @@ enum class Algorithm(
     A256CBC(coseAlgorithmIdentifier = -65529, joseAlgorithmIdentifier = "A256CBC",
         description = "AES-CBC mode w/ 256-bit key and PKCS#7 padding"),
 
+    /** AES-CBC mode w/ 128-bit key and HMAC-SHA-256 authenticated encryption (RFC 7518 Section 5.2) */
+    A128CBC_HS256(joseAlgorithmIdentifier = "A128CBC-HS256",
+        description = "AES-CBC w/ 128-bit key and HMAC-SHA-256"),
+
+    /** AES-CBC mode w/ 192-bit key and HMAC-SHA-384 authenticated encryption (RFC 7518 Section 5.2) */
+    A192CBC_HS384(joseAlgorithmIdentifier = "A192CBC-HS384",
+        description = "AES-CBC w/ 192-bit key and HMAC-SHA-384"),
+
+    /** AES-CBC mode w/ 256-bit key and HMAC-SHA-512 authenticated encryption (RFC 7518 Section 5.2) */
+    A256CBC_HS512(joseAlgorithmIdentifier = "A256CBC-HS512",
+        description = "AES-CBC w/ 256-bit key and HMAC-SHA-512"),
+
     /** ChaCha20/Poly1305 AEAD w/ 256-bit key, 96-bit nonce, 128-bit tag (RFC 8439). */
     CHACHA20_POLY1305(coseAlgorithmIdentifier = 24,
         description = "ChaCha20/Poly1305 w/ 256-bit key, 128-bit tag"),

@@ -3,7 +3,12 @@ package com.android.identity.android.mdoc.transport
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.nfc.NdefMessage
+import android.nfc.NdefRecord
+import com.android.identity.android.legacy.Crypto
+import com.android.identity.android.mdoc.engagement.NfcEngagementHelper
 import com.android.identity.android.util.IsoDepTransceiver
+import com.android.identity.android.util.NfcUtil
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodNfc
 import org.junit.Assert.assertArrayEquals
@@ -14,12 +19,14 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.multipaz.crypto.EcCurve
 import org.multipaz.nfc.CommandApdu
 import org.multipaz.nfc.Nfc
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -188,6 +195,10 @@ class LegacyTransportBoundsTest {
 
         fun emitMessage(data: ByteArray) {
             reportMessageReceived(data)
+        }
+
+        fun emitConnected() {
+            reportConnected()
         }
     }
 
@@ -419,4 +430,621 @@ class LegacyTransportBoundsTest {
         assertTrue(clientMessages.isEmpty())
         bluetoothGatt.close()
     }
+
+    @Test
+    fun testDataTransportForwardsListenerExceptionsToOnErrorButPropagatesAssertionError() {
+        val context = RuntimeEnvironment.getApplication()
+        val directExecutor = Executor { runnable -> runnable.run() }
+
+        for (trigger in listOf<(TestDataTransport) -> Unit>(
+            { it.emitMessage(byteArrayOf(0x01)) },
+            { it.emitConnected() },
+        )) {
+            val transport = TestDataTransport(context)
+            val errors = mutableListOf<Throwable>()
+            transport.setListener(
+                object : DataTransport.Listener {
+                    override fun onConnecting() {}
+                    override fun onConnected() {
+                        throw IllegalStateException("boom in onConnected")
+                    }
+                    override fun onDisconnected() {}
+                    override fun onMessageReceived() {
+                        throw IllegalArgumentException("boom in onMessageReceived")
+                    }
+                    override fun onTransportSpecificSessionTermination() {}
+                    override fun onError(error: Throwable) {
+                        errors.add(error)
+                    }
+                },
+                directExecutor,
+            )
+            trigger(transport)
+            assertEquals(1, errors.size)
+            assertTrue(errors[0] is IllegalStateException || errors[0] is IllegalArgumentException)
+            transport.close()
+        }
+
+        val assertionTransport = TestDataTransport(context)
+        assertionTransport.setListener(
+            object : DataTransport.Listener {
+                override fun onConnecting() {}
+                override fun onConnected() {}
+                override fun onDisconnected() {}
+                override fun onMessageReceived() {
+                    throw AssertionError("fatal test failure")
+                }
+                override fun onTransportSpecificSessionTermination() {}
+                override fun onError(error: Throwable) {}
+            },
+            directExecutor,
+        )
+        assertThrows(AssertionError::class.java) {
+            assertionTransport.emitMessage(byteArrayOf(0x01))
+        }
+        assertionTransport.close()
+    }
+
+    @Test
+    fun testGattServerAndClientGuardNullAndMalformedWritesAndStateTransitions() {
+        val context = RuntimeEnvironment.getApplication()
+        val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        val remoteDevice = bluetoothManager.adapter.getRemoteDevice("00:11:22:33:44:55")
+
+        val serviceUuid = UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb")
+        val stateUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val c2sUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val s2cUuid = UUID.fromString("00000003-a123-48ce-896b-4c76973373e6")
+        val identUuid = UUID.fromString("00000008-a123-48ce-896b-4c76973373e6")
+        val l2capUuid = UUID.fromString("0000000a-a123-48ce-896b-4c76973373e6")
+
+        val stateChar = BluetoothGattCharacteristic(
+            stateUuid,
+            BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
+            BluetoothGattCharacteristic.PERMISSION_WRITE,
+        )
+        val identChar = BluetoothGattCharacteristic(
+            identUuid,
+            BluetoothGattCharacteristic.PROPERTY_READ,
+            BluetoothGattCharacteristic.PERMISSION_READ,
+        )
+        val l2capChar = BluetoothGattCharacteristic(
+            l2capUuid,
+            BluetoothGattCharacteristic.PROPERTY_READ,
+            BluetoothGattCharacteristic.PERMISSION_READ,
+        )
+
+        fun newServer(onConnected: () -> Unit = {}, errors: MutableList<Throwable>): GattServer =
+            GattServer(
+                context = context,
+                bluetoothManager = bluetoothManager,
+                serviceUuid = serviceUuid,
+                encodedEDeviceKeyBytes = null,
+                characteristicStateUuid = stateUuid,
+                characteristicClient2ServerUuid = c2sUuid,
+                characteristicServer2ClientUuid = s2cUuid,
+                characteristicIdentUuid = identUuid,
+                characteristicL2CAPUuid = l2capUuid,
+            ).apply {
+                listener = object : GattServer.Listener {
+                    override fun onPeerConnected() = onConnected()
+                    override fun onPeerDisconnected() {}
+                    override fun onMessageReceived(data: ByteArray) {}
+                    override fun onTransportSpecificSessionTermination() {}
+                    override fun onError(error: Throwable) {
+                        errors.add(error)
+                    }
+                }
+            }
+
+        // Null write on State -> error
+        run {
+            val errors = mutableListOf<Throwable>()
+            val server = newServer(errors = errors)
+            server.onCharacteristicWriteRequest(
+                device = remoteDevice,
+                requestId = 1,
+                characteristic = stateChar,
+                preparedWrite = false,
+                responseNeeded = false,
+                offset = 0,
+                value = null,
+            )
+            assertEquals(1, errors.size)
+        }
+
+        // Non-1-byte State write -> error
+        run {
+            val errors = mutableListOf<Throwable>()
+            val server = newServer(errors = errors)
+            server.onCharacteristicWriteRequest(
+                device = remoteDevice,
+                requestId = 1,
+                characteristic = stateChar,
+                preparedWrite = false,
+                responseNeeded = false,
+                offset = 0,
+                value = byteArrayOf(0x01, 0x02),
+            )
+            assertEquals(1, errors.size)
+        }
+
+        // 0x02 before connect -> error
+        run {
+            val errors = mutableListOf<Throwable>()
+            val server = newServer(errors = errors)
+            server.onCharacteristicWriteRequest(
+                device = remoteDevice,
+                requestId = 1,
+                characteristic = stateChar,
+                preparedWrite = false,
+                responseNeeded = false,
+                offset = 0,
+                value = byteArrayOf(0x02),
+            )
+            assertEquals(1, errors.size)
+        }
+
+        // Duplicate 0x01 State write ignored (only one onPeerConnected)
+        run {
+            var connectedCount = 0
+            val errors = mutableListOf<Throwable>()
+            val server = newServer(onConnected = { connectedCount += 1 }, errors = errors)
+            server.onCharacteristicWriteRequest(
+                device = remoteDevice,
+                requestId = 1,
+                characteristic = stateChar,
+                preparedWrite = false,
+                responseNeeded = false,
+                offset = 0,
+                value = byteArrayOf(0x01),
+            )
+            server.onCharacteristicWriteRequest(
+                device = remoteDevice,
+                requestId = 2,
+                characteristic = stateChar,
+                preparedWrite = false,
+                responseNeeded = false,
+                offset = 0,
+                value = byteArrayOf(0x01),
+            )
+            assertEquals(1, connectedCount)
+            assertTrue(errors.isEmpty())
+        }
+
+        // GattClient null value on State / Ident / L2CAP and oversized L2CAP PSM
+        fun newClient(errors: MutableList<Throwable>): GattClient =
+            GattClient(
+                context = context,
+                serviceUuid = serviceUuid,
+                encodedEDeviceKeyBytes = byteArrayOf(1, 2, 3),
+                characteristicStateUuid = stateUuid,
+                characteristicClient2ServerUuid = c2sUuid,
+                characteristicServer2ClientUuid = s2cUuid,
+                characteristicIdentUuid = identUuid,
+                characteristicL2CAPUuid = l2capUuid,
+            ).apply {
+                listener = object : GattClient.Listener {
+                    override fun onPeerConnected() {}
+                    override fun onPeerDisconnected() {}
+                    override fun onMessageReceived(data: ByteArray) {}
+                    override fun onTransportSpecificSessionTermination() {}
+                    override fun onError(error: Throwable) {
+                        errors.add(error)
+                    }
+                }
+            }
+
+        run {
+            val errors = mutableListOf<Throwable>()
+            val client = newClient(errors)
+            val gatt = remoteDevice.connectGatt(context, false, client)
+            stateChar.value = null
+            client.onCharacteristicChanged(gatt, stateChar)
+            assertEquals(1, errors.size)
+            gatt.close()
+        }
+
+        run {
+            val errors = mutableListOf<Throwable>()
+            val client = newClient(errors)
+            val gatt = remoteDevice.connectGatt(context, false, client)
+            identChar.value = null
+            client.onCharacteristicRead(gatt, identChar, 0)
+            assertEquals(1, errors.size)
+            gatt.close()
+        }
+
+        // Non-null ident mismatch when identValue is still unset
+        run {
+            val errors = mutableListOf<Throwable>()
+            val client = newClient(errors)
+            val gatt = remoteDevice.connectGatt(context, false, client)
+            identChar.value = byteArrayOf(0x01, 0x02)
+            client.onCharacteristicRead(gatt, identChar, 0)
+            assertEquals(1, errors.size)
+            gatt.close()
+        }
+
+        run {
+            val errors = mutableListOf<Throwable>()
+            val client = newClient(errors)
+            val gatt = remoteDevice.connectGatt(context, false, client)
+            val identField = GattClient::class.java.getDeclaredField("identValue").apply {
+                isAccessible = true
+            }
+            identField.set(client, byteArrayOf(0x0A, 0x0B))
+            identChar.value = null
+            client.onCharacteristicRead(gatt, identChar, 0)
+            assertEquals(1, errors.size)
+            gatt.close()
+        }
+
+        for (badPsm in listOf<ByteArray?>(
+            null,
+            ByteArray(0),
+            ByteArray(5),
+            byteArrayOf(0x00, 0x00),
+            byteArrayOf(0xFF.toByte(), 0x00, 0x00, 0x01),
+        )) {
+            val errors = mutableListOf<Throwable>()
+            val client = newClient(errors)
+            val gatt = remoteDevice.connectGatt(context, false, client)
+            val field = GattClient::class.java.getDeclaredField("usingL2CAP").apply {
+                isAccessible = true
+            }
+            field.setBoolean(client, true)
+            l2capChar.value = badPsm
+            client.onCharacteristicRead(gatt, l2capChar, 0)
+            assertEquals(1, errors.size)
+            gatt.close()
+        }
+    }
+
+    @Test
+    fun testExtractFromDo53BoundsAndPositiveControl() {
+        val context = RuntimeEnvironment.getApplication()
+        val transport = DataTransportNfc(
+            context = context,
+            role = DataTransport.Role.MDOC,
+            connectionMethod = MdocConnectionMethodNfc(0xffff, 0x10000),
+            options = DataTransportOptions.Builder().build(),
+        )
+
+        // Positive control
+        assertArrayEquals(
+            byteArrayOf(0x11, 0x22, 0x33),
+            transport.extractFromDo53(byteArrayOf(0x53, 0x03, 0x11, 0x22, 0x33)),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x44),
+            transport.extractFromDo53(byteArrayOf(0x53, 0x81.toByte(), 0x01, 0x44)),
+        )
+
+        // Truncated BER-TLV lengths must return null cleanly (no ArrayIndexOutOfBoundsException)
+        assertNull(transport.extractFromDo53(byteArrayOf(0x53, 0x81.toByte())))
+        assertNull(transport.extractFromDo53(byteArrayOf(0x53, 0x82.toByte(), 0x01)))
+        assertNull(transport.extractFromDo53(byteArrayOf(0x53, 0x83.toByte(), 0x01, 0x02)))
+        transport.close()
+    }
+
+    @Test
+    fun testL2capReadFromInputStreamPrematureEofReportsError() {
+        val context = RuntimeEnvironment.getApplication()
+
+        // Positive control (valid 3-byte frame then clean EOF)
+        val validFrame = ByteArrayOutputStream().apply {
+            write(byteArrayOf(0x00, 0x00, 0x00, 0x03, 0x0A, 0x0B, 0x0C))
+        }.toByteArray()
+
+        // Truncated frame: declares 10 bytes, stream ends after 2 bytes
+        val truncatedFrame = byteArrayOf(0x00, 0x00, 0x00, 0x0A, 0x01, 0x02)
+
+        run {
+            val serverMessages = mutableListOf<ByteArray>()
+            val serverErrors = mutableListOf<Throwable>()
+            var disconnected = false
+            val server = L2CAPServer(
+                object : L2CAPServer.Listener {
+                    override fun onPeerConnected() {}
+                    override fun onPeerDisconnected() {
+                        disconnected = true
+                    }
+                    override fun onMessageReceived(data: ByteArray) {
+                        serverMessages.add(data)
+                    }
+                    override fun onError(error: Throwable) {
+                        serverErrors.add(error)
+                    }
+                }
+            )
+            server.readFromInputStream(ByteArrayInputStream(validFrame))
+            assertEquals(1, serverMessages.size)
+            assertArrayEquals(byteArrayOf(0x0A, 0x0B, 0x0C), serverMessages[0])
+            assertTrue(disconnected)
+            assertTrue(serverErrors.isEmpty())
+
+            server.readFromInputStream(ByteArrayInputStream(truncatedFrame))
+            assertEquals(1, serverErrors.size)
+            assertTrue(serverErrors[0] is IllegalStateException)
+        }
+
+        run {
+            val clientMessages = mutableListOf<ByteArray>()
+            val clientErrors = mutableListOf<Throwable>()
+            var disconnected = false
+            val client = L2CAPClient(
+                context,
+                object : L2CAPClient.Listener {
+                    override fun onPeerConnected() {}
+                    override fun onPeerDisconnected() {
+                        disconnected = true
+                    }
+                    override fun onMessageReceived(data: ByteArray) {
+                        clientMessages.add(data)
+                    }
+                    override fun onError(error: Throwable) {
+                        clientErrors.add(error)
+                    }
+                },
+            )
+            client.readFromInputStream(ByteArrayInputStream(validFrame))
+            assertEquals(1, clientMessages.size)
+            assertArrayEquals(byteArrayOf(0x0A, 0x0B, 0x0C), clientMessages[0])
+            assertTrue(disconnected)
+            assertTrue(clientErrors.isEmpty())
+
+            client.readFromInputStream(ByteArrayInputStream(truncatedFrame))
+            assertEquals(1, clientErrors.size)
+            assertTrue(clientErrors[0] is IllegalStateException)
+        }
+    }
+
+    @Test
+    fun testWifiAwareFromNdefRecordBoundsAndNfcEngagementMalformedCarrier() {
+        val context = RuntimeEnvironment.getApplication()
+
+        // Positive control for DataTransportWifiAware.fromNdefRecord
+        val passphrase = "secret".toByteArray(Charsets.UTF_8)
+        val validWifiAwarePayload = byteArrayOf((1 + passphrase.size).toByte(), 0x03) + passphrase
+        val validRecord = NdefRecord(
+            NdefRecord.TNF_MIME_MEDIA,
+            "application/vnd.wfa.nan".toByteArray(),
+            "W".toByteArray(),
+            validWifiAwarePayload,
+        )
+        val parsed = DataTransportWifiAware.fromNdefRecord(validRecord, true)
+        assertNotNull(parsed)
+        assertEquals("secret", parsed!!.passphraseInfoPassphrase)
+
+        // Truncated LTV payloads must return null cleanly without BufferUnderflowException
+        for (badPayload in listOf(
+            byteArrayOf(0x05, 0x03, 0x41),
+            byteArrayOf(0x80.toByte(), 0x03),
+            byteArrayOf(0x01),
+        )) {
+            val badRecord = NdefRecord(
+                NdefRecord.TNF_MIME_MEDIA,
+                "application/vnd.wfa.nan".toByteArray(),
+                "W".toByteArray(),
+                badPayload,
+            )
+            assertNull(DataTransportWifiAware.fromNdefRecord(badRecord, true))
+        }
+
+        // NfcEngagementHelper must handle malformed carrier record in Handover Request cleanly
+        val directExecutor = Executor { runnable -> runnable.run() }
+        val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256).publicKey
+        val helper = NfcEngagementHelper.Builder(
+            context,
+            eDeviceKey,
+            DataTransportOptions.Builder().build(),
+            object : NfcEngagementHelper.Listener {
+                override fun onTwoWayEngagementDetected() {}
+                override fun onHandoverSelectMessageSent() {}
+                override fun onDeviceConnecting() {}
+                override fun onDeviceConnected(transport: DataTransport) {}
+                override fun onError(error: Throwable) {}
+            },
+            directExecutor,
+        )
+            .useNegotiatedHandover()
+            .build()
+        helper.testingDoNotStartTransports()
+
+        assertArrayEquals(
+            NfcUtil.STATUS_WORD_OK,
+            helper.nfcProcessCommandApdu(
+                NfcUtil.createApduApplicationSelect(NfcUtil.AID_FOR_TYPE_4_TAG_NDEF_APPLICATION)
+            ),
+        )
+        assertArrayEquals(
+            NfcUtil.STATUS_WORD_OK,
+            helper.nfcProcessCommandApdu(NfcUtil.createApduSelectFile(NfcUtil.NDEF_FILE_ID)),
+        )
+        val serviceSelect = NfcUtil.createNdefMessageServiceSelect("urn:nfc:sn:handover")
+        assertArrayEquals(
+            NfcUtil.STATUS_WORD_OK,
+            helper.nfcProcessCommandApdu(
+                NfcUtil.createApduUpdateBinary(
+                    0,
+                    byteArrayOf((serviceSelect.size ushr 8).toByte(), (serviceSelect.size and 0xff).toByte()) +
+                        serviceSelect,
+                )
+            ),
+        )
+
+        val malformedHrNdef = NdefMessage(
+            arrayOf(
+                NdefRecord(NdefRecord.TNF_WELL_KNOWN, "Hr".toByteArray(), null, byteArrayOf(0x15)),
+                NdefRecord(
+                    NdefRecord.TNF_MIME_MEDIA,
+                    "application/vnd.android.ic.dmr".toByteArray(),
+                    "1".toByteArray(),
+                    byteArrayOf(0xFF.toByte()),
+                ),
+            )
+        ).toByteArray()
+        val response = helper.nfcProcessCommandApdu(
+            NfcUtil.createApduUpdateBinary(
+                0,
+                byteArrayOf((malformedHrNdef.size ushr 8).toByte(), (malformedHrNdef.size and 0xff).toByte()) +
+                    malformedHrNdef,
+            )
+        )
+        assertArrayEquals(NfcUtil.STATUS_WORD_WRONG_PARAMETERS, response)
+        helper.close()
+    }
+
+    @Test
+    fun testGattServerReadRequestGuardsAndNfcEnvelopeLeBounds() {
+        val context = RuntimeEnvironment.getApplication()
+        val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        val remoteDevice = bluetoothManager.adapter.getRemoteDevice("00:11:22:33:44:55")
+
+        val serviceUuid = UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb")
+        val stateUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val c2sUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val s2cUuid = UUID.fromString("00000003-a123-48ce-896b-4c76973373e6")
+        val identUuid = UUID.fromString("00000008-a123-48ce-896b-4c76973373e6")
+        val l2capUuid = UUID.fromString("0000000a-a123-48ce-896b-4c76973373e6")
+
+        val identChar = BluetoothGattCharacteristic(
+            identUuid,
+            BluetoothGattCharacteristic.PROPERTY_READ,
+            BluetoothGattCharacteristic.PERMISSION_READ,
+        )
+        val l2capChar = BluetoothGattCharacteristic(
+            l2capUuid,
+            BluetoothGattCharacteristic.PROPERTY_READ,
+            BluetoothGattCharacteristic.PERMISSION_READ,
+        )
+
+        val gattErrors = mutableListOf<Throwable>()
+        val server = GattServer(
+            context = context,
+            bluetoothManager = bluetoothManager,
+            serviceUuid = serviceUuid,
+            encodedEDeviceKeyBytes = null,
+            characteristicStateUuid = stateUuid,
+            characteristicClient2ServerUuid = c2sUuid,
+            characteristicServer2ClientUuid = s2cUuid,
+            characteristicIdentUuid = identUuid,
+            characteristicL2CAPUuid = l2capUuid,
+        ).apply {
+            listener = object : GattServer.Listener {
+                override fun onPeerConnected() {}
+                override fun onPeerDisconnected() {}
+                override fun onMessageReceived(data: ByteArray) {}
+                override fun onTransportSpecificSessionTermination() {}
+                override fun onError(error: Throwable) {
+                    gattErrors.add(error)
+                }
+            }
+        }
+
+        // With gattServer == null, ident and L2CAP read requests must not throw NPE
+        server.onCharacteristicReadRequest(remoteDevice, 1, 0, identChar)
+        server.onCharacteristicReadRequest(remoteDevice, 2, 0, l2capChar)
+        assertTrue(gattErrors.isEmpty())
+
+        // With inhibitCallbacks == true, callbacks must remain suppressed
+        val inhibitField = GattServer::class.java.getDeclaredField("inhibitCallbacks").apply {
+            isAccessible = true
+        }
+        inhibitField.setBoolean(server, true)
+        server.onCharacteristicReadRequest(remoteDevice, 3, 0, identChar)
+        assertTrue(gattErrors.isEmpty())
+
+        // DataTransportNfc.handleEnvelope: final ENVELOPE without Le (le == 0) must be rejected
+        val directExecutor = Executor { runnable -> runnable.run() }
+        run {
+            val nfcTransport = DataTransportNfc(
+                context = context,
+                role = DataTransport.Role.MDOC,
+                connectionMethod = MdocConnectionMethodNfc(0xffff, 0x10000),
+                options = DataTransportOptions.Builder().build(),
+            )
+            val errors = mutableListOf<Throwable>()
+            nfcTransport.setListener(
+                object : DataTransport.Listener {
+                    override fun onConnecting() {}
+                    override fun onConnected() {}
+                    override fun onDisconnected() {}
+                    override fun onMessageReceived() {}
+                    override fun onTransportSpecificSessionTermination() {}
+                    override fun onError(error: Throwable) {
+                        errors.add(error)
+                    }
+                },
+                directExecutor,
+            )
+
+            val missingLeApdu = byteArrayOf(
+                0x00,
+                0xC3.toByte(),
+                0x00,
+                0x00,
+                0x04,
+                0x53,
+                0x02,
+                0xAA.toByte(),
+                0xBB.toByte(),
+            )
+            val sw = nfcTransport.handleEnvelope(missingLeApdu)
+            assertArrayEquals(NfcUtil.STATUS_WORD_WRONG_LENGTH, sw)
+            assertEquals(1, errors.size)
+            assertEquals(-1, nfcTransport.listenerLeReceived)
+            assertNull(nfcTransport.getMessage())
+            nfcTransport.close()
+        }
+
+        // Positive control: final ENVELOPE with trailing Le=0x00 (le == 256)
+        run {
+            val nfcTransport = DataTransportNfc(
+                context = context,
+                role = DataTransport.Role.MDOC,
+                connectionMethod = MdocConnectionMethodNfc(0xffff, 0x10000),
+                options = DataTransportOptions.Builder().build(),
+            )
+            val errors = mutableListOf<Throwable>()
+            var receivedCount = 0
+            nfcTransport.setListener(
+                object : DataTransport.Listener {
+                    override fun onConnecting() {}
+                    override fun onConnected() {}
+                    override fun onDisconnected() {}
+                    override fun onMessageReceived() {
+                        receivedCount += 1
+                    }
+                    override fun onTransportSpecificSessionTermination() {}
+                    override fun onError(error: Throwable) {
+                        errors.add(error)
+                    }
+                },
+                directExecutor,
+            )
+
+            val validLeApdu = byteArrayOf(
+                0x00,
+                0xC3.toByte(),
+                0x00,
+                0x00,
+                0x04,
+                0x53,
+                0x02,
+                0xAA.toByte(),
+                0xBB.toByte(),
+                0x00,
+            )
+            val sw = nfcTransport.handleEnvelope(validLeApdu)
+            assertNull(sw)
+            assertTrue(errors.isEmpty())
+            assertEquals(256, nfcTransport.listenerLeReceived)
+            assertEquals(1, receivedCount)
+            assertArrayEquals(byteArrayOf(0xAA.toByte(), 0xBB.toByte()), nfcTransport.getMessage())
+            nfcTransport.close()
+        }
+    }
 }
+

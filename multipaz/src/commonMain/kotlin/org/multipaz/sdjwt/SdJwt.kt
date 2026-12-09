@@ -24,6 +24,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
+import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.SignatureVerificationException
@@ -985,21 +986,42 @@ class SdJwt private constructor(
      * @param nonce the nonce, obtained from the verifier.
      * @param audience the audience, obtained from the verifier.
      * @param creationTime the time the presentation was made.
-     * @param additionalClaimBuilderAction builder block to add extra claims into SD-JWT+KB body
+     * @param kbJwtAlgorithmHeader optional explicit JOSE `alg` header override for the Key Binding
+     *   JWT, or `null` to use the signing key's default JOSE algorithm.
+     * @param additionalClaimBuilderAction builder block to add extra claims into SD-JWT+KB body.
+     * @throws IllegalArgumentException if [signingKey] does not match `cnf` or if
+     *   [kbJwtAlgorithmHeader] is incompatible with [signingKey].
      */
     suspend fun present(
         signingKey: AsymmetricKey,
         nonce: String,
         audience: String,
         creationTime: Instant = Clock.System.now(),
+        kbJwtAlgorithmHeader: String? = null,
         additionalClaimBuilderAction: JsonObjectBuilder.() -> Unit = {}
     ): SdJwtKb {
         require(signingKey.publicKey == this.kbKey) {
             "Public part of signing key does not match key in `cnf` claim"
         }
+        if (kbJwtAlgorithmHeader != null) {
+            val pubKey = signingKey.publicKey
+            val isCompatible = if (pubKey is EcPublicKey && pubKey.curve.supportsSigning) {
+                kbJwtAlgorithmHeader == pubKey.curve.defaultSigningAlgorithmFullySpecified.joseAlgorithmIdentifier ||
+                    kbJwtAlgorithmHeader == pubKey.curve.defaultSigningAlgorithm.joseAlgorithmIdentifier
+            } else {
+                signingKey.algorithm.isSigning &&
+                    kbJwtAlgorithmHeader == signingKey.algorithm.joseAlgorithmIdentifier
+            }
+            require(isCompatible) {
+                "kbJwtAlgorithmHeader '$kbJwtAlgorithmHeader' is incompatible with signing key"
+            }
+        }
         val kbJwt = buildJwt(
             type = "kb+jwt",
             key = signingKey,
+            header = {
+                kbJwtAlgorithmHeader?.let { put("alg", it) }
+            },
             creationTime = creationTime
         ) {
             put("nonce", nonce)
@@ -2240,5 +2262,55 @@ private fun collectChildDisclosureHashes(
         }
         else -> {}
     }
+}
+
+private val ALLOWED_SD_JWT_VC_TYPES = setOf(
+    "dc+sd-jwt",
+    "vc+sd-jwt",
+    "application/dc+sd-jwt",
+    "application/vc+sd-jwt",
+)
+
+/**
+ * Validates the SD-JWT VC issuer JWT `typ` header and `x5c` certificate chain at [atTime].
+ *
+ * Enforces an SD-JWT VC `typ` header (`dc+sd-jwt`, `vc+sd-jwt`, `application/dc+sd-jwt`,
+ * or `application/vc+sd-jwt`), validates `x5c` certificate structure, signatures, chain
+ * constraints, and validity at [atTime], and ensures that when the leaf certificate specifies
+ * `keyUsage` it includes [X509KeyUsage.DIGITAL_SIGNATURE].
+ *
+ * Callers remain responsible for trust-anchor verification (e.g., via `TrustManagerInterface`),
+ * certificate/credential revocation checks, and profile-specific `iss`/SAN/`vct` policies.
+ */
+internal suspend fun validateSdJwtVcHeaderAndCertChain(
+    sdJwt: SdJwt,
+    atTime: Instant,
+): X509CertChain {
+    val typPrim = sdJwt.jwtHeader["typ"] as? JsonPrimitive
+    val typ = typPrim?.takeIf { it.isString }?.content?.lowercase()
+    if (typ == null || typ !in ALLOWED_SD_JWT_VC_TYPES) {
+        throw IllegalStateException(
+            "Invalid or missing SD-JWT VC 'typ' header '${sdJwt.jwtHeader["typ"]}'"
+        )
+    }
+    val issuerCertChain = sdJwt.x5c
+        ?: throw IllegalStateException("Issuer-signed key not in `x5c` in header")
+    val issuerLeafCert = issuerCertChain.certificates.firstOrNull()
+        ?: throw IllegalStateException("Empty `x5c` certificate chain in SD-JWT header")
+    try {
+        issuerCertChain.validate(validateAt = atTime)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw IllegalStateException("Issuer certificate chain validation failed: ${e.message}", e)
+    }
+    if (issuerLeafCert.keyUsage.isNotEmpty() &&
+        X509KeyUsage.DIGITAL_SIGNATURE !in issuerLeafCert.keyUsage
+    ) {
+        throw IllegalStateException(
+            "Issuer leaf certificate keyUsage does not include DIGITAL_SIGNATURE"
+        )
+    }
+    return issuerCertChain
 }
 

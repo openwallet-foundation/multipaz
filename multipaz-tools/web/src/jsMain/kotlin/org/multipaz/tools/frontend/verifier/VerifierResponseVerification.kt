@@ -4,6 +4,7 @@ package org.multipaz.tools.frontend.verifier
 
 import kotlinx.coroutines.CancellationException
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonArray
@@ -12,12 +13,15 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import org.multipaz.asn1.OID
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Simple
+import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.Uint
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
 import org.multipaz.documenttype.ISO_23220_5_CHV_1_DATA_ELEMENT
@@ -26,12 +30,19 @@ import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.request.DocRequest
 import org.multipaz.mdoc.request.ElementReference
 import org.multipaz.mdoc.response.DeviceResponse
+import org.multipaz.mdoc.response.EncryptedDocuments
 import org.multipaz.mdoc.response.EncryptedDocumentsPlaintext
 import org.multipaz.mdoc.response.MdocDocument
 import org.multipaz.mdoc.response.OtherDocument
+import org.multipaz.mdoc.zkp.ProofVerificationFailureException
+import org.multipaz.mdoc.zkp.ZkDocument
+import org.multipaz.mdoc.zkp.ZkSystemRepository
+import org.multipaz.mdoc.zkp.ZkSystemSpec
+import org.multipaz.mdoc.zkp.longfellow.LongfellowZkSystem
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.trustmanagement.TrustManagerInterface
+import org.multipaz.trustmanagement.TrustResult
 
 data class DecryptedEncryptedBlockOutcome(
     val index: Int,
@@ -75,6 +86,178 @@ internal fun validateAnnexAScheme(scheme: String): String? {
 internal fun isSafeReaderRootUrl(url: String): Boolean =
     READER_ROOT_URL_REGEX.matches(url.trim())
 
+private val defaultLongfellowZkSystem: LongfellowZkSystem by lazy {
+    LongfellowZkSystem().apply { addDefaultCircuits() }
+}
+
+internal fun defaultVerifierZkSystemRepository(): ZkSystemRepository =
+    ZkSystemRepository().add(defaultLongfellowZkSystem)
+
+internal fun resolveAllowedZkSpec(
+    zkDoc: ZkDocument,
+    deviceRequest: DeviceRequest?,
+    scopedDocRequestIds: List<Int>?,
+): ZkSystemSpec? {
+    if (deviceRequest == null) {
+        return null
+    }
+    val explicitIds = zkDoc.docRequestIds
+    if (explicitIds != null) {
+        if (explicitIds.isEmpty()) {
+            throw IllegalStateException("ZK document docRequestIds must not be empty")
+        }
+        if (explicitIds.distinct().size != explicitIds.size) {
+            throw IllegalStateException("Duplicate docRequestIds $explicitIds in ZK document")
+        }
+        val scopedSet = scopedDocRequestIds?.toSet()
+        val matchedSpecs = mutableListOf<ZkSystemSpec>()
+        for (id in explicitIds) {
+            if (scopedSet != null && id !in scopedSet) {
+                throw IllegalStateException(
+                    "ZK document references docRequestId #$id outside its encrypted block scope"
+                )
+            }
+            val req = deviceRequest.docRequests.getOrNull(id)
+                ?: throw IllegalStateException("ZK document references unknown DocRequest #$id")
+            val reqFormat = req.docRequestInfo?.docFormat ?: "mso_mdoc"
+            if (reqFormat !in listOf("mso_mdoc", "mso_mdoc_zk")) {
+                throw IllegalStateException(
+                    "DocRequest #$id expected format '$reqFormat', got ZK mdoc"
+                )
+            }
+            if (req.docType != zkDoc.documentData.docType) {
+                throw IllegalStateException(
+                    "DocRequest #$id expected docType '${req.docType}', got '${zkDoc.documentData.docType}'"
+                )
+            }
+            val specs = req.docRequestInfo?.zkRequest?.systemSpecs.orEmpty().filter {
+                it.id == zkDoc.documentData.zkSystemSpecId
+            }
+            if (specs.isEmpty()) {
+                throw IllegalStateException(
+                    "ZK system '${zkDoc.documentData.zkSystemSpecId}' was not requested in DocRequest #$id"
+                )
+            }
+            matchedSpecs += specs
+        }
+        val distinctSpecs = matchedSpecs.distinctBy { Triple(it.id, it.system, it.params) }
+        if (distinctSpecs.size != 1) {
+            throw IllegalStateException(
+                "Conflicting ZK system specs for '${zkDoc.documentData.zkSystemSpecId}' across docRequestIds $explicitIds"
+            )
+        }
+        return distinctSpecs.single()
+    }
+
+    val candidateReqs = if (scopedDocRequestIds != null) {
+        scopedDocRequestIds.mapNotNull { deviceRequest.docRequests.getOrNull(it) }
+    } else {
+        deviceRequest.docRequests
+    }.filter { req ->
+        req.docType == zkDoc.documentData.docType &&
+            (req.docRequestInfo?.docFormat ?: "mso_mdoc") in listOf("mso_mdoc", "mso_mdoc_zk") &&
+            req.docRequestInfo?.zkRequest?.systemSpecs?.any {
+                it.id == zkDoc.documentData.zkSystemSpecId
+            } == true
+    }
+    val distinctSpecs = candidateReqs
+        .flatMap { it.docRequestInfo?.zkRequest?.systemSpecs.orEmpty() }
+        .filter { it.id == zkDoc.documentData.zkSystemSpecId }
+        .distinctBy { Triple(it.id, it.system, it.params) }
+    if (distinctSpecs.isEmpty()) {
+        throw IllegalStateException(
+            "ZK system '${zkDoc.documentData.zkSystemSpecId}' was not requested in zkRequest."
+        )
+    }
+    if (distinctSpecs.size > 1) {
+        throw IllegalStateException(
+            "Conflicting ZK system specs for '${zkDoc.documentData.zkSystemSpecId}' across matching DocRequests."
+        )
+    }
+    return distinctSpecs.single()
+}
+
+internal suspend fun verifyZkDocument(
+    zkDoc: ZkDocument,
+    effectiveSessionTranscript: DataItem,
+    requestedSpec: ZkSystemSpec?,
+    zkSystemRepository: ZkSystemRepository,
+    atTime: Instant,
+) {
+    LongfellowZkSystem.initialize()
+
+    if (zkDoc.documentData.deviceSigned.isNotEmpty()) {
+        throw ProofVerificationFailureException(
+            "Longfellow ZK proofs do not support deviceSigned data elements."
+        )
+    }
+    if ((atTime - zkDoc.documentData.timestamp).absoluteValue > 5.minutes) {
+        throw ProofVerificationFailureException(
+            "ZK document timestamp ${zkDoc.documentData.timestamp} is outside allowed 5m drift from $atTime"
+        )
+    }
+    val msoX5chain = zkDoc.documentData.msoX5chain
+        ?: throw IllegalStateException("Expected x5chain for the issuer")
+    if (msoX5chain.certificates.isEmpty()) {
+        throw IllegalStateException("ZK document msoX5chain must not be empty")
+    }
+    try {
+        msoX5chain.validate(validateValidity = false, validateCaValidity = false)
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        throw IllegalStateException("ZK document msoX5chain validation failed", e)
+    }
+    val dsCert = msoX5chain.certificates.first()
+    if (X509KeyUsage.DIGITAL_SIGNATURE !in dsCert.keyUsage) {
+        throw IllegalStateException(
+            "DS certificate in ZK document does not have digitalSignature key usage"
+        )
+    }
+    if (zkDoc.documentData.docType == "org.iso.18013.5.1.mDL") {
+        if (OID.ISO_18013_5_MDL_DS.oid !in dsCert.extendedKeyUsage) {
+            throw IllegalStateException(
+                "mDL DS certificate in ZK document is missing mDL DS Extended Key Usage"
+            )
+        }
+        val mdlElements = zkDoc.documentData.issuerSigned["org.iso.18013.5.1"].orEmpty() +
+            zkDoc.documentData.deviceSigned["org.iso.18013.5.1"].orEmpty()
+        mdlElements["issuing_country"]?.let { countryItem ->
+            val issuingCountry = (countryItem as? Tstr)?.value
+                ?: throw IllegalStateException("mDL issuing_country must be a text string")
+            if (dsCert.subject.countryName == null || issuingCountry != dsCert.subject.countryName) {
+                throw IllegalStateException(
+                    "mDL issuing_country '$issuingCountry' does not match DS certificate countryName '${dsCert.subject.countryName}'"
+                )
+            }
+        }
+        mdlElements["issuing_jurisdiction"]?.let { jurisdictionItem ->
+            val issuingJurisdiction = (jurisdictionItem as? Tstr)?.value
+                ?: throw IllegalStateException("mDL issuing_jurisdiction must be a text string")
+            val dsState = dsCert.subject.stateOrProvinceName
+            if (dsState != null && issuingJurisdiction != dsState) {
+                throw IllegalStateException(
+                    "mDL issuing_jurisdiction '$issuingJurisdiction' does not match DS certificate stateOrProvinceName '$dsState'"
+                )
+            }
+        }
+    }
+
+    val zkSystemSpec = requestedSpec
+        ?: zkSystemRepository.getAllZkSystemSpecs().find { it.id == zkDoc.documentData.zkSystemSpecId }
+        ?: throw IllegalStateException(
+            "Zk System '${zkDoc.documentData.zkSystemSpecId}' was not found."
+        )
+    val zkSystem = zkSystemRepository.lookup(zkSystemSpec.system)
+        ?: throw IllegalStateException("Zk System '${zkSystemSpec.system}' was not found.")
+    zkSystem.verifyProof(
+        zkDocument = zkDoc,
+        zkSystemSpec = zkSystemSpec,
+        sessionTranscript = effectiveSessionTranscript,
+        atTime = atTime,
+        maxTimestampDrift = 5.minutes,
+    )
+}
+
 internal suspend fun evaluateDeviceResponseVerification(
     devResp: DeviceResponse,
     sessionTranscript: DataItem,
@@ -85,6 +268,7 @@ internal suspend fun evaluateDeviceResponseVerification(
     trustManager: TrustManagerInterface?,
     trustEntriesCount: Int,
     atTime: Instant = Clock.System.now(),
+    zkSystemRepository: ZkSystemRepository = defaultVerifierZkSystemRepository(),
 ): EvaluatedResponseVerification {
     val errors = mutableListOf<String>()
 
@@ -144,6 +328,37 @@ internal suspend fun evaluateDeviceResponseVerification(
                     documentTypeRepository = documentTypeRepository,
                     atTime = atTime,
                 )
+                if (pt.zkDocuments.isNotEmpty()) {
+                    val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
+                        originalSessionTranscript = sessionTranscript,
+                        encryptionParameters = encParams,
+                    )
+                    pt.zkDocuments.forEachIndexed { zkIdx, zkDoc ->
+                        try {
+                            val requestedSpec = resolveAllowedZkSpec(
+                                zkDoc = zkDoc,
+                                deviceRequest = deviceRequest,
+                                scopedDocRequestIds = block.docRequestIds,
+                            )
+                            verifyZkDocument(
+                                zkDoc = zkDoc,
+                                effectiveSessionTranscript = encSessionTranscript,
+                                requestedSpec = requestedSpec,
+                                zkSystemRepository = zkSystemRepository,
+                                atTime = atTime,
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Error) {
+                            throw e
+                        } catch (e: Throwable) {
+                            throw IllegalStateException(
+                                "ZK document #${zkIdx + 1} verification failed: ${e.message ?: e}",
+                                e,
+                            )
+                        }
+                    }
+                }
                 decryptedBlocks += DecryptedEncryptedBlockOutcome(
                     index = idx,
                     docRequestIds = block.docRequestIds,
@@ -167,11 +382,31 @@ internal suspend fun evaluateDeviceResponseVerification(
         }
     }
 
-    val totalZkDocs = devResp.zkDocuments.size + decryptedBlocks.sumOf { it.plaintext?.zkDocuments?.size ?: 0 }
-    val zkpUnverified = totalZkDocs > 0
-    if (zkpUnverified) {
-        errors += "Zero-Knowledge Proof verification is not supported in this web verifier " +
-            "($totalZkDocs ZkDocument(s) unverified)"
+    var hasZkVerifyFailure = false
+    val verifiedClearZkDocs = mutableListOf<ZkDocument>()
+    devResp.zkDocuments.forEachIndexed { idx, zkDoc ->
+        try {
+            val requestedSpec = resolveAllowedZkSpec(
+                zkDoc = zkDoc,
+                deviceRequest = deviceRequest,
+                scopedDocRequestIds = null,
+            )
+            verifyZkDocument(
+                zkDoc = zkDoc,
+                effectiveSessionTranscript = sessionTranscript,
+                requestedSpec = requestedSpec,
+                zkSystemRepository = zkSystemRepository,
+                atTime = atTime,
+            )
+            verifiedClearZkDocs += zkDoc
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Error) {
+            throw e
+        } catch (e: Throwable) {
+            hasZkVerifyFailure = true
+            errors += "ZK document #${idx + 1} verification failed: ${e.message ?: e}"
+        }
     }
 
     val clearDocs = try {
@@ -182,11 +417,13 @@ internal suspend fun evaluateDeviceResponseVerification(
     val clearOthers = devResp.otherDocuments
     val decryptedDocs = decryptedBlocks.filter { it.error == null }.flatMap { it.plaintext?.documents ?: emptyList() }
     val decryptedOthers = decryptedBlocks.filter { it.error == null }.flatMap { it.plaintext?.otherDocuments ?: emptyList() }
+    val decryptedZkDocs = decryptedBlocks.filter { it.error == null }.flatMap { it.plaintext?.zkDocuments ?: emptyList() }
     val allVerifiedMdocs = clearDocs + decryptedDocs
     val allVerifiedOthers = clearOthers + decryptedOthers
-    val totalVerifiedNonZkDocs = allVerifiedMdocs.size + allVerifiedOthers.size
+    val allVerifiedZkDocs = verifiedClearZkDocs + decryptedZkDocs
+    val totalVerifiedDocs = allVerifiedMdocs.size + allVerifiedOthers.size + allVerifiedZkDocs.size
 
-    if (totalVerifiedNonZkDocs == 0 && totalZkDocs == 0) {
+    if (totalVerifiedDocs == 0 && !hasZkVerifyFailure && decryptedBlocks.none { it.error != null }) {
         errors += "Response contains no documents"
     }
     if (devResp.documentErrors.isNotEmpty()) {
@@ -194,12 +431,13 @@ internal suspend fun evaluateDeviceResponseVerification(
     }
 
     var hasDirectDocViolation = false
-    if (deviceRequest != null && coreVerifyError == null && devResp.status == DeviceResponse.STATUS_OK) {
+    if (deviceRequest != null && coreVerifyError == null && !hasZkVerifyFailure && devResp.status == DeviceResponse.STATUS_OK) {
         val satisfaction = checkDeviceRequestSatisfaction(
             deviceRequest = deviceRequest,
             documentTypeRepository = documentTypeRepository,
             clearMdocs = clearDocs,
             clearOthers = clearOthers,
+            clearZkDocs = verifiedClearZkDocs,
             decryptedBlocks = decryptedBlocks,
         )
         errors += satisfaction.errors
@@ -212,19 +450,12 @@ internal suspend fun evaluateDeviceResponseVerification(
     val verificationStatus = when {
         errors.isEmpty() -> "verified"
         coreVerifyError == null &&
-            devResp.status == DeviceResponse.STATUS_OK &&
-            devResp.documentErrors.isEmpty() &&
-            zkpUnverified &&
-            !hasAnyEncFailure &&
-            !hasDirectDocViolation &&
-            totalVerifiedNonZkDocs > 0 &&
-            errors.size == 1 -> "unverified"
-        coreVerifyError == null &&
+            !hasZkVerifyFailure &&
             devResp.status == DeviceResponse.STATUS_OK &&
             devResp.documentErrors.isEmpty() &&
             hasAnyEncFailure &&
             !hasDirectDocViolation &&
-            (clearDocs.isNotEmpty() || clearOthers.isNotEmpty() || hasAnyEncSuccess) -> "partial"
+            (clearDocs.isNotEmpty() || clearOthers.isNotEmpty() || verifiedClearZkDocs.isNotEmpty() || hasAnyEncSuccess) -> "partial"
         else -> "failed"
     }
 
@@ -236,6 +467,7 @@ internal suspend fun evaluateDeviceResponseVerification(
         evaluateTrustedIssuers(
             mdocs = allVerifiedMdocs,
             others = allVerifiedOthers,
+            zkDocs = allVerifiedZkDocs,
             trustManager = trustManager,
             atTime = atTime,
         )
@@ -244,7 +476,7 @@ internal suspend fun evaluateDeviceResponseVerification(
     return EvaluatedResponseVerification(
         verificationError = errors.distinct().joinToString("; "),
         verificationStatus = verificationStatus,
-        zkpUnverified = zkpUnverified,
+        zkpUnverified = false,
         decryptedBlocks = decryptedBlocks,
         issuerTrustSummary = issuerTrustSummary,
     )
@@ -286,6 +518,7 @@ private suspend fun checkDeviceRequestSatisfaction(
     documentTypeRepository: DocumentTypeRepository?,
     clearMdocs: List<MdocDocument>,
     clearOthers: List<OtherDocument>,
+    clearZkDocs: List<ZkDocument>,
     decryptedBlocks: List<DecryptedEncryptedBlockOutcome>,
 ): RequestSatisfactionResult {
     if (deviceRequest.docRequests.isEmpty()) {
@@ -478,9 +711,113 @@ private suspend fun checkDeviceRequestSatisfaction(
         }
     }
 
+    fun evaluateZkDocsSatisfaction(
+        zkDocs: List<ZkDocument>,
+        isEncrypted: Boolean,
+        scopedDocRequestIds: List<Int>?,
+    ) {
+        val label = if (isEncrypted) "Encrypted" else "Clear"
+        for (zkDoc in zkDocs) {
+            val explicitIds = zkDoc.docRequestIds
+            val targetIds = explicitIds ?: if (scopedDocRequestIds != null) {
+                scopedDocRequestIds.filter { reqId ->
+                    val req = deviceRequest.docRequests.getOrNull(reqId) ?: return@filter false
+                    zkDocMatchesDocRequestCandidate(zkDoc, req)
+                }
+            } else {
+                findLegacyZkMatchingIds(deviceRequest, zkDoc)
+            }
+            if (targetIds.isEmpty()) {
+                errors += "$label ZkDocument (${zkDoc.documentData.docType}) does not match any requested ZK DocRequest"
+                hasDirectDocViolation = true
+                continue
+            }
+            var docMatchedCount = 0
+            val docSatisfiedIds = mutableSetOf<Int>()
+            for (reqId in targetIds) {
+                if (explicitIds != null || targetIds.size == 1) {
+                    targetedDocCount[reqId] = (targetedDocCount[reqId] ?: 0) + 1
+                }
+                val req = deviceRequest.docRequests.getOrNull(reqId)
+                if (req == null) {
+                    errors += "$label ZkDocument references unknown DocRequest #$reqId"
+                    hasDirectDocViolation = true
+                    continue
+                }
+                val expectedFormat = req.docRequestInfo?.docFormat ?: "mso_mdoc"
+                if (expectedFormat !in listOf("mso_mdoc", "mso_mdoc_zk")) {
+                    errors += "DocRequest #$reqId expected format '$expectedFormat', got ZK mdoc"
+                    hasDirectDocViolation = true
+                    continue
+                }
+                if (req.docType != zkDoc.documentData.docType) {
+                    errors += "DocRequest #$reqId expected docType '${req.docType}', got '${zkDoc.documentData.docType}'"
+                    hasDirectDocViolation = true
+                    continue
+                }
+                val zkSpecs = req.docRequestInfo?.zkRequest?.systemSpecs
+                if (zkSpecs == null || zkSpecs.none { it.id == zkDoc.documentData.zkSystemSpecId }) {
+                    errors += "DocRequest #$reqId does not allow ZK system spec '${zkDoc.documentData.zkSystemSpecId}'"
+                    hasDirectDocViolation = true
+                    continue
+                }
+                if (!isEncrypted && req.docRequestInfo?.docResponseEncryption != null) {
+                    errors += "DocRequest #$reqId required response encryption, " +
+                        "which cannot be satisfied by an unencrypted ZkDocument"
+                    hasDirectDocViolation = true
+                    continue
+                }
+                val hasTxData = req.docRequestInfo?.transactionData?.data?.isNotEmpty() == true ||
+                    req.nameSpaces[ISO_18013_TRANSACTION_DATA_NAMESPACE]?.isNotEmpty() == true
+                if (hasTxData && req.docRequestInfo?.alternativeDataElements.isNullOrEmpty()) {
+                    errors += "DocRequest #$reqId requested transaction data, which is not supported with ZkDocument"
+                    hasDirectDocViolation = true
+                    continue
+                }
+                if (!certChainMatchesIssuerIdentifiers(zkDoc.documentData.msoX5chain, req)) {
+                    errors += "ZkDocument certificate chain does not match DocRequest #$reqId issuerIdentifiers"
+                    hasDirectDocViolation = true
+                    continue
+                }
+                val missing = findMissingZkClaims(zkDoc, req)
+                if (missing.isEmpty()) {
+                    if (explicitIds == null && targetIds.size > 1) {
+                        targetedDocCount[reqId] = (targetedDocCount[reqId] ?: 0) + 1
+                    }
+                    satisfiedIds += reqId
+                    docMatchedCount++
+                    docSatisfiedIds += reqId
+                } else if (explicitIds != null || targetIds.size == 1) {
+                    errors += "DocRequest #$reqId (${req.docType}) missing requested data elements: " +
+                        missing.joinToString(", ")
+                    hasDirectDocViolation = true
+                }
+            }
+            if (explicitIds == null) {
+                recordLegacyUniqueSatisfiedSet(docSatisfiedIds)
+            }
+            if (explicitIds == null && docMatchedCount == 0 && targetIds.size > 1) {
+                errors += "$label ZkDocument (${zkDoc.documentData.docType}) did not satisfy all requested data elements " +
+                    "for any matching DocRequest"
+                hasDirectDocViolation = true
+            }
+        }
+    }
+
+    evaluateZkDocsSatisfaction(
+        zkDocs = clearZkDocs,
+        isEncrypted = false,
+        scopedDocRequestIds = null,
+    )
+
     for (block in decryptedBlocks) {
         val pt = block.plaintext ?: continue
         if (block.error != null) continue
+        evaluateZkDocsSatisfaction(
+            zkDocs = pt.zkDocuments,
+            isEncrypted = true,
+            scopedDocRequestIds = block.docRequestIds,
+        )
         for (doc in pt.documents) {
             val explicitIds = doc.docRequestIds
             val ids = explicitIds ?: block.docRequestIds.filter { reqId ->
@@ -722,6 +1059,17 @@ private suspend fun checkDeviceRequestSatisfaction(
     )
 }
 
+private fun zkDocMatchesDocRequestCandidate(zkDoc: ZkDocument, req: DocRequest): Boolean =
+    req.docType == zkDoc.documentData.docType &&
+        (req.docRequestInfo?.docFormat ?: "mso_mdoc") in listOf("mso_mdoc", "mso_mdoc_zk") &&
+        req.docRequestInfo?.zkRequest?.systemSpecs?.any { it.id == zkDoc.documentData.zkSystemSpecId } == true &&
+        certChainMatchesIssuerIdentifiers(zkDoc.documentData.msoX5chain, req)
+
+private fun findLegacyZkMatchingIds(deviceRequest: DeviceRequest, zkDoc: ZkDocument): List<Int> =
+    deviceRequest.docRequests.indices.filter { idx ->
+        zkDocMatchesDocRequestCandidate(zkDoc, deviceRequest.docRequests[idx])
+    }
+
 private fun findLegacyMdocMatchingIds(deviceRequest: DeviceRequest, doc: MdocDocument): List<Int> =
     deviceRequest.docRequests.indices.filter { idx ->
         val req = deviceRequest.docRequests[idx]
@@ -761,19 +1109,23 @@ private fun mdocHasElement(doc: MdocDocument, ns: String, elemId: String, reqId:
     }
 }
 
-private fun findMissingMdocClaims(doc: MdocDocument, req: DocRequest, reqId: Int): List<String> {
+private fun findMissingClaims(
+    req: DocRequest,
+    errorsByNs: Map<String, Map<String, Int>> = emptyMap(),
+    hasElement: (ns: String, elemId: String) -> Boolean,
+): List<String> {
     val missing = mutableListOf<String>()
     val altSets = req.docRequestInfo?.alternativeDataElements.orEmpty()
     for ((ns, elements) in req.nameSpaces) {
-        val errorsInNs = doc.errors[ns]
+        val errorsInNs = errorsByNs[ns]
         for (elemId in elements.keys) {
-            val presentDirect = mdocHasElement(doc, ns, elemId, reqId)
+            val presentDirect = hasElement(ns, elemId)
             val altSatisfied = altSets
                 .filter { it.requestedElement == ElementReference(ns, elemId) }
                 .any { altSpec ->
                     altSpec.alternativeElementSets.any { set ->
                         set.isNotEmpty() && set.all { ref ->
-                            mdocHasElement(doc, ref.namespace, ref.dataElement, reqId)
+                            hasElement(ref.namespace, ref.dataElement)
                         }
                     }
                 }
@@ -785,6 +1137,26 @@ private fun findMissingMdocClaims(doc: MdocDocument, req: DocRequest, reqId: Int
     }
     return missing
 }
+
+private fun findMissingMdocClaims(doc: MdocDocument, req: DocRequest, reqId: Int): List<String> =
+    findMissingClaims(req = req, errorsByNs = doc.errors) { ns, elemId ->
+        mdocHasElement(doc, ns, elemId, reqId)
+    }
+
+private fun zkHasElement(zkDoc: ZkDocument, ns: String, elemId: String): Boolean {
+    if (ns == ISO_18013_TRANSACTION_DATA_NAMESPACE) {
+        return false
+    }
+    if (ns == ISO_23220_5_CHV_1_NAMESPACE && elemId == ISO_23220_5_CHV_1_DATA_ELEMENT) {
+        return false
+    }
+    return zkDoc.documentData.issuerSigned[ns]?.containsKey(elemId) == true
+}
+
+private fun findMissingZkClaims(zkDoc: ZkDocument, req: DocRequest): List<String> =
+    findMissingClaims(req = req) { ns, elemId ->
+        zkHasElement(zkDoc, ns, elemId)
+    }
 
 private fun jsonPathMatches(current: JsonElement?, path: List<JsonElement>, index: Int): Boolean {
     if (index >= path.size) {
@@ -897,6 +1269,7 @@ private suspend fun parseSdJwtPresentationForMatch(
 private suspend fun evaluateTrustedIssuers(
     mdocs: List<MdocDocument>,
     others: List<OtherDocument>,
+    zkDocs: List<ZkDocument>,
     trustManager: TrustManagerInterface,
     atTime: Instant,
 ): String {
@@ -904,6 +1277,18 @@ private suspend fun evaluateTrustedIssuers(
     var trustedTestOnly = 0
     var untrusted = 0
     var remainingOtherBudget = DeviceResponse.DEFAULT_MAX_TOTAL_OTHER_DOCUMENTS_DECOMPRESSED_SIZE
+
+    fun recordOutcome(result: TrustResult?) {
+        if (result?.isTrusted == true) {
+            if (result.trustPoints.any { it.metadata.testOnly }) {
+                trustedTestOnly++
+            } else {
+                trustedNonTest++
+            }
+        } else {
+            untrusted++
+        }
+    }
 
     for (doc in mdocs) {
         val result = try {
@@ -919,15 +1304,29 @@ private suspend fun evaluateTrustedIssuers(
         } catch (_: Throwable) {
             null
         }
-        if (result?.isTrusted == true) {
-            if (result.trustPoints.any { it.metadata.testOnly }) {
-                trustedTestOnly++
-            } else {
-                trustedNonTest++
-            }
+        recordOutcome(result)
+    }
+
+    for (zkDoc in zkDocs) {
+        val chain = zkDoc.documentData.msoX5chain
+        val result = if (chain == null || chain.certificates.isEmpty()) {
+            null
         } else {
-            untrusted++
+            try {
+                trustManager.verify(
+                    chain = chain.certificates,
+                    atTime = atTime,
+                    docType = zkDoc.documentData.docType,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Error) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
         }
+        recordOutcome(result)
     }
 
     for (other in others) {
@@ -961,15 +1360,7 @@ private suspend fun evaluateTrustedIssuers(
         } catch (_: Throwable) {
             null
         }
-        if (result?.isTrusted == true) {
-            if (result.trustPoints.any { it.metadata.testOnly }) {
-                trustedTestOnly++
-            } else {
-                trustedNonTest++
-            }
-        } else {
-            untrusted++
-        }
+        recordOutcome(result)
     }
 
     val total = trustedNonTest + trustedTestOnly + untrusted

@@ -22,6 +22,7 @@ import android.text.format.Formatter
 import android.util.Log
 import android.util.Pair
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
+import kotlinx.coroutines.CancellationException
 import org.multipaz.util.Logger
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -79,6 +80,7 @@ class DataTransportUdp(
                         reportDisconnected()
                     }
                 } catch (e: Exception) {
+                    if (e is CancellationException) throw e
                     reportError(e)
                 }
             }
@@ -142,13 +144,18 @@ class DataTransportUdp(
         }
         val socketReaderThread: Thread = object : Thread() {
             override fun run() {
-                reportConnected()
-                setupWritingThread(socket!!)
-                val e = processMessagesFromSocket(socket!!, false)
-                if (e != null) {
+                try {
+                    reportConnected()
+                    setupWritingThread(socket!!)
+                    val e = processMessagesFromSocket(socket!!, false)
+                    if (e != null) {
+                        reportError(e)
+                    } else {
+                        reportDisconnected()
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
                     reportError(e)
-                } else {
-                    reportDisconnected()
                 }
             }
         }

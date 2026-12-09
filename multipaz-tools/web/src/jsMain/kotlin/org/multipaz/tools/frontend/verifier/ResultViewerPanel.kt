@@ -207,6 +207,28 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
         }
     }
 
+    suspend fun verifyTrustOrNull(
+        rt: VerifierRuntime?,
+        chain: X509CertChain?,
+        atTime: Instant,
+        docType: String,
+    ): TrustResult? {
+        if (chain == null || chain.certificates.isEmpty()) return null
+        return try {
+            rt?.trustManager?.verify(
+                chain = chain.certificates,
+                atTime = atTime,
+                docType = docType,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Error) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     suspend fun decryptEncBlock(
         encDoc: EncryptedDocuments,
         privKey: EcPrivateKey,
@@ -228,22 +250,49 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 documentTypeRepository = props.docTypeRepo,
                 atTime = atTime,
             )
-            val allowBlockTrust = canEvaluateTrust && plaintext.zkDocuments.isEmpty()
-            val mTrusts = if (allowBlockTrust) {
-                plaintext.documents.map { doc ->
+            if (plaintext.zkDocuments.isNotEmpty()) {
+                val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
+                    originalSessionTranscript = transcript,
+                    encryptionParameters = encParams,
+                )
+                val zkRepo = defaultVerifierZkSystemRepository()
+                plaintext.zkDocuments.forEachIndexed { zIdx, zkDoc ->
                     try {
-                        rt?.trustManager?.verify(
-                            chain = doc.issuerCertChain.certificates,
+                        val requestedSpec = resolveAllowedZkSpec(
+                            zkDoc = zkDoc,
+                            deviceRequest = res.deviceRequest,
+                            scopedDocRequestIds = encDoc.docRequestIds,
+                        )
+                        verifyZkDocument(
+                            zkDoc = zkDoc,
+                            effectiveSessionTranscript = encSessionTranscript,
+                            requestedSpec = requestedSpec,
+                            zkSystemRepository = zkRepo,
                             atTime = atTime,
-                            docType = doc.docType,
                         )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Error) {
                         throw e
-                    } catch (_: Throwable) {
-                        null
+                    } catch (e: Throwable) {
+                        throw IllegalStateException(
+                            "ZK document #${zIdx + 1} verification failed: ${e.message ?: e}",
+                            e,
+                        )
                     }
+                }
+            }
+            val allowBlockTrust = canEvaluateTrust
+            val mTrusts = if (allowBlockTrust) {
+                plaintext.documents.map { doc ->
+                    verifyTrustOrNull(rt, doc.issuerCertChain, atTime, doc.docType)
+                }
+            } else {
+                emptyList()
+            }
+            val zTrusts = if (allowBlockTrust) {
+                plaintext.zkDocuments.map { zkDoc ->
+                    verifyTrustOrNull(rt, zkDoc.documentData.msoX5chain, atTime, zkDoc.documentData.docType)
                 }
             } else {
                 emptyList()
@@ -263,7 +312,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             DecryptedEncState(
                 plaintext = plaintext,
                 mdocTrusts = mTrusts,
-                zkTrusts = emptyList(),
+                zkTrusts = zTrusts,
                 otherStates = oStates,
             ) to budget
         } catch (e: CancellationException) {
@@ -334,7 +383,22 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             if (!isActive || evalGenRef.current != gen) return@launch
             mdocTrusts = mMap
 
-            zkTrusts = emptyMap()
+            val zMap = linkedMapOf<Int, TrustResult>()
+            if (canEvaluateTrust) {
+                devResp.zkDocuments.forEachIndexed { idx, zkDoc ->
+                    if (!isActive || evalGenRef.current != gen) return@launch
+                    verifyTrustOrNull(
+                        rt = rt,
+                        chain = zkDoc.documentData.msoX5chain,
+                        atTime = evalAtTime,
+                        docType = zkDoc.documentData.docType,
+                    )?.let {
+                        zMap[idx] = it
+                    }
+                }
+            }
+            if (!isActive || evalGenRef.current != gen) return@launch
+            zkTrusts = zMap
 
             var remainingOtherBudget = DeviceResponse.DEFAULT_MAX_TOTAL_OTHER_DOCUMENTS_DECOMPRESSED_SIZE
             val oMap = linkedMapOf<Int, DecodedOtherDocState>()
@@ -361,19 +425,14 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                     if (pt != null) {
                         val mTrusts = if (canEvaluateTrust) {
                             pt.documents.map { doc ->
-                                try {
-                                    rt?.trustManager?.verify(
-                                        chain = doc.issuerCertChain.certificates,
-                                        atTime = evalAtTime,
-                                        docType = doc.docType,
-                                    )
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Error) {
-                                    throw e
-                                } catch (_: Throwable) {
-                                    null
-                                }
+                                verifyTrustOrNull(rt, doc.issuerCertChain, evalAtTime, doc.docType)
+                            }
+                        } else {
+                            emptyList()
+                        }
+                        val zTrusts = if (canEvaluateTrust) {
+                            pt.zkDocuments.map { zkDoc ->
+                                verifyTrustOrNull(rt, zkDoc.documentData.msoX5chain, evalAtTime, zkDoc.documentData.docType)
                             }
                         } else {
                             emptyList()
@@ -395,7 +454,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                             plaintext = pt,
                             error = outcome.error,
                             mdocTrusts = mTrusts,
-                            zkTrusts = emptyList(),
+                            zkTrusts = zTrusts,
                             otherStates = oStates,
                         )
                     } else if (outcome.error != null) {
@@ -1149,6 +1208,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
         trustResult: TrustResult?,
         hpkeDecryptedBadge: Boolean,
         cardKey: String,
+        claimsVerified: Boolean,
         checkTime: Instant,
     ) {
         val data = zkDoc.documentData
@@ -1156,46 +1216,77 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             key = cardKey
             css {
                 background = Color(VerifierColors.SLATE_800)
-                border = Border(1.px, LineStyle.solid, Color(VerifierColors.AMBER_500))
+                border = Border(1.px, LineStyle.solid, Color(if (claimsVerified) VerifierColors.SLATE_700 else VerifierColors.RED_400))
                 borderRadius = 12.px
                 padding = 16.px
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 10.px
             }
+            if (!claimsVerified) {
+                div {
+                    css {
+                        background = Color("#450a0a")
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.RED_400))
+                        borderRadius = 8.px
+                        padding = Padding(8.px, 12.px)
+                        fontSize = 12.px
+                        fontWeight = FontWeight.bold
+                        color = Color("#fecaca")
+                    }
+                    +"⚠ UNVERIFIED CLAIMS — Zero-Knowledge Proof verification failed or did not complete; treat this ZkDocument as unverified."
+                }
+            }
             div {
                 css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 8.px }
-                h4 {
-                    css { fontSize = 15.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.VIOLET_400) }
-                    +"ZK Document (${data.docType}) — Circuit: ${data.zkSystemSpecId}"
-                }
-                if (hpkeDecryptedBadge) {
-                    span {
-                        css {
-                            background = Color("#78350f")
-                            color = Color(VerifierColors.AMBER_400)
-                            padding = Padding(2.px, 7.px)
-                            borderRadius = 6.px
-                            fontSize = 10.px
-                            fontWeight = FontWeight.bold
+                div {
+                    css { display = Display.flex; alignItems = AlignItems.center; gap = 8.px; flexWrap = FlexWrap.wrap }
+                    h4 {
+                        css { fontSize = 15.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.VIOLET_400) }
+                        +"ZK Document (${data.docType}) — Circuit: ${data.zkSystemSpecId}"
+                    }
+                    zkDoc.docRequestIds?.let { ids ->
+                        span {
+                            css {
+                                background = Color("#312e81")
+                                color = Color("#c7d2fe")
+                                padding = Padding(2.px, 7.px)
+                                borderRadius = 6.px
+                                fontSize = 10.px
+                                fontWeight = FontWeight.bold
+                            }
+                            +"docRequestIds: ${ids.joinToString(", ")}"
                         }
-                        +"HPKE DECRYPTED"
+                    }
+                    if (claimsVerified) {
+                        span {
+                            css {
+                                background = Color("#064e3b")
+                                color = Color(VerifierColors.EMERALD_400)
+                                padding = Padding(2.px, 7.px)
+                                borderRadius = 6.px
+                                fontSize = 10.px
+                                fontWeight = FontWeight.bold
+                            }
+                            +"ZKP VERIFIED"
+                        }
+                    }
+                    if (hpkeDecryptedBadge) {
+                        span {
+                            css {
+                                background = Color("#78350f")
+                                color = Color(VerifierColors.AMBER_400)
+                                padding = Padding(2.px, 7.px)
+                                borderRadius = 6.px
+                                fontSize = 10.px
+                                fontWeight = FontWeight.bold
+                            }
+                            +"HPKE DECRYPTED"
+                        }
                     }
                 }
             }
-            div {
-                css {
-                    background = Color("#451a03")
-                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.AMBER_500))
-                    borderRadius = 8.px
-                    padding = Padding(8.px, 12.px)
-                    fontSize = 12.px
-                    fontWeight = FontWeight.bold
-                    color = Color("#fde68a")
-                }
-                +"⚠ UNVERIFIED CLAIMS — Client-side ZKP verification is not supported in this browser; treat as unverified."
-            }
-            renderTrustBadge(trustResult, trustAllowed = false)
+            renderTrustBadge(trustResult, trustAllowed = claimsVerified)
             div {
                 css { fontSize = 11.px; color = Color(VerifierColors.SLATE_300) }
                 +"Timestamp: ${formatInstant(data.timestamp)} • Proof Size: ${zkDoc.proof.size} bytes"
@@ -1410,7 +1501,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         renderOtherDocCard(other, otherStates[idx], hpkeDecryptedBadge = false, cardKey = "other-$idx", claimsVerified = verifiedOk, checkTime = checkTime)
                     }
                     devResp.zkDocuments.forEachIndexed { idx, zdoc ->
-                        renderZkDocCard(zdoc, zkTrusts[idx], hpkeDecryptedBadge = false, cardKey = "zk-$idx", checkTime = checkTime)
+                        renderZkDocCard(zdoc, zkTrusts[idx], hpkeDecryptedBadge = false, cardKey = "zk-$idx", claimsVerified = verifiedOk, checkTime = checkTime)
                     }
                     devResp.encryptedDocuments.forEachIndexed { idx, encDoc ->
                         val decState = encStates[idx]
@@ -1447,7 +1538,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                                         renderOtherDocCard(other, decState.otherStates.getOrNull(j), hpkeDecryptedBadge = true, cardKey = "enc-$idx-other-$j", claimsVerified = blockClaimsVerified, checkTime = checkTime)
                                     }
                                     decState.plaintext.zkDocuments.forEachIndexed { j, zdoc ->
-                                        renderZkDocCard(zdoc, decState.zkTrusts.getOrNull(j), hpkeDecryptedBadge = true, cardKey = "enc-$idx-zk-$j", checkTime = checkTime)
+                                        renderZkDocCard(zdoc, decState.zkTrusts.getOrNull(j), hpkeDecryptedBadge = true, cardKey = "enc-$idx-zk-$j", claimsVerified = blockClaimsVerified, checkTime = checkTime)
                                     }
                                 }
                                 else -> {

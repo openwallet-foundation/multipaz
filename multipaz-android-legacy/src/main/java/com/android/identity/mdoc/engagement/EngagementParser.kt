@@ -19,7 +19,6 @@ import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod.Companion.fromDeviceEngagement
 import kotlinx.coroutines.CancellationException
 import org.multipaz.cbor.Cbor
-import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.DataItem
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.mdoc.origininfo.OriginInfo
@@ -89,7 +88,7 @@ class EngagementParser(private val encodedEngagement: ByteArray) {
             val connectionMethodsArray = map.getOrNull(2)
             val cms = mutableListOf<MdocConnectionMethod>()
             if (connectionMethodsArray != null) {
-                for (cmDataItem in (connectionMethodsArray as CborArray).items) {
+                for (cmDataItem in connectionMethodsArray.asArray) {
                     val connectionMethod = fromDeviceEngagement(
                         Cbor.encode(cmDataItem)
                     )
@@ -102,7 +101,7 @@ class EngagementParser(private val encodedEngagement: ByteArray) {
             val ois = mutableListOf<OriginInfo>()
             if (version >= "1.1") {
                 if (map.hasKey(5)) {
-                    val originInfoItems: List<DataItem> = (map[5] as CborArray?)!!.items
+                    val originInfoItems: List<DataItem> = map[5].asArray
                     for (oiDataItem in originInfoItems) {
                         try {
                             val originInfo = OriginInfo.fromDataItem(oiDataItem)

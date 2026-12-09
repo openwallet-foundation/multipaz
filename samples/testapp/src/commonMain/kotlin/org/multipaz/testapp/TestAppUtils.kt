@@ -490,7 +490,8 @@ object TestAppUtils {
                     AgeVerification.getDocumentType(),
                     "Erika",
                     "Erika's Age Verification Credential",
-                    Res.drawable.av18_card_art
+                    Res.drawable.av18_card_art,
+                    zkFriendly = true
                 )
                 provisionDocument(
                     documentStore,
@@ -835,11 +836,16 @@ object TestAppUtils {
         deviceKeyAuthorizedDataElements: Map<String, List<String>> = emptyMap(),
     ) {
         val isMovieTicket = documentType.mdocDocumentType?.docType == UtopiaMovieTicket.MOVIE_TICKET_DOCTYPE
+        // AgeVerification already curates 13 sample elements (~764-byte MSO) specifically to stay
+        // within Longfellow's [256, ~2200]-byte MSO bounds; filtering it down to only age_over_18
+        // and age_over_21 would shrink its MSO below the 256-byte minimum.
+        val filterElementsForZk = zkFriendly &&
+            documentType.mdocDocumentType?.docType != AgeVerification.AV_DOCTYPE
         val issuerNamespaces = buildIssuerNamespaces {
             for ((nsName, ns) in documentType.mdocDocumentType?.namespaces!!) {
                 addNamespace(nsName) {
                     for ((deName, de) in ns.dataElements) {
-                        if (zkFriendly &&
+                        if (filterElementsForZk &&
                             !de.mandatory &&
                             de.attribute.identifier !in ZK_FRIENDLY_NON_MANDATORY_ELEMENTS) {
                             continue
@@ -1000,16 +1006,21 @@ object TestAppUtils {
                 //
                 // MobileSecurityObjectBytes = #6.24(bstr .cbor MobileSecurityObject)
                 //
-                val protectedHeaders = mapOf<CoseLabel, DataItem>(
-                    Pair(
+                // Longfellow ZK v6/v7 circuits hardcode the COSE_Sign1 protected headers as
+                // {1: -7} (alg = ES256 only), so adding x5t (label 34) changes the signed MSO
+                // digest and causes proof generation to fail with MDOC_PROVER_GENERAL_FAILURE.
+                val protectedHeaders = buildMap<CoseLabel, DataItem> {
+                    put(
                         CoseNumberLabel(Cose.COSE_LABEL_ALG),
                         signatureAlgorithm.coseAlgorithmIdentifier!!.toDataItem()
-                    ),
-                    Pair(
-                        CoseNumberLabel(Cose.COSE_LABEL_X5T),
-                        dsKey.certChain.toCoseX5t()
                     )
-                )
+                    if (!zkFriendly) {
+                        put(
+                            CoseNumberLabel(Cose.COSE_LABEL_X5T),
+                            dsKey.certChain.toCoseX5t()
+                        )
+                    }
+                }
                 val unprotectedHeaders = mapOf<CoseLabel, DataItem>(
                     Pair(
                         CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN),

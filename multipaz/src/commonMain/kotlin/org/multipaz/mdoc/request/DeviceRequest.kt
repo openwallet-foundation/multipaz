@@ -10,7 +10,6 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonArray
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -1163,9 +1162,9 @@ data class DeviceRequest private constructor(
     ): Boolean {
         val zkRequest = docRequest.docRequestInfo?.zkRequest ?: return false
         val zkRepo = presentmentSource.zkSystemRepository ?: return false
-        return zkRequest.systemSpecs.any { spec ->
-            val zkSystem = zkRepo.lookup(spec.system) ?: return@any false
-            zkSystem.getMatchingSystemSpec(listOf(spec), requestedClaims) != null
+        return zkRequest.systemSpecs.groupBy { it.system }.any { (systemName, specsForSystem) ->
+            val zkSystem = zkRepo.lookup(systemName) ?: return@any false
+            zkSystem.getMatchingSystemSpec(specsForSystem, requestedClaims) != null
         }
     }
 
@@ -2260,19 +2259,9 @@ internal fun deviceRequestAddQueries(
         }
 
         val zkRequest = if (credQuery.format == "mso_mdoc_zk") {
-            val zkSpecs = mutableListOf<ZkSystemSpec>()
-            for (entry in credQuery.meta["zk_system_type"]!!.jsonArray) {
-                entry as JsonObject
-                val system = entry["system"]!!.jsonPrimitive.content
-                val id = entry["id"]!!.jsonPrimitive.content
-                val item = ZkSystemSpec(id, system)
-                for (param in entry) {
-                    if (param.key == "system" || param.key == "id") {
-                        continue
-                    }
-                    item.addParam(param.key, param.value)
-                }
-                zkSpecs.add(item)
+            val zkSpecs = credQuery.parseZkSystemSpecs()
+            require(zkSpecs.isNotEmpty()) {
+                "Missing 'zk_system_type' in meta for 'mso_mdoc_zk' credential query '${credQuery.id}'"
             }
             ZkRequest(
                 systemSpecs = zkSpecs,

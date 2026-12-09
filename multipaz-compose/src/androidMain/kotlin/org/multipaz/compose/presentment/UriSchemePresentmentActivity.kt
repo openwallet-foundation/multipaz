@@ -170,7 +170,8 @@ abstract class UriSchemePresentmentActivity: FragmentActivity() {
                 onDocumentsInFocus = { documents ->
                     presentmentModel.setDocumentsSelected(documents)
                 },
-                onTelemetry = { lastTelemetry = it }
+                onTelemetry = { lastTelemetry = it },
+                onErrorRedirectUri = { openRedirectUri = it },
             )
             presentmentModel.setCompleted(error = null, telemetry = lastTelemetry)
         } catch (e: Exception) {

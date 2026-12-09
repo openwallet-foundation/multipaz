@@ -10,11 +10,13 @@ import org.multipaz.eventlogger.EventLogger
 import org.multipaz.facematch.FaceMatcher
 import org.multipaz.mdoc.zkp.ZkSystemRepository
 import org.multipaz.prompt.ShowConsentPromptFn
+import org.multipaz.prompt.TransactionDataRendererNotAvailableException
 import org.multipaz.request.RequestedClaim
 import org.multipaz.request.Requester
 import org.multipaz.request.RequesterIdentity
 import org.multipaz.request.TrustedRequesterIdentity
 import org.multipaz.trustmanagement.TrustMetadata
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * The source of truth used for credential presentment.
@@ -75,6 +77,9 @@ abstract class PresentmentSource(
      * In either case implementations *MUST* always call [onSelectionChanged], even if no user interaction
      * is happening.
      *
+     * An implementation that draws its own consent has to refuse transaction data that it cannot
+     * show, by throwing [TransactionDataRendererNotAvailableException] before any selection is made.
+     *
      * @param requester the relying party which is requesting the data.
      * @param trustedRequesterIdentity conveys the level of trust in the requester, if any.
      * @param presentmentData the combinations of credentials and claims that the user can select.
@@ -85,8 +90,11 @@ abstract class PresentmentSource(
      *   first shown. If the user selects a different set of documents in the prompt, this will be called again.
      * @return `null` if the user dismissed the prompt, otherwise a [PresentmentSelection] object
      *   conveying which credentials the user selected, if multiple options are available.
+     * @throws TransactionDataRendererNotAvailableException if [presentmentData] holds transaction data
+     *   the implementation cannot show.
      * @see [org.multipaz.prompt.ShowConsentPromptFn] which this method wraps.
      */
+    @Throws(CancellationException::class, TransactionDataRendererNotAvailableException::class)
     abstract suspend fun showConsentPrompt(
         requester: Requester,
         trustedRequesterIdentity: TrustedRequesterIdentity?,
@@ -113,6 +121,21 @@ abstract class PresentmentSource(
         credential: Credential? = null,
         keyBindingRequired: Boolean = true,
     ): Credential?
+
+    internal open suspend fun selectCredentialFiltered(
+        document: Document,
+        requestedClaims: List<RequestedClaim>,
+        keyAgreementPossible: List<EcCurve>,
+        credential: Credential? = null,
+        keyBindingRequired: Boolean = true,
+        predicate: suspend (Credential) -> Boolean,
+    ): Credential? = selectCredential(
+        document = document,
+        requestedClaims = requestedClaims,
+        keyAgreementPossible = keyAgreementPossible,
+        credential = credential,
+        keyBindingRequired = keyBindingRequired,
+    )?.takeIf { predicate(it) }
 
     /**
      * Gets a list of badges for a document.
@@ -189,6 +212,22 @@ abstract class PresentmentSource(
             keyAgreementPossible = keyAgreementPossible,
             credential = credential,
             keyBindingRequired = keyBindingRequired,
+        )
+
+        override suspend fun selectCredentialFiltered(
+            document: Document,
+            requestedClaims: List<RequestedClaim>,
+            keyAgreementPossible: List<EcCurve>,
+            credential: Credential?,
+            keyBindingRequired: Boolean,
+            predicate: suspend (Credential) -> Boolean,
+        ): Credential? = this@PresentmentSource.selectCredentialFiltered(
+            document = document,
+            requestedClaims = requestedClaims,
+            keyAgreementPossible = keyAgreementPossible,
+            credential = credential,
+            keyBindingRequired = keyBindingRequired,
+            predicate = predicate,
         )
 
         override suspend fun getBadges(document: Document): List<DocumentBadge> =

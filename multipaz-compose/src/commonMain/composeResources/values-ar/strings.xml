@@ -108,8 +108,6 @@
     <string name="credential_presentment_payment_tx_amount_with_tip">المبلغ: %1$s %2$s (إكرامية: %3$s %4$s)</string>
     <string name="credential_presentment_payment_tx_add_tip">إضافة إكرامية</string>
     <string name="credential_presentment_payment_tx_no_tip">بدون إكرامية</string>
-    <string name="credential_presentment_generic_tx_also_approved">ستتم أيضًا الموافقة على معاملة %1$s هذه:</string>
-    <string name="credential_presentment_generic_tx_approved">ستتم الموافقة على معاملة %1$s هذه:</string>
     <string name="claim_value_boolean_true">نعم</string>
     <string name="claim_value_boolean_false">لا</string>
     <string name="certificate_viewer_sub_basic_info">المعلومات الأساسية</string>

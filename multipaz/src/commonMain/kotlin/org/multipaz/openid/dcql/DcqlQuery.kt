@@ -1,18 +1,15 @@
 package org.multipaz.openid.dcql
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -20,8 +17,11 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonArray
 import kotlinx.serialization.json.addJsonObject
+import org.multipaz.cbor.CborInt
 import org.multipaz.claim.Claim
 import org.multipaz.claim.findMatchingClaim
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.credential.Credential
 import org.multipaz.crypto.EcCurve
 import org.multipaz.documenttype.DocumentTypeRepository
@@ -29,6 +29,7 @@ import org.multipaz.mdoc.credential.KeyBoundMdocCredential
 import org.multipaz.mdoc.credential.KeylessMdocCredential
 import org.multipaz.mdoc.credential.MdocCredential
 import org.multipaz.mdoc.zkp.ZkSystemSpec
+import org.multipaz.openid.OpenID4VPVpFormatsSupported
 import org.multipaz.presentment.FaceMatchingMode
 import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.PresentmentCredentialMatchSourceOpenID4VP
@@ -44,6 +45,7 @@ import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.RequestedClaim
 import org.multipaz.request.Requester
 import org.multipaz.request.RequesterIdentity
+import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
@@ -78,9 +80,94 @@ private fun hasMatchingZkSystem(
     requestedClaims: List<RequestedClaim>,
 ): Boolean {
     val zkRepo = presentmentSource.zkSystemRepository ?: return false
-    return zkSystemSpecs.any { spec ->
-        val zkSystem = zkRepo.lookup(spec.system) ?: return@any false
-        zkSystem.getMatchingSystemSpec(listOf(spec), requestedClaims) != null
+    return zkSystemSpecs.groupBy { it.system }.any { (systemName, specsForSystem) ->
+        val zkSystem = zkRepo.lookup(systemName) ?: return@any false
+        zkSystem.getMatchingSystemSpec(specsForSystem, requestedClaims) != null
+    }
+}
+
+internal suspend fun credentialSatisfiesVpFormats(
+    credential: Credential,
+    format: String,
+    vpFormatsSupported: OpenID4VPVpFormatsSupported?,
+): Boolean {
+    if (vpFormatsSupported == null) {
+        return true
+    }
+    return when (format) {
+        OpenID4VPVpFormatsSupported.FORMAT_MSO_MDOC,
+        OpenID4VPVpFormatsSupported.FORMAT_MSO_MDOC_ZK -> {
+            val mdocFormat = vpFormatsSupported.mdocFormatFor(format) ?: return false
+            if (credential !is MdocCredential) {
+                return false
+            }
+            if (mdocFormat.issuerAuthAlgValues != null) {
+                val algItem = credential.issuerAuth.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)]
+                    as? CborInt ?: return false
+                val algLong = algItem.asNumber
+                if (algLong !in Int.MIN_VALUE..Int.MAX_VALUE) {
+                    return false
+                }
+                val issuerLeafKey = credential.issuerCertChain.certificates.firstOrNull()?.publicKey
+                if (!OpenID4VPVpFormatsSupported.matchesCoseAlgorithm(
+                        wireAlgId = algLong.toInt(),
+                        publicKey = issuerLeafKey,
+                        allowedAlgIds = mdocFormat.issuerAuthAlgValues,
+                    )
+                ) {
+                    return false
+                }
+            }
+            if (credential is KeyBoundMdocCredential && mdocFormat.deviceAuthAlgValues != null) {
+                val keyInfo = credential.secureArea.getKeyInfo(credential.alias)
+                if (OpenID4VPVpFormatsSupported.selectMdocDeviceSignatureAlgorithm(
+                        keyAlgorithm = keyInfo.algorithm,
+                        publicKey = keyInfo.publicKey,
+                        allowedAlgIds = mdocFormat.deviceAuthAlgValues,
+                    ) == null
+                ) {
+                    return false
+                }
+            }
+            true
+        }
+        OpenID4VPVpFormatsSupported.FORMAT_DC_SD_JWT -> {
+            val sdJwtFormat = vpFormatsSupported.sdJwtVc ?: return false
+            if (credential !is SdJwtVcCredential) {
+                return false
+            }
+            if (sdJwtFormat.sdJwtAlgValues != null) {
+                val sdJwt = try {
+                    SdJwt.fromCompactSerialization(credential.issuerProvidedData.decodeToString())
+                } catch (_: IllegalArgumentException) {
+                    return false
+                }
+                val issuerAlg = (sdJwt.jwtHeader["alg"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    ?: return false
+                val issuerLeafKey = sdJwt.x5c?.certificates?.firstOrNull()?.publicKey
+                if (!OpenID4VPVpFormatsSupported.matchesJoseAlgorithm(
+                        wireAlg = issuerAlg,
+                        publicKey = issuerLeafKey,
+                        allowedAlgs = sdJwtFormat.sdJwtAlgValues,
+                    )
+                ) {
+                    return false
+                }
+            }
+            if (credential is KeyBoundSdJwtVcCredential && sdJwtFormat.kbJwtAlgValues != null) {
+                val keyInfo = credential.secureArea.getKeyInfo(credential.alias)
+                if (OpenID4VPVpFormatsSupported.selectSdJwtKbAlgorithm(
+                        keyAlgorithm = keyInfo.algorithm,
+                        publicKey = keyInfo.publicKey,
+                        allowedAlgs = sdJwtFormat.kbJwtAlgValues,
+                    ) == null
+                ) {
+                    return false
+                }
+            }
+            true
+        }
+        else -> false
     }
 }
 
@@ -150,6 +237,8 @@ data class DcqlQuery(
      * @param requesterIdentities identities presented by the verifier in signed requests.
      * @param appId optional application identifier of the caller.
      * @param origin optional origin of the caller.
+     * @param vpFormatsSupported optional verifier `vp_formats_supported` constraints from
+     *   `client_metadata`, or `null` to skip format/algorithm filtering.
      * @return the resulting [PresentmentData] if the query was successful.
      * @throws [DcqlCredentialQueryException] if it's not possible satisfy the query.
      */
@@ -161,6 +250,7 @@ data class DcqlQuery(
         requesterIdentities: List<RequesterIdentity> = emptyList(),
         appId: String? = null,
         origin: String? = null,
+        vpFormatsSupported: OpenID4VPVpFormatsSupported? = null,
     ): PresentmentData {
         val trustedIdentityCache = mutableMapOf<RequesterIdentity, Boolean>()
         suspend fun isTrustedIdentity(identity: RequesterIdentity): Boolean {
@@ -186,12 +276,62 @@ data class DcqlQuery(
 
         val credentialQueryIdToResponse = mutableMapOf<String, QueryResponse>()
         for (credentialQuery in credentialQueries) {
+            if (vpFormatsSupported != null && !vpFormatsSupported.supportsFormat(credentialQuery.format)) {
+                credentialQueryIdToResponse[credentialQuery.id] = QueryResponse(
+                    credentialQuery = credentialQuery,
+                    credentialSetQuery = null,
+                    matches = emptyList(),
+                )
+                continue
+            }
             val txForQuery = transactionDataMap[credentialQuery.id] ?: emptyList()
             val isZk = credentialQuery.format == "mso_mdoc_zk"
             val zkSystemSpecs = if (isZk) credentialQuery.parseZkSystemSpecs() else emptyList()
             val allowKeyless = !credentialQuery.keyBindingRequired &&
                 !isZk &&
-                txForQuery.isEmpty()
+                txForQuery.isEmpty() &&
+                credentialQuery.mdocDocType != "org.iso.18013.5.1.mDL"
+            fun matchesQueryMeta(cred: Credential): Boolean = when (credentialQuery.format) {
+                "mso_mdoc", "mso_mdoc_zk" -> when (cred) {
+                    is KeyBoundMdocCredential -> cred.docType == credentialQuery.mdocDocType
+                    is KeylessMdocCredential -> allowKeyless && cred.docType == credentialQuery.mdocDocType
+                    else -> false
+                }
+                "dc+sd-jwt" -> when (cred) {
+                    is KeyBoundSdJwtVcCredential ->
+                        credentialQuery.vctValues!!.contains(cred.vct) ||
+                            cred.otherVcts.any { credentialQuery.vctValues.contains(it) }
+                    is KeylessSdJwtVcCredential -> allowKeyless && (
+                        credentialQuery.vctValues!!.contains(cred.vct) ||
+                            cred.otherVcts.any { credentialQuery.vctValues.contains(it) }
+                        )
+                    else -> false
+                }
+                else -> false
+            }
+            suspend fun matchesIssuerIdentifiers(cred: Credential): Boolean {
+                if (!credentialQuery.hasTrustedAuthorities) {
+                    return true
+                }
+                if (credentialQuery.issuerIdentifiers.isEmpty()) {
+                    return false
+                }
+                val credIssuerCertChain = when (cred) {
+                    is MdocCredential -> cred.issuerCertChain
+                    is SdJwtVcCredential -> try {
+                        cred.getIssuerCertChain()
+                    } catch (_: IllegalArgumentException) {
+                        null
+                    }
+                    else -> null
+                } ?: return false
+                val requiredIssuerIdentifiers = credentialQuery.issuerIdentifiers.toSet()
+                return credIssuerCertChain.certificates.any { cert ->
+                    cert.authorityKeyIdentifier?.let { aki ->
+                        requiredIssuerIdentifiers.contains(ByteString(aki))
+                    } ?: false
+                }
+            }
             val credsSatisfyingMeta = when (credentialQuery.format) {
                 "mso_mdoc", "mso_mdoc_zk" -> {
                     val ret = mutableListOf<Credential>()
@@ -199,11 +339,18 @@ data class DcqlQuery(
                         val document =
                             presentmentSource.documentStore.lookupDocument(documentId) ?: continue
                         val certifiedCreds = document.getCertifiedCredentials()
-                        val matched = certifiedCreds.find {
-                            it is KeyBoundMdocCredential && it.docType == credentialQuery.mdocDocType
-                        } ?: if (allowKeyless && credentialQuery.mdocDocType != "org.iso.18013.5.1.mDL") {
+                        val keyBoundCandidates = certifiedCreds.filter {
+                            it is KeyBoundMdocCredential && matchesQueryMeta(it)
+                        }
+                        val matched = keyBoundCandidates.find {
+                            matchesIssuerIdentifiers(it) &&
+                                credentialSatisfiesVpFormats(it, credentialQuery.format, vpFormatsSupported)
+                        } ?: if (allowKeyless) {
                             certifiedCreds.find {
-                                it is KeylessMdocCredential && it.docType == credentialQuery.mdocDocType
+                                it is KeylessMdocCredential &&
+                                    matchesQueryMeta(it) &&
+                                    matchesIssuerIdentifiers(it) &&
+                                    credentialSatisfiesVpFormats(it, credentialQuery.format, vpFormatsSupported)
                             }
                         } else {
                             null
@@ -221,17 +368,18 @@ data class DcqlQuery(
                         val document =
                             presentmentSource.documentStore.lookupDocument(documentId) ?: continue
                         val certifiedCreds = document.getCertifiedCredentials()
-                        val matched = certifiedCreds.find {
-                            it is KeyBoundSdJwtVcCredential && (
-                                credentialQuery.vctValues!!.contains(it.vct) ||
-                                    it.otherVcts.any { otherVct -> credentialQuery.vctValues.contains(otherVct) }
-                            )
+                        val keyBoundCandidates = certifiedCreds.filter {
+                            it is KeyBoundSdJwtVcCredential && matchesQueryMeta(it)
+                        }
+                        val matched = keyBoundCandidates.find {
+                            matchesIssuerIdentifiers(it) &&
+                                credentialSatisfiesVpFormats(it, credentialQuery.format, vpFormatsSupported)
                         } ?: if (allowKeyless) {
                             certifiedCreds.find {
-                                it is KeylessSdJwtVcCredential && (
-                                    credentialQuery.vctValues!!.contains(it.vct) ||
-                                        it.otherVcts.any { otherVct -> credentialQuery.vctValues.contains(otherVct) }
-                                )
+                                it is KeylessSdJwtVcCredential &&
+                                    matchesQueryMeta(it) &&
+                                    matchesIssuerIdentifiers(it) &&
+                                    credentialSatisfiesVpFormats(it, credentialQuery.format, vpFormatsSupported)
                             }
                         } else {
                             null
@@ -278,29 +426,6 @@ data class DcqlQuery(
                 }
             }
 
-            // Filter candidate credentials by issuerIdentifiers (trusted_authorities)
-            val credsSatisfyingIssuer = if (credentialQuery.issuerIdentifiers.isNotEmpty()) {
-                credsSatisfyingReader.filter { cred ->
-                    val credIssuerCertChain = when (cred) {
-                        is MdocCredential -> cred.issuerCertChain
-                        is SdJwtVcCredential -> cred.getIssuerCertChain()
-                        else -> null
-                    }
-                    if (credIssuerCertChain == null) {
-                        false
-                    } else {
-                        val requiredIssuerIdentifiers = credentialQuery.issuerIdentifiers.toSet()
-                        credIssuerCertChain.certificates.any { cert ->
-                            cert.authorityKeyIdentifier?.let { aki ->
-                                requiredIssuerIdentifiers.contains(ByteString(aki))
-                            } ?: false
-                        }
-                    }
-                }
-            } else {
-                credsSatisfyingReader
-            }
-
             val matches = mutableListOf<QueryResponseMatch>()
             suspend fun buildCandidateMatch(
                 cred: Credential,
@@ -321,13 +446,24 @@ data class DcqlQuery(
                 ) {
                     return null
                 }
-                val credential = presentmentSource.selectCredential(
+                val credential = presentmentSource.selectCredentialFiltered(
                     document = cred.document,
                     requestedClaims = matchingClaimValues.keys.toList(),
                     keyAgreementPossible = effectiveKeyAgreementPossible,
                     credential = cred,
                     keyBindingRequired = !allowKeyless,
-                ) ?: throw DcqlCredentialQueryException("Error selecting credential with id ${credentialQuery.id}")
+                    predicate = { candidate ->
+                        matchesQueryMeta(candidate) &&
+                            matchesIssuerIdentifiers(candidate) &&
+                            credentialSatisfiesVpFormats(candidate, credentialQuery.format, vpFormatsSupported)
+                    },
+                ) ?: return null
+                if (!matchesQueryMeta(credential) ||
+                    !matchesIssuerIdentifiers(credential) ||
+                    !credentialSatisfiesVpFormats(credential, credentialQuery.format, vpFormatsSupported)
+                ) {
+                    return null
+                }
                 val additionalDisclosedClaims = if (credential is SdJwtVcCredential) {
                     val requestedPaths = matchingClaimValues.keys
                         .filterIsInstance<JsonRequestedClaim>()
@@ -355,7 +491,7 @@ data class DcqlQuery(
                 )
             }
             // We sort on displayName b/c otherwise it's sorted on Document.identifier which can be unpredictable
-            for (cred in credsSatisfyingIssuer.sortedBy { it.document.displayName }) {
+            for (cred in credsSatisfyingReader.sortedBy { it.document.displayName }) {
                 val claimsInCredential = try {
                     cred.getClaims(documentTypeRepository = presentmentSource.documentTypeRepository)
                 } catch (err: IllegalStateException) {
@@ -609,6 +745,41 @@ data class DcqlQuery(
         private const val MAX_JSON_DEPTH = 32
         private const val MAX_JSON_NODES = 10_000
         private const val MAX_PATH_SEGMENTS = 32
+        private val DCQL_ID_REGEX = Regex("^[a-zA-Z0-9_-]+$")
+
+        private fun requireNonEmptyString(
+            obj: JsonObject,
+            key: String,
+            context: String,
+        ): String {
+            val elem = obj[key]
+                ?: throw IllegalArgumentException("Missing '$key' in $context")
+            return requireNonEmptyStringElement(elem, key, context)
+        }
+
+        private fun requireNonEmptyStringElement(
+            elem: JsonElement,
+            fieldName: String,
+            context: String,
+        ): String {
+            val prim = elem as? JsonPrimitive
+            require(prim != null && prim.isString && prim.content.isNotEmpty()) {
+                "'$fieldName' must be a non-empty string in $context"
+            }
+            return prim.content
+        }
+
+        private fun optionalBoolean(
+            obj: JsonObject,
+            key: String,
+            context: String,
+        ): Boolean? {
+            val elem = obj[key] ?: return null
+            val prim = elem as? JsonPrimitive
+            val bool = prim?.takeIf { !it.isString }?.booleanOrNull
+                ?: throw IllegalArgumentException("'$key' must be a boolean in $context")
+            return bool
+        }
 
         private fun validateJsonBounds(root: JsonElement) {
             val stack = ArrayDeque<Pair<JsonElement, Int>>()
@@ -658,21 +829,65 @@ data class DcqlQuery(
             validateJsonBounds(dcql)
             val dcqlCredentialQueries = mutableListOf<DcqlCredentialQuery>()
             val dcqlCredentialSetQueries = mutableListOf<DcqlCredentialSetQuery>()
+            val seenCredentialIds = mutableSetOf<String>()
 
-            val credentials = dcql["credentials"]!!.jsonArray
+            val credentials = dcql["credentials"] as? JsonArray
+                ?: throw IllegalArgumentException("Missing or non-array 'credentials' in DCQL query")
+            require(credentials.isNotEmpty()) {
+                "'credentials' must not be empty in DCQL query"
+            }
             for (credential in credentials) {
-                val c = credential.jsonObject
-                val id = c["id"]!!.jsonPrimitive.content
-                val format = c["format"]!!.jsonPrimitive.content
-                val meta = c["meta"]!!.jsonObject
+                val c = credential as? JsonObject
+                    ?: throw IllegalArgumentException("Each entry in 'credentials' must be a JSON object")
+                val id = requireNonEmptyString(c, "id", "credential query")
+                require(DCQL_ID_REGEX.matches(id)) {
+                    "Invalid credential query id '$id': must match ^[a-zA-Z0-9_-]+$"
+                }
+                require(seenCredentialIds.add(id)) {
+                    "Duplicate credential query id '$id'"
+                }
+                val format = requireNonEmptyString(c, "format", "credential query '$id'")
+                val meta = c["meta"] as? JsonObject
+                    ?: throw IllegalArgumentException("Missing or non-object 'meta' in credential query '$id'")
                 var mdocDocType: String? = null
                 var vctValues: List<String>? = null
                 when (format) {
                     "mso_mdoc", "mso_mdoc_zk" -> {
-                        mdocDocType = meta["doctype_value"]!!.jsonPrimitive.content
+                        mdocDocType = requireNonEmptyString(
+                            meta,
+                            "doctype_value",
+                            "meta of credential query '$id'",
+                        )
+                        meta["zk_system_type"]?.let { zkElem ->
+                            val zkArray = zkElem as? JsonArray
+                                ?: throw IllegalArgumentException(
+                                    "'meta.zk_system_type' in credential query '$id' must be a JSON array"
+                                )
+                            zkArray.forEach { specElem ->
+                                val specObj = specElem as? JsonObject
+                                    ?: throw IllegalArgumentException(
+                                        "'meta.zk_system_type' entry in credential query '$id' " +
+                                            "must be a JSON object"
+                                    )
+                                requireNonEmptyString(
+                                    specObj,
+                                    "id",
+                                    "'meta.zk_system_type' entry in credential query '$id'",
+                                )
+                            }
+                        }
                     }
                     "dc+sd-jwt" -> {
-                        vctValues = meta["vct_values"]!!.jsonArray.map { it.jsonPrimitive.content }
+                        val vctArr = meta["vct_values"] as? JsonArray
+                            ?: throw IllegalArgumentException(
+                                "Missing or non-array 'meta.vct_values' in credential query '$id'"
+                            )
+                        require(vctArr.isNotEmpty()) {
+                            "'meta.vct_values' must not be empty in credential query '$id'"
+                        }
+                        vctValues = vctArr.map {
+                            requireNonEmptyStringElement(it, "meta.vct_values", "credential query '$id'")
+                        }
                     }
                     else -> {
                         throw IllegalArgumentException("Credential format $format is not supported")
@@ -694,14 +909,18 @@ data class DcqlQuery(
                             )
                         val claimIdElem = cl["id"]
                         val claimId = if (claimIdElem != null) {
-                            val idPrimitive = claimIdElem as? JsonPrimitive
-                            require(idPrimitive != null && idPrimitive.isString && idPrimitive.content.isNotEmpty()) {
-                                "Claim 'id' must be a non-empty string in credential query '$id'"
+                            val claimIdStr = requireNonEmptyStringElement(
+                                claimIdElem,
+                                "id",
+                                "claim of credential query '$id'",
+                            )
+                            require(DCQL_ID_REGEX.matches(claimIdStr)) {
+                                "Invalid claim id '$claimIdStr' in credential query '$id'"
                             }
-                            require(!dcqlClaimIdToClaim.containsKey(idPrimitive.content)) {
-                                "Duplicate claim id '${idPrimitive.content}' in credential query '$id'"
+                            require(!dcqlClaimIdToClaim.containsKey(claimIdStr)) {
+                                "Duplicate claim id '$claimIdStr' in credential query '$id'"
                             }
-                            idPrimitive.content
+                            claimIdStr
                         } else {
                             null
                         }
@@ -717,6 +936,9 @@ data class DcqlQuery(
                                 ?: throw IllegalArgumentException(
                                     "'values' must be a JSON array in credential query '$id'"
                                 )
+                            require(arr.isNotEmpty()) {
+                                "'values' must not be empty in credential query '$id'"
+                            }
                             for (v in arr) {
                                 require(v is JsonPrimitive && v !is JsonNull) {
                                     "Each entry in 'values' must be a JSON string, boolean, or number in '$id'"
@@ -730,7 +952,11 @@ data class DcqlQuery(
                             }
                             arr
                         }
-                        val mdocIntentToRetain = cl["intent_to_retain"]?.jsonPrimitive?.boolean
+                        val mdocIntentToRetain = optionalBoolean(
+                            cl,
+                            "intent_to_retain",
+                            "claim in credential query '$id'",
+                        )
                         val requestedClaim = if (mdocDocType != null) {
                             require(path.size == 2) {
                                 "mdoc claim 'path' must have exactly 2 segments in credential query '$id'"
@@ -804,14 +1030,15 @@ data class DcqlQuery(
                             "Each claim_set in 'claim_sets' must not be empty in credential query '$id'"
                         }
                         val claimIdentifiers = cs.map { elem ->
-                            val idPrimitive = elem as? JsonPrimitive
-                            require(idPrimitive != null && idPrimitive.isString && idPrimitive.content.isNotEmpty()) {
-                                "Each claim identifier in 'claim_sets' must be a non-empty string in credential query '$id'"
+                            val idStr = requireNonEmptyStringElement(
+                                elem,
+                                "claim_sets",
+                                "credential query '$id'",
+                            )
+                            require(dcqlClaimIdToClaim.containsKey(idStr)) {
+                                "Unknown claim id '$idStr' in 'claim_sets' for credential query '$id'"
                             }
-                            require(dcqlClaimIdToClaim.containsKey(idPrimitive.content)) {
-                                "Unknown claim id '${idPrimitive.content}' in 'claim_sets' for credential query '$id'"
-                            }
-                            idPrimitive.content
+                            idStr
                         }
                         dcqlClaimSets.add(
                             DcqlClaimSet(
@@ -821,26 +1048,67 @@ data class DcqlQuery(
                     }
                 }
 
-                val trustedAuthorities = c["trusted_authorities"]?.jsonArray
+                val trustedAuthoritiesElem = c["trusted_authorities"]
                 val issuerIdentifiers = mutableListOf<ByteString>()
-                if (trustedAuthorities != null) {
+                var hasTrustedAuthorities = false
+                var rawTrustedAuthorities: JsonArray? = null
+                if (trustedAuthoritiesElem != null) {
+                    val trustedAuthorities = trustedAuthoritiesElem as? JsonArray
+                        ?: throw IllegalArgumentException(
+                            "'trusted_authorities' must be a JSON array in credential query '$id'"
+                        )
+                    require(trustedAuthorities.isNotEmpty()) {
+                        "'trusted_authorities' must not be empty in credential query '$id'"
+                    }
+                    hasTrustedAuthorities = true
+                    rawTrustedAuthorities = trustedAuthorities
                     for (taElem in trustedAuthorities) {
-                        val ta = taElem.jsonObject
-                        val type = ta["type"]?.jsonPrimitive?.content
-                        if (type == "aki") {
-                            val values = ta["values"]?.jsonArray
-                            if (values != null) {
-                                for (v in values) {
-                                    issuerIdentifiers.add(ByteString(v.jsonPrimitive.content.fromBase64Url()))
+                        val ta = taElem as? JsonObject
+                            ?: throw IllegalArgumentException(
+                                "Each entry in 'trusted_authorities' must be a JSON object in credential query '$id'"
+                            )
+                        val type = requireNonEmptyString(
+                            ta,
+                            "type",
+                            "trusted_authorities in credential query '$id'",
+                        )
+                        val taValues = ta["values"] as? JsonArray
+                            ?: throw IllegalArgumentException(
+                                "Missing or non-array 'values' in trusted_authorities for credential query '$id'"
+                            )
+                        require(taValues.isNotEmpty()) {
+                            "'values' in trusted_authorities must not be empty for credential query '$id'"
+                        }
+                        for (v in taValues) {
+                            val valueStr = requireNonEmptyStringElement(
+                                v,
+                                "trusted_authorities.values",
+                                "credential query '$id'",
+                            )
+                            if (type == "aki") {
+                                val decoded = try {
+                                    valueStr.fromBase64Url()
+                                } catch (e: IllegalArgumentException) {
+                                    throw IllegalArgumentException(
+                                        "Invalid base64url AKI '$valueStr' in trusted_authorities for query '$id'",
+                                        e,
+                                    )
                                 }
+                                require(decoded.isNotEmpty()) {
+                                    "Empty AKI in trusted_authorities for query '$id'"
+                                }
+                                issuerIdentifiers.add(ByteString(decoded))
                             }
                         }
                     }
                 }
 
-                val multiple = c["multiple"]?.jsonPrimitive?.booleanOrNull ?: false
-                val keyBindingRequired =
-                    c["require_cryptographic_holder_binding"]?.jsonPrimitive?.booleanOrNull ?: true
+                val multiple = optionalBoolean(c, "multiple", "credential query '$id'") ?: false
+                val keyBindingRequired = optionalBoolean(
+                    c,
+                    "require_cryptographic_holder_binding",
+                    "credential query '$id'",
+                ) ?: true
                 dcqlCredentialQueries.add(
                     DcqlCredentialQuery(
                         id = id,
@@ -850,6 +1118,8 @@ data class DcqlQuery(
                         mdocDocType = mdocDocType,
                         vctValues = vctValues,
                         issuerIdentifiers = issuerIdentifiers,
+                        hasTrustedAuthorities = hasTrustedAuthorities,
+                        rawTrustedAuthorities = rawTrustedAuthorities,
                         claims = dcqlClaims,
                         claimSets = dcqlClaimSets,
                         claimIdToClaim = dcqlClaimIdToClaim,
@@ -858,19 +1128,39 @@ data class DcqlQuery(
                 )
             }
 
-            val credentialSets = dcql["credential_sets"]?.jsonArray
-            if (credentialSets != null) {
+            dcql["credential_sets"]?.let { credSetsElem ->
+                val credentialSets = credSetsElem as? JsonArray
+                    ?: throw IllegalArgumentException("'credential_sets' must be a JSON array")
+                require(credentialSets.isNotEmpty()) {
+                    "'credential_sets' must not be empty"
+                }
                 for (credentialSet in credentialSets) {
-                    val s = credentialSet.jsonObject
-                    val required = s["required"]?.jsonPrimitive?.boolean ?: true
+                    val s = credentialSet as? JsonObject
+                        ?: throw IllegalArgumentException("Each entry in 'credential_sets' must be a JSON object")
+                    val required = optionalBoolean(s, "required", "credential_set") ?: true
 
                     val credentialSetOptions = mutableListOf<DcqlCredentialSetOption>()
-
-                    val options = s["options"]!!.jsonArray
+                    val options = s["options"] as? JsonArray
+                        ?: throw IllegalArgumentException("Missing or non-array 'options' in credential_set")
+                    require(options.isNotEmpty()) {
+                        "'options' in credential_set must not be empty"
+                    }
                     for (option in options) {
+                        val optArr = option as? JsonArray
+                            ?: throw IllegalArgumentException("Each option in 'options' must be a JSON array")
+                        require(optArr.isNotEmpty()) {
+                            "Each option in 'options' must not be empty"
+                        }
+                        val credIds = optArr.map { elem ->
+                            val cid = requireNonEmptyStringElement(elem, "options", "credential_set")
+                            require(cid in seenCredentialIds) {
+                                "Unknown credential id '$cid' in credential_set options"
+                            }
+                            cid
+                        }
                         credentialSetOptions.add(
                             DcqlCredentialSetOption(
-                                credentialIds = option.jsonArray.map { it.jsonPrimitive.content }
+                                credentialIds = credIds
                             )
                         )
                     }
@@ -902,7 +1192,9 @@ private fun DcqlCredentialQuery.toJson(): JsonObject = buildJsonObject {
     if (!keyBindingRequired) {
         put("require_cryptographic_holder_binding", false)
     }
-    if (issuerIdentifiers.isNotEmpty()) {
+    if (rawTrustedAuthorities != null) {
+        put("trusted_authorities", rawTrustedAuthorities)
+    } else if (issuerIdentifiers.isNotEmpty()) {
         putJsonArray("trusted_authorities") {
             addJsonObject {
                 put("type", "aki")

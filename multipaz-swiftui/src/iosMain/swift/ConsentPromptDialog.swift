@@ -21,7 +21,20 @@ struct ConsentPromptDialog: View {
                     if state is PromptDialogModelNoDialogState<ConsentPromptDialogModel.ConsentPromptRequest, PresentmentSelection> {
                         data = nil
                     } else if state is PromptDialogModelDialogShownState<ConsentPromptDialogModel.ConsentPromptRequest, PresentmentSelection> {
-                        data = ConsentPromptDialogData(state: state as! PromptDialogModelDialogShownState<ConsentPromptDialogModel.ConsentPromptRequest, PresentmentSelection>)
+                        let shown = state as! PromptDialogModelDialogShownState<ConsentPromptDialogModel.ConsentPromptRequest, PresentmentSelection>
+                        // A renderer made for another toolkit is no renderer here: a type whose data the
+                        // person must see is refused rather than drawn.
+                        let params = shown.parameters!
+                        let missingRenderer = TransactionDataRendererRequirementKt.checkMissingTransactionDataRenderer(
+                            transactionData: params.presentmentData.allTransactionData,
+                            repository: params.transactionDataRendererRepository,
+                            isUsable: { KotlinBoolean(bool: $0 is TransactionDataRendererSwiftUi) }
+                        )
+                        if let missingRenderer {
+                            shown.resultChannel.close(cause: TransactionDataRendererNotAvailableException(typeIdentifier: missingRenderer))
+                        } else {
+                            data = ConsentPromptDialogData(state: shown)
+                        }
                     }
                 }
             }
@@ -53,6 +66,13 @@ struct ConsentPromptDialog: View {
                     },
                     onCancel: {
                         data.state.resultChannel.close(cause: PromptDismissedException())
+                        self.data = nil
+                    },
+                    onError: { throwable in
+                        // The check above has already refused the types with no renderer at all:
+                        // this fires only if the repository's answer changed between that check
+                        // and the one inside Consent.
+                        data.state.resultChannel.close(cause: throwable)
                         self.data = nil
                     }
                 )

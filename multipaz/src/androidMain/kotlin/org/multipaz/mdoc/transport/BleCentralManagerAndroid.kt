@@ -68,6 +68,179 @@ internal class BluetoothSocketL2capChannel(
     }
 }
 
+internal class AndroidBleCentralGattCallback(
+    private val getCallback: () -> BleCentralHal.Callback,
+    private val getGatt: () -> BluetoothGatt?,
+    private val clearGatt: () -> Unit,
+    private val getTargetServiceUuid: () -> UUID?,
+    private val onServiceFound: (BluetoothGattService?) -> Unit,
+    private val setNeedsGattCacheRefresh: (Boolean) -> Unit,
+) : BluetoothGattCallback() {
+    override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+        Logger.d(TAG, "onConnectionStateChange: status=$status newState=$newState")
+        if (gatt !== getGatt()) {
+            Logger.d(TAG, "Ignoring onConnectionStateChange for stale BluetoothGatt instance")
+            return
+        }
+        when (newState) {
+            BluetoothProfile.STATE_CONNECTED -> {
+                gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                getCallback().onConnected()
+            }
+            BluetoothProfile.STATE_DISCONNECTED -> {
+                // Immediately clear and close the disconnected BluetoothGatt instance.
+                // On Android, when a connection attempt fails (e.g. status=147), BluetoothGatt
+                // can invoke onConnectionStateChange(..., STATE_DISCONNECTED) a second time a
+                // few milliseconds later (e.g. status=133) when unregistering the client.
+                // Clearing this@BleCentralHalAndroid.gatt here both releases the clientIf
+                // immediately and filters out any trailing callbacks from this BluetoothGatt.
+                clearGatt()
+                try {
+                    gatt.close()
+                } catch (_: Exception) {
+                }
+                getCallback().onDisconnected()
+            }
+            else -> {
+                Logger.w(TAG, "onConnectionStateChange(): Unexpected newState $newState")
+            }
+        }
+    }
+
+    override fun onMtuChanged(gatt: BluetoothGatt?, mtu: Int, status: Int) {
+        Logger.d(TAG, "onMtuChanged: mtu=$mtu status=$status")
+        if (status != BluetoothGatt.GATT_SUCCESS) {
+            getCallback().onMtuChanged(mtu, IllegalStateException("Expected GATT_SUCCESS but got $status"))
+        } else {
+            getCallback().onMtuChanged(mtu, null)
+        }
+    }
+
+    override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+        Logger.d(TAG, "onServicesDiscovered: status=$status")
+        if (status != BluetoothGatt.GATT_SUCCESS) {
+            setNeedsGattCacheRefresh(true)
+            getCallback().onServicesDiscovered(
+                hasTargetService = false,
+                error = IllegalStateException("Expected GATT_SUCCESS but got $status")
+            )
+        } else {
+            val targetUuid = getTargetServiceUuid()
+            val foundService = if (targetUuid != null) gatt.getService(targetUuid.toJavaUuid()) else null
+            onServiceFound(foundService)
+            setNeedsGattCacheRefresh(foundService == null)
+            getCallback().onServicesDiscovered(hasTargetService = foundService != null, error = null)
+        }
+    }
+
+    private fun handleCharacteristicRead(
+        characteristic: BluetoothGattCharacteristic?,
+        value: ByteArray?,
+        status: Int,
+    ) {
+        val uuid = characteristic?.uuid?.let { UUID.fromJavaUuid(it) } ?: run {
+            Logger.w(TAG, "onCharacteristicRead: ignoring callback with null characteristic or UUID")
+            return
+        }
+        if (status != BluetoothGatt.GATT_SUCCESS) {
+            getCallback().onCharacteristicRead(
+                uuid,
+                null,
+                IllegalStateException("onCharacteristicRead: Expected GATT_SUCCESS but got $status")
+            )
+        } else {
+            getCallback().onCharacteristicRead(uuid, value, null)
+        }
+    }
+
+    override fun onCharacteristicRead(
+        gatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        value: ByteArray,
+        status: Int
+    ) = handleCharacteristicRead(characteristic, value, status)
+
+    @Suppress("DEPRECATION")
+    @Deprecated(
+        "Used natively in Android 12 and lower",
+        ReplaceWith("onCharacteristicRead(gatt, characteristic, characteristic.value, status)")
+    )
+    override fun onCharacteristicRead(
+        gatt: BluetoothGatt?,
+        characteristic: BluetoothGattCharacteristic?,
+        status: Int
+    ) = handleCharacteristicRead(characteristic, characteristic?.value, status)
+
+    override fun onCharacteristicWrite(
+        gatt: BluetoothGatt?,
+        characteristic: BluetoothGattCharacteristic?,
+        status: Int
+    ) {
+        val uuid = characteristic?.uuid?.let { UUID.fromJavaUuid(it) } ?: run {
+            Logger.w(TAG, "onCharacteristicWrite: ignoring callback with null characteristic or UUID")
+            return
+        }
+        if (status != BluetoothGatt.GATT_SUCCESS) {
+            getCallback().onCharacteristicWrite(
+                uuid,
+                IllegalStateException("onCharacteristicWrite: Expected GATT_SUCCESS but got $status")
+            )
+        } else {
+            getCallback().onCharacteristicWrite(uuid, null)
+        }
+    }
+
+    override fun onDescriptorWrite(
+        gatt: BluetoothGatt?,
+        descriptor: BluetoothGattDescriptor?,
+        status: Int
+    ) {
+        val charUuid = descriptor?.characteristic?.uuid?.let { UUID.fromJavaUuid(it) } ?: run {
+            Logger.w(TAG, "onDescriptorWrite: ignoring callback with null descriptor or characteristic UUID")
+            return
+        }
+        if (status != BluetoothGatt.GATT_SUCCESS) {
+            getCallback().onDescriptorWrite(
+                charUuid,
+                IllegalStateException("Expected GATT_SUCCESS but got $status")
+            )
+        } else {
+            getCallback().onDescriptorWrite(charUuid, null)
+        }
+    }
+
+    private fun handleCharacteristicChanged(
+        characteristic: BluetoothGattCharacteristic?,
+        value: ByteArray?,
+    ) {
+        val uuid = characteristic?.uuid?.let { UUID.fromJavaUuid(it) } ?: run {
+            Logger.w(TAG, "onCharacteristicChanged: ignoring callback with null characteristic or UUID")
+            return
+        }
+        getCallback().onCharacteristicChanged(uuid, value ?: ByteArray(0))
+    }
+
+    override fun onCharacteristicChanged(
+        gatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        value: ByteArray
+    ) = handleCharacteristicChanged(characteristic, value)
+
+    @Suppress("DEPRECATION")
+    @Deprecated(
+        "Used natively in Android 12 and lower",
+        ReplaceWith("onCharacteristicChanged(gatt, characteristic, characteristic.value)")
+    )
+    override fun onCharacteristicChanged(
+        gatt: BluetoothGatt?,
+        characteristic: BluetoothGattCharacteristic?
+    ) = handleCharacteristicChanged(characteristic, characteristic?.value)
+
+    companion object {
+        private const val TAG = "AndroidBleCentralGattCallback"
+    }
+}
+
 internal class BleCentralHalAndroid : BleCentralHal {
     companion object {
         private const val TAG = "BleCentralHalAndroid"
@@ -120,143 +293,14 @@ internal class BleCentralHalAndroid : BleCentralHal {
         }
     }
 
-    private val gattCallback = object : BluetoothGattCallback() {
-        override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            Logger.d(TAG, "onConnectionStateChange: status=$status newState=$newState")
-            if (gatt !== this@BleCentralHalAndroid.gatt) {
-                Logger.d(TAG, "Ignoring onConnectionStateChange for stale BluetoothGatt instance")
-                return
-            }
-            when (newState) {
-                BluetoothProfile.STATE_CONNECTED -> {
-                    gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                    callback.onConnected()
-                }
-                BluetoothProfile.STATE_DISCONNECTED -> {
-                    // Immediately clear and close the disconnected BluetoothGatt instance.
-                    // On Android, when a connection attempt fails (e.g. status=147), BluetoothGatt
-                    // can invoke onConnectionStateChange(..., STATE_DISCONNECTED) a second time a
-                    // few milliseconds later (e.g. status=133) when unregistering the client.
-                    // Clearing this@BleCentralHalAndroid.gatt here both releases the clientIf
-                    // immediately and filters out any trailing callbacks from this BluetoothGatt.
-                    this@BleCentralHalAndroid.gatt = null
-                    try {
-                        gatt.close()
-                    } catch (_: Exception) {
-                    }
-                    callback.onDisconnected()
-                }
-                else -> {
-                    Logger.w(TAG, "onConnectionStateChange(): Unexpected newState $newState")
-                }
-            }
-        }
-
-        override fun onMtuChanged(gatt: BluetoothGatt?, mtu: Int, status: Int) {
-            Logger.d(TAG, "onMtuChanged: mtu=$mtu status=$status")
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                callback.onMtuChanged(mtu, IllegalStateException("Expected GATT_SUCCESS but got $status"))
-            } else {
-                callback.onMtuChanged(mtu, null)
-            }
-        }
-
-        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            Logger.d(TAG, "onServicesDiscovered: status=$status")
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                needsGattCacheRefresh = true
-                callback.onServicesDiscovered(
-                    hasTargetService = false,
-                    error = IllegalStateException("Expected GATT_SUCCESS but got $status")
-                )
-            } else {
-                val targetUuid = targetServiceUuid
-                val foundService = if (targetUuid != null) gatt.getService(targetUuid.toJavaUuid()) else null
-                service = foundService
-                needsGattCacheRefresh = (foundService == null)
-                callback.onServicesDiscovered(hasTargetService = foundService != null, error = null)
-            }
-        }
-
-        override fun onCharacteristicRead(
-            gatt: BluetoothGatt,
-            characteristic: BluetoothGattCharacteristic,
-            value: ByteArray,
-            status: Int
-        ) {
-            val uuid = UUID.fromJavaUuid(characteristic.uuid)
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                callback.onCharacteristicRead(
-                    uuid,
-                    null,
-                    IllegalStateException("onCharacteristicRead: Expected GATT_SUCCESS but got $status")
-                )
-            } else {
-                callback.onCharacteristicRead(uuid, value, null)
-            }
-        }
-
-        @Suppress("DEPRECATION")
-        @Deprecated(
-            "Used natively in Android 12 and lower",
-            ReplaceWith("onCharacteristicRead(gatt, characteristic, characteristic.value, status)")
-        )
-        override fun onCharacteristicRead(
-            gatt: BluetoothGatt?,
-            characteristic: BluetoothGattCharacteristic?,
-            status: Int
-        ) = onCharacteristicRead(gatt!!, characteristic!!, characteristic.value, status)
-
-        override fun onCharacteristicWrite(
-            gatt: BluetoothGatt?,
-            characteristic: BluetoothGattCharacteristic?,
-            status: Int
-        ) {
-            val uuid = UUID.fromJavaUuid(characteristic!!.uuid)
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                callback.onCharacteristicWrite(
-                    uuid,
-                    IllegalStateException("onCharacteristicWrite: Expected GATT_SUCCESS but got $status")
-                )
-            } else {
-                callback.onCharacteristicWrite(uuid, null)
-            }
-        }
-
-        override fun onDescriptorWrite(
-            gatt: BluetoothGatt?,
-            descriptor: BluetoothGattDescriptor?,
-            status: Int
-        ) {
-            val charUuid = UUID.fromJavaUuid(descriptor!!.characteristic.uuid)
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                callback.onDescriptorWrite(
-                    charUuid,
-                    IllegalStateException("Expected GATT_SUCCESS but got $status")
-                )
-            } else {
-                callback.onDescriptorWrite(charUuid, null)
-            }
-        }
-
-        override fun onCharacteristicChanged(
-            gatt: BluetoothGatt,
-            characteristic: BluetoothGattCharacteristic,
-            value: ByteArray
-        ) {
-            callback.onCharacteristicChanged(UUID.fromJavaUuid(characteristic.uuid), value)
-        }
-
-        @Suppress("DEPRECATION")
-        @Deprecated(
-            "Used natively in Android 12 and lower",
-            ReplaceWith("onCharacteristicChanged(gatt, characteristic, characteristic.value)")
-        )
-        override fun onCharacteristicChanged(
-            gatt: BluetoothGatt?,
-            characteristic: BluetoothGattCharacteristic?
-        ) = onCharacteristicChanged(gatt!!, characteristic!!, characteristic.value)
-    }
+    private val gattCallback = AndroidBleCentralGattCallback(
+        getCallback = { callback },
+        getGatt = { gatt },
+        clearGatt = { gatt = null },
+        getTargetServiceUuid = { targetServiceUuid },
+        onServiceFound = { service = it },
+        setNeedsGattCacheRefresh = { needsGattCacheRefresh = it },
+    )
 
     override fun waitForPowerOn() {
         callback.onPowerOn(null)

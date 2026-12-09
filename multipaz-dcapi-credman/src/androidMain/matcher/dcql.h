@@ -1,6 +1,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <optional>
@@ -98,6 +99,29 @@ struct DcqlClaimSet {
     std::vector<std::string> claimIdentifiers;
 };
 
+struct MdocVpFormat {
+    bool present = false;
+    bool hasIssuerAuthAlgValues = false;
+    std::vector<int64_t> issuerAuthAlgValues;
+    bool hasDeviceAuthAlgValues = false;
+    std::vector<int64_t> deviceAuthAlgValues;
+};
+
+struct SdJwtVpFormat {
+    bool present = false;
+    bool hasSdJwtAlgValues = false;
+    std::vector<std::string> sdJwtAlgValues;
+    bool hasKbJwtAlgValues = false;
+    std::vector<std::string> kbJwtAlgValues;
+};
+
+struct VpFormatsSupported {
+    bool present = false;
+    MdocVpFormat msoMdoc;
+    MdocVpFormat msoMdocZk;
+    SdJwtVpFormat dcSdJwt;
+};
+
 struct DcqlCredentialQuery {
     std::string id;
     std::string format;
@@ -115,6 +139,7 @@ struct DcqlCredentialQuery {
     bool multiple = false;
     bool keyBindingRequired = true;
     bool hasTransactionData = false;
+    bool hasTrustedAuthorities = false;
 
     DcqlCredentialQuery(
             std::string id_,
@@ -128,13 +153,15 @@ struct DcqlCredentialQuery {
             bool lenientClaimMatching_ = false,
             bool multiple_ = false,
             bool keyBindingRequired_ = true,
-            bool hasTransactionData_ = false
+            bool hasTransactionData_ = false,
+            bool hasTrustedAuthorities_ = false
     ) : id(id_), format(format_), mdocDocType(mdocDocType_), vctValues(vctValues_),
         issuerIdentifiers(issuerIdentifiers_), readerAuthAkis(readerAuthAkis_),
         requestedClaims(requestedClaims_), claimSets(claimSets_),
         lenientClaimMatching(lenientClaimMatching_), multiple(multiple_),
         keyBindingRequired(keyBindingRequired_),
-        hasTransactionData(hasTransactionData_) {}
+        hasTransactionData(hasTransactionData_),
+        hasTrustedAuthorities(hasTrustedAuthorities_ || !issuerIdentifiers.empty()) {}
 
     DcqlRequestedClaim* findRequestedClaim(const std::string& claimId);
 };
@@ -153,6 +180,15 @@ struct DcqlCredentialSetQuery {
 struct DcqlQuery {
     std::vector<DcqlCredentialQuery> dcqlCredentialQueries;
     std::vector<DcqlCredentialSetQuery> dcqlCredentialSetQueries;
+    VpFormatsSupported vpFormatsSupported;
+
+    DcqlQuery(
+            std::vector<DcqlCredentialQuery> dcqlCredentialQueries_,
+            std::vector<DcqlCredentialSetQuery> dcqlCredentialSetQueries_,
+            VpFormatsSupported vpFormatsSupported_ = {}
+    ) : dcqlCredentialQueries(std::move(dcqlCredentialQueries_)),
+        dcqlCredentialSetQueries(std::move(dcqlCredentialSetQueries_)),
+        vpFormatsSupported(std::move(vpFormatsSupported_)) {}
 
     void log();
 

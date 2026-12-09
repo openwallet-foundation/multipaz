@@ -32,6 +32,8 @@ The `multipaz-longfellow` module integrates Longfellow through:
 
 3. **Apple iOS (Kotlin/Native cinterop)**: The iOS target links static archives (`libmdoc_static.a`) using Kotlin/Native `cinterop` and `src/iosMain/MdocZk.def`.
 
+4. **Web Browser (`js` & `wasmJs` via WebAssembly)**: Both Kotlin/JS and Kotlin/Wasm share `src/webMain/`, instantiating a prebuilt `wasm32-unknown-unknown` binary (`libzkp.wasm`) via standard `WebAssembly` JS interop and `crypto.getRandomValues` for CSPRNG entropy.
+
 ---
 
 ## Prebuilt Binaries
@@ -49,6 +51,8 @@ To ensure fast builds and allow developers to consume the SDK without requiring 
   - `arm64-iphoneos/lib/libmdoc_static.a` (iOS physical devices)
   - `arm64-iphonesimulator/lib/libmdoc_static.a` (iOS Simulator on Apple Silicon)
   - `x86_64-iphonesimulator/lib/libmdoc_static.a` (iOS Simulator on Intel)
+- **Web Browser** (`.wasm` module in `src/webMain/wasm/`):
+  - `libzkp.wasm` (`wasm32-unknown-unknown`, compiled with `panic = "abort"` and WASM SIMD128)
 
 ---
 
@@ -60,6 +64,7 @@ To ensure fast builds and allow developers to consume the SDK without requiring 
 | **JVM (macOS)** | Apple Silicon (`aarch64`), Intel (`x86_64`) | JNA (`com.sun.jna:jna`) | Dynamic Library (`libzkp.dylib`) |
 | **JVM (Linux)** | `x86_64` (glibc ≥ 2.17) | JNA (`com.sun.jna:jna`) | Shared Library (`libzkp.so`) |
 | **iOS** | Device (`arm64`), Simulator (`arm64`, `x86_64`) | Kotlin/Native `cinterop` | Static Archive (`libmdoc_static.a`) |
+| **Web (JS & WasmJS)** | `wasm32-unknown-unknown` | `WebAssembly` browser API (`webMain`) | WebAssembly Module (`libzkp.wasm`) |
 
 ---
 
@@ -101,18 +106,23 @@ To cross-compile the Rust binaries for all platforms from a macOS host, you need
    ```shell
    ./multipaz-longfellow/compile_rust.sh
    ```
+   Or rebuild only the WebAssembly binary (works on Linux or macOS without Xcode/`cargo-zigbuild`):
+   ```shell
+   ./multipaz-longfellow/compile_rust.sh --wasm-only
+   ```
    This script will:
    - Verify all prerequisite tools and install missing Rust targets via `rustup`.
    - Build macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`).
    - Build Linux (`x86_64-unknown-linux-gnu.2.17`) via `cargo zigbuild`.
    - Build Android (`arm64-v8a`, `x86_64`) via `cargo-ndk`.
    - Build iOS (`aarch64-apple-ios`, `aarch64-apple-ios-sim`, `x86_64-apple-ios`).
+   - Build WebAssembly (`wasm32-unknown-unknown`) using a `wasm32`-capable `clang`/`llvm-ar` (Android NDK LLVM, Homebrew LLVM, or system LLVM).
    - Copy the compiled binaries directly into the corresponding `src/` directories.
 
 3. **Verify Tests**:
-   Run the test suites across host JVM, iOS Simulator, and Android:
+   Run the test suites across host JVM, browser (JS & WasmJS), iOS Simulator, and Android:
    ```shell
-   ./gradlew :multipaz-longfellow:jvmTest
+   ./gradlew :multipaz-longfellow:jvmTest :multipaz-longfellow:jsBrowserTest :multipaz-longfellow:wasmJsBrowserTest
    ./gradlew :multipaz-longfellow:iosSimulatorArm64Test
    ./gradlew :samples:testapp:assembleDebug
    ```

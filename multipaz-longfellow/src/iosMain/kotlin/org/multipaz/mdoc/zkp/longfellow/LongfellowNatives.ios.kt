@@ -34,6 +34,8 @@ private const val MAX_ATTR_ID_BYTES = 32
 private const val MAX_ATTR_VALUE_BYTES = 64
 
 internal actual object LongfellowNatives {
+    actual suspend fun initialize() {}
+
     actual fun getLongfellowZkSystemSpec(numAttributes: Int): LongfellowZkSystemSpec = TODO()
 
     actual fun generateCircuit(jzkSpec: LongfellowZkSystemSpec): ByteString = TODO()

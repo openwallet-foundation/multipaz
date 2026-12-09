@@ -38,7 +38,9 @@ final class RequestAuthorizationViewModel: ObservableObject {
             return
         }
         let message: String
-        if kotlinException is PresentmentCannotSatisfyRequestException ||
+        if kotlinException is TransactionDataRendererNotAvailableException {
+            message = Self.refusedMessage
+        } else if kotlinException is PresentmentCannotSatisfyRequestException ||
             kotlinException is Iso18015ResponseException ||
             kotlinException is DcqlCredentialQueryException {
             message = "The request could not be satisfied"
@@ -49,6 +51,45 @@ final class RequestAuthorizationViewModel: ObservableObject {
         } else {
             message = "Something went wrong"
         }
+        await showError(message, cancel: cancel)
+    }
+
+    /// Shows the message for a Kotlin throwable, mapped the way `handleError(_:)` maps the
+    /// exceptions that crossed the Swift boundary, then cancels.
+    func handleThrowable(_ throwable: KotlinThrowable, cancel: @escaping () -> Void) async {
+        if throwable is PresentmentCanceledException {
+            cancel()
+            return
+        }
+        let message: String
+        if throwable is TransactionDataRendererNotAvailableException {
+            message = Self.refusedMessage
+        } else if throwable is PresentmentCannotSatisfyRequestException ||
+            throwable is Iso18015ResponseException ||
+            throwable is DcqlCredentialQueryException {
+            message = "The request could not be satisfied"
+        } else if throwable is AuthenticationFailedException {
+            message = "Authentication failed"
+        } else if throwable is FaceNotMatchedException {
+            message = "Face match failed"
+        } else {
+            message = "Something went wrong"
+        }
+        await showError(message, cancel: cancel)
+    }
+
+    /// Shows that the request was refused because transaction data it holds cannot be shown, then cancels.
+    func refuse(_ exception: TransactionDataRendererNotAvailableException, cancel: @escaping () -> Void) async {
+        Logger.shared.w(
+            tag: Self.TAG,
+            msg: "Refused: no usable renderer for transaction type '\(exception.typeIdentifier)'"
+        )
+        await showError(Self.refusedMessage, cancel: cancel)
+    }
+
+    private static let refusedMessage = "Its transaction details can't be shown"
+
+    private func showError(_ message: String, cancel: @escaping () -> Void) async {
         withAnimation(.easeInOut(duration: 0.25)) {
             self.errorMessage = message
             self.isLoading = false
@@ -284,6 +325,10 @@ final class RequestAuthorizationViewModel: ObservableObject {
 ///   - `"Face match failed"` when biometric face matching fails or is canceled
 ///     (``FaceNotMatchedException``).
 ///   - `"Something went wrong"` for any other unexpected error.
+/// - If the request holds transaction data and the `transactionDataRendererRepository` has no
+///   ``TransactionDataRendererSwiftUi`` for its type, the consent prompt is not drawn: this view shows
+///   `"Its transaction details can't be shown"` for 2 seconds, then calls `cancel()` on the request
+///   context. The refusal is logged with the transaction type.
 public struct RequestAuthorizationView : View {
 
     private let startFn: @MainActor (RequestAuthorizationViewModel) -> Void
@@ -305,7 +350,7 @@ public struct RequestAuthorizationView : View {
     ///   - requestContext: An ``ISO18013MobileDocumentRequestContext`` which includes the request.
     ///   - getPresentmentSource: A function to asynchronously return a ``PresentmentSource`` which is used as the source of truth for presentment.
     ///   - transactionDataRendererRepository: The ``TransactionDataRendererRepository`` to find renderers for
-    ///     transaction data in, or `nil` to use only the built-in rendering.
+    ///     transaction data in.
     ///   - consentOptions: Optional ``ConsentOptions`` controlling consent prompt behavior and presentation.
     public init(
         requestContext: ISO18013MobileDocumentRequestContext,
@@ -376,7 +421,7 @@ public struct RequestAuthorizationView : View {
     ///   - requestContext: An ``ISO18013MobileDocumentRawRequestContext`` which includes the raw request.
     ///   - getPresentmentSource: A function to asynchronously return a ``PresentmentSource`` which is used as the source of truth for presentment.
     ///   - transactionDataRendererRepository: The ``TransactionDataRendererRepository`` to find renderers for
-    ///     transaction data in, or `nil` to use only the built-in rendering.
+    ///     transaction data in.
     ///   - consentOptions: Optional ``ConsentOptions`` controlling consent prompt behavior and presentation.
     @available(iOS 27.3, *)
     public init(
@@ -412,7 +457,7 @@ public struct RequestAuthorizationView : View {
     ///   - requestContext: An ``OpenID4VPRawRequestContext`` which includes the raw OpenID4VP request.
     ///   - getPresentmentSource: A function to asynchronously return a ``PresentmentSource`` which is used as the source of truth for presentment.
     ///   - transactionDataRendererRepository: The ``TransactionDataRendererRepository`` to find renderers for
-    ///     transaction data in, or `nil` to use only the built-in rendering.
+    ///     transaction data in.
     ///   - consentOptions: Optional ``ConsentOptions`` controlling consent prompt behavior and presentation.
     @available(iOS 27.3, *)
     public init(
@@ -461,6 +506,19 @@ public struct RequestAuthorizationView : View {
                     },
                     onCancel: {
                         cancelFn(viewModel)
+                    },
+                    onError: { throwable in
+                        Task {
+                            if let exception = throwable as? TransactionDataRendererNotAvailableException {
+                                await viewModel.refuse(exception) {
+                                    cancelFn(viewModel)
+                                }
+                            } else {
+                                await viewModel.handleThrowable(throwable) {
+                                    cancelFn(viewModel)
+                                }
+                            }
+                        }
                     }
                 )
             }

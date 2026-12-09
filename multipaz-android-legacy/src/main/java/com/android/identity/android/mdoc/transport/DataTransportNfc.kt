@@ -94,8 +94,10 @@ class DataTransportNfc(
                         continue
                     }
                     Logger.dHex(TAG, "Sending message", messageToSend)
-                    if (listenerLeReceived == -1) {
-                        reportError(Error("ListenerLeReceived not set"))
+                    if (listenerLeReceived <= 0) {
+                        reportError(
+                            IllegalStateException("Invalid listenerLeReceived: $listenerLeReceived")
+                        )
                         return
                     }
 
@@ -243,7 +245,7 @@ class DataTransportNfc(
         }
     }
 
-    private fun handleEnvelope(apdu: ByteArray): ByteArray? {
+    internal fun handleEnvelope(apdu: ByteArray): ByteArray? {
         Logger.d(TAG, "in handleEnvelope")
         if (apdu.size < 7) {
             return NfcUtil.STATUS_WORD_WRONG_LENGTH
@@ -293,10 +295,15 @@ class DataTransportNfc(
         /* For the last ENVELOPE command in a chain, Le shall be set to the maximum length
          * of the response data field that is supported by both the mdoc and the mdoc reader.
          *
-         *  We'll need this for later.
-         */if (listenerLeReceived != 0) {
-            listenerLeReceived = le
+         * We'll need this for later.
+         */
+        if (le <= 0) {
+            incomingMessage.reset()
+            numChunksReceived = 0
+            reportError(IllegalStateException("Final ENVELOPE APDU missing valid Le ($le)"))
+            return NfcUtil.STATUS_WORD_WRONG_LENGTH
         }
+        listenerLeReceived = le
         val encapsulatedMessage = incomingMessage.toByteArray()
         Logger.d(
             TAG, String.format(
@@ -435,7 +442,7 @@ class DataTransportNfc(
         return baos.toByteArray()
     }
 
-    private fun extractFromDo53(encapsulatedData: ByteArray): ByteArray? {
+    internal fun extractFromDo53(encapsulatedData: ByteArray): ByteArray? {
         if (encapsulatedData.size < 2) {
             Logger.w(TAG, "DO53 length ${encapsulatedData.size}, expected at least 2")
             return null
@@ -455,13 +462,25 @@ class DataTransportNfc(
             Logger.w(TAG, "DO53 first byte of length is 0x80")
             return null
         } else if (length == 0x81) {
+            if (encapsulatedData.size < 3) {
+                Logger.w(TAG, "DO53 length ${encapsulatedData.size}, expected at least 3 for 0x81 length")
+                return null
+            }
             length = encapsulatedData[2].toInt() and 0xff
             offset = 3
         } else if (length == 0x82) {
+            if (encapsulatedData.size < 4) {
+                Logger.w(TAG, "DO53 length ${encapsulatedData.size}, expected at least 4 for 0x82 length")
+                return null
+            }
             length = (encapsulatedData[2].toInt() and 0xff) * 0x100
             length += encapsulatedData[3].toInt() and 0xff
             offset = 4
         } else if (length == 0x83) {
+            if (encapsulatedData.size < 5) {
+                Logger.w(TAG, "DO53 length ${encapsulatedData.size}, expected at least 5 for 0x83 length")
+                return null
+            }
             length = (encapsulatedData[2].toInt() and 0xff) * 0x10000
             length += (encapsulatedData[3].toInt() and 0xff) * 0x100
             length += encapsulatedData[4].toInt() and 0xff

@@ -21,6 +21,8 @@ import kotlinx.io.bytestring.ByteString
 
 internal actual object LongfellowNatives {
 
+    actual suspend fun initialize() {}
+
     actual fun getLongfellowZkSystemSpec(numAttributes: Int): LongfellowZkSystemSpec {
         val specStruct = JnaZkSpecStruct()
         val rc = LongfellowCLibrary.instance.find_zk_spec_by_attributes(

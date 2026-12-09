@@ -8,7 +8,7 @@ import org.multipaz.crypto.PublicKey
 // TODO: move this class to iOS source tree once annotation processors can work across
 // multiple source trees
 @CborSerializable(
-    schemaHash = "KZce4bpTuNtjjRoT9YLCOHBs2-gKd9lRCPn0eQufntg"
+    schemaHash = "P5nne3eB24H2f3UJB69EtgeXsagIBNQw-w9WX6AgbgQ"
 )
 internal data class SecureEnclaveAreaKeyMetadata(
     val algorithm: Algorithm,

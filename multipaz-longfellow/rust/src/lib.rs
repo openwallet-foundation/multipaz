@@ -12,19 +12,30 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::ffi::{c_char, CStr};
+#[cfg(not(target_arch = "wasm32"))]
+use std::ffi::CStr;
+use std::ffi::c_char;
+#[cfg(not(target_arch = "wasm32"))]
 use std::panic::{catch_unwind, AssertUnwindSafe};
+#[cfg(not(target_arch = "wasm32"))]
 use std::slice;
 
 use mdoc_zk_runtime::{
-    MdocProverErrorCode, MdocVerifierErrorCode, RequestedAttribute,
-    CURRENT_VERSION, CURRENT_ZK_SPECS, ZK_SPECS,
+    RequestedAttribute, ZkSpecStruct, CURRENT_VERSION, CURRENT_ZK_SPECS, ZK_SPECS,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use mdoc_zk_runtime::{MdocProverErrorCode, MdocVerifierErrorCode};
 
-const MIN_MDOC_PROOF_BYTES: usize = 160;
-const MAX_MDOC_PROOF_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
 
-fn cbor_tstr_encoded_len(payload_len: usize) -> usize {
+pub(crate) const MIN_MDOC_PROOF_BYTES: usize = 160;
+pub(crate) const MAX_MDOC_PROOF_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_NAMESPACE_BYTES: usize = 64;
+pub(crate) const MAX_ATTR_ID_BYTES: usize = 32;
+pub(crate) const MAX_ATTR_CBOR_VALUE_BYTES: usize = 64;
+
+pub(crate) fn cbor_tstr_encoded_len(payload_len: usize) -> usize {
     if payload_len <= 23 {
         1 + payload_len
     } else if payload_len <= 255 {
@@ -34,39 +45,116 @@ fn cbor_tstr_encoded_len(payload_len: usize) -> usize {
     }
 }
 
+pub(crate) fn validate_and_build_attribute(
+    namespace_id: &[u8],
+    id: &[u8],
+    cbor_value: &[u8],
+    spec_version: usize,
+) -> Option<RequestedAttribute> {
+    if namespace_id.is_empty()
+        || namespace_id.len() > MAX_NAMESPACE_BYTES
+        || id.is_empty()
+        || id.len() > MAX_ATTR_ID_BYTES
+        || cbor_value.is_empty()
+        || cbor_value.len() > MAX_ATTR_CBOR_VALUE_BYTES
+    {
+        return None;
+    }
+    let cbor_id_len = cbor_tstr_encoded_len(id.len());
+    if spec_version == 7 && cbor_id_len > 32 {
+        return None;
+    }
+    if spec_version < 7 && cbor_id_len + 13 + cbor_value.len() > 96 {
+        return None;
+    }
+    Some(RequestedAttribute {
+        namespace_id: namespace_id.to_vec(),
+        id: id.to_vec(),
+        cbor_value: cbor_value.to_vec(),
+    })
+}
+
+pub(crate) fn find_zk_spec(
+    hash_str: &str,
+    version: usize,
+    num_attributes: usize,
+) -> Option<ZkSpecStruct> {
+    if !hash_str.is_empty() {
+        if let Some(spec) = ZK_SPECS
+            .iter()
+            .find(|s| s.combined_hash_hex().eq_ignore_ascii_case(hash_str))
+        {
+            return Some(*spec);
+        }
+        if let Some(spec) = CURRENT_ZK_SPECS
+            .iter()
+            .find(|s| s.combined_hash_hex().eq_ignore_ascii_case(hash_str))
+        {
+            return Some(*spec);
+        }
+    }
+
+    if version != 0 && num_attributes != 0 {
+        if let Some(spec) = ZK_SPECS
+            .iter()
+            .find(|s| s.version == version && s.num_attributes == num_attributes)
+        {
+            return Some(*spec);
+        }
+        if version == CURRENT_VERSION {
+            if let Some(spec) = CURRENT_ZK_SPECS
+                .iter()
+                .find(|s| s.num_attributes == num_attributes)
+            {
+                return Some(*spec);
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn find_spec_entry_by_attributes(
+    num_attributes: usize,
+    version: usize,
+) -> Option<&'static ZkSpecStruct> {
+    if version == 0 {
+        ZK_SPECS
+            .iter()
+            .filter(|s| s.num_attributes == num_attributes)
+            .max_by_key(|s| s.version)
+    } else {
+        ZK_SPECS
+            .iter()
+            .find(|s| s.num_attributes == num_attributes && s.version == version)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn bounded_cstr_from_array(buf: &[c_char]) -> &str {
     let bytes: &[u8] = unsafe { slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len()) };
     let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
     std::str::from_utf8(&bytes[..len]).unwrap_or("")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn extract_requested_attributes(
     c_attrs: &[RequestedAttributeC],
     spec_version: usize,
 ) -> Option<Vec<RequestedAttribute>> {
     let mut rust_attrs = Vec::with_capacity(c_attrs.len());
     for a in c_attrs {
-        if a.namespace_len == 0
-            || a.namespace_len > a.namespace_id.len()
-            || a.id_len == 0
+        if a.namespace_len > a.namespace_id.len()
             || a.id_len > a.id.len()
-            || a.cbor_value_len == 0
             || a.cbor_value_len > a.cbor_value.len()
         {
             return None;
         }
-        let cbor_id_len = cbor_tstr_encoded_len(a.id_len);
-        if spec_version == 7 && cbor_id_len > 32 {
-            return None;
-        }
-        if spec_version < 7 && cbor_id_len + 13 + a.cbor_value_len > 96 {
-            return None;
-        }
-        rust_attrs.push(RequestedAttribute {
-            namespace_id: a.namespace_id[..a.namespace_len].to_vec(),
-            id: a.id[..a.id_len].to_vec(),
-            cbor_value: a.cbor_value[..a.cbor_value_len].to_vec(),
-        });
+        rust_attrs.push(validate_and_build_attribute(
+            &a.namespace_id[..a.namespace_len],
+            &a.id[..a.id_len],
+            &a.cbor_value[..a.cbor_value_len],
+            spec_version,
+        )?);
     }
     Some(rust_attrs)
 }
@@ -102,39 +190,19 @@ pub enum CircuitGenerationErrorCode {
     InvalidZkSpecVersion = 4,
 }
 
-fn find_spec_from_c(zk_spec_c: *const ZkSpecStructC) -> Option<mdoc_zk_runtime::ZkSpecStruct> {
+#[cfg(not(target_arch = "wasm32"))]
+fn find_spec_from_c(zk_spec_c: *const ZkSpecStructC) -> Option<ZkSpecStruct> {
     if zk_spec_c.is_null() {
         return None;
     }
     unsafe {
         let c_spec = &*zk_spec_c;
         let hash_str = bounded_cstr_from_array(&c_spec.circuit_hash);
-
-        // First attempt to match by circuit_hash
-        if !hash_str.is_empty() {
-            if let Some(spec) = ZK_SPECS.iter().find(|s| s.combined_hash_hex().eq_ignore_ascii_case(hash_str)) {
-                return Some(*spec);
-            }
-            if let Some(spec) = CURRENT_ZK_SPECS.iter().find(|s| s.combined_hash_hex().eq_ignore_ascii_case(hash_str)) {
-                return Some(*spec);
-            }
-        }
-
-        // Next match by version and num_attributes
-        if c_spec.version != 0 && c_spec.num_attributes != 0 {
-            if let Some(spec) = ZK_SPECS.iter().find(|s| s.version == c_spec.version && s.num_attributes == c_spec.num_attributes) {
-                return Some(*spec);
-            }
-            if c_spec.version == CURRENT_VERSION {
-                if let Some(spec) = CURRENT_ZK_SPECS.iter().find(|s| s.num_attributes == c_spec.num_attributes) {
-                    return Some(*spec);
-                }
-            }
-        }
+        find_zk_spec(hash_str, c_spec.version, c_spec.num_attributes)
     }
-    None
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[no_mangle]
 pub unsafe extern "C" fn run_mdoc_prover(
     bcp: *const u8,
@@ -228,6 +296,7 @@ pub unsafe extern "C" fn run_mdoc_prover(
     })).unwrap_or(MdocProverErrorCode::GeneralFailure as i32)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[no_mangle]
 pub unsafe extern "C" fn run_mdoc_verifier(
     bcp: *const u8,
@@ -309,6 +378,7 @@ pub unsafe extern "C" fn run_mdoc_verifier(
     })).unwrap_or(MdocVerifierErrorCode::GeneralFailure as i32)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[no_mangle]
 pub unsafe extern "C" fn generate_circuit(
     zk_spec: *const ZkSpecStructC,
@@ -344,6 +414,7 @@ pub unsafe extern "C" fn generate_circuit(
     })).unwrap_or(CircuitGenerationErrorCode::GeneralFailure as i32)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[no_mangle]
 pub unsafe extern "C" fn free_mdoc_proof(prf: *mut u8, _len: usize) {
     if !prf.is_null() {
@@ -351,6 +422,7 @@ pub unsafe extern "C" fn free_mdoc_proof(prf: *mut u8, _len: usize) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[no_mangle]
 pub unsafe extern "C" fn free_circuit_bytes(cb: *mut u8, _len: usize) {
     if !cb.is_null() {
@@ -358,6 +430,7 @@ pub unsafe extern "C" fn free_circuit_bytes(cb: *mut u8, _len: usize) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[no_mangle]
 pub unsafe extern "C" fn find_zk_spec_by_attributes(
     num_attributes: usize,
@@ -369,12 +442,7 @@ pub unsafe extern "C" fn find_zk_spec_by_attributes(
             return -1;
         }
 
-        let spec_opt = if version == 0 {
-            // Find latest version with matching num_attributes
-            ZK_SPECS.iter().filter(|s| s.num_attributes == num_attributes).max_by_key(|s| s.version)
-        } else {
-            ZK_SPECS.iter().find(|s| s.num_attributes == num_attributes && s.version == version)
-        };
+        let spec_opt = find_spec_entry_by_attributes(num_attributes, version);
 
         if let Some(spec) = spec_opt {
             let hex = spec.combined_hash_hex();

@@ -6,7 +6,7 @@ package org.multipaz.prompt
  * This class carries no drawing code itself. The UI libraries extend it with the slots that draw the
  * transaction data, for example `TransactionDataRendererCompose` in `multipaz-compose` and
  * `TransactionDataRendererSwiftUi` in `multipaz-swiftui`. A consent prompt uses only renderers made
- * for its UI toolkit and keeps the built-in rendering for any other.
+ * for its UI toolkit and is refused when there is none for a transaction type.
  *
  * The slots take a [org.multipaz.presentment.TransactionDataContext] with what to draw: the items of
  * the transaction type, the requester, and callbacks for the user's input and the details page.

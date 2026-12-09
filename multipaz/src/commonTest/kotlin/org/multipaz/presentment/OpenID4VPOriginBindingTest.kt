@@ -208,8 +208,8 @@ class OpenID4VPOriginBindingTest {
                         putJsonArray("deviceauth_alg_values") { add(Algorithm.ES256.coseAlgorithmIdentifier) }
                     }
                     putJsonObject("dc+sd-jwt") {
-                        putJsonArray("sd-jwt_alg_values") { add(Algorithm.ES256.joseAlgorithmIdentifier) }
-                        putJsonArray("kb-jwt_alg_values") { add(Algorithm.ES256.joseAlgorithmIdentifier) }
+                        putJsonArray("sd-jwt_alg_values") { add(Algorithm.ESP256.joseAlgorithmIdentifier) }
+                        putJsonArray("kb-jwt_alg_values") { add(Algorithm.ESP256.joseAlgorithmIdentifier) }
                     }
                 }
                 if (encJwk != null) {

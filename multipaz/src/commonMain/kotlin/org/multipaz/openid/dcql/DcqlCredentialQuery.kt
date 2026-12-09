@@ -4,8 +4,6 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.claim.findMatchingClaim
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.mdoc.zkp.ZkSystemSpec
@@ -24,6 +22,8 @@ import org.multipaz.verification.VerifiedPresentation
  * @property mdocDocType the ISO mdoc doctype or `null` if format isn't `mso_mdoc`.
  * @property vctValues the array of Verifiable Credential Types or `null` if format isn't `dc+sd-jwt`.
  * @property issuerIdentifiers the list of Authority Key Identifiers from `trusted_authorities` or empty.
+ * @property hasTrustedAuthorities whether `trusted_authorities` was specified on this query
+ *   (used to fail closed when only unsupported trust framework types are present).
  * @property multiple whether multiple credentials may be returned for this query.
  * @property claims a list of claims being requested.
  * @property claimSets a list of claim sets.
@@ -41,6 +41,8 @@ data class DcqlCredentialQuery(
 
     // from trusted_authorities
     val issuerIdentifiers: List<ByteString> = emptyList(),
+    val hasTrustedAuthorities: Boolean = issuerIdentifiers.isNotEmpty(),
+    internal val rawTrustedAuthorities: JsonArray? = null,
 
     val claims: List<RequestedClaim>,
     val claimSets: List<DcqlClaimSet>,
@@ -109,8 +111,21 @@ data class DcqlCredentialQuery(
                         "Presented mdoc docType '${mdocPresentation.docType}' does not match requested docType '$mdocDocType' for query '$id'"
                     )
                 }
-                val allowedZkSpecs = (meta["zk_system_type"] as? JsonArray)?.map {
-                    it.jsonObject["id"]!!.jsonPrimitive.content
+                val allowedZkSpecs = meta["zk_system_type"]?.let { zkElem ->
+                    val zkArray = zkElem as? JsonArray
+                        ?: throw IllegalStateException(
+                            "'zk_system_type' in meta must be a JSON array for query '$id'"
+                        )
+                    zkArray.map { specElem ->
+                        val specObj = specElem as? JsonObject
+                            ?: throw IllegalStateException("Invalid entry in 'zk_system_type' for query '$id'")
+                        val idPrim = specObj["id"] as? JsonPrimitive
+                            ?: throw IllegalStateException("Missing 'id' in 'zk_system_type' for query '$id'")
+                        if (!idPrim.isString || idPrim.content.isEmpty()) {
+                            throw IllegalStateException("Invalid 'id' in 'zk_system_type' for query '$id'")
+                        }
+                        idPrim.content
+                    }
                 }
                 if (allowedZkSpecs != null && mdocPresentation.zkSystemSpecId !in allowedZkSpecs) {
                     throw IllegalStateException(
@@ -121,7 +136,12 @@ data class DcqlCredentialQuery(
             }
             else -> throw IllegalStateException("Unsupported format '$format' for query '$id'")
         }
-        if (issuerIdentifiers.isNotEmpty()) {
+        if (hasTrustedAuthorities) {
+            if (issuerIdentifiers.isEmpty()) {
+                throw IllegalStateException(
+                    "Query '$id' specifies unsupported trusted_authorities types that cannot be verified"
+                )
+            }
             val certChain = presentation.documentSignerCertChain
                 ?: throw IllegalStateException(
                     "Presented credential has no certificate chain to match trusted_authorities for query '$id'"
@@ -170,9 +190,11 @@ data class DcqlCredentialQuery(
         for (entryElem in zkSystemTypeArray) {
             val entry = entryElem as? JsonObject
                 ?: throw IllegalArgumentException("Each entry in 'zk_system_type' must be a JSON object for query '$id'")
-            val system = (entry["system"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val system = (entry["system"] as? JsonPrimitive)
+                ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
                 ?: throw IllegalArgumentException("Missing 'system' in 'zk_system_type' entry for query '$id'")
-            val specId = (entry["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val specId = (entry["id"] as? JsonPrimitive)
+                ?.takeIf { it.isString && it.content.isNotEmpty() }?.content
                 ?: throw IllegalArgumentException("Missing 'id' in 'zk_system_type' entry for query '$id'")
             val item = ZkSystemSpec(specId, system)
             for ((key, value) in entry) {

@@ -514,7 +514,7 @@ class SoftwareSecureArea private constructor(
         }
     }
 
-    @CborSerializable(schemaHash = "ikaFGPSIG1sKgni9BYyyXpRk7KDkk8-lgG5S4Cpayow")
+    @CborSerializable(schemaHash = "h1_oTuO27_71smXbknegbbYcvlAUXmrR2GRRiE0X5vo")
     internal data class KeyMetadata(
         val algorithm: Algorithm,
         val passphraseRequired: Boolean,

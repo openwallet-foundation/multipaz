@@ -4,17 +4,22 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import org.multipaz.cbor.CborInt
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Uint
 import org.multipaz.cbor.addCborMap
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.cose.CoseSign1
+import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
 import org.multipaz.mdoc.credential.MdocCredential
+import org.multipaz.mdoc.devicesigned.DeviceAuth
 import org.multipaz.mdoc.devicesigned.DeviceNamespaces
 import org.multipaz.mdoc.devicesigned.buildDeviceNamespaces
 import org.multipaz.mdoc.issuersigned.IssuerNamespaces
@@ -22,6 +27,7 @@ import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.request.EncryptionParameters
 import org.multipaz.mdoc.response.DeviceResponse.Companion.STATUS_OK
 import org.multipaz.mdoc.zkp.ZkDocument
+import org.multipaz.openid.OpenID4VPVpFormatsSupported
 import org.multipaz.presentment.TransactionData
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.sdjwt.SdJwtKb
@@ -82,18 +88,25 @@ data class DeviceResponse internal constructor(
      *
      * The following checks are performed for each [OtherDocument] instance in [otherDocuments]:
      *  - For document format `dc+sd-jwt`:
-     *    - The SD-JWT+KB is constructed from decompressing [OtherDocument.data]
-     *    - Verification is done with [org.multipaz.sdjwt.SdJwtKb.verify] using the issuer signing key
-     *      from the leaf certificate in the [org.multipaz.sdjwt.SdJwt.x5c], both `nonce` and `aud`
-     *      derived from `base64url(SHA-256(SessionTranscriptBytes))` per ISO/IEC 18013-5 Second
-     *      Edition Annex H.2, and creation-time checked against the passed-in [atTime].
-     *    - The credential's validity period includes the passed-in [atTime].
+     *    - The SD-JWT or SD-JWT+KB is constructed from decompressing [OtherDocument.data]
+     *    - Validates the issuer JWT `typ` header (`dc+sd-jwt`, `vc+sd-jwt`, `application/dc+sd-jwt`,
+     *      or `application/vc+sd-jwt`), validates the `x5c` certificate chain at [atTime], and
+     *      ensures that if the leaf certificate specifies `keyUsage` it includes `DIGITAL_SIGNATURE`.
+     *    - Verification is done with [org.multipaz.sdjwt.SdJwtKb.verify] (or `SdJwt.verify` for keyless
+     *      credentials when permitted) using the issuer signing key from the leaf certificate in
+     *      [org.multipaz.sdjwt.SdJwt.x5c], both `nonce` and `aud` derived from
+     *      `base64url(SHA-256(SessionTranscriptBytes))` per ISO/IEC 18013-5 Second Edition
+     *      Annex H.2, creation-time checked against [atTime], and transaction data hashes and
+     *      requested `hashAlgorithms` allowlists enforced.
+     *    - The credential's validity period (`nbf`/`exp`) includes the passed-in [atTime].
      *
      * The following checks are expected to be done by the application:
      * - Determining whether the issuer's document signing certificate is trusted.
      *   An application can use [org.multipaz.trustmanagement.TrustManagerInterface] to do this.
+     * - Checking profile-specific issuer policies (such as SD-JWT VC `iss` vs. leaf certificate SAN
+     *   or `vct` policy checks) if required by the deployment profile.
      * - Checking whether any X.509 certificates in the issuer chain are revoked (e.g. via CRL or OCSP)
-     *   and whether the MSO itself is revoked (e.g. via [org.multipaz.revocation.RevocationChecker]
+     *   and whether the MSO/credential itself is revoked (e.g. via [org.multipaz.revocation.RevocationChecker]
      *   against [org.multipaz.mdoc.mso.MobileSecurityObject.revocationStatus]). Neither check is
      *   performed automatically by this method.
      * - Checking the integrity of any Zero-Knowledge Proofs for documents returned in [zkDocuments].
@@ -389,6 +402,122 @@ data class DeviceResponse internal constructor(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Validates that a single-document response complies with the negotiated [mdocFormat] before
+     * cryptographic verification runs.
+     *
+     * @param mdocFormat the negotiated OpenID4VP `mso_mdoc` / `mso_mdoc_zk` format constraints.
+     * @throws IllegalStateException if the response is not single-document or violates
+     *   `issuerauth_alg_values` / `deviceauth_alg_values`.
+     */
+    internal fun checkSingleDocVpFormat(
+        mdocFormat: OpenID4VPVpFormatsSupported.MsoMdocFormat,
+    ) {
+        if (otherDocuments.isNotEmpty() || encryptedDocuments.isNotEmpty()) {
+            throw IllegalStateException("Not a single-document DeviceResponse")
+        }
+        val hasSingleDoc = documents_.size == 1 && zkDocuments.isEmpty()
+        val hasSingleZkDoc = zkDocuments.size == 1 && documents_.isEmpty()
+        if (!hasSingleDoc && !hasSingleZkDoc) {
+            throw IllegalStateException("Not a single-document DeviceResponse")
+        }
+        for (doc in documents_) {
+            if (mdocFormat.issuerAuthAlgValues != null) {
+                val algItem = doc.issuerAuth.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)]
+                    as? CborInt
+                    ?: throw IllegalStateException("Missing or invalid COSE 'alg' header in mdoc IssuerAuth")
+                val algLong = algItem.asNumber
+                if (algLong !in Int.MIN_VALUE..Int.MAX_VALUE) {
+                    throw IllegalStateException("Out-of-range COSE 'alg' $algLong in mdoc IssuerAuth")
+                }
+                val x5cItem = doc.issuerAuth.protectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
+                    ?: doc.issuerAuth.unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
+                    ?: throw IllegalStateException("Missing x5chain in mdoc IssuerAuth")
+                val issuerLeafKey = try {
+                    x5cItem.asX509CertChain.certificates.firstOrNull()?.publicKey
+                } catch (e: IllegalArgumentException) {
+                    throw IllegalStateException("Invalid x5chain in mdoc IssuerAuth", e)
+                } ?: throw IllegalStateException("Empty x5chain in mdoc IssuerAuth")
+                if (!OpenID4VPVpFormatsSupported.matchesCoseAlgorithm(
+                        wireAlgId = algLong.toInt(),
+                        publicKey = issuerLeafKey,
+                        allowedAlgIds = mdocFormat.issuerAuthAlgValues,
+                    )
+                ) {
+                    throw IllegalStateException(
+                        "mdoc IssuerAuth algorithm ${algLong.toInt()} is not in allowed " +
+                            "issuerauth_alg_values ${mdocFormat.issuerAuthAlgValues}"
+                    )
+                }
+            }
+            if (mdocFormat.deviceAuthAlgValues != null) {
+                when (val auth = doc.deviceAuth) {
+                    is DeviceAuth.Signature -> {
+                        val algItem = auth.signature.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)]
+                            as? CborInt
+                            ?: throw IllegalStateException(
+                                "Missing or invalid COSE 'alg' header in mdoc DeviceSignature"
+                            )
+                        val algLong = algItem.asNumber
+                        if (algLong !in Int.MIN_VALUE..Int.MAX_VALUE) {
+                            throw IllegalStateException(
+                                "Out-of-range COSE 'alg' $algLong in mdoc DeviceSignature"
+                            )
+                        }
+                        if (doc.issuerAuth.payload == null) {
+                            throw IllegalStateException("Missing payload in mdoc IssuerAuth")
+                        }
+                        val deviceKey = try {
+                            doc.mso.deviceKey
+                        } catch (e: IllegalArgumentException) {
+                            throw IllegalStateException("Invalid MSO in mdoc IssuerAuth", e)
+                        }
+                        if (!OpenID4VPVpFormatsSupported.matchesCoseAlgorithm(
+                                wireAlgId = algLong.toInt(),
+                                publicKey = deviceKey,
+                                allowedAlgIds = mdocFormat.deviceAuthAlgValues,
+                            )
+                        ) {
+                            throw IllegalStateException(
+                                "mdoc DeviceSignature algorithm ${algLong.toInt()} is not in allowed " +
+                                    "deviceauth_alg_values ${mdocFormat.deviceAuthAlgValues}"
+                            )
+                        }
+                    }
+                    is DeviceAuth.Mac -> throw IllegalStateException(
+                        "mdoc DeviceAuth.Mac is not allowed by OpenID4VP deviceauth_alg_values " +
+                            "${mdocFormat.deviceAuthAlgValues}"
+                    )
+                    null -> {}
+                }
+            }
+        }
+        for (zkDoc in zkDocuments) {
+            if (mdocFormat.issuerAuthAlgValues != null) {
+                val issuerLeafKey = zkDoc.documentData.msoX5chain?.certificates?.firstOrNull()?.publicKey
+                    ?: throw IllegalStateException(
+                        "Missing issuer certificate chain in ZkDocument for issuerauth_alg_values enforcement"
+                    )
+                if (!OpenID4VPVpFormatsSupported.isPublicKeyCompatibleWithCoseAlgorithms(
+                        publicKey = issuerLeafKey,
+                        allowedAlgIds = mdocFormat.issuerAuthAlgValues,
+                    )
+                ) {
+                    throw IllegalStateException(
+                        "ZkDocument issuer certificate key is incompatible with allowed issuerauth_alg_values " +
+                            "${mdocFormat.issuerAuthAlgValues}"
+                    )
+                }
+            }
+            if (mdocFormat.deviceAuthAlgValues != null) {
+                throw IllegalStateException(
+                    "Cannot enforce deviceauth_alg_values on 'mso_mdoc_zk' presentation because ZkDocument does " +
+                        "not expose device authentication algorithm metadata"
+                )
             }
         }
     }

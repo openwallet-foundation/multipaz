@@ -84,6 +84,34 @@ const val ISO_18013_TRANSACTION_DATA_NAMESPACE = "org.iso.transactiondata"
  *   verifier side during document authentication to validate that returned amounts, currencies, user inputs,
  *   transaction hashes, and delegated mandates match the requested transaction.
  *
+ * ### Rendering
+ *
+ * The consent prompts in multipaz-compose and multipaz-swiftui never draw a transaction type's
+ * data with a built-in screen: only a [TransactionDataRenderer] made for the prompt's UI toolkit
+ * does, and a prompt is refused before it is shown when there is none for a type. A wallet
+ * registers a renderer for every type it wants approved and passes the repository to the
+ * presentment source:
+ * ```
+ * // Once, where the wallet creates its presentment source (for example at app start-up):
+ * val renderers = TransactionDataRendererRepository().apply {
+ *     addDefaultComposeRenderers() // the SDK's renderers for the SDK's own transaction types
+ *     // Your own transaction types: addRenderer(MyTransaction.identifier, MyRenderer())
+ * }
+ * val source = SimplePresentmentSource(
+ *     documentStore = documentStore,
+ *     documentTypeRepository = documentTypeRepository,
+ *     transactionDataRendererRepository = renderers,
+ * )
+ * ```
+ * The SDK draws `PaymentTransaction` with `PaymentTransactionRendererCompose` in
+ * `multipaz-compose` and `PaymentTransactionRendererSwiftUi` in `multipaz-swiftui`, and
+ * `PingTransaction` with `PingTransactionRendererCompose` and `PingTransactionRendererSwiftUi`;
+ * `addDefaultComposeRenderers()` / `addDefaultSwiftUiRenderers()` registers all of them at once.
+ * The samples register their own renderer for the SDK's payment type as well, for their own
+ * look and the other payload fields on a details page: `TestAppTransactionDataRenderers.kt`,
+ * used in `App.kt`, and for SwiftUI `SwiftTestAppTransactionDataRenderers.swift`, held in
+ * `ViewModel.swift`.
+ *
  * @param PayloadT type of the transaction-specific payload data.
  * @param displayName human-readable transaction name.
  * @param identifier unique transaction type identifier, corresponds to the `type` property in
