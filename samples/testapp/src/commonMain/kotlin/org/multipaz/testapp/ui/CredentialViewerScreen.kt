@@ -22,9 +22,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.CborInt
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.credential.SecureAreaBoundCredential
+import org.multipaz.crypto.Algorithm
 import org.multipaz.mdoc.credential.MdocCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
 import org.multipaz.compose.document.DocumentModel
@@ -119,6 +121,23 @@ fun CredentialViewerScreen(
                             "ISO mdoc DocType",
                             (credentialInfo.credential as MdocCredential).docType
                         )
+                        val issuerAuthAlgItem = issuerAuth.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_ALG)]
+                        val issuerAuthAlgText = if (issuerAuthAlgItem is CborInt) {
+                            val algId = issuerAuthAlgItem.asNumber
+                            if (algId in Int.MIN_VALUE..Int.MAX_VALUE) {
+                                try {
+                                    val alg = Algorithm.fromCoseAlgorithmIdentifier(algId.toInt())
+                                    "${alg.name} (${alg.description})"
+                                } catch (_: IllegalArgumentException) {
+                                    "Unknown COSE alg ($algId)"
+                                }
+                            } else {
+                                "Unknown COSE alg ($algId)"
+                            }
+                        } else {
+                            "Unknown"
+                        }
+                        KeyValuePairText("Issuer Auth Algorithm", issuerAuthAlgText)
                         KeyValuePairText(
                             keyText = "ISO mdoc DS Key Certificate",
                             valueText = buildAnnotatedString {

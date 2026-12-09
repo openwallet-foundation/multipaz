@@ -21,6 +21,8 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.HybridPublicKey
+import org.multipaz.crypto.MlDsaPublicKey
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
@@ -104,12 +106,14 @@ class TrustedIssuersServerTest {
             defaultFilePath = "/nonexistent/trusted_issuers.json",
         )
         val entries = service.getEntries()
-        assertEquals(3, entries.size)
+        assertEquals(5, entries.size)
 
         val expectedEntries = listOf(
             Triple("issuer.multipaz.org", false, "f7f8607f915d7edfbb55bb88d135a95c055ba30e"),
             Triple("Multipaz Wallet In-App IACA", true, "aa78557f2782804dc687e9805de998de2fa10241"),
             Triple("OWF Multipaz TestApp Issuer", true, "ab651be056c29053f1dd7f6ce487be68de60c9f5"),
+            Triple("OWF Multipaz TestApp Issuer (PQ)", true, "d5d4d51ff36aaa00a67a37b712f458b3d6e2f9e7"),
+            Triple("OWF Multipaz TestApp Issuer (PQ/T)", true, "3af41c45b30d4b074b629f7489d81ff0a8ede63f"),
         )
         val trustEntries = entries.mapIndexed { idx, entry ->
             val (expectedName, expectedTestOnly, expectedSki) = expectedEntries[idx]
@@ -118,6 +122,15 @@ class TrustedIssuersServerTest {
             assertNotNull(entry.certificate)
             val parsedCert = X509Cert.fromPem(entry.certificate!!)
             assertEquals(expectedSki, parsedCert.subjectKeyIdentifier?.toHex())
+            if (expectedName == "OWF Multipaz TestApp Issuer (PQ)") {
+                val pub = parsedCert.publicKey as? MlDsaPublicKey
+                assertNotNull(pub)
+                assertEquals(Algorithm.ML_DSA_65, pub.algorithm)
+            } else if (expectedName == "OWF Multipaz TestApp Issuer (PQ/T)") {
+                val pub = parsedCert.publicKey as? HybridPublicKey
+                assertNotNull(pub)
+                assertEquals(Algorithm.ML_DSA_65_ES384, pub.algorithm)
+            }
             TrustEntryX509Cert(
                 identifier = "builtin-$idx",
                 metadata = TrustMetadata(
@@ -137,7 +150,7 @@ class TrustedIssuersServerTest {
         assertEquals(HttpStatusCode.OK, resp.status)
         assertEquals("no-cache", resp.headers[HttpHeaders.CacheControl])
         val body = Json.decodeFromString(TrustedIssuersResponse.serializer(), resp.bodyAsText())
-        assertEquals(3, body.trustedIssuers.size)
+        assertEquals(5, body.trustedIssuers.size)
         expectedEntries.forEachIndexed { idx, (expectedName, expectedTestOnly, _) ->
             assertEquals(expectedName, body.trustedIssuers[idx].displayName)
             assertEquals(expectedTestOnly, body.trustedIssuers[idx].testOnly)
@@ -176,6 +189,39 @@ class TrustedIssuersServerTest {
         assertEquals("OWF Multipaz TestApp Issuer", matchedTrustPoint.metadata.displayName)
         assertTrue(matchedTrustPoint.metadata.testOnly)
         assertFalse(body.trustedIssuers[0].testOnly)
+
+        // Negative checks: untrusted PQ and PQ/T DS certs signed by unknown IACAs must be rejected
+        for (alg in listOf(Algorithm.ML_DSA_65, Algorithm.ML_DSA_65_ES384)) {
+            val rogueIacaKey = AsymmetricKey.ephemeral(alg)
+            val rogueIacaCert = MdocUtil.generateIacaCertificate(
+                iacaKey = rogueIacaKey,
+                subject = X500Name.fromName("C=US,CN=Rogue IACA $alg"),
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = now - 1.days,
+                validUntil = now + 365.days,
+            )
+            val rogueIacaCertified = AsymmetricKey.X509CertifiedExplicit(
+                certChain = X509CertChain(listOf(rogueIacaCert)),
+                privateKey = (rogueIacaKey as AsymmetricKey.AnonymousExplicit).privateKey,
+                algorithm = alg,
+            )
+            val rogueDsKey = AsymmetricKey.ephemeral(alg)
+            val rogueDsCert = MdocUtil.generateDsCertificate(
+                iacaKey = rogueIacaCertified,
+                dsKey = rogueDsKey.publicKey,
+                subject = X500Name.fromName("C=US,CN=Rogue DS $alg"),
+                serial = ASN1Integer.fromRandom(numBits = 128),
+                validFrom = now - 1.days,
+                validUntil = now + 300.days,
+            )
+            val untrustedResult = trustManager.verify(
+                chain = listOf(rogueDsCert, rogueIacaCert),
+                atTime = now,
+            )
+            assertFalse(untrustedResult.isTrusted, "Expected untrusted $alg DS cert to be rejected")
+            (rogueDsKey as AsymmetricKey.AnonymousExplicit).privateKey.close()
+            (rogueIacaKey as AsymmetricKey.AnonymousExplicit).privateKey.close()
+        }
     }
 
     @Test

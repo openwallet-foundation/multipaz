@@ -65,9 +65,9 @@ The ISO 18013-5 web verifier (`/verifier`) loads read-only built-in issuer trust
 
 1. `VERIFIER_TRUSTED_ISSUERS_FILE` environment variable (explicit override; server startup fails fast if the file does not exist or is invalid).
 2. `data/trusted_issuers.json` in the working directory (used automatically when present).
-3. Bundled `/default_trusted_issuers.json` resource (includes `issuer.multipaz.org`, plus `Multipaz Wallet In-App IACA` and `OWF Multipaz TestApp Issuer` marked as `test_only`).
+3. Bundled `/default_trusted_issuers.json` resource (includes `issuer.multipaz.org`, plus `Multipaz Wallet In-App IACA`, `OWF Multipaz TestApp Issuer`, `OWF Multipaz TestApp Issuer (PQ)`, and `OWF Multipaz TestApp Issuer (PQ/T)` marked as `test_only`).
 
-> **Note:** `multipaz-tools` is a developer and wallet interoperability testing tool (not a production Relying Party). The bundled `issuer.multipaz.org` entry intentionally uses `"test_only": false` so both standard trusted-issuer and `test_only` UI states can be tested alongside `Multipaz Wallet In-App IACA` and `OWF Multipaz TestApp Issuer`. Operators deploying in any non-testing environment must configure their own trust roots via `VERIFIER_TRUSTED_ISSUERS_FILE` or `data/trusted_issuers.json`.
+> **Note:** `multipaz-tools` is a developer and wallet interoperability testing tool (not a production Relying Party). The bundled `issuer.multipaz.org` entry intentionally uses `"test_only": false` so both standard trusted-issuer and `test_only` UI states can be tested alongside `Multipaz Wallet In-App IACA` and the `OWF Multipaz TestApp Issuer` roots (EC, PQ, and PQ/T). Operators deploying in any non-testing environment must configure their own trust roots via `VERIFIER_TRUSTED_ISSUERS_FILE` or `data/trusted_issuers.json`.
 
 The JSON file is compatible with `multipaz-wallet`'s `default_configuration.json` schema and accepts `{"public_data": {"trusted_issuers": [...]}}`, `{"trusted_issuers": [...]}`, or a top-level array `[...]`. Each entry supports:
 - `display_name` (required, non-blank string)

@@ -33,6 +33,15 @@ class TestAppSettingsModel private constructor(
     private var digitalCredentials: DigitalCredentials? = null
 
     companion object {
+        const val MDOC_SIGNATURE_PREFERENCE_TRADITIONAL = "Traditional (EC)"
+        const val MDOC_SIGNATURE_PREFERENCE_PQT = "Hybrid (PQ/T)"
+        const val MDOC_SIGNATURE_PREFERENCE_PQ = "Post-Quantum (PQ)"
+        val MDOC_SIGNATURE_PREFERENCES = listOf(
+            MDOC_SIGNATURE_PREFERENCE_TRADITIONAL,
+            MDOC_SIGNATURE_PREFERENCE_PQT,
+            MDOC_SIGNATURE_PREFERENCE_PQ,
+        )
+
         private val tableSpec = StorageTableSpec(
             name = "TestAppSettings",
             supportPartitions = false,
@@ -191,6 +200,7 @@ class TestAppSettingsModel private constructor(
         bind(presentmentUseTransactionDataRenderers, "presentmentUseTransactionDataRenderers", false)
         bind(presentmentRequireAuthentication, "presentmentRequireAuthentication", true)
         bind(presentmentPreferSignatureToKeyAgreement, "presentmentPreferSignatureToKeyAgreement", false)
+        bind(presentmentMdocSignaturePreference, "presentmentMdocSignaturePreference", MDOC_SIGNATURE_PREFERENCE_TRADITIONAL)
         bind(presentmentFaceMatcher, "presentmentFaceMatcher", "MobileFaceNet")
 
         bind(readerBleCentralClientModeEnabled, "readerBleCentralClientModeEnabled", true)
@@ -261,6 +271,7 @@ class TestAppSettingsModel private constructor(
     val presentmentUseTransactionDataRenderers = MutableStateFlow<Boolean>(false)
     val presentmentRequireAuthentication = MutableStateFlow<Boolean>(false)
     val presentmentPreferSignatureToKeyAgreement = MutableStateFlow<Boolean>(false)
+    val presentmentMdocSignaturePreference = MutableStateFlow<String>(MDOC_SIGNATURE_PREFERENCE_TRADITIONAL)
     val presentmentFaceMatcher = MutableStateFlow<String>("MobileFaceNet")
 
     val readerBleCentralClientModeEnabled = MutableStateFlow<Boolean>(false)
