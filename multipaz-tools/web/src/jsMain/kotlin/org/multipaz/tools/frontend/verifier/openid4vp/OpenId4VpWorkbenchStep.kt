@@ -8,7 +8,6 @@ package org.multipaz.tools.frontend.verifier.openid4vp
 import emotion.react.css
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import org.multipaz.documenttype.DocumentAttribute
 import org.multipaz.documenttype.DocumentType
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.openid.dcql.DcqlQuery
@@ -16,10 +15,15 @@ import org.multipaz.tools.frontend.verifier.BuiltInPoolStatus
 import org.multipaz.tools.frontend.verifier.EphemeralReaderKey
 import org.multipaz.tools.frontend.verifier.ImportedReaderKey
 import org.multipaz.tools.frontend.verifier.KeyRefs
+import org.multipaz.tools.frontend.verifier.TrustedAuthorityOption
 import org.multipaz.tools.frontend.verifier.VerifierColors
 import org.multipaz.tools.frontend.verifier.badgeChip
+import org.multipaz.tools.frontend.verifier.collectJsonClaimPaths
 import org.multipaz.tools.frontend.verifier.defaultVerifierZkSystemRepository
 import org.multipaz.tools.frontend.verifier.newUiId
+import org.multipaz.tools.frontend.verifier.renderIssuerIdentifiersSection
+import org.multipaz.tools.frontend.verifier.renderOrderMoveButton
+import org.multipaz.tools.frontend.verifier.swapped
 import react.ChildrenBuilder
 import react.FC
 import react.Props
@@ -59,8 +63,9 @@ external interface OpenId4VpWorkbenchStepProps : Props {
     var importedKeys: List<ImportedReaderKey>
     var ephemeralKeys: List<EphemeralReaderKey>
     var signerResolutions: Map<String, OpenId4VpClientIdResolution>
-    var trustedAuthorityOptions: List<OpenId4VpTrustedAuthorityOption>
+    var trustedAuthorityOptions: List<TrustedAuthorityOption>
     var onOpenReaderKeys: () -> Unit
+    var onOpenTrustedIssuers: (() -> Unit)?
     var onBackToCatalog: () -> Unit
     var onImportInput: (rawInput: String) -> Unit
 }
@@ -109,7 +114,10 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
     var claimValueTextInputs by useState<Map<String, String>>(emptyMap())
     var claimValueErrors by useState<Map<String, String>>(emptyMap())
     var expandedTrustedAuthCreds by useState<Set<String>>(emptySet())
+    var akiFormatInputs by useState<Map<String, String>>(emptyMap())
     var customAkiInputs by useState<Map<String, String>>(emptyMap())
+    var certPasteInputs by useState<Map<String, String>>(emptyMap())
+    var expandedCertExtractors by useState<Set<String>>(emptySet())
     var customAkiErrors by useState<Map<String, String>>(emptyMap())
 
     // Transaction Data quick builder state
@@ -504,7 +512,10 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                                 claimValueTextInputs = reindexMapAfterCredRemoved(claimValueTextInputs, idx)
                                 claimValueErrors = reindexMapAfterCredRemoved(claimValueErrors, idx)
                                 expandedTrustedAuthCreds = reindexSetAfterCredRemoved(expandedTrustedAuthCreds, idx)
+                                akiFormatInputs = reindexMapAfterCredRemoved(akiFormatInputs, idx)
                                 customAkiInputs = reindexMapAfterCredRemoved(customAkiInputs, idx)
+                                certPasteInputs = reindexMapAfterCredRemoved(certPasteInputs, idx)
+                                expandedCertExtractors = reindexSetAfterCredRemoved(expandedCertExtractors, idx)
                                 customAkiErrors = reindexMapAfterCredRemoved(customAkiErrors, idx)
                                 props.onChangeDraft(
                                     draft.copy(
@@ -1029,8 +1040,17 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                         onUpdateCred = { nextCred -> updateCred(nextCred) },
                     )
 
-                    renderTrustedAuthoritiesSection(
-                        cred = cred,
+                    renderIssuerIdentifiersSection(
+                        title = "Trusted Authorities (trusted_authorities)",
+                        helpText = "Restricts matching credentials to issuer CA chains containing at least one matching Authority Key Identifier (DCQL Section 6.1.1.1).",
+                        wireFormat = "base64url",
+                        selectedAkis = cred.trustedAuthorityAkis,
+                        targetDocType = if (cred.format == OpenId4VpCredentialFormat.DC_SD_JWT) {
+                            cred.vctValues.firstOrNull().orEmpty()
+                        } else {
+                            cred.docType
+                        },
+                        trustedAuthorityOptions = props.trustedAuthorityOptions,
                         expanded = credSlotKey in expandedTrustedAuthCreds,
                         onToggleExpanded = {
                             expandedTrustedAuthCreds = if (credSlotKey in expandedTrustedAuthCreds) {
@@ -1039,21 +1059,32 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                                 expandedTrustedAuthCreds + credSlotKey
                             }
                         },
-                        trustedAuthorityOptions = props.trustedAuthorityOptions,
+                        inputFormat = akiFormatInputs[credSlotKey] ?: "base64url",
+                        onChangeInputFormat = { fmt -> akiFormatInputs = akiFormatInputs + (credSlotKey to fmt) },
                         customAkiInput = customAkiInputs[credSlotKey] ?: "",
-                        onChangeCustomAkiInput = { v ->
-                            customAkiInputs = customAkiInputs + (credSlotKey to v)
-                            customAkiErrors = customAkiErrors - credSlotKey
+                        onChangeCustomAkiInput = { v -> customAkiInputs = customAkiInputs + (credSlotKey to v) },
+                        certPasteInput = certPasteInputs[credSlotKey] ?: "",
+                        onChangeCertPasteInput = { v -> certPasteInputs = certPasteInputs + (credSlotKey to v) },
+                        showCertExtractor = credSlotKey in expandedCertExtractors,
+                        onToggleCertExtractor = {
+                            expandedCertExtractors = if (credSlotKey in expandedCertExtractors) {
+                                expandedCertExtractors - credSlotKey
+                            } else {
+                                expandedCertExtractors + credSlotKey
+                            }
                         },
-                        customAkiError = customAkiErrors[credSlotKey],
-                        onChangeCustomAkiError = { err ->
+                        errorText = customAkiErrors[credSlotKey],
+                        onChangeError = { err ->
                             customAkiErrors = if (err == null) {
                                 customAkiErrors - credSlotKey
                             } else {
                                 customAkiErrors + (credSlotKey to err)
                             }
                         },
-                        onUpdateCred = { nextCred -> updateCred(nextCred) },
+                        onChangeSelectedAkis = { nextAkis ->
+                            updateCred(cred.copy(trustedAuthorityAkis = nextAkis))
+                        },
+                        onOpenTrustedIssuers = props.onOpenTrustedIssuers,
                     )
                 }
             }
@@ -1133,15 +1164,6 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                 onChangeTxError = { txError = it },
                 onChangeDraft = props.onChangeDraft,
             )
-        }
-    }
-}
-
-private fun collectJsonClaimPaths(attributes: Collection<DocumentAttribute>): List<List<String>> = buildList {
-    attributes.forEach { attr ->
-        add(listOf(attr.identifier))
-        attr.embeddedAttributes.forEach { child ->
-            add(listOf(attr.identifier, child.identifier))
         }
     }
 }
@@ -1703,202 +1725,6 @@ private fun ChildrenBuilder.renderClaimSetsSection(
     }
 }
 
-private fun ChildrenBuilder.renderTrustedAuthoritiesSection(
-    cred: OpenId4VpCredentialQueryDraft,
-    expanded: Boolean,
-    onToggleExpanded: () -> Unit,
-    trustedAuthorityOptions: List<OpenId4VpTrustedAuthorityOption>,
-    customAkiInput: String,
-    onChangeCustomAkiInput: (String) -> Unit,
-    customAkiError: String?,
-    onChangeCustomAkiError: (String?) -> Unit,
-    onUpdateCred: (OpenId4VpCredentialQueryDraft) -> Unit,
-) {
-    val akis = cred.trustedAuthorityAkis
-    val optionByAki = trustedAuthorityOptions.associateBy { it.akiBase64Url }
-    div {
-        css {
-            background = Color(VerifierColors.SLATE_950)
-            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
-            borderRadius = 8.px
-            padding = 10.px
-            display = Display.flex
-            flexDirection = FlexDirection.column
-            gap = 8.px
-        }
-        button {
-            css {
-                width = 100.pct
-                textAlign = web.cssom.TextAlign.start
-                background = Color("transparent")
-                border = None.none
-                padding = 0.px
-                cursor = Cursor.pointer
-                display = Display.flex
-                justifyContent = JustifyContent.spaceBetween
-                alignItems = AlignItems.center
-                flexWrap = FlexWrap.wrap
-                gap = 8.px
-            }
-            onClick = { onToggleExpanded() }
-            span {
-                css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_300) }
-                +"${if (expanded) "▼" else "▶"} Trusted Authorities (trusted_authorities)"
-            }
-            badgeChip(
-                text = if (akis.isEmpty()) "Any" else "${akis.size} AKI",
-                bgHex = if (akis.isEmpty()) VerifierColors.SLATE_800 else "#064e3b",
-                fgHex = if (akis.isEmpty()) VerifierColors.SLATE_300 else VerifierColors.EMERALD_400,
-            )
-        }
-
-        if (expanded) {
-            if (akis.isEmpty()) {
-                span {
-                    css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
-                    +"No AKI restrictions configured (any issuer matching trust evaluation is accepted by wallet)."
-                }
-            } else {
-                div {
-                    css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
-                    akis.forEachIndexed { aIdx, aki ->
-                        val matchedLabel = optionByAki[aki]?.label
-                        div {
-                            key = "aki-$aIdx-$aki"
-                            css {
-                                display = Display.flex
-                                alignItems = AlignItems.center
-                                gap = 6.px
-                                background = Color("#0c4a6e")
-                                color = Color("#e0f2fe")
-                                padding = Padding(3.px, 8.px)
-                                borderRadius = 6.px
-                                fontSize = 11.px
-                                fontFamily = FontFamily.monospace
-                            }
-                            +(if (matchedLabel != null) "$matchedLabel: $aki" else aki)
-                            button {
-                                title = "Remove trusted authority AKI"
-                                css {
-                                    background = Color("transparent")
-                                    border = None.none
-                                    color = Color("#93c5fd")
-                                    cursor = Cursor.pointer
-                                    padding = 0.px
-                                }
-                                onClick = {
-                                    onUpdateCred(
-                                        cred.copy(trustedAuthorityAkis = akis.filterIndexed { i, _ -> i != aIdx })
-                                    )
-                                }
-                                +"×"
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (trustedAuthorityOptions.isNotEmpty()) {
-                val sortedOptions = trustedAuthorityOptions.sortedByDescending { opt ->
-                    cred.docType.isNotBlank() && cred.docType in opt.docTypes
-                }
-                val remainingOptions = sortedOptions.filter { it.akiBase64Url !in akis }
-                if (remainingOptions.isNotEmpty() && akis.size < MAX_OPENID4VP_TRUSTED_AUTHORITY_AKIS) {
-                    select {
-                        title = "Pick issuer AKI from Trusted Issuers"
-                        value = ""
-                        onChange = { ev ->
-                            val chosen = ev.target.value
-                            if (chosen.isNotEmpty() && chosen !in akis) {
-                                onChangeCustomAkiError(null)
-                                onUpdateCred(cred.copy(trustedAuthorityAkis = akis + chosen))
-                            }
-                        }
-                        css {
-                            width = 100.pct
-                            background = Color(VerifierColors.SLATE_900)
-                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
-                            borderRadius = 6.px
-                            padding = Padding(4.px, 8.px)
-                            color = Color(VerifierColors.SLATE_300)
-                            fontSize = 11.px
-                        }
-                        option { value = ""; +"+ Pick from Trusted Issuers..." }
-                        remainingOptions.forEach { opt ->
-                            val matchHint = if (cred.docType.isNotBlank() && cred.docType in opt.docTypes) " [matches docType]" else ""
-                            val previewAki = if (opt.akiBase64Url.length > 16) "${opt.akiBase64Url.take(16)}..." else opt.akiBase64Url
-                            option {
-                                value = opt.akiBase64Url
-                                +"${opt.label}$matchHint ($previewAki)"
-                            }
-                        }
-                    }
-                }
-            }
-
-            div {
-                css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap; alignItems = AlignItems.center }
-                input {
-                    type = "text".unsafeCast<InputType>()
-                    title = "Base64url trusted authority AKI"
-                    placeholder = "Base64url AKI (e.g. from issuer SKI)"
-                    value = customAkiInput
-                    onChange = { ev -> onChangeCustomAkiInput(ev.target.value) }
-                    css {
-                        flexGrow = web.cssom.number(1.0)
-                        minWidth = 200.px
-                        background = Color(VerifierColors.SLATE_900)
-                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
-                        borderRadius = 6.px
-                        padding = Padding(4.px, 8.px)
-                        color = Color(VerifierColors.SLATE_100)
-                        fontFamily = FontFamily.monospace
-                        fontSize = 11.px
-                    }
-                }
-                button {
-                    css {
-                        padding = Padding(4.px, 10.px)
-                        borderRadius = 6.px
-                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                        background = Color(VerifierColors.SLATE_800)
-                        color = Color(VerifierColors.SKY_400)
-                        fontSize = 11.px
-                        cursor = Cursor.pointer
-                    }
-                    onClick = {
-                        try {
-                            val normalizedAki = validateBase64UrlAki(customAkiInput)
-                            if (normalizedAki in akis) {
-                                onChangeCustomAkiError("AKI is already added to trusted_authorities.")
-                            } else if (akis.size >= MAX_OPENID4VP_TRUSTED_AUTHORITY_AKIS) {
-                                onChangeCustomAkiError("At most $MAX_OPENID4VP_TRUSTED_AUTHORITY_AKIS AKIs are supported.")
-                            } else {
-                                onChangeCustomAkiError(null)
-                                onChangeCustomAkiInput("")
-                                onUpdateCred(cred.copy(trustedAuthorityAkis = akis + normalizedAki))
-                            }
-                        } catch (e: Exception) {
-                            onChangeCustomAkiError(e.message ?: "Invalid base64url AKI")
-                        }
-                    }
-                    +"+ Add AKI"
-                }
-            }
-            if (!customAkiError.isNullOrBlank()) {
-                span {
-                    css { fontSize = 10.px; color = Color("#fca5a5") }
-                    +customAkiError
-                }
-            }
-            span {
-                css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
-                +"Restricts matching credentials to issuer CA chains containing at least one matching Authority Key Identifier (DCQL Section 6.1.1.1)."
-            }
-        }
-    }
-}
-
 private fun ChildrenBuilder.renderSigningSection(
     draft: OpenId4VpRequestDraft,
     keyOptions: List<Pair<String, String>>,
@@ -2161,38 +1987,6 @@ private fun credentialTooltip(
             }
         }
     }
-}
-
-private fun ChildrenBuilder.renderOrderMoveButton(
-    label: String,
-    tooltip: String,
-    isDisabled: Boolean,
-    bgColor: String,
-    onAction: () -> Unit,
-) {
-    button {
-        disabled = isDisabled
-        title = tooltip
-        css {
-            padding = Padding(2.px, 6.px)
-            borderRadius = 4.px
-            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
-            background = Color(bgColor)
-            color = Color(if (isDisabled) VerifierColors.SLATE_600 else VerifierColors.SLATE_300)
-            fontSize = 11.px
-            cursor = if (isDisabled) Cursor.notAllowed else Cursor.pointer
-        }
-        onClick = { if (!isDisabled) onAction() }
-        +label
-    }
-}
-
-private fun <T> List<T>.swapped(indexA: Int, indexB: Int): List<T> {
-    val copy = toMutableList()
-    val tmp = copy[indexA]
-    copy[indexA] = copy[indexB]
-    copy[indexB] = tmp
-    return copy
 }
 
 private fun ChildrenBuilder.renderCredentialSetsSection(

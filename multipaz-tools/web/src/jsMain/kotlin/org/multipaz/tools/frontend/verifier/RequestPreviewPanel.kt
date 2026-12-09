@@ -18,6 +18,7 @@ import org.multipaz.cbor.CdnGeneratorOptions
 import org.multipaz.cbor.DataItem
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
+import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.transport.isWebBluetoothAvailable
 import org.multipaz.tools.frontend.CborDiagnosticViewer
 import react.FC
@@ -90,6 +91,7 @@ external interface RequestPreviewPanelProps : Props {
     var onInvokeProximityBleDeviceQr: () -> Unit
     var onManualDecryptAnnexC: (JsonObject) -> Unit
     var onShareTemplate: () -> Unit
+    var onOpenTrustedIssuers: (() -> Unit)?
     var onOpenInParser: (pathWithHash: String) -> Unit
 }
 
@@ -400,20 +402,34 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
 
         when (effectivePreviewTab) {
             "summary" -> {
+                val previewDevReq = props.previewDeviceRequest?.let { previewItem ->
+                    try {
+                        DeviceRequest.fromDataItem(previewItem)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+                val docCount = previewDevReq?.docRequests?.size ?: props.config.docRequests.size
+                val encryptedCount = previewDevReq?.docRequests?.count {
+                    it.docRequestInfo?.docResponseEncryption != null
+                } ?: props.config.docRequests.count { it.encryption.enabled }
                 div {
                     css { background = Color(VerifierColors.SLATE_800); borderRadius = 8.px; padding = 12.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px; fontSize = 12.px }
+                    if (props.config.rawDeviceRequestCdnOverride != null) {
+                        summaryRow("Builder Mode", "Raw DeviceRequest CDN Override")
+                    }
                     summaryRow(
                         "DeviceRequest Version",
                         props.previewVersion.ifEmpty { if (props.config.versionMode == "1.0") "1.0" else "1.1" },
                     )
-                    summaryRow("DocRequests", "${props.config.docRequests.size}")
+                    summaryRow("DocRequests", "$docCount")
                     summaryRow(
                         "Reader Auth Signatures",
                         if (props.previewSignatures.isEmpty()) "Unsigned" else props.previewSignatures.joinToString(", ")
                     )
                     summaryRow(
                         "Encrypted Documents",
-                        props.config.docRequests.count { it.encryption.enabled }.let { if (it > 0) "$it DocRequest(s) P-256 HPKE" else "Off" }
+                        if (encryptedCount > 0) "$encryptedCount DocRequest(s) P-256 HPKE" else "Off"
                     )
                     summaryRow(
                         "Encoded Size",
@@ -646,7 +662,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                                 cursor = Cursor.notAllowed
                             }
                         }
-                        disabled = props.buildError.isNotEmpty() || props.isInvoking
+                        disabled = props.buildError.isNotEmpty() || props.isInvoking || props.previewDevReqHex.isEmpty()
                         onClick = { props.onInvokeAnnexA() }
                         +"📱 Generate Annex A QR & Launch URI"
                     }
@@ -669,7 +685,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                                 cursor = Cursor.notAllowed
                             }
                         }
-                        disabled = props.buildError.isNotEmpty() || props.isInvoking || !webBluetoothAvailable
+                        disabled = props.buildError.isNotEmpty() || props.isInvoking || !webBluetoothAvailable || props.previewDevReqHex.isEmpty()
                         onClick = { props.onInvokeProximityBle() }
                         +if (webBluetoothAvailable) {
                             "📡 Show Reader QR & Connect via BLE"
@@ -696,7 +712,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                                 cursor = Cursor.notAllowed
                             }
                         }
-                        disabled = props.buildError.isNotEmpty() || props.isInvoking || !webBluetoothAvailable
+                        disabled = props.buildError.isNotEmpty() || props.isInvoking || !webBluetoothAvailable || props.previewDevReqHex.isEmpty()
                         onClick = { props.onInvokeProximityBleDeviceQr() }
                         +if (webBluetoothAvailable) {
                             "📷 Scan Device QR & Connect via BLE"
@@ -707,21 +723,44 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                 }
             }
 
-            button {
-                css {
-                    width = 100.pct
-                    padding = Padding(8.px, 12.px)
-                    borderRadius = 8.px
-                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                    background = Color(VerifierColors.SLATE_800)
-                    color = Color(VerifierColors.SLATE_300)
-                    fontSize = 12.px
-                    fontWeight = FontWeight.bold
-                    cursor = Cursor.pointer
-                    hover { background = Color(VerifierColors.SLATE_700) }
+            div {
+                css { display = Display.flex; gap = 8.px; flexWrap = FlexWrap.wrap }
+                button {
+                    css {
+                        flexGrow = number(1.0)
+                        minWidth = 140.px
+                        padding = Padding(8.px, 12.px)
+                        borderRadius = 8.px
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                        background = Color(VerifierColors.SLATE_800)
+                        color = Color(VerifierColors.SLATE_300)
+                        fontSize = 12.px
+                        fontWeight = FontWeight.bold
+                        cursor = Cursor.pointer
+                        hover { background = Color(VerifierColors.SLATE_700) }
+                    }
+                    onClick = { props.onShareTemplate() }
+                    +"🔗 Share Request Template"
                 }
-                onClick = { props.onShareTemplate() }
-                +"🔗 Share Request Template (Short Link)"
+                props.onOpenTrustedIssuers?.let { openTrusted ->
+                    button {
+                        css {
+                            flexGrow = number(1.0)
+                            minWidth = 120.px
+                            padding = Padding(8.px, 12.px)
+                            borderRadius = 8.px
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                            background = Color(VerifierColors.SLATE_800)
+                            color = Color(VerifierColors.SKY_400)
+                            fontSize = 12.px
+                            fontWeight = FontWeight.bold
+                            cursor = Cursor.pointer
+                            hover { background = Color(VerifierColors.SLATE_700) }
+                        }
+                        onClick = { openTrusted() }
+                        +"🛡 Trusted Issuers"
+                    }
+                }
             }
         }
     }

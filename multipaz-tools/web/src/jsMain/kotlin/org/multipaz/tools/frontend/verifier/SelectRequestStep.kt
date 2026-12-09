@@ -175,26 +175,12 @@ val SelectRequestStep: FC<SelectRequestStepProps> = FC { props ->
     }
 
     fun openBlankRequest() {
-        val blankDoc = DocRequestConfig(
-            docType = "org.iso.18013.5.1.mDL",
-            namespaces = listOf(
-                NamespaceConfig(
-                    name = "org.iso.18013.5.1",
-                    elements = listOf(
-                        DataElementConfig("family_name", false),
-                        DataElementConfig("given_name", false),
-                        DataElementConfig("age_over_18", false),
-                    ),
-                )
-            ),
-            readerAuthKeyRef = null,
-        )
         val keyRefs = listOfNotNull(props.defaultKeyRef)
         props.onSelectConfig(
             DeviceRequestConfig(
                 title = "Custom ISO 18013-5 Request",
-                docRequests = listOf(blankDoc),
-                useCases = listOf(UseCaseConfig(mandatory = true, documentSets = listOf(DocumentSetConfig(listOf(0))))),
+                docRequests = emptyList(),
+                useCases = emptyList(),
                 readerAuthAllKeyRefs = keyRefs,
             )
         )

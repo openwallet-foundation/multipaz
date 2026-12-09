@@ -7,10 +7,17 @@ package org.multipaz.tools.frontend.verifier
 import emotion.react.css
 import js.typedarrays.Int8Array
 import js.typedarrays.toByteArray
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
+import org.multipaz.cbor.DataItem
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.documenttype.DocumentTypeRepository
@@ -33,8 +40,10 @@ import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.select
 import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.textarea
+import react.useEffect
 import react.useState
 import web.cssom.AlignItems
+import web.cssom.AlignSelf
 import web.cssom.Background
 import web.cssom.Border
 import web.cssom.Color
@@ -51,6 +60,7 @@ import web.cssom.Margin
 import web.cssom.None
 import web.cssom.Padding
 import web.cssom.Resize
+import web.cssom.WhiteSpace
 import web.cssom.number
 import web.cssom.pct
 import web.cssom.px
@@ -58,7 +68,7 @@ import web.file.File
 import web.file.FileReader
 import web.html.InputType
 
-private const val MAX_CERT_FILE_BYTES = 2L * 1024 * 1024
+private const val MAX_REQUEST_FILE_BYTES = 512L * 1024
 
 external interface RequestWorkbenchStepProps : Props {
     var config: DeviceRequestConfig
@@ -67,18 +77,43 @@ external interface RequestWorkbenchStepProps : Props {
     var poolStatuses: List<BuiltInPoolStatus>
     var importedKeys: List<ImportedReaderKey>
     var ephemeralKeys: List<EphemeralReaderKey>
+    var trustedAuthorityOptions: List<TrustedAuthorityOption>
     var onChangeConfig: (DeviceRequestConfig) -> Unit
     var onBackToSelect: () -> Unit
     var onOpenKeysModal: () -> Unit
+    var onOpenTrustedIssuers: (() -> Unit)?
+    var onImportDeviceRequest: ((String) -> Unit)?
+    var previewDeviceRequest: DataItem?
 }
 
 val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
     val config = props.config
+    val isRawMode = config.rawDeviceRequestCdnOverride != null
+    var rawCdnText by useState(config.rawDeviceRequestCdnOverride ?: "")
+    useEffect(config.rawDeviceRequestCdnOverride) {
+        val ext = config.rawDeviceRequestCdnOverride
+        if (ext != null && ext != rawCdnText) {
+            rawCdnText = ext
+        }
+    }
+    val (rawHasExplicitReaderAuthAll, rawCdnError) = if (isRawMode) {
+        validateRawDeviceRequestCdn(rawCdnText, config.readerAuthAllKeyRefs)
+    } else {
+        false to ""
+    }
     var newNamespaceInputs by useState<Map<String, String>>(emptyMap())
     var newElementInputs by useState<Map<String, String>>(emptyMap())
+    var newSdJwtPathInputs by useState<Map<String, String>>(emptyMap())
     var expandedAdvancedTab by useState<Map<String, String>>(emptyMap()) // docId -> "" | "encryption" | "tx" | "zkp" | "constraints"
     var showUseCasesPanel by useState(false)
+    var showImportPanel by useState(false)
+    var importText by useState("")
+    var importError by useState("")
+    var expandedIssuerIds by useState<Set<String>>(emptySet())
+    var akiFormatInputs by useState<Map<String, String>>(emptyMap())
+    var customAkiInputs by useState<Map<String, String>>(emptyMap())
     var akiCertPaste by useState<Map<String, String>>(emptyMap())
+    var expandedCertExtractors by useState<Set<String>>(emptySet())
     var akiError by useState<Map<String, String>>(emptyMap())
 
     // Payment / Ping quick builder fields keyed by docId
@@ -134,6 +169,160 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
         props.onChangeConfig(config.copy(readerAuthAllKeyRefs = next))
     }
 
+    fun parseMappingPath(jsonPathText: String): List<String>? = try {
+        val trimmed = jsonPathText.trim()
+        if (trimmed.isEmpty() || trimmed.length > 4096) {
+            null
+        } else {
+            validateJsonNestingDepth(trimmed)
+            val arr = Json.parseToJsonElement(trimmed).jsonArray
+            if (arr.isEmpty()) {
+                null
+            } else {
+                arr.map { el -> el.jsonPrimitive.content }
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Error) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    fun sdJwtPathJson(path: List<String>): String =
+        JsonArray(path.map { JsonPrimitive(it) }).toString()
+
+    fun isSdJwtPathSelected(docReq: DocRequestConfig, path: List<String>): Boolean {
+        val underscoreElems = docReq.namespaces.find { it.name == "_" }?.elements ?: return false
+        val mappedName = docReq.dataElementIdentifierMapping
+            .firstOrNull { parseMappingPath(it.jsonPathText) == path }
+            ?.dataElementName
+        val candidate = mappedName ?: sdJwtIsoElementId(path)
+        return underscoreElems.any { it.name == candidate }
+    }
+
+    fun addSdJwtClaimPathToDoc(d: DocRequestConfig, path: List<String>): DocRequestConfig {
+        if (path.isEmpty() || isSdJwtPathSelected(d, path)) return d
+        val jsonPathStr = sdJwtPathJson(path)
+        val underscoreNs = d.namespaces.find { it.name == "_" }
+        val existingNames = underscoreNs?.elements?.map { it.name }?.toSet() ?: emptySet()
+        val existingMappingForPath = d.dataElementIdentifierMapping
+            .firstOrNull { parseMappingPath(it.jsonPathText) == path }
+        val baseId = existingMappingForPath?.dataElementName ?: sdJwtIsoElementId(path)
+        var elemId = baseId
+        var suffix = 2
+        while (elemId in existingNames || d.dataElementIdentifierMapping.any {
+                it.dataElementName == elemId && parseMappingPath(it.jsonPathText) != path
+            }
+        ) {
+            elemId = "${baseId}_$suffix"
+            suffix++
+        }
+        val nextUnderscore = if (underscoreNs != null) {
+            underscoreNs.copy(elements = underscoreNs.elements + DataElementConfig(elemId, false))
+        } else {
+            NamespaceConfig("_", listOf(DataElementConfig(elemId, false)))
+        }
+        val nextNamespaces = if (d.namespaces.any { it.name == "_" }) {
+            d.namespaces.map { if (it.name == "_") nextUnderscore else it }
+        } else {
+            listOf(nextUnderscore) + d.namespaces
+        }
+        val nextMappings = d.dataElementIdentifierMapping.filterNot { it.dataElementName == elemId } +
+            MappingEntryConfig(elemId, jsonPathStr)
+        return d.copy(namespaces = nextNamespaces, dataElementIdentifierMapping = nextMappings)
+    }
+
+    fun removeSdJwtClaimPathFromDoc(d: DocRequestConfig, path: List<String>): DocRequestConfig {
+        val mappedNames = d.dataElementIdentifierMapping
+            .filter { parseMappingPath(it.jsonPathText) == path }
+            .map { it.dataElementName }
+            .toSet()
+        val namesToRemove = if (mappedNames.isNotEmpty()) mappedNames else setOf(sdJwtIsoElementId(path))
+        val nextNamespaces = d.namespaces.mapNotNull { ns ->
+            if (ns.name == "_") {
+                val filtered = ns.elements.filterNot { it.name in namesToRemove }
+                if (filtered.isEmpty()) null else ns.copy(elements = filtered)
+            } else {
+                ns
+            }
+        }
+        val nextMappings = d.dataElementIdentifierMapping.filterNot {
+            it.dataElementName in namesToRemove || parseMappingPath(it.jsonPathText) == path
+        }
+        return d.copy(namespaces = nextNamespaces, dataElementIdentifierMapping = nextMappings)
+    }
+
+    fun toggleSdJwtClaim(docIdx: Int, path: List<String>) {
+        updateDoc(docIdx) { d ->
+            if (isSdJwtPathSelected(d, path)) removeSdJwtClaimPathFromDoc(d, path) else addSdJwtClaimPathToDoc(d, path)
+        }
+    }
+
+    fun toggleMdocElement(docIdx: Int, nsName: String, elemName: String) {
+        updateDoc(docIdx) { d ->
+            val nsIdx = d.namespaces.indexOfFirst { it.name == nsName }
+            if (nsIdx < 0) {
+                d.copy(namespaces = d.namespaces + NamespaceConfig(nsName, listOf(DataElementConfig(elemName, false))))
+            } else {
+                val targetNs = d.namespaces[nsIdx]
+                val exists = targetNs.elements.any { it.name == elemName }
+                val nextElems = if (exists) {
+                    targetNs.elements.filterNot { it.name == elemName }
+                } else {
+                    targetNs.elements + DataElementConfig(elemName, false)
+                }
+                val nextNamespaces = if (nextElems.isEmpty()) {
+                    d.namespaces.filterIndexed { i, _ -> i != nsIdx }
+                } else {
+                    d.namespaces.mapIndexed { i, n -> if (i == nsIdx) n.copy(elements = nextElems) else n }
+                }
+                d.copy(namespaces = nextNamespaces)
+            }
+        }
+    }
+
+    fun docRequestDisplayLabel(docIdx: Int, docReq: DocRequestConfig): String {
+        val known = if (docReq.docFormat == "dc+sd-jwt") {
+            props.docTypeRepo.getDocumentTypeForJson(docReq.docType)
+                ?: props.docTypeRepo.getDocumentTypeForMdoc(docReq.docType)
+        } else {
+            props.docTypeRepo.getDocumentTypeForMdoc(docReq.docType)
+                ?: props.docTypeRepo.getDocumentTypeForJson(docReq.docType)
+        }
+        val shortName = known?.displayName
+            ?: docReq.docType.substringAfterLast('.').substringAfterLast('/').takeIf { it.isNotBlank() }
+            ?: "Document"
+        return "#$docIdx $shortName"
+    }
+
+    fun formatUseCasesSummary(): String {
+        val currentUseCases = config.useCases
+        if (currentUseCases.isEmpty()) return "Default mandatory request (all DocRequests)"
+        val required = mutableListOf<String>()
+        val optional = mutableListOf<String>()
+        currentUseCases.forEach { uc ->
+            val optStrings = uc.documentSets.mapNotNull { ds ->
+                val docLabels = ds.docRequestIds.filter { it in config.docRequests.indices }
+                    .map { dIdx -> docRequestDisplayLabel(dIdx, config.docRequests[dIdx]) }
+                when (docLabels.size) {
+                    0 -> null
+                    1 -> docLabels.first()
+                    else -> "(${docLabels.joinToString(" AND ")})"
+                }
+            }
+            if (optStrings.isNotEmpty()) {
+                val expr = if (optStrings.size == 1) optStrings.first() else "(${optStrings.joinToString(" OR ")})"
+                if (uc.mandatory) required += expr else optional += expr
+            }
+        }
+        val parts = mutableListOf<String>()
+        if (required.isNotEmpty()) parts += "Required: ${required.joinToString(" + ")}"
+        if (optional.isNotEmpty()) parts += "Optional: ${optional.joinToString(" + ")}"
+        return if (parts.isEmpty()) "No valid DocumentSet options selected" else parts.joinToString("  •  ")
+    }
+
     div {
         css {
             display = Display.flex
@@ -173,62 +362,289 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
 
                 div {
                     css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
-                    span {
-                        css {
-                            fontSize = 12.px
-                            color = Color(VerifierColors.SLATE_400)
-                            fontWeight = FontWeight.bold
+                    if (!isRawMode) {
+                        span {
+                            css {
+                                fontSize = 12.px
+                                color = Color(VerifierColors.SLATE_400)
+                                fontWeight = FontWeight.bold
+                            }
+                            +"DeviceRequest Version"
                         }
-                        +"DeviceRequest Version"
+                        select {
+                            css {
+                                background = Color(VerifierColors.SLATE_800)
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                borderRadius = 6.px
+                                color = Color(VerifierColors.SLATE_100)
+                                padding = Padding(6.px, 10.px)
+                                fontSize = 12.px
+                            }
+                            value = if (config.versionMode == "1.0") "1.0" else "1.1"
+                            onChange = { ev -> props.onChangeConfig(config.copy(versionMode = ev.target.value)) }
+                            option { value = "1.1"; +"1.1 (ISO/IEC 18013-5 Second Edition)" }
+                            option { value = "1.0"; +"1.0 (ISO/IEC 18013-5:2021)" }
+                        }
+
+                        button {
+                            css {
+                                padding = Padding(7.px, 14.px)
+                                borderRadius = 8.px
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SKY_400))
+                                background = Color(VerifierColors.SLATE_800)
+                                color = Color(VerifierColors.SKY_400)
+                                fontWeight = FontWeight.bold
+                                fontSize = 12.px
+                                cursor = Cursor.pointer
+                                hover { background = Color(VerifierColors.SLATE_700) }
+                            }
+                            onClick = {
+                                val newDoc = DocRequestConfig(
+                                    docType = "",
+                                    namespaces = emptyList(),
+                                )
+                                val updatedDocs = config.docRequests + newDoc
+                                val updatedUseCases = if (config.useCases.isEmpty()) {
+                                    listOf(
+                                        UseCaseConfig(
+                                            mandatory = true,
+                                            documentSets = listOf(DocumentSetConfig(updatedDocs.indices.toList())),
+                                        )
+                                    )
+                                } else {
+                                    config.useCases
+                                }
+                                props.onChangeConfig(config.copy(docRequests = updatedDocs, useCases = updatedUseCases))
+                            }
+                            +"+ Add DocRequest"
+                        }
                     }
-                    select {
-                        css {
-                            background = Color(VerifierColors.SLATE_800)
-                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                            borderRadius = 6.px
-                            color = Color(VerifierColors.SLATE_100)
-                            padding = Padding(6.px, 10.px)
-                            fontSize = 12.px
+
+                    if (props.onImportDeviceRequest != null) {
+                        button {
+                            css {
+                                padding = Padding(7.px, 14.px)
+                                borderRadius = 8.px
+                                border = Border(
+                                    1.px,
+                                    LineStyle.solid,
+                                    Color(if (showImportPanel) VerifierColors.EMERALD_400 else VerifierColors.SLATE_600),
+                                )
+                                background = Color(if (showImportPanel) "#064e3b" else VerifierColors.SLATE_800)
+                                color = Color(if (showImportPanel) VerifierColors.EMERALD_400 else VerifierColors.SLATE_300)
+                                fontWeight = FontWeight.bold
+                                fontSize = 12.px
+                                cursor = Cursor.pointer
+                            }
+                            onClick = {
+                                showImportPanel = !showImportPanel
+                                importError = ""
+                            }
+                            +if (showImportPanel) "Hide Import ▲" else "📥 Import DeviceRequest"
                         }
-                        value = if (config.versionMode == "1.0") "1.0" else "1.1"
-                        onChange = { ev -> props.onChangeConfig(config.copy(versionMode = ev.target.value)) }
-                        option { value = "1.1"; +"1.1 (ISO/IEC 18013-5 Second Edition)" }
-                        option { value = "1.0"; +"1.0 (ISO/IEC 18013-5:2021)" }
                     }
 
                     button {
                         css {
                             padding = Padding(7.px, 14.px)
                             borderRadius = 8.px
-                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SKY_400))
-                            background = Color(VerifierColors.SLATE_800)
-                            color = Color(VerifierColors.SKY_400)
+                            border = Border(
+                                1.px,
+                                LineStyle.solid,
+                                Color(if (isRawMode) VerifierColors.AMBER_500 else VerifierColors.SLATE_600),
+                            )
+                            background = Color(if (isRawMode) "#451a03" else VerifierColors.SLATE_800)
+                            color = Color(if (isRawMode) VerifierColors.AMBER_400 else VerifierColors.SLATE_300)
                             fontWeight = FontWeight.bold
                             fontSize = 12.px
                             cursor = Cursor.pointer
-                            hover { background = Color(VerifierColors.SLATE_700) }
                         }
                         onClick = {
-                            val firstDt = props.docTypeRepo.documentTypes.firstOrNull()?.mdocDocumentType?.docType
-                                ?: "org.iso.18013.5.1.mDL"
-                            val firstNs = props.docTypeRepo.getDocumentTypeForMdoc(firstDt)
-                                ?.mdocDocumentType?.namespaces?.keys?.firstOrNull() ?: "org.iso.18013.5.1"
-                            val firstElem = props.docTypeRepo.getDocumentTypeForMdoc(firstDt)
-                                ?.mdocDocumentType?.namespaces?.get(firstNs)?.dataElements?.keys?.firstOrNull()
-                                ?: "given_name"
-                            val newDoc = DocRequestConfig(
-                                docType = firstDt,
-                                namespaces = listOf(NamespaceConfig(firstNs, listOf(DataElementConfig(firstElem, false)))),
-                            )
-                            val updatedDocs = config.docRequests + newDoc
-                            val updatedUseCases = if (config.useCases.isEmpty()) {
-                                listOf(UseCaseConfig(mandatory = true, documentSets = listOf(DocumentSetConfig(updatedDocs.indices.toList()))))
+                            if (!isRawMode) {
+                                val initialCdn = props.previewDeviceRequest?.let { previewItem ->
+                                    Cdn.encode(
+                                        stripReaderAuthFromDeviceRequestDataItem(previewItem),
+                                        CdnGeneratorOptions.Pretty,
+                                    )
+                                } ?: buildUnsignedDeviceRequestFallbackCdn(config, props.longfellowCircuits)
+                                rawCdnText = initialCdn
+                                showImportPanel = false
+                                importError = ""
+                                props.onChangeConfig(config.copy(rawDeviceRequestCdnOverride = initialCdn))
                             } else {
-                                config.useCases
+                                try {
+                                    val (_, parsedDevReq) = parseRawDeviceRequestCdn(rawCdnText)
+                                    val converted = configFromDeviceRequest(
+                                        devReq = parsedDevReq,
+                                        titleOverride = config.title,
+                                        docTypeRepo = props.docTypeRepo,
+                                        defaultKeyRef = null,
+                                    )
+                                    val mergedDocs = converted.docRequests.mapIndexed { idx, dr ->
+                                        val priorEnc = config.docRequests.getOrNull(idx)?.encryption
+                                        val parsedPubKey = parsedDevReq.docRequests.getOrNull(idx)
+                                            ?.docRequestInfo?.docResponseEncryption?.recipientPublicKey
+                                        val matchingPriorKey = priorEnc?.recipientPrivateKey
+                                        if (
+                                            dr.encryption.enabled &&
+                                            matchingPriorKey != null &&
+                                            parsedPubKey != null &&
+                                            matchingPriorKey.publicKey == parsedPubKey
+                                        ) {
+                                            dr.copy(
+                                                encryption = dr.encryption.copy(
+                                                    mode = "ephemeral",
+                                                    recipientPrivateKey = matchingPriorKey,
+                                                )
+                                            )
+                                        } else {
+                                            dr
+                                        }
+                                    }
+                                    props.onChangeConfig(
+                                        converted.copy(
+                                            docRequests = mergedDocs,
+                                            readerAuthAllKeyRefs = config.readerAuthAllKeyRefs,
+                                            rawDeviceRequestCdnOverride = null,
+                                        )
+                                    )
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Error) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    props.onChangeConfig(config.copy(rawDeviceRequestCdnOverride = null))
+                                }
                             }
-                            props.onChangeConfig(config.copy(docRequests = updatedDocs, useCases = updatedUseCases))
                         }
-                        +"+ Add DocRequest"
+                        +if (isRawMode) "Switch to Visual Builder" else "Edit Raw DeviceRequest CDN"
+                    }
+                }
+            }
+
+            if (showImportPanel && props.onImportDeviceRequest != null) {
+                div {
+                    css {
+                        background = Color(VerifierColors.SLATE_800)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                        borderRadius = 10.px
+                        padding = 12.px
+                        display = Display.flex
+                        flexDirection = FlexDirection.column
+                        gap = 8.px
+                    }
+                    span {
+                        css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }
+                        +"Import DeviceRequest (CBOR Hex, Base64/Base64url, W3C JSON, CDN, or CBOR file)"
+                    }
+                    textarea {
+                        css {
+                            width = 100.pct
+                            height = 70.px
+                            background = Color(VerifierColors.SLATE_900)
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                            borderRadius = 6.px
+                            color = Color(VerifierColors.SLATE_100)
+                            fontFamily = FontFamily.monospace
+                            fontSize = 11.px
+                            padding = 8.px
+                            resize = Resize.vertical
+                        }
+                        placeholder = "Paste CBOR hex, base64/base64url, W3C JSON, or CDN..."
+                        value = importText
+                        onChange = { ev ->
+                            importText = ev.target.value
+                            importError = ""
+                        }
+                    }
+                    div {
+                        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
+                        button {
+                            css {
+                                padding = Padding(6.px, 12.px)
+                                borderRadius = 6.px
+                                border = None.none
+                                background = Color(VerifierColors.BLUE_600)
+                                color = Color("#ffffff")
+                                fontSize = 12.px
+                                fontWeight = FontWeight.bold
+                                cursor = Cursor.pointer
+                            }
+                            onClick = {
+                                try {
+                                    props.onImportDeviceRequest?.invoke(importText)
+                                    importText = ""
+                                    importError = ""
+                                    showImportPanel = false
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Error) {
+                                    throw e
+                                } catch (e: Throwable) {
+                                    importError = e.message ?: "Failed to parse DeviceRequest"
+                                }
+                            }
+                            +"Import Request"
+                        }
+                        label {
+                            css {
+                                padding = Padding(6.px, 12.px)
+                                borderRadius = 6.px
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                background = Color(VerifierColors.SLATE_900)
+                                color = Color(VerifierColors.SLATE_300)
+                                fontSize = 12.px
+                                cursor = Cursor.pointer
+                            }
+                            +"📁 Upload CBOR File"
+                            input {
+                                type = "file".unsafeCast<InputType>()
+                                css { display = None.none }
+                                onChange = { ev ->
+                                    val files = ev.target.asDynamic().files
+                                    if (files != null && files.length > 0) {
+                                        val file = files[0].unsafeCast<File>()
+                                        if (file.size.toDouble() > MAX_REQUEST_FILE_BYTES) {
+                                            importError = "Request file exceeds maximum allowed size (512 KiB)"
+                                        } else {
+                                            val reader = FileReader()
+                                            reader.asDynamic().onload = {
+                                                try {
+                                                    val buf = reader.result.unsafeCast<js.buffer.ArrayBuffer>()
+                                                    val bytes = Int8Array(buf).toByteArray()
+                                                    val txt = bytes.decodeToString()
+                                                    val isPrintableAscii = txt.isNotBlank() && txt.all {
+                                                        it in '\u0020'..'\u007E' || it == '\n' || it == '\r' || it == '\t'
+                                                    }
+                                                    val raw = if (isPrintableAscii) txt else bytes.toHex()
+                                                    props.onImportDeviceRequest?.invoke(raw)
+                                                    importText = ""
+                                                    importError = ""
+                                                    showImportPanel = false
+                                                } catch (e: CancellationException) {
+                                                    throw e
+                                                } catch (e: Error) {
+                                                    throw e
+                                                } catch (e: Throwable) {
+                                                    importError = e.message ?: "Failed to parse uploaded file"
+                                                }
+                                            }
+                                            reader.asDynamic().onerror = {
+                                                importError = "Failed to read selected request file"
+                                            }
+                                            reader.readAsArrayBuffer(file)
+                                        }
+                                    }
+                                    ev.target.asDynamic().value = ""
+                                }
+                            }
+                        }
+                    }
+                    if (importError.isNotEmpty()) {
+                        span {
+                            css { fontSize = 11.px; color = Color(VerifierColors.RED_400) }
+                            +importError
+                        }
                     }
                 }
             }
@@ -338,10 +754,140 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
             }
         }
 
+        if (isRawMode) {
+            div {
+                css {
+                    background = Color(VerifierColors.SLATE_900)
+                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.AMBER_500))
+                    borderRadius = 12.px
+                    padding = 14.px
+                    display = Display.flex
+                    flexDirection = FlexDirection.column
+                    gap = 10.px
+                }
+                div {
+                    css {
+                        display = Display.flex
+                        justifyContent = JustifyContent.spaceBetween
+                        alignItems = AlignItems.center
+                        flexWrap = FlexWrap.wrap
+                        gap = 8.px
+                    }
+                    span {
+                        css {
+                            fontSize = 13.px
+                            fontWeight = FontWeight.bold
+                            color = Color(VerifierColors.AMBER_400)
+                        }
+                        +"Raw DeviceRequest CDN Override"
+                    }
+                    div {
+                        css {
+                            display = Display.flex
+                            alignItems = AlignItems.center
+                            gap = 8.px
+                            flexWrap = FlexWrap.wrap
+                        }
+                        span {
+                            css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
+                            +"Validated live via Cdn.parse + DeviceRequest.fromDataItem"
+                        }
+                        button {
+                            css {
+                                padding = Padding(4.px, 10.px)
+                                borderRadius = 6.px
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                background = Color(VerifierColors.SLATE_800)
+                                color = Color(VerifierColors.SKY_400)
+                                fontSize = 11.px
+                                fontWeight = FontWeight.bold
+                                cursor = Cursor.pointer
+                            }
+                            onClick = {
+                                try {
+                                    val (parsedMap, _) = parseRawDeviceRequestCdn(rawCdnText)
+                                    val formatted = Cdn.encode(parsedMap, CdnGeneratorOptions.Pretty)
+                                    rawCdnText = formatted
+                                    props.onChangeConfig(config.copy(rawDeviceRequestCdnOverride = formatted))
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Error) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                }
+                            }
+                            +"Format CDN"
+                        }
+                    }
+                }
+                div {
+                    css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
+                    +when {
+                        rawHasExplicitReaderAuthAll ->
+                            "Explicit `readerAuthAll` in CDN is sent as-is (above Reader Authentication keys do not re-sign)."
+                        config.readerAuthAllKeyRefs.isNotEmpty() ->
+                            "Reader Authentication above automatically signs `readerAuthAll` on build/invoke."
+                        else ->
+                            "No `readerAuthAll` keys selected — DeviceRequest CDN is encoded verbatim (unsigned or custom `readerAuth`)."
+                    }
+                }
+                textarea {
+                    title = "Raw DeviceRequest CDN"
+                    value = rawCdnText
+                    onChange = { ev ->
+                        val v = ev.target.value
+                        rawCdnText = v
+                        props.onChangeConfig(config.copy(rawDeviceRequestCdnOverride = v))
+                    }
+                    css {
+                        width = 100.pct
+                        minHeight = 320.px
+                        background = Color(VerifierColors.SLATE_950)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                        borderRadius = 8.px
+                        padding = 10.px
+                        color = Color(VerifierColors.SLATE_100)
+                        fontFamily = FontFamily.monospace
+                        fontSize = 12.px
+                        resize = Resize.vertical
+                    }
+                }
+                if (rawCdnError.isNotEmpty()) {
+                    div {
+                        css { fontSize = 12.px; color = Color("#fca5a5") }
+                        +"DeviceRequest CDN error: $rawCdnError"
+                    }
+                }
+            }
+            return@div
+        }
+
         // Document Request Cards
+        if (config.docRequests.isEmpty()) {
+            div {
+                css {
+                    background = Color(VerifierColors.SLATE_900)
+                    border = Border(1.px, LineStyle.dashed, Color(VerifierColors.SLATE_700))
+                    borderRadius = 12.px
+                    padding = 16.px
+                    color = Color(VerifierColors.SLATE_400)
+                    fontSize = 12.px
+                }
+                +(
+                    "No DocRequests configured yet. Click \"+ Add DocRequest\" above to add a document request, " +
+                        "or click \"Edit Raw DeviceRequest CDN\" to write one directly."
+                    )
+            }
+        }
         config.docRequests.forEachIndexed { docIdx, docReq ->
-            val knownDocType = props.docTypeRepo.getDocumentTypeForMdoc(docReq.docType)
-                ?: props.docTypeRepo.getDocumentTypeForJson(docReq.docType)
+            val knownDocType = if (docReq.docFormat == "dc+sd-jwt") {
+                props.docTypeRepo.getDocumentTypeForJson(docReq.docType)
+                    ?: props.docTypeRepo.getDocumentTypeForMdoc(docReq.docType)
+            } else {
+                props.docTypeRepo.getDocumentTypeForMdoc(docReq.docType)
+                    ?: props.docTypeRepo.getDocumentTypeForJson(docReq.docType)
+            }
+            val currentIssuerAkis = parseIssuerIdentifiersHexForDisplay(docReq.issuerIdentifiersHex)
             val activeAdvTab = expandedAdvancedTab[docReq.id] ?: ""
 
             div {
@@ -396,30 +942,57 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                 +"ZKP"
                             }
                         }
+                        if (currentIssuerAkis.isNotEmpty()) {
+                            span {
+                                css { background = Color("#064e3b"); color = Color(VerifierColors.EMERALD_400); padding = Padding(3.px, 8.px); borderRadius = 6.px; fontSize = 11.px; fontWeight = FontWeight.bold }
+                                +"🛡 Issuers (${currentIssuerAkis.size})"
+                            }
+                        }
                     }
 
-                    if (config.docRequests.size > 1) {
-                        button {
-                            css {
-                                padding = Padding(4.px, 10.px)
-                                borderRadius = 6.px
-                                border = None.none
-                                background = Color("#7f1d1d")
-                                color = Color("#fca5a5")
-                                fontSize = 12.px
-                                fontWeight = FontWeight.bold
-                                cursor = Cursor.pointer
-                            }
-                            onClick = {
-                                val nextDocs = config.docRequests.filterIndexed { i, _ -> i != docIdx }
-                                props.onChangeConfig(config.copy(docRequests = nextDocs))
-                            }
-                            +"Remove DocRequest"
+                    button {
+                        css {
+                            padding = Padding(4.px, 10.px)
+                            borderRadius = 6.px
+                            border = None.none
+                            background = Color("#7f1d1d")
+                            color = Color("#fca5a5")
+                            fontSize = 12.px
+                            fontWeight = FontWeight.bold
+                            cursor = Cursor.pointer
                         }
+                        onClick = {
+                            val removedId = docReq.id
+                            expandedIssuerIds = expandedIssuerIds - removedId
+                            expandedCertExtractors = expandedCertExtractors - removedId
+                            expandedAdvancedTab = expandedAdvancedTab - removedId
+                            newNamespaceInputs = newNamespaceInputs - removedId
+                            newSdJwtPathInputs = newSdJwtPathInputs - removedId
+                            akiFormatInputs = akiFormatInputs - removedId
+                            customAkiInputs = customAkiInputs - removedId
+                            akiCertPaste = akiCertPaste - removedId
+                            akiError = akiError - removedId
+                            val nextDocs = config.docRequests.filterIndexed { i, _ -> i != docIdx }
+                            val remappedUseCases = config.useCases.mapNotNull { uc ->
+                                val nextSets = uc.documentSets.mapNotNull { ds ->
+                                    val mapped = ds.docRequestIds.mapNotNull { id ->
+                                        when {
+                                            id == docIdx -> null
+                                            id > docIdx -> id - 1
+                                            else -> id
+                                        }
+                                    }
+                                    mapped.takeIf { it.isNotEmpty() }?.let { ds.copy(docRequestIds = it) }
+                                }
+                                nextSets.takeIf { it.isNotEmpty() }?.let { uc.copy(documentSets = it) }
+                            }
+                            props.onChangeConfig(config.copy(docRequests = nextDocs, useCases = remappedUseCases))
+                        }
+                        +"Remove DocRequest"
                     }
                 }
 
-                // DocType & DocFormat Row
+                // Synced DocType / VCT Selector + Manual Input + DocFormat Row
                 div {
                     css {
                         display = Display.grid
@@ -427,17 +1000,99 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                         gap = 10.px
                     }
                     div {
-                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 4.px }
+                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
                         label { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); fontWeight = FontWeight.bold }; +"DocType / VCT" }
+                        val selectedDropdownVal = when {
+                            docReq.docFormat == "dc+sd-jwt" &&
+                                knownDocType?.jsonDocumentType?.vct == docReq.docType -> "vct:${docReq.docType}"
+                            docReq.docFormat != "dc+sd-jwt" &&
+                                knownDocType?.mdocDocumentType?.docType == docReq.docType -> "mdoc:${docReq.docType}"
+                            else -> ""
+                        }
+                        select {
+                            title = "Select known DocumentType or VCT"
+                            css {
+                                background = Color(VerifierColors.SLATE_800)
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                borderRadius = 6.px
+                                color = Color(VerifierColors.SLATE_100)
+                                fontSize = 12.px
+                                padding = Padding(6.px, 10.px)
+                            }
+                            value = selectedDropdownVal
+                            onChange = { ev ->
+                                val picked = ev.target.value
+                                if (picked.startsWith("mdoc:")) {
+                                    val targetDocType = picked.removePrefix("mdoc:")
+                                    val dt = props.docTypeRepo.documentTypes.find {
+                                        it.mdocDocumentType?.docType == targetDocType
+                                    }
+                                    dt?.mdocDocumentType?.let { mdocDt ->
+                                        val firstNs = mdocDt.namespaces.values.firstOrNull()
+                                        val sampleElems = firstNs?.dataElements?.keys?.take(3)
+                                            ?.map { DataElementConfig(it, false) } ?: emptyList()
+                                        updateDoc(docIdx) { d ->
+                                            d.copy(
+                                                docType = mdocDt.docType,
+                                                docFormat = if (d.docFormat == "dc+sd-jwt") "" else d.docFormat,
+                                                namespaces = if (firstNs != null) {
+                                                    listOf(NamespaceConfig(firstNs.namespace, sampleElems))
+                                                } else {
+                                                    emptyList()
+                                                },
+                                                dataElementIdentifierMapping = emptyList(),
+                                            )
+                                        }
+                                    }
+                                } else if (picked.startsWith("vct:")) {
+                                    val targetVct = picked.removePrefix("vct:")
+                                    val dt = props.docTypeRepo.documentTypes.find {
+                                        it.jsonDocumentType?.vct == targetVct
+                                    }
+                                    dt?.jsonDocumentType?.let { jsonDt ->
+                                        val seedPaths = collectJsonClaimPaths(jsonDt.claims.values).take(3)
+                                        updateDoc(docIdx) { d ->
+                                            var nextDoc = d.copy(
+                                                docType = jsonDt.vct,
+                                                docFormat = "dc+sd-jwt",
+                                                namespaces = emptyList(),
+                                                dataElementIdentifierMapping = emptyList(),
+                                            )
+                                            seedPaths.forEach { p -> nextDoc = addSdJwtClaimPathToDoc(nextDoc, p) }
+                                            nextDoc
+                                        }
+                                    }
+                                }
+                            }
+                            option { value = ""; +"Custom / Pick a known DocumentType..." }
+                            for (dt in props.docTypeRepo.documentTypes) {
+                                dt.mdocDocumentType?.let { m ->
+                                    option {
+                                        key = "opt-mdoc-${m.docType}"
+                                        value = "mdoc:${m.docType}"
+                                        +"${dt.displayName} (mdoc: ${m.docType})"
+                                    }
+                                }
+                                dt.jsonDocumentType?.let { j ->
+                                    option {
+                                        key = "opt-vct-${j.vct}"
+                                        value = "vct:${j.vct}"
+                                        +"${dt.displayName} (vct: ${j.vct})"
+                                    }
+                                }
+                            }
+                        }
                         input {
+                            title = "DocType or VCT identifier"
+                            placeholder = "Select above or enter DocType / VCT..."
                             css {
                                 background = Color(VerifierColors.SLATE_800)
                                 border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                 borderRadius = 6.px
                                 color = Color(VerifierColors.SLATE_100)
                                 fontFamily = FontFamily.monospace
-                                fontSize = 13.px
-                                padding = Padding(7.px, 10.px)
+                                fontSize = 12.px
+                                padding = Padding(6.px, 10.px)
                             }
                             value = docReq.docType
                             onChange = { ev -> updateDoc(docIdx) { it.copy(docType = ev.target.value) } }
@@ -445,7 +1100,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                     }
 
                     div {
-                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 4.px }
+                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
                         label { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); fontWeight = FontWeight.bold }; +"docFormat (Optional)" }
                         select {
                             css {
@@ -462,54 +1117,6 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                             option { value = "mso_mdoc"; +"mso_mdoc" }
                             option { value = "dc+sd-jwt"; +"dc+sd-jwt" }
                             option { value = "mso_mdoc_zk"; +"mso_mdoc_zk" }
-                        }
-                    }
-                }
-
-                // Known DocType Quick Switcher
-                div {
-                    css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
-                    span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }; +"Load schema:" }
-                    select {
-                        css {
-                            background = Color(VerifierColors.SLATE_800)
-                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
-                            borderRadius = 6.px
-                            color = Color(VerifierColors.SLATE_300)
-                            fontSize = 12.px
-                            padding = Padding(4.px, 8.px)
-                        }
-                        value = ""
-                        onChange = { ev ->
-                            val selectedId = ev.target.value
-                            val dt = props.docTypeRepo.documentTypes.find {
-                                it.mdocDocumentType?.docType == selectedId || it.jsonDocumentType?.vct == selectedId
-                            }
-                            if (dt?.mdocDocumentType != null) {
-                                val mdocDt = dt.mdocDocumentType!!
-                                val firstNs = mdocDt.namespaces.values.firstOrNull()
-                                val sampleElems = firstNs?.dataElements?.keys?.take(3)?.map { DataElementConfig(it, false) }
-                                    ?: emptyList()
-                                updateDoc(docIdx) {
-                                    it.copy(
-                                        docType = mdocDt.docType,
-                                        namespaces = if (firstNs != null) listOf(NamespaceConfig(firstNs.namespace, sampleElems)) else it.namespaces,
-                                    )
-                                }
-                            } else if (dt?.jsonDocumentType != null) {
-                                updateDoc(docIdx) {
-                                    it.copy(docType = dt.jsonDocumentType!!.vct, docFormat = "dc+sd-jwt")
-                                }
-                            }
-                        }
-                        option { value = ""; +"Pick a known DocumentType..." }
-                        for (dt in props.docTypeRepo.documentTypes) {
-                            dt.mdocDocumentType?.let { m ->
-                                option { value = m.docType; +"${dt.displayName} (mdoc: ${m.docType})" }
-                            }
-                            dt.jsonDocumentType?.let { j ->
-                                option { value = j.vct; +"${dt.displayName} (vct: ${j.vct})" }
-                            }
                         }
                     }
                 }
@@ -535,27 +1142,99 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                         }
                         option { value = ""; +"None (No per-doc readerAuth)" }
                         for ((ref, labelText, _) in allAvailableKeys) {
-                            option { value = ref; +labelText }
+                            option { key = "doc-auth-$ref"; value = ref; +labelText }
                         }
                     }
                 }
 
-                // Namespaces & Requested Data Elements
+                // Requested Claims (ISO mdoc Namespaces & Elements, OR SD-JWT JSON Claim Paths)
                 div {
                     css { display = Display.flex; flexDirection = FlexDirection.column; gap = 10.px }
-                    h4 { css { margin = 0.px; fontSize = 13.px; color = Color(VerifierColors.SLATE_300) }; +"Requested Namespaces & Data Elements" }
-
-                    docReq.namespaces.forEachIndexed { nsIdx, ns ->
-                        val nsKey = "${docReq.id}-$nsIdx"
-                        val knownNsElems = when (ns.name) {
-                            ISO_23220_5_CHV_1_NAMESPACE -> listOf(ISO_23220_5_CHV_1_DATA_ELEMENT)
-                            else -> knownDocType?.mdocDocumentType?.namespaces?.get(ns.name)?.dataElements?.keys?.toList()
-                                ?: emptyList()
+                    if (docReq.docFormat == "dc+sd-jwt") {
+                        h4 { css { margin = 0.px; fontSize = 13.px; color = Color(VerifierColors.SLATE_300) }; +"Requested SD-JWT Claims" }
+                        val jsonDt = knownDocType?.jsonDocumentType
+                        if (jsonDt != null) {
+                            val allPaths = collectJsonClaimPaths(jsonDt.claims.values)
+                            val selectedPathCount = allPaths.count { p -> isSdJwtPathSelected(docReq, p) }
+                            div {
+                                css {
+                                    background = Color(VerifierColors.SLATE_800)
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                    borderRadius = 8.px
+                                    padding = 12.px
+                                    display = Display.flex
+                                    flexDirection = FlexDirection.column
+                                    gap = 8.px
+                                }
+                                div {
+                                    css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 8.px }
+                                    span {
+                                        css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }
+                                        +"Known Claims ($selectedPathCount / ${allPaths.size} selected — click to toggle)"
+                                    }
+                                    div {
+                                        css { display = Display.flex; gap = 6.px }
+                                        button {
+                                            css { padding = Padding(2.px, 7.px); borderRadius = 5.px; border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); background = Color(VerifierColors.SLATE_900); color = Color(VerifierColors.SKY_400); fontSize = 10.px; cursor = Cursor.pointer }
+                                            onClick = {
+                                                updateDoc(docIdx) { d ->
+                                                    var nextDoc = d
+                                                    allPaths.forEach { p -> nextDoc = addSdJwtClaimPathToDoc(nextDoc, p) }
+                                                    nextDoc
+                                                }
+                                            }
+                                            +"Select All"
+                                        }
+                                        if (selectedPathCount > 0) {
+                                            button {
+                                                css { padding = Padding(2.px, 7.px); borderRadius = 5.px; border = Border(1.px, LineStyle.solid, Color("#7f1d1d")); background = Color("#450a0a"); color = Color("#fca5a5"); fontSize = 10.px; cursor = Cursor.pointer }
+                                                onClick = {
+                                                    updateDoc(docIdx) { d ->
+                                                        var nextDoc = d
+                                                        allPaths.forEach { p -> nextDoc = removeSdJwtClaimPathFromDoc(nextDoc, p) }
+                                                        nextDoc
+                                                    }
+                                                }
+                                                +"Clear"
+                                            }
+                                        }
+                                    }
+                                }
+                                div {
+                                    css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
+                                    allPaths.forEach { path ->
+                                        val labelText = path.joinToString(".")
+                                        val selected = isSdJwtPathSelected(docReq, path)
+                                        val desc = jsonDt.claims[path.first()]?.let { attr ->
+                                            if (path.size == 2) {
+                                                attr.embeddedAttributes.find { it.identifier == path[1] }?.displayName ?: labelText
+                                            } else {
+                                                attr.displayName
+                                            }
+                                        } ?: labelText
+                                        button {
+                                            key = "sdjwt-chip-$labelText"
+                                            title = "$desc ($labelText)"
+                                            css {
+                                                padding = Padding(3.px, 8.px)
+                                                borderRadius = 6.px
+                                                border = Border(1.px, LineStyle.solid, Color(if (selected) VerifierColors.SKY_400 else VerifierColors.SLATE_700))
+                                                background = Color(if (selected) "#0c4a6e" else VerifierColors.SLATE_950)
+                                                color = Color(if (selected) "#e0f2fe" else VerifierColors.SLATE_300)
+                                                fontSize = 11.px
+                                                cursor = Cursor.pointer
+                                            }
+                                            onClick = { toggleSdJwtClaim(docIdx, path) }
+                                            +if (selected) "✓ $labelText" else labelText
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        val remainingSuggestions = knownNsElems.filter { cand -> ns.elements.none { it.name == cand } }
 
+                        // Selected SD-JWT elements in "_" namespace (Retain + remove + custom path input)
+                        val underscoreNs = docReq.namespaces.find { it.name == "_" }
                         div {
-                            key = "$nsKey-${ns.name}"
                             css {
                                 background = Color(VerifierColors.SLATE_800)
                                 border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
@@ -565,149 +1244,112 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                 flexDirection = FlexDirection.column
                                 gap = 8.px
                             }
-
-                            div {
-                                css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; gap = 8.px }
-                                input {
-                                    css {
-                                        flexGrow = number(1.0)
-                                        background = Color(VerifierColors.SLATE_900)
-                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                                        borderRadius = 6.px
-                                        color = Color(VerifierColors.SKY_400)
-                                        fontFamily = FontFamily.monospace
-                                        fontWeight = FontWeight.bold
-                                        fontSize = 12.px
-                                        padding = Padding(5.px, 8.px)
-                                    }
-                                    value = ns.name
-                                    onChange = { ev ->
-                                        val nextNsName = ev.target.value
-                                        updateDoc(docIdx) { d ->
-                                            d.copy(namespaces = d.namespaces.mapIndexed { i, n -> if (i == nsIdx) n.copy(name = nextNsName) else n })
-                                        }
-                                    }
-                                }
-                                if (docReq.namespaces.size > 1) {
-                                    button {
-                                        css { background = Color("transparent"); border = None.none; color = Color(VerifierColors.RED_400); cursor = Cursor.pointer; fontSize = 12.px }
-                                        onClick = {
-                                            updateDoc(docIdx) { d -> d.copy(namespaces = d.namespaces.filterIndexed { i, _ -> i != nsIdx }) }
-                                        }
-                                        +"✕ Remove NS"
-                                    }
-                                }
-                            }
-
-                            // Elements Chips
-                            div {
-                                css { display = Display.flex; flexWrap = FlexWrap.wrap; gap = 6.px }
-                                ns.elements.forEachIndexed { elIdx, elem ->
-                                    div {
-                                        key = "${elem.name}-$elIdx"
-                                        css {
-                                            background = Color(VerifierColors.SLATE_900)
-                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                                            borderRadius = 6.px
-                                            padding = Padding(4.px, 8.px)
-                                            display = Display.flex
-                                            alignItems = AlignItems.center
-                                            gap = 6.px
-                                            fontSize = 12.px
-                                        }
-                                        span { css { fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_100) }; +elem.name }
-                                        button {
+                            if (underscoreNs != null && underscoreNs.elements.isNotEmpty()) {
+                                div {
+                                    css { display = Display.flex; flexWrap = FlexWrap.wrap; gap = 6.px }
+                                    underscoreNs.elements.forEachIndexed { elIdx, elem ->
+                                        val mappedPath = docReq.dataElementIdentifierMapping
+                                            .firstOrNull { it.dataElementName == elem.name }
+                                            ?.let { parseMappingPath(it.jsonPathText) }
+                                        val displayPath = mappedPath?.joinToString(".") ?: elem.name
+                                        div {
+                                            key = "sdjwt-sel-${elem.name}-$elIdx"
                                             css {
-                                                padding = Padding(2.px, 6.px)
-                                                borderRadius = 4.px
-                                                border = None.none
-                                                background = Color(if (elem.intentToRetain) "#7c3aed" else VerifierColors.SLATE_700)
-                                                color = Color(if (elem.intentToRetain) "#ffffff" else VerifierColors.SLATE_400)
-                                                fontSize = 10.px
-                                                fontWeight = FontWeight.bold
-                                                cursor = Cursor.pointer
+                                                background = Color(VerifierColors.SLATE_900)
+                                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                                borderRadius = 6.px
+                                                padding = Padding(4.px, 8.px)
+                                                display = Display.flex
+                                                alignItems = AlignItems.center
+                                                gap = 6.px
+                                                fontSize = 12.px
                                             }
-                                            title = "Toggle intentToRetain"
-                                            onClick = {
-                                                updateDoc(docIdx) { d ->
-                                                    d.copy(
-                                                        namespaces = d.namespaces.mapIndexed { i, n ->
-                                                            if (i == nsIdx) {
-                                                                n.copy(elements = n.elements.mapIndexed { j, e ->
-                                                                    if (j == elIdx) e.copy(intentToRetain = !e.intentToRetain) else e
-                                                                })
+                                            span {
+                                                title = "ISO elementId in '_': ${elem.name}"
+                                                css { fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_100) }
+                                                +displayPath
+                                            }
+                                            button {
+                                                css {
+                                                    padding = Padding(2.px, 6.px)
+                                                    borderRadius = 4.px
+                                                    border = None.none
+                                                    background = Color(if (elem.intentToRetain) "#7c3aed" else VerifierColors.SLATE_700)
+                                                    color = Color(if (elem.intentToRetain) "#ffffff" else VerifierColors.SLATE_400)
+                                                    fontSize = 10.px
+                                                    fontWeight = FontWeight.bold
+                                                    cursor = Cursor.pointer
+                                                }
+                                                title = "Toggle intentToRetain"
+                                                onClick = {
+                                                    updateDoc(docIdx) { d ->
+                                                        d.copy(
+                                                            namespaces = d.namespaces.map { n ->
+                                                                if (n.name == "_") {
+                                                                    n.copy(
+                                                                        elements = n.elements.mapIndexed { j, e ->
+                                                                            if (j == elIdx) e.copy(intentToRetain = !e.intentToRetain) else e
+                                                                        }
+                                                                    )
+                                                                } else {
+                                                                    n
+                                                                }
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                                +if (elem.intentToRetain) "Retain: Y" else "Retain: N"
+                                            }
+                                            button {
+                                                css { background = Color("transparent"); border = None.none; color = Color(VerifierColors.RED_400); cursor = Cursor.pointer; fontWeight = FontWeight.bold }
+                                                onClick = {
+                                                    updateDoc(docIdx) { d ->
+                                                        val nextNs = d.namespaces.mapNotNull { n ->
+                                                            if (n.name == "_") {
+                                                                val kept = n.elements.filterIndexed { j, _ -> j != elIdx }
+                                                                if (kept.isEmpty()) null else n.copy(elements = kept)
                                                             } else {
                                                                 n
                                                             }
                                                         }
-                                                    )
-                                                }
-                                            }
-                                            +if (elem.intentToRetain) "Retain: Y" else "Retain: N"
-                                        }
-                                        button {
-                                            css { background = Color("transparent"); border = None.none; color = Color(VerifierColors.RED_400); cursor = Cursor.pointer; fontWeight = FontWeight.bold }
-                                            onClick = {
-                                                updateDoc(docIdx) { d ->
-                                                    d.copy(
-                                                        namespaces = d.namespaces.mapIndexed { i, n ->
-                                                            if (i == nsIdx) n.copy(elements = n.elements.filterIndexed { j, _ -> j != elIdx }) else n
+                                                        val stillPresent = nextNs.find { it.name == "_" }
+                                                            ?.elements?.any { it.name == elem.name } == true
+                                                        val nextMappings = if (stillPresent) {
+                                                            d.dataElementIdentifierMapping
+                                                        } else {
+                                                            d.dataElementIdentifierMapping.filterNot { it.dataElementName == elem.name }
                                                         }
-                                                    )
+                                                        d.copy(namespaces = nextNs, dataElementIdentifierMapping = nextMappings)
+                                                    }
                                                 }
+                                                +"×"
                                             }
-                                            +"×"
                                         }
                                     }
+                                }
+                            } else {
+                                span {
+                                    css { fontSize = 11.px; color = Color(VerifierColors.AMBER_400) }
+                                    +"No SD-JWT claims selected yet."
                                 }
                             }
-
-                            // Add Element Row + Known Elements Picker
                             div {
-                                css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap; alignItems = AlignItems.center }
-                                if (remainingSuggestions.isNotEmpty()) {
-                                    select {
-                                        css {
-                                            background = Color(VerifierColors.SLATE_900)
-                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                                            borderRadius = 6.px
-                                            color = Color(VerifierColors.SLATE_300)
-                                            fontSize = 12.px
-                                            padding = Padding(4.px, 8.px)
-                                        }
-                                        value = ""
-                                        onChange = { ev ->
-                                            val chosen = ev.target.value
-                                            if (chosen.isNotBlank()) {
-                                                updateDoc(docIdx) { d ->
-                                                    d.copy(
-                                                        namespaces = d.namespaces.mapIndexed { i, n ->
-                                                            if (i == nsIdx) n.copy(elements = n.elements + DataElementConfig(chosen, false)) else n
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        option { value = ""; +"+ Pick known attribute..." }
-                                        for (cand in remainingSuggestions) {
-                                            option { value = cand; +cand }
-                                        }
-                                    }
-                                }
+                                css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
                                 input {
                                     css {
                                         flexGrow = number(1.0)
-                                        minWidth = 140.px
+                                        minWidth = 180.px
                                         background = Color(VerifierColors.SLATE_900)
                                         border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                         borderRadius = 6.px
                                         color = Color(VerifierColors.SLATE_100)
+                                        fontFamily = FontFamily.monospace
                                         fontSize = 12.px
                                         padding = Padding(4.px, 8.px)
                                     }
-                                    placeholder = "Custom elementIdentifier..."
-                                    value = newElementInputs[nsKey] ?: ""
-                                    onChange = { ev -> newElementInputs = newElementInputs + (nsKey to ev.target.value) }
+                                    placeholder = "Custom JSON claim path (dot-separated, e.g. address.locality)..."
+                                    value = newSdJwtPathInputs[docReq.id] ?: ""
+                                    onChange = { ev -> newSdJwtPathInputs = newSdJwtPathInputs + (docReq.id to ev.target.value) }
                                 }
                                 button {
                                     css {
@@ -721,98 +1363,413 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                         cursor = Cursor.pointer
                                     }
                                     onClick = {
-                                        val name = (newElementInputs[nsKey] ?: "").trim()
-                                        if (name.isNotEmpty() && ns.elements.none { it.name == name }) {
-                                            updateDoc(docIdx) { d ->
-                                                d.copy(
-                                                    namespaces = d.namespaces.mapIndexed { i, n ->
-                                                        if (i == nsIdx) n.copy(elements = n.elements + DataElementConfig(name, false)) else n
-                                                    }
-                                                )
-                                            }
-                                            newElementInputs = newElementInputs - nsKey
+                                        val segs = (newSdJwtPathInputs[docReq.id] ?: "")
+                                            .split(".")
+                                            .map { it.trim() }
+                                            .filter { it.isNotEmpty() }
+                                        if (segs.isNotEmpty()) {
+                                            updateDoc(docIdx) { d -> addSdJwtClaimPathToDoc(d, segs) }
+                                            newSdJwtPathInputs = newSdJwtPathInputs - docReq.id
                                         }
                                     }
-                                    +"+ Add"
+                                    +"+ Add Claim"
                                 }
                             }
                         }
-                    }
 
-                    // Add Namespace Row
-                    div {
-                        css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
-                        input {
-                            css {
-                                flexGrow = number(1.0)
-                                background = Color(VerifierColors.SLATE_800)
-                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                                borderRadius = 6.px
-                                color = Color(VerifierColors.SLATE_100)
-                                fontFamily = FontFamily.monospace
-                                fontSize = 12.px
-                                padding = Padding(5.px, 8.px)
-                            }
-                            placeholder = "Add another namespace (e.g. org.iso.18013.5.1.aamva)..."
-                            value = newNamespaceInputs[docReq.id] ?: ""
-                            onChange = { ev -> newNamespaceInputs = newNamespaceInputs + (docReq.id to ev.target.value) }
-                        }
-                        button {
-                            css {
-                                padding = Padding(6.px, 12.px)
-                                borderRadius = 6.px
-                                border = None.none
-                                background = Color(VerifierColors.SLATE_700)
-                                color = Color(VerifierColors.SKY_400)
-                                fontSize = 12.px
-                                fontWeight = FontWeight.bold
-                                cursor = Cursor.pointer
-                            }
-                            onClick = {
-                                val nsName = (newNamespaceInputs[docReq.id] ?: "").trim()
-                                if (nsName.isNotEmpty() && docReq.namespaces.none { it.name == nsName }) {
-                                    updateDoc(docIdx) { d -> d.copy(namespaces = d.namespaces + NamespaceConfig(nsName, emptyList())) }
-                                    newNamespaceInputs = newNamespaceInputs - docReq.id
+                        // Preserve visibility of any non-"_" namespaces (e.g. transaction data namespace)
+                        docReq.namespaces.forEachIndexed { nsIdx, ns ->
+                            if (ns.name != "_") {
+                                div {
+                                    key = "other-ns-${docReq.id}-$nsIdx-${ns.name}"
+                                    css {
+                                        background = Color(VerifierColors.SLATE_800)
+                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                        borderRadius = 8.px
+                                        padding = 10.px
+                                        display = Display.flex
+                                        justifyContent = JustifyContent.spaceBetween
+                                        alignItems = AlignItems.center
+                                        flexWrap = FlexWrap.wrap
+                                        gap = 6.px
+                                    }
+                                    span {
+                                        css { fontFamily = FontFamily.monospace; fontSize = 11.px; color = Color(VerifierColors.SKY_400) }
+                                        +"Additional namespace ${ns.name}: ${ns.elements.joinToString(", ") { it.name }}"
+                                    }
+                                    button {
+                                        css { background = Color("transparent"); border = None.none; color = Color(VerifierColors.RED_400); cursor = Cursor.pointer; fontSize = 11.px }
+                                        onClick = {
+                                            updateDoc(docIdx) { d ->
+                                                d.copy(namespaces = d.namespaces.filterIndexed { i, _ -> i != nsIdx })
+                                            }
+                                        }
+                                        +"✕ Remove NS"
+                                    }
                                 }
                             }
-                            +"+ Add Namespace"
                         }
-                        val hasChv1 = docReq.namespaces.any { ns ->
-                            ns.name == ISO_23220_5_CHV_1_NAMESPACE &&
-                                ns.elements.any { it.name == ISO_23220_5_CHV_1_DATA_ELEMENT }
+                    } else {
+                        h4 { css { margin = 0.px; fontSize = 13.px; color = Color(VerifierColors.SLATE_300) }; +"Requested Namespaces & Data Elements" }
+
+                        val mdocDt = knownDocType?.mdocDocumentType
+                        if (mdocDt != null) {
+                            val knownNsEntries = buildList {
+                                mdocDt.namespaces.values.forEach { ns ->
+                                    add(
+                                        ns.namespace to ns.dataElements.values.map { de ->
+                                            val tip = if (de.attribute.description.isNotBlank()) {
+                                                "${de.attribute.displayName}: ${de.attribute.description}"
+                                            } else {
+                                                de.attribute.displayName
+                                            }
+                                            de.attribute.identifier to tip
+                                        }
+                                    )
+                                }
+                                if (mdocDt.supportsPortraitImageEquivalence != null) {
+                                    add(
+                                        ISO_23220_5_CHV_1_NAMESPACE to listOf(
+                                            ISO_23220_5_CHV_1_DATA_ELEMENT to
+                                                "ISO/IEC 23220-5 Portrait Image Equivalence ($ISO_23220_5_CHV_1_NAMESPACE)"
+                                        )
+                                    )
+                                }
+                            }
+                            if (knownNsEntries.isNotEmpty()) {
+                                div {
+                                    css {
+                                        background = Color(VerifierColors.SLATE_800)
+                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                        borderRadius = 8.px
+                                        padding = 12.px
+                                        display = Display.flex
+                                        flexDirection = FlexDirection.column
+                                        gap = 10.px
+                                    }
+                                    span {
+                                        css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }
+                                        +"Known Claims (click to toggle)"
+                                    }
+                                    knownNsEntries.forEach { (knownNsName, elemPairs) ->
+                                        val selectedInNs = docReq.namespaces.find { it.name == knownNsName }
+                                            ?.elements?.map { it.name }?.toSet() ?: emptySet()
+                                        val selectedCount = elemPairs.count { (id, _) -> id in selectedInNs }
+                                        div {
+                                            key = "known-ns-${docReq.id}-$knownNsName"
+                                            css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
+                                            div {
+                                                css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px }
+                                                span {
+                                                    css { fontFamily = FontFamily.monospace; fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_300) }
+                                                    +"$knownNsName ($selectedCount / ${elemPairs.size})"
+                                                }
+                                                div {
+                                                    css { display = Display.flex; gap = 6.px }
+                                                    button {
+                                                        css { padding = Padding(2.px, 7.px); borderRadius = 5.px; border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); background = Color(VerifierColors.SLATE_900); color = Color(VerifierColors.SKY_400); fontSize = 10.px; cursor = Cursor.pointer }
+                                                        onClick = {
+                                                            updateDoc(docIdx) { d ->
+                                                                val existingNsIdx = d.namespaces.indexOfFirst { it.name == knownNsName }
+                                                                if (existingNsIdx < 0) {
+                                                                    val allNew = elemPairs.map { (id, _) -> DataElementConfig(id, false) }
+                                                                    d.copy(namespaces = d.namespaces + NamespaceConfig(knownNsName, allNew))
+                                                                } else {
+                                                                    val cur = d.namespaces[existingNsIdx]
+                                                                    val curNames = cur.elements.map { it.name }.toSet()
+                                                                    val toAdd = elemPairs.map { it.first }
+                                                                        .filter { it !in curNames }
+                                                                        .map { DataElementConfig(it, false) }
+                                                                    d.copy(
+                                                                        namespaces = d.namespaces.mapIndexed { i, n ->
+                                                                            if (i == existingNsIdx) n.copy(elements = n.elements + toAdd) else n
+                                                                        }
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                        +"Select All"
+                                                    }
+                                                    if (selectedCount > 0) {
+                                                        button {
+                                                            css { padding = Padding(2.px, 7.px); borderRadius = 5.px; border = Border(1.px, LineStyle.solid, Color("#7f1d1d")); background = Color("#450a0a"); color = Color("#fca5a5"); fontSize = 10.px; cursor = Cursor.pointer }
+                                                            onClick = {
+                                                                val knownIds = elemPairs.map { it.first }.toSet()
+                                                                updateDoc(docIdx) { d ->
+                                                                    val nextNs = d.namespaces.mapNotNull { n ->
+                                                                        if (n.name == knownNsName) {
+                                                                            val kept = n.elements.filterNot { it.name in knownIds }
+                                                                            if (kept.isEmpty()) null else n.copy(elements = kept)
+                                                                        } else {
+                                                                            n
+                                                                        }
+                                                                    }
+                                                                    d.copy(namespaces = nextNs)
+                                                                }
+                                                            }
+                                                            +"Clear"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            div {
+                                                css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
+                                                elemPairs.forEach { (elemId, tip) ->
+                                                    val selected = elemId in selectedInNs
+                                                    button {
+                                                        key = "$knownNsName.$elemId"
+                                                        title = tip
+                                                        css {
+                                                            padding = Padding(3.px, 8.px)
+                                                            borderRadius = 6.px
+                                                            border = Border(1.px, LineStyle.solid, Color(if (selected) VerifierColors.SKY_400 else VerifierColors.SLATE_700))
+                                                            background = Color(if (selected) "#0c4a6e" else VerifierColors.SLATE_950)
+                                                            color = Color(if (selected) "#e0f2fe" else VerifierColors.SLATE_300)
+                                                            fontSize = 11.px
+                                                            cursor = Cursor.pointer
+                                                        }
+                                                        onClick = { toggleMdocElement(docIdx, knownNsName, elemId) }
+                                                        +if (selected) "✓ $elemId" else elemId
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        if (knownDocType?.mdocDocumentType?.supportsPortraitImageEquivalence != null && !hasChv1) {
+
+                        docReq.namespaces.forEachIndexed { nsIdx, ns ->
+                            val nsKey = "${docReq.id}-$nsIdx"
+                            val knownNsElems = when (ns.name) {
+                                ISO_23220_5_CHV_1_NAMESPACE -> listOf(ISO_23220_5_CHV_1_DATA_ELEMENT)
+                                else -> knownDocType?.mdocDocumentType?.namespaces?.get(ns.name)?.dataElements?.keys?.toList()
+                                    ?: emptyList()
+                            }
+                            val remainingSuggestions = knownNsElems.filter { cand -> ns.elements.none { it.name == cand } }
+
+                            div {
+                                key = "$nsKey-${ns.name}"
+                                css {
+                                    background = Color(VerifierColors.SLATE_800)
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                    borderRadius = 8.px
+                                    padding = 12.px
+                                    display = Display.flex
+                                    flexDirection = FlexDirection.column
+                                    gap = 8.px
+                                }
+
+                                div {
+                                    css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; gap = 8.px }
+                                    input {
+                                        css {
+                                            flexGrow = number(1.0)
+                                            background = Color(VerifierColors.SLATE_900)
+                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                            borderRadius = 6.px
+                                            color = Color(VerifierColors.SKY_400)
+                                            fontFamily = FontFamily.monospace
+                                            fontWeight = FontWeight.bold
+                                            fontSize = 12.px
+                                            padding = Padding(5.px, 8.px)
+                                        }
+                                        value = ns.name
+                                        onChange = { ev ->
+                                            val nextNsName = ev.target.value
+                                            updateDoc(docIdx) { d ->
+                                                d.copy(namespaces = d.namespaces.mapIndexed { i, n -> if (i == nsIdx) n.copy(name = nextNsName) else n })
+                                            }
+                                        }
+                                    }
+                                    if (docReq.namespaces.size > 1) {
+                                        button {
+                                            css { background = Color("transparent"); border = None.none; color = Color(VerifierColors.RED_400); cursor = Cursor.pointer; fontSize = 12.px }
+                                            onClick = {
+                                                updateDoc(docIdx) { d -> d.copy(namespaces = d.namespaces.filterIndexed { i, _ -> i != nsIdx }) }
+                                            }
+                                            +"✕ Remove NS"
+                                        }
+                                    }
+                                }
+
+                                // Elements Chips
+                                div {
+                                    css { display = Display.flex; flexWrap = FlexWrap.wrap; gap = 6.px }
+                                    ns.elements.forEachIndexed { elIdx, elem ->
+                                        div {
+                                            key = "${elem.name}-$elIdx"
+                                            css {
+                                                background = Color(VerifierColors.SLATE_900)
+                                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                                borderRadius = 6.px
+                                                padding = Padding(4.px, 8.px)
+                                                display = Display.flex
+                                                alignItems = AlignItems.center
+                                                gap = 6.px
+                                                fontSize = 12.px
+                                            }
+                                            span { css { fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_100) }; +elem.name }
+                                            button {
+                                                css {
+                                                    padding = Padding(2.px, 6.px)
+                                                    borderRadius = 4.px
+                                                    border = None.none
+                                                    background = Color(if (elem.intentToRetain) "#7c3aed" else VerifierColors.SLATE_700)
+                                                    color = Color(if (elem.intentToRetain) "#ffffff" else VerifierColors.SLATE_400)
+                                                    fontSize = 10.px
+                                                    fontWeight = FontWeight.bold
+                                                    cursor = Cursor.pointer
+                                                }
+                                                title = "Toggle intentToRetain"
+                                                onClick = {
+                                                    updateDoc(docIdx) { d ->
+                                                        d.copy(
+                                                            namespaces = d.namespaces.mapIndexed { i, n ->
+                                                                if (i == nsIdx) {
+                                                                    n.copy(elements = n.elements.mapIndexed { j, e ->
+                                                                        if (j == elIdx) e.copy(intentToRetain = !e.intentToRetain) else e
+                                                                    })
+                                                                } else {
+                                                                    n
+                                                                }
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                                +if (elem.intentToRetain) "Retain: Y" else "Retain: N"
+                                            }
+                                            button {
+                                                css { background = Color("transparent"); border = None.none; color = Color(VerifierColors.RED_400); cursor = Cursor.pointer; fontWeight = FontWeight.bold }
+                                                onClick = {
+                                                    updateDoc(docIdx) { d ->
+                                                        d.copy(
+                                                            namespaces = d.namespaces.mapIndexed { i, n ->
+                                                                if (i == nsIdx) n.copy(elements = n.elements.filterIndexed { j, _ -> j != elIdx }) else n
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                                +"×"
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Add Custom Element Row + Fallback Dropdown for Unselected Known Elements
+                                div {
+                                    css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap; alignItems = AlignItems.center }
+                                    if (remainingSuggestions.isNotEmpty() && mdocDt == null) {
+                                        select {
+                                            css {
+                                                background = Color(VerifierColors.SLATE_900)
+                                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                                borderRadius = 6.px
+                                                color = Color(VerifierColors.SLATE_300)
+                                                fontSize = 12.px
+                                                padding = Padding(4.px, 8.px)
+                                            }
+                                            value = ""
+                                            onChange = { ev ->
+                                                val chosen = ev.target.value
+                                                if (chosen.isNotBlank()) {
+                                                    updateDoc(docIdx) { d ->
+                                                        d.copy(
+                                                            namespaces = d.namespaces.mapIndexed { i, n ->
+                                                                if (i == nsIdx) n.copy(elements = n.elements + DataElementConfig(chosen, false)) else n
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            option { value = ""; +"+ Pick known attribute..." }
+                                            for (cand in remainingSuggestions) {
+                                                option { value = cand; +cand }
+                                            }
+                                        }
+                                    }
+                                    input {
+                                        css {
+                                            flexGrow = number(1.0)
+                                            minWidth = 140.px
+                                            background = Color(VerifierColors.SLATE_900)
+                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                            borderRadius = 6.px
+                                            color = Color(VerifierColors.SLATE_100)
+                                            fontSize = 12.px
+                                            padding = Padding(4.px, 8.px)
+                                        }
+                                        placeholder = "Custom elementIdentifier..."
+                                        value = newElementInputs[nsKey] ?: ""
+                                        onChange = { ev -> newElementInputs = newElementInputs + (nsKey to ev.target.value) }
+                                    }
+                                    button {
+                                        css {
+                                            padding = Padding(5.px, 10.px)
+                                            borderRadius = 6.px
+                                            border = None.none
+                                            background = Color(VerifierColors.BLUE_600)
+                                            color = Color("#ffffff")
+                                            fontSize = 11.px
+                                            fontWeight = FontWeight.bold
+                                            cursor = Cursor.pointer
+                                        }
+                                        onClick = {
+                                            val name = (newElementInputs[nsKey] ?: "").trim()
+                                            if (name.isNotEmpty() && ns.elements.none { it.name == name }) {
+                                                updateDoc(docIdx) { d ->
+                                                    d.copy(
+                                                        namespaces = d.namespaces.mapIndexed { i, n ->
+                                                            if (i == nsIdx) n.copy(elements = n.elements + DataElementConfig(name, false)) else n
+                                                        }
+                                                    )
+                                                }
+                                                newElementInputs = newElementInputs - nsKey
+                                            }
+                                        }
+                                        +"+ Add"
+                                    }
+                                }
+                            }
+                        }
+
+                        // Add Custom Namespace Row
+                        div {
+                            css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
+                            input {
+                                css {
+                                    flexGrow = number(1.0)
+                                    background = Color(VerifierColors.SLATE_800)
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                    borderRadius = 6.px
+                                    color = Color(VerifierColors.SLATE_100)
+                                    fontFamily = FontFamily.monospace
+                                    fontSize = 12.px
+                                    padding = Padding(5.px, 8.px)
+                                }
+                                placeholder = "Add custom namespace (e.g. org.iso.18013.5.1.aamva)..."
+                                value = newNamespaceInputs[docReq.id] ?: ""
+                                onChange = { ev -> newNamespaceInputs = newNamespaceInputs + (docReq.id to ev.target.value) }
+                            }
                             button {
                                 css {
                                     padding = Padding(6.px, 12.px)
                                     borderRadius = 6.px
-                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SKY_400))
-                                    background = Color("#0c4a6e")
+                                    border = None.none
+                                    background = Color(VerifierColors.SLATE_700)
                                     color = Color(VerifierColors.SKY_400)
                                     fontSize = 12.px
                                     fontWeight = FontWeight.bold
                                     cursor = Cursor.pointer
                                 }
-                                title = "Add ISO/IEC 23220-5 Portrait Image Equivalence ($ISO_23220_5_CHV_1_NAMESPACE/$ISO_23220_5_CHV_1_DATA_ELEMENT)"
                                 onClick = {
-                                    updateDoc(docIdx) { d ->
-                                        val existingIdx = d.namespaces.indexOfFirst { it.name == ISO_23220_5_CHV_1_NAMESPACE }
-                                        val chvElem = DataElementConfig(ISO_23220_5_CHV_1_DATA_ELEMENT, intentToRetain = false)
-                                        val updatedNamespaces = if (existingIdx >= 0) {
-                                            d.namespaces.mapIndexed { i, n ->
-                                                if (i == existingIdx && n.elements.none { it.name == ISO_23220_5_CHV_1_DATA_ELEMENT }) {
-                                                    n.copy(elements = n.elements + chvElem)
-                                                } else {
-                                                    n
-                                                }
-                                            }
-                                        } else {
-                                            d.namespaces + NamespaceConfig(ISO_23220_5_CHV_1_NAMESPACE, listOf(chvElem))
-                                        }
-                                        d.copy(namespaces = updatedNamespaces)
+                                    val nsName = (newNamespaceInputs[docReq.id] ?: "").trim()
+                                    if (nsName.isNotEmpty() && docReq.namespaces.none { it.name == nsName }) {
+                                        updateDoc(docIdx) { d -> d.copy(namespaces = d.namespaces + NamespaceConfig(nsName, emptyList())) }
+                                        newNamespaceInputs = newNamespaceInputs - docReq.id
                                     }
                                 }
-                                +"+ CHV_1"
+                                +"+ Add Namespace"
                             }
                         }
                     }
@@ -866,7 +1823,48 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                     }
                 }
 
-                // DocRequestInfo Feature Tabs Bar (Encrypted Docs, Tx Data, ZKP, Constraints/AKI/Alternatives)
+                // Promoted Issuer Identifiers Picker (Active Trusted Issuers, Hex/B64url AKI, X.509 Cert SKI)
+                renderIssuerIdentifiersSection(
+                    title = "Issuer Identifiers (issuerIdentifiers)",
+                    helpText = "Restricts matching credentials to issuer CA chains containing at least one matching " +
+                        "Authority/Subject Key Identifier (ISO/IEC 18013-5 Second Edition DocRequestInfo.issuerIdentifiers).",
+                    wireFormat = "hex",
+                    selectedAkis = currentIssuerAkis,
+                    targetDocType = docReq.docType,
+                    trustedAuthorityOptions = props.trustedAuthorityOptions,
+                    expanded = docReq.id in expandedIssuerIds,
+                    onToggleExpanded = {
+                        expandedIssuerIds = if (docReq.id in expandedIssuerIds) {
+                            expandedIssuerIds - docReq.id
+                        } else {
+                            expandedIssuerIds + docReq.id
+                        }
+                    },
+                    inputFormat = akiFormatInputs[docReq.id] ?: "hex",
+                    onChangeInputFormat = { fmt -> akiFormatInputs = akiFormatInputs + (docReq.id to fmt) },
+                    customAkiInput = customAkiInputs[docReq.id] ?: "",
+                    onChangeCustomAkiInput = { v -> customAkiInputs = customAkiInputs + (docReq.id to v) },
+                    certPasteInput = akiCertPaste[docReq.id] ?: "",
+                    onChangeCertPasteInput = { v -> akiCertPaste = akiCertPaste + (docReq.id to v) },
+                    showCertExtractor = docReq.id in expandedCertExtractors,
+                    onToggleCertExtractor = {
+                        expandedCertExtractors = if (docReq.id in expandedCertExtractors) {
+                            expandedCertExtractors - docReq.id
+                        } else {
+                            expandedCertExtractors + docReq.id
+                        }
+                    },
+                    errorText = akiError[docReq.id],
+                    onChangeError = { err ->
+                        akiError = if (err == null) akiError - docReq.id else akiError + (docReq.id to err)
+                    },
+                    onChangeSelectedAkis = { nextAkis ->
+                        updateDoc(docIdx) { it.copy(issuerIdentifiersHex = nextAkis.joinToString("\n")) }
+                    },
+                    onOpenTrustedIssuers = props.onOpenTrustedIssuers,
+                )
+
+                // DocRequestInfo Feature Tabs Bar (Encrypted Docs, Tx Data, ZKP, Constraints/Alternatives)
                 div {
                     css {
                         borderTop = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
@@ -880,7 +1878,6 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                         val constraintCount = docReq.alternativeDataElements.size +
                             docReq.dataElementIdentifierMapping.size +
                             docReq.otherInfo.size +
-                            (if (docReq.issuerIdentifiersHex.isNotBlank()) 1 else 0) +
                             (if (docReq.uniqueDocSetRequired != "default") 1 else 0) +
                             (if (docReq.maximumResponseSize.isNotBlank()) 1 else 0) +
                             (if (docReq.nonKeyBoundSupported != "default") 1 else 0)
@@ -888,11 +1885,12 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                             "encryption" to "🔒 Encrypted Docs" + if (docReq.encryption.enabled) " (ON)" else "",
                             "tx" to "💳 Transaction Data" + if (docReq.transactionData.isNotEmpty()) " (${docReq.transactionData.size})" else "",
                             "zkp" to "🛡 ZKP" + if (docReq.zkEnabled) " (ON)" else "",
-                            "constraints" to "⚖ Constraints, AKI & Alternatives" + if (constraintCount > 0) " ($constraintCount)" else "",
+                            "constraints" to "⚖ Constraints & Alternatives" + if (constraintCount > 0) " ($constraintCount)" else "",
                         )
                         for ((tabKey, tabLabel) in advTabs) {
                             val isActive = activeAdvTab == tabKey
                             button {
+                                key = "adv-tab-$tabKey"
                                 css {
                                     padding = Padding(6.px, 10.px)
                                     borderRadius = 6.px
@@ -976,13 +1974,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                     }
                                 }
 
-                                if (docReq.readerAuthKeyRef != null) {
-                            span {
-                                css { background = Color("#0c4a6e"); color = Color(VerifierColors.SKY_400); padding = Padding(3.px, 8.px); borderRadius = 6.px; fontSize = 11.px; fontWeight = FontWeight.bold }
-                                +"🔑 Doc ReaderAuth"
-                            }
-                        }
-                        if (docReq.encryption.enabled) {
+                                if (docReq.encryption.enabled) {
                                     p {
                                         css { margin = 0.px; fontSize = 12.px; color = Color(VerifierColors.SLATE_400) }
                                         +"Uses HPKE DHKEM(P-256, HKDF-SHA256) / HKDF-SHA256 / AES-128-GCM per ISO/IEC 18013-5 Second Edition."
@@ -1424,6 +2416,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                         for (spec in props.longfellowCircuits) {
                                             val chosen = spec.id in docReq.selectedZkCircuitIds
                                             button {
+                                                key = "zk-${spec.id}"
                                                 css {
                                                     padding = Padding(4.px, 8.px)
                                                     borderRadius = 6.px
@@ -1443,10 +2436,6 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                                 +spec.id
                                             }
                                         }
-                                    }
-                                    div {
-                                        css { fontSize = 11.px; color = Color(VerifierColors.AMBER_400) }
-                                        +"Note: Client-side ZKP verification pending WASM support (proof structures will still be inspected in Results)."
                                     }
                                 }
                             }
@@ -1512,94 +2501,6 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                     }
                                 }
 
-                                // issuerIdentifiers + AKI Extractor
-                                div {
-                                    css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
-                                    label { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); fontWeight = FontWeight.bold }; +"issuerIdentifiers (Authority / Subject Key Identifier hex list)" }
-                                    textarea {
-                                        css { width = 100.pct; height = 56.px; background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); color = Color(VerifierColors.SLATE_100); fontFamily = FontFamily.monospace; fontSize = 11.px; padding = 6.px; borderRadius = 6.px }
-                                        placeholder = "One AKI hex per line or comma-separated..."
-                                        value = docReq.issuerIdentifiersHex
-                                        onChange = { ev -> updateDoc(docIdx) { it.copy(issuerIdentifiersHex = ev.target.value) } }
-                                    }
-                                    div {
-                                        css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap; alignItems = AlignItems.center }
-                                        input {
-                                            css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); color = Color(VerifierColors.SLATE_100); padding = Padding(4.px, 6.px); fontSize = 11.px; borderRadius = 6.px }
-                                            placeholder = "Extract AKI from X.509 cert (paste PEM/Hex/B64)..."
-                                            value = akiCertPaste[docReq.id] ?: ""
-                                            onChange = { ev -> akiCertPaste = akiCertPaste + (docReq.id to ev.target.value) }
-                                        }
-                                        button {
-                                            css { padding = Padding(4.px, 10.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SKY_400); fontSize = 11.px; cursor = Cursor.pointer }
-                                            onClick = {
-                                                try {
-                                                    val chain = parseX509CertChainFromInput(akiCertPaste[docReq.id] ?: "")
-                                                    val skiHex = chain.certificates.first().subjectKeyIdentifier?.toHex()
-                                                        ?: throw IllegalArgumentException("Certificate has no SubjectKeyIdentifier")
-                                                    val updated = listOf(docReq.issuerIdentifiersHex.trim(), skiHex)
-                                                        .filter { it.isNotEmpty() }
-                                                        .joinToString("\n")
-                                                    updateDoc(docIdx) { d -> d.copy(issuerIdentifiersHex = updated) }
-                                                    akiCertPaste = akiCertPaste - docReq.id
-                                                    akiError = akiError - docReq.id
-                                                } catch (e: Throwable) {
-                                                    akiError = akiError + (docReq.id to (e.message ?: "Failed to parse certificate"))
-                                                }
-                                            }
-                                            +"+ Extract AKI"
-                                        }
-                                        label {
-                                            css { padding = Padding(4.px, 10.px); borderRadius = 6.px; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SLATE_100); fontSize = 11.px; cursor = Cursor.pointer }
-                                            +"📁 Cert File"
-                                            input {
-                                                type = "file".unsafeCast<InputType>()
-                                                css { display = None.none }
-                                                onChange = { ev ->
-                                                    val files = ev.target.asDynamic().files
-                                                    if (files != null && files.length > 0) {
-                                                        val f = files[0].unsafeCast<File>()
-                                                        if (f.size.toDouble() > MAX_CERT_FILE_BYTES) {
-                                                            akiError = akiError + (docReq.id to "Certificate file exceeds maximum allowed size (2 MiB)")
-                                                        } else {
-                                                            val r = FileReader()
-                                                            r.asDynamic().onload = {
-                                                                try {
-                                                                    val buf = r.result.unsafeCast<js.buffer.ArrayBuffer>()
-                                                                    val bytes = Int8Array(buf).toByteArray()
-                                                                    val txt = bytes.decodeToString()
-                                                                    val chain = if (txt.contains("-----BEGIN")) {
-                                                                        parseX509CertChainFromInput(txt)
-                                                                    } else {
-                                                                        parseX509CertChainFromInput(bytes.toHex())
-                                                                    }
-                                                                    val skiHex = chain.certificates.first().subjectKeyIdentifier?.toHex()
-                                                                        ?: throw IllegalArgumentException("Certificate has no SKI")
-                                                                    val updated = listOf(docReq.issuerIdentifiersHex.trim(), skiHex)
-                                                                        .filter { it.isNotEmpty() }
-                                                                        .joinToString("\n")
-                                                                    updateDoc(docIdx) { d -> d.copy(issuerIdentifiersHex = updated) }
-                                                                    akiError = akiError - docReq.id
-                                                                } catch (e: Throwable) {
-                                                                    akiError = akiError + (docReq.id to (e.message ?: "Invalid cert file"))
-                                                                }
-                                                            }
-                                                            r.asDynamic().onerror = {
-                                                                akiError = akiError + (docReq.id to "Failed to read selected certificate file")
-                                                            }
-                                                            r.readAsArrayBuffer(f)
-                                                        }
-                                                    }
-                                                    ev.target.asDynamic().value = ""
-                                                }
-                                            }
-                                        }
-                                    }
-                                    akiError[docReq.id]?.let { err ->
-                                        div { css { color = Color(VerifierColors.RED_400); fontSize = 11.px }; +err }
-                                    }
-                                }
-
                                 // dataElementIdentifierMapping (SD-JWT claim path mapping)
                                 div {
                                     css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
@@ -1655,74 +2556,583 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
 
                                 // alternativeDataElements
                                 div {
-                                    css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
-                                    div {
-                                        css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center }
-                                        label { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); fontWeight = FontWeight.bold }; +"alternativeDataElements" }
-                                        button {
-                                            css { padding = Padding(3.px, 8.px); borderRadius = 4.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SKY_400); fontSize = 11.px; cursor = Cursor.pointer }
-                                            onClick = {
-                                                updateDoc(docIdx) { d ->
-                                                    d.copy(
-                                                        alternativeDataElements = d.alternativeDataElements + AlternativeDataElementConfig(
-                                                            requestedElement = ElementRefConfig("org.iso.18013.5.1", "age_over_18"),
-                                                            alternativeSets = listOf(listOf(ElementRefConfig("org.iso.18013.5.1", "birth_date"))),
+                                    css { display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px }
+                                    val requestedRefs = docReq.namespaces.flatMap { ns ->
+                                        ns.elements.map { el -> ElementRefConfig(ns.name, el.name) }
+                                    }.distinct()
+                                    val knownAlternativeOptions = if (docReq.docFormat != "dc+sd-jwt") {
+                                        knownDocType?.mdocDocumentType?.let { mdocDt ->
+                                            buildList {
+                                                mdocDt.namespaces.values.forEach { ns ->
+                                                    ns.dataElements.keys.forEach { elemId ->
+                                                        add(ElementRefConfig(ns.namespace, elemId))
+                                                    }
+                                                }
+                                                if (mdocDt.supportsPortraitImageEquivalence != null) {
+                                                    add(
+                                                        ElementRefConfig(
+                                                            ISO_23220_5_CHV_1_NAMESPACE,
+                                                            ISO_23220_5_CHV_1_DATA_ELEMENT,
                                                         )
                                                     )
                                                 }
                                             }
-                                            +"+ Add Alternative"
+                                        } ?: emptyList()
+                                    } else {
+                                        emptyList()
+                                    }
+                                    fun updateAlt(
+                                        altIdx: Int,
+                                        transform: (AlternativeDataElementConfig) -> AlternativeDataElementConfig,
+                                    ) {
+                                        updateDoc(docIdx) { d ->
+                                            d.copy(
+                                                alternativeDataElements = d.alternativeDataElements.mapIndexed { i, a ->
+                                                    if (i == altIdx) transform(a) else a
+                                                }
+                                            )
                                         }
                                     }
+
+                                    div {
+                                        css {
+                                            display = Display.flex
+                                            justifyContent = JustifyContent.spaceBetween
+                                            alignItems = AlignItems.center
+                                            flexWrap = FlexWrap.wrap
+                                            gap = 6.px
+                                        }
+                                        div {
+                                            css { display = Display.flex; flexDirection = FlexDirection.column; gap = 2.px }
+                                            label {
+                                                css {
+                                                    fontSize = 11.px
+                                                    color = Color(VerifierColors.SLATE_400)
+                                                    fontWeight = FontWeight.bold
+                                                }
+                                                +"alternativeDataElements"
+                                            }
+                                            span {
+                                                css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                                                +"Options are OR in preference order (first is most preferred); elements within an option are AND."
+                                            }
+                                        }
+                                        button {
+                                            css {
+                                                padding = Padding(4.px, 10.px)
+                                                borderRadius = 4.px
+                                                border = None.none
+                                                background = Color(VerifierColors.SLATE_700)
+                                                color = Color(VerifierColors.SKY_400)
+                                                fontSize = 11.px
+                                                fontWeight = FontWeight.bold
+                                                cursor = Cursor.pointer
+                                            }
+                                            onClick = {
+                                                val defaultReq = requestedRefs.firstOrNull { cand ->
+                                                    docReq.alternativeDataElements.none { it.requestedElement == cand }
+                                                } ?: requestedRefs.firstOrNull()
+                                                    ?: ElementRefConfig("org.iso.18013.5.1", "age_over_18")
+                                                val defaultOpt = if (
+                                                    defaultReq == ElementRefConfig("org.iso.18013.5.1", "age_over_18")
+                                                ) {
+                                                    ElementRefConfig("org.iso.18013.5.1", "birth_date")
+                                                } else {
+                                                    ElementRefConfig(defaultReq.namespace.ifBlank { "org.iso.18013.5.1" }, "")
+                                                }
+                                                updateDoc(docIdx) { d ->
+                                                    d.copy(
+                                                        alternativeDataElements = d.alternativeDataElements +
+                                                            AlternativeDataElementConfig(
+                                                                requestedElement = defaultReq,
+                                                                alternativeSets = listOf(listOf(defaultOpt)),
+                                                            )
+                                                    )
+                                                }
+                                            }
+                                            +"+ Add Alternative Rule"
+                                        }
+                                    }
+
                                     docReq.alternativeDataElements.forEachIndexed { aIdx, alt ->
                                         div {
                                             key = "alt-$aIdx"
-                                            css { background = Color(VerifierColors.SLATE_900); padding = 8.px; borderRadius = 6.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
+                                            css {
+                                                background = Color(VerifierColors.SLATE_900)
+                                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                                padding = 10.px
+                                                borderRadius = 6.px
+                                                display = Display.flex
+                                                flexDirection = FlexDirection.column
+                                                gap = 8.px
+                                            }
+                                            // Rule header: Replace requested element
                                             div {
-                                                css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
-                                                span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }; +"Replace:" }
+                                                css {
+                                                    display = Display.flex
+                                                    gap = 6.px
+                                                    alignItems = AlignItems.center
+                                                    flexWrap = FlexWrap.wrap
+                                                }
+                                                span {
+                                                    css {
+                                                        fontSize = 11.px
+                                                        color = Color(VerifierColors.SLATE_300)
+                                                        fontWeight = FontWeight.bold
+                                                    }
+                                                    +"Replace:"
+                                                }
+                                                if (requestedRefs.isNotEmpty()) {
+                                                    val matchedReqIdx = requestedRefs.indexOf(alt.requestedElement)
+                                                    select {
+                                                        title = "Pick requested element to replace"
+                                                        value = if (matchedReqIdx >= 0) matchedReqIdx.toString() else ""
+                                                        css {
+                                                            background = Color(VerifierColors.SLATE_800)
+                                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                                            borderRadius = 4.px
+                                                            color = Color(VerifierColors.SLATE_100)
+                                                            padding = Padding(3.px, 6.px)
+                                                            fontSize = 11.px
+                                                        }
+                                                        onChange = { ev ->
+                                                            ev.target.value.toIntOrNull()?.let { rIdx ->
+                                                                requestedRefs.getOrNull(rIdx)?.let { chosen ->
+                                                                    updateAlt(aIdx) { it.copy(requestedElement = chosen) }
+                                                                }
+                                                            }
+                                                        }
+                                                        option { key = "req-pick-none"; value = ""; +"Custom..." }
+                                                        requestedRefs.forEachIndexed { rIdx, ref ->
+                                                            option {
+                                                                key = "req-pick-$rIdx"
+                                                                value = rIdx.toString()
+                                                                +"${ref.namespace}/${ref.elementIdentifier}"
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                                 input {
-                                                    css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_800); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); color = Color(VerifierColors.SLATE_100); padding = Padding(3.px, 6.px); fontSize = 11.px; fontFamily = FontFamily.monospace }
-                                                    value = "${alt.requestedElement.namespace}/${alt.requestedElement.elementIdentifier}"
+                                                    title = "Requested element namespace"
+                                                    placeholder = "namespace"
+                                                    css {
+                                                        flexGrow = number(1.0)
+                                                        minWidth = 120.px
+                                                        background = Color(VerifierColors.SLATE_800)
+                                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                                        borderRadius = 4.px
+                                                        color = Color(VerifierColors.SLATE_100)
+                                                        padding = Padding(3.px, 6.px)
+                                                        fontSize = 11.px
+                                                        fontFamily = FontFamily.monospace
+                                                    }
+                                                    value = alt.requestedElement.namespace
                                                     onChange = { ev ->
-                                                        val parts = ev.target.value.split("/", limit = 2)
-                                                        val ref = ElementRefConfig(parts.getOrElse(0) { "" }, parts.getOrElse(1) { "" })
-                                                        updateDoc(docIdx) { d ->
-                                                            d.copy(alternativeDataElements = d.alternativeDataElements.mapIndexed { i, a ->
-                                                                if (i == aIdx) a.copy(requestedElement = ref) else a
-                                                            })
+                                                        updateAlt(aIdx) { a ->
+                                                            a.copy(requestedElement = a.requestedElement.copy(namespace = ev.target.value))
+                                                        }
+                                                    }
+                                                }
+                                                span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }; +"/" }
+                                                input {
+                                                    title = "Requested element identifier"
+                                                    placeholder = "elementIdentifier"
+                                                    css {
+                                                        flexGrow = number(1.0)
+                                                        minWidth = 120.px
+                                                        background = Color(VerifierColors.SLATE_800)
+                                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                                        borderRadius = 4.px
+                                                        color = Color(VerifierColors.SLATE_100)
+                                                        padding = Padding(3.px, 6.px)
+                                                        fontSize = 11.px
+                                                        fontFamily = FontFamily.monospace
+                                                    }
+                                                    value = alt.requestedElement.elementIdentifier
+                                                    onChange = { ev ->
+                                                        updateAlt(aIdx) { a ->
+                                                            a.copy(
+                                                                requestedElement = a.requestedElement.copy(
+                                                                    elementIdentifier = ev.target.value,
+                                                                )
+                                                            )
                                                         }
                                                     }
                                                 }
                                                 button {
-                                                    css { background = Color("transparent"); border = None.none; color = Color(VerifierColors.RED_400); cursor = Cursor.pointer }
+                                                    title = "Remove alternative rule"
+                                                    css {
+                                                        background = Color("transparent")
+                                                        border = None.none
+                                                        color = Color(VerifierColors.RED_400)
+                                                        cursor = Cursor.pointer
+                                                        fontWeight = FontWeight.bold
+                                                    }
                                                     onClick = {
-                                                        updateDoc(docIdx) { d -> d.copy(alternativeDataElements = d.alternativeDataElements.filterIndexed { i, _ -> i != aIdx }) }
+                                                        updateDoc(docIdx) { d ->
+                                                            d.copy(
+                                                                alternativeDataElements = d.alternativeDataElements
+                                                                    .filterIndexed { i, _ -> i != aIdx }
+                                                            )
+                                                        }
                                                     }
                                                     +"×"
                                                 }
                                             }
+
+                                            // OR options (alternativeSets)
                                             alt.alternativeSets.forEachIndexed { sIdx, set ->
+                                                val defaultSetNs = set.lastOrNull()?.namespace?.takeIf { it.isNotBlank() }
+                                                    ?: alt.requestedElement.namespace.ifBlank {
+                                                        docReq.namespaces.firstOrNull()?.name ?: "org.iso.18013.5.1"
+                                                    }
                                                 div {
-                                                    css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center; marginLeft = 12.px }
-                                                    span { css { fontSize = 11.px; color = Color(VerifierColors.EMERALD_400) }; +"Opt ${sIdx + 1}:" }
-                                                    input {
-                                                        css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_800); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); color = Color(VerifierColors.SLATE_100); padding = Padding(3.px, 6.px); fontSize = 11.px; fontFamily = FontFamily.monospace }
-                                                        placeholder = "Comma-separated namespace/element pairs"
-                                                        value = set.joinToString(", ") { "${it.namespace}/${it.elementIdentifier}" }
-                                                        onChange = { ev ->
-                                                            val parsedSet = ev.target.value.split(",").mapNotNull { tok ->
-                                                                val p = tok.trim().split("/", limit = 2)
-                                                                if (p.size == 2) ElementRefConfig(p[0].trim(), p[1].trim()) else null
+                                                    key = "alt-$aIdx-opt-$sIdx"
+                                                    css {
+                                                        background = Color(VerifierColors.SLATE_950)
+                                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
+                                                        borderRadius = 6.px
+                                                        padding = 8.px
+                                                        marginLeft = 10.px
+                                                        display = Display.flex
+                                                        flexDirection = FlexDirection.column
+                                                        gap = 6.px
+                                                    }
+                                                    div {
+                                                        css {
+                                                            display = Display.flex
+                                                            justifyContent = JustifyContent.spaceBetween
+                                                            alignItems = AlignItems.center
+                                                            flexWrap = FlexWrap.wrap
+                                                            gap = 6.px
+                                                        }
+                                                        div {
+                                                            css {
+                                                                display = Display.flex
+                                                                alignItems = AlignItems.center
+                                                                gap = 6.px
+                                                                flexWrap = FlexWrap.wrap
                                                             }
-                                                            updateDoc(docIdx) { d ->
-                                                                d.copy(alternativeDataElements = d.alternativeDataElements.mapIndexed { i, a ->
-                                                                    if (i == aIdx) a.copy(alternativeSets = a.alternativeSets.mapIndexed { k, s -> if (k == sIdx) parsedSet else s }) else a
-                                                                })
+                                                            span {
+                                                                css {
+                                                                    fontSize = 11.px
+                                                                    color = Color(VerifierColors.EMERALD_400)
+                                                                    fontWeight = FontWeight.bold
+                                                                }
+                                                                +if (sIdx == 0) "Option 1:" else "OR Option ${sIdx + 1}:"
+                                                            }
+                                                            if (sIdx == 0 && alt.alternativeSets.size > 1) {
+                                                                badgeChip("Preferred", "#4c1d95", VerifierColors.VIOLET_400)
+                                                            }
+                                                        }
+                                                        div {
+                                                            css {
+                                                                display = Display.flex
+                                                                alignItems = AlignItems.center
+                                                                gap = 4.px
+                                                            }
+                                                            renderOrderMoveButton(
+                                                                label = "↑",
+                                                                tooltip = "Move alternative option up",
+                                                                isDisabled = sIdx == 0,
+                                                                bgColor = VerifierColors.SLATE_800,
+                                                                onAction = {
+                                                                    updateAlt(aIdx) { a ->
+                                                                        if (sIdx in 1 until a.alternativeSets.size) {
+                                                                            a.copy(
+                                                                                alternativeSets = a.alternativeSets
+                                                                                    .swapped(sIdx, sIdx - 1)
+                                                                            )
+                                                                        } else {
+                                                                            a
+                                                                        }
+                                                                    }
+                                                                },
+                                                            )
+                                                            renderOrderMoveButton(
+                                                                label = "↓",
+                                                                tooltip = "Move alternative option down",
+                                                                isDisabled = sIdx == alt.alternativeSets.lastIndex,
+                                                                bgColor = VerifierColors.SLATE_800,
+                                                                onAction = {
+                                                                    updateAlt(aIdx) { a ->
+                                                                        if (sIdx in 0 until a.alternativeSets.lastIndex) {
+                                                                            a.copy(
+                                                                                alternativeSets = a.alternativeSets
+                                                                                    .swapped(sIdx, sIdx + 1)
+                                                                            )
+                                                                        } else {
+                                                                            a
+                                                                        }
+                                                                    }
+                                                                },
+                                                            )
+                                                            if (alt.alternativeSets.size > 1) {
+                                                                button {
+                                                                    title = "Remove alternative option"
+                                                                    css {
+                                                                        background = Color("transparent")
+                                                                        border = None.none
+                                                                        color = Color(VerifierColors.RED_400)
+                                                                        fontSize = 11.px
+                                                                        cursor = Cursor.pointer
+                                                                    }
+                                                                    onClick = {
+                                                                        updateAlt(aIdx) { a ->
+                                                                            a.copy(
+                                                                                alternativeSets = a.alternativeSets
+                                                                                    .filterIndexed { k, _ -> k != sIdx }
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    +"Remove"
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // AND elements inside this option
+                                                    set.forEachIndexed { elIdx, ref ->
+                                                        div {
+                                                            key = "alt-$aIdx-opt-$sIdx-el-$elIdx"
+                                                            css {
+                                                                display = Display.flex
+                                                                gap = 6.px
+                                                                alignItems = AlignItems.center
+                                                                flexWrap = FlexWrap.wrap
+                                                            }
+                                                            if (elIdx > 0) {
+                                                                span {
+                                                                    css {
+                                                                        background = Color("#1e3a8a")
+                                                                        color = Color(VerifierColors.SKY_400)
+                                                                        borderRadius = 4.px
+                                                                        padding = Padding(1.px, 5.px)
+                                                                        fontSize = 10.px
+                                                                        fontWeight = FontWeight.bold
+                                                                    }
+                                                                    +"AND"
+                                                                }
+                                                            }
+                                                            input {
+                                                                title = "Alternative element namespace"
+                                                                placeholder = "namespace"
+                                                                css {
+                                                                    flexGrow = number(1.0)
+                                                                    minWidth = 120.px
+                                                                    background = Color(VerifierColors.SLATE_800)
+                                                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                                                    borderRadius = 4.px
+                                                                    color = Color(VerifierColors.SLATE_100)
+                                                                    padding = Padding(3.px, 6.px)
+                                                                    fontSize = 11.px
+                                                                    fontFamily = FontFamily.monospace
+                                                                }
+                                                                value = ref.namespace
+                                                                onChange = { ev ->
+                                                                    val nextVal = ev.target.value
+                                                                    updateAlt(aIdx) { a ->
+                                                                        a.copy(
+                                                                            alternativeSets = a.alternativeSets
+                                                                                .mapIndexed { k, s ->
+                                                                                    if (k == sIdx) {
+                                                                                        s.mapIndexed { j, r ->
+                                                                                            if (j == elIdx) {
+                                                                                                r.copy(namespace = nextVal)
+                                                                                            } else {
+                                                                                                r
+                                                                                            }
+                                                                                        }
+                                                                                    } else {
+                                                                                        s
+                                                                                    }
+                                                                                }
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                            span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }; +"/" }
+                                                            input {
+                                                                title = "Alternative element identifier"
+                                                                placeholder = "elementIdentifier"
+                                                                css {
+                                                                    flexGrow = number(1.0)
+                                                                    minWidth = 120.px
+                                                                    background = Color(VerifierColors.SLATE_800)
+                                                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                                                    borderRadius = 4.px
+                                                                    color = Color(VerifierColors.SLATE_100)
+                                                                    padding = Padding(3.px, 6.px)
+                                                                    fontSize = 11.px
+                                                                    fontFamily = FontFamily.monospace
+                                                                }
+                                                                value = ref.elementIdentifier
+                                                                onChange = { ev ->
+                                                                    val nextVal = ev.target.value
+                                                                    updateAlt(aIdx) { a ->
+                                                                        a.copy(
+                                                                            alternativeSets = a.alternativeSets
+                                                                                .mapIndexed { k, s ->
+                                                                                    if (k == sIdx) {
+                                                                                        s.mapIndexed { j, r ->
+                                                                                            if (j == elIdx) {
+                                                                                                r.copy(
+                                                                                                    elementIdentifier = nextVal
+                                                                                                )
+                                                                                            } else {
+                                                                                                r
+                                                                                            }
+                                                                                        }
+                                                                                    } else {
+                                                                                        s
+                                                                                    }
+                                                                                }
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                            if (set.size > 1) {
+                                                                button {
+                                                                    title = "Remove element from option"
+                                                                    css {
+                                                                        background = Color("transparent")
+                                                                        border = None.none
+                                                                        color = Color(VerifierColors.RED_400)
+                                                                        cursor = Cursor.pointer
+                                                                        fontWeight = FontWeight.bold
+                                                                    }
+                                                                    onClick = {
+                                                                        updateAlt(aIdx) { a ->
+                                                                            a.copy(
+                                                                                alternativeSets = a.alternativeSets
+                                                                                    .mapIndexed { k, s ->
+                                                                                        if (k == sIdx) {
+                                                                                            s.filterIndexed { j, _ ->
+                                                                                                j != elIdx
+                                                                                            }
+                                                                                        } else {
+                                                                                            s
+                                                                                        }
+                                                                                    }
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    +"×"
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Option action row: + Add Element (AND) + known element picker
+                                                    div {
+                                                        css {
+                                                            display = Display.flex
+                                                            gap = 6.px
+                                                            flexWrap = FlexWrap.wrap
+                                                            alignItems = AlignItems.center
+                                                        }
+                                                        button {
+                                                            css {
+                                                                padding = Padding(3.px, 8.px)
+                                                                borderRadius = 4.px
+                                                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                                                background = Color(VerifierColors.SLATE_900)
+                                                                color = Color(VerifierColors.SKY_400)
+                                                                fontSize = 11.px
+                                                                cursor = Cursor.pointer
+                                                            }
+                                                            onClick = {
+                                                                updateAlt(aIdx) { a ->
+                                                                    a.copy(
+                                                                        alternativeSets = a.alternativeSets
+                                                                            .mapIndexed { k, s ->
+                                                                                if (k == sIdx) {
+                                                                                    s + ElementRefConfig(defaultSetNs, "")
+                                                                                } else {
+                                                                                    s
+                                                                                }
+                                                                            }
+                                                                    )
+                                                                }
+                                                            }
+                                                            +"+ Add Element (AND)"
+                                                        }
+                                                        if (knownAlternativeOptions.isNotEmpty()) {
+                                                            select {
+                                                                title = "Pick known alternative element"
+                                                                value = ""
+                                                                css {
+                                                                    background = Color(VerifierColors.SLATE_900)
+                                                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                                                    borderRadius = 4.px
+                                                                    color = Color(VerifierColors.SLATE_300)
+                                                                    fontSize = 11.px
+                                                                    padding = Padding(3.px, 6.px)
+                                                                }
+                                                                onChange = { ev ->
+                                                                    ev.target.value.toIntOrNull()?.let { kIdx ->
+                                                                        knownAlternativeOptions.getOrNull(kIdx)?.let { chosen ->
+                                                                            updateAlt(aIdx) { a ->
+                                                                                a.copy(
+                                                                                    alternativeSets = a.alternativeSets
+                                                                                        .mapIndexed { k, s ->
+                                                                                            if (k == sIdx && chosen !in s) {
+                                                                                                if (s.lastOrNull()?.elementIdentifier?.isBlank() == true) {
+                                                                                                    s.dropLast(1) + chosen
+                                                                                                } else {
+                                                                                                    s + chosen
+                                                                                                }
+                                                                                            } else {
+                                                                                                s
+                                                                                            }
+                                                                                        }
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                option { key = "known-alt-pick-empty"; value = ""; +"+ Pick known element..." }
+                                                                knownAlternativeOptions.forEachIndexed { kIdx, cand ->
+                                                                    option {
+                                                                        key = "known-alt-pick-$kIdx"
+                                                                        value = kIdx.toString()
+                                                                        +"${cand.namespace}/${cand.elementIdentifier}"
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
+                                            }
+
+                                            // Rule footer: + Add Option (OR)
+                                            val ruleDefaultNs = alt.alternativeSets.lastOrNull()?.lastOrNull()
+                                                ?.namespace?.takeIf { it.isNotBlank() }
+                                                ?: alt.requestedElement.namespace.ifBlank {
+                                                    docReq.namespaces.firstOrNull()?.name ?: "org.iso.18013.5.1"
+                                                }
+                                            button {
+                                                css {
+                                                    alignSelf = AlignSelf.flexStart
+                                                    marginLeft = 10.px
+                                                    padding = Padding(4.px, 9.px)
+                                                    borderRadius = 4.px
+                                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.EMERALD_600))
+                                                    background = Color("#064e3b")
+                                                    color = Color(VerifierColors.EMERALD_400)
+                                                    fontSize = 11.px
+                                                    fontWeight = FontWeight.bold
+                                                    cursor = Cursor.pointer
+                                                }
+                                                onClick = {
+                                                    updateAlt(aIdx) { a ->
+                                                        a.copy(
+                                                            alternativeSets = a.alternativeSets +
+                                                                listOf(listOf(ElementRefConfig(ruleDefaultNs, "")))
+                                                        )
+                                                    }
+                                                }
+                                                +"+ Add Option (OR)"
                                             }
                                         }
                                     }
@@ -1801,8 +3211,13 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                         checked = config.deviceRequestInfoEnabled
                         onChange = { ev ->
                             val enabled = ev.target.checked
-                            val uc = if (enabled && config.useCases.isEmpty()) {
-                                listOf(UseCaseConfig(mandatory = true, documentSets = listOf(DocumentSetConfig(config.docRequests.indices.toList()))))
+                            val uc = if (enabled && config.useCases.isEmpty() && config.docRequests.isNotEmpty()) {
+                                listOf(
+                                    UseCaseConfig(
+                                        mandatory = true,
+                                        documentSets = listOf(DocumentSetConfig(config.docRequests.indices.toList())),
+                                    )
+                                )
                             } else {
                                 config.useCases
                             }
@@ -1835,16 +3250,109 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
 
             if (showUseCasesPanel) {
                 div {
-                    css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center }
-                    span { css { fontSize = 12.px; color = Color(VerifierColors.SLATE_400) }; +"UseCases group acceptable DocumentSet combinations for v1.1 requests." }
+                    css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 8.px }
+                    div {
+                        css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap; alignItems = AlignItems.center }
+                        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); fontWeight = FontWeight.bold }; +"Presets:" }
+                        button {
+                            disabled = config.docRequests.isEmpty()
+                            css {
+                                padding = Padding(4.px, 8.px)
+                                borderRadius = 6.px
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                background = Color(VerifierColors.SLATE_800)
+                                color = Color(if (config.docRequests.isEmpty()) VerifierColors.SLATE_600 else VerifierColors.SKY_400)
+                                fontSize = 11.px
+                                cursor = if (config.docRequests.isEmpty()) Cursor.notAllowed else Cursor.pointer
+                            }
+                            onClick = {
+                                val next = listOf(
+                                    UseCaseConfig(
+                                        mandatory = true,
+                                        documentSets = listOf(DocumentSetConfig(config.docRequests.indices.toList())),
+                                    )
+                                )
+                                props.onChangeConfig(config.copy(deviceRequestInfoEnabled = true, useCases = next))
+                            }
+                            +"All Together (AND)"
+                        }
+                        button {
+                            disabled = config.docRequests.isEmpty()
+                            css {
+                                padding = Padding(4.px, 8.px)
+                                borderRadius = 6.px
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                background = Color(VerifierColors.SLATE_800)
+                                color = Color(if (config.docRequests.isEmpty()) VerifierColors.SLATE_600 else VerifierColors.SKY_400)
+                                fontSize = 11.px
+                                cursor = if (config.docRequests.isEmpty()) Cursor.notAllowed else Cursor.pointer
+                            }
+                            onClick = {
+                                val next = listOf(
+                                    UseCaseConfig(
+                                        mandatory = true,
+                                        documentSets = config.docRequests.indices.map { DocumentSetConfig(listOf(it)) },
+                                    )
+                                )
+                                props.onChangeConfig(config.copy(deviceRequestInfoEnabled = true, useCases = next))
+                            }
+                            +"Any One (OR)"
+                        }
+                        if (config.docRequests.size >= 2) {
+                            button {
+                                css { padding = Padding(4.px, 8.px); borderRadius = 6.px; border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); background = Color(VerifierColors.SLATE_800); color = Color(VerifierColors.SKY_400); fontSize = 11.px; cursor = Cursor.pointer }
+                                onClick = {
+                                    val next = listOf(
+                                        UseCaseConfig(
+                                            mandatory = true,
+                                            documentSets = listOf(DocumentSetConfig(listOf(0))),
+                                        ),
+                                        UseCaseConfig(
+                                            mandatory = false,
+                                            documentSets = config.docRequests.indices.drop(1).map { DocumentSetConfig(listOf(it)) },
+                                        ),
+                                    )
+                                    props.onChangeConfig(config.copy(deviceRequestInfoEnabled = true, useCases = next))
+                                }
+                                +"Required + Optional"
+                            }
+                        }
+                    }
                     button {
-                        css { padding = Padding(5.px, 10.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.BLUE_600); color = Color("#ffffff"); fontSize = 11.px; fontWeight = FontWeight.bold; cursor = Cursor.pointer }
+                        disabled = config.docRequests.isEmpty()
+                        css {
+                            padding = Padding(5.px, 10.px)
+                            borderRadius = 6.px
+                            border = None.none
+                            background = Color(if (config.docRequests.isEmpty()) VerifierColors.SLATE_700 else VerifierColors.BLUE_600)
+                            color = Color(if (config.docRequests.isEmpty()) VerifierColors.SLATE_400 else "#ffffff")
+                            fontSize = 11.px
+                            fontWeight = FontWeight.bold
+                            cursor = if (config.docRequests.isEmpty()) Cursor.notAllowed else Cursor.pointer
+                        }
                         onClick = {
-                            val next = config.useCases + UseCaseConfig(mandatory = true, documentSets = listOf(DocumentSetConfig(config.docRequests.indices.toList())))
+                            val next = config.useCases + UseCaseConfig(
+                                mandatory = true,
+                                documentSets = listOf(DocumentSetConfig(config.docRequests.indices.toList())),
+                            )
                             props.onChangeConfig(config.copy(deviceRequestInfoEnabled = true, useCases = next))
                         }
                         +"+ Add UseCase"
                     }
+                }
+
+                // Live Boolean Summary
+                div {
+                    css {
+                        background = Color(VerifierColors.SLATE_950)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
+                        borderRadius = 6.px
+                        padding = Padding(6.px, 10.px)
+                        fontSize = 11.px
+                        color = Color(VerifierColors.SLATE_300)
+                        fontFamily = FontFamily.monospace
+                    }
+                    +formatUseCasesSummary()
                 }
 
                 config.useCases.forEachIndexed { ucIdx, uc ->
@@ -1852,26 +3360,63 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                         key = uc.id
                         css { background = Color(VerifierColors.SLATE_800); padding = 12.px; borderRadius = 8.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px }
                         div {
-                            css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center }
-                            label {
-                                css { display = Display.flex; alignItems = AlignItems.center; gap = 6.px; fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }
-                                input {
-                                    type = "checkbox".unsafeCast<InputType>()
-                                    checked = uc.mandatory
-                                    onChange = { ev ->
-                                        val nextUcs = config.useCases.mapIndexed { i, u -> if (i == ucIdx) u.copy(mandatory = ev.target.checked) else u }
+                            css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 8.px }
+                            div {
+                                css { display = Display.flex; alignItems = AlignItems.center; gap = 8.px }
+                                span { css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }; +"UseCase #${ucIdx + 1}" }
+                                button {
+                                    css {
+                                        padding = Padding(2.px, 8.px)
+                                        borderRadius = 10.px
+                                        border = Border(
+                                            1.px,
+                                            LineStyle.solid,
+                                            Color(if (uc.mandatory) VerifierColors.EMERALD_400 else VerifierColors.SLATE_600),
+                                        )
+                                        background = Color(if (uc.mandatory) "#064e3b" else VerifierColors.SLATE_900)
+                                        color = Color(if (uc.mandatory) VerifierColors.EMERALD_400 else VerifierColors.SLATE_300)
+                                        fontSize = 11.px
+                                        fontWeight = FontWeight.bold
+                                        cursor = Cursor.pointer
+                                    }
+                                    title = "Toggle Mandatory / Optional"
+                                    onClick = {
+                                        val nextUcs = config.useCases.mapIndexed { i, u ->
+                                            if (i == ucIdx) u.copy(mandatory = !u.mandatory) else u
+                                        }
                                         props.onChangeConfig(config.copy(useCases = nextUcs))
                                     }
+                                    +if (uc.mandatory) "Mandatory" else "Optional"
                                 }
-                                +"UseCase #$ucIdx (mandatory)"
                             }
-                            if (config.useCases.size > 1) {
-                                button {
-                                    css { background = Color("transparent"); border = None.none; color = Color(VerifierColors.RED_400); fontSize = 11.px; cursor = Cursor.pointer }
-                                    onClick = {
-                                        props.onChangeConfig(config.copy(useCases = config.useCases.filterIndexed { i, _ -> i != ucIdx }))
+                            div {
+                                css { display = Display.flex; alignItems = AlignItems.center; gap = 4.px }
+                                renderOrderMoveButton(
+                                    label = "↑",
+                                    tooltip = "Move UseCase up",
+                                    isDisabled = ucIdx == 0,
+                                    bgColor = VerifierColors.SLATE_900,
+                                    onAction = {
+                                        props.onChangeConfig(config.copy(useCases = config.useCases.swapped(ucIdx, ucIdx - 1)))
+                                    },
+                                )
+                                renderOrderMoveButton(
+                                    label = "↓",
+                                    tooltip = "Move UseCase down",
+                                    isDisabled = ucIdx == config.useCases.lastIndex,
+                                    bgColor = VerifierColors.SLATE_900,
+                                    onAction = {
+                                        props.onChangeConfig(config.copy(useCases = config.useCases.swapped(ucIdx, ucIdx + 1)))
+                                    },
+                                )
+                                if (config.useCases.size > 1) {
+                                    button {
+                                        css { background = Color("transparent"); border = None.none; color = Color(VerifierColors.RED_400); fontSize = 11.px; cursor = Cursor.pointer }
+                                        onClick = {
+                                            props.onChangeConfig(config.copy(useCases = config.useCases.filterIndexed { i, _ -> i != ucIdx }))
+                                        }
+                                        +"Remove UseCase"
                                     }
-                                    +"Remove UseCase"
                                 }
                             }
                         }
@@ -1880,32 +3425,93 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                         uc.documentSets.forEachIndexed { dsIdx, ds ->
                             div {
                                 key = "ds-$dsIdx"
-                                css { display = Display.flex; flexWrap = FlexWrap.wrap; gap = 8.px; alignItems = AlignItems.center; background = Color(VerifierColors.SLATE_900); padding = 8.px; borderRadius = 6.px }
-                                span { css { fontSize = 11.px; color = Color(VerifierColors.EMERALD_400); fontWeight = FontWeight.bold }; +"Option ${dsIdx + 1}:" }
-                                config.docRequests.forEachIndexed { dIdx, dr ->
-                                    val checked = dIdx in ds.docRequestIds
-                                    label {
-                                        css { display = Display.flex; alignItems = AlignItems.center; gap = 4.px; fontSize = 11.px; color = Color(VerifierColors.SLATE_300) }
-                                        input {
-                                            type = "checkbox".unsafeCast<InputType>()
-                                            this.checked = checked
-                                            onChange = { ev ->
-                                                val nextIds = if (ev.target.checked) (ds.docRequestIds + dIdx).distinct().sorted()
-                                                else ds.docRequestIds.filter { it != dIdx }
+                                css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; flexWrap = FlexWrap.wrap; gap = 8.px; alignItems = AlignItems.center; background = Color(VerifierColors.SLATE_900); padding = 8.px; borderRadius = 6.px }
+                                div {
+                                    css { display = Display.flex; flexWrap = FlexWrap.wrap; gap = 6.px; alignItems = AlignItems.center }
+                                    span { css { fontSize = 11.px; color = Color(VerifierColors.EMERALD_400); fontWeight = FontWeight.bold }; +"Option ${dsIdx + 1}:" }
+                                    config.docRequests.forEachIndexed { dIdx, dr ->
+                                        val selected = dIdx in ds.docRequestIds
+                                        button {
+                                            key = "ds-doc-$dIdx-${dr.id}"
+                                            css {
+                                                padding = Padding(3.px, 8.px)
+                                                borderRadius = 6.px
+                                                border = Border(1.px, LineStyle.solid, Color(if (selected) VerifierColors.SKY_400 else VerifierColors.SLATE_700))
+                                                background = Color(if (selected) "#0c4a6e" else VerifierColors.SLATE_950)
+                                                color = Color(if (selected) "#e0f2fe" else VerifierColors.SLATE_300)
+                                                fontSize = 11.px
+                                                cursor = Cursor.pointer
+                                            }
+                                            onClick = {
+                                                val nextIds = if (selected) {
+                                                    ds.docRequestIds.filter { it != dIdx }
+                                                } else {
+                                                    (ds.docRequestIds + dIdx).distinct().sorted()
+                                                }
                                                 val nextUcs = config.useCases.mapIndexed { i, u ->
-                                                    if (i == ucIdx) u.copy(documentSets = u.documentSets.mapIndexed { k, s -> if (k == dsIdx) s.copy(docRequestIds = nextIds) else s })
-                                                    else u
+                                                    if (i == ucIdx) {
+                                                        u.copy(
+                                                            documentSets = u.documentSets.mapIndexed { k, s ->
+                                                                if (k == dsIdx) s.copy(docRequestIds = nextIds) else s
+                                                            }
+                                                        )
+                                                    } else {
+                                                        u
+                                                    }
                                                 }
                                                 props.onChangeConfig(config.copy(useCases = nextUcs))
                                             }
+                                            +if (selected) "✓ ${docRequestDisplayLabel(dIdx, dr)}" else docRequestDisplayLabel(dIdx, dr)
                                         }
-                                        +"#$dIdx (${dr.docType.substringAfterLast('.')})"
+                                    }
+                                }
+                                div {
+                                    css { display = Display.flex; alignItems = AlignItems.center; gap = 4.px }
+                                    renderOrderMoveButton(
+                                        label = "↑",
+                                        tooltip = "Move Option up",
+                                        isDisabled = dsIdx == 0,
+                                        bgColor = VerifierColors.SLATE_800,
+                                        onAction = {
+                                            val nextUcs = config.useCases.mapIndexed { i, u ->
+                                                if (i == ucIdx) u.copy(documentSets = u.documentSets.swapped(dsIdx, dsIdx - 1)) else u
+                                            }
+                                            props.onChangeConfig(config.copy(useCases = nextUcs))
+                                        },
+                                    )
+                                    renderOrderMoveButton(
+                                        label = "↓",
+                                        tooltip = "Move Option down",
+                                        isDisabled = dsIdx == uc.documentSets.lastIndex,
+                                        bgColor = VerifierColors.SLATE_800,
+                                        onAction = {
+                                            val nextUcs = config.useCases.mapIndexed { i, u ->
+                                                if (i == ucIdx) u.copy(documentSets = u.documentSets.swapped(dsIdx, dsIdx + 1)) else u
+                                            }
+                                            props.onChangeConfig(config.copy(useCases = nextUcs))
+                                        },
+                                    )
+                                    if (uc.documentSets.size > 1) {
+                                        button {
+                                            css { background = Color("transparent"); border = None.none; color = Color(VerifierColors.RED_400); fontSize = 11.px; cursor = Cursor.pointer }
+                                            onClick = {
+                                                val nextUcs = config.useCases.mapIndexed { i, u ->
+                                                    if (i == ucIdx) {
+                                                        u.copy(documentSets = u.documentSets.filterIndexed { k, _ -> k != dsIdx })
+                                                    } else {
+                                                        u
+                                                    }
+                                                }
+                                                props.onChangeConfig(config.copy(useCases = nextUcs))
+                                            }
+                                            +"Remove"
+                                        }
                                     }
                                 }
                             }
                         }
                         button {
-                            css { alignSelf = web.cssom.AlignSelf.flexStart; padding = Padding(4.px, 8.px); borderRadius = 4.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SKY_400); fontSize = 11.px; cursor = Cursor.pointer }
+                            css { alignSelf = AlignSelf.flexStart; padding = Padding(4.px, 8.px); borderRadius = 4.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SKY_400); fontSize = 11.px; cursor = Cursor.pointer }
                             onClick = {
                                 val nextUcs = config.useCases.mapIndexed { i, u ->
                                     if (i == ucIdx) u.copy(documentSets = u.documentSets + DocumentSetConfig(listOf(0))) else u

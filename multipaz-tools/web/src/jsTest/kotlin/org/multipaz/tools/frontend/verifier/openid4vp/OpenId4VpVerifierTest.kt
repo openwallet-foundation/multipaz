@@ -85,7 +85,9 @@ import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.tools.frontend.X509ParserComponent
 import org.multipaz.tools.frontend.decodeInputToBytes
+import org.multipaz.tools.frontend.verifier.TrustedAuthorityOption
 import org.multipaz.tools.frontend.verifier.buildX509InspectorPath
+import org.multipaz.tools.frontend.verifier.createVerifierDocTypeRepository
 import org.multipaz.tools.frontend.verifier.decodeSafeRasterImageDataUri
 import org.multipaz.tools.frontend.verifier.generateSelfSignedReaderKey
 import org.multipaz.tools.frontend.verifier.openExternalVerifierTool
@@ -5005,6 +5007,238 @@ class OpenId4VpVerifierTest {
         } finally {
             window.asDynamic().fetch = originalFetch
             readerKey.privateKey.close()
+        }
+    }
+
+    @Test
+    fun testOpenId4VpVerifierOmits11BlurbAndSupportsUnifiedIssuerPicker() = runTest {
+        suspend fun awaitBrowserTick(ms: Int = 50) {
+            Promise<Unit> { resolve, _ ->
+                window.setTimeout({ resolve(Unit) }, ms)
+            }.await()
+        }
+
+        fun findButton(
+            root: org.w3c.dom.Element,
+            predicate: (org.w3c.dom.HTMLButtonElement) -> Boolean,
+        ): org.w3c.dom.HTMLButtonElement? {
+            val btns = root.querySelectorAll("button")
+            for (i in 0 until btns.length) {
+                val btn = btns.item(i) as? org.w3c.dom.HTMLButtonElement ?: continue
+                if (predicate(btn)) return btn
+            }
+            return null
+        }
+
+        fun setControlledInput(input: org.w3c.dom.HTMLInputElement, newVal: String) {
+            val inpDyn: dynamic = input
+            js(
+                "var d = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');" +
+                    "d.set.call(inpDyn, newVal);" +
+                    "inpDyn.dispatchEvent(new Event('input', { bubbles: true }));" +
+                    "inpDyn.dispatchEvent(new Event('change', { bubbles: true }));"
+            )
+        }
+
+        fun setControlledSelect(select: org.w3c.dom.HTMLSelectElement, newVal: String) {
+            val selDyn: dynamic = select
+            js(
+                "var d = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value');" +
+                    "d.set.call(selDyn, newVal);" +
+                    "selDyn.dispatchEvent(new Event('change', { bubbles: true }));"
+            )
+        }
+
+        // 1. Verify OpenID4VP verifier no longer displays the removed OpenID4VP 1.1 blurb
+        val blurbContainer = document.createElement("div")
+        document.body!!.appendChild(blurbContainer)
+        val originalFetch = window.asDynamic().fetch
+        val blurbRoot = createRoot(blurbContainer.unsafeCast<Element>())
+        try {
+            window.asDynamic().fetch = { input: dynamic, _: dynamic ->
+                val url = input.toString()
+                val jsonBody = when {
+                    url.contains("/api/verifier/reader-roots") -> "[]"
+                    url.contains("/api/verifier/trusted-issuers") -> """{"entries":[]}"""
+                    else -> "{}"
+                }
+                Promise.resolve(Response(jsonBody, ResponseInit(status = 200)))
+            }
+            blurbRoot.render(OpenId4VpVerifierComponent.create())
+            var mounted = false
+            repeat(30) {
+                awaitBrowserTick(50)
+                if (blurbContainer.textContent.orEmpty().contains("OpenID4VP")) {
+                    mounted = true
+                    return@repeat
+                }
+            }
+            assertTrue(mounted, "Expected OpenId4VpVerifierComponent to render")
+            assertFalse(
+                blurbContainer.textContent.orEmpty().contains("OpenID4VP 1.1 support will follow once published"),
+                "OpenID4VP 1.1 blurb must be removed",
+            )
+        } finally {
+            blurbRoot.unmount()
+            blurbContainer.remove()
+            window.asDynamic().fetch = originalFetch
+        }
+
+        // 2. Verify upgraded Trusted Authorities picker (chips, All Trusted / Clear, Manage, Hex AKI, Cert SKI)
+        val now = Clock.System.now()
+        val caPriv = Crypto.createEcPrivateKey(EcCurve.P256)
+        val caCert = X509Cert.Builder(
+            publicKey = caPriv.publicKey,
+            signingKey = AsymmetricKey.anonymous(caPriv, Algorithm.ESP256),
+            serialNumber = ASN1Integer(701),
+            subject = X500Name.fromName("C=US,CN=Extracted Issuer CA"),
+            issuer = X500Name.fromName("C=US,CN=Extracted Issuer CA"),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+        )
+            .setBasicConstraints(ca = true, pathLenConstraint = null)
+            .includeSubjectKeyIdentifier()
+            .build()
+        val certSkiB64 = caCert.subjectKeyIdentifier!!.toBase64Url()
+
+        val optA = TrustedAuthorityOption(
+            akiHex = "01020304",
+            akiBase64Url = byteArrayOf(1, 2, 3, 4).toBase64Url(),
+            label = "Utopia DMV (VICAL)",
+            docTypes = listOf(DrivingLicense.MDL_DOCTYPE),
+        )
+        val optB = TrustedAuthorityOption(
+            akiHex = "05060708",
+            akiBase64Url = byteArrayOf(5, 6, 7, 8).toBase64Url(),
+            label = "EU PID Issuer",
+            docTypes = listOf(EUPersonalID.EUPID_VCT),
+        )
+        val initialDraft = OpenId4VpRequestDraft(
+            credentials = listOf(
+                OpenId4VpCredentialQueryDraft(
+                    id = "mdl",
+                    format = OpenId4VpCredentialFormat.MSO_MDOC,
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    claims = listOf(
+                        OpenId4VpClaimDraft(
+                            id = "given_name",
+                            path = listOf(DrivingLicense.MDL_NAMESPACE, "given_name"),
+                        )
+                    ),
+                )
+            ),
+        )
+        var latestDraft = initialDraft
+        var manageClicked = false
+        val repo = createVerifierDocTypeRepository()
+        val wbContainer = document.createElement("div")
+        document.body!!.appendChild(wbContainer)
+        val wbRoot = createRoot(wbContainer.unsafeCast<Element>())
+        try {
+            val harness = FC<Props> {
+                var d by useState(initialDraft)
+                OpenId4VpWorkbenchStep {
+                    this.draft = d
+                    this.onChangeDraft = { next ->
+                        latestDraft = next
+                        d = next
+                    }
+                    this.docTypeRepository = repo
+                    this.poolStatuses = emptyList()
+                    this.importedKeys = emptyList()
+                    this.ephemeralKeys = emptyList()
+                    this.signerResolutions = emptyMap()
+                    this.trustedAuthorityOptions = listOf(optB, optA)
+                    this.onOpenReaderKeys = {}
+                    this.onOpenTrustedIssuers = { manageClicked = true }
+                    this.onBackToCatalog = {}
+                    this.onImportInput = {}
+                }
+            }
+            wbRoot.render(harness.create())
+
+            var toggleBtn: org.w3c.dom.HTMLButtonElement? = null
+            repeat(20) {
+                awaitBrowserTick(50)
+                toggleBtn = findButton(wbContainer) {
+                    it.textContent.orEmpty().contains("Trusted Authorities (trusted_authorities)")
+                }
+                if (toggleBtn != null) return@repeat
+            }
+            assertNotNull(toggleBtn)
+            toggleBtn!!.click()
+            awaitBrowserTick(50)
+
+            // Toggle first trusted issuer chip on and off
+            val utChip = findButton(wbContainer) { it.textContent.orEmpty().contains("Utopia DMV (VICAL)") }
+            assertNotNull(utChip)
+            assertTrue(utChip.textContent.orEmpty().contains("[matches]"), "Matching docType chip should be tagged")
+            utChip.click()
+            awaitBrowserTick(50)
+            assertEquals(listOf(optA.akiBase64Url), latestDraft.credentials[0].trustedAuthorityAkis)
+
+            findButton(wbContainer) { it.textContent.orEmpty().contains("Utopia DMV (VICAL)") }!!.click()
+            awaitBrowserTick(50)
+            assertTrue(latestDraft.credentials[0].trustedAuthorityAkis.isEmpty())
+
+            // All Trusted + Clear + Manage Trusted Issuers
+            findButton(wbContainer) { it.textContent?.trim() == "All Trusted" }!!.click()
+            awaitBrowserTick(50)
+            assertEquals(setOf(optA.akiBase64Url, optB.akiBase64Url), latestDraft.credentials[0].trustedAuthorityAkis.toSet())
+
+            findButton(wbContainer) { it.textContent?.trim() == "Clear" }!!.click()
+            awaitBrowserTick(50)
+            assertTrue(latestDraft.credentials[0].trustedAuthorityAkis.isEmpty())
+
+            findButton(wbContainer) { it.textContent?.trim() == "Manage Trusted Issuers" }!!.click()
+            assertTrue(manageClicked)
+
+            // Switch AKI input format to hex and enter colon-separated hex aa:bb:cc:dd -> qrvM3Q
+            val fmtSelect = wbContainer.querySelector("select[title='AKI input format']") as? org.w3c.dom.HTMLSelectElement
+            assertNotNull(fmtSelect)
+            setControlledSelect(fmtSelect, "hex")
+            awaitBrowserTick(50)
+
+            val hexInput = wbContainer.querySelector("input[title='Hex trusted authority AKI']") as? org.w3c.dom.HTMLInputElement
+            assertNotNull(hexInput)
+            setControlledInput(hexInput, "aa:bb:cc:dd")
+            awaitBrowserTick(50)
+            findButton(wbContainer) { it.textContent?.trim() == "+ Add AKI" }!!.click()
+            awaitBrowserTick(50)
+            val expectedHexB64 = byteArrayOf(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte()).toBase64Url()
+            assertEquals(listOf(expectedHexB64), latestDraft.credentials[0].trustedAuthorityAkis)
+
+            // Extract from X.509 Cert PEM
+            findButton(wbContainer) { it.textContent?.trim() == "Extract from X.509 Cert" }!!.click()
+            awaitBrowserTick(50)
+            val certInput = wbContainer.querySelector(
+                "input[title='Paste X.509 certificate PEM, Hex, or Base64 to extract SKI']"
+            ) as? org.w3c.dom.HTMLInputElement
+            assertNotNull(certInput)
+            setControlledInput(certInput, caCert.toPem())
+            awaitBrowserTick(50)
+            findButton(wbContainer) { it.textContent?.trim() == "+ Extract AKI" }!!.click()
+            awaitBrowserTick(50)
+            assertEquals(listOf(expectedHexB64, certSkiB64), latestDraft.credentials[0].trustedAuthorityAkis)
+
+            // Invalid base64url AKI displays error without mutating state
+            setControlledSelect(
+                wbContainer.querySelector("select[title='AKI input format']") as org.w3c.dom.HTMLSelectElement,
+                "base64url",
+            )
+            awaitBrowserTick(50)
+            val b64Input = wbContainer.querySelector(
+                "input[title='Base64url trusted authority AKI']"
+            ) as org.w3c.dom.HTMLInputElement
+            setControlledInput(b64Input, "bad=aki")
+            awaitBrowserTick(50)
+            findButton(wbContainer) { it.textContent?.trim() == "+ Add AKI" }!!.click()
+            awaitBrowserTick(50)
+            assertTrue(wbContainer.textContent.orEmpty().contains("unpadded base64url"))
+            assertEquals(listOf(expectedHexB64, certSkiB64), latestDraft.credentials[0].trustedAuthorityAkis)
+        } finally {
+            wbRoot.unmount()
+            wbContainer.remove()
         }
     }
 }

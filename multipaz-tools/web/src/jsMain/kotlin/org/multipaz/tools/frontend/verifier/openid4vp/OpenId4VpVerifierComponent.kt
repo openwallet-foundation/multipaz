@@ -41,10 +41,12 @@ import org.multipaz.tools.frontend.verifier.ImportedReaderKey
 import org.multipaz.tools.frontend.verifier.KeyRefs
 import org.multipaz.tools.frontend.verifier.ReaderKeysModal
 import org.multipaz.tools.frontend.verifier.ReaderRootSummaryDto
+import org.multipaz.tools.frontend.verifier.TrustedAuthorityOption
 import org.multipaz.tools.frontend.verifier.TrustedIssuersModal
 import org.multipaz.tools.frontend.verifier.VerifierColors
 import org.multipaz.tools.frontend.verifier.VerifierRuntime
 import org.multipaz.tools.frontend.verifier.buildX509InspectorPath
+import org.multipaz.tools.frontend.verifier.collectTrustedAuthorityOptions
 import org.multipaz.tools.frontend.verifier.createVerifierDocTypeRepository
 import org.multipaz.tools.frontend.verifier.generateSelfSignedReaderKey
 import org.multipaz.tools.frontend.verifier.newUiId
@@ -52,9 +54,6 @@ import org.multipaz.tools.frontend.verifier.openExternalVerifierTool
 import org.multipaz.tools.frontend.verifier.validateJsonNestingDepth
 import org.multipaz.trustmanagement.CompositeTrustManager
 import org.multipaz.trustmanagement.TrustEntry
-import org.multipaz.trustmanagement.TrustEntryVical
-import org.multipaz.trustmanagement.TrustEntryX509Cert
-import org.multipaz.mdoc.vical.SignedVical
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import org.multipaz.verification.VerifierIdentity
@@ -112,7 +111,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
     var builtInTrustEntries by useState<List<TrustEntry>>(emptyList())
     var builtInTrustEnabled by useState(true)
     var trustEntries by useState<List<TrustEntry>>(emptyList())
-    var trustedAuthorityOptions by useState<List<OpenId4VpTrustedAuthorityOption>>(emptyList())
+    var trustedAuthorityOptions by useState<List<TrustedAuthorityOption>>(emptyList())
 
     // Wizard state
     var step by useState(OpenId4VpWizardStep.CATALOG)
@@ -538,60 +537,9 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
             }
         }
         val job: Job = mainScope.launch {
-            val collected = linkedMapOf<String, OpenId4VpTrustedAuthorityOption>()
-            fun addOption(aki: String, label: String, docTypes: List<String> = emptyList()) {
-                val existing = collected[aki]
-                if (existing == null) {
-                    collected[aki] = OpenId4VpTrustedAuthorityOption(
-                        akiBase64Url = aki,
-                        label = label,
-                        docTypes = docTypes.distinct(),
-                    )
-                } else {
-                    val mergedDocs = (existing.docTypes + docTypes).distinct()
-                    collected[aki] = existing.copy(docTypes = mergedDocs)
-                }
-            }
-            for (entry in activeEntries) {
-                if (cancelled) return@launch
-                when (entry) {
-                    is TrustEntryX509Cert -> {
-                        val aki = entry.certificate.subjectKeyIdentifier
-                            ?.takeIf { it.isNotEmpty() }
-                            ?.toBase64Url()
-                            ?: continue
-                        val label = entry.metadata.displayName
-                            ?: entry.certificate.subject.commonName
-                            ?: "Trusted Issuer X.509"
-                        addOption(aki, label)
-                    }
-                    is TrustEntryVical -> {
-                        try {
-                            val parsed = SignedVical.parse(
-                                encodedSignedVical = entry.encodedSignedVical.toByteArray(),
-                                disableSignatureVerification = false,
-                            )
-                            val vicalLabel = entry.metadata.displayName ?: parsed.vical.vicalProvider
-                            parsed.vical.certificateInfos.forEach { info ->
-                                val aki = info.ski.toByteArray().takeIf { it.isNotEmpty() }?.toBase64Url()
-                                    ?: return@forEach
-                                val issuerName = info.issuingAuthority
-                                    ?: info.certificate.subject.commonName
-                                    ?: vicalLabel
-                                addOption(aki, "$issuerName (VICAL)", info.docTypes)
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Error) {
-                            throw e
-                        } catch (_: Throwable) {
-                        }
-                    }
-                    else -> Unit
-                }
-            }
+            val collected = collectTrustedAuthorityOptions(activeEntries)
             if (!cancelled) {
-                trustedAuthorityOptions = collected.values.toList()
+                trustedAuthorityOptions = collected
             }
         }
         onCleanup {
@@ -1023,7 +971,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
                     }
                     p {
                         css { fontSize = 13.px; color = Color(VerifierColors.SLATE_400); marginTop = 4.px }
-                        +"Verify ISO mdoc, Longfellow ZKP, and SD-JWT VC presentations via W3C Digital Credentials API or URI Scheme (OpenID4VP 1.1 support will follow once published)."
+                        +"Verify ISO mdoc, Longfellow ZKP, and SD-JWT VC presentations via W3C Digital Credentials API or URI Scheme."
                     }
                 }
                 div {
@@ -1147,6 +1095,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
                         this.signerResolutions = signerResolutions
                         this.trustedAuthorityOptions = trustedAuthorityOptions
                         this.onOpenReaderKeys = { showKeysModal = true }
+                        this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
                         this.onBackToCatalog = { step = OpenId4VpWizardStep.CATALOG }
                         this.onImportInput = { raw -> pickImported(raw) }
                     }

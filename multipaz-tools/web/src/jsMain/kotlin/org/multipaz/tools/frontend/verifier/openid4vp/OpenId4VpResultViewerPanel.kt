@@ -13,7 +13,6 @@ import kotlinx.datetime.TimeZone
 import kotlinx.serialization.json.JsonPrimitive
 import org.multipaz.cbor.Bstr
 import org.multipaz.documenttype.DocumentAttributeType
-import org.multipaz.revocation.RevocationStatus
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.tools.frontend.mainScope
@@ -25,6 +24,7 @@ import org.multipaz.tools.frontend.verifier.detectImageMime
 import org.multipaz.tools.frontend.verifier.formatInstant
 import org.multipaz.tools.frontend.verifier.openExternalVerifierTool
 import org.multipaz.tools.frontend.verifier.renderCertChainSection
+import org.multipaz.tools.frontend.verifier.renderRevocationStatusSection
 import org.multipaz.tools.frontend.verifier.renderTrustBadge
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64
@@ -647,64 +647,6 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                             maxHeightPx = 260,
                         )
                     }
-                }
-            }
-        }
-    }
-}
-
-private fun ChildrenBuilder.renderRevocationStatusSection(revocationStatus: RevocationStatus) {
-    div {
-        css {
-            background = Color(VerifierColors.SLATE_900)
-            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
-            borderRadius = 8.px
-            padding = 8.px
-            display = Display.flex
-            flexDirection = FlexDirection.column
-            gap = 4.px
-        }
-        span {
-            css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }
-            +"Revocation / Status Reference"
-        }
-        when (revocationStatus) {
-            is RevocationStatus.StatusList -> {
-                span {
-                    css { fontSize = 11.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
-                    +"Token Status List • idx=${revocationStatus.idx} • uri=${revocationStatus.uri}"
-                }
-                revocationStatus.certificate?.let { cert ->
-                    span {
-                        css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
-                        +"Embedded status signing certificate: ${cert.subject.commonName ?: cert.subject.name}"
-                    }
-                }
-                span {
-                    css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
-                    +"Status list is not fetched live in-browser."
-                }
-            }
-            is RevocationStatus.IdentifierList -> {
-                span {
-                    css { fontSize = 11.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
-                    +"ISO Identifier List • id=${revocationStatus.id.toByteArray().toHex()} • uri=${revocationStatus.uri}"
-                }
-                revocationStatus.certificate?.let { cert ->
-                    span {
-                        css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
-                        +"Embedded status signing certificate: ${cert.subject.commonName ?: cert.subject.name}"
-                    }
-                }
-                span {
-                    css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
-                    +"Identifier list is not fetched live in-browser."
-                }
-            }
-            is RevocationStatus.Unknown -> {
-                span {
-                    css { fontSize = 11.px; color = Color(VerifierColors.AMBER_400) }
-                    +"Unrecognized revocation status structure present in credential."
                 }
             }
         }
