@@ -11,13 +11,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.await
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -118,239 +121,36 @@ val OpenId4VpUriSchemeModal: FC<OpenId4VpUriSchemeModalProps> = FC { props ->
         errorMsg = ""
         copiedUri = false
 
-        var activeSessionId: String? = null
-        var activeBrowserToken: String? = null
-        var preparedSession: OpenId4VpPreparedLiveSession? = null
-        var preparedEncKeys: List<OpenId4VpSessionEncryptionKey> = emptyList()
-        var transferredEncKeyToVerifier = false
         var cancelled = false
-        val sessionEvents = mutableListOf<String>()
-        var lastWalletNonce: String? = null
-        var lastWalletMetadataRaw: String? = null
-
-        fun recordTrace(line: String) {
-            sessionEvents += line
-            appendTrace(line)
-        }
-
-        suspend fun deleteSessionBestEffort(sid: String, token: String) {
-            try {
-                window.fetch(
-                    "/api/openid4vp/sessions/$sid",
-                    RequestInit(
-                        method = "DELETE",
-                        headers = Headers().apply { set("Authorization", "Bearer $token") },
-                    ),
-                ).await()
-            } catch (_: Throwable) {
-            }
-        }
 
         val job: Job = mainScope.launch {
-            try {
-                val passingMode = props.draft.uriRequestPassingMode
-                val cleanScheme = validateOpenId4VpScheme(props.draft.uriScheme)
-                    ?: throw IllegalArgumentException("Invalid URI scheme '${props.draft.uriScheme}'")
-                val origin = window.location.origin
-                if (!origin.startsWith("https://", ignoreCase = true)) {
-                    throw IllegalStateException(
-                        "OpenID4VP URI Scheme (direct_post) requires an HTTPS origin for request_uri and " +
-                            "response_uri (current origin: $origin). Serve multipaz-tools over HTTPS to run " +
-                            "live URI Scheme sessions."
-                    )
-                }
-
-                val createReqJson = buildJsonObject {
-                    put("mode", passingMode.serverMode)
-                }.toString()
-                val createResp = window.fetch(
-                    "/api/openid4vp/sessions",
-                    RequestInit(
-                        method = "POST",
-                        headers = Headers().apply { set("Content-Type", "application/json") },
-                        body = createReqJson,
-                    ),
-                ).await()
-                if (!createResp.ok) {
-                    throw IllegalStateException("Relay rejected session creation (HTTP ${createResp.status})")
-                }
-                val createObj = Json.parseToJsonElement(createResp.text().await()).jsonObject
-                val sessionId = createObj["sessionId"]?.jsonPrimitive?.content
-                    ?: throw IllegalStateException("Missing sessionId in relay response")
-                val browserToken = createObj["browserToken"]?.jsonPrimitive?.content
-                    ?: throw IllegalStateException("Missing browserToken in relay response")
-                activeSessionId = sessionId
-                activeBrowserToken = browserToken
-
-                val responseUri = "$origin/api/openid4vp/s/$sessionId/response"
-                val requestUri = "$origin/api/openid4vp/s/$sessionId/request"
-
-                recordTrace("Session $sessionId created (mode=${passingMode.serverMode}).")
-                val prepared = props.onPrepareRequest(responseUri)
-                preparedSession = prepared
-                preparedEncKeys = prepared.encryptionPrivateKeys
-                var effectiveAuthRequest = prepared.authorizationRequest
-
-                if (passingMode.serverMode == "get") {
-                    val jwt = requireNotNull(effectiveAuthRequest.requestJwt) {
-                        "Signed Request Object JWT required for GET request_uri mode"
+            runOpenId4VpRelaySession(
+                draft = props.draft,
+                origin = window.location.origin,
+                isCancelled = { cancelled },
+                onPhaseChange = { phase ->
+                    if (!cancelled) {
+                        phaseText = phase
                     }
-                    val stageResp = window.fetch(
-                        "/api/openid4vp/sessions/$sessionId/request-object",
-                        RequestInit(
-                            method = "PUT",
-                            headers = Headers().apply {
-                                set("Content-Type", "application/json")
-                                set("Authorization", "Bearer $browserToken")
-                            },
-                            body = buildJsonObject { put("requestJwt", jwt) }.toString(),
-                        ),
-                    ).await()
-                    if (!stageResp.ok) {
-                        throw IllegalStateException("Failed to stage Request Object (HTTP ${stageResp.status})")
+                },
+                onLaunchUri = { uri ->
+                    if (!cancelled) {
+                        launchUri = uri
                     }
-                    recordTrace("Signed Request Object staged at $requestUri.")
-                }
-
-                val builtLaunchUri = when (passingMode) {
-                    OpenId4VpUriRequestPassingMode.BY_VALUE ->
-                        buildByValueOpenId4VpUri(effectiveAuthRequest, scheme = cleanScheme)
-                    else ->
-                        effectiveAuthRequest.buildAuthorizationRequestUri(
-                            requestUri = requestUri,
-                            requestUriMethod = passingMode.requestUriMethod,
-                            scheme = cleanScheme,
-                        )
-                }
-                if (cancelled) return@launch
-                launchUri = builtLaunchUri
-                phaseText = "Waiting for wallet scan or app launch..."
-
-                // Poll relay events until direct_post response arrives or session closes
-                while (isActive && !cancelled) {
-                    val pollResp = window.fetch(
-                        "/api/openid4vp/sessions/$sessionId/poll",
-                        RequestInit(
-                            method = "GET",
-                            headers = Headers().apply {
-                                set("Authorization", "Bearer $browserToken")
-                            },
-                        ),
-                    ).await()
-                    if (!pollResp.ok) {
-                        throw IllegalStateException("Relay poll terminated (HTTP ${pollResp.status})")
+                },
+                onTrace = { line ->
+                    if (!cancelled) {
+                        appendTrace(line)
                     }
-                    val pollObj = Json.parseToJsonElement(pollResp.text().await()).jsonObject
-                    val closed = pollObj["closed"]?.jsonPrimitive?.booleanOrNull ?: false
-                    if (closed) {
-                        throw IllegalStateException("Relay session was closed")
+                },
+                onError = { err ->
+                    if (!cancelled) {
+                        errorMsg = err
                     }
-                    val timeout = pollObj["timeout"]?.jsonPrimitive?.booleanOrNull ?: false
-                    if (timeout) continue
-                    val eventObj = pollObj["event"] as? JsonObject ?: continue
-                    val event = parseWalletEvent(eventObj) ?: continue
-
-                    when (event.kind) {
-                        "request_uri_post" -> {
-                            phaseText = "Negotiating request_uri POST with wallet..."
-                            lastWalletNonce = event.walletNonce
-                            lastWalletMetadataRaw = event.walletMetadata
-                            recordTrace("Received request_uri POST (wallet_nonce=${event.walletNonce ?: "<none>"}).")
-                            if (!event.walletMetadata.isNullOrBlank()) {
-                                recordTrace("wallet_metadata: ${event.walletMetadata.take(180)}")
-                            }
-                            val replyBodyJson: JsonObject = try {
-                                val tailored = prepared.authorizationRequest.forRequestUriPost(
-                                    verifierIdentity = prepared.signerIdentity,
-                                    postedData = event.rawPostParams,
-                                    expiresIn = if (props.draft.includeExpiration) {
-                                        props.draft.expiresInSeconds.coerceIn(30, 86_400).seconds
-                                    } else {
-                                        null
-                                    },
-                                    audience = props.draft.audience.trim().ifBlank { null },
-                                )
-                                effectiveAuthRequest = tailored
-                                buildJsonObject {
-                                    put("eventId", event.eventId)
-                                    put("requestJwt", requireNotNull(tailored.requestJwt))
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Error) {
-                                throw e
-                            } catch (e: Exception) {
-                                buildJsonObject {
-                                    put("eventId", event.eventId)
-                                    put("error", "invalid_wallet_metadata")
-                                    put("errorDescription", e.message ?: "Wallet metadata rejected")
-                                }
-                            }
-                            val replyResp = window.fetch(
-                                "/api/openid4vp/sessions/$sessionId/request-object",
-                                RequestInit(
-                                    method = "POST",
-                                    headers = Headers().apply {
-                                        set("Content-Type", "application/json")
-                                        set("Authorization", "Bearer $browserToken")
-                                    },
-                                    body = replyBodyJson.toString(),
-                                ),
-                            ).await()
-                            if (!replyResp.ok) {
-                                throw IllegalStateException("Failed to deliver negotiated Request Object (HTTP ${replyResp.status})")
-                            }
-                            val errOut = replyBodyJson["error"]?.jsonPrimitive?.content
-                            if (errOut != null) {
-                                recordTrace("Sent error '$errOut' back to wallet.")
-                            } else {
-                                recordTrace("Delivered signed Request Object bound to wallet_nonce.")
-                                phaseText = "Waiting for wallet response at response_uri..."
-                            }
-                        }
-                        "direct_post_response" -> {
-                            recordTrace("Received direct_post submission at response_uri.")
-                            val trace = buildOpenId4VpNegotiationTrace(
-                                requestPassingMode = passingMode.label,
-                                walletNonce = lastWalletNonce,
-                                walletMetadataRaw = lastWalletMetadataRaw,
-                                events = sessionEvents.toList(),
-                            )
-                            transferredEncKeyToVerifier = true
-                            deleteSessionBestEffort(sessionId, browserToken)
-                            activeSessionId = null
-                            props.onResponseReceived(
-                                event.responseParams,
-                                effectiveAuthRequest,
-                                preparedEncKeys,
-                                trace,
-                            )
-                            return@launch
-                        }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Error) {
-                throw e
-            } catch (e: Throwable) {
-                if (!cancelled) {
-                    errorMsg = e.message ?: e.toString()
-                    phaseText = "Session Failed"
-                }
-            } finally {
-                withContext(NonCancellable) {
-                    val sid = activeSessionId
-                    val tok = activeBrowserToken
-                    if (sid != null && tok != null) {
-                        deleteSessionBestEffort(sid, tok)
-                    }
-                    runCatching { preparedSession?.releaseSigningKeys?.invoke() }
-                    if (!transferredEncKeyToVerifier) {
-                        preparedEncKeys.forEach { key -> runCatching { key.privateKey.close() } }
-                    }
-                }
-            }
+                },
+                onPrepareRequest = props.onPrepareRequest,
+                onResponseReceived = props.onResponseReceived,
+            )
         }
 
         onCleanup {
@@ -545,21 +345,303 @@ val OpenId4VpUriSchemeModal: FC<OpenId4VpUriSchemeModalProps> = FC { props ->
     }
 }
 
+/**
+ * Builds a plain JS [RequestInit] containing only explicitly supplied fields so Kotlin/JS
+ * wrappers do not populate omitted Fetch dictionary keys (such as `cache`) with `null`.
+ */
+internal fun buildOpenId4VpRelayRequestInit(
+    method: String,
+    headers: Headers? = null,
+    body: String? = null,
+): RequestInit {
+    val init = js("({})").unsafeCast<RequestInit>()
+    init.method = method
+    if (headers != null) {
+        init.headers = headers
+    }
+    if (body != null) {
+        init.body = body
+    }
+    return init
+}
+
+private suspend fun deleteSessionBestEffort(sid: String, token: String) {
+    try {
+        window.fetch(
+            "/api/openid4vp/sessions/$sid",
+            buildOpenId4VpRelayRequestInit(
+                method = "DELETE",
+                headers = Headers().apply { set("Authorization", "Bearer $token") },
+            ),
+        ).await()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Error) {
+        throw e
+    } catch (_: Throwable) {
+    }
+}
+
+/**
+ * Executes an OpenID4VP URI scheme relay session against `/api/openid4vp/sessions`, staging the
+ * request object or negotiating `request_uri_method=post` until a `direct_post` response arrives.
+ */
+internal suspend fun runOpenId4VpRelaySession(
+    draft: OpenId4VpRequestDraft,
+    origin: String,
+    isCancelled: () -> Boolean,
+    onPhaseChange: (String) -> Unit,
+    onLaunchUri: (String) -> Unit,
+    onTrace: (String) -> Unit,
+    onError: (String) -> Unit,
+    onPrepareRequest: suspend (responseUri: String) -> OpenId4VpPreparedLiveSession,
+    onResponseReceived: (
+        params: Map<String, String>,
+        authorizationRequest: AuthorizationRequest,
+        encPrivateKeys: List<OpenId4VpSessionEncryptionKey>,
+        negotiationTrace: OpenId4VpNegotiationTrace,
+    ) -> Unit,
+) {
+    var activeSessionId: String? = null
+    var activeBrowserToken: String? = null
+    var preparedSession: OpenId4VpPreparedLiveSession? = null
+    var preparedEncKeys: List<OpenId4VpSessionEncryptionKey> = emptyList()
+    var transferredEncKeyToVerifier = false
+    val sessionEvents = mutableListOf<String>()
+    var lastWalletNonce: String? = null
+    var lastWalletMetadataRaw: String? = null
+
+    fun recordTrace(line: String) {
+        sessionEvents += line
+        onTrace(line)
+    }
+
+    try {
+        val passingMode = draft.uriRequestPassingMode
+        val cleanScheme = validateOpenId4VpScheme(draft.uriScheme)
+            ?: throw IllegalArgumentException("Invalid URI scheme '${draft.uriScheme}'")
+        if (!origin.startsWith("https://", ignoreCase = true)) {
+            throw IllegalStateException(
+                "OpenID4VP URI Scheme (direct_post) requires an HTTPS origin for request_uri and " +
+                    "response_uri (current origin: $origin). Serve multipaz-tools over HTTPS to run " +
+                    "live URI Scheme sessions."
+            )
+        }
+
+        val createReqJson = buildJsonObject {
+            put("mode", passingMode.serverMode)
+        }.toString()
+        val createResp = window.fetch(
+            "/api/openid4vp/sessions",
+            buildOpenId4VpRelayRequestInit(
+                method = "POST",
+                headers = Headers().apply { set("Content-Type", "application/json") },
+                body = createReqJson,
+            ),
+        ).await()
+        if (!createResp.ok) {
+            throw IllegalStateException("Relay rejected session creation (HTTP ${createResp.status})")
+        }
+        val createObj = Json.parseToJsonElement(createResp.text().await()).jsonObject
+        val sessionId = (createObj["sessionId"] as? JsonPrimitive)?.contentOrNull
+            ?: throw IllegalStateException("Missing sessionId in relay response")
+        val browserToken = (createObj["browserToken"] as? JsonPrimitive)?.contentOrNull
+            ?: throw IllegalStateException("Missing browserToken in relay response")
+        activeSessionId = sessionId
+        activeBrowserToken = browserToken
+
+        val responseUri = "$origin/api/openid4vp/s/$sessionId/response"
+        val requestUri = "$origin/api/openid4vp/s/$sessionId/request"
+
+        recordTrace("Session $sessionId created (mode=${passingMode.serverMode}).")
+        val prepared = onPrepareRequest(responseUri)
+        preparedSession = prepared
+        preparedEncKeys = prepared.encryptionPrivateKeys
+        var effectiveAuthRequest = prepared.authorizationRequest
+        if (isCancelled()) return
+
+        if (passingMode.serverMode == "get") {
+            val jwt = requireNotNull(effectiveAuthRequest.requestJwt) {
+                "Signed Request Object JWT required for GET request_uri mode"
+            }
+            val stageResp = window.fetch(
+                "/api/openid4vp/sessions/$sessionId/request-object",
+                buildOpenId4VpRelayRequestInit(
+                    method = "PUT",
+                    headers = Headers().apply {
+                        set("Content-Type", "application/json")
+                        set("Authorization", "Bearer $browserToken")
+                    },
+                    body = buildJsonObject { put("requestJwt", jwt) }.toString(),
+                ),
+            ).await()
+            if (!stageResp.ok) {
+                throw IllegalStateException("Failed to stage Request Object (HTTP ${stageResp.status})")
+            }
+            recordTrace("Signed Request Object staged at $requestUri.")
+        }
+
+        val builtLaunchUri = when (passingMode) {
+            OpenId4VpUriRequestPassingMode.BY_VALUE ->
+                buildByValueOpenId4VpUri(effectiveAuthRequest, scheme = cleanScheme)
+            else ->
+                effectiveAuthRequest.buildAuthorizationRequestUri(
+                    requestUri = requestUri,
+                    requestUriMethod = passingMode.requestUriMethod,
+                    scheme = cleanScheme,
+                )
+        }
+        if (isCancelled()) return
+        onLaunchUri(builtLaunchUri)
+        onPhaseChange("Waiting for wallet scan or app launch...")
+
+        // Poll relay events until direct_post response arrives or session closes
+        while (currentCoroutineContext().isActive && !isCancelled()) {
+            val pollResp = window.fetch(
+                "/api/openid4vp/sessions/$sessionId/poll",
+                buildOpenId4VpRelayRequestInit(
+                    method = "GET",
+                    headers = Headers().apply {
+                        set("Authorization", "Bearer $browserToken")
+                    },
+                ),
+            ).await()
+            if (!pollResp.ok) {
+                throw IllegalStateException("Relay poll terminated (HTTP ${pollResp.status})")
+            }
+            val pollObj = Json.parseToJsonElement(pollResp.text().await()).jsonObject
+            val closed = pollObj["closed"]?.jsonPrimitive?.booleanOrNull ?: false
+            if (closed) {
+                throw IllegalStateException("Relay session was closed")
+            }
+            val timeout = pollObj["timeout"]?.jsonPrimitive?.booleanOrNull ?: false
+            if (timeout) continue
+            val eventObj = pollObj["event"] as? JsonObject ?: continue
+            val event = parseWalletEvent(eventObj) ?: continue
+
+            when (event.kind) {
+                "request_uri_post" -> {
+                    onPhaseChange("Negotiating request_uri POST with wallet...")
+                    lastWalletNonce = event.walletNonce
+                    lastWalletMetadataRaw = event.walletMetadata
+                    recordTrace("Received request_uri POST (wallet_nonce=${event.walletNonce ?: "<none>"}).")
+                    if (!event.walletMetadata.isNullOrBlank()) {
+                        recordTrace("wallet_metadata: ${event.walletMetadata.take(180)}")
+                    }
+                    val replyBodyJson: JsonObject = try {
+                        val tailored = prepared.authorizationRequest.forRequestUriPost(
+                            verifierIdentity = prepared.signerIdentity,
+                            postedData = event.rawPostParams,
+                            expiresIn = if (draft.includeExpiration) {
+                                draft.expiresInSeconds.coerceIn(30, 86_400).seconds
+                            } else {
+                                null
+                            },
+                            audience = draft.audience.trim().ifBlank { null },
+                        )
+                        effectiveAuthRequest = tailored
+                        buildJsonObject {
+                            put("eventId", event.eventId)
+                            put("requestJwt", requireNotNull(tailored.requestJwt))
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Error) {
+                        throw e
+                    } catch (e: Exception) {
+                        buildJsonObject {
+                            put("eventId", event.eventId)
+                            put("error", "invalid_wallet_metadata")
+                            put("errorDescription", e.message ?: "Wallet metadata rejected")
+                        }
+                    }
+                    val replyResp = window.fetch(
+                        "/api/openid4vp/sessions/$sessionId/request-object",
+                        buildOpenId4VpRelayRequestInit(
+                            method = "POST",
+                            headers = Headers().apply {
+                                set("Content-Type", "application/json")
+                                set("Authorization", "Bearer $browserToken")
+                            },
+                            body = replyBodyJson.toString(),
+                        ),
+                    ).await()
+                    if (!replyResp.ok) {
+                        throw IllegalStateException("Failed to deliver negotiated Request Object (HTTP ${replyResp.status})")
+                    }
+                    val errOut = (replyBodyJson["error"] as? JsonPrimitive)?.contentOrNull
+                    if (errOut != null) {
+                        recordTrace("Sent error '$errOut' back to wallet.")
+                    } else {
+                        recordTrace("Delivered signed Request Object bound to wallet_nonce.")
+                        onPhaseChange("Waiting for wallet response at response_uri...")
+                    }
+                }
+                "direct_post_response" -> {
+                    recordTrace("Received direct_post submission at response_uri.")
+                    val trace = buildOpenId4VpNegotiationTrace(
+                        requestPassingMode = passingMode.label,
+                        walletNonce = lastWalletNonce,
+                        walletMetadataRaw = lastWalletMetadataRaw,
+                        events = sessionEvents.toList(),
+                    )
+                    deleteSessionBestEffort(sessionId, browserToken)
+                    activeSessionId = null
+                    if (isCancelled()) return
+                    transferredEncKeyToVerifier = true
+                    onResponseReceived(
+                        event.responseParams,
+                        effectiveAuthRequest,
+                        preparedEncKeys,
+                        trace,
+                    )
+                    return
+                }
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Error) {
+        throw e
+    } catch (e: Throwable) {
+        if (!isCancelled()) {
+            onError(e.message ?: e.toString())
+            onPhaseChange("Session Failed")
+        }
+    } finally {
+        withContext(NonCancellable) {
+            val sid = activeSessionId
+            val tok = activeBrowserToken
+            if (sid != null && tok != null) {
+                deleteSessionBestEffort(sid, tok)
+            }
+            runCatching { preparedSession?.releaseSigningKeys?.invoke() }
+            if (!transferredEncKeyToVerifier) {
+                preparedEncKeys.forEach { key -> runCatching { key.privateKey.close() } }
+            }
+        }
+    }
+}
+
+private fun parseStringParamMap(obj: JsonObject?): Map<String, String> {
+    if (obj == null) return emptyMap()
+    val result = linkedMapOf<String, String>()
+    for ((key, value) in obj) {
+        val str = (value as? JsonPrimitive)?.contentOrNull ?: continue
+        result[key] = str
+    }
+    return result
+}
+
 private fun parseWalletEvent(obj: JsonObject): RelayWalletEventParsed? {
-    val eventId = obj["eventId"]?.jsonPrimitive?.content ?: return null
-    val kind = obj["kind"]?.jsonPrimitive?.content ?: return null
-    val rawPostParams = (obj["rawPostParams"] as? JsonObject)?.mapValues { (_, v) ->
-        v.jsonPrimitive.content
-    } ?: emptyMap()
-    val responseParams = (obj["responseParams"] as? JsonObject)?.mapValues { (_, v) ->
-        v.jsonPrimitive.content
-    } ?: emptyMap()
+    val eventId = (obj["eventId"] as? JsonPrimitive)?.contentOrNull ?: return null
+    val kind = (obj["kind"] as? JsonPrimitive)?.contentOrNull ?: return null
     return RelayWalletEventParsed(
         eventId = eventId,
         kind = kind,
-        walletMetadata = obj["walletMetadata"]?.takeIf { it is kotlinx.serialization.json.JsonPrimitive }?.jsonPrimitive?.content,
-        walletNonce = obj["walletNonce"]?.takeIf { it is kotlinx.serialization.json.JsonPrimitive }?.jsonPrimitive?.content,
-        rawPostParams = rawPostParams,
-        responseParams = responseParams,
+        walletMetadata = (obj["walletMetadata"] as? JsonPrimitive)?.contentOrNull,
+        walletNonce = (obj["walletNonce"] as? JsonPrimitive)?.contentOrNull,
+        rawPostParams = parseStringParamMap(obj["rawPostParams"] as? JsonObject),
+        responseParams = parseStringParamMap(obj["responseParams"] as? JsonObject),
     )
 }

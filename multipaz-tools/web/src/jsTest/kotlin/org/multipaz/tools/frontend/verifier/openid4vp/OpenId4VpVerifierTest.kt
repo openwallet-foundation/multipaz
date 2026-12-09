@@ -9,6 +9,9 @@ import kotlinx.browser.document
 import kotlinx.browser.window
 import kotlinx.coroutines.await
 import kotlinx.coroutines.test.runTest
+import org.w3c.fetch.Headers
+import org.w3c.fetch.Request
+import org.w3c.fetch.RequestInit
 import org.w3c.fetch.Response
 import org.w3c.fetch.ResponseInit
 import react.FC
@@ -19,6 +22,7 @@ import react.useState
 import web.dom.Element
 import kotlin.js.Promise
 import kotlinx.io.bytestring.ByteString
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -92,6 +96,7 @@ import org.multipaz.trustmanagement.TrustManagerInterface
 import org.multipaz.trustmanagement.TrustMetadata
 import org.multipaz.trustmanagement.TrustPoint
 import org.multipaz.trustmanagement.TrustResult
+import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64
 import org.multipaz.util.toBase64Url
 import org.multipaz.utopia.knowntypes.PingTransaction
@@ -4567,6 +4572,439 @@ class OpenId4VpVerifierTest {
             root.unmount()
             container.remove()
             window.asDynamic().fetch = originalFetch
+        }
+    }
+
+    @Test
+    fun testUriSchemeRelayRequestInitValidatesInBrowserRequestConstructor() {
+        val postHeaders = Headers().apply {
+            set("Content-Type", "application/json")
+            set("Authorization", "Bearer tok-post")
+        }
+        val postInit = buildOpenId4VpRelayRequestInit(
+            method = "POST",
+            headers = postHeaders,
+            body = """{"mode":"get"}""",
+        )
+        val putInit = buildOpenId4VpRelayRequestInit(
+            method = "PUT",
+            headers = Headers().apply {
+                set("Content-Type", "application/json")
+                set("Authorization", "Bearer tok-put")
+            },
+            body = """{"requestJwt":"a.b.c"}""",
+        )
+        val getInit = buildOpenId4VpRelayRequestInit(
+            method = "GET",
+            headers = Headers().apply { set("Authorization", "Bearer tok-get") },
+        )
+        val deleteInit = buildOpenId4VpRelayRequestInit(
+            method = "DELETE",
+            headers = Headers().apply { set("Authorization", "Bearer tok-del") },
+        )
+
+        val omittedDictProps = listOf("cache", "mode", "credentials", "redirect", "referrerPolicy")
+        listOf(
+            "POST" to postInit,
+            "PUT" to putInit,
+            "GET" to getInit,
+            "DELETE" to deleteInit,
+        ).forEach { (expectedMethod, initObj) ->
+            val req = Request("https://verifier.example.org/api/openid4vp/sessions", initObj)
+            assertEquals(expectedMethod, req.method)
+            val initDyn: dynamic = initObj
+            for (prop in omittedDictProps) {
+                val hasOwn = js("Object.prototype.hasOwnProperty.call(initDyn, prop)") as Boolean
+                assertFalse(hasOwn, "RequestInit for $expectedMethod must not set own property '$prop'")
+            }
+        }
+        val postReq = Request("https://verifier.example.org/api/openid4vp/sessions", postInit)
+        assertEquals("application/json", postReq.headers.get("Content-Type"))
+        assertEquals("Bearer tok-post", postReq.headers.get("Authorization"))
+
+        val getReq = Request("https://verifier.example.org/api/openid4vp/sessions/sess/poll", getInit)
+        assertEquals("GET", getReq.method)
+        assertEquals("Bearer tok-get", getReq.headers.get("Authorization"))
+        assertFalse(js("Object.prototype.hasOwnProperty.call(getInit, 'body')") as Boolean)
+    }
+
+    @Test
+    fun testUriSchemeRelaySessionEndToEndAndNegativeChecks() = runTest {
+        val readerKey = generateSelfSignedReaderKey(
+            id = "uri-relay-r1",
+            label = "URI Relay Test Reader",
+            algorithm = Algorithm.ESP256,
+            dnsName = "verifier.example.org",
+        )
+        val identity = VerifierIdentity(
+            key = AsymmetricKey.X509CertifiedExplicit(readerKey.certChain, readerKey.privateKey),
+            clientId = "x509_san_dns:verifier.example.org",
+        )
+
+        val originalFetch = window.asDynamic().fetch
+        val fetchCalls = mutableListOf<Triple<String, String, String?>>()
+        var fetchHandler: (url: String, req: Request, bodyText: String?) -> Promise<Response> = { _, _, _ ->
+            error("Unexpected fetch")
+        }
+
+        fun mockResponse(body: String?, status: Short): Response {
+            val respInit = js("({})").unsafeCast<ResponseInit>()
+            respInit.status = status
+            return if (body == null) {
+                Response(null, respInit)
+            } else {
+                Response(body, respInit)
+            }
+        }
+
+        try {
+            window.asDynamic().fetch = { input: dynamic, init: dynamic ->
+                val url = input.toString()
+                val reqUrl = if (url.startsWith("http://") || url.startsWith("https://")) {
+                    url
+                } else {
+                    "https://verifier.example.org$url"
+                }
+                // Exercise Chromium's real WebIDL RequestInit dictionary parser on every fetch call.
+                val req = if (init == undefined || init == null) {
+                    Request(reqUrl)
+                } else {
+                    Request(reqUrl, init.unsafeCast<RequestInit>())
+                }
+                val bodyText = if (init != undefined && init != null && init.body != undefined && init.body != null) {
+                    init.body.toString()
+                } else {
+                    null
+                }
+                fetchCalls += Triple(req.method, url, bodyText)
+                fetchHandler(url, req, bodyText)
+            }
+
+            suspend fun buildSessionForDraft(
+                draft: OpenId4VpRequestDraft,
+                responseUri: String,
+                onReleaseSigningKeys: suspend () -> Unit = {},
+            ): OpenId4VpPreparedLiveSession {
+                val encKey = Crypto.createEcPrivateKey(EcCurve.P256)
+                val authReq = buildOpenId4VpAuthorizationRequest(
+                    draft = draft,
+                    dcqlQuery = draftToDcqlQuery(draft),
+                    nonce = "nonce-uri-test",
+                    state = "state-uri-test",
+                    origin = origin,
+                    responseUri = responseUri,
+                    responseEncryptionPublicKey = encKey.publicKey,
+                    responseEncryptionKeyId = "enc-uri-1",
+                    signerIdentities = listOf(identity),
+                )
+                return OpenId4VpPreparedLiveSession(
+                    authorizationRequest = authReq,
+                    signerIdentity = identity,
+                    encryptionPrivateKeys = listOf(
+                        OpenId4VpSessionEncryptionKey(
+                            specId = "enc-uri-1",
+                            kid = "enc-uri-1",
+                            privateKey = encKey,
+                        )
+                    ),
+                    releaseSigningKeys = onReleaseSigningKeys,
+                )
+            }
+
+            val baseDraft = OpenId4VpRequestDraft(
+                credentials = listOf(
+                    OpenId4VpCredentialQueryDraft(
+                        id = "pid",
+                        format = OpenId4VpCredentialFormat.DC_SD_JWT,
+                        vctValues = listOf(EUPersonalID.EUPID_VCT),
+                        claims = listOf(OpenId4VpClaimDraft("given_name", listOf("given_name"))),
+                    )
+                ),
+                transportMode = OpenId4VpTransportMode.URI_SCHEME,
+                authMode = OpenId4VpRequestAuthMode.SIGNED,
+                uriScheme = "openid4vp",
+                encryptResponse = true,
+            )
+
+            // 1. Negative: non-HTTPS origin fails before issuing any fetch calls
+            fetchCalls.clear()
+            var nonHttpsPhase = ""
+            var nonHttpsErr = ""
+            runOpenId4VpRelaySession(
+                draft = baseDraft,
+                origin = "http://localhost:9876",
+                isCancelled = { false },
+                onPhaseChange = { nonHttpsPhase = it },
+                onLaunchUri = {},
+                onTrace = {},
+                onError = { nonHttpsErr = it },
+                onPrepareRequest = { error("Should not prepare request for non-HTTPS origin") },
+                onResponseReceived = { _, _, _, _ -> error("Should not receive response") },
+            )
+            assertEquals("Session Failed", nonHttpsPhase)
+            assertTrue(nonHttpsErr.contains("requires an HTTPS origin"), "Unexpected error: $nonHttpsErr")
+            assertEquals(0, fetchCalls.size)
+
+            // 2. Negative: HTTP 500 on session creation fails cleanly
+            fetchCalls.clear()
+            fetchHandler = { _, _, _ ->
+                Promise.resolve(mockResponse("""{"error":"server_error"}""", 500))
+            }
+            var createErrPhase = ""
+            var createErrMsg = ""
+            runOpenId4VpRelaySession(
+                draft = baseDraft,
+                origin = origin,
+                isCancelled = { false },
+                onPhaseChange = { createErrPhase = it },
+                onLaunchUri = {},
+                onTrace = {},
+                onError = { createErrMsg = it },
+                onPrepareRequest = { error("Should not prepare request on create failure") },
+                onResponseReceived = { _, _, _, _ -> error("Should not receive response") },
+            )
+            assertEquals("Session Failed", createErrPhase)
+            assertEquals("Relay rejected session creation (HTTP 500)", createErrMsg)
+            assertEquals(listOf("POST"), fetchCalls.map { it.first })
+
+            // 3. Positive: REQUEST_URI_GET
+            fetchCalls.clear()
+            val getDraft = baseDraft.copy(uriRequestPassingMode = OpenId4VpUriRequestPassingMode.REQUEST_URI_GET)
+            var getPollCount = 0
+            fetchHandler = { url, req, _ ->
+                when {
+                    req.method == "POST" && url == "/api/openid4vp/sessions" ->
+                        Promise.resolve(
+                            mockResponse(
+                                """{"sessionId":"sess_get_1234567890","browserToken":"tok_get_secret","expiresAtEpochMs":9999999999999}""",
+                                201,
+                            )
+                        )
+                    req.method == "PUT" && url == "/api/openid4vp/sessions/sess_get_1234567890/request-object" -> {
+                        assertEquals("Bearer tok_get_secret", req.headers.get("Authorization"))
+                        Promise.resolve(mockResponse(null, 204))
+                    }
+                    req.method == "GET" && url == "/api/openid4vp/sessions/sess_get_1234567890/poll" -> {
+                        assertEquals("Bearer tok_get_secret", req.headers.get("Authorization"))
+                        getPollCount++
+                        val body = if (getPollCount == 1) {
+                            """{"timeout":true}"""
+                        } else {
+                            """{"event":{"eventId":"ev_get_1","kind":"direct_post_response","receivedAtEpochMs":1000,"responseParams":{"response":"jwe.token.here"}}}"""
+                        }
+                        Promise.resolve(mockResponse(body, 200))
+                    }
+                    req.method == "DELETE" && url == "/api/openid4vp/sessions/sess_get_1234567890" -> {
+                        assertEquals("Bearer tok_get_secret", req.headers.get("Authorization"))
+                        Promise.resolve(mockResponse(null, 204))
+                    }
+                    else -> error("Unexpected request: ${req.method} $url")
+                }
+            }
+            var getLaunchUri = ""
+            var getReceivedParams: Map<String, String>? = null
+            var getErr = ""
+            runOpenId4VpRelaySession(
+                draft = getDraft,
+                origin = origin,
+                isCancelled = { false },
+                onPhaseChange = {},
+                onLaunchUri = { getLaunchUri = it },
+                onTrace = {},
+                onError = { getErr = it },
+                onPrepareRequest = { responseUri -> buildSessionForDraft(getDraft, responseUri) },
+                onResponseReceived = { params, _, encKeys, _ ->
+                    assertTrue(encKeys.all { !it.privateKey.isDestroyed })
+                    getReceivedParams = params
+                    encKeys.forEach { it.privateKey.close() }
+                },
+            )
+            assertEquals("", getErr)
+            assertTrue(getLaunchUri.contains("request_uri="), "Expected request_uri in $getLaunchUri")
+            assertTrue(getLaunchUri.contains("request_uri_method=get"), "Expected request_uri_method=get in $getLaunchUri")
+            assertEquals(mapOf("response" to "jwe.token.here"), getReceivedParams)
+            assertEquals(
+                listOf(
+                    "POST /api/openid4vp/sessions",
+                    "PUT /api/openid4vp/sessions/sess_get_1234567890/request-object",
+                    "GET /api/openid4vp/sessions/sess_get_1234567890/poll",
+                    "GET /api/openid4vp/sessions/sess_get_1234567890/poll",
+                    "DELETE /api/openid4vp/sessions/sess_get_1234567890",
+                ),
+                fetchCalls.map { "${it.first} ${it.second}" },
+            )
+
+            // 4. Positive: REQUEST_URI_POST (including JSON null walletMetadata check)
+            fetchCalls.clear()
+            val postDraft = baseDraft.copy(uriRequestPassingMode = OpenId4VpUriRequestPassingMode.REQUEST_URI_POST)
+            var postPollCount = 0
+            var postedRequestObjectBody: JsonObject? = null
+            var postReleaseCalled = false
+            fetchHandler = { url, req, bodyText ->
+                when {
+                    req.method == "POST" && url == "/api/openid4vp/sessions" ->
+                        Promise.resolve(
+                            mockResponse(
+                                """{"sessionId":"sess_post_1234567890","browserToken":"tok_post_secret","expiresAtEpochMs":9999999999999}""",
+                                201,
+                            )
+                        )
+                    req.method == "GET" && url == "/api/openid4vp/sessions/sess_post_1234567890/poll" -> {
+                        postPollCount++
+                        val body = if (postPollCount == 1) {
+                            """{"event":{"eventId":"ev_post_1","kind":"request_uri_post","receivedAtEpochMs":1000,"walletMetadata":null,"walletNonce":"wallet-nonce-123","rawPostParams":{"wallet_nonce":"wallet-nonce-123"}}}"""
+                        } else {
+                            """{"event":{"eventId":"ev_post_2","kind":"direct_post_response","receivedAtEpochMs":1001,"responseParams":{"response":"jwe.post.resp"}}}"""
+                        }
+                        Promise.resolve(mockResponse(body, 200))
+                    }
+                    req.method == "POST" && url == "/api/openid4vp/sessions/sess_post_1234567890/request-object" -> {
+                        assertEquals("Bearer tok_post_secret", req.headers.get("Authorization"))
+                        postedRequestObjectBody = Json.parseToJsonElement(requireNotNull(bodyText)).jsonObject
+                        Promise.resolve(mockResponse(null, 204))
+                    }
+                    req.method == "DELETE" && url == "/api/openid4vp/sessions/sess_post_1234567890" ->
+                        Promise.resolve(mockResponse(null, 204))
+                    else -> error("Unexpected request: ${req.method} $url")
+                }
+            }
+            var postLaunchUri = ""
+            var postReceivedAuthReq: AuthorizationRequest? = null
+            var postTrace: OpenId4VpNegotiationTrace? = null
+            var postErr = ""
+            runOpenId4VpRelaySession(
+                draft = postDraft,
+                origin = origin,
+                isCancelled = { false },
+                onPhaseChange = {},
+                onLaunchUri = { postLaunchUri = it },
+                onTrace = {},
+                onError = { postErr = it },
+                onPrepareRequest = { responseUri ->
+                    buildSessionForDraft(postDraft, responseUri) { postReleaseCalled = true }
+                },
+                onResponseReceived = { _, authReq, encKeys, trace ->
+                    postReceivedAuthReq = authReq
+                    postTrace = trace
+                    encKeys.forEach { it.privateKey.close() }
+                },
+            )
+            assertEquals("", postErr)
+            assertTrue(postLaunchUri.contains("request_uri_method=post"))
+            assertTrue(postReleaseCalled, "Expected releaseSigningKeys in finally")
+            assertNotNull(postedRequestObjectBody)
+            assertEquals("ev_post_1", postedRequestObjectBody!!["eventId"]!!.jsonPrimitive.content)
+            val negotiatedJwt = postedRequestObjectBody!!["requestJwt"]!!.jsonPrimitive.content
+            val jwtPayload = Json.parseToJsonElement(
+                negotiatedJwt.split('.')[1].fromBase64Url().decodeToString()
+            ).jsonObject
+            assertEquals("wallet-nonce-123", jwtPayload["wallet_nonce"]?.jsonPrimitive?.content)
+            assertEquals(negotiatedJwt, postReceivedAuthReq?.requestJwt)
+            assertNull(postTrace?.walletMetadataRaw, "JSON null walletMetadata must remain Kotlin null")
+            assertEquals("wallet-nonce-123", postTrace?.walletNonce)
+            assertFalse(fetchCalls.any { it.first == "PUT" }, "REQUEST_URI_POST must not pre-stage via PUT")
+
+            // 5. Positive: BY_VALUE
+            fetchCalls.clear()
+            val byValDraft = baseDraft.copy(uriRequestPassingMode = OpenId4VpUriRequestPassingMode.BY_VALUE)
+            fetchHandler = { url, req, _ ->
+                when {
+                    req.method == "POST" && url == "/api/openid4vp/sessions" ->
+                        Promise.resolve(
+                            mockResponse(
+                                """{"sessionId":"sess_byval_12345678","browserToken":"tok_byval_secret","expiresAtEpochMs":9999999999999}""",
+                                201,
+                            )
+                        )
+                    req.method == "GET" && url == "/api/openid4vp/sessions/sess_byval_12345678/poll" ->
+                        Promise.resolve(
+                            mockResponse(
+                                """{"event":{"eventId":"ev_bv_1","kind":"direct_post_response","receivedAtEpochMs":1000,"responseParams":{"response":"jwe.byval"}}}""",
+                                200,
+                            )
+                        )
+                    req.method == "DELETE" && url == "/api/openid4vp/sessions/sess_byval_12345678" ->
+                        Promise.resolve(mockResponse(null, 204))
+                    else -> error("Unexpected request: ${req.method} $url")
+                }
+            }
+            var byValLaunchUri = ""
+            var byValParams: Map<String, String>? = null
+            runOpenId4VpRelaySession(
+                draft = byValDraft,
+                origin = origin,
+                isCancelled = { false },
+                onPhaseChange = {},
+                onLaunchUri = { byValLaunchUri = it },
+                onTrace = {},
+                onError = { error("Unexpected error: $it") },
+                onPrepareRequest = { responseUri -> buildSessionForDraft(byValDraft, responseUri) },
+                onResponseReceived = { params, _, encKeys, _ ->
+                    byValParams = params
+                    encKeys.forEach { it.privateKey.close() }
+                },
+            )
+            assertTrue(byValLaunchUri.contains("&request="), "Expected inline request= in $byValLaunchUri")
+            assertEquals(mapOf("response" to "jwe.byval"), byValParams)
+
+            // 6. Cleanup: HTTP 410 poll triggers DELETE in finally, invokes releaseSigningKeys, and closes encKeys
+            fetchCalls.clear()
+            var cleanupReleaseCalled = false
+            var cleanupOnResponseCalled = false
+            var cleanupPhase = ""
+            var cleanupErr = ""
+            var cleanupPrepared: OpenId4VpPreparedLiveSession? = null
+            fetchHandler = { url, req, _ ->
+                when {
+                    req.method == "POST" && url == "/api/openid4vp/sessions" ->
+                        Promise.resolve(
+                            mockResponse(
+                                """{"sessionId":"sess_err_1234567890","browserToken":"tok_err_secret","expiresAtEpochMs":9999999999999}""",
+                                201,
+                            )
+                        )
+                    req.method == "PUT" && url == "/api/openid4vp/sessions/sess_err_1234567890/request-object" ->
+                        Promise.resolve(mockResponse(null, 204))
+                    req.method == "GET" && url == "/api/openid4vp/sessions/sess_err_1234567890/poll" ->
+                        Promise.resolve(mockResponse("""{"error":"session_not_found"}""", 410))
+                    req.method == "DELETE" && url == "/api/openid4vp/sessions/sess_err_1234567890" ->
+                        Promise.resolve(mockResponse(null, 204))
+                    else -> error("Unexpected request: ${req.method} $url")
+                }
+            }
+            runOpenId4VpRelaySession(
+                draft = getDraft,
+                origin = origin,
+                isCancelled = { false },
+                onPhaseChange = { cleanupPhase = it },
+                onLaunchUri = {},
+                onTrace = {},
+                onError = { cleanupErr = it },
+                onPrepareRequest = { responseUri ->
+                    buildSessionForDraft(getDraft, responseUri) { cleanupReleaseCalled = true }.also {
+                        cleanupPrepared = it
+                    }
+                },
+                onResponseReceived = { _, _, encKeys, _ ->
+                    cleanupOnResponseCalled = true
+                    encKeys.forEach { it.privateKey.close() }
+                },
+            )
+            assertFalse(cleanupOnResponseCalled)
+            assertTrue(cleanupReleaseCalled, "Expected releaseSigningKeys in finally on poll error")
+            assertTrue(
+                cleanupPrepared?.encryptionPrivateKeys?.all { it.privateKey.isDestroyed } == true,
+                "Expected encryption keys to be closed on poll failure",
+            )
+            assertEquals("Session Failed", cleanupPhase)
+            assertEquals("Relay poll terminated (HTTP 410)", cleanupErr)
+            assertEquals(
+                "DELETE /api/openid4vp/sessions/sess_err_1234567890",
+                fetchCalls.last().let { "${it.first} ${it.second}" },
+            )
+        } finally {
+            window.asDynamic().fetch = originalFetch
+            readerKey.privateKey.close()
         }
     }
 }
