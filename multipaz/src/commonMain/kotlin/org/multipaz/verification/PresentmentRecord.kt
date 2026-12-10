@@ -39,12 +39,19 @@ sealed class PresentmentRecord() : AutoCloseable {
      * @param documentTypeRepository optional [DocumentTypeRepository] for resolving claim metadata
      *     and transaction types.
      * @param zkSystemRepository optional [ZkSystemRepository] for verifying Zero-Knowledge Proofs.
+     * @param delegation whether the presentation may be a Delegated SD-JWT, and what kinds of one
+     *     are accepted; `null` (the default) refuses delegation. A record of a delegated
+     *     presentation cannot be verified without one. A non-`null` policy applies to every
+     *     SD-JWT credential in the record, not only ones answering a delegating type — check
+     *     [JsonVerifiedPresentation.delegation] on each returned presentation if delegation is
+     *     expected only for some of them.
      * @return a list of verification results, one per document/credential in the presentation.
      */
     abstract suspend fun verify(
         atTime: Instant = Clock.System.now(),
         documentTypeRepository: DocumentTypeRepository? = null,
-        zkSystemRepository: ZkSystemRepository? = null
+        zkSystemRepository: ZkSystemRepository? = null,
+        delegation: DelegationPolicy? = null
     ): List<VerifiedPresentation>
 
     override fun close() {}

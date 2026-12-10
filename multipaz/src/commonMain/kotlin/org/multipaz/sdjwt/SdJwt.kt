@@ -1049,6 +1049,10 @@ class SdJwt private constructor(
      * @param type optional `typ` header override (`"kb+sd-jwt"`, `"kb-sd-jwt+kb"`, or
      *   `"kb+sd-jwt+kb"`). When `null` (default), automatically selects `"kb-sd-jwt+kb"` if any
      *   payload in [delegatePayloads] contains a `cnf` claim, or `"kb+sd-jwt"` otherwise.
+     * @param kbJwtAlgorithmHeader optional explicit JOSE `alg` header override for the new
+     *   `KB-SD-JWT`, or `null` to use the signing key's default JOSE algorithm — the override a
+     *   verifier's `kb-jwt_alg_values` selected, so a delegation meets the same allowlist an
+     *   ordinary presentation does.
      * @param creationTime timestamp (`iat`) for the KB-SD-JWT.
      * @param random [Random] source used for generating salts for clear payloads.
      * @param saltSizeNumBits salt size in bits (at least 128 and a multiple of 8).
@@ -1057,8 +1061,9 @@ class SdJwt private constructor(
      *   body.
      * @return the resulting [DelegatedSdJwt].
      * @throws IllegalArgumentException if [delegatePayloads] is empty, [signingKey] does not match
-     *   the `cnf` key, [type] is incompatible with `cnf` presence, extra claims collide with
-     *   reserved KB-SD-JWT claims, or any payload/disclosure is malformed.
+     *   the `cnf` key, [type] is incompatible with `cnf` presence, [kbJwtAlgorithmHeader] is
+     *   incompatible with [signingKey], extra claims collide with reserved KB-SD-JWT claims, or
+     *   any payload/disclosure is malformed.
      * @throws CancellationException if the coroutine is cancelled.
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
@@ -1070,6 +1075,7 @@ class SdJwt private constructor(
         digestAlgorithm: Algorithm = Algorithm.SHA256,
         useIssuerJwtHash: Boolean = false,
         type: String? = null,
+        kbJwtAlgorithmHeader: String? = null,
         creationTime: Instant = Clock.System.now(),
         random: Random = Crypto.secureRandom,
         saltSizeNumBits: Int = 128,
@@ -1083,6 +1089,7 @@ class SdJwt private constructor(
         digestAlgorithm = digestAlgorithm,
         useIssuerJwtHash = useIssuerJwtHash,
         type = type,
+        kbJwtAlgorithmHeader = kbJwtAlgorithmHeader,
         creationTime = creationTime,
         random = random,
         saltSizeNumBits = saltSizeNumBits,

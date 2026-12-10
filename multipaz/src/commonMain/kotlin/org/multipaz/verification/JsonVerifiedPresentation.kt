@@ -6,6 +6,7 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.documenttype.TransactionType
 import org.multipaz.presentment.TransactionData
 import org.multipaz.revocation.RevocationStatus
+import org.multipaz.sdjwt.VerifiedDelegatedSdJwt
 import kotlin.time.Instant
 
 /**
@@ -31,4 +32,10 @@ data class JsonVerifiedPresentation(
     override val revocationStatus: RevocationStatus? = null,
     override val docRequestIds: List<Int>? = null,
     override val keyBound: Boolean = true,
+    /**
+     * The verified delegation chain, when the presentation is a Delegated SD-JWT and the caller
+     * passed a [DelegationPolicy] accepting it; `null` otherwise. The issuer claims are those of
+     * the root, the transaction responses those of the last signed JWT.
+     */
+    val delegation: VerifiedDelegatedSdJwt? = null,
 ): VerifiedPresentation()

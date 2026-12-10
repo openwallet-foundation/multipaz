@@ -37,6 +37,7 @@ import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.trustmanagement.TrustMetadata
 import org.multipaz.util.toBase64
 import org.multipaz.util.toHex
+import org.multipaz.verification.DelegationPolicy
 import org.multipaz.verification.Iso18013PresentmentRecord
 import org.multipaz.verification.OpenID4VPPresentmentRecord
 import org.multipaz.verification.VerifiedPresentation
@@ -1472,7 +1473,15 @@ private val EventVerificationBlock: FC<EventVerificationBlockProps> = FC { props
                     isVerifying = true
                     mainScope.launch {
                         try {
-                            val results = ev.presentmentRecord.verify()
+                            // The decoder verifies what was recorded, not what this tool would
+                            // itself accept: a recorded delegated presentation is verified with
+                            // every kind of delegation allowed.
+                            val results = ev.presentmentRecord.verify(
+                                delegation = DelegationPolicy(
+                                    allowOpenDelegation = true,
+                                    allowMultipleDelegatePayloads = true,
+                                )
+                            )
                             verifiedPresentations = results
                             verificationError = ""
                         } catch (e: Throwable) {

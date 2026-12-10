@@ -491,6 +491,94 @@ class DelegatedSdJwtTest {
     }
 
     /**
+     * **ELI5 — The permission slip is signed the way the store asked for it:**
+     *
+     * A verifier's `kb-jwt_alg_values` may name a JOSE algorithm by its generic name — `EdDSA`
+     * rather than `Ed25519`, say. `delegate()` takes the selected name and carries it into the
+     * `KB-SD-JWT` header the way `present()` carries it into a KB-JWT, so a delegation meets the
+     * same allowlist an ordinary presentation does. A name the signing key cannot produce is
+     * refused before anything is signed. Not every platform supports the Ed25519 curve, so that
+     * half of the test runs only where `Crypto.supportedCurves` says the platform does; the
+     * P-256 half, which every platform can run, exercises the parameter the same way.
+     */
+    @Test
+    fun delegateHonorsKbJwtAlgorithmHeader() = runTest {
+        val actors = createActors()
+        val mandate = closedPaymentMandate()
+
+        // Every platform exercises the parameter: a P-256 hop carries the name a verifier's
+        // `kb-jwt_alg_values` selected and refuses a name the key cannot produce. A P-256 key
+        // has no other name, so the override cannot show itself here — the Ed25519 half below,
+        // where it can, is guarded by the curves the platform supports.
+        val delegated = actors.rootCredential.delegate(
+            signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+            nonce = "nonce-1",
+            audience = "https://verifier.example.org",
+            delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate)),
+            kbJwtAlgorithmHeader = "ES256",
+            creationTime = actors.now,
+            random = Random(2),
+        )
+        assertEquals(
+            "ES256",
+            delegated.delegations[0].jwtHeader["alg"]?.jsonPrimitive?.content,
+        )
+
+        val es384Error = assertFailsWith<IllegalArgumentException> {
+            actors.rootCredential.delegate(
+                signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+                nonce = "nonce-1",
+                audience = "https://verifier.example.org",
+                delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate)),
+                kbJwtAlgorithmHeader = "ES384",
+                creationTime = actors.now,
+                random = Random(2),
+            )
+        }
+        assertTrue(
+            es384Error.message!!.contains("incompatible with signing key"),
+            es384Error.message,
+        )
+
+        // An Ed25519 key names itself "Ed25519" by default, so only the override can put
+        // the generic "EdDSA" into the hop's header. The platform may not support the curve.
+        if (EcCurve.ED25519 in Crypto.supportedCurves) {
+            val holderKey = Crypto.createEcPrivateKey(EcCurve.ED25519)
+            val rootCredential = issueUserCredential(actors.issuer, holderKey, actors.now)
+
+            val edDelegated = rootCredential.delegate(
+                signingKey = AsymmetricKey.anonymous(holderKey, Algorithm.ED25519),
+                nonce = "nonce-1",
+                audience = "https://verifier.example.org",
+                delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate)),
+                kbJwtAlgorithmHeader = "EdDSA",
+                creationTime = actors.now,
+                random = Random(2),
+            )
+            assertEquals(
+                "EdDSA",
+                edDelegated.delegations[0].jwtHeader["alg"]?.jsonPrimitive?.content,
+            )
+
+            val ed448Error = assertFailsWith<IllegalArgumentException> {
+                rootCredential.delegate(
+                    signingKey = AsymmetricKey.anonymous(holderKey, Algorithm.ED25519),
+                    nonce = "nonce-1",
+                    audience = "https://verifier.example.org",
+                    delegatePayloads = listOf(DelegatePayload.fromJsonObject(mandate)),
+                    kbJwtAlgorithmHeader = "Ed448",
+                    creationTime = actors.now,
+                    random = Random(2),
+                )
+            }
+            assertTrue(
+                ed448Error.message!!.contains("incompatible with signing key"),
+                ed448Error.message,
+            )
+        }
+    }
+
+    /**
      * **ELI5 — Erika gives her Agent a store-limited allowance, then the Agent checks out:**
      *
      * Instead of buying immediately, Erika hands her AI Shopping Agent an **open** mandate saying:
@@ -2266,6 +2354,49 @@ class DelegatedSdJwtTest {
                     checkCreationTime = { it == actors.now },
                     allowMultipleDelegatePayloads = true,
                 )
+        }
+    }
+
+    /**
+     * **ELI5 — A bare digest string is not a disclosure reference:**
+     *
+     * RFC 9901 §7.1 refers to a disclosed array element with an object `{"...": "<digest>"}`. A
+     * `delegate_payload` holding the digest as a plain string (`["<digest>"]`) refers to nothing,
+     * so even if the matching disclosure is attached it must never be accepted as a mandate.
+     */
+    @Test
+    fun rejectsBareStringDigestInSingleElementDelegatePayload() = runTest {
+        val actors = createActors()
+        val rootStr = actors.rootCredential.compactSerialization
+        val disc = arrayDisclosure(closedPaymentMandate(100))
+        val digest = digestOf(disc)
+
+        // 1. Bare digest string with no disclosure attached.
+        val bareJwt = buildRawKbSdJwt(
+            type = DelegatedSdJwt.TYPE_KB_SD_JWT,
+            signingKey = actors.holderKey,
+            precedingCompactSerialization = rootStr,
+            delegatePayloadElements = listOf(JsonPrimitive(digest)),
+        )
+        assertFailsWithMessage<IllegalStateException>("'delegate_payload' elements must be JSON objects") {
+            DelegatedSdJwt.fromCompactSerialization("$rootStr~$bareJwt~").verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n" },
+                checkAudience = { it == "a" },
+                checkCreationTime = { it == actors.now },
+            )
+        }
+
+        // 2. Same, but with the matching disclosure attached: still refused, this time because
+        // the bare string references nothing, so the disclosure is unreferenced — either way,
+        // a bare digest is never accepted as a mandate reference.
+        assertFailsWithMessage<IllegalArgumentException>("unreferenced disclosures") {
+            DelegatedSdJwt.fromCompactSerialization("$rootStr~$bareJwt~$disc~").verify(
+                issuerKey = actors.issuer.privateKey.publicKey,
+                checkNonce = { it == "n" },
+                checkAudience = { it == "a" },
+                checkCreationTime = { it == actors.now },
+            )
         }
     }
 

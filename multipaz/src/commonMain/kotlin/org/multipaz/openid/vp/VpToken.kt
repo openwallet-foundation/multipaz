@@ -25,6 +25,7 @@ import org.multipaz.verification.MdocQueryData
 import org.multipaz.verification.MdocVerifiedPresentation
 import org.multipaz.verification.JsonVerifiedPresentation
 import org.multipaz.verification.QueryData
+import org.multipaz.verification.DelegationPolicy
 import org.multipaz.verification.SdJwtQueryData
 import org.multipaz.verification.VerificationUtil
 import org.multipaz.verification.VerifiedPresentation
@@ -153,6 +154,11 @@ data class VpToken private constructor(
      * @param zkSystemRepository optional [ZkSystemRepository] for verifying `mso_mdoc_zk` proofs.
      * @param expectedAudience optional explicit expected KB-JWT `aud` override (required for
      *   key-bound SD-JWT presentations returned under unsigned `dc_api` without `expected_origins`).
+     * @param delegation whether SD-JWT credentials may be returned as Delegated SD-JWTs, and what
+     *   kinds of one are accepted; `null` (the default) refuses delegation. A non-`null` policy
+     *   applies to **every** SD-JWT credential query in the response, not only queries whose
+     *   transaction data holds a delegating type — check [JsonVerifiedPresentation.delegation] on
+     *   each returned presentation if delegation is expected only for some of them.
      * @return verified [VerifiedPresentation] list covering every presented credential.
      * @throws IllegalArgumentException if transaction data parsing fails or `documentTypeRepository`
      *   is missing when required by `transaction_data`.
@@ -171,6 +177,7 @@ data class VpToken private constructor(
         documentTypeRepository: DocumentTypeRepository? = null,
         zkSystemRepository: ZkSystemRepository? = null,
         expectedAudience: String? = null,
+        delegation: DelegationPolicy? = null,
     ): List<VerifiedPresentation> {
         val transactionDataMap = if (authorizationRequest.transactionData.isNotEmpty()) {
             val repo = documentTypeRepository
@@ -207,6 +214,7 @@ data class VpToken private constructor(
             dcqlQuery = authorizationRequest.dcqlQuery,
             vpFormatsSupported = authorizationRequest.clientMetadata?.vpFormatsSupported,
             expectedAudiences = derivedAudiences,
+            delegation = delegation,
         )
     }
 
@@ -222,6 +230,7 @@ data class VpToken private constructor(
         dcqlQuery: DcqlQuery,
         vpFormatsSupported: OpenID4VPVpFormatsSupported?,
         expectedAudiences: Set<String>?,
+        delegation: DelegationPolicy? = null,
     ): List<VerifiedPresentation> {
         require(expectedAudience == null || expectedAudiences == null) {
             "Specify at most one of expectedAudience or expectedAudiences"
@@ -265,6 +274,7 @@ data class VpToken private constructor(
                             allowedSdJwtAlgorithms = sdJwtFormat?.sdJwtAlgValues,
                             allowedKbJwtAlgorithms = sdJwtFormat?.kbJwtAlgValues,
                             expectedAudiences = expectedAudiences,
+                            delegation = delegation,
                         ) as JsonVerifiedPresentation
                         val matchesVct = sdJwtVerified.vct in credQueryData.vct ||
                             (documentTypeRepository != null &&
