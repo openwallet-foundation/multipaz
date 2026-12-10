@@ -49,12 +49,16 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
     private val characteristicsByUuid = mutableMapOf<UUID, CBMutableCharacteristic>()
     private var stateCharacteristic: CBMutableCharacteristic? = null
     private var server2ClientCharacteristic: CBMutableCharacteristic? = null
+    @Volatile
     private var connectedCentral: CBCentral? = null
     private var nextReadRequestId = 1
     private val pendingReadRequests = mutableMapOf<Int, CBATTRequest>()
     private var pendingNotifyPair: Pair<UUID, ByteArray>? = null
     private var publishedL2capPsm: Int? = null
+    @Volatile
     private var activeL2capChannel: CoreBluetoothL2capChannel? = null
+    @Volatile
+    private var sessionEnded = false
     @Volatile
     private var closed = false
 
@@ -73,10 +77,31 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
         ) {
             for (attRequest in didReceiveWriteRequests) {
                 attRequest as CBATTRequest
+                if (sessionEnded || activeL2capChannel != null) {
+                    Logger.w(TAG, "Ignoring write request after L2CAP connection or session end")
+                    continue
+                }
                 val charUuid = UUID.fromString(attRequest.characteristic.UUID.UUIDString)
                 val data = attRequest.value?.toByteArray() ?: byteArrayOf()
-                if (attRequest.characteristic == stateCharacteristic && connectedCentral == null) {
+                if (connectedCentral == null) {
+                    val isStartWrite = attRequest.characteristic == stateCharacteristic &&
+                        data.size == 1 &&
+                        data[0] == BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()
+                    if (!isStartWrite) {
+                        Logger.w(
+                            TAG,
+                            "Ignoring pre-Start write to $charUuid from ${attRequest.central.identifier.UUIDString}"
+                        )
+                        continue
+                    }
                     connectedCentral = attRequest.central
+                } else if (attRequest.central.identifier != connectedCentral?.identifier) {
+                    Logger.w(
+                        TAG,
+                        "Ignoring write from ${attRequest.central.identifier.UUIDString}; " +
+                            "session bound to ${connectedCentral?.identifier?.UUIDString}"
+                    )
+                    continue
                 }
                 val maxWriteLen = attRequest.central.maximumUpdateValueLength.toInt()
                 callback.onCharacteristicWriteRequest(
@@ -91,6 +116,17 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
             peripheral: CBPeripheralManager,
             didReceiveReadRequest: CBATTRequest
         ) {
+            if (sessionEnded ||
+                activeL2capChannel != null ||
+                (connectedCentral != null && didReceiveReadRequest.central.identifier != connectedCentral?.identifier)
+            ) {
+                Logger.w(
+                    TAG,
+                    "Ignoring read request from ${didReceiveReadRequest.central.identifier.UUIDString}"
+                )
+                peripheralManager.respondToRequest(didReceiveReadRequest, CBATTErrorRequestNotSupported)
+                return
+            }
             val requestId = nextReadRequestId++
             pendingReadRequests[requestId] = didReceiveReadRequest
             val charUuid = UUID.fromString(didReceiveReadRequest.characteristic.UUID.UUIDString)
@@ -116,6 +152,8 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
                 "Central ${central.identifier.UUIDString} unsubscribed from " +
                         didUnsubscribeFromCharacteristic.UUID.UUIDString
             )
+            connectedCentral = null
+            sessionEnded = true
             callback.onCentralDisconnected()
         }
 
@@ -153,7 +191,8 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
                 Logger.w(TAG, "peripheralManager didOpenL2CAPChannel error=$error")
             } else {
                 val channel = CoreBluetoothL2capChannel(didOpenL2CAPChannel)
-                if (closed) {
+                if (closed || sessionEnded || activeL2capChannel != null || connectedCentral != null) {
+                    Logger.w(TAG, "Ignoring late or duplicate L2CAP channel connection")
                     channel.close()
                     return
                 }
@@ -198,6 +237,10 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
         l2capCharacteristicUuid: UUID?,
         encodedL2capPsm: ByteArray?
     ) {
+        connectedCentral = null
+        sessionEnded = false
+        pendingReadRequests.clear()
+        pendingNotifyPair = null
         service = CBMutableService(
             type = CBUUID.UUIDWithString(serviceUuid.toString()),
             primary = true
@@ -286,10 +329,18 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
     override fun notifyCharacteristicChanged(uuid: UUID, value: ByteArray) {
         val characteristic = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
         CoroutineScope(Dispatchers.Main).launch {
+            if (closed || sessionEnded) {
+                return@launch
+            }
+            val central = connectedCentral
+            if (central == null) {
+                callback.onNotificationSent(uuid, IllegalStateException("connectedCentral is null"))
+                return@launch
+            }
             val wasSent = peripheralManager.updateValue(
                 value = value.toNSData(),
                 forCharacteristic = characteristic,
-                onSubscribedCentrals = null
+                onSubscribedCentrals = listOf(central)
             )
             if (wasSent) {
                 Logger.i(TAG, "Wrote to characteristic ${characteristic.UUID}")
@@ -306,6 +357,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
             return
         }
         closed = true
+        sessionEnded = true
         connectedCentral = null
         pendingReadRequests.clear()
         pendingNotifyPair = null

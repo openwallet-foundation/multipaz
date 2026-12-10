@@ -1,5 +1,6 @@
 package org.multipaz.mdoc.transport
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -413,7 +414,7 @@ class BleTransportTest {
         val manager = FakeBlePeripheralManager(
             publishedL2capPsm = 128,
             autoConnectGattClient = false,
-            autoConnectL2capClient = true
+            autoConnectL2capClient = false
         )
         val transport = BleTransportCentralMdocReader(
             role = MdocRole.MDOC_READER,
@@ -447,10 +448,18 @@ class BleTransportTest {
         assertEquals(testUuid, cm.uuid)
         assertEquals(128, cm.psm)
 
-        transport.open(senderKey)
+        val openJob = async(start = CoroutineStart.UNDISPATCHED) {
+            transport.open(senderKey)
+        }
+        // While waiting for a central to connect, Ident is readable with deriveBleIdent(senderKey).
+        assertContentEquals(senderIdent, manager.readIdentCharacteristic())
+
+        // Central connects via L2CAP; open() completes and subsequent GATT Ident reads are rejected.
+        manager.simulateL2capClientConnected()
+        openJob.await()
         assertEquals(MdocTransport.State.CONNECTED, transport.state.value)
         assertEquals(1, manager.advertiseServiceCalls)
-        assertContentEquals(senderIdent, manager.readIdentCharacteristic())
+        assertNull(manager.readIdentCharacteristic())
 
         val outgoing = byteArrayOf(9, 10)
         transport.sendMessage(outgoing)
@@ -1298,6 +1307,11 @@ class BleTransportTest {
             hal.halCallback.onCharacteristicReadRequest(requestId = 1, uuid = uuid)
             return hal.lastReadResponse
         }
+
+        /** Simulates a remote BLE central opening an L2CAP connection to this peripheral. */
+        fun simulateL2capClientConnected() {
+            hal.simulateL2capClientConnected()
+        }
     }
 
     /**
@@ -1369,13 +1383,17 @@ class BleTransportTest {
             halCallback.onServiceAdded(null)
         }
 
+        fun simulateL2capClientConnected() {
+            val channel = RecordingBleL2capChannel(sentMessages)
+            activeL2capChannel = channel
+            halCallback.onL2capClientConnected(channel)
+        }
+
         override fun startAdvertising(serviceUuid: UUID) {
             advertiseServiceCalls += 1
             halCallback.onAdvertisingStarted(null)
             if (autoConnectL2capClient) {
-                val channel = RecordingBleL2capChannel(sentMessages)
-                activeL2capChannel = channel
-                halCallback.onL2capClientConnected(channel)
+                simulateL2capClientConnected()
             } else if (autoConnectGattClient) {
                 halCallback.onCharacteristicWriteRequest(
                     uuid = checkNotNull(stateCharacteristicUuid),

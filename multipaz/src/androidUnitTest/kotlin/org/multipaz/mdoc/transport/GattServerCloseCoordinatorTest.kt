@@ -135,4 +135,32 @@ class GattServerCloseCoordinatorTest {
         coordinator.onMtuChanged(peerAddress)
         assertTrue(coordinator.onPeerDisconnected(peerAddress))
     }
+
+    @Test
+    fun unrelatedPeerMtuAndDisconnectDoNotClobberActiveReaderActivityState() = runTest {
+        val coordinator = GattServerCloseCoordinator<FakeGattServer>(
+            closeServer = {},
+            scope = this
+        )
+        val smartwatch = "AA:BB:CC:DD:EE:01"
+        val reader = "F7:31:41:60:19:BD"
+
+        // Reader negotiates MTU and performs GATT activity; smartwatch negotiates MTU without GATT
+        // activity and disconnects first. Reader's activity record must remain intact.
+        coordinator.onMtuChanged(reader)
+        coordinator.onGattOrL2capActivity(reader)
+        coordinator.onMtuChanged(smartwatch)
+
+        assertTrue(coordinator.onPeerDisconnected(smartwatch))
+        assertFalse(coordinator.onPeerDisconnected(reader))
+
+        // Reverse check: smartwatch had activity, reader negotiated MTU without activity -> reader
+        // disconnect must still trigger HandleMap poisoning detection.
+        coordinator.onMtuChanged(smartwatch)
+        coordinator.onGattOrL2capActivity(smartwatch)
+        coordinator.onMtuChanged(reader)
+
+        assertTrue(coordinator.onPeerDisconnected(reader))
+        assertFalse(coordinator.onPeerDisconnected(smartwatch))
+    }
 }

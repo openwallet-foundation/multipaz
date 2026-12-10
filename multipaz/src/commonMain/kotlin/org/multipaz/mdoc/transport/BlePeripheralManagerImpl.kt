@@ -284,6 +284,11 @@ internal class BlePeripheralManagerImpl(
         }
 
         override fun onCharacteristicReadRequest(requestId: Int, uuid: UUID) {
+            if (isClosed || l2capChannel != null) {
+                Logger.w(TAG, "Rejecting GATT characteristic read on $uuid while closed or using L2CAP")
+                hal.sendReadResponse(requestId, statusSuccess = false, value = byteArrayOf())
+                return
+            }
             if (uuid == identCharacteristicUuid) {
                 val ident = identValue
                 if (ident == null) {
@@ -308,6 +313,14 @@ internal class BlePeripheralManagerImpl(
             value: ByteArray,
             maxWriteSizeForCentral: Int?
         ) {
+            if (isClosed) {
+                return
+            }
+            if (l2capChannel != null) {
+                Logger.w(TAG, "Ignoring GATT write to $uuid after L2CAP connection was established")
+                addWarning(TransportWarning(TransportWarningCode.BLE_UNEXPECTED_CALLBACK))
+                return
+            }
             if (uuid == stateCharacteristicUuid) {
                 if (value contentEquals byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte())) {
                     if (!clientConnected || waitFor.value?.state == WaitState.STATE_CHARACTERISTIC_WRITTEN_OR_L2CAP_CLIENT) {
@@ -322,6 +335,10 @@ internal class BlePeripheralManagerImpl(
                         hal.closeL2capServer()
                         resumeWait(WaitState.STATE_CHARACTERISTIC_WRITTEN_OR_L2CAP_CLIENT)
                     }
+                } else if (!clientConnected) {
+                    Logger.w(TAG, "Ignoring pre-Start write ${value.toHex()} to state characteristic")
+                    addWarning(TransportWarning(TransportWarningCode.BLE_UNEXPECTED_CALLBACK))
+                    return
                 } else if (value contentEquals byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte())) {
                     Logger.i(TAG, "Received transport-specific termination message")
                     if (!incomingMessages.tryEnqueue(byteArrayOf()) && !isClosed) {
@@ -336,6 +353,11 @@ internal class BlePeripheralManagerImpl(
                     addWarning(TransportWarning(TransportWarningCode.BLE_UNEXPECTED_CALLBACK))
                 }
             } else if (uuid == client2ServerCharacteristicUuid) {
+                if (!clientConnected) {
+                    Logger.w(TAG, "Ignoring pre-Start write to Client2Server characteristic")
+                    addWarning(TransportWarning(TransportWarningCode.BLE_UNEXPECTED_CALLBACK))
+                    return
+                }
                 try {
                     handleIncomingData(value)
                 } catch (e: Exception) {

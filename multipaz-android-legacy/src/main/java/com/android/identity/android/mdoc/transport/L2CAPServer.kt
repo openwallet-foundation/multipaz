@@ -32,8 +32,12 @@ import java.util.concurrent.BlockingQueue
 import java.util.concurrent.LinkedTransferQueue
 import java.util.concurrent.TimeUnit
 
-internal class L2CAPServer(val listener: Listener) {
+internal class L2CAPServer(
+    val listener: Listener,
+    private val onPeerAccepted: () -> Boolean = { true },
+) {
 
+    @Volatile
     var inhibitCallbacks = false
     private var serverSocket: BluetoothServerSocket? = null
     private var socket: BluetoothSocket? = null
@@ -76,8 +80,9 @@ internal class L2CAPServer(val listener: Listener) {
     }
 
     private fun waitForConnectionThread() {
+        val accepted: BluetoothSocket
         try {
-            socket = serverSocket!!.accept()
+            accepted = serverSocket!!.accept()
             // Stop accepting new connections
             serverSocket!!.close()
             serverSocket = null
@@ -86,6 +91,18 @@ internal class L2CAPServer(val listener: Listener) {
             reportError(Error("Error getting connection from socket server for L2CAP", e))
             return
         }
+
+        if (inhibitCallbacks || !onPeerAccepted()) {
+            Logger.w(TAG, "Rejecting L2CAP connection because session is already bound or stopped")
+            try {
+                accepted.close()
+            } catch (e: IOException) {
+                Logger.w(TAG, "Error closing rejected L2CAP socket: " + e.message, e)
+            }
+            return
+        }
+
+        socket = accepted
 
         // Start writing thread
         writingThread = Thread { writeToSocket() }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.buildByteString
 import org.multipaz.crypto.Crypto
@@ -591,7 +592,16 @@ class BleManagerImplTest {
             peripheralManager.warnings.contains(TransportWarning(TransportWarningCode.BLE_UNEXPECTED_CALLBACK))
         )
 
-        // Malformed chunk on peripheral's Client2Server characteristic triggers onError
+        // Pre-Start malformed Client2Server write is ignored without failing the peripheral.
+        bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(c2sUuid, byteArrayOf(0x09, 0x01), null)
+        assertNull(peripheralError)
+
+        // Once the central starts the session (State=0x01), malformed Client2Server chunk triggers onError.
+        bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            stateUuid,
+            byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            null
+        )
         bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(c2sUuid, byteArrayOf(0x09, 0x01), null)
         assertNotNull(peripheralError)
 
@@ -901,6 +911,13 @@ class BleManagerImplTest {
         // Before any MTU callback or large write, maxCharacteristicSize defaults to 20 (MTU 23 - 3)
         assertEquals(20, peripheralManager.maxCharacteristicSize)
 
+        // Start session without an MTU callback before Client2Server chunks arrive
+        bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = stateUuid,
+            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            maxWriteSizeForCentral = null
+        )
+
         // A 512-byte continuation chunk (0x01 + 511 payload bytes) arrives on Client2Server
         val firstChunk = ByteArray(512) { if (it == 0) 0x01 else 0x42 }
         val finalChunk = ByteArray(100) { if (it == 0) 0x00 else 0x43 }
@@ -1109,8 +1126,8 @@ class BleManagerImplTest {
         peripheralManager.setCallbacks(onError = { peripheralError = it }, onClosed = {})
         peripheralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, l2capUuid, false)
 
-        // Connection 1 on peripheral: negotiates MTU 515, receives a partial continuation chunk,
-        // then disconnects BEFORE State = 0x01 is written.
+        // Connection 1 on peripheral: negotiates MTU 515, attempts a pre-Start Client2Server chunk
+        // (ignored), then disconnects BEFORE State = 0x01 is written.
         bridge.peripheralHal.halCallback.onMtuChanged(515)
         assertEquals(515, peripheralManager.negotiatedMtu)
         assertEquals(512, peripheralManager.maxCharacteristicSize)
@@ -1125,8 +1142,13 @@ class BleManagerImplTest {
         assertEquals(null, peripheralManager.negotiatedMtu)
         assertEquals(20, peripheralManager.maxCharacteristicSize)
 
-        // When Connection 2 sends a single final chunk (0x00, 0xCC), it must NOT include the stale
-        // 0xAA, 0xBB bytes from Connection 1.
+        // When Connection 2 starts (State=0x01) and sends a single final chunk (0x00, 0xCC), it must
+        // NOT include any stale bytes from Connection 1.
+        bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
+            uuid = stateUuid,
+            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            maxWriteSizeForCentral = null
+        )
         bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = c2sUuid,
             value = byteArrayOf(0x00, 0xCC.toByte()),
@@ -2191,6 +2213,118 @@ class BleManagerImplTest {
                 }
             }
             mdoc.close()
+        }
+    }
+
+    @Test
+    fun peripheralIgnoresPreStartAndPostL2capGattWrites() = runTest {
+        withContext(Dispatchers.Default) {
+            val stateUuid = UUID(1UL, 1UL)
+            val c2sUuid = UUID(1UL, 2UL)
+            val s2cUuid = UUID(1UL, 3UL)
+            val identUuid = UUID(1UL, 4UL)
+
+            // Case 1: Pre-Start writes (State=0x02, State=0x7F, valid and malformed Client2Server) are ignored.
+            val bridge1 = PairedBleHalBridge()
+            var error1: Throwable? = null
+            val manager1 = BlePeripheralManagerImpl(hal = bridge1.peripheralHal)
+            manager1.setCallbacks(onError = { error1 = it }, onClosed = {})
+            manager1.setUuids(stateUuid, c2sUuid, s2cUuid, identUuid, null, false)
+
+            bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = stateUuid,
+                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte()),
+                maxWriteSizeForCentral = null,
+            )
+            bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = stateUuid,
+                value = byteArrayOf(0x7F),
+                maxWriteSizeForCentral = null,
+            )
+            bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = byteArrayOf(0x00, 0x01),
+                maxWriteSizeForCentral = null,
+            )
+            bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = byteArrayOf(0x09, 0x01),
+                maxWriteSizeForCentral = null,
+            )
+
+            assertNull(error1)
+            assertNull(withTimeoutOrNull(20.milliseconds) { manager1.incomingMessages.receive() })
+            assertEquals(4, manager1.warnings.count { it.code == TransportWarningCode.BLE_UNEXPECTED_CALLBACK })
+
+            // Positive control: after State=0x01, Client2Server message is accepted normally.
+            bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = stateUuid,
+                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+                maxWriteSizeForCentral = null,
+            )
+            bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = byteArrayOf(0x00, 0x42),
+                maxWriteSizeForCentral = null,
+            )
+            assertContentEquals(byteArrayOf(0x42), withTimeout(5.seconds) { manager1.incomingMessages.receive() })
+            assertNull(error1)
+            manager1.close()
+
+            // Case 2: Once an L2CAP channel is connected, GATT writes and reads are rejected.
+            val bridge2 = PairedBleHalBridge()
+            var error2: Throwable? = null
+            val manager2 = BlePeripheralManagerImpl(hal = bridge2.peripheralHal)
+            manager2.setCallbacks(onError = { error2 = it }, onClosed = {})
+            manager2.setUuids(stateUuid, c2sUuid, s2cUuid, identUuid, null, true)
+            manager2.setESenderKeyBytes(eDeviceKey)
+
+            val c2p = Channel<ByteArray>(Channel.UNLIMITED)
+            val p2c = Channel<ByteArray>(Channel.UNLIMITED)
+            val peripheralChannel = InMemoryBleL2capChannel(incoming = c2p, outgoing = p2c)
+            bridge2.peripheralHal.halCallback.onL2capClientConnected(peripheralChannel)
+            assertTrue(manager2.usingL2cap)
+
+            bridge2.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = stateUuid,
+                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+                maxWriteSizeForCentral = null,
+            )
+            bridge2.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = stateUuid,
+                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte()),
+                maxWriteSizeForCentral = null,
+            )
+            bridge2.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = byteArrayOf(0x00, 0x11),
+                maxWriteSizeForCentral = null,
+            )
+            bridge2.peripheralHal.halCallback.onCharacteristicWriteRequest(
+                uuid = c2sUuid,
+                value = byteArrayOf(0x09, 0x11),
+                maxWriteSizeForCentral = null,
+            )
+            bridge2.peripheralHal.lastReadResponseStatusSuccess = null
+            bridge2.peripheralHal.halCallback.onCharacteristicReadRequest(requestId = 1, uuid = identUuid)
+
+            assertNull(error2)
+            assertEquals(false, bridge2.peripheralHal.lastReadResponseStatusSuccess)
+            assertNull(withTimeoutOrNull(20.milliseconds) { manager2.incomingMessages.receive() })
+            assertEquals(4, manager2.warnings.count { it.code == TransportWarningCode.BLE_UNEXPECTED_CALLBACK })
+
+            // Positive control: L2CAP messages still deliver normally.
+            val l2capPayload = byteArrayOf(0x55, 0x66, 0x77)
+            val frame = buildByteString {
+                appendUInt32(l2capPayload.size.toUInt())
+                appendByteArray(l2capPayload)
+            }.toByteArray()
+            c2p.send(frame)
+            assertContentEquals(l2capPayload, withTimeout(5.seconds) { manager2.incomingMessages.receive() })
+            assertNull(error2)
+
+            peripheralChannel.close()
+            manager2.close()
         }
     }
 }

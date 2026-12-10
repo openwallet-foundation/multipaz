@@ -75,16 +75,28 @@ internal class GattServerCloseCoordinator<S : Any>(
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
     private val fallbackTimeout: Duration = 5.seconds,
 ) {
-    companion object {
-        private const val TAG = "GattServerCloseCoordinator"
-    }
-
     private val lock = Any()
     private var activeServer: S? = null
     private var serviceAddInFlight = false
     private val deferredCloseJobs = mutableMapOf<S, Job>()
-    private var mtuNegotiatedPeerAddress: String? = null
-    private var gattOrL2capActivitySeenForConnection = false
+    private val mtuNegotiatedPeers = LinkedHashSet<String>()
+    private val activitySeenPeers = LinkedHashSet<String>()
+
+    companion object {
+        private const val TAG = "GattServerCloseCoordinator"
+        private const val MAX_TRACKED_PEERS = 64
+    }
+
+    private fun addBounded(set: MutableSet<String>, peerAddress: String) {
+        if (peerAddress !in set && set.size >= MAX_TRACKED_PEERS) {
+            val iterator = set.iterator()
+            if (iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            }
+        }
+        set.add(peerAddress)
+    }
 
     fun onAddServiceStarted(server: S) {
         synchronized(lock) {
@@ -148,8 +160,8 @@ internal class GattServerCloseCoordinator<S : Any>(
         synchronized(lock) {
             val server = activeServer ?: return
             activeServer = null
-            mtuNegotiatedPeerAddress = null
-            gattOrL2capActivitySeenForConnection = false
+            mtuNegotiatedPeers.clear()
+            activitySeenPeers.clear()
             if (serviceAddInFlight) {
                 serviceAddInFlight = false
                 serverToCloseImmediately = null
@@ -199,16 +211,17 @@ internal class GattServerCloseCoordinator<S : Any>(
 
     fun onMtuChanged(peerAddress: String) {
         synchronized(lock) {
-            if (mtuNegotiatedPeerAddress != peerAddress) {
-                gattOrL2capActivitySeenForConnection = false
-            }
-            mtuNegotiatedPeerAddress = peerAddress
+            addBounded(mtuNegotiatedPeers, peerAddress)
         }
     }
 
-    fun onGattOrL2capActivity() {
+    fun onGattOrL2capActivity(peerAddress: String? = null) {
         synchronized(lock) {
-            gattOrL2capActivitySeenForConnection = true
+            if (peerAddress != null) {
+                addBounded(activitySeenPeers, peerAddress)
+            } else {
+                activitySeenPeers.addAll(mtuNegotiatedPeers)
+            }
         }
     }
 
@@ -221,13 +234,9 @@ internal class GattServerCloseCoordinator<S : Any>(
      */
     fun onPeerDisconnected(peerAddress: String): Boolean {
         val suspectedHandleMapPoisoning = synchronized(lock) {
-            val noActivityAfterMtu = mtuNegotiatedPeerAddress == peerAddress &&
-                !gattOrL2capActivitySeenForConnection
-            if (mtuNegotiatedPeerAddress == peerAddress) {
-                mtuNegotiatedPeerAddress = null
-            }
-            gattOrL2capActivitySeenForConnection = false
-            noActivityAfterMtu
+            val hadMtu = mtuNegotiatedPeers.remove(peerAddress)
+            val hadActivity = activitySeenPeers.remove(peerAddress)
+            hadMtu && !hadActivity
         }
         if (suspectedHandleMapPoisoning) {
             Logger.w(
@@ -240,6 +249,278 @@ internal class GattServerCloseCoordinator<S : Any>(
             )
         }
         return suspectedHandleMapPoisoning
+    }
+}
+
+/**
+ * Manages GATT server peer binding, per-peer ATT MTU buffering, and peer isolation for
+ * [BlePeripheralHalAndroid].
+ *
+ * On Android, `BluetoothGattServerCallback` delivers `onConnectionStateChange`, `onMtuChanged`, and
+ * attribute callbacks for any BLE device connected to the host (such as an already-paired smartwatch
+ * or earbuds), not only the mdoc reader engaging this service. This session helper binds
+ * [connectedPeer] exclusively when a peer writes [BleTransportConstants.STATE_CHARACTERISTIC_START]
+ * (`0x01`) to the State characteristic or connects via L2CAP, buffers ATT MTU per peer address until
+ * session binding, and rejects/ignores requests and notifications from unrelated peers.
+ */
+internal class AndroidBlePeripheralGattSession<D : Any>(
+    private val addressOf: (D) -> String,
+    private val sendResponse: (peer: D, requestId: Int, status: Int, value: ByteArray?) -> Unit,
+    private val onMtuChangedCallback: (mtu: Int) -> Unit,
+    private val onCharacteristicReadRequestCallback: (requestId: Int, uuid: UUID) -> Unit,
+    private val onCharacteristicWriteRequestCallback: (uuid: UUID, value: ByteArray) -> Unit,
+    private val onNotificationSentCallback: (error: Throwable?) -> Unit,
+    private val onCentralDisconnectedCallback: () -> Unit,
+    private val onPeerMtuForCloseCoordinator: (peerAddress: String) -> Unit = {},
+    private val onPeerActivityForCloseCoordinator: (peerAddress: String) -> Unit = {},
+    private val onPeerDisconnectedForCloseCoordinator: (peerAddress: String) -> Unit = {},
+) {
+    companion object {
+        private const val TAG = "AndroidBlePeripheralGattSession"
+        private const val MAX_TRACKED_PEERS = 64
+        private const val MAX_PENDING_READS = 64
+    }
+
+    private val lock = Any()
+    private var stateCharacteristicUuid: UUID? = null
+    private var boundPeer: D? = null
+    private var boundPeerAddress: String? = null
+    private var boundViaL2cap: Boolean = false
+    private var sessionEnded: Boolean = false
+    private val mtuByPeerAddress = LinkedHashMap<String, Int>()
+    private val pendingReadDevices = LinkedHashMap<Int, D>()
+
+    val connectedPeer: D?
+        get() = synchronized(lock) { boundPeer }
+
+    fun reset(stateCharacteristicUuid: UUID? = null) {
+        synchronized(lock) {
+            this.stateCharacteristicUuid = stateCharacteristicUuid
+            boundPeer = null
+            boundPeerAddress = null
+            boundViaL2cap = false
+            sessionEnded = false
+            mtuByPeerAddress.clear()
+            pendingReadDevices.clear()
+        }
+    }
+
+    fun onConnectionStateChange(peer: D, status: Int, newState: Int) {
+        if (newState == BluetoothProfile.STATE_CONNECTED) {
+            // Do not bind on link-level STATE_CONNECTED; already-connected BLE devices (watches,
+            // earbuds, etc.) are reported immediately when openGattServer() is called.
+            return
+        }
+        if (newState != BluetoothProfile.STATE_DISCONNECTED) {
+            return
+        }
+        val peerAddress = addressOf(peer)
+        onPeerDisconnectedForCloseCoordinator(peerAddress)
+        val wasBoundPeer: Boolean
+        synchronized(lock) {
+            mtuByPeerAddress.remove(peerAddress)
+            val iterator = pendingReadDevices.entries.iterator()
+            while (iterator.hasNext()) {
+                if (addressOf(iterator.next().value) == peerAddress) {
+                    iterator.remove()
+                }
+            }
+            if (boundPeerAddress == peerAddress) {
+                boundPeer = null
+                boundPeerAddress = null
+                boundViaL2cap = false
+                sessionEnded = true
+                wasBoundPeer = true
+            } else {
+                wasBoundPeer = false
+            }
+        }
+        if (wasBoundPeer) {
+            Logger.i(TAG, "Central $peerAddress disconnected")
+            onCentralDisconnectedCallback()
+        }
+    }
+
+    fun onMtuChanged(peer: D, mtu: Int) {
+        val peerAddress = addressOf(peer)
+        onPeerMtuForCloseCoordinator(peerAddress)
+        val shouldNotify = synchronized(lock) {
+            if (peerAddress !in mtuByPeerAddress && mtuByPeerAddress.size >= MAX_TRACKED_PEERS) {
+                val firstKey = mtuByPeerAddress.keys.firstOrNull()
+                if (firstKey != null) {
+                    mtuByPeerAddress.remove(firstKey)
+                }
+            }
+            mtuByPeerAddress[peerAddress] = mtu
+            !sessionEnded && !boundViaL2cap && boundPeerAddress == peerAddress
+        }
+        if (shouldNotify) {
+            onMtuChangedCallback(mtu)
+        }
+    }
+
+    fun onCharacteristicReadRequest(peer: D, requestId: Int, characteristicUuid: UUID) {
+        val peerAddress = addressOf(peer)
+        onPeerActivityForCloseCoordinator(peerAddress)
+        var rejectedReason: String? = null
+        synchronized(lock) {
+            when {
+                sessionEnded -> {
+                    rejectedReason =
+                        "Ignoring characteristic read from $peerAddress after bound central disconnected"
+                }
+                boundViaL2cap -> {
+                    rejectedReason =
+                        "Ignoring characteristic read from $peerAddress after L2CAP connection was established"
+                }
+                boundPeerAddress != null && boundPeerAddress != peerAddress -> {
+                    rejectedReason =
+                        "Ignoring characteristic read from $peerAddress; session bound to $boundPeerAddress"
+                }
+                else -> {
+                    if (requestId !in pendingReadDevices && pendingReadDevices.size >= MAX_PENDING_READS) {
+                        val firstKey = pendingReadDevices.keys.firstOrNull()
+                        if (firstKey != null) {
+                            pendingReadDevices.remove(firstKey)
+                        }
+                    }
+                    pendingReadDevices[requestId] = peer
+                }
+            }
+        }
+        if (rejectedReason != null) {
+            Logger.w(TAG, rejectedReason!!)
+            sendResponse(peer, requestId, BluetoothGatt.GATT_FAILURE, null)
+        } else {
+            onCharacteristicReadRequestCallback(requestId, characteristicUuid)
+        }
+    }
+
+    fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteArray) {
+        val peer = synchronized(lock) {
+            pendingReadDevices.remove(requestId)
+        } ?: return
+        sendResponse(
+            peer,
+            requestId,
+            if (statusSuccess) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE,
+            value
+        )
+    }
+
+    fun onDescriptorWriteRequest(peer: D, requestId: Int, responseNeeded: Boolean) {
+        val peerAddress = addressOf(peer)
+        onPeerActivityForCloseCoordinator(peerAddress)
+        val rejectedReason = synchronized(lock) {
+            when {
+                sessionEnded ->
+                    "Ignoring descriptor write from $peerAddress after bound central disconnected"
+                boundViaL2cap ->
+                    "Ignoring descriptor write from $peerAddress after L2CAP connection was established"
+                boundPeerAddress != null && boundPeerAddress != peerAddress ->
+                    "Ignoring descriptor write from $peerAddress; session bound to $boundPeerAddress"
+                else -> null
+            }
+        }
+        if (rejectedReason != null) {
+            Logger.w(TAG, rejectedReason)
+            if (responseNeeded) {
+                sendResponse(peer, requestId, BluetoothGatt.GATT_FAILURE, null)
+            }
+        } else if (responseNeeded) {
+            sendResponse(peer, requestId, BluetoothGatt.GATT_SUCCESS, null)
+        }
+    }
+
+    fun onCharacteristicWriteRequest(
+        peer: D,
+        requestId: Int,
+        characteristicUuid: UUID,
+        responseNeeded: Boolean,
+        value: ByteArray,
+    ) {
+        val peerAddress = addressOf(peer)
+        onPeerActivityForCloseCoordinator(peerAddress)
+        var rejectedReason: String? = null
+        var cachedMtu: Int? = null
+        synchronized(lock) {
+            when {
+                sessionEnded -> {
+                    rejectedReason =
+                        "Ignoring characteristic write from $peerAddress after bound central disconnected"
+                }
+                boundViaL2cap -> {
+                    rejectedReason =
+                        "Ignoring characteristic write from $peerAddress after L2CAP connection was established"
+                }
+                boundPeerAddress == null -> {
+                    val isStartWrite = characteristicUuid == stateCharacteristicUuid &&
+                        value.size == 1 &&
+                        value[0] == BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()
+                    if (isStartWrite) {
+                        boundPeer = peer
+                        boundPeerAddress = peerAddress
+                        boundViaL2cap = false
+                        cachedMtu = mtuByPeerAddress[peerAddress]
+                    } else {
+                        rejectedReason =
+                            "Ignoring pre-Start characteristic write to $characteristicUuid from $peerAddress"
+                    }
+                }
+                boundPeerAddress != peerAddress -> {
+                    rejectedReason =
+                        "Ignoring characteristic write from $peerAddress; session bound to $boundPeerAddress"
+                }
+            }
+        }
+        if (rejectedReason != null) {
+            Logger.w(TAG, rejectedReason!!)
+            if (responseNeeded) {
+                sendResponse(peer, requestId, BluetoothGatt.GATT_FAILURE, null)
+            }
+            return
+        }
+        if (responseNeeded) {
+            sendResponse(peer, requestId, BluetoothGatt.GATT_SUCCESS, null)
+        }
+        if (cachedMtu != null) {
+            onMtuChangedCallback(cachedMtu!!)
+        }
+        onCharacteristicWriteRequestCallback(characteristicUuid, value)
+    }
+
+    fun onNotificationSent(peer: D, status: Int) {
+        val peerAddress = addressOf(peer)
+        val isBoundPeer = synchronized(lock) {
+            !sessionEnded && !boundViaL2cap && boundPeerAddress == peerAddress
+        }
+        if (!isBoundPeer) {
+            Logger.w(TAG, "Ignoring onNotificationSent from unbound peer $peerAddress")
+            return
+        }
+        if (status != BluetoothGatt.GATT_SUCCESS) {
+            onNotificationSentCallback(
+                IllegalStateException("onNotificationSent: Expected GATT_SUCCESS but got $status")
+            )
+        } else {
+            onNotificationSentCallback(null)
+        }
+    }
+
+    fun bindL2capPeer(peer: D?): Boolean {
+        if (peer != null) {
+            onPeerActivityForCloseCoordinator(addressOf(peer))
+        }
+        return synchronized(lock) {
+            if (sessionEnded || boundPeer != null || boundViaL2cap) {
+                false
+            } else {
+                boundPeer = peer
+                boundPeerAddress = peer?.let(addressOf)
+                boundViaL2cap = true
+                true
+            }
+        }
     }
 }
 
@@ -260,9 +541,36 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
     )
     private val characteristicsByUuid = mutableMapOf<UUID, BluetoothGattCharacteristic>()
     private var advertiser: BluetoothLeAdvertiser? = null
-    @Volatile
-    private var connectedDevice: BluetoothDevice? = null
-    private val pendingReadDevices = mutableMapOf<Int, BluetoothDevice>()
+    private val gattSession = AndroidBlePeripheralGattSession<BluetoothDevice>(
+        addressOf = { it.address },
+        sendResponse = { peer, requestId, status, value ->
+            gattServer?.sendResponse(peer, requestId, status, 0, value)
+        },
+        onMtuChangedCallback = { mtu -> callback.onMtuChanged(mtu) },
+        onCharacteristicReadRequestCallback = { requestId, uuid ->
+            callback.onCharacteristicReadRequest(requestId, uuid)
+        },
+        onCharacteristicWriteRequestCallback = { uuid, value ->
+            callback.onCharacteristicWriteRequest(
+                uuid = uuid,
+                value = value,
+                maxWriteSizeForCentral = null
+            )
+        },
+        onNotificationSentCallback = { error ->
+            callback.onNotificationSent(UUID(0UL, 0UL), error)
+        },
+        onCentralDisconnectedCallback = { callback.onCentralDisconnected() },
+        onPeerMtuForCloseCoordinator = { peerAddress ->
+            gattServerCloseCoordinator.onMtuChanged(peerAddress)
+        },
+        onPeerActivityForCloseCoordinator = { peerAddress ->
+            gattServerCloseCoordinator.onGattOrL2capActivity(peerAddress)
+        },
+        onPeerDisconnectedForCloseCoordinator = { peerAddress ->
+            gattServerCloseCoordinator.onPeerDisconnected(peerAddress)
+        },
+    )
     private var l2capServerSocket: BluetoothServerSocket? = null
     private var l2capSocket: BluetoothSocket? = null
     @Volatile
@@ -302,18 +610,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             Logger.d(TAG, "onConnectionStateChange: ${device.address} $status + $newState")
             val srv = server ?: return
             if (srv !== gattServer) return
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                if (connectedDevice == null) {
-                    connectedDevice = device
-                }
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                gattServerCloseCoordinator.onPeerDisconnected(device.address)
-                if (device.address == connectedDevice?.address) {
-                    connectedDevice = null
-                    Logger.i(TAG, "Central ${device.address} disconnected")
-                    callback.onCentralDisconnected()
-                }
-            }
+            gattSession.onConnectionStateChange(device, status, newState)
         }
 
         override fun onCharacteristicReadRequest(
@@ -325,12 +622,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             Logger.d(TAG, "onCharacteristicReadRequest: ${device.address} $requestId $offset ${characteristic.uuid}")
             val srv = server ?: return
             if (srv !== gattServer) return
-            if (connectedDevice == null) {
-                connectedDevice = device
-            }
-            gattServerCloseCoordinator.onGattOrL2capActivity()
-            pendingReadDevices[requestId] = device
-            callback.onCharacteristicReadRequest(requestId, UUID.fromJavaUuid(characteristic.uuid))
+            gattSession.onCharacteristicReadRequest(device, requestId, UUID.fromJavaUuid(characteristic.uuid))
         }
 
         override fun onCharacteristicWriteRequest(
@@ -350,23 +642,12 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             )
             val srv = server ?: return
             if (srv !== gattServer) return
-            gattServerCloseCoordinator.onGattOrL2capActivity()
-            if (responseNeeded) {
-                srv.sendResponse(
-                    device,
-                    requestId,
-                    BluetoothGatt.GATT_SUCCESS,
-                    0,
-                    null
-                )
-            }
-            if (connectedDevice == null) {
-                connectedDevice = device
-            }
-            callback.onCharacteristicWriteRequest(
-                uuid = UUID.fromJavaUuid(characteristic.uuid),
-                value = bytes,
-                maxWriteSizeForCentral = null
+            gattSession.onCharacteristicWriteRequest(
+                peer = device,
+                requestId = requestId,
+                characteristicUuid = UUID.fromJavaUuid(characteristic.uuid),
+                responseNeeded = responseNeeded,
+                value = bytes
             )
         }
 
@@ -389,44 +670,21 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             }
             val srv = server ?: return
             if (srv !== gattServer) return
-            if (connectedDevice == null) {
-                connectedDevice = device
-            }
-            gattServerCloseCoordinator.onGattOrL2capActivity()
-            if (responseNeeded) {
-                srv.sendResponse(
-                    device,
-                    requestId,
-                    BluetoothGatt.GATT_SUCCESS,
-                    0,
-                    null
-                )
-            }
+            gattSession.onDescriptorWriteRequest(device, requestId, responseNeeded)
         }
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
             Logger.d(TAG, "Negotiated MTU $mtu for ${device.address}")
             val srv = server ?: return
             if (srv !== gattServer) return
-            if (connectedDevice == null) {
-                connectedDevice = device
-            }
-            gattServerCloseCoordinator.onMtuChanged(device.address)
-            callback.onMtuChanged(mtu)
+            gattSession.onMtuChanged(device, mtu)
         }
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
             Logger.d(TAG, "onNotificationSent $status for ${device.address}")
             val srv = server ?: return
             if (srv !== gattServer) return
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                callback.onNotificationSent(
-                    UUID(0UL, 0UL),
-                    IllegalStateException("onNotificationSent: Expected GATT_SUCCESS but got $status")
-                )
-            } else {
-                callback.onNotificationSent(UUID(0UL, 0UL), null)
-            }
+            gattSession.onNotificationSent(device, status)
         }
     }
 
@@ -475,9 +733,16 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
                 }
                 return
             }
-            gattServerCloseCoordinator.onGattOrL2capActivity()
+            if (!gattSession.bindL2capPeer(socket.remoteDevice)) {
+                Logger.w(TAG, "Ignoring L2CAP connection from ${socket.remoteDevice?.address}; session already bound")
+                try {
+                    socket.close()
+                } catch (e: IOException) {
+                    Logger.w(TAG, "Error closing rejected L2CAP socket", e)
+                }
+                return
+            }
             l2capSocket = socket
-            connectedDevice = socket.remoteDevice
             try {
                 serverSocket.close()
             } catch (_: Exception) {
@@ -542,6 +807,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
         gattServerCloseCoordinator.releaseActiveServer()
         gattServer = null
         service = null
+        gattSession.reset(stateCharacteristicUuid = stateCharacteristicUuid)
 
         val perServerCallback = PerServerGattCallback()
         val newServer = bluetoothManager.openGattServer(applicationContext, perServerCallback)
@@ -626,19 +892,12 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
     }
 
     override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteArray) {
-        val device = pendingReadDevices.remove(requestId) ?: connectedDevice ?: return
-        gattServer?.sendResponse(
-            device,
-            requestId,
-            if (statusSuccess) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE,
-            0,
-            value
-        )
+        gattSession.sendReadResponse(requestId, statusSuccess, value)
     }
 
     override fun notifyCharacteristicChanged(uuid: UUID, value: ByteArray) {
         val gServer = checkNotNull(gattServer) { "gattServer is null" }
-        val device = checkNotNull(connectedDevice) { "connectedDevice is null" }
+        val device = checkNotNull(gattSession.connectedPeer) { "connectedDevice is null" }
         val characteristic = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -668,8 +927,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
         }
         closed = true
         Logger.d(TAG, "close()")
-        connectedDevice = null
-        pendingReadDevices.clear()
+        gattSession.reset(null)
         advertiser?.stopAdvertising(advertiseCallback)
         advertiser = null
         // Release the BluetoothGattServer via GattServerCloseCoordinator:
