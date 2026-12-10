@@ -34,19 +34,18 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "Iso18013ReaderQrPresentment"
-private const val READER_QR_SCHEME_PREFIX = "mdoc:"
 
 /**
  * Performs holder-side proximity presentment using ISO/IEC 18013-5 Second Edition **Reader QR**
  * engagement (clauses 9.7 and 12.2.4).
  *
- * This parses the scanned `mdoc:<base64url(ReaderEngagement)>` [uri], validates that the reader's
+ * This parses the scanned `mdocreader:<base64url(ReaderEngagement)>` [uri], validates that the reader's
  * ephemeral key curve is in [supportedCurves], selects a BLE connection method according to
  * [preferredConnectionMethodOrder] and [bleDirectL2capEnabled], opens the BLE transport, transmits
  * the initial unencrypted `{"deviceEngagementBytes": #6.24(bstr .cbor DeviceEngagement)}` message,
  * and completes the encrypted presentment session.
  *
- * @param uri the scanned Reader QR URI (`"mdoc:"` followed by base64url-without-padding `ReaderEngagement` CBOR).
+ * @param uri the scanned Reader QR URI (`"mdocreader:"` followed by base64url-without-padding `ReaderEngagement` CBOR).
  * @param source the source of truth for documents to present.
  * @param transportFactory factory used to construct the selected BLE [MdocTransport].
  * @param options options passed to [transportFactory].
@@ -120,10 +119,13 @@ suspend fun Iso18013ReaderQrPresentment(
     var enteredPresentment = false
 
     try {
-        require(uri.startsWith(READER_QR_SCHEME_PREFIX) && !uri.startsWith("mdoc://")) {
-            "Invalid Reader QR URI: must start with 'mdoc:' without '//'"
+        require(
+            uri.startsWith(ReaderEngagement.QR_URI_PREFIX) &&
+                !uri.startsWith("${ReaderEngagement.QR_URI_PREFIX}//")
+        ) {
+            "Invalid Reader QR URI: must start with '${ReaderEngagement.QR_URI_PREFIX}' without '//'"
         }
-        val encodedPayload = uri.substring(READER_QR_SCHEME_PREFIX.length)
+        val encodedPayload = uri.substring(ReaderEngagement.QR_URI_PREFIX.length)
         require(encodedPayload.isNotEmpty()) {
             "Invalid Reader QR URI: empty payload"
         }

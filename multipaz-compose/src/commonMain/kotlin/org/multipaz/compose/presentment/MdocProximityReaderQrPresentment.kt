@@ -19,6 +19,7 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.document.Document
 import org.multipaz.mdoc.engagement.Capability
+import org.multipaz.mdoc.engagement.ReaderEngagement
 import org.multipaz.mdoc.transport.MdocTransportFactory
 import org.multipaz.presentment.Iso18013ReaderQrPresentment
 import org.multipaz.presentment.PresentmentSource
@@ -45,8 +46,8 @@ private enum class ReaderQrState {
  * @param prepareSettings a composable to show UI to start scanning a Reader QR code, calling
  *   `scanQrCode` with [MdocProximityReaderQrSettings] when initiated.
  * @param scanQrCode a composable which scans a Reader QR code and passes candidate URIs to
- *   `onQrCodeScanned`, which returns `true` if the URI is an `mdoc:` Reader QR URI and presentment
- *   has begun, or `false` to continue scanning.
+ *   `onQrCodeScanned`, which returns `true` if the URI is an `mdocreader:` Reader QR URI and
+ *   presentment has begun, or `false` to continue scanning.
  * @param showTransacting a composable which will be shown while connecting and transacting with the reader.
  * @param showCompleted a composable which will be shown when the transaction is complete.
  * @param preselectedDocuments a list of documents the user may have preselected or the empty list.
@@ -75,7 +76,9 @@ expect fun MdocProximityReaderQrPresentment(
 )
 
 internal fun isCandidateReaderQrUri(uri: String): Boolean =
-    uri.startsWith("mdoc:") && !uri.startsWith("mdoc://") && uri.length > "mdoc:".length
+    uri.startsWith(ReaderEngagement.QR_URI_PREFIX) &&
+        !uri.startsWith("${ReaderEngagement.QR_URI_PREFIX}//") &&
+        uri.length > ReaderEngagement.QR_URI_PREFIX.length
 
 @Composable
 internal fun MdocProximityReaderQrPresentmentDefault(

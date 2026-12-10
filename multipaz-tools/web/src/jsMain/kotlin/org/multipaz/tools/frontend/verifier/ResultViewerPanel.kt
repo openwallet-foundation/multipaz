@@ -22,6 +22,8 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.documenttype.DocumentAttributeType
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.mdoc.devicesigned.DeviceAuth
+import org.multipaz.mdoc.engagement.DeviceEngagement
+import org.multipaz.mdoc.engagement.ReaderEngagement
 import org.multipaz.mdoc.response.DeviceResponse
 import org.multipaz.mdoc.response.EncryptedDocuments
 import org.multipaz.mdoc.response.EncryptedDocumentsPlaintext
@@ -1823,14 +1825,20 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         maxHeight = 280.px
                     }
                 }
-                if (res.readerEngagementUri.contains("://") || res.readerEngagementUri.startsWith("mdoc:")) {
+                if (
+                    res.readerEngagementUri.contains("://") ||
+                    res.readerEngagementUri.startsWith(ReaderEngagement.QR_URI_PREFIX) ||
+                    res.readerEngagementUri.startsWith(DeviceEngagement.QR_URI_PREFIX)
+                ) {
                     val isDeviceQr = res.transport == VerifierTransport.PROXIMITY_BLE_DEVICE_QR
                     val diagTitle = if (isDeviceQr) "DeviceEngagement CBOR" else "ReaderEngagement CBOR"
                     val reText = try {
-                        val b64Payload = if (res.readerEngagementUri.contains("://")) {
-                            res.readerEngagementUri.substringAfter("://")
-                        } else {
-                            res.readerEngagementUri.removePrefix("mdoc:")
+                        val b64Payload = when {
+                            res.readerEngagementUri.contains("://") ->
+                                res.readerEngagementUri.substringAfter("://")
+                            res.readerEngagementUri.startsWith(ReaderEngagement.QR_URI_PREFIX) ->
+                                res.readerEngagementUri.removePrefix(ReaderEngagement.QR_URI_PREFIX)
+                            else -> res.readerEngagementUri.removePrefix(DeviceEngagement.QR_URI_PREFIX)
                         }
                         val rawBytes = b64Payload.fromBase64Url()
                         Cdn.encode(Cbor.decode(rawBytes), CdnGeneratorOptions.Pretty)

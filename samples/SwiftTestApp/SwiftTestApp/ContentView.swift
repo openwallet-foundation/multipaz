@@ -9,68 +9,93 @@ struct ContentView: View {
     @State private var provisioningIsActive: Bool = false
 
     var body: some View {
-        
-        NavigationStack(path: $viewModel.path) {
-            VStack {
-                if (viewModel.isLoading) {
-                    VStack {
-                        ProgressView()
+        ZStack {
+            NavigationStack(path: $viewModel.path) {
+                VStack {
+                    if (viewModel.isLoading) {
+                        VStack {
+                            ProgressView()
+                        }
+                    } else {
+                        StartScreen()
                     }
-                } else {
-                    StartScreen()
                 }
-            }
-            .navigationDestination(for: Destination.self) { destination in
-                PromptDialogs(promptModel: viewModel.promptModel)
-                switch destination {
-                case .startScreen: StartScreen()
-                case .aboutScreen: AboutScreen()
-                case .documentStoreScreen: DocumentStoreScreen()
-                case .documentScreen(let documentId): DocumentScreen(documentId: documentId)
-                case .verticalCardListScreen(let focusedDocumentId, let animateListTransitions):
-                    VerticalCardListScreen(focusedDocumentId: focusedDocumentId, animateListTransitions: animateListTransitions)
-                case .credentialScreen(documentId: let documentId, credentialId: let credentialId):
-                    CredentialScreen(documentId: documentId, credentialId: credentialId)
-                case .claimsScreen(documentId: let documentId, credentialId: let credentialId):
-                    ClaimsScreen(documentId: documentId, credentialId: credentialId)
-                case .consentPromptScreen: ConsentPromptScreen()
-                case .passphrasePromptScreen: PassphrasePromptScreen()
-                case .faceMatcherPromptScreen: FaceMatcherPromptScreen()
-                case .iso18013ProximityPresentmentScreen: Iso18013ProximityPresentmentScreen()
-                case .certificateViewerScreen(let certificates): CertificateViewerScreen(certificates: certificates)
-                case .certificateExamplesScreen: CertificateExamplesScreen()
-                case .floatingItemListScreen: FloatingItemListScreen()
-                case .fakeIssuerApprovalScreen(let capturedImages): FakeIssuerApprovalScreen(capturedImages: capturedImages)
-                }
-            }
-            .sheet(
-                isPresented: $provisioningIsActive,
-                onDismiss: {
-                    print("Canceling provisioning")
-                    viewModel.provisioningModel.cancel()
-                }
-            ) {
-                NavigationStack {
-                    VStack {
-                        ProvisioningView(
-                            provisioningModel: viewModel.provisioningModel,
-                            waitForRedirectLinkInvocation: { state in
-                                return await viewModel.provisioningSupport.waitForAppLinkInvocation(state: state)
-                            }
-                        )
+                .navigationDestination(for: Destination.self) { destination in
+                    switch destination {
+                    case .startScreen: StartScreen()
+                    case .aboutScreen: AboutScreen()
+                    case .documentStoreScreen: DocumentStoreScreen()
+                    case .documentScreen(let documentId): DocumentScreen(documentId: documentId)
+                    case .verticalCardListScreen(let focusedDocumentId, let animateListTransitions):
+                        VerticalCardListScreen(focusedDocumentId: focusedDocumentId, animateListTransitions: animateListTransitions)
+                    case .credentialScreen(documentId: let documentId, credentialId: let credentialId):
+                        CredentialScreen(documentId: documentId, credentialId: credentialId)
+                    case .claimsScreen(documentId: let documentId, credentialId: let credentialId):
+                        ClaimsScreen(documentId: documentId, credentialId: credentialId)
+                    case .consentPromptScreen: ConsentPromptScreen()
+                    case .passphrasePromptScreen: PassphrasePromptScreen()
+                    case .faceMatcherPromptScreen: FaceMatcherPromptScreen()
+                    case .iso18013ProximityPresentmentScreen: Iso18013ProximityPresentmentScreen()
+                    case .certificateViewerScreen(let certificates): CertificateViewerScreen(certificates: certificates)
+                    case .certificateExamplesScreen: CertificateExamplesScreen()
+                    case .floatingItemListScreen: FloatingItemListScreen()
+                    case .fakeIssuerApprovalScreen(let capturedImages): FakeIssuerApprovalScreen(capturedImages: capturedImages)
                     }
-                    .navigationTitle("Provisioning")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                viewModel.provisioningModel.cancel()
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.gray)
+                }
+                .sheet(
+                    isPresented: $provisioningIsActive,
+                    onDismiss: {
+                        print("Canceling provisioning")
+                        viewModel.provisioningModel.cancel()
+                    }
+                ) {
+                    NavigationStack {
+                        VStack {
+                            ProvisioningView(
+                                provisioningModel: viewModel.provisioningModel,
+                                waitForRedirectLinkInvocation: { state in
+                                    return await viewModel.provisioningSupport.waitForAppLinkInvocation(state: state)
+                                }
+                            )
+                        }
+                        .navigationTitle("Provisioning")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button {
+                                    viewModel.provisioningModel.cancel()
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.gray)
+                                }
                             }
                         }
                     }
+                }
+            }
+            PromptDialogs(promptModel: viewModel.promptModel)
+            if viewModel.isReaderQrTransacting || viewModel.readerQrStatusMessage != nil {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 12) {
+                        if viewModel.isReaderQrTransacting {
+                            ProgressView()
+                        }
+                        if let message = viewModel.readerQrStatusMessage {
+                            Text(message)
+                                .font(.subheadline)
+                        }
+                        if viewModel.isReaderQrTransacting {
+                            Button("Cancel") {
+                                viewModel.cancelReaderQrPresentment()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding()
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .shadow(radius: 8)
+                    .padding()
                 }
             }
         }
@@ -110,6 +135,8 @@ struct ContentView: View {
                         origin: nil
                     )
                 }
+            } else if url.absoluteString.hasPrefix(ReaderEngagement.companion.QR_URI_PREFIX) {
+                viewModel.handleReaderQrUri(url.absoluteString)
             } else {
                 print("Unhandled URL \(url)")
             }

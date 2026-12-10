@@ -73,6 +73,12 @@ class ViewModel {
     var bleUseL2CAP: Bool = false
     var bleExportPeripheralAddress: Bool = true
     var bleUsePeripheralAddress: Bool = true
+    var isReaderQrTransacting: Bool = false
+    var readerQrStatusMessage: String? = nil
+
+    private var pendingReaderQrUri: String? = nil
+    private var readerQrTask: Task<Void, Never>? = nil
+    private var readerQrStatusClearTask: Task<Void, Never>? = nil
 
     let promptModel = Platform.shared.promptModel
     
@@ -331,6 +337,107 @@ class ViewModel {
         )
     
         isLoading = false
+        if let pendingUri = pendingReaderQrUri {
+            pendingReaderQrUri = nil
+            startReaderQrPresentment(uri: pendingUri)
+        }
+    }
+
+    func handleReaderQrUri(_ uri: String) {
+        let prefix = ReaderEngagement.companion.QR_URI_PREFIX
+        guard uri.hasPrefix(prefix),
+              !uri.hasPrefix("\(prefix)//"),
+              uri.count > prefix.count else {
+            Logger.shared.w(tag: "ViewModel", msg: "Ignoring invalid Reader QR URI: \(uri)")
+            return
+        }
+        if isLoading {
+            pendingReaderQrUri = uri
+            return
+        }
+        startReaderQrPresentment(uri: uri)
+    }
+
+    func cancelReaderQrPresentment() {
+        readerQrTask?.cancel()
+        readerQrTask = nil
+        readerQrStatusClearTask?.cancel()
+        readerQrStatusClearTask = nil
+        isReaderQrTransacting = false
+        readerQrStatusMessage = nil
+    }
+
+    private func startReaderQrPresentment(uri: String) {
+        guard readerQrTask == nil else {
+            Logger.shared.w(tag: "ViewModel", msg: "Reader QR presentment already in progress")
+            return
+        }
+        readerQrStatusClearTask?.cancel()
+        readerQrStatusClearTask = nil
+        isReaderQrTransacting = true
+        readerQrStatusMessage = "Connecting to reader..."
+        let transportOptions = MdocTransportOptions(
+            bleUseL2CAP: bleUseL2CAP,
+            bleExportPeripheralAddress: bleExportPeripheralAddress,
+            bleUsePeripheralAddress: bleUsePeripheralAddress
+        )
+        readerQrTask = Task {
+            do {
+                try await Iso18013ReaderQrPresentment(
+                    uri: uri,
+                    source: getSource(),
+                    transportFactory: MdocTransportFactoryDefault(),
+                    options: transportOptions,
+                    preferredConnectionMethodOrder: [
+                        "ble:direct_l2cap_central:",
+                        "ble:gatt_central:",
+                        "ble:gatt_peripheral:"
+                    ],
+                    bleDirectL2capEnabled: true,
+                    supportedCurves: [.p256, .p384, .p521],
+                    capabilities: [
+                        Capability.readerAuthAllSupport: Simple.companion.TRUE,
+                        Capability.extendedRequestSupport: Simple.companion.TRUE
+                    ],
+                    preselectedDocuments: [],
+                    connectionTimeout: KotlinDurationCompanion.shared.fromSeconds(seconds: 15),
+                    timeout: KotlinDurationCompanion.shared.fromSeconds(seconds: 15),
+                    timeoutSubsequentRequests: KotlinDurationCompanion.shared.fromSeconds(seconds: 30),
+                    onConnecting: {},
+                    onWaitingForRequest: { [weak self] in
+                        Task { @MainActor [weak self] in
+                            if self?.isReaderQrTransacting == true {
+                                self?.readerQrStatusMessage = "Waiting for request..."
+                            }
+                        }
+                    },
+                    onWaitingForUserInput: {},
+                    onDocumentsInFocus: { _ in },
+                    onSendingResponse: {},
+                    onDeviceRequest: { _ in },
+                    onTelemetry: { _ in }
+                )
+                self.isReaderQrTransacting = false
+                self.readerQrStatusMessage = "The data was shared"
+            } catch {
+                self.isReaderQrTransacting = false
+                if Task.isCancelled {
+                    self.readerQrStatusMessage = nil
+                } else {
+                    Logger.shared.e(tag: "ViewModel", msg: "Reader QR presentment failed: \(error)")
+                    self.readerQrStatusMessage = "Reader QR failed: \(error.localizedDescription)"
+                }
+            }
+            self.readerQrTask = nil
+            if self.readerQrStatusMessage != nil {
+                self.readerQrStatusClearTask = Task {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    if !Task.isCancelled {
+                        self.readerQrStatusMessage = nil
+                    }
+                }
+            }
+        }
     }
     
     // For testing of the badge rendering, always add a badge with the document name

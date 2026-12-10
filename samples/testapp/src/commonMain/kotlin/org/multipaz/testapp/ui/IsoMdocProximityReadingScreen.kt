@@ -322,7 +322,9 @@ fun IsoMdocProximityReadingScreen(
             text = { Text(text = "Scan this QR code on another device") },
             dismissButton = "Close",
             onCodeScanned = { data ->
-                if (data.startsWith("mdoc:") && !data.startsWith("mdoc://")) {
+                if (data.startsWith(DeviceEngagement.QR_URI_PREFIX) &&
+                    !data.startsWith("${DeviceEngagement.QR_URI_PREFIX}//")
+                ) {
                     readerShowQrScanner.value = false
                     readerMostRecentDeviceResponse.value = null
                     readerSession.value = null
@@ -336,7 +338,9 @@ fun IsoMdocProximityReadingScreen(
                                 nfcTagReader = readerSelected.value
                                     .takeUnless { it is NfcReaderNoneAvailable }
                                     ?.getNfcTagReader(),
-                                encodedDeviceEngagement = ByteString(data.substring(5).fromBase64Url()),
+                                encodedDeviceEngagement = ByteString(
+                                    data.substring(DeviceEngagement.QR_URI_PREFIX.length).fromBase64Url()
+                                ),
                                 existingTransport = null,
                                 handover = Simple.NULL,
                                 allowMultipleRequests = app.settingsModel.readerAllowMultipleRequests.value,
@@ -740,7 +744,8 @@ fun IsoMdocProximityReadingScreen(
                                         readerEngagement.toDataItem(MdocEngagementType.READER_QR)
                                     )
                                     val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
-                                    readerQrUriToShow.value = "mdoc:" + encodedReaderEngagement.toBase64Url()
+                                    readerQrUriToShow.value =
+                                        ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
 
                                     val transport = advertisedTransports.waitForConnection(
                                         eSenderKeyBytes = readerEngagement.eReaderKeyBytes!!

@@ -14,6 +14,7 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.engagement.DeviceEngagement
+import org.multipaz.mdoc.engagement.ReaderEngagement
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
@@ -286,14 +287,21 @@ fun parseDeviceEngagementQrInput(rawInput: String): ParsedDeviceQrEngagement {
         "Enter an ISO 18013-5 Device QR URI ('mdoc:...') or raw DeviceEngagement CBOR hex."
     }
     val lower = trimmed.lowercase()
-    if (lower.startsWith("mdoc://")) {
+    if (lower.startsWith("${DeviceEngagement.QR_URI_PREFIX}//")) {
         throw IllegalArgumentException(
-            "This looks like an ISO 18013-7 Annex A URI ('mdoc://...'), not an ISO 18013-5 Device QR ('mdoc:...')."
+            "This looks like an ISO 18013-7 Annex A URI ('${DeviceEngagement.QR_URI_PREFIX}//...'), " +
+                "not an ISO 18013-5 Device QR ('${DeviceEngagement.QR_URI_PREFIX}...')."
+        )
+    }
+    if (lower.startsWith(ReaderEngagement.QR_URI_PREFIX)) {
+        throw IllegalArgumentException(
+            "This looks like an ISO 18013-5 Reader QR URI ('${ReaderEngagement.QR_URI_PREFIX}...'), " +
+                "not a Device QR ('${DeviceEngagement.QR_URI_PREFIX}...')."
         )
     }
 
-    val encodedBytes: ByteArray = if (lower.startsWith("mdoc:")) {
-        val payload = trimmed.substring(5).replace(WHITESPACE_REGEX, "")
+    val encodedBytes: ByteArray = if (lower.startsWith(DeviceEngagement.QR_URI_PREFIX)) {
+        val payload = trimmed.substring(DeviceEngagement.QR_URI_PREFIX.length).replace(WHITESPACE_REGEX, "")
         require(payload.isNotEmpty()) {
             "Device QR 'mdoc:' URI is missing its base64url DeviceEngagement payload."
         }
@@ -356,7 +364,7 @@ fun parseDeviceEngagementQrInput(rawInput: String): ParsedDeviceQrEngagement {
     val unsupportedReason = unsupportedReasons.takeIf { it.isNotEmpty() }?.joinToString(" ")
 
     return ParsedDeviceQrEngagement(
-        qrUri = "mdoc:${encodedBytes.toBase64Url()}",
+        qrUri = "${DeviceEngagement.QR_URI_PREFIX}${encodedBytes.toBase64Url()}",
         encodedDeviceEngagement = encodedBytes,
         deviceEngagementHex = encodedBytes.toHex(),
         deviceEngagementItem = deviceEngagementItem,

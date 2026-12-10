@@ -35,6 +35,7 @@ import org.multipaz.eventlogger.EventPresentmentUriSchemeOpenID4VP
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.engagement.Capability
 import org.multipaz.mdoc.engagement.DeviceEngagement
+import org.multipaz.mdoc.engagement.ReaderEngagement
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.origininfo.OriginInfoDomain
 import org.multipaz.mdoc.request.DeviceRequest
@@ -164,7 +165,9 @@ private suspend fun postOpenID4VPErrorBestEffort(
 internal fun parseQueryParameters(uri: String) = uri.substringAfter('?', "").parseUrlEncodedParameters()
 
 /**
- * Present credentials according to OpenID4VP 1.0 w/ URI schemes.
+ * Present credentials according to OpenID4VP 1.0 w/ URI schemes (or ISO/IEC TS 18013-7 Annex A
+ * `mdoc://` URIs). Proximity Reader QR URIs (`mdocreader:...`) use BLE and are handled via
+ * [Iso18013ReaderQrPresentment] rather than this function.
  *
  * @param source the source of truth used for presentment.
  * @param uri the referrer.
@@ -215,6 +218,10 @@ suspend fun uriSchemePresentment(
     onErrorRedirectUri: (redirectUri: String) -> Unit = {},
     random: Random = Crypto.secureRandom,
 ): String? {
+    require(!uri.startsWith(ReaderEngagement.QR_URI_PREFIX, ignoreCase = true)) {
+        "Reader QR URIs ('${ReaderEngagement.QR_URI_PREFIX}...') use proximity BLE; " +
+            "call Iso18013ReaderQrPresentment() instead"
+    }
     if (uri.startsWith("mdoc://")) {
         return mdocUriSchemePresentment(
             source = source,

@@ -178,7 +178,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
             readerEngagementItem = reItem,
             encodedReaderEngagement = encodedRe,
             readerEngagementHex = encodedRe.toHex(),
-            qrUri = "mdoc:${encodedRe.toBase64Url()}",
+            qrUri = "${ReaderEngagement.QR_URI_PREFIX}${encodedRe.toBase64Url()}",
         )
     }
 
@@ -767,7 +767,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                                         window.navigator.clipboard.writeText(currentSession.qrUri)
                                         copiedUri = true
                                     }
-                                    +if (copiedUri) "✓ Copied QR URI" else "Copy mdoc: URI"
+                                    +if (copiedUri) "✓ Copied QR URI" else "Copy ${ReaderEngagement.QR_URI_PREFIX} URI"
                                 }
 
                                 button {

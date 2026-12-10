@@ -40,11 +40,12 @@ final class MdocReaderQrPresentmentViewModel: ObservableObject {
     }
 
     func onQrCodeScanned(uri: String) -> Bool {
+        let prefix = ReaderEngagement.companion.QR_URI_PREFIX
         guard state == .scanQrCode,
               let qrSettings = activeSettings,
-              uri.hasPrefix("mdoc:"),
-              !uri.hasPrefix("mdoc://"),
-              uri.count > 5 else {
+              uri.hasPrefix(prefix),
+              !uri.hasPrefix("\(prefix)//"),
+              uri.count > prefix.count else {
             return false
         }
 

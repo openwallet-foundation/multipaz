@@ -26,6 +26,8 @@ import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.documenttype.DocumentTypeRepository
+import org.multipaz.mdoc.engagement.DeviceEngagement
+import org.multipaz.mdoc.engagement.ReaderEngagement
 import org.multipaz.mdoc.response.DeviceResponse
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
@@ -234,8 +236,17 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
     fun handleDetectedQrString(rawText: String, fromLiveCamera: Boolean) {
         val trimmed = rawText.trim()
         val lower = trimmed.lowercase()
-        if (fromLiveCamera && (!lower.startsWith("mdoc:") || lower.startsWith("mdoc://"))) {
-            scanHint = "Ignored non-Device-QR code (expected 'mdoc:...')"
+        if (
+            fromLiveCamera &&
+            (!lower.startsWith(DeviceEngagement.QR_URI_PREFIX) ||
+                lower.startsWith("${DeviceEngagement.QR_URI_PREFIX}//"))
+        ) {
+            scanHint = if (lower.startsWith(ReaderEngagement.QR_URI_PREFIX)) {
+                "Ignored Reader QR code ('${ReaderEngagement.QR_URI_PREFIX}...') — " +
+                    "expected Device QR ('${DeviceEngagement.QR_URI_PREFIX}...')"
+            } else {
+                "Ignored non-Device-QR code (expected '${DeviceEngagement.QR_URI_PREFIX}...')"
+            }
             return
         }
         stopCamera()

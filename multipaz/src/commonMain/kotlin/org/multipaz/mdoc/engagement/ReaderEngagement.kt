@@ -122,6 +122,12 @@ data class ReaderEngagement private constructor(
     }
 
     companion object {
+        /**
+         * URI prefix for ISO/IEC 18013-5 Second Edition Reader QR engagement
+         * (`mdocreader:<base64url(ReaderEngagement)>`).
+         */
+        const val QR_URI_PREFIX = "mdocreader:"
+
         private fun encodeEReaderKeyBytes(eReaderKey: EcPublicKey): ByteString =
             ByteString(
                 Cbor.encode(

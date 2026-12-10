@@ -39,7 +39,11 @@ import org.multipaz.documenttype.ISO_23220_5_CHV_1_DATA_ELEMENT
 import org.multipaz.documenttype.ISO_23220_5_CHV_1_NAMESPACE
 import org.multipaz.documenttype.knowntypes.DrivingLicense
 import org.multipaz.documenttype.knowntypes.EUPersonalID
+import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
+import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.credential.KeyBoundMdocCredential
+import org.multipaz.mdoc.engagement.ReaderEngagement
+import org.multipaz.mdoc.engagement.buildReaderEngagement
 import org.multipaz.mdoc.issuersigned.buildIssuerNamespaces
 import org.multipaz.mdoc.mso.MobileSecurityObject
 import org.multipaz.mdoc.request.DeviceRequest
@@ -65,6 +69,7 @@ import org.multipaz.tools.frontend.mainScope
 import org.multipaz.trustmanagement.TrustEntryVical
 import org.multipaz.trustmanagement.TrustEntryX509Cert
 import org.multipaz.trustmanagement.TrustMetadata
+import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64
 import org.multipaz.util.toBase64Url
@@ -1920,6 +1925,163 @@ class Iso180135VerifierUiTest {
         } finally {
             root.unmount()
             container.remove()
+        }
+    }
+
+    @Test
+    fun testRequestPreviewAndResultViewerShowMdocreaderUriScheme() = runTest {
+        val docTypeRepo = createVerifierDocTypeRepository()
+        val rt = VerifierRuntime.initialize()
+        val serviceUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val reItem = buildReaderEngagement(
+            eReaderKey = eReaderKey.publicKey,
+            version = "1.1",
+        ) {
+            addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = serviceUuid))
+        }.toDataItem(MdocEngagementType.READER_QR)
+        val encodedRe = Cbor.encode(reItem)
+        val readerEngagementUri = "${ReaderEngagement.QR_URI_PREFIX}${encodedRe.toBase64Url()}"
+        val emptyCfg = DeviceRequestConfig(
+            title = "Blank",
+            docRequests = emptyList(),
+            useCases = emptyList(),
+        )
+
+        val previewContainer = document.createElement("div")
+        document.body!!.appendChild(previewContainer)
+        val previewRoot = createRoot(previewContainer.unsafeCast<Element>())
+        try {
+            previewRoot.render(
+                RequestPreviewPanel.create {
+                    this.config = emptyCfg
+                    this.transport = VerifierTransport.PROXIMITY_BLE_READER_QR
+                    this.origin = "https://verifier.example"
+                    this.nonceHex = "00".repeat(32)
+                    this.hpkePrivateKey = null
+                    this.annexAScheme = "mdoc"
+                    this.bleMaxWriteSize = 512
+                    this.sessionEncryptionCurve = EcCurve.P256
+                    this.previewDeviceRequest = null
+                    this.previewW3cJson = ""
+                    this.previewDevReqHex = ""
+                    this.previewReaderEngagement = reItem
+                    this.previewReaderEngagementHex = encodedRe.toHex()
+                    this.previewVersion = "1.1"
+                    this.previewSignatures = emptyList()
+                    this.previewPlaceholderUsed = false
+                    this.buildError = ""
+                    this.isInvoking = false
+                    this.invokeError = ""
+                    this.onChangeTransport = {}
+                    this.onChangeOrigin = {}
+                    this.onChangeNonceHex = {}
+                    this.onRegenerateNonce = {}
+                    this.onRegenerateHpkeKey = {}
+                    this.onChangeAnnexAScheme = {}
+                    this.onChangeBleMaxWriteSize = {}
+                    this.onChangeSessionEncryptionCurve = {}
+                    this.onInvokeAnnexC = {}
+                    this.onInvokeAnnexA = {}
+                    this.onInvokeProximityBle = {}
+                    this.onInvokeProximityBleDeviceQr = {}
+                    this.onManualDecryptAnnexC = {}
+                    this.onShareTemplate = {}
+                    this.onOpenTrustedIssuers = null
+                    this.onOpenInParser = {}
+                }
+            )
+            var reTabBtn: org.w3c.dom.HTMLButtonElement? = null
+            repeat(20) {
+                awaitBrowserTick(50)
+                reTabBtn = findButton(previewContainer) { it.textContent?.trim() == "ReaderEngagement CBOR" }
+                if (reTabBtn != null) return@repeat
+            }
+            assertNotNull(reTabBtn, "Expected 'ReaderEngagement CBOR' tab button")
+            reTabBtn!!.click()
+            repeat(20) {
+                awaitBrowserTick(50)
+                if (previewContainer.textContent.orEmpty().contains("mdocreader:<base64url(ReaderEngagement)>")) {
+                    return@repeat
+                }
+            }
+            assertTrue(
+                previewContainer.textContent.orEmpty().contains("mdocreader:<base64url(ReaderEngagement)>"),
+                "Expected mdocreader: template in RequestPreviewPanel, got: ${previewContainer.textContent}",
+            )
+        } finally {
+            previewRoot.unmount()
+            previewContainer.remove()
+        }
+
+        val resultContainer = document.createElement("div")
+        document.body!!.appendChild(resultContainer)
+        val resultRoot = createRoot(resultContainer.unsafeCast<Element>())
+        try {
+            val responseResult = VerifierResponseResult(
+                transport = VerifierTransport.PROXIMITY_BLE_READER_QR,
+                timestampEpochMs = Clock.System.now().toEpochMilliseconds(),
+                title = "Reader QR Result Test",
+                deviceResponse = null,
+                deviceRequest = null,
+                sessionTranscript = null,
+                docEncryptionKeys = emptyMap(),
+                verificationError = "",
+                transportError = "",
+                rawRequestHex = "",
+                rawResponseHex = "",
+                rawSessionTranscriptHex = "",
+                rawEncryptionInfoHex = "",
+                rawW3cJson = "",
+                readerEngagementUri = readerEngagementUri,
+                verificationStatus = "verified",
+            )
+            resultRoot.render(
+                ResultViewerPanel.create {
+                    this.result = responseResult
+                    this.docTypeRepo = docTypeRepo
+                    this.runtime = rt
+                    this.trustEntriesVersion = 1
+                    this.hasTrustedIssuers = false
+                    this.onOpenTrustedIssuers = {}
+                    this.onOpenInParser = {}
+                    this.onOpenX509Inspector = {}
+                    this.onBackToConfigure = {}
+                }
+            )
+            var rawTabBtn: org.w3c.dom.HTMLButtonElement? = null
+            repeat(20) {
+                awaitBrowserTick(50)
+                rawTabBtn = findButton(resultContainer) { it.textContent?.trim() == "Raw CBOR / CDN" }
+                if (rawTabBtn != null) return@repeat
+            }
+            assertNotNull(rawTabBtn, "Expected 'Raw CBOR / CDN' tab button")
+            rawTabBtn!!.click()
+            repeat(20) {
+                awaitBrowserTick(50)
+                val t = resultContainer.textContent.orEmpty()
+                if (t.contains("ReaderEngagement CBOR Diagnostic") &&
+                    t.contains("00000002a12348ce896b4c76973373e6")
+                ) {
+                    return@repeat
+                }
+            }
+            val rawText = resultContainer.textContent.orEmpty()
+            assertTrue(
+                rawText.contains("ReaderEngagement CBOR Diagnostic"),
+                "Expected ReaderEngagement CBOR Diagnostic heading, got: $rawText",
+            )
+            assertFalse(
+                rawText.contains("Failed to render ReaderEngagement CBOR CDN"),
+                "Unexpected CDN decode failure: $rawText",
+            )
+            assertTrue(
+                rawText.contains("00000002a12348ce896b4c76973373e6"),
+                "Expected decoded ReaderEngagement UUID hex in CDN output, got: $rawText",
+            )
+        } finally {
+            resultRoot.unmount()
+            resultContainer.remove()
         }
     }
 }

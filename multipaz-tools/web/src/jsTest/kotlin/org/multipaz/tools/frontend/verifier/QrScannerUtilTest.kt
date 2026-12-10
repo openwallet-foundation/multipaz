@@ -91,6 +91,16 @@ class QrScannerUtilTest {
         }
         assertTrue(annexAErr.message.orEmpty().contains("Annex A"))
 
+        for (readerQrUri in listOf("mdocreader:AAAA", "MDOCREADER:AAAA")) {
+            val readerQrErr = assertFailsWith<IllegalArgumentException> {
+                parseDeviceEngagementQrInput(readerQrUri)
+            }
+            assertTrue(
+                readerQrErr.message.orEmpty().contains("Reader QR"),
+                "Expected 'Reader QR' in error message for $readerQrUri, got: ${readerQrErr.message}",
+            )
+        }
+
         assertFailsWith<IllegalArgumentException> {
             parseDeviceEngagementQrInput("mdoc:!!!")
         }
