@@ -1493,7 +1493,12 @@ object VerificationUtil {
             delegation = delegation,
         )
         if (request != null) {
-            checkDeviceRequestSatisfied(request, presentations, documentTypeRepository)
+            checkDeviceRequestSatisfied(
+                request = request,
+                presentations = presentations,
+                documentTypeRepository = documentTypeRepository,
+                requireDocRequestIds = deviceResponse.version.mdocVersionCompareTo("1.1") >= 0,
+            )
         }
         return presentations
     }
@@ -1551,6 +1556,7 @@ object VerificationUtil {
         request: DeviceRequest,
         presentations: List<VerifiedPresentation>,
         documentTypeRepository: DocumentTypeRepository?,
+        requireDocRequestIds: Boolean = false,
     ) {
         val counts = IntArray(request.docRequests.size)
         val unassignedMatchingIndices = mutableListOf<List<Int>>()
@@ -1577,6 +1583,11 @@ object VerificationUtil {
                     counts[reqIndex] += 1
                 }
             } else {
+                if (requireDocRequestIds) {
+                    throw IllegalStateException(
+                        "Missing mandatory 'docRequestIds' in VerifiedPresentation for DeviceResponse version '1.1'"
+                    )
+                }
                 val indices = request.docRequests.indices.filter { reqIndex ->
                     presentationMatchesDocRequest(presentation, reqIndex, request, documentTypeRepository)
                 }

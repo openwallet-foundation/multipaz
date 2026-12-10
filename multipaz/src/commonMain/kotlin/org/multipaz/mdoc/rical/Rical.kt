@@ -11,9 +11,9 @@ import kotlin.time.Instant
  * @property provider the provider of the RICAL.
  * @property date the date the RICAL was issued.
  * @property nextUpdate the date an update is expected to be available, if available.
- * @property notAfter date after which the RICAL is not valid, if available.
+ * @property notAfter date after which the RICAL is not valid.
  * @property certificateInfos CA certificates included in this RICAL.
- * @property id Uniquely identifies the specific issue of the RICAL.
+ * @property id Uniquely identifies the specific issue of the RICAL (must be non-negative).
  * @property latestRicalUrl HTTPS URL of the latest RICAL, if available.
  * @property extensions proprietary extensions.
  */
@@ -23,12 +23,17 @@ data class Rical(
     val provider: String,
     val date: Instant,
     val nextUpdate: Instant?,
-    val notAfter: Instant?,
+    val notAfter: Instant,
     val certificateInfos: List<RicalCertificateInfo>,
-    val id: Long?,
+    val id: Long,
     val latestRicalUrl: String?,
     val extensions: Map<String, DataItem>
 ) {
+    init {
+        require(id >= 0L) {
+            "RICAL id must be non-negative (was $id)"
+        }
+    }
     companion object {
         /**
          * Defined in ISO/IEC 18013-5 Second Edition Annex F and used for general-purpose RICALs that do

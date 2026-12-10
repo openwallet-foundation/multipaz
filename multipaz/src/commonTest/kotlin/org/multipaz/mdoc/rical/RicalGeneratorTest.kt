@@ -6,7 +6,9 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DiagnosticOption
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.Uint
+import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
+import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseSign1
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
@@ -20,6 +22,7 @@ import org.multipaz.util.truncateToWholeSeconds
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -197,7 +200,7 @@ class RicalGeneratorTest {
                 provider = "Test RICAL Provider",
                 date = now,
                 nextUpdate = null,
-                notAfter = null,
+                notAfter = now + 30.minutes,
                 certificateInfos = listOf(
                     RicalCertificateInfo(
                         certificate = rpCert,
@@ -252,5 +255,84 @@ class RicalGeneratorTest {
         assertEquals(null, info1.subject)
         assertEquals(null, info1.notBefore)
         assertEquals(null, info1.notAfter)
+    }
+
+    @Test
+    fun testRicalMandatoryNotAfterAndNonNegativeId() = runTest {
+        val now = Clock.System.now().truncateToWholeSeconds()
+        val signerKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val signerCert = createSelfsignedCert(signerKey, X500Name.fromName("CN=RICAL Signer"))
+        val rpCert = createSelfsignedCert(Crypto.createEcPrivateKey(EcCurve.P256), X500Name.fromName("CN=RP"))
+        val ricalNotAfter = now + 10.minutes
+
+        // 1. Negative id rejected by Rical constructor
+        assertFailsWith<IllegalArgumentException> {
+            Rical(
+                type = Rical.RICAL_TYPE_READER_AUTHENTICATION,
+                version = "1.0",
+                provider = "Test Provider",
+                date = now,
+                nextUpdate = null,
+                notAfter = ricalNotAfter,
+                certificateInfos = listOf(RicalCertificateInfo(certificate = rpCert)),
+                id = -1L,
+                latestRicalUrl = null,
+                extensions = emptyMap(),
+            )
+        }
+
+        // 2. SignedRical.parse rejects CBOR payloads missing notAfter, missing id, or with negative id
+        val validSigned = SignedRical(
+            rical = Rical(
+                type = Rical.RICAL_TYPE_READER_AUTHENTICATION,
+                version = "1.0",
+                provider = "Test Provider",
+                date = now,
+                nextUpdate = null,
+                notAfter = ricalNotAfter,
+                certificateInfos = listOf(RicalCertificateInfo(certificate = rpCert)),
+                id = 0L,
+                latestRicalUrl = null,
+                extensions = emptyMap(),
+            ),
+            ricalProviderCertificateChain = X509CertChain(listOf(signerCert)),
+        )
+        val signingKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(signerCert)), signerKey)
+        val encoded = validSigned.generate(signingKey = signingKey)
+        val coseSign1 = CoseSign1.fromDataItem(Cbor.decode(encoded))
+        val payloadMap = Cbor.decode(coseSign1.payload!!).asMap
+
+        suspend fun signPayload(modifiedMap: org.multipaz.cbor.DataItem): ByteArray {
+            val signed = Cose.coseSign1Sign(
+                signingKey = signingKey,
+                message = Cbor.encode(modifiedMap),
+                includeMessageInPayload = true,
+                protectedHeaders = coseSign1.protectedHeaders,
+                unprotectedHeaders = coseSign1.unprotectedHeaders,
+            )
+            return Cbor.encode(signed.toDataItem())
+        }
+
+        val missingNotAfter = buildCborMap {
+            for ((k, v) in payloadMap) if (k != Tstr("notAfter")) put(k, v)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SignedRical.parse(signPayload(missingNotAfter))
+        }
+
+        val missingId = buildCborMap {
+            for ((k, v) in payloadMap) if (k != Tstr("id")) put(k, v)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SignedRical.parse(signPayload(missingId))
+        }
+
+        val negativeId = buildCborMap {
+            for ((k, v) in payloadMap) put(k, v)
+            put("id", -5L)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SignedRical.parse(signPayload(negativeId))
+        }
     }
 }

@@ -31,7 +31,7 @@ object Options {
         IntegerOption(0, "Not known"),
         IntegerOption(1, "Male"),
         IntegerOption(2, "Female"),
-        IntegerOption(9, "Not applicable")
+        IntegerOption(9, "Not specified")
     )
 
     /**

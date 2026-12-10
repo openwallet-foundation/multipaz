@@ -479,10 +479,14 @@ fun Consent(
     val encryptionTargets = remember(currentSelection) {
         currentSelection.matches
             .filter { it.encryptionRequested }
-            .map {
+            .map { match ->
+                val primaryChain = match.encryptionTargetIdentities
+                    .firstOrNull { it.trustMetadata != null }?.certChain
+                    ?: match.encryptionTargetIdentities.firstOrNull()?.certChain
                 EncryptionTargetInfo(
-                    certChain = it.encryptionTargetCertificationChain,
-                    trustMetadata = it.encryptionTargetTrustMetadata,
+                    primaryCertChain = primaryChain,
+                    certChains = match.encryptionTargetIdentities.map { it.certChain },
+                    trustMetadata = match.encryptionTargetTrustMetadata,
                 )
             }
             .distinct()
@@ -688,7 +692,8 @@ fun Consent(
 }
 
 private data class EncryptionTargetInfo(
-    val certChain: X509CertChain?,
+    val primaryCertChain: X509CertChain?,
+    val certChains: List<X509CertChain>,
     val trustMetadata: TrustMetadata?,
 )
 
@@ -993,7 +998,7 @@ private fun ShowRequesterInfoPage(
             } else {
                 listOfNotNull(trustedRequesterIdentity?.identity)
             }
-            val encryptionTargetCertChains = encryptionTargets.mapNotNull { it.certChain }.distinct()
+            val encryptionTargetCertChains = encryptionTargets.flatMap { it.certChains }.distinct()
             val techSegmentCount = (if (websiteOrigin != null) 1 else 0) +
                 (if (appDisplay != null) 1 else 0) +
                 identities.size +
@@ -1144,8 +1149,8 @@ private fun EncryptionTargetTrustGroup(
     val uriHandler = LocalUriHandler.current
     val trustMetadata = target.trustMetadata
     val targetName = trustMetadata?.displayName
-        ?: target.certChain?.certificates?.lastOrNull()?.subject?.name
-        ?: if (target.certChain == null) {
+        ?: target.primaryCertChain?.certificates?.lastOrNull()?.subject?.name
+        ?: if (target.primaryCertChain == null) {
             stringResource(Res.string.credential_presentment_requester_info_anonymous_title)
         } else {
             stringResource(Res.string.credential_presentment_headline_share_with_unknown_requester)
@@ -1207,7 +1212,7 @@ private fun EncryptionTargetTrustGroup(
                             Res.string.credential_presentment_requester_info_enc_target_verified_title,
                             targetName
                         )
-                        target.certChain != null -> stringResource(
+                        target.primaryCertChain != null -> stringResource(
                             Res.string.credential_presentment_requester_info_enc_target_unverified_title
                         )
                         else -> stringResource(
@@ -1219,7 +1224,7 @@ private fun EncryptionTargetTrustGroup(
                             Res.string.credential_presentment_requester_info_enc_target_verified_body,
                             targetName
                         )
-                        target.certChain != null -> stringResource(
+                        target.primaryCertChain != null -> stringResource(
                             Res.string.credential_presentment_requester_info_enc_target_unverified_body
                         )
                         else -> stringResource(

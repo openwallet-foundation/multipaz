@@ -26,6 +26,8 @@ import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
+import org.multipaz.cbor.putCborArray
+import org.multipaz.cbor.putCborMap
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseNumberLabel
@@ -876,6 +878,200 @@ class DeviceResponseParserTest {
                         ).setEphemeralReaderKey(eReaderAsym).parse().documents[0].deviceSignedAuthenticated
                     )
                 }
+        }
+    }
+
+    @Test
+    fun testFdisConformanceChecksInLegacyParser() = runTest {
+        val now = Clock.System.now()
+        val dsKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val dsCert = buildX509Cert(
+            publicKey = dsKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(dsKey),
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Test DS"),
+            issuer = X500Name.fromName("CN=Test DS"),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+        ) {
+            setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
+        }
+        val dsSigningKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(dsCert)), dsKey)
+        val devKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val sessionTranscriptBytes = Cbor.encode(buildCborArray {
+            add(Simple.NULL)
+            add(Simple.NULL)
+            add(byteArrayOf(0x01, 0x02))
+        })
+
+        fun issuerItem(digestId: Long, identifier: String, value: String) = Tagged(
+            24,
+            Bstr(
+                Cbor.encode(
+                    buildCborMap {
+                        put("digestID", digestId)
+                        put("random", ByteArray(16))
+                        put("elementIdentifier", identifier)
+                        put("elementValue", value)
+                    }
+                )
+            )
+        )
+
+        val item0 = issuerItem(0L, "given_name", "Erika")
+        val digest0 = Crypto.digest(Algorithm.SHA256, Cbor.encode(item0))
+        val taggedMso = Cbor.encode(
+            Tagged(
+                24,
+                Bstr(
+                    Cbor.encode(
+                        buildCborMap {
+                            put("version", "1.0")
+                            put("digestAlgorithm", "SHA-256")
+                            put("docType", MDL_DOCTYPE)
+                            put("valueDigests", buildCborMap {
+                                put(MDL_NAMESPACE, buildCborMap { put(0L, digest0) })
+                            })
+                            put("deviceKeyInfo", buildCborMap {
+                                put("deviceKey", devKey.publicKey.toCoseKey().toDataItem())
+                            })
+                            put("validityInfo", buildCborMap {
+                                put("signed", Tagged(0, "2025-07-26T19:56:52Z".toDataItem()))
+                                put("validFrom", Tagged(0, "2025-07-26T19:56:52Z".toDataItem()))
+                                put("validUntil", Tagged(0, "2052-02-10T00:00:00Z".toDataItem()))
+                            })
+                        }
+                    )
+                )
+            )
+        )
+        val validIssuerAuth = Cose.coseSign1Sign(
+            signingKey = dsSigningKey,
+            message = taggedMso,
+            includeMessageInPayload = true,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to dsSigningKey.certChain.toDataItem()
+            ),
+        )
+
+        suspend fun makeDoc(
+            issuerItems: List<DataItem>,
+            deviceNs: DataItem = Tagged(24, Bstr(Cbor.encode(buildCborMap {}))),
+            docRequestIds: List<Int>? = null,
+        ): DataItem {
+            val deviceAuthBytes = Cbor.encode(
+                Tagged(
+                    24,
+                    Bstr(
+                        Cbor.encode(
+                            buildCborArray {
+                                add("DeviceAuthentication")
+                                add(Cbor.decode(sessionTranscriptBytes))
+                                add(MDL_DOCTYPE)
+                                add(deviceNs)
+                            }
+                        )
+                    )
+                )
+            )
+            val devSig = Cose.coseSign1Sign(
+                signingKey = AsymmetricKey.anonymous(devKey, Algorithm.ES256),
+                message = deviceAuthBytes,
+                includeMessageInPayload = false,
+                protectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
+                ),
+                unprotectedHeaders = emptyMap(),
+            )
+            return buildCborMap {
+                put("docType", MDL_DOCTYPE)
+                putCborMap("issuerSigned") {
+                    put("issuerAuth", validIssuerAuth.toDataItem())
+                    putCborMap("nameSpaces") {
+                        putCborArray(MDL_NAMESPACE) {
+                            issuerItems.forEach { add(it) }
+                        }
+                    }
+                }
+                putCborMap("deviceSigned") {
+                    put("nameSpaces", deviceNs)
+                    putCborMap("deviceAuth") {
+                        put("deviceSignature", devSig.toDataItem())
+                    }
+                }
+                if (docRequestIds != null) {
+                    putCborArray("docRequestIds") { docRequestIds.forEach { add(it) } }
+                }
+            }
+        }
+
+        fun encodeResponse(version: String, status: Long, doc: DataItem): ByteArray = Cbor.encode(
+            buildCborMap {
+                put("version", version)
+                put("status", status)
+                putCborArray("documents") { add(doc) }
+            }
+        )
+
+        // Positive control: v1.1 with docRequestIds succeeds
+        val v11Ok = DeviceResponseParser(
+            encodeResponse("1.1", Constants.DEVICE_RESPONSE_STATUS_OK, makeDoc(listOf(item0), docRequestIds = listOf(0))),
+            sessionTranscriptBytes,
+        ).parse()
+        assertEquals("1.1", v11Ok.version)
+        assertEquals(1, v11Ok.documents.size)
+        assertTrue(v11Ok.documents.single().issuerSignedAuthenticated)
+
+        // 1. Non-zero status with documents rejected
+        assertFailsWith<IllegalArgumentException> {
+            DeviceResponseParser(
+                encodeResponse("1.0", Constants.DEVICE_RESPONSE_STATUS_GENERAL_ERROR, makeDoc(listOf(item0))),
+                sessionTranscriptBytes,
+            ).parse()
+        }
+
+        // 2. Duplicate elementIdentifier in same namespace rejected
+        val dupItem = issuerItem(1L, "given_name", "Other")
+        assertFailsWith<IllegalArgumentException> {
+            DeviceResponseParser(
+                encodeResponse("1.0", Constants.DEVICE_RESPONSE_STATUS_OK, makeDoc(listOf(item0, dupItem))),
+                sessionTranscriptBytes,
+            ).parse()
+        }
+
+        // 3. Same-namespace element overlap between issuerSigned and deviceSigned rejected
+        val overlappingDeviceNs = Tagged(
+            24,
+            Bstr(
+                Cbor.encode(
+                    buildCborMap {
+                        putCborMap(MDL_NAMESPACE) {
+                            put("given_name", "DeviceOverride")
+                        }
+                    }
+                )
+            )
+        )
+        assertFailsWith<IllegalArgumentException> {
+            DeviceResponseParser(
+                encodeResponse(
+                    "1.0",
+                    Constants.DEVICE_RESPONSE_STATUS_OK,
+                    makeDoc(listOf(item0), deviceNs = overlappingDeviceNs),
+                ),
+                sessionTranscriptBytes,
+            ).parse()
+        }
+
+        // 4. v1.1 DeviceResponse missing docRequestIds rejected
+        assertFailsWith<IllegalArgumentException> {
+            DeviceResponseParser(
+                encodeResponse("1.1", Constants.DEVICE_RESPONSE_STATUS_OK, makeDoc(listOf(item0), docRequestIds = null)),
+                sessionTranscriptBytes,
+            ).parse()
         }
     }
 

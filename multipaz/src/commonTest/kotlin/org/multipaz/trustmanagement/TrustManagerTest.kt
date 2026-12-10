@@ -475,7 +475,7 @@ class TrustManagerTest {
             provider = "Test RICAL provider",
             date = now,
             nextUpdate = null,
-            notAfter = null,
+            notAfter = validUntil,
             certificateInfos = listOf(
                 RicalCertificateInfo(
                     certificate = breweryReaderRootCert,
@@ -484,7 +484,7 @@ class TrustManagerTest {
                     certificate = plumberReaderRootCert,
                 )
             ),
-            id = null,
+            id = 1L,
             latestRicalUrl = null,
             extensions = emptyMap(),
         )
@@ -2554,12 +2554,12 @@ class TrustManagerTest {
                 provider = "RICAL Provider",
                 date = now,
                 nextUpdate = null,
-                notAfter = null,
+                notAfter = validUntil,
                 certificateInfos = listOf(
                     RicalCertificateInfo(certificate = rootCert),
                     RicalCertificateInfo(certificate = critRootCert),
                 ),
-                id = null,
+                id = 1L,
                 latestRicalUrl = null,
                 extensions = emptyMap(),
             ),
@@ -2721,6 +2721,72 @@ class TrustManagerTest {
         val dupVerify = ctm.verify(listOf(testIaca.elboniaDs), atTime = now)
         assertTrue(dupVerify.isTrusted)
         assertTrue(dupVerify.trustPoints.single().metadata.testOnly)
+    }
+
+    @Test
+    fun ricalTrustManagerRejectsExpiredNotAfter() = runTestWithSetup {
+        val now = Clock.System.now().truncateToWholeSeconds()
+        val validFrom = now - 10.minutes
+        val certValidUntil = now + 20.minutes
+        val ricalNotAfter = now + 2.minutes
+
+        val rootKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val rootCert = MdocUtil.generateReaderRootCertificate(
+            readerRootKey = AsymmetricKey.anonymous(rootKey),
+            subject = X500Name.fromName("CN=Short-Lived RICAL Reader CA"),
+            serial = ASN1Integer.fromRandom(numBits = 128),
+            validFrom = validFrom,
+            validUntil = certValidUntil,
+            crlUrl = "https://example.com/crl",
+        )
+        val leafKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val leafCert = MdocUtil.generateReaderCertificate(
+            readerRootKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(rootCert)), rootKey),
+            readerKey = leafKey.publicKey,
+            dnsName = "reader.example.com",
+            subject = X500Name.fromName("CN=Reader Leaf"),
+            serial = ASN1Integer.fromRandom(numBits = 128),
+            validFrom = validFrom,
+            validUntil = certValidUntil,
+        )
+        val ricalKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val ricalCert = buildX509Cert(
+            publicKey = ricalKey.publicKey,
+            signingKey = AsymmetricKey.anonymous(ricalKey, ricalKey.curve.defaultSigningAlgorithm),
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Test RICAL Signer"),
+            issuer = X500Name.fromName("CN=Test RICAL Signer"),
+            validFrom = validFrom,
+            validUntil = certValidUntil,
+        ) {
+            includeSubjectKeyIdentifier()
+        }
+        val signedRical = SignedRical(
+            rical = Rical(
+                type = Rical.RICAL_TYPE_READER_AUTHENTICATION,
+                version = "1.0",
+                provider = "Test RICAL",
+                date = validFrom,
+                nextUpdate = null,
+                notAfter = ricalNotAfter,
+                certificateInfos = listOf(RicalCertificateInfo(certificate = rootCert)),
+                id = 42L,
+                latestRicalUrl = null,
+                extensions = emptyMap(),
+            ),
+            ricalProviderCertificateChain = X509CertChain(listOf(ricalCert)),
+        )
+        val encoded = signedRical.generate(AsymmetricKey.anonymous(ricalKey))
+        val rtm = RicalTrustManager(SignedRical.parse(encoded), "test-rical")
+
+        // Trusted at <= rical.notAfter
+        assertTrue(rtm.verify(listOf(leafCert, rootCert), atTime = now).isTrusted)
+        assertTrue(rtm.verify(listOf(leafCert, rootCert), atTime = ricalNotAfter).isTrusted)
+
+        // Rejected once atTime > rical.notAfter even while leaf & root X.509 certificates remain valid
+        val expiredResult = rtm.verify(listOf(leafCert, rootCert), atTime = ricalNotAfter + 1.minutes)
+        assertFalse(expiredResult.isTrusted)
+        assertNotNull(expiredResult.error)
     }
 }
 

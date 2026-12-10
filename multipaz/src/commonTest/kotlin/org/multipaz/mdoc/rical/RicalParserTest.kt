@@ -66,66 +66,10 @@ DK+pCMrWxNz63+qbAFu4ant+3Vvr2A0CjUSj2wjgnOg=
 
     @Test
     fun testIsoSc17Wg10WellingtonRical() = runTest {
-        val signedRical = SignedRical.parse(RICAL_BASE64_ISO_SC17WG10_TEST_EVENT_WELLINGTON_NZ_NOV_2025.fromBase64())
-
-        // Check RICAL is signed by the expected key. Note
-        //
-        //   The RICAL root certificate shall not be included in the x5chain header,
-        //   but additional intermediate certificates may be included if
-        //   needed to complete the chain to the trust anchor.
-        //
-        val certChain = signedRical.ricalProviderCertificateChain
-        assertEquals(1, certChain.certificates.size)
-        val rootCert = X509Cert.fromPem(RICAL_SIGNER_CERT_PEM_ISO_SC17WG10_TEST_EVENT_WELLINGTON_NZ_NOV_2025)
-        val certChainWithRoot = X509CertChain(listOf(certChain.certificates.first(), rootCert))
-        certChainWithRoot.validate(Instant.parse("2026-03-09T00:00:00Z"))
-
-        // Check RICAL data
-        val r = signedRical.rical
-        assertEquals("NZTA", r.provider)
-        assertEquals("1.0", r.version)
-        assertEquals("2025-11-13T10:09:13.652142500Z", r.date.toString())
-        assertEquals(null, r.nextUpdate)
-        assertEquals(null, r.id)
-        assertEquals(16, r.certificateInfos.size)
-
-        // Manually inspect the first certificate...
-        val ci = r.certificateInfos.first()
-        assertEquals(
-            X509Cert.fromPem(
-                """
------BEGIN CERTIFICATE-----
-MIICnDCCAkKgAwIBAgITVFYPNeh2FRvRxPdLgD+liuJlzzAKBggqhkjOPQQDAjBW
-MREwDwYDVQQIEwhDb2xvcmFkbzELMAkGA1UEBhMCVVMxGTAXBgNVBAoTEEZBU1Qg
-RW50ZXJwcmlzZXMxGTAXBgNVBAMTEEZBU1QgRW50ZXJwcmlzZXMwHhcNMjUxMDIy
-MDYwMDAwWhcNMzUxMDIyMDYwMDAwWjBWMREwDwYDVQQIEwhDb2xvcmFkbzELMAkG
-A1UEBhMCVVMxGTAXBgNVBAoTEEZBU1QgRW50ZXJwcmlzZXMxGTAXBgNVBAMTEEZB
-U1QgRW50ZXJwcmlzZXMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARCggh3CJcv
-eiI+gp7TNgdTdxqRWITvBRuAB7un1fPzaCjlBYRgRwHB0iRScuWT6Rn9DdXTGupT
-/TAKqf4UlwLLo4HuMIHrMA4GA1UdDwEB/wQEAwIHgDAPBgNVHRMBAf8EBTADAQH/
-MB0GA1UdDgQWBBQiUK6QqibhNVkIXjWGuEEkyGHZSTASBgNVHSUECzAJBgcogYxd
-BQEGMIGCBgNVHR8EezB5MHegdaBzhnFodHRwczovL2Vudmlyb25tZW50cy5nZW50
-YXguY29tL1AxRC9XZWJTZXJ2aWNlcy9Nb2JpbGVDcmVkZW50aWFsL1Jldm9jYXRp
-b25zL2QxZmNmN2Y1NGNkOTQ4YzhiNjRjMTA1YmQyOTJjNzk5LmNybDAQBgkrBgEE
-AYPFIQEEA1AxRDAKBggqhkjOPQQDAgNIADBFAiEA/LhjpoyqLoIyJn/Q8qmb+lo/
-WgP97pb4HjvveikPDRECIDkQB2rDBcFJJb4Qv9ALFvXYAH4zm4mcjYMP0RkUCzCB
------END CERTIFICATE-----
-            """.trimIndent()
-            ),
-        ci.certificate
-        )
-        assertEquals(
-            "CN=FAST Enterprises,O=FAST Enterprises,C=US,ST=Colorado",
-            ci.certificate.subject.name
-        )
-        assertEquals(
-            "CN=FAST Enterprises,O=FAST Enterprises,C=US,ST=Colorado",
-            ci.certificate.issuer.name
-        )
-        assertEquals(
-            null,
-            ci.type
-        )
+        // Pre-FDIS Nov 2025 Wellington WG10 test event RICAL omits mandatory 'notAfter' and 'id'.
+        assertFailsWith<IllegalArgumentException> {
+            SignedRical.parse(RICAL_BASE64_ISO_SC17WG10_TEST_EVENT_WELLINGTON_NZ_NOV_2025.fromBase64())
+        }
     }
 
     @Test
@@ -212,7 +156,7 @@ WgP97pb4HjvveikPDRECIDkQB2rDBcFJJb4Qv9ALFvXYAH4zm4mcjYMP0RkUCzCB
             provider = "Test RICAL Provider",
             date = now,
             nextUpdate = null,
-            notAfter = null,
+            notAfter = validUntil,
             certificateInfos = listOf(RicalCertificateInfo(certificate = rootCert)),
             id = 1L,
             latestRicalUrl = null,

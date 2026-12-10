@@ -720,6 +720,10 @@ private suspend fun loadMatcher(context: Context): ByteArray {
  * trust store, so credential filtering performed by the matcher (including `readerIdentifiers`
  * AKI matching) is advisory pre-filtering for picker UI selection; full signature, chain, and
  * reader trust verification is enforced when processing the request in the wallet activity.
+ *
+ * TODO: Update the native WASM matcher (`matcher/Request.cpp`) to enforce `EncryptionParameters`
+ *   `matchSameDocuments` constraints during picker matching (currently enforced during full request
+ *   processing in `DeviceRequest.execute`).
  */
 class DigitalCredentialsCredman private constructor() : DigitalCredentials {
     companion object {

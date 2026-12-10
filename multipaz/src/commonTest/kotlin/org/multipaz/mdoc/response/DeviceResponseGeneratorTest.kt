@@ -470,7 +470,7 @@ class DeviceResponseGeneratorTest {
 
         // Check that DeviceSigned works.
         val deviceSignedData = NameSpacedData.Builder()
-            .putEntryString("ns1", "foo1", "bar1_override")
+            .putEntryString("ns1", "foo_dev", "bar1_override")
             .putEntryString("ns3", "baz1", "bah1")
             .putEntryString("ns4", "baz2", "bah2")
             .putEntryString("ns4", "baz3", "bah3")
@@ -513,7 +513,7 @@ class DeviceResponseGeneratorTest {
         assertEquals(3, doc.deviceNamespaces.size.toLong())
         assertEquals("ns1", doc.deviceNamespaces[0])
         assertEquals(1, doc.getDeviceEntryNames("ns1").size.toLong())
-        assertEquals("bar1_override", doc.getDeviceEntryString("ns1", "foo1"))
+        assertEquals("bar1_override", doc.getDeviceEntryString("ns1", "foo_dev"))
         assertEquals("ns3", doc.deviceNamespaces[1])
         assertEquals(1, doc.getDeviceEntryNames("ns3").size.toLong())
         assertEquals("bah1", doc.getDeviceEntryString("ns3", "baz1"))
@@ -561,7 +561,7 @@ class DeviceResponseGeneratorTest {
             """
                 {
                   "ns1": {
-                    "foo1": "bar1_override"
+                    "foo_dev": "bar1_override"
                   },
                   "ns3": {
                     "baz1": "bah1"

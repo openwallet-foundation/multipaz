@@ -136,7 +136,7 @@ private extension PresentmentCredentialMatch {
 private struct ClaimSection {
     let storesData: Bool
     let encryptionRequested: Bool
-    let encryptionTargetCertificationChain: X509CertChain?
+    let encryptionTargetIdentities: [EncryptionTargetIdentity]
     let encryptionTargetTrustMetadata: TrustMetadata?
     let claims: [Claim]
     let displayClaims: [DisplayClaim]
@@ -153,7 +153,7 @@ private struct DocumentMatchGroup {
 
 private struct RecipientBucketKey: Equatable {
     let encryptionRequested: Bool
-    let encryptionTargetCertificationChain: X509CertChain?
+    let encryptionTargetIdentities: [EncryptionTargetIdentity]
     let encryptionTargetTrustMetadata: TrustMetadata?
 }
 
@@ -213,7 +213,7 @@ private func buildClaimSections(_ groupMatches: [PresentmentCredentialMatch]) ->
     for match in orderedMatches {
         let key = RecipientBucketKey(
             encryptionRequested: match.encryptionRequested,
-            encryptionTargetCertificationChain: match.encryptionTargetCertificationChain,
+            encryptionTargetIdentities: match.encryptionTargetIdentities,
             encryptionTargetTrustMetadata: match.encryptionTargetTrustMetadata
         )
         if let idx = byRecipient.firstIndex(where: { $0.key == key }) {
@@ -250,7 +250,7 @@ private func buildClaimSections(_ groupMatches: [PresentmentCredentialMatch]) ->
                 ClaimSection(
                     storesData: false,
                     encryptionRequested: recipient.encryptionRequested,
-                    encryptionTargetCertificationChain: recipient.encryptionTargetCertificationChain,
+                    encryptionTargetIdentities: recipient.encryptionTargetIdentities,
                     encryptionTargetTrustMetadata: recipient.encryptionTargetTrustMetadata,
                     claims: notStoredClaims,
                     displayClaims: collapseClaimsForDisplay(notStoredClaims)
@@ -262,7 +262,7 @@ private func buildClaimSections(_ groupMatches: [PresentmentCredentialMatch]) ->
                 ClaimSection(
                     storesData: true,
                     encryptionRequested: recipient.encryptionRequested,
-                    encryptionTargetCertificationChain: recipient.encryptionTargetCertificationChain,
+                    encryptionTargetIdentities: recipient.encryptionTargetIdentities,
                     encryptionTargetTrustMetadata: recipient.encryptionTargetTrustMetadata,
                     claims: storedClaims,
                     displayClaims: collapseClaimsForDisplay(storedClaims)
@@ -1367,8 +1367,13 @@ public struct Consent: View {
             guard let currentSelection = currentSelection else { return [] }
             var list: [EncryptionTargetInfo] = []
             for match in currentSelection.matches where match.encryptionRequested {
+                let primaryChain = (
+                    match.encryptionTargetIdentities.first(where: { $0.trustMetadata != nil })
+                        ?? match.encryptionTargetIdentities.first
+                )?.certChain
                 let target = EncryptionTargetInfo(
-                    certChain: match.encryptionTargetCertificationChain,
+                    primaryCertChain: primaryChain,
+                    certChains: match.encryptionTargetIdentities.map { $0.certChain },
                     trustMetadata: match.encryptionTargetTrustMetadata
                 )
                 if !list.contains(target) {
@@ -1511,7 +1516,10 @@ public struct Consent: View {
                             let solIdx = ucIdx < selections.count ? selections[ucIdx] : 0
                             if solIdx >= 0 && solIdx < useCase.solutions.count {
                                 for match in useCase.solutions[solIdx].matches where match.encryptionRequested {
-                                    if let certChain = match.encryptionTargetCertificationChain {
+                                    if let certChain = (
+                                        match.encryptionTargetIdentities.first(where: { $0.trustMetadata != nil })
+                                            ?? match.encryptionTargetIdentities.first
+                                    )?.certChain {
                                         selectedCertChain = certChain
                                         path.append(ConsentDestinations.certificateChain)
                                         return
@@ -1650,7 +1658,8 @@ public struct Consent: View {
 }
 
 private struct EncryptionTargetInfo: Equatable {
-    let certChain: X509CertChain?
+    let primaryCertChain: X509CertChain?
+    let certChains: [X509CertChain]
     let trustMetadata: TrustMetadata?
 }
 
@@ -1706,7 +1715,7 @@ private struct ShowRequesterInfo: View {
         let encryptionTargetCertChains: [X509CertChain] = {
             var chains: [X509CertChain] = []
             for target in encryptionTargets {
-                if let chain = target.certChain, !chains.contains(chain) {
+                for chain in target.certChains where !chains.contains(chain) {
                     chains.append(chain)
                 }
             }
@@ -2098,8 +2107,8 @@ private struct EncryptionTargetTrustGroupView: View {
     var body: some View {
         let trustMetadata = target.trustMetadata
         let targetName = trustMetadata?.displayName
-            ?? target.certChain?.certificates.last?.subject.name
-            ?? (target.certChain == nil ? "Anonymous requester" : "Unknown requester")
+            ?? target.primaryCertChain?.certificates.last?.subject.name
+            ?? (target.primaryCertChain == nil ? "Anonymous requester" : "Unknown requester")
         let privacyPolicyUrl = trustMetadata?.privacyPolicyUrl
         let groupCount = privacyPolicyUrl != nil ? 2 : 1
 
@@ -2135,7 +2144,7 @@ private struct EncryptionTargetTrustGroupView: View {
                     let titleText: String = {
                         if trustMetadata != nil {
                             return "Verified encryption target: \(targetName)"
-                        } else if target.certChain != nil {
+                        } else if target.primaryCertChain != nil {
                             return "Unverified encryption target"
                         } else {
                             return "Anonymous encryption target"
@@ -2144,7 +2153,7 @@ private struct EncryptionTargetTrustGroupView: View {
                     let bodyText: String = {
                         if trustMetadata != nil {
                             return "\(targetName) is in the wallet's trust list. Part of your information will be encrypted so only \(targetName) can read it."
-                        } else if target.certChain != nil {
+                        } else if target.primaryCertChain != nil {
                             return "Part of your information will be encrypted for a recipient whose certificate is not in the wallet's trust list."
                         } else {
                             return "Part of your information will be encrypted for a recipient that did not provide a verifiable identity."

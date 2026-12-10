@@ -16,6 +16,7 @@ import org.multipaz.crypto.EcPublicKey
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.role.MdocRole
+import org.multipaz.mdoc.util.mdocVersionCompareTo
 
 /**
  * Reader Engagement according to ISO/IEC 18013-5.
@@ -60,7 +61,7 @@ data class ReaderEngagement private constructor(
         } else {
             encodeEReaderKeyBytes(effectiveEReaderKey)
         }
-        val effectiveVersion = if (version >= "1.1") version else "1.1"
+        val effectiveVersion = if (version.mdocVersionCompareTo("1.1") >= 0) version else "1.1"
         return ReaderEngagement(
             version = effectiveVersion,
             eReaderKey = effectiveEReaderKey,
@@ -140,7 +141,7 @@ data class ReaderEngagement private constructor(
         /**
          * Computes the `ReaderQrHandover` (`bstr` SHA-256 digest of `ReaderEngagementBytes`, i.e.,
          * `#6.24(bstr .cbor ReaderEngagement)`) according to ISO/IEC 18013-5 Second Edition
-         * clause 12.7.1.
+         * clause 11.7.1.
          *
          * @param encodedReaderEngagement the exact raw CBOR-encoded `ReaderEngagement` bytes.
          * @return the `ReaderQrHandover` [Bstr] [DataItem].
@@ -190,7 +191,7 @@ data class ReaderEngagement private constructor(
             }
             val connectionMethodsArray = dataItem.getOrNull(2)
             if (engagementType == MdocEngagementType.READER_QR) {
-                require(version >= "1.1") {
+                require(version.mdocVersionCompareTo("1.1") >= 0) {
                     "ReaderEngagement version must be at least 1.1 for READER_QR, got $version"
                 }
                 require(eReaderKey != null) {
@@ -206,7 +207,7 @@ data class ReaderEngagement private constructor(
                     }
                 }
             } else if (engagementType == MdocEngagementType.CCE_REQUEST) {
-                require(version >= "1.1") {
+                require(version.mdocVersionCompareTo("1.1") >= 0) {
                     "ReaderEngagement version must be at least 1.1 for CCE_REQUEST, got $version"
                 }
                 require(eReaderKey != null) {

@@ -1952,13 +1952,14 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                                 }
                                             } else if (docReq.encryption.mode == "ephemeral" && docReq.encryption.recipientPrivateKey == null) {
                                                 mainScope.launch {
-                                                    val p256Key = Crypto.createEcPrivateKey(EcCurve.P256)
+                                                    val targetCurve = encryptionCurveFromName(docReq.encryption.ephemeralCurve)
+                                                    val key = Crypto.createEcPrivateKey(targetCurve)
                                                     val defaultNonce = Crypto.secureRandom.nextBytes(16).toHex()
                                                     updateDoc(docIdx) { d ->
                                                         d.copy(
                                                             encryption = d.encryption.copy(
                                                                 enabled = true,
-                                                                recipientPrivateKey = p256Key,
+                                                                recipientPrivateKey = key,
                                                                 nonceHex = d.encryption.nonceHex.ifBlank { defaultNonce },
                                                             )
                                                         )
@@ -1977,7 +1978,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                 if (docReq.encryption.enabled) {
                                     p {
                                         css { margin = 0.px; fontSize = 12.px; color = Color(VerifierColors.SLATE_400) }
-                                        +"Uses HPKE DHKEM(P-256, HKDF-SHA256) / HKDF-SHA256 / AES-128-GCM per ISO/IEC 18013-5 Second Edition."
+                                        +"Uses HPKE (P-256/SHA-256/AES-128-GCM, P-384/SHA-384/AES-256-GCM, or P-521/SHA-512/AES-256-GCM) per ISO/IEC 18013-5 Second Edition."
                                     }
                                     div {
                                         css { display = Display.flex; gap = 8.px }
@@ -1994,7 +1995,8 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                             onClick = {
                                                 if (docReq.encryption.recipientPrivateKey == null) {
                                                     mainScope.launch {
-                                                        val fresh = Crypto.createEcPrivateKey(EcCurve.P256)
+                                                        val targetCurve = encryptionCurveFromName(docReq.encryption.ephemeralCurve)
+                                                        val fresh = Crypto.createEcPrivateKey(targetCurve)
                                                         updateDoc(docIdx) { d ->
                                                             d.copy(
                                                                 encryption = d.encryption.copy(
@@ -2010,7 +2012,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                                     }
                                                 }
                                             }
-                                            +"Auto P-256 Ephemeral (Auto-Decrypt)"
+                                            +"Auto Ephemeral Key (Auto-Decrypt)"
                                         }
                                         button {
                                             css {
@@ -2038,10 +2040,42 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
 
                                     if (docReq.encryption.mode == "ephemeral") {
                                         div {
-                                            css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; background = Color(VerifierColors.SLATE_900); padding = 10.px; borderRadius = 6.px }
-                                            span {
-                                                css { fontSize = 12.px; color = Color(VerifierColors.EMERALD_400) }
-                                                +"P-256 Receiver Key Ready: ${docReq.encryption.recipientPrivateKey != null}"
+                                            css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 8.px; background = Color(VerifierColors.SLATE_900); padding = 10.px; borderRadius = 6.px }
+                                            div {
+                                                css { display = Display.flex; alignItems = AlignItems.center; gap = 8.px }
+                                                span {
+                                                    css { fontSize = 12.px; color = Color(VerifierColors.EMERALD_400) }
+                                                    +"${encryptionCurveFromName(docReq.encryption.ephemeralCurve).jwkName} Receiver Key Ready: ${docReq.encryption.recipientPrivateKey != null}"
+                                                }
+                                                select {
+                                                    css {
+                                                        background = Color(VerifierColors.SLATE_800)
+                                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                                        borderRadius = 6.px
+                                                        color = Color(VerifierColors.SLATE_100)
+                                                        fontSize = 11.px
+                                                        padding = Padding(4.px, 8.px)
+                                                    }
+                                                    value = docReq.encryption.ephemeralCurve
+                                                    onChange = { ev ->
+                                                        val pickedCurveName = ev.target.value
+                                                        val targetCurve = encryptionCurveFromName(pickedCurveName)
+                                                        mainScope.launch {
+                                                            val fresh = Crypto.createEcPrivateKey(targetCurve)
+                                                            updateDoc(docIdx) { d ->
+                                                                d.copy(
+                                                                    encryption = d.encryption.copy(
+                                                                        ephemeralCurve = pickedCurveName,
+                                                                        recipientPrivateKey = fresh,
+                                                                    )
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    option { value = EcCurve.P256.name; +"P-256 (AES-128-GCM)" }
+                                                    option { value = EcCurve.P384.name; +"P-384 (AES-256-GCM)" }
+                                                    option { value = EcCurve.P521.name; +"P-521 (AES-256-GCM)" }
+                                                }
                                             }
                                             button {
                                                 css {
@@ -2055,7 +2089,8 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                                 }
                                                 onClick = {
                                                     mainScope.launch {
-                                                        val fresh = Crypto.createEcPrivateKey(EcCurve.P256)
+                                                        val targetCurve = encryptionCurveFromName(docReq.encryption.ephemeralCurve)
+                                                        val fresh = Crypto.createEcPrivateKey(targetCurve)
                                                         updateDoc(docIdx) { d ->
                                                             d.copy(encryption = d.encryption.copy(recipientPrivateKey = fresh))
                                                         }
@@ -2077,7 +2112,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                                 fontSize = 11.px
                                                 padding = 8.px
                                             }
-                                            placeholder = "Recipient P-256 Public Key (COSE Hex, JWK JSON, or PEM)..."
+                                            placeholder = "Recipient EC P-256/P-384/P-521 Public Key (COSE Hex, JWK JSON, or PEM)..."
                                             value = docReq.encryption.customPublicKeyText
                                             onChange = { ev ->
                                                 updateDoc(docIdx) { d -> d.copy(encryption = d.encryption.copy(customPublicKeyText = ev.target.value)) }
@@ -2095,10 +2130,32 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                                 fontSize = 11.px
                                                 padding = 8.px
                                             }
-                                            placeholder = "Optional recipientCertificate X.509 PEM chain..."
+                                            placeholder = "Optional recipientCertificates X.509 PEM chain(s) (separate multiple chains with ---)..."
                                             value = docReq.encryption.customCertChainPem
                                             onChange = { ev ->
                                                 updateDoc(docIdx) { d -> d.copy(encryption = d.encryption.copy(customCertChainPem = ev.target.value)) }
+                                            }
+                                        }
+                                    }
+
+                                    div {
+                                        css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
+                                        span { css { fontSize = 12.px; color = Color(VerifierColors.SLATE_400) }; +"matchSameDocuments DocRequestId:" }
+                                        input {
+                                            css {
+                                                width = 140.px
+                                                background = Color(VerifierColors.SLATE_900)
+                                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                                borderRadius = 6.px
+                                                color = Color(VerifierColors.SLATE_100)
+                                                fontFamily = FontFamily.monospace
+                                                fontSize = 11.px
+                                                padding = Padding(4.px, 8.px)
+                                            }
+                                            placeholder = "Optional index (e.g. 0)"
+                                            value = docReq.encryption.matchSameDocuments
+                                            onChange = { ev ->
+                                                updateDoc(docIdx) { d -> d.copy(encryption = d.encryption.copy(matchSameDocuments = ev.target.value)) }
                                             }
                                         }
                                     }

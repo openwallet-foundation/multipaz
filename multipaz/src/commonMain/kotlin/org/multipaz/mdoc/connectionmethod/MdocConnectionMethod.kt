@@ -15,7 +15,7 @@ import org.multipaz.util.UUID
 /**
  * Engagement context in which a `DeviceRetrievalMethod` CBOR structure is encoded or decoded.
  *
- * Reference: ISO/IEC 18013-5 Second Edition clauses 9.2, 9.3, 9.5, and 11.1.2.
+ * Reference: ISO/IEC 18013-5 Second Edition clauses 8.2, 8.3, 8.5, and 10.1.2.
  */
 enum class MdocEngagementType {
     /**
@@ -42,7 +42,7 @@ enum class MdocEngagementType {
 /**
  * NFC Forum Connection Handover context in which NDEF carrier records are encoded.
  *
- * Reference: ISO/IEC 18013-5 Second Edition clauses 9.4 and 11.1.3.
+ * Reference: ISO/IEC 18013-5 Second Edition clauses 8.4 and 10.1.3.
  */
 enum class MdocNfcHandoverType {
     /**
@@ -193,7 +193,7 @@ sealed class MdocConnectionMethod {
     ): ByteArray = Cbor.encode(encodeDeviceRetrievalMethods(listOf(this), engagementType).single())
 
     /**
-     * Bluetooth Low Energy (BLE) connection methods according to ISO/IEC 18013-5 Second Edition clauses 11.1.1–11.1.3.
+     * Bluetooth Low Energy (BLE) connection methods according to ISO/IEC 18013-5 Second Edition clauses 10.1.1–10.1.3.
      *
      * Subtype names follow the mdoc-perspective CDDL identifiers from `BleOptions`:
      * - [GattPeripheral] (`0: GattPeripheral`): mdoc is BLE Peripheral / GATT server; mdoc reader is BLE Central / GATT client.
@@ -346,7 +346,7 @@ sealed class MdocConnectionMethod {
 
         companion object {
             /**
-             * The device retrieval method type for BLE according to ISO/IEC 18013-5 clause 9.2 / 11.1.2.
+             * The device retrieval method type for BLE according to ISO/IEC 18013-5 clause 8.2 / 10.1.2.
              */
             const val METHOD_TYPE = 2L
 
@@ -471,7 +471,7 @@ sealed class MdocConnectionMethod {
         /**
          * Encodes a list of single-mode [MdocConnectionMethod] entries into `DeviceRetrievalMethods` CBOR items,
          * coalescing all [Ble] entries into a single `[2, 1, BleOptions]` item at the position of the first [Ble]
-         * entry (satisfying ISO/IEC 18013-5 clause 9.2's uniqueness rule for `(type, version)` tuples).
+         * entry (satisfying ISO/IEC 18013-5 clause 8.2's uniqueness rule for `(type, version)` tuples).
          *
          * @param methods the single-mode connection methods to encode.
          * @param engagementType the engagement context controlling context-specific field rules and validation.
@@ -579,7 +579,7 @@ sealed class MdocConnectionMethod {
          *   to attach to every carrier's `"ac"` record.
          * @param hrHadChBleOptions when [handoverType] is [MdocNfcHandoverType.NEGOTIATED_HS], whether the
          *   incoming `HandoverRequest` included a `"chble"` record (causing `ChBleOptions` to be echoed
-         *   when a BLE mode is selected, per ISO/IEC 18013-5 Second Edition clause 11.1.3).
+         *   when a BLE mode is selected, per ISO/IEC 18013-5 Second Edition clause 10.1.3).
          * @return the encoded [HandoverCarrierRecords] bundles in carrier order.
          * @throws IllegalArgumentException if [methods] violates [handoverType] rules or has conflicting parameters.
          */

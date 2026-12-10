@@ -4,7 +4,8 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborInt
@@ -49,6 +50,27 @@ data class DocRequestInfo(
     init {
         require(maximumResponseSize == null || maximumResponseSize >= 0) {
             "maximumResponseSize must be non-negative (was $maximumResponseSize)"
+        }
+        require(dataElementIdentifierMapping.isEmpty() || (docFormat != null && docFormat != "mso_mdoc")) {
+            "dataElementIdentifierMapping shall only be present when docFormat is present and not 'mso_mdoc'"
+        }
+        dataElementIdentifierMapping.forEach { (elementName, path) ->
+            require(path.isNotEmpty()) {
+                "dataElementIdentifierMapping path for '$elementName' must be non-empty"
+            }
+            path.forEach { component ->
+                require(
+                    component is JsonNull || (
+                        component is JsonPrimitive && (
+                            component.isString ||
+                                component.booleanOrNull != null ||
+                                component.longOrNull != null
+                            )
+                        )
+                ) {
+                    "Unsupported DataElementPathComponent '$component' for '$elementName'"
+                }
+            }
         }
     }
 
@@ -96,9 +118,13 @@ data class DocRequestInfo(
                                     if (jsonElement.isString) {
                                         add(jsonElement.content)
                                     } else {
-                                        jsonElement.intOrNull?.let {
+                                        jsonElement.booleanOrNull?.let {
+                                            add(if (it) Simple.TRUE else Simple.FALSE)
+                                        } ?: jsonElement.longOrNull?.let {
                                             add(it)
-                                        } ?: add(jsonElement.content)
+                                        } ?: throw IllegalArgumentException(
+                                            "Unsupported DataElementPathComponent in $jsonPath: $jsonElement"
+                                        )
                                     }
                                 }
                                 else -> throw IllegalArgumentException("Unsupported path $jsonPath")
@@ -161,13 +187,25 @@ data class DocRequestInfo(
             }
             val docFormat = dataItem.getOrNull("docFormat")?.asTstr
             val dataElementIdentifierMapping = dataItem.getOrNull("dataElementIdentifierMapping")?.let {
+                require(it.asMap.isNotEmpty()) {
+                    "dataElementIdentifierMapping must contain at least one entry"
+                }
                 it.asMap.map { (key, value) ->
-                    key.asTstr to value.asArray.map { element ->
+                    val path = value.asArray
+                    require(path.isNotEmpty()) {
+                        "dataElementIdentifierMapping path for '${key.asTstr}' must be non-empty"
+                    }
+                    key.asTstr to path.map { element ->
                         when (element) {
-                            is Simple -> { require(element == Simple.NULL); JsonNull }
+                            is Simple -> when (element) {
+                                Simple.NULL -> JsonNull
+                                Simple.TRUE -> JsonPrimitive(true)
+                                Simple.FALSE -> JsonPrimitive(false)
+                                else -> throw IllegalArgumentException("Unexpected Simple element: $element")
+                            }
                             is Tstr -> JsonPrimitive(element.asTstr)
                             is CborInt -> JsonPrimitive(element.asNumber)
-                            else -> throw IllegalStateException("Unexpected element")
+                            else -> throw IllegalArgumentException("Unexpected element: $element")
                         }
                     }.let { JsonArray(it) }
                 }.toMap()
@@ -190,8 +228,7 @@ data class DocRequestInfo(
                     "docFormat",
                     "dataElementIdentifierMapping",
                     "transactionData",
-                    "nonKeyBoundSupported",
-                    "transactions" -> continue
+                    "nonKeyBoundSupported" -> continue
                     else -> otherInfo[otherKey] = otherValue
                 }
             }

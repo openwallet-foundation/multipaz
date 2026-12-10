@@ -1758,7 +1758,7 @@ class DigitalCredentialsPresentmentTest {
             }
             EncryptionParameters.fromValues(
                 recipientPublicKey = it.publicKey,
-                recipientCertificates = listOf(certificate)
+                recipientCertificates = listOf(X509CertChain(listOf(certificate)))
             )
         }
         val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
@@ -2556,7 +2556,7 @@ class DigitalCredentialsPresentmentTest {
         )
         val expectedResponseCdn = """
             {
-              "version": "1.0",
+              "version": "1.1",
               "status": 0,
               "documents": [
                 {
@@ -2793,7 +2793,7 @@ class DigitalCredentialsPresentmentTest {
         )
         val expectedResponseCdn = """
             {
-              "version": "1.0",
+              "version": "1.1",
               "status": 0,
               "otherDocuments": [
                 {
@@ -4047,7 +4047,7 @@ class DigitalCredentialsPresentmentTest {
         assertEquals(null, response10.documents.single().docRequestIds)
         assertEquals(null, response10.toDataItem()["documents"].asArray.single().getOrNull("docRequestIds"))
 
-        // 2. Version 1.1 DeviceRequest -> sets docRequestIds = [0] on MdocDocument, DeviceResponse.version == "1.0"
+        // 2. Version 1.1 DeviceRequest -> sets docRequestIds = [0] on MdocDocument, DeviceResponse.version == "1.1"
         val request11 = buildDeviceRequest(
             sessionTranscript = sessionTranscript,
             version = "1.1",
@@ -4076,7 +4076,7 @@ class DigitalCredentialsPresentmentTest {
             onDocumentsInFocus = {}
         ).deviceResponse
         response11.verify(sessionTranscript = sessionTranscript, deviceRequest = request11, atTime = creationTime)
-        assertEquals("1.0", response11.version)
+        assertEquals("1.1", response11.version)
         assertEquals(listOf(0), response11.documents.single().docRequestIds)
         assertEquals(
             listOf(0L),

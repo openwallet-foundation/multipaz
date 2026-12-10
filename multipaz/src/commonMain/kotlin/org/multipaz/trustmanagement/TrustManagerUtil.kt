@@ -266,7 +266,7 @@ internal object TrustManagerUtil {
         }
 
         if (isIaca) {
-            // ISO/IEC 18013-5:2021 (and 2nd Edition) clause 12.8.3:
+            // ISO/IEC 18013-5:2021 (and 2nd Edition) clause 11.8.3:
             // Furthermore, the following steps shall be performed for certificates issued by the IACA.
             // — Verify that the countryName element in the subject of the IACA certificate and the countryName
             //   element in the subject of the target certificate issued under the IACA certificate are the same.

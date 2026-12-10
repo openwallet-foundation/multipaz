@@ -62,7 +62,7 @@ class RicalTrustManager(
             )
         }
         val notAfter = signedRical.rical.notAfter
-        if (notAfter != null && atTime > notAfter) {
+        if (atTime > notAfter) {
             return TrustResult(
                 isTrusted = false,
                 error = IllegalStateException("RICAL is no longer valid ($atTime > $notAfter)")

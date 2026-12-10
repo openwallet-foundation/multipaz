@@ -24,6 +24,7 @@ import org.multipaz.mdoc.request.DocumentSet
 import org.multipaz.mdoc.request.UseCase
 import org.multipaz.mdoc.request.buildDeviceRequest
 import org.multipaz.mdoc.util.MdocUtil
+import org.multipaz.presentment.EncryptionTargetIdentity
 import org.multipaz.presentment.PresentmentData
 import org.multipaz.presentment.PresentmentUseCaseSolution
 import org.multipaz.presentment.SimplePresentmentSource
@@ -444,8 +445,12 @@ class ConsentRiskLevelTest {
                             matches = listOf(
                                 match0.copy(
                                     encryptionRequested = true,
-                                    encryptionTargetCertificationChain = unverifiedCertChain,
-                                    encryptionTargetTrustMetadata = null,
+                                    encryptionTargetIdentities = listOf(
+                                        EncryptionTargetIdentity(
+                                            certChain = unverifiedCertChain,
+                                            trustMetadata = null,
+                                        )
+                                    ),
                                 )
                             )
                         )
@@ -469,8 +474,7 @@ class ConsentRiskLevelTest {
                             matches = listOf(
                                 match0.copy(
                                     encryptionRequested = true,
-                                    encryptionTargetCertificationChain = null,
-                                    encryptionTargetTrustMetadata = null,
+                                    encryptionTargetIdentities = emptyList(),
                                 )
                             )
                         )
@@ -495,8 +499,12 @@ class ConsentRiskLevelTest {
                             matches = listOf(
                                 match0.copy(
                                     encryptionRequested = true,
-                                    encryptionTargetCertificationChain = unverifiedCertChain,
-                                    encryptionTargetTrustMetadata = env.trustedIdentity.trustMetadata,
+                                    encryptionTargetIdentities = listOf(
+                                        EncryptionTargetIdentity(
+                                            certChain = unverifiedCertChain,
+                                            trustMetadata = env.trustedIdentity.trustMetadata,
+                                        )
+                                    ),
                                 )
                             )
                         )
@@ -507,6 +515,71 @@ class ConsentRiskLevelTest {
         assertEquals(
             ConsentRiskAssessment(ConsentRiskLevel.NORMAL, emptySet()),
             defaultClassifyRisk(anonymousProximityRequester, env.trustedIdentity, trustedEncData)
+        )
+
+        // 1 trusted + 1 untrusted EncryptionTargetIdentity -> resolved as trusted -> NORMAL
+        val mixedTrustedEncData = PresentmentData(
+            useCases = listOf(
+                agePortraitData.useCases[0].copy(
+                    solutions = listOf(
+                        PresentmentUseCaseSolution(
+                            matches = listOf(
+                                match0.copy(
+                                    encryptionRequested = true,
+                                    encryptionTargetIdentities = listOf(
+                                        EncryptionTargetIdentity(
+                                            certChain = unverifiedCertChain,
+                                            trustMetadata = null,
+                                        ),
+                                        EncryptionTargetIdentity(
+                                            certChain = unverifiedCertChain,
+                                            trustMetadata = env.trustedIdentity.trustMetadata,
+                                        ),
+                                    ),
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        assertEquals(
+            ConsentRiskAssessment(ConsentRiskLevel.NORMAL, emptySet()),
+            defaultClassifyRisk(anonymousProximityRequester, env.trustedIdentity, mixedTrustedEncData)
+        )
+
+        // Multiple untrusted EncryptionTargetIdentity entries (no trusted metadata) -> WARNING
+        val multiUntrustedEncData = PresentmentData(
+            useCases = listOf(
+                agePortraitData.useCases[0].copy(
+                    solutions = listOf(
+                        PresentmentUseCaseSolution(
+                            matches = listOf(
+                                match0.copy(
+                                    encryptionRequested = true,
+                                    encryptionTargetIdentities = listOf(
+                                        EncryptionTargetIdentity(
+                                            certChain = unverifiedCertChain,
+                                            trustMetadata = null,
+                                        ),
+                                        EncryptionTargetIdentity(
+                                            certChain = unverifiedCertChain,
+                                            trustMetadata = null,
+                                        ),
+                                    ),
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        assertEquals(
+            ConsentRiskAssessment(
+                ConsentRiskLevel.WARNING,
+                setOf(ConsentRiskReason.UNTRUSTED_ENCRYPTION_TARGET),
+            ),
+            defaultClassifyRisk(anonymousProximityRequester, env.trustedIdentity, multiUntrustedEncData)
         )
 
         // 6. Optional use-case omitted (selections = listOf(emptyList())):

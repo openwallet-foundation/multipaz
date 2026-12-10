@@ -9,7 +9,7 @@ enum class EngagementType {
     /** QR code engagement according to ISO/IEC 18013-5:2021 section 8.2. */
     QR_CODE,
 
-    /** Reader QR code engagement according to ISO/IEC 18013-5 Second Edition section 9.7. */
+    /** Reader QR code engagement according to ISO/IEC 18013-5 Second Edition section 8.7. */
     READER_QR_CODE,
 
     /** Static NFC handover according to ISO/IEC 18013-5:2021 section 8.3.3.1.1. */
@@ -18,7 +18,7 @@ enum class EngagementType {
     /** Negotiated NFC handover according to ISO/IEC 18013-5:2021 section 8.3.3.1.2. */
     NFC_NEGOTIATED_HANDOVER,
 
-    /** NFC Concurrent Channel Engagement (CCE) according to ISO/IEC 18013-5 Second Edition section 9.5. */
+    /** NFC Concurrent Channel Engagement (CCE) according to ISO/IEC 18013-5 Second Edition section 8.5. */
     NFC_CONCURRENT_CHANNEL_ENGAGEMENT;
 
     companion object

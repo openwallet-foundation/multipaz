@@ -80,6 +80,7 @@ import org.multipaz.mdoc.credential.KeylessMdocCredential
 import org.multipaz.mdoc.credential.MdocCredential
 import org.multipaz.mdoc.devicesigned.DeviceAuth
 import org.multipaz.mdoc.devicesigned.buildDeviceNamespaces
+import org.multipaz.mdoc.issuersigned.IssuerNamespaces
 import org.multipaz.mdoc.issuersigned.IssuerSignedItem
 import org.multipaz.mdoc.issuersigned.buildIssuerNamespaces
 import org.multipaz.mdoc.mso.MobileSecurityObject
@@ -2303,6 +2304,22 @@ class DeviceResponseTest {
         ) {
             addOtherDocument(otherDocument)
         }
+        assertFailsWith<IllegalArgumentException> {
+            DocRequestInfo(
+                docFormat = null,
+                dataElementIdentifierMapping = mapOf(
+                    "sdjwtvc_given_name" to buildJsonArray { add(JsonPrimitive("given_name")) }
+                )
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DocRequestInfo(
+                docFormat = "mso_mdoc",
+                dataElementIdentifierMapping = mapOf(
+                    "sdjwtvc_given_name" to buildJsonArray { add(JsonPrimitive("given_name")) }
+                )
+            )
+        }
         val requestWithDefaultDocFormat = buildDeviceRequest(
             sessionTranscript = sessionTranscript,
             deviceRequestInfo = deviceRequestInfoForIds(0, 1),
@@ -2313,13 +2330,7 @@ class DeviceResponseTest {
             )
             addDocRequest(
                 docType = EUPersonalID.EUPID_VCT,
-                nameSpaces = mapOf("_" to mapOf("sdjwtvc_given_name" to false)),
-                docRequestInfo = DocRequestInfo(
-                    docFormat = null,
-                    dataElementIdentifierMapping = mapOf(
-                        "sdjwtvc_given_name" to buildJsonArray { add(JsonPrimitive("given_name")) }
-                    )
-                )
+                nameSpaces = mapOf(EUPersonalID.EUPID_NAMESPACE to mapOf("given_name" to false)),
             )
         }
         val error = assertFailsWith<IllegalStateException> {
@@ -4497,6 +4508,7 @@ class DeviceResponseTest {
                 putCborArray("documents") {
                     addCborMap {
                         put("docType", verifiedDoc.docType)
+                        putCborArray("docRequestIds") { add(0) }
                         putCborMap("issuerSigned") {
                             put("nameSpaces", verifiedDoc.issuerNamespaces.toDataItem())
                             put("issuerAuth", verifiedDoc.issuerAuth.toDataItem())
@@ -4532,6 +4544,7 @@ class DeviceResponseTest {
                 putCborArray("documents") {
                     addCborMap {
                         put("docType", verifiedDoc.docType)
+                        putCborArray("docRequestIds") { add(0) }
                         putCborMap("issuerSigned") {
                             put("nameSpaces", verifiedDoc.issuerNamespaces.toDataItem())
                             put("issuerAuth", verifiedDoc.issuerAuth.toDataItem())
@@ -5311,6 +5324,7 @@ class DeviceResponseTest {
                                 }
                                 put("nameSpaces", Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(verifiedDoc.deviceNamespaces.toDataItem()))))
                             }
+                            putCborArray("docRequestIds") { add(0) }
                         }
                     }
                 }
@@ -5384,6 +5398,7 @@ class DeviceResponseTest {
                 putCborArray("documents") {
                     addCborMap {
                         put("docType", verifiedDoc.docType)
+                        putCborArray("docRequestIds") { add(0) }
                         putCborMap("issuerSigned") {
                             put("nameSpaces", verifiedDoc.issuerNamespaces.toDataItem())
                             put("issuerAuth", verifiedDoc.issuerAuth.toDataItem())
@@ -5627,9 +5642,9 @@ class DeviceResponseTest {
         assertEquals(alg, recipientCert.signatureAlgorithm)
         val encParams = EncryptionParameters.fromValues(
             recipientPublicKey = recipientKey.publicKey,
-            recipientCertificates = listOf(recipientCert, readerRootCert)
+            recipientCertificates = listOf(X509CertChain(listOf(recipientCert, readerRootCert)))
         )
-        encParams.validateCertificateChain(atTime = now)
+        encParams.validateCertificateChains(atTime = now)
 
         val mdlDoc = documentStore.createDocument()
         val hybridMdlCred = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
@@ -6749,6 +6764,683 @@ class DeviceResponseTest {
                     }.toDataItem()
                 ).verify(sessionTranscript = sessionTranscript, atTime = euPidTimeSigned)
             }
+        }
+    }
+
+    @Test
+    fun testV11MandatoryDocRequestIdsAcrossAllEntryPoints() = runTest {
+        provisionDocuments()
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val encryptionKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val encParams = EncryptionParameters.fromValues(encryptionKey.publicKey)
+        val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
+            originalSessionTranscript = sessionTranscript,
+            encryptionParameters = encParams,
+        )
+        val zkSpec = ZkSystemSpec(id = "zk_spec_1", system = "mock_zk")
+        val claimGivenName = MdocRequestedClaim(
+            docType = DrivingLicense.MDL_DOCTYPE,
+            namespaceName = DrivingLicense.MDL_NAMESPACE,
+            dataElementName = "given_name",
+            intentToRetain = false,
+        )
+        val otherClear = arbitraryAudienceOtherDocument(
+            sessionTranscript = sessionTranscript,
+            audience = transcriptAudience(sessionTranscript),
+        ).copy(docRequestIds = listOf(2))
+        val otherEncrypted = arbitraryAudienceOtherDocument(
+            sessionTranscript = encSessionTranscript,
+            audience = transcriptAudience(encSessionTranscript),
+        ).copy(docRequestIds = listOf(5))
+        fun makeZkDoc(ids: List<Int>?) = ZkDocument(
+            documentData = ZkDocumentData(
+                zkSystemSpecId = zkSpec.id,
+                docType = DrivingLicense.MDL_DOCTYPE,
+                timestamp = mdlTimeSigned,
+                issuerSigned = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("age_over_18" to true.toDataItem())),
+                deviceSigned = emptyMap(),
+                msoX5chain = X509CertChain(listOf(mdlDsCert)),
+            ),
+            proof = ByteString(1, 2, 3),
+            docRequestIds = ids,
+        )
+        val zkClear = makeZkDoc(listOf(1))
+        val zkEncrypted = makeZkDoc(listOf(4))
+
+        val request = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            version = "1.1",
+            deviceRequestInfo = deviceRequestInfoForIds(0, 1, 2, 3, 4, 5),
+        ) {
+            addDocRequest(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
+            )
+            addDocRequest(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("age_over_18" to false)),
+                docRequestInfo = DocRequestInfo(zkRequest = ZkRequest(systemSpecs = listOf(zkSpec), zkRequired = true)),
+            )
+            addDocRequest(
+                docType = EUPersonalID.EUPID_VCT,
+                nameSpaces = mapOf("_" to mapOf("sdjwtvc_given_name" to false)),
+                docRequestInfo = DocRequestInfo(
+                    docFormat = "dc+sd-jwt",
+                    dataElementIdentifierMapping = mapOf(
+                        "sdjwtvc_given_name" to buildJsonArray { add(JsonPrimitive("given_name")) }
+                    ),
+                ),
+            )
+            addDocRequest(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
+                docRequestInfo = DocRequestInfo(docResponseEncryption = encParams),
+            )
+            addDocRequest(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("age_over_18" to false)),
+                docRequestInfo = DocRequestInfo(
+                    docResponseEncryption = encParams,
+                    zkRequest = ZkRequest(systemSpecs = listOf(zkSpec), zkRequired = true),
+                ),
+            )
+            addDocRequest(
+                docType = EUPersonalID.EUPID_VCT,
+                nameSpaces = mapOf("_" to mapOf("sdjwtvc_given_name" to false)),
+                docRequestInfo = DocRequestInfo(
+                    docFormat = "dc+sd-jwt",
+                    docResponseEncryption = encParams,
+                    dataElementIdentifierMapping = mapOf(
+                        "sdjwtvc_given_name" to buildJsonArray { add(JsonPrimitive("given_name")) }
+                    ),
+                ),
+            )
+        }
+
+        // Positive control: v1.1 with docRequestIds passes Builder.build(), verify() with/without request,
+        // EncryptedDocuments.decrypt() with/without request, verifySingleDoc(), and VerificationUtil.
+        val validV11 = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+            version = "1.1",
+        ) {
+            addDocument(mdlCredentialSignature, listOf(claimGivenName), docRequestIds = listOf(0))
+            addZkDocument(zkClear)
+            addOtherDocument(otherClear)
+            addEncryptedDocuments(encParams, docRequestIds = listOf(3, 4, 5)) {
+                addDocument(mdlCredentialSignature, listOf(claimGivenName), docRequestIds = listOf(3))
+                addZkDocument(zkEncrypted)
+                addOtherDocument(otherEncrypted)
+            }
+        }
+        val validV11Cbor = Cbor.encode(validV11.toDataItem())
+        DeviceResponse.fromDataItem(Cbor.decode(validV11Cbor)).verify(
+            sessionTranscript = sessionTranscript,
+            deviceRequest = request,
+            atTime = mdlTimeSigned,
+        )
+        val validClearNoReq = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+            version = "1.1",
+        ) {
+            addDocument(mdlCredentialSignature, listOf(claimGivenName), docRequestIds = listOf(0))
+            addZkDocument(zkClear)
+            addOtherDocument(otherClear)
+        }
+        DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(validClearNoReq.toDataItem()))).verify(
+            sessionTranscript = sessionTranscript,
+            deviceRequest = null,
+            atTime = mdlTimeSigned,
+        )
+        validV11.encryptedDocuments.single().decrypt(
+            recipientPrivateKey = AsymmetricKey.AnonymousExplicit(encryptionKey, Algorithm.ECDH_P256),
+            encryptionParameters = encParams,
+            sessionTranscript = sessionTranscript,
+            atTime = mdlTimeSigned,
+            deviceRequest = request,
+        )
+        val encNoOtherV11 = buildDeviceResponse(
+            sessionTranscript = sessionTranscript,
+            status = DeviceResponse.STATUS_OK,
+            version = "1.1",
+        ) {
+            addEncryptedDocuments(encParams, docRequestIds = listOf(3, 4)) {
+                addDocument(mdlCredentialSignature, listOf(claimGivenName), docRequestIds = listOf(3))
+                addZkDocument(zkEncrypted)
+            }
+        }
+        encNoOtherV11.encryptedDocuments.single().decrypt(
+            recipientPrivateKey = AsymmetricKey.AnonymousExplicit(encryptionKey, Algorithm.ECDH_P256),
+            encryptionParameters = encParams,
+            sessionTranscript = sessionTranscript,
+            atTime = mdlTimeSigned,
+            deviceRequest = null,
+        )
+        buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+            addDocument(mdlCredentialSignature, listOf(claimGivenName), docRequestIds = listOf(0))
+        }.verifySingleDoc(sessionTranscript = sessionTranscript, transactionData = emptyList(), atTime = mdlTimeSigned)
+        buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+            addZkDocument(zkClear)
+        }.verifySingleDoc(sessionTranscript = sessionTranscript, transactionData = emptyList(), atTime = mdlTimeSigned)
+        val v11MdocOnly = buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+            addDocument(mdlCredentialSignature, listOf(claimGivenName), docRequestIds = listOf(0))
+        }
+        val reqSingleDoc = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            version = "1.1",
+            deviceRequestInfo = deviceRequestInfoForIds(0),
+        ) {
+            addDocRequest(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
+            )
+        }
+        assertEquals(
+            1,
+            VerificationUtil.verifyMdocDeviceResponse(
+                now = mdlTimeSigned,
+                deviceResponse = v11MdocOnly.toDataItem(),
+                sessionTranscript = sessionTranscript,
+                eReaderKey = null,
+                documentTypeRepository = null,
+                zkSystemRepository = null,
+                request = reqSingleDoc,
+            ).size,
+        )
+
+        // Negative 1: DeviceResponse.Builder.build() rejects missing docRequestIds when version = "1.1"
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+                addDocument(mdlCredentialSignature, listOf(claimGivenName), docRequestIds = null)
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+                addZkDocument(zkClear.copy(docRequestIds = null))
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+                addOtherDocument(otherClear.copy(docRequestIds = null))
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+                addEncryptedDocuments(encParams, docRequestIds = listOf(3)) {
+                    addDocument(mdlCredentialSignature, listOf(claimGivenName), docRequestIds = null)
+                }
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+                addEncryptedDocuments(encParams, docRequestIds = listOf(4)) {
+                    addZkDocument(zkEncrypted.copy(docRequestIds = null))
+                }
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+                addEncryptedDocuments(encParams, docRequestIds = listOf(5)) {
+                    addOtherDocument(otherEncrypted.copy(docRequestIds = null))
+                }
+            }
+        }
+
+        // Helper to re-tag a v1.0 response's CBOR map as version "1.1" bypassing the builder check.
+        fun retagAsV11(respV10: DeviceResponse): DataItem = buildCborMap {
+            for ((k, v) in respV10.toDataItem().asMap) {
+                if (k == Tstr("version")) {
+                    put("version", "1.1")
+                } else {
+                    put(k, v)
+                }
+            }
+        }
+
+        // Negative 2 & 3 & 5: verify() (with/without request), verifySingleDoc(), and VerificationUtil
+        val mdocNoIdsCbor = retagAsV11(
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.0") {
+                addDocument(mdlCredentialSignature, listOf(claimGivenName), docRequestIds = null)
+            }
+        )
+        assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(mdocNoIdsCbor).verify(
+                sessionTranscript = sessionTranscript,
+                deviceRequest = request,
+                atTime = mdlTimeSigned,
+            )
+        }
+        assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(mdocNoIdsCbor).verify(
+                sessionTranscript = sessionTranscript,
+                deviceRequest = null,
+                atTime = mdlTimeSigned,
+            )
+        }
+        assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(mdocNoIdsCbor).verifySingleDoc(
+                sessionTranscript = sessionTranscript,
+                transactionData = emptyList(),
+                atTime = mdlTimeSigned,
+            )
+        }
+        assertFailsWith<IllegalStateException> {
+            VerificationUtil.verifyMdocDeviceResponse(
+                now = mdlTimeSigned,
+                deviceResponse = mdocNoIdsCbor,
+                sessionTranscript = sessionTranscript,
+                eReaderKey = null,
+                documentTypeRepository = null,
+                zkSystemRepository = null,
+                request = reqSingleDoc,
+            )
+        }
+
+        val zkNoIdsCbor = retagAsV11(
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.0") {
+                addZkDocument(zkClear.copy(docRequestIds = null))
+            }
+        )
+        assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(zkNoIdsCbor).verify(
+                sessionTranscript = sessionTranscript,
+                deviceRequest = request,
+                atTime = mdlTimeSigned,
+            )
+        }
+        assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(zkNoIdsCbor).verify(
+                sessionTranscript = sessionTranscript,
+                deviceRequest = null,
+                atTime = mdlTimeSigned,
+            )
+        }
+        assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(zkNoIdsCbor).verifySingleDoc(
+                sessionTranscript = sessionTranscript,
+                transactionData = emptyList(),
+                atTime = mdlTimeSigned,
+            )
+        }
+
+        val otherNoIdsCbor = retagAsV11(
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.0") {
+                addOtherDocument(otherClear.copy(docRequestIds = null))
+            }
+        )
+        assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(otherNoIdsCbor).verify(
+                sessionTranscript = sessionTranscript,
+                deviceRequest = request,
+                atTime = mdlTimeSigned,
+            )
+        }
+        assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(otherNoIdsCbor).verify(
+                sessionTranscript = sessionTranscript,
+                deviceRequest = null,
+                atTime = mdlTimeSigned,
+            )
+        }
+
+        // Negative 4: EncryptedDocuments.decrypt() on v1.1 response missing inner docRequestIds
+        val encMdocNoIdsV11 = DeviceResponse.fromDataItem(
+            retagAsV11(
+                buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.0") {
+                    addEncryptedDocuments(encParams, docRequestIds = listOf(3)) {
+                        addDocument(mdlCredentialSignature, listOf(claimGivenName), docRequestIds = null)
+                    }
+                }
+            )
+        )
+        val encZkNoIdsV11 = DeviceResponse.fromDataItem(
+            retagAsV11(
+                buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.0") {
+                    addEncryptedDocuments(encParams, docRequestIds = listOf(4)) {
+                        addZkDocument(zkEncrypted.copy(docRequestIds = null))
+                    }
+                }
+            )
+        )
+        val encOtherNoIdsV11 = DeviceResponse.fromDataItem(
+            retagAsV11(
+                buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.0") {
+                    addEncryptedDocuments(encParams, docRequestIds = listOf(5)) {
+                        addOtherDocument(otherEncrypted.copy(docRequestIds = null))
+                    }
+                }
+            )
+        )
+        val recipientPriv = AsymmetricKey.AnonymousExplicit(encryptionKey, Algorithm.ECDH_P256)
+        for (badEncResp in listOf(encMdocNoIdsV11, encZkNoIdsV11, encOtherNoIdsV11)) {
+            assertFailsWith<IllegalStateException> {
+                badEncResp.encryptedDocuments.single().decrypt(
+                    recipientPrivateKey = recipientPriv,
+                    encryptionParameters = encParams,
+                    sessionTranscript = sessionTranscript,
+                    atTime = mdlTimeSigned,
+                    deviceRequest = request,
+                )
+            }
+            assertFailsWith<IllegalStateException> {
+                badEncResp.encryptedDocuments.single().decrypt(
+                    recipientPrivateKey = recipientPriv,
+                    encryptionParameters = encParams,
+                    sessionTranscript = sessionTranscript,
+                    atTime = mdlTimeSigned,
+                    deviceRequest = null,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun testHpkeP384AndP521EncryptedDocumentsRoundTrip() = runTest {
+        provisionDocuments()
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val claimGivenName = MdocRequestedClaim(
+            docType = DrivingLicense.MDL_DOCTYPE,
+            namespaceName = DrivingLicense.MDL_NAMESPACE,
+            dataElementName = "given_name",
+            intentToRetain = false,
+        )
+
+        for ((curve, ecdhAlg) in listOf(
+            EcCurve.P384 to Algorithm.ECDH_P384,
+            EcCurve.P521 to Algorithm.ECDH_P521,
+        )) {
+            val recipientKey = Crypto.createEcPrivateKey(curve)
+            val encParams = EncryptionParameters.fromValues(recipientKey.publicKey)
+            val req = buildDeviceRequest(
+                sessionTranscript = sessionTranscript,
+                deviceRequestInfo = deviceRequestInfoForIds(0),
+            ) {
+                addDocRequest(
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
+                    docRequestInfo = DocRequestInfo(docResponseEncryption = encParams),
+                )
+            }
+            val resp = buildDeviceResponse(
+                sessionTranscript = sessionTranscript,
+                status = DeviceResponse.STATUS_OK,
+                version = "1.1",
+            ) {
+                addEncryptedDocuments(encParams, docRequestIds = listOf(0)) {
+                    addDocument(mdlCredentialSignature, listOf(claimGivenName), docRequestIds = listOf(0))
+                }
+            }
+            val parsedResp = DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(resp.toDataItem())))
+            val decrypted = parsedResp.encryptedDocuments.single().decrypt(
+                recipientPrivateKey = AsymmetricKey.AnonymousExplicit(recipientKey, ecdhAlg),
+                encryptionParameters = encParams,
+                sessionTranscript = sessionTranscript,
+                atTime = mdlTimeSigned,
+                deviceRequest = req,
+            )
+            assertEquals(1, decrypted.documents.size)
+            assertEquals(
+                "Erika",
+                decrypted.documents.single().issuerNamespaces.data[DrivingLicense.MDL_NAMESPACE]!!["given_name"]!!
+                    .dataElementValue.asTstr,
+            )
+        }
+    }
+
+    @Test
+    fun testClause933DuplicateOverlapEmptyIssuerNameSpacesAndClause937NonZeroStatus() = runTest {
+        provisionDocuments()
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val claimGivenName = MdocRequestedClaim(
+            docType = DrivingLicense.MDL_DOCTYPE,
+            namespaceName = DrivingLicense.MDL_NAMESPACE,
+            dataElementName = "given_name",
+            intentToRetain = false,
+        )
+
+        // 1. Duplicate elementIdentifier in same namespace rejected by IssuerNamespaces and MdocDocument.fromDataItem
+        val dupItem0 = buildCborMap {
+            put("digestID", 0L)
+            put("random", ByteArray(16))
+            put("elementIdentifier", "given_name")
+            put("elementValue", "Erika")
+        }
+        val dupItem1 = buildCborMap {
+            put("digestID", 1L)
+            put("random", ByteArray(16))
+            put("elementIdentifier", "given_name")
+            put("elementValue", "EvilDuplicate")
+        }
+        val dupNameSpacesCbor = buildCborMap {
+            putCborArray(DrivingLicense.MDL_NAMESPACE) {
+                add(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(dupItem0))))
+                add(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(dupItem1))))
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            IssuerNamespaces.fromDataItem(dupNameSpacesCbor)
+        }
+
+        val validResp = buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
+            addDocument(mdlCredentialSignature, listOf(claimGivenName))
+        }.also {
+            it.verify(sessionTranscript = sessionTranscript, atTime = mdlTimeSigned)
+        }
+        val validDoc = validResp.documents.single()
+        val validDocMap = validDoc.toDataItem().asMap
+        val dupMdocCbor = buildCborMap {
+            put("docType", validDoc.docType)
+            putCborMap("issuerSigned") {
+                put("issuerAuth", validDoc.issuerAuth.toDataItem())
+                put("nameSpaces", dupNameSpacesCbor)
+            }
+            put("deviceSigned", validDocMap[Tstr("deviceSigned")]!!)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            MdocDocument.fromDataItem(dupMdocCbor)
+        }
+
+        // 2. Overlap between IssuerSigned and DeviceSigned in same namespace rejected by MdocDocument.verify()
+        val overlapResp = buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
+            addDocument(
+                credential = mdlCredentialSignature,
+                requestedClaims = listOf(claimGivenName),
+                deviceNamespaces = buildDeviceNamespaces {
+                    addNamespace(DrivingLicense.MDL_NAMESPACE) {
+                        addDataElement("given_name", "ShadowValue".toDataItem())
+                    }
+                },
+            )
+        }
+        assertFailsWith<IllegalStateException> {
+            overlapResp.verify(sessionTranscript = sessionTranscript, atTime = mdlTimeSigned)
+        }
+        assertFailsWith<IllegalStateException> {
+            MdocDocument.fromDataItem(overlapResp.toDataItem()["documents"].asArray.single()).verify(
+                sessionTranscript = sessionTranscript,
+                eReaderKey = null,
+                transactionData = emptyList(),
+                atTime = mdlTimeSigned,
+            )
+        }
+
+        // 3. Empty IssuerSigned.nameSpaces omits "nameSpaces" key on encode and round-trips
+        val emptyIssuerDoc = MdocDocument(
+            docType = validDoc.docType,
+            issuerAuth = validDoc.issuerAuth,
+            issuerNamespaces = IssuerNamespaces(emptyMap()),
+            deviceAuth = validDoc.deviceAuth,
+            deviceNamespaces = validDoc.deviceNamespaces,
+            errors = emptyMap(),
+            docRequestIds = null,
+        )
+        val emptyIssuerDocCbor = emptyIssuerDoc.toDataItem()
+        assertFalse(emptyIssuerDocCbor["issuerSigned"].hasKey("nameSpaces"))
+        assertEquals(0, MdocDocument.fromDataItem(emptyIssuerDocCbor).issuerNamespaces.data.size)
+
+        // 4. Clause 9.3.7: Non-zero status with documents/zkDocuments/encryptedDocuments/otherDocuments rejected
+        val zkDoc = ZkDocument(
+            documentData = ZkDocumentData(
+                zkSystemSpecId = "spec1",
+                docType = DrivingLicense.MDL_DOCTYPE,
+                timestamp = mdlTimeSigned,
+                issuerSigned = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("age_over_18" to true.toDataItem())),
+                deviceSigned = emptyMap(),
+                msoX5chain = X509CertChain(listOf(mdlDsCert)),
+            ),
+            proof = ByteString(1, 2, 3),
+        )
+        val otherDoc = OtherDocument("dc+sd-jwt", ByteString(1, 2, 3))
+        val encParams = EncryptionParameters.fromValues(Crypto.createEcPrivateKey(EcCurve.P256).publicKey)
+
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_GENERAL_ERROR) {
+                addDocument(mdlCredentialSignature, listOf(claimGivenName))
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_GENERAL_ERROR) {
+                addZkDocument(zkDoc)
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_GENERAL_ERROR) {
+                addOtherDocument(otherDoc)
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_GENERAL_ERROR) {
+                addEncryptedDocuments(encParams, docRequestIds = listOf(0)) {
+                    addDocument(mdlCredentialSignature, listOf(claimGivenName))
+                }
+            }
+        }
+        val okPayloads = listOf(
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
+                addDocument(mdlCredentialSignature, listOf(claimGivenName))
+            }.toDataItem(),
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
+                addZkDocument(zkDoc)
+            }.toDataItem(),
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
+                addOtherDocument(otherDoc)
+            }.toDataItem(),
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
+                addEncryptedDocuments(encParams, docRequestIds = listOf(0)) {
+                    addDocument(mdlCredentialSignature, listOf(claimGivenName))
+                }
+            }.toDataItem(),
+        )
+        for (okCbor in okPayloads) {
+            val nonOkCbor = buildCborMap {
+                for ((k, v) in okCbor.asMap) {
+                    put(k, v)
+                }
+                put("status", DeviceResponse.STATUS_GENERAL_ERROR)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                DeviceResponse.fromDataItem(nonOkCbor)
+            }
+        }
+    }
+
+    @Test
+    fun testZkDocumentDataClause933DuplicateAndOverlapRejected() = runTest {
+        provisionDocuments()
+        val ns = DrivingLicense.MDL_NAMESPACE
+
+        // 1. Direct construction rejecting issuerSigned/deviceSigned overlap in same namespace
+        assertFailsWith<IllegalArgumentException> {
+            ZkDocumentData(
+                zkSystemSpecId = "spec1",
+                docType = DrivingLicense.MDL_DOCTYPE,
+                timestamp = mdlTimeSigned,
+                issuerSigned = mapOf(ns to mapOf("given_name" to "Erika".toDataItem())),
+                deviceSigned = mapOf(ns to mapOf("given_name" to "Override".toDataItem())),
+                msoX5chain = null,
+            )
+        }
+
+        // Positive control: distinct namespaces or distinct elements succeed
+        val validZkData = ZkDocumentData(
+            zkSystemSpecId = "spec1",
+            docType = DrivingLicense.MDL_DOCTYPE,
+            timestamp = mdlTimeSigned,
+            issuerSigned = mapOf(ns to mapOf("given_name" to "Erika".toDataItem())),
+            deviceSigned = mapOf(ns to mapOf("custom_flag" to true.toDataItem())),
+            msoX5chain = null,
+        )
+        assertEquals(validZkData, ZkDocumentData.fromDataItem(validZkData.toDataItem()))
+
+        // 2. Duplicate elementIdentifier in issuerSigned rejected on fromDataItem
+        val dupIssuerZkCbor = buildCborMap {
+            put("zkSystemId", "spec1")
+            put("docType", DrivingLicense.MDL_DOCTYPE)
+            put("timestamp", mdlTimeSigned.toDataItemDateTimeString())
+            putCborMap("issuerSigned") {
+                putCborArray(ns) {
+                    addCborMap {
+                        put("elementIdentifier", "given_name")
+                        put("elementValue", "Erika")
+                    }
+                    addCborMap {
+                        put("elementIdentifier", "given_name")
+                        put("elementValue", "Shadow")
+                    }
+                }
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ZkDocumentData.fromDataItem(dupIssuerZkCbor)
+        }
+
+        // 3. Duplicate elementIdentifier in deviceSigned rejected on fromDataItem
+        val dupDeviceZkCbor = buildCborMap {
+            put("zkSystemId", "spec1")
+            put("docType", DrivingLicense.MDL_DOCTYPE)
+            put("timestamp", mdlTimeSigned.toDataItemDateTimeString())
+            putCborMap("deviceSigned") {
+                putCborArray(ns) {
+                    addCborMap {
+                        put("elementIdentifier", "custom_flag")
+                        put("elementValue", true)
+                    }
+                    addCborMap {
+                        put("elementIdentifier", "custom_flag")
+                        put("elementValue", false)
+                    }
+                }
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ZkDocumentData.fromDataItem(dupDeviceZkCbor)
+        }
+
+        // 4. Overlap between issuerSigned and deviceSigned rejected on fromDataItem
+        val overlapZkCbor = buildCborMap {
+            put("zkSystemId", "spec1")
+            put("docType", DrivingLicense.MDL_DOCTYPE)
+            put("timestamp", mdlTimeSigned.toDataItemDateTimeString())
+            putCborMap("issuerSigned") {
+                putCborArray(ns) {
+                    addCborMap {
+                        put("elementIdentifier", "given_name")
+                        put("elementValue", "Erika")
+                    }
+                }
+            }
+            putCborMap("deviceSigned") {
+                putCborArray(ns) {
+                    addCborMap {
+                        put("elementIdentifier", "given_name")
+                        put("elementValue", "Override")
+                    }
+                }
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ZkDocumentData.fromDataItem(overlapZkCbor)
         }
     }
 }

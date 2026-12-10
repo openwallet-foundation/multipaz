@@ -435,7 +435,7 @@ class SwiftConsentGoldenEcosystem private constructor(
                     docResponseEncryption = EncryptionParameters.fromValues(
                         recipientPublicKey = encKey.publicKey as EcPublicKey,
                         recipientCertificates = if (includeRecipientCertificates) {
-                            encKey.certChain.certificates
+                            listOf(encKey.certChain)
                         } else {
                             emptyList()
                         },

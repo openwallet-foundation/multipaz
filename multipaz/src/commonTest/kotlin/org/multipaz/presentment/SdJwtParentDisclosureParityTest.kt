@@ -956,7 +956,7 @@ class SdJwtParentDisclosureParityTest {
             }
             val encParams = EncryptionParameters.fromValues(
                 recipientPublicKey = recipientKey.publicKey,
-                recipientCertificates = listOf(recipientCert),
+                recipientCertificates = listOf(X509CertChain(listOf(recipientCert))),
             )
             val deviceRequest = buildDeviceRequest(
                 sessionTranscript = sessionTranscript,

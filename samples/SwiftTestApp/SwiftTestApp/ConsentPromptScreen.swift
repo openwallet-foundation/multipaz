@@ -981,8 +981,9 @@ private func calcRequestData(
                 zkRequest: nil,
                 docResponseEncryption: EncryptionParameters.companion.fromValues(
                     recipientPublicKey: documentEncryptionKey.publicKey,
-                    recipientCertificates: [ documentEncryptionKeyCertification ],
-                    nonce: nil
+                    recipientCertificates: [ X509CertChain(certificates: [ documentEncryptionKeyCertification ]) ],
+                    nonce: nil,
+                    matchSameDocuments: nil
                 ),
                 docFormat: nil,
                 dataElementIdentifierMapping: [:],

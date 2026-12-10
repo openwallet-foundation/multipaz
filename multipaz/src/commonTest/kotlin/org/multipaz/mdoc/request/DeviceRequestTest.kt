@@ -46,6 +46,7 @@ import kotlin.time.Instant
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.crypto.X509CertChainValidationException
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.crypto.buildX509Cert
 import org.multipaz.document.buildDocumentStore
@@ -59,7 +60,9 @@ import org.multipaz.mdoc.credential.KeyBoundMdocCredential
 import org.multipaz.mdoc.credential.KeylessMdocCredential
 import org.multipaz.mdoc.devicesigned.DeviceAuth
 import org.multipaz.mdoc.response.DeviceResponse
+import org.multipaz.mdoc.response.EncryptedDocuments
 import org.multipaz.mdoc.response.Iso18015ResponseException
+import org.multipaz.mdoc.response.buildDeviceResponse
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.mdoc.zkp.ZkSystemParamValue
 import org.multipaz.mdoc.zkp.ZkSystemSpec
@@ -68,6 +71,7 @@ import org.multipaz.presentment.PresentmentCannotSatisfyRequestException
 import org.multipaz.presentment.SimplePresentmentSource
 import org.multipaz.presentment.mdocPresentment
 import org.multipaz.prompt.promptModelSilentConsent
+import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.Iso18013RequesterIdentity
 import org.multipaz.request.TrustedRequesterIdentity
 import org.multipaz.sdjwt.SdJwt
@@ -85,6 +89,7 @@ import org.multipaz.util.Logger
 import org.multipaz.util.fromHex
 import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toHex
+import org.multipaz.verification.VerificationUtil
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -3066,12 +3071,12 @@ class DeviceRequestTest {
         val key1 = Crypto.createEcPrivateKey(EcCurve.P256)
         val key2 = Crypto.createEcPrivateKey(EcCurve.P256)
 
-        // 1. Empty recipientCertificate array when key is present is rejected
+        // 1. Empty recipientCertificates array when key is present is rejected
         assertFailsWith<IllegalArgumentException> {
             EncryptionParameters(
                 buildCborMap {
                     put("recipientPublicKey", key1.publicKey.toCoseKey().toDataItem())
-                    putCborArray("recipientCertificate") {}
+                    putCborArray("recipientCertificates") {}
                 }
             )
         }
@@ -3089,11 +3094,11 @@ class DeviceRequestTest {
         assertFailsWith<IllegalArgumentException> {
             EncryptionParameters.fromValues(
                 recipientPublicKey = key1.publicKey,
-                recipientCertificates = listOf(certForKey2)
+                recipientCertificates = listOf(X509CertChain(listOf(certForKey2)))
             )
         }
 
-        // 3. Expired recipientCertificate fails execute()
+        // 3. Expired recipientCertificates chain fails execute()
         val expiredCertForKey1 = buildX509Cert(
             publicKey = key1.publicKey,
             signingKey = AsymmetricKey.anonymous(key1),
@@ -3105,7 +3110,7 @@ class DeviceRequestTest {
         ) {}
         val expiredEncParams = EncryptionParameters.fromValues(
             recipientPublicKey = key1.publicKey,
-            recipientCertificates = listOf(expiredCertForKey1)
+            recipientCertificates = listOf(X509CertChain(listOf(expiredCertForKey1)))
         )
         val harness = DocumentStoreTestHarness()
         harness.initialize()
@@ -4114,5 +4119,462 @@ class DeviceRequestTest {
             allWithCrit.verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = verifyAt)
         }
         assertIs<IllegalArgumentException>(allErr.cause)
+    }
+
+    @Test
+    fun testEncryptionParametersFdisValidationAndValidateCertificateChains() = runTest {
+        val now = Clock.System.now()
+        val validFrom = now - 100.seconds
+        val validUntil = now + 1000.seconds
+        val expiredUntil = now - 10.seconds
+
+        val recipientKeyP256 = Crypto.createEcPrivateKey(EcCurve.P256)
+        val recipientKeyP384 = Crypto.createEcPrivateKey(EcCurve.P384)
+        val recipientKeyP521 = Crypto.createEcPrivateKey(EcCurve.P521)
+
+        val root1Key = Crypto.createEcPrivateKey(EcCurve.P256)
+        val root1Cert = MdocUtil.generateReaderRootCertificate(
+            readerRootKey = AsymmetricKey.anonymous(root1Key),
+            subject = X500Name.fromName("CN=Recipient Root 1"),
+            serial = ASN1Integer(1L),
+            validFrom = validFrom,
+            validUntil = validUntil,
+            crlUrl = "https://root1.example.com/crl",
+        )
+        val leaf1Cert = MdocUtil.generateReaderCertificate(
+            readerRootKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(root1Cert)), root1Key),
+            readerKey = recipientKeyP256.publicKey,
+            subject = X500Name.fromName("CN=Recipient Leaf"),
+            dnsName = "recipient.example.com",
+            serial = ASN1Integer(2L),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        )
+
+        val root2Key = Crypto.createEcPrivateKey(EcCurve.P256)
+        val root2Cert = MdocUtil.generateReaderRootCertificate(
+            readerRootKey = AsymmetricKey.anonymous(root2Key),
+            subject = X500Name.fromName("CN=Recipient Root 2"),
+            serial = ASN1Integer(3L),
+            validFrom = validFrom,
+            validUntil = validUntil,
+            crlUrl = "https://root2.example.com/crl",
+        )
+        val leaf2Cert = MdocUtil.generateReaderCertificate(
+            readerRootKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(root2Cert)), root2Key),
+            readerKey = recipientKeyP256.publicKey,
+            subject = X500Name.fromName("CN=Recipient Leaf"),
+            dnsName = "recipient.example.com",
+            serial = ASN1Integer(4L),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        )
+
+        // Multi-chain recipientCertificates and matchSameDocuments CBOR round-trip
+        val chain1 = X509CertChain(listOf(leaf1Cert, root1Cert))
+        val chain2 = X509CertChain(listOf(leaf2Cert, root2Cert))
+        val ep = EncryptionParameters.fromValues(
+            recipientPublicKey = recipientKeyP256.publicKey,
+            recipientCertificates = listOf(chain1, chain2),
+            nonce = ByteString(1, 2, 3, 4),
+            matchSameDocuments = 1,
+        )
+        val parsed = EncryptionParameters(Cbor.decode(Cbor.encode(ep.dataItem)))
+        assertEquals(2, parsed.recipientCertificates.size)
+        assertEquals(chain1, parsed.recipientCertificates[0])
+        assertEquals(chain2, parsed.recipientCertificates[1])
+        assertEquals(ByteString(1, 2, 3, 4), parsed.nonce)
+        assertEquals(1, parsed.matchSameDocuments)
+        parsed.validateCertificateChains(atTime = now)
+
+        // P-384 and P-521 recipient keys are accepted per Clause 11.6.4 Table 20
+        EncryptionParameters.fromValues(recipientPublicKey = recipientKeyP384.publicKey)
+        EncryptionParameters.fromValues(recipientPublicKey = recipientKeyP521.publicKey)
+
+        // Unsupported curve and compressed EC2 point are rejected
+        val unsupportedKey = EcPublicKeyDoubleCoordinate(
+            curve = EcCurve.BRAINPOOLP256R1,
+            x = "8bd2aeb9cb7e57cb2c4b482ffc81b7afb9de27e1e3bd23c23a4453bd9ace3262".fromHex(),
+            y = "547ef835c3dac4fd97f8461a14611dc9c27745132ded8e545c1d54c72f046997".fromHex(),
+        )
+        val unsupportedCurveErr = assertFailsWith<IllegalArgumentException> {
+            EncryptionParameters.fromValues(recipientPublicKey = unsupportedKey)
+        }
+        assertTrue(unsupportedCurveErr.message!!.contains("P-256, P-384, or P-521"))
+        val compressedCoseKey = buildCborMap {
+            for ((k, v) in recipientKeyP256.publicKey.toCoseKey().toDataItem().asMap) {
+                if (k == (-3L).toDataItem()) {
+                    put(k, Simple.TRUE)
+                } else {
+                    put(k, v)
+                }
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            EncryptionParameters(
+                buildCborMap {
+                    put("recipientPublicKey", compressedCoseKey)
+                }
+            )
+        }
+
+        // Empty outer array, empty inner chain, and leaf key mismatch on 2nd chain are rejected
+        assertFailsWith<IllegalArgumentException> {
+            EncryptionParameters(
+                buildCborMap {
+                    put("recipientPublicKey", recipientKeyP256.publicKey.toCoseKey().toDataItem())
+                    putCborArray("recipientCertificates") {}
+                }
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            EncryptionParameters(
+                buildCborMap {
+                    put("recipientPublicKey", recipientKeyP256.publicKey.toCoseKey().toDataItem())
+                    putCborArray("recipientCertificates") {
+                        addCborArray {
+                            for (cert in chain1.certificates) add(cert.toDataItem())
+                        }
+                        addCborArray {}
+                    }
+                }
+            )
+        }
+        val wrongKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val wrongLeafCert = MdocUtil.generateReaderCertificate(
+            readerRootKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(root2Cert)), root2Key),
+            readerKey = wrongKey.publicKey,
+            subject = X500Name.fromName("CN=Wrong Leaf"),
+            dnsName = "wrong.example.com",
+            serial = ASN1Integer(5L),
+            validFrom = validFrom,
+            validUntil = validUntil,
+        )
+        assertFailsWith<IllegalArgumentException> {
+            EncryptionParameters.fromValues(
+                recipientPublicKey = recipientKeyP256.publicKey,
+                recipientCertificates = listOf(chain1, X509CertChain(listOf(wrongLeafCert, root2Cert))),
+            )
+        }
+
+        // validateCertificateChains fails if any chain is expired/invalid (even when 1st chain is valid)
+        val expiredLeaf2Cert = MdocUtil.generateReaderCertificate(
+            readerRootKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(root2Cert)), root2Key),
+            readerKey = recipientKeyP256.publicKey,
+            subject = X500Name.fromName("CN=Expired Leaf 2"),
+            dnsName = "expired.example.com",
+            serial = ASN1Integer(6L),
+            validFrom = validFrom,
+            validUntil = expiredUntil,
+        )
+        val partiallyExpiredEp = EncryptionParameters.fromValues(
+            recipientPublicKey = recipientKeyP256.publicKey,
+            recipientCertificates = listOf(chain1, X509CertChain(listOf(expiredLeaf2Cert, root2Cert))),
+        )
+        assertFailsWith<X509CertChainValidationException> {
+            partiallyExpiredEp.validateCertificateChains(atTime = now)
+        }
+
+        // Negative matchSameDocuments rejected in builder and raw CBOR
+        assertFailsWith<IllegalArgumentException> {
+            EncryptionParameters.fromValues(
+                recipientPublicKey = recipientKeyP256.publicKey,
+                matchSameDocuments = -1,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            EncryptionParameters(
+                buildCborMap {
+                    put("recipientPublicKey", recipientKeyP256.publicKey.toCoseKey().toDataItem())
+                    put("matchSameDocuments", (-1L).toDataItem())
+                }
+            )
+        }
+    }
+
+    @Test
+    fun testMatchSameDocumentsAndClause92411RequestValidation() = runTest {
+        val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
+
+        // 1. Out-of-range and self-referencing matchSameDocuments rejected in DeviceRequest
+        val outOfRangeEp = EncryptionParameters.fromValues(recipientKey.publicKey, matchSameDocuments = 1)
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceRequest(
+                sessionTranscript = st,
+                deviceRequestInfo = singleDocUseCaseInfo(),
+            ) {
+                addDocRequest(
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
+                    docRequestInfo = DocRequestInfo(docResponseEncryption = outOfRangeEp),
+                )
+            }
+        }
+        val selfRefEp = EncryptionParameters.fromValues(recipientKey.publicKey, matchSameDocuments = 0)
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceRequest(
+                sessionTranscript = st,
+                deviceRequestInfo = singleDocUseCaseInfo(),
+            ) {
+                addDocRequest(
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
+                    docRequestInfo = DocRequestInfo(docResponseEncryption = selfRefEp),
+                )
+            }
+        }
+
+        // 2. Clause 9.2.4.11: Boolean path components round-trip via CBOR
+        val infoBoolPath = DocRequestInfo(
+            docFormat = "dc+sd-jwt",
+            dataElementIdentifierMapping = mapOf(
+                "flag" to buildJsonArray { add("claims"); add(true); add(false) }
+            ),
+        )
+        val parsedInfo = DocRequestInfo.fromDataItem(Cbor.decode(Cbor.encode(infoBoolPath.toDataItem())))
+        assertEquals(infoBoolPath.dataElementIdentifierMapping, parsedInfo.dataElementIdentifierMapping)
+
+        // Empty DataElementPath rejected
+        assertFailsWith<IllegalArgumentException> {
+            DocRequestInfo(
+                docFormat = "dc+sd-jwt",
+                dataElementIdentifierMapping = mapOf("empty" to buildJsonArray {}),
+            )
+        }
+
+        // dataElementIdentifierMapping rejected when docFormat is null or "mso_mdoc" (constructor + CBOR)
+        val validMapping = mapOf("c0" to buildJsonArray { add("given_name") })
+        assertFailsWith<IllegalArgumentException> {
+            DocRequestInfo(docFormat = null, dataElementIdentifierMapping = validMapping)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DocRequestInfo(docFormat = "mso_mdoc", dataElementIdentifierMapping = validMapping)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DocRequestInfo.fromDataItem(
+                buildCborMap {
+                    put("docFormat", "mso_mdoc")
+                    putCborMap("dataElementIdentifierMapping") {
+                        putCborArray("c0") { add("given_name") }
+                    }
+                }
+            )
+        }
+
+        // ISO_18013_TRANSACTION_DATA_NAMESPACE permitted alongside "_" when mapping is present
+        buildDeviceRequest(
+            sessionTranscript = st,
+            deviceRequestInfo = singleDocUseCaseInfo(),
+        ) {
+            addDocRequest(
+                docType = EUPersonalID.EUPID_VCT,
+                nameSpaces = mapOf(
+                    "_" to mapOf("c0" to false),
+                    ISO_18013_TRANSACTION_DATA_NAMESPACE to mapOf("tx1" to false),
+                ),
+                docRequestInfo = DocRequestInfo(
+                    docFormat = "dc+sd-jwt",
+                    dataElementIdentifierMapping = validMapping,
+                ),
+            )
+        }
+
+        // Other non-"_" namespace rejected when dataElementIdentifierMapping is present
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceRequest(
+                sessionTranscript = st,
+                deviceRequestInfo = singleDocUseCaseInfo(),
+            ) {
+                addDocRequest(
+                    docType = EUPersonalID.EUPID_VCT,
+                    nameSpaces = mapOf(
+                        "_" to mapOf("c0" to false),
+                        "org.example.other" to mapOf("x" to false),
+                    ),
+                    docRequestInfo = DocRequestInfo(
+                        docFormat = "dc+sd-jwt",
+                        dataElementIdentifierMapping = validMapping,
+                    ),
+                )
+            }
+        }
+
+        // Missing mapping for element in "_" or alternativeDataElements rejected
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceRequest(
+                sessionTranscript = st,
+                deviceRequestInfo = singleDocUseCaseInfo(),
+            ) {
+                addDocRequest(
+                    docType = EUPersonalID.EUPID_VCT,
+                    nameSpaces = mapOf("_" to mapOf("c0" to false, "c1" to false)),
+                    docRequestInfo = DocRequestInfo(
+                        docFormat = "dc+sd-jwt",
+                        dataElementIdentifierMapping = validMapping,
+                    ),
+                )
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceRequest(
+                sessionTranscript = st,
+                deviceRequestInfo = singleDocUseCaseInfo(),
+            ) {
+                addDocRequest(
+                    docType = EUPersonalID.EUPID_VCT,
+                    nameSpaces = mapOf("_" to mapOf("c0" to false)),
+                    docRequestInfo = DocRequestInfo(
+                        docFormat = "dc+sd-jwt",
+                        dataElementIdentifierMapping = validMapping,
+                        alternativeDataElements = listOf(
+                            AlternativeDataElementSet(
+                                requestedElement = ElementReference("_", "c0"),
+                                alternativeElementSets = listOf(listOf(ElementReference("_", "c_alt"))),
+                            )
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun testPre11DeviceRequestRejectsKeylessInPresentmentAndVerification() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+        harness.documentTypeRepository.addDocumentType(UtopiaMovieTicket.getDocumentType())
+
+        val doc = harness.provisionKeylessMdoc(
+            displayName = "Keyless Movie Ticket",
+            docType = UtopiaMovieTicket.MOVIE_TICKET_DOCTYPE,
+            data = mapOf(
+                UtopiaMovieTicket.MOVIE_TICKET_NAMESPACE to listOf("ticket_id" to Tstr("99999"))
+            ),
+            domain = "keyless_domain",
+        )
+        val keylessCred = doc.getCertifiedCredentials().filterIsInstance<KeylessMdocCredential>().single()
+        val source = SimplePresentmentSource(
+            documentStore = harness.documentStore,
+            documentTypeRepository = harness.documentTypeRepository,
+            resolveTrustFn = { null },
+            showConsentPromptFn = ::promptModelSilentConsent,
+            domainsMdocSignature = listOf("keyless_domain"),
+            domainsKeylessMdoc = listOf("keyless_domain"),
+        )
+        val transcript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val encParams = EncryptionParameters.fromValues(recipientKey.publicKey)
+
+        val v11Req = buildDeviceRequest(
+            sessionTranscript = transcript,
+            version = "1.1",
+            deviceRequestInfo = singleDocUseCaseInfo(),
+        ) {
+            addDocRequest(
+                docType = UtopiaMovieTicket.MOVIE_TICKET_DOCTYPE,
+                nameSpaces = mapOf(UtopiaMovieTicket.MOVIE_TICKET_NAMESPACE to mapOf("ticket_id" to false)),
+                docRequestInfo = DocRequestInfo(nonKeyBoundSupported = true),
+            )
+        }
+        val v11EncReq = buildDeviceRequest(
+            sessionTranscript = transcript,
+            version = "1.1",
+            deviceRequestInfo = singleDocUseCaseInfo(),
+        ) {
+            addDocRequest(
+                docType = UtopiaMovieTicket.MOVIE_TICKET_DOCTYPE,
+                nameSpaces = mapOf(UtopiaMovieTicket.MOVIE_TICKET_NAMESPACE to mapOf("ticket_id" to false)),
+                docRequestInfo = DocRequestInfo(
+                    nonKeyBoundSupported = true,
+                    docResponseEncryption = encParams,
+                ),
+            )
+        }
+        val claimTicket = MdocRequestedClaim(
+            docType = UtopiaMovieTicket.MOVIE_TICKET_DOCTYPE,
+            namespaceName = UtopiaMovieTicket.MOVIE_TICKET_NAMESPACE,
+            dataElementName = "ticket_id",
+            intentToRetain = false,
+        )
+        val keylessResp = buildDeviceResponse(transcript, DeviceResponse.STATUS_OK, version = "1.1") {
+            addDocument(keylessCred, listOf(claimTicket), docRequestIds = listOf(0))
+        }
+        val keylessEncResp = buildDeviceResponse(transcript, DeviceResponse.STATUS_OK, version = "1.1") {
+            addEncryptedDocuments(encParams, docRequestIds = listOf(0)) {
+                addDocument(keylessCred, listOf(claimTicket), docRequestIds = listOf(0))
+            }
+        }
+
+        // Positive control: v1.1 accepts keyless in execute(), verify(), verifyMdocDeviceResponse(), and decrypt()
+        assertEquals(1, v11Req.execute(source).useCases.single().solutions.size)
+        DeviceResponse.fromDataItem(keylessResp.toDataItem()).verify(
+            sessionTranscript = transcript,
+            deviceRequest = v11Req,
+            atTime = harness.signedAt,
+        )
+        VerificationUtil.verifyMdocDeviceResponse(
+            now = harness.signedAt,
+            deviceResponse = keylessResp.toDataItem(),
+            sessionTranscript = transcript,
+            eReaderKey = null,
+            documentTypeRepository = null,
+            zkSystemRepository = null,
+            request = v11Req,
+        )
+        keylessEncResp.encryptedDocuments.single().decrypt(
+            recipientPrivateKey = AsymmetricKey.AnonymousExplicit(recipientKey, Algorithm.ECDH_P256),
+            encryptionParameters = encParams,
+            sessionTranscript = transcript,
+            atTime = harness.signedAt,
+            deviceRequest = v11EncReq,
+        )
+
+        // Pre-1.1 version strings (e.g. "0.9", "1.00") MUST reject keyless credentials across all paths
+        suspend fun withVersion(baseReq: DeviceRequest, ver: String): DeviceRequest {
+            val baseMap = baseReq.toDataItem().asMap
+            return DeviceRequest.fromDataItem(
+                buildCborMap {
+                    put("version", ver)
+                    put("docRequests", baseMap[Tstr("docRequests")]!!)
+                }
+            ).also {
+                it.verifyReaderAuthentication(transcript)
+            }
+        }
+        for (pre11Ver in listOf("0.9", "1.00")) {
+            val pre11Req = withVersion(v11Req, pre11Ver)
+            val pre11EncReq = withVersion(v11EncReq, pre11Ver)
+            assertFailsWith<Iso18015ResponseException> {
+                pre11Req.execute(source)
+            }
+            assertFailsWith<IllegalStateException> {
+                DeviceResponse.fromDataItem(keylessResp.toDataItem()).verify(
+                    sessionTranscript = transcript,
+                    deviceRequest = pre11Req,
+                    atTime = harness.signedAt,
+                )
+            }
+            assertFailsWith<IllegalStateException> {
+                VerificationUtil.verifyMdocDeviceResponse(
+                    now = harness.signedAt,
+                    deviceResponse = keylessResp.toDataItem(),
+                    sessionTranscript = transcript,
+                    eReaderKey = null,
+                    documentTypeRepository = null,
+                    zkSystemRepository = null,
+                    request = pre11Req,
+                )
+            }
+            assertFailsWith<IllegalStateException> {
+                keylessEncResp.encryptedDocuments.single().decrypt(
+                    recipientPrivateKey = AsymmetricKey.AnonymousExplicit(recipientKey, Algorithm.ECDH_P256),
+                    encryptionParameters = encParams,
+                    sessionTranscript = transcript,
+                    atTime = harness.signedAt,
+                    deviceRequest = pre11EncReq,
+                )
+            }
+        }
     }
 }

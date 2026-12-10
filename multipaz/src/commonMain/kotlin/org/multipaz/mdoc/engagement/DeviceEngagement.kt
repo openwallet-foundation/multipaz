@@ -7,6 +7,7 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.CborInt
 import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
@@ -17,6 +18,7 @@ import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.origininfo.OriginInfo
 import org.multipaz.mdoc.role.MdocRole
+import org.multipaz.mdoc.util.mdocVersionCompareTo
 import org.multipaz.util.Logger
 
 /**
@@ -49,8 +51,13 @@ data class DeviceEngagement private constructor(
 
     init {
         if (originInfos.isNotEmpty() || capabilities.isNotEmpty()) {
-            check(version >= "1.1") {
+            check(version.mdocVersionCompareTo("1.1") >= 0) {
                 "DeviceEngagement version must be 1.1 or higher when originInfos or capabilities are non-empty"
+            }
+        }
+        capabilities[Capability.READER_AUTH_ALL_SUPPORT]?.let { value ->
+            require(value == Simple.TRUE) {
+                "Capability READER_AUTH_ALL_SUPPORT must have value Simple.TRUE (was $value)"
             }
         }
         for (key in otherInfo.keys) {
@@ -105,7 +112,7 @@ data class DeviceEngagement private constructor(
                     encodedMethods.forEach { add(it) }
                 }
             }
-            if (version >= "1.1") {
+            if (version.mdocVersionCompareTo("1.1") >= 0) {
                 // OriginInfos MUST be present even if empty, for compatibility with ISO/IEC 18013-7:2024
                 putCborArray(5) {
                     originInfos.forEach { originInfo ->
@@ -163,6 +170,14 @@ data class DeviceEngagement private constructor(
                 }
             }
             val version = dataItem[0].asTstr
+            if (version.mdocVersionCompareTo("1.1") < 0) {
+                require(!dataItem.hasKey(5)) {
+                    "OriginInfos (key 5) must not be present in DeviceEngagement version '$version'"
+                }
+                require(!dataItem.hasKey(6)) {
+                    "Capabilities (key 6) must not be present in DeviceEngagement version '$version'"
+                }
+            }
             val security = dataItem[1]
             val cipherSuite = security[0].asNumber
             require(cipherSuite == 1L) { "Expected cipher suite 1, got $cipherSuite" }
@@ -192,20 +207,22 @@ data class DeviceEngagement private constructor(
                 }
             }
             val capabilities = mutableMapOf<Capability, DataItem>()
-            dataItem.getOrNull(6)?.asMap?.forEach { (key, value) ->
-                val capabilityIdentifier = key.asNumber.toInt()
-                when (capabilityIdentifier) {
-                    Capability.HANDOVER_SESSION_ESTABLISHMENT_SUPPORT.identifier -> {
-                        capabilities.put(Capability.HANDOVER_SESSION_ESTABLISHMENT_SUPPORT, value)
-                    }
-                    Capability.READER_AUTH_ALL_SUPPORT.identifier -> {
-                        capabilities.put(Capability.READER_AUTH_ALL_SUPPORT, value)
-                    }
-                    Capability.EXTENDED_REQUEST_SUPPORT.identifier -> {
-                        capabilities.put(Capability.EXTENDED_REQUEST_SUPPORT, value)
-                    }
-                    else -> {
-                        Logger.w(TAG, "Ignoring capability with identifier $capabilityIdentifier")
+            dataItem.getOrNull(6)?.asMap?.let { capabilitiesMap ->
+                require(capabilitiesMap.isNotEmpty()) {
+                    "Capabilities (key 6) map must not be empty when present"
+                }
+                capabilitiesMap.forEach { (key, value) ->
+                    val capabilityIdentifier = key.asNumber.toInt()
+                    when (capabilityIdentifier) {
+                        Capability.READER_AUTH_ALL_SUPPORT.identifier -> {
+                            capabilities.put(Capability.READER_AUTH_ALL_SUPPORT, value)
+                        }
+                        Capability.EXTENDED_REQUEST_SUPPORT.identifier -> {
+                            capabilities.put(Capability.EXTENDED_REQUEST_SUPPORT, value)
+                        }
+                        else -> {
+                            Logger.w(TAG, "Ignoring capability with identifier $capabilityIdentifier")
+                        }
                     }
                 }
             }

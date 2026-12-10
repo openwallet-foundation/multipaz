@@ -520,6 +520,8 @@ std::unique_ptr<MdocRequest> MdocRequest::parseMdocApi(
                     docFormat = docFormatItem->asTstr()->value();
                 }
 
+                // TODO: Enforce docResponseEncryption.matchSameDocuments during picker matching.
+
                 if (!isVersion10) {
                     const auto& uniqueDocSetRequiredItem = riMap->get("uniqueDocSetRequired");
                     if (uniqueDocSetRequiredItem && uniqueDocSetRequiredItem->asBool()) {
