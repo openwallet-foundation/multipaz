@@ -1063,4 +1063,126 @@ class MdlAgeOverTest {
         assertNotNull(simpleFalse)
         assertEquals(SimpleConsentClaim.NotAgeOver(22), simpleFalse.claim)
     }
+
+    /**
+     * Annex D.8 Table D.2: verifies [findNearestAgeOver] selection, [mdocPresentmentObtainConsent],
+     * [mdocPresentmentGenerateResponse], and [VerificationUtil.verifyMdocDeviceResponse] across all 55 cells of
+     * the Table D.2 matrix (5 holder ages `19, 21, 30, 60, 64` with `age_over_21`/`age_over_60` x 11 thresholds).
+     */
+    @Test
+    fun annexD8_tableD2_fullMatrixAges19_21_30_60_64() = runTest {
+        // ISO/IEC 18013-5 Second Edition FDIS Annex D.8 Table D.2:
+        // Five holder profiles (19, 21, 30, 60, 64), each holding age_over_21 and age_over_60.
+        data class HolderProfile(
+            val age: Int,
+            val ageOver21: Boolean,
+            val ageOver60: Boolean,
+        )
+
+        val profiles = listOf(
+            HolderProfile(19, ageOver21 = false, ageOver60 = false),
+            HolderProfile(21, ageOver21 = true, ageOver60 = false),
+            HolderProfile(30, ageOver21 = true, ageOver60 = false),
+            HolderProfile(60, ageOver21 = true, ageOver60 = true),
+            HolderProfile(64, ageOver21 = true, ageOver60 = true),
+        )
+        val thresholds = listOf(18, 19, 20, 21, 25, 30, 50, 60, 63, 64, 65)
+
+        fun expectedFor(age: Int, threshold: Int): Pair<String, Boolean>? = when (threshold) {
+            18, 19, 20 -> if (age < 21) null else "age_over_21" to true
+            21 -> "age_over_21" to (age >= 21)
+            25, 30, 50 -> when {
+                age < 21 -> "age_over_21" to false
+                age >= 60 -> "age_over_60" to true
+                else -> null
+            }
+            60 -> "age_over_60" to (age >= 60)
+            63, 64, 65 -> if (age >= 60) null else "age_over_60" to false
+            else -> error("Unexpected threshold $threshold")
+        }
+
+        val now = Clock.System.now().truncateToWholeSeconds()
+        for (profile in profiles) {
+            val candidates = listOf(
+                "age_over_21" to (if (profile.ageOver21) Simple.TRUE else Simple.FALSE),
+                "age_over_60" to (if (profile.ageOver60) Simple.TRUE else Simple.FALSE),
+            )
+            val harness = DocumentStoreTestHarness()
+            harness.initialize()
+            harness.provisionMdoc(
+                displayName = "holder-age-${profile.age}",
+                docType = DrivingLicense.MDL_DOCTYPE,
+                data = mapOf(
+                    DrivingLicense.MDL_NAMESPACE to listOf(
+                        "given_name" to Tstr("Alex"),
+                        candidates[0],
+                        candidates[1],
+                    )
+                )
+            )
+            for (threshold in thresholds) {
+                val requestedElement = "age_over_$threshold"
+                val expected = expectedFor(profile.age, threshold)
+                val nearest = findNearestAgeOver(
+                    requestedDataElementName = requestedElement,
+                    candidates = candidates,
+                    getName = { it.first },
+                    getBooleanValue = { it.second.asBooleanOrNull() }
+                )?.let { it.first to (it.second == Simple.TRUE) }
+                assertEquals(
+                    expected,
+                    nearest,
+                    "findNearestAgeOver mismatch for age=${profile.age}, threshold=$threshold"
+                )
+
+                val request = buildMdlDeviceRequest(
+                    version = "1.1",
+                    elements = mapOf("given_name" to false, requestedElement to false)
+                )
+                if (expected == null) {
+                    assertFailsWith<PresentmentCannotSatisfyRequestException>(
+                        message = "Expected failure for age=${profile.age}, threshold=$threshold"
+                    ) {
+                        mdocPresentmentObtainConsent(
+                            deviceRequest = request,
+                            source = harness.presentmentSource,
+                        )
+                    }
+                } else {
+                    val (expectedKey, expectedBool) = expected
+                    val selection = mdocPresentmentObtainConsent(
+                        deviceRequest = request,
+                        source = harness.presentmentSource,
+                    )
+                    val ageClaim = selection.matches.single().claims.values
+                        .map { it as MdocClaim }
+                        .single { it.dataElementName.startsWith("age_over_") }
+                    assertEquals(expectedKey, ageClaim.dataElementName)
+                    assertEquals(expectedBool, ageClaim.value.asBoolean)
+
+                    val response = mdocPresentmentGenerateResponse(
+                        selection = selection,
+                        deviceRequest = request,
+                        eReaderKey = null,
+                        sessionTranscript = DUMMY_TRANSCRIPT,
+                        source = harness.presentmentSource,
+                        creationTime = now,
+                    )
+                    val verified = VerificationUtil.verifyMdocDeviceResponse(
+                        now = now,
+                        deviceResponse = response.deviceResponse.toDataItem(),
+                        sessionTranscript = DUMMY_TRANSCRIPT,
+                        eReaderKey = null,
+                        documentTypeRepository = harness.documentTypeRepository,
+                        zkSystemRepository = null,
+                        request = request,
+                    )
+                    val vp = verified.single() as MdocVerifiedPresentation
+                    val verifiedAgeClaim = vp.issuerSignedClaims.single { it.dataElementName.startsWith("age_over_") }
+                    assertEquals(expectedKey, verifiedAgeClaim.dataElementName)
+                    assertEquals(expectedBool, verifiedAgeClaim.value.asBoolean)
+                }
+            }
+        }
+    }
 }

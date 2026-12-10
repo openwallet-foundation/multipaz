@@ -300,12 +300,12 @@ data class OtherDocument(
             }
         }
         // Check validity
-        val validFrom = sdJwt.validFrom ?: throw IllegalStateException("No nbf claim")
-        val validUntil = sdJwt.validUntil ?: throw IllegalStateException("No exp claim")
-        if (atTime < validFrom) {
+        val validFrom = sdJwt.validFrom
+        if (validFrom != null && atTime < validFrom) {
             throw IllegalStateException("SD-JWT is not yet valid")
         }
-        if (atTime >= validUntil) {
+        val validUntil = sdJwt.validUntil
+        if (validUntil != null && atTime >= validUntil) {
             throw IllegalStateException("SD-JWT is not valid anymore")
         }
         this.transactionData = transactionData

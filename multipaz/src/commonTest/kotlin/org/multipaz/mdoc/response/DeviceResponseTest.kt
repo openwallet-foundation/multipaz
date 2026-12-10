@@ -9,7 +9,9 @@ import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -79,6 +81,7 @@ import org.multipaz.mdoc.credential.KeyBoundMdocCredential
 import org.multipaz.mdoc.credential.KeylessMdocCredential
 import org.multipaz.mdoc.credential.MdocCredential
 import org.multipaz.mdoc.devicesigned.DeviceAuth
+import org.multipaz.mdoc.devicesigned.DeviceNamespaces
 import org.multipaz.mdoc.devicesigned.buildDeviceNamespaces
 import org.multipaz.mdoc.issuersigned.IssuerNamespaces
 import org.multipaz.mdoc.issuersigned.IssuerSignedItem
@@ -2553,6 +2556,186 @@ class DeviceResponseTest {
         )
     }
 
+    /**
+     * Verifies `OtherDocument.verifySdJwtVc` (reachable via both [DeviceResponse.verify] and
+     * [EncryptedDocuments.decrypt]) allows absent `nbf` or `exp` claims while still enforcing present
+     * `nbf`/`exp` boundaries against `atTime` and strictly rejecting `JsonNull` numeric date claims.
+     */
+    @Test
+    fun otherDocumentOptionalNbfExpAndMalformedNumericDates() = runTest {
+        provisionDocuments()
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val encryptionParameters = EncryptionParameters.fromValues(recipientKey.publicKey)
+        val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
+            originalSessionTranscript = sessionTranscript,
+            encryptionParameters = encryptionParameters
+        )
+        val original = SdJwt.fromCompactSerialization(euPidCredential.issuerProvidedData.decodeToString())
+        val issuerKey = AsymmetricKey.X509CertifiedExplicit(original.x5c!!, euPidDsKey)
+        val kbKeyInfo = euPidCredential.secureArea.getKeyInfo(euPidCredential.alias)
+        val kbSigningKey = AsymmetricKey.AnonymousSecureAreaBased(
+            alias = euPidCredential.alias,
+            secureArea = euPidCredential.secureArea,
+            keyInfo = kbKeyInfo
+        )
+
+        val clearRequest = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            deviceRequestInfo = deviceRequestInfoForIds(0)
+        ) {
+            addDocRequest(
+                docType = EUPersonalID.EUPID_VCT,
+                nameSpaces = mapOf("_" to mapOf("sdjwtvc_given_name" to false)),
+                docRequestInfo = DocRequestInfo(
+                    docFormat = "dc+sd-jwt",
+                    dataElementIdentifierMapping = mapOf(
+                        "sdjwtvc_given_name" to buildJsonArray { add(JsonPrimitive("given_name")) }
+                    )
+                )
+            )
+        }
+        val encRequest = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            deviceRequestInfo = deviceRequestInfoForIds(0)
+        ) {
+            addDocRequest(
+                docType = EUPersonalID.EUPID_VCT,
+                nameSpaces = mapOf("_" to mapOf("sdjwtvc_given_name" to false)),
+                docRequestInfo = DocRequestInfo(
+                    docFormat = "dc+sd-jwt",
+                    docResponseEncryption = encryptionParameters,
+                    dataElementIdentifierMapping = mapOf(
+                        "sdjwtvc_given_name" to buildJsonArray { add(JsonPrimitive("given_name")) }
+                    )
+                )
+            )
+        }
+
+        suspend fun makeOtherDoc(
+            nonSdClaims: JsonObject,
+            transcript: DataItem,
+            creationTime: Instant
+        ): OtherDocument {
+            val sdJwt = SdJwt.create(
+                issuerKey = issuerKey,
+                kbKey = kbKeyInfo.publicKey,
+                claims = buildJsonObject { put("given_name", "Synthetic") },
+                nonSdClaims = nonSdClaims
+            )
+            val audience = transcriptAudience(transcript)
+            val sdJwtKb = sdJwt.present(
+                signingKey = kbSigningKey,
+                nonce = audience,
+                audience = audience,
+                creationTime = creationTime
+            )
+            return OtherDocument(
+                docFormat = "dc+sd-jwt",
+                data = ByteString(sdJwtKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+                docRequestIds = listOf(0)
+            )
+        }
+
+        suspend fun verifyClearAndEncrypted(
+            nonSdClaims: JsonObject,
+            atTime: Instant,
+            expectedError: String? = null
+        ) {
+            val clearResponse = buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
+                addOtherDocument(makeOtherDoc(nonSdClaims, sessionTranscript, atTime))
+            }
+            val encDoc = EncryptedDocuments.Builder(
+                sessionTranscript = sessionTranscript,
+                encryptionParameters = encryptionParameters,
+                docRequestIds = listOf(0)
+            ).apply {
+                addOtherDocument(makeOtherDoc(nonSdClaims, encSessionTranscript, atTime))
+            }.build()
+
+            if (expectedError == null) {
+                clearResponse.verify(
+                    sessionTranscript = sessionTranscript,
+                    deviceRequest = clearRequest,
+                    atTime = atTime
+                )
+                encDoc.decrypt(
+                    recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+                    encryptionParameters = encryptionParameters,
+                    sessionTranscript = sessionTranscript,
+                    atTime = atTime,
+                    deviceRequest = encRequest
+                )
+            } else {
+                val clearErr = assertFailsWith<IllegalStateException> {
+                    clearResponse.verify(
+                        sessionTranscript = sessionTranscript,
+                        deviceRequest = clearRequest,
+                        atTime = atTime
+                    )
+                }
+                assertEquals(expectedError, clearErr.message)
+                val encErr = assertFailsWith<IllegalStateException> {
+                    encDoc.decrypt(
+                        recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+                        encryptionParameters = encryptionParameters,
+                        sessionTranscript = sessionTranscript,
+                        atTime = atTime,
+                        deviceRequest = encRequest
+                    )
+                }
+                assertEquals(expectedError, encErr.cause?.message)
+            }
+        }
+
+        // Missing nbf with valid exp: passes before exp, fails at/after exp
+        val noNbfClaims = buildJsonObject {
+            put("iss", "https://issuer.example.invalid")
+            put("vct", EUPersonalID.EUPID_VCT)
+            put("exp", (euPidTimeSigned + 1.days).epochSeconds)
+        }
+        verifyClearAndEncrypted(noNbfClaims, euPidTimeSigned)
+        verifyClearAndEncrypted(noNbfClaims, euPidTimeSigned + 1.days, "SD-JWT is not valid anymore")
+
+        // Missing both nbf and exp: passes
+        val noNbfOrExpClaims = buildJsonObject {
+            put("iss", "https://issuer.example.invalid")
+            put("vct", EUPersonalID.EUPID_VCT)
+        }
+        verifyClearAndEncrypted(noNbfOrExpClaims, euPidTimeSigned)
+
+        // Valid nbf with missing exp: fails before nbf, passes at/after nbf
+        val noExpClaims = buildJsonObject {
+            put("iss", "https://issuer.example.invalid")
+            put("vct", EUPersonalID.EUPID_VCT)
+            put("nbf", (euPidTimeSigned + 2.minutes).epochSeconds)
+        }
+        verifyClearAndEncrypted(noExpClaims, euPidTimeSigned + 1.minutes, "SD-JWT is not yet valid")
+        verifyClearAndEncrypted(noExpClaims, euPidTimeSigned + 2.minutes)
+
+        // JsonNull nbf or exp is strictly rejected in both clear and encrypted paths
+        verifyClearAndEncrypted(
+            buildJsonObject {
+                put("iss", "https://issuer.example.invalid")
+                put("vct", EUPersonalID.EUPID_VCT)
+                put("nbf", JsonNull)
+                put("exp", (euPidTimeSigned + 1.days).epochSeconds)
+            },
+            euPidTimeSigned,
+            "Invalid 'nbf' claim: expected JSON number, got null"
+        )
+        verifyClearAndEncrypted(
+            buildJsonObject {
+                put("iss", "https://issuer.example.invalid")
+                put("vct", EUPersonalID.EUPID_VCT)
+                put("nbf", (euPidTimeSigned - 1.days).epochSeconds)
+                put("exp", JsonNull)
+            },
+            euPidTimeSigned,
+            "Invalid 'exp' claim: expected JSON number, got null"
+        )
+    }
+
     @Test
     fun deviceSignedAuthorizedByNamespace() = runTest {
         provisionDocuments()
@@ -3636,6 +3819,532 @@ class DeviceResponseTest {
             "Signed transaction 'doc_request_id' 0 is not in document docRequestIds [1]",
             sdJwtMismatchError.message
         )
+    }
+
+    /**
+     * Verifies `resolveUnambiguousTransactionDocRequestId`, `resolveMdocTransactionDocRequestId`,
+     * `resolveSdJwtTransactionDocRequestId`, `DeviceResponse.findDocRequestId`, and [EncryptedDocuments.decrypt]
+     * across clear v1.0, clear v1.1, and encrypted mdoc/SD-JWT paths: accepts omitted `docRequestId` /
+     * `doc_request_id` only when unambiguous and allowed, and rejects ambiguous, out-of-scope, unrequested,
+     * `null`, string `"0"`, and non-map/non-object values.
+     */
+    @Test
+    fun omittedTransactionDocRequestIdResolutionAndRejection() = runTest {
+        provisionDocuments()
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val txRepo = DocumentTypeRepository().apply {
+            addTransactionType(TestTxType)
+        }
+        val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val encryptionParameters = EncryptionParameters.fromValues(recipientKey.publicKey)
+        val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
+            originalSessionTranscript = sessionTranscript,
+            encryptionParameters = encryptionParameters
+        )
+        val mdlGivenNameClaim = MdocRequestedClaim(
+            docType = DrivingLicense.MDL_DOCTYPE,
+            namespaceName = DrivingLicense.MDL_NAMESPACE,
+            dataElementName = "given_name",
+            intentToRetain = false
+        )
+        val mdlWithTxAuth = createMdlCredentialWithAuthorizations(
+            authorizedNamespaces = listOf(ISO_18013_TRANSACTION_DATA_NAMESPACE)
+        )
+        val originalSdJwt = SdJwt.fromCompactSerialization(euPidCredential.issuerProvidedData.decodeToString())
+        val sdJwtSigningKey = AsymmetricKey.AnonymousSecureAreaBased(
+            alias = euPidCredential.alias,
+            secureArea = euPidCredential.secureArea,
+            keyInfo = euPidCredential.secureArea.getKeyInfo(euPidCredential.alias)
+        )
+
+        fun buildMdocTxRequest(
+            requestTxAtIndices: Set<Int>,
+            numDocRequests: Int,
+            encParams: EncryptionParameters? = null
+        ) = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            deviceRequestInfo = deviceRequestInfoForIds(*(0 until numDocRequests).toList().toIntArray())
+        ) {
+            for (i in 0 until numDocRequests) {
+                val hasTx = i in requestTxAtIndices
+                val nameSpaces = mutableMapOf(
+                    DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)
+                )
+                if (hasTx) {
+                    nameSpaces[ISO_18013_TRANSACTION_DATA_NAMESPACE] = mapOf(TestTxType.identifier to false)
+                }
+                val docRequestInfo = if (hasTx || encParams != null) {
+                    DocRequestInfo(
+                        docResponseEncryption = encParams,
+                        transactionData = if (hasTx) {
+                            TransactionsInfo(
+                                mapOf(TestTxType.identifier to TestTxType.serializeIso18013Request("tx-$i"))
+                            )
+                        } else {
+                            null
+                        }
+                    )
+                } else {
+                    null
+                }
+                addDocRequest(
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    nameSpaces = nameSpaces,
+                    docRequestInfo = docRequestInfo
+                )
+            }
+        }
+
+        fun buildSdJwtTxRequest(
+            requestTxAtIndices: Set<Int>,
+            numDocRequests: Int,
+            encParams: EncryptionParameters? = null
+        ) = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            deviceRequestInfo = deviceRequestInfoForIds(*(0 until numDocRequests).toList().toIntArray())
+        ) {
+            for (i in 0 until numDocRequests) {
+                val hasTx = i in requestTxAtIndices
+                val nameSpaces = mutableMapOf(
+                    "_" to mapOf("sdjwtvc_given_name" to false)
+                )
+                if (hasTx) {
+                    nameSpaces[ISO_18013_TRANSACTION_DATA_NAMESPACE] = mapOf(TestTxType.identifier to false)
+                }
+                addDocRequest(
+                    docType = EUPersonalID.EUPID_VCT,
+                    nameSpaces = nameSpaces,
+                    docRequestInfo = DocRequestInfo(
+                        docFormat = "dc+sd-jwt",
+                        docResponseEncryption = encParams,
+                        dataElementIdentifierMapping = mapOf(
+                            "sdjwtvc_given_name" to buildJsonArray { add(JsonPrimitive("given_name")) }
+                        ),
+                        transactionData = if (hasTx) {
+                            TransactionsInfo(
+                                mapOf(TestTxType.identifier to TestTxType.serializeIso18013Request("pid-tx-$i"))
+                            )
+                        } else {
+                            null
+                        }
+                    )
+                )
+            }
+        }
+
+        suspend fun makeMdocTxNamespaces(
+            txData: TransactionData<*>?,
+            overrideItem: DataItem? = null
+        ): DeviceNamespaces {
+            val item = overrideItem ?: buildCborMap {
+                val baseElements = txData!!.generateMdocResponseElements(mdlWithTxAuth, null, docRequestId = null)
+                for ((k, v) in baseElements) {
+                    if (k != "docRequestId") {
+                        put(k, v)
+                    }
+                }
+            }
+            return buildDeviceNamespaces {
+                addNamespace(ISO_18013_TRANSACTION_DATA_NAMESPACE) {
+                    addDataElement(TestTxType.identifier, item)
+                }
+            }
+        }
+
+        suspend fun makeSdJwtOtherDoc(
+            transcript: DataItem,
+            docRequestIds: List<Int>?,
+            claimElement: JsonElement
+        ): OtherDocument {
+            val audience = transcriptAudience(transcript)
+            val sdJwtKb = originalSdJwt.present(
+                signingKey = sdJwtSigningKey,
+                nonce = audience,
+                audience = audience,
+                creationTime = euPidTimeSigned
+            ) {
+                put(TestTxType.kbJwtResponseClaimName, claimElement)
+            }
+            return OtherDocument(
+                docFormat = "dc+sd-jwt",
+                data = ByteString(sdJwtKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+                docRequestIds = docRequestIds
+            )
+        }
+
+        suspend fun omittedSdJwtClaim(txData: TransactionData<*>?): JsonElement {
+            val claims = txData?.generateSdJwtResponseClaims(euPidCredential, null, docRequestId = null)
+                ?: mapOf("status" to JsonPrimitive("ok"))
+            return buildJsonObject {
+                for ((k, v) in claims) {
+                    if (k != "doc_request_id") {
+                        put(k, v)
+                    }
+                }
+            }
+        }
+
+        // 1. Single requesting DocRequest with omitted docRequestId / doc_request_id passes in
+        //    clear v1.1 (with docRequestIds), clear v1.0 (without docRequestIds), and encrypted.
+        val singleMdlClearReq = buildMdocTxRequest(setOf(0), 1)
+        val singleMdlEncReq = buildMdocTxRequest(setOf(0), 1, encryptionParameters)
+        val singleMdlTxData = singleMdlClearReq.docRequests[0].getTransactionData(txRepo).single()
+        val omittedMdlNamespaces = makeMdocTxNamespaces(singleMdlTxData)
+
+        buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+            addDocument(
+                credential = mdlWithTxAuth,
+                requestedClaims = listOf(mdlGivenNameClaim),
+                deviceNamespaces = omittedMdlNamespaces,
+                docRequestIds = listOf(0)
+            )
+        }.verify(
+            sessionTranscript = sessionTranscript,
+            deviceRequest = singleMdlClearReq,
+            documentTypeRepository = txRepo,
+            atTime = mdlTimeValidityBegin
+        )
+        buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.0") {
+            addDocument(
+                credential = mdlWithTxAuth,
+                requestedClaims = listOf(mdlGivenNameClaim),
+                deviceNamespaces = omittedMdlNamespaces,
+                docRequestIds = null
+            )
+        }.verify(
+            sessionTranscript = sessionTranscript,
+            deviceRequest = singleMdlClearReq,
+            documentTypeRepository = txRepo,
+            atTime = mdlTimeValidityBegin
+        )
+        val singleMdlEncPlain = EncryptedDocuments.Builder(
+            sessionTranscript = sessionTranscript,
+            encryptionParameters = encryptionParameters,
+            docRequestIds = listOf(0)
+        ).apply {
+            addDocument(
+                credential = mdlWithTxAuth,
+                requestedClaims = listOf(mdlGivenNameClaim),
+                deviceNamespaces = omittedMdlNamespaces,
+                docRequestIds = listOf(0)
+            )
+        }.build().decrypt(
+            recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+            encryptionParameters = encryptionParameters,
+            sessionTranscript = sessionTranscript,
+            atTime = mdlTimeValidityBegin,
+            deviceRequest = singleMdlEncReq,
+            documentTypeRepository = txRepo
+        )
+        assertEquals(1, singleMdlEncPlain.documents.single().transactionData.size)
+
+        val singlePidClearReq = buildSdJwtTxRequest(setOf(0), 1)
+        val singlePidEncReq = buildSdJwtTxRequest(setOf(0), 1, encryptionParameters)
+        val singlePidTxData = singlePidClearReq.docRequests[0].getTransactionData(txRepo).single()
+        val omittedPidClaim = omittedSdJwtClaim(singlePidTxData)
+
+        buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+            addOtherDocument(makeSdJwtOtherDoc(sessionTranscript, listOf(0), omittedPidClaim))
+        }.verify(
+            sessionTranscript = sessionTranscript,
+            deviceRequest = singlePidClearReq,
+            documentTypeRepository = txRepo,
+            atTime = euPidTimeSigned
+        )
+        buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.0") {
+            addOtherDocument(makeSdJwtOtherDoc(sessionTranscript, null, omittedPidClaim))
+        }.verify(
+            sessionTranscript = sessionTranscript,
+            deviceRequest = singlePidClearReq,
+            documentTypeRepository = txRepo,
+            atTime = euPidTimeSigned
+        )
+        val singlePidEncPlain = EncryptedDocuments.Builder(
+            sessionTranscript = sessionTranscript,
+            encryptionParameters = encryptionParameters,
+            docRequestIds = listOf(0)
+        ).apply {
+            addOtherDocument(
+                makeSdJwtOtherDoc(encSessionTranscript, listOf(0), omittedPidClaim)
+            )
+        }.build().decrypt(
+            recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+            encryptionParameters = encryptionParameters,
+            sessionTranscript = sessionTranscript,
+            atTime = euPidTimeSigned,
+            deviceRequest = singlePidEncReq,
+            documentTypeRepository = txRepo
+        )
+        assertEquals(1, singlePidEncPlain.otherDocuments.single().transactionData.size)
+
+        // 2. Ambiguous: 2 DocRequests request the same transaction type -> omission rejected in all paths
+        val twoMdlClearReq = buildMdocTxRequest(setOf(0, 1), 2)
+        val twoMdlEncReq = buildMdocTxRequest(setOf(0, 1), 2, encryptionParameters)
+        for (docReqIds in listOf(listOf(0), null)) {
+            assertFailsWith<IllegalStateException> {
+                buildDeviceResponse(
+                    sessionTranscript,
+                    DeviceResponse.STATUS_OK,
+                    version = if (docReqIds == null) "1.0" else "1.1"
+                ) {
+                    addDocument(
+                        mdlWithTxAuth,
+                        listOf(mdlGivenNameClaim),
+                        omittedMdlNamespaces,
+                        docRequestIds = docReqIds
+                    )
+                }.verify(
+                    sessionTranscript,
+                    deviceRequest = twoMdlClearReq,
+                    documentTypeRepository = txRepo,
+                    atTime = mdlTimeValidityBegin
+                )
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            EncryptedDocuments.Builder(sessionTranscript, encryptionParameters, listOf(0)).apply {
+                addDocument(mdlWithTxAuth, listOf(mdlGivenNameClaim), omittedMdlNamespaces, docRequestIds = listOf(0))
+            }.build().decrypt(
+                recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+                encryptionParameters = encryptionParameters,
+                sessionTranscript = sessionTranscript,
+                atTime = mdlTimeValidityBegin,
+                deviceRequest = twoMdlEncReq,
+                documentTypeRepository = txRepo
+            )
+        }
+
+        val twoPidClearReq = buildSdJwtTxRequest(setOf(0, 1), 2)
+        val twoPidEncReq = buildSdJwtTxRequest(setOf(0, 1), 2, encryptionParameters)
+        for (docReqIds in listOf(listOf(0), null)) {
+            assertFailsWith<IllegalStateException> {
+                buildDeviceResponse(
+                    sessionTranscript,
+                    DeviceResponse.STATUS_OK,
+                    version = if (docReqIds == null) "1.0" else "1.1"
+                ) {
+                    addOtherDocument(makeSdJwtOtherDoc(sessionTranscript, docReqIds, omittedPidClaim))
+                }.verify(
+                    sessionTranscript,
+                    deviceRequest = twoPidClearReq,
+                    documentTypeRepository = txRepo,
+                    atTime = euPidTimeSigned
+                )
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            EncryptedDocuments.Builder(sessionTranscript, encryptionParameters, listOf(0)).apply {
+                addOtherDocument(makeSdJwtOtherDoc(encSessionTranscript, listOf(0), omittedPidClaim))
+            }.build().decrypt(
+                recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+                encryptionParameters = encryptionParameters,
+                sessionTranscript = sessionTranscript,
+                atTime = euPidTimeSigned,
+                deviceRequest = twoPidEncReq,
+                documentTypeRepository = txRepo
+            )
+        }
+
+        // 3. Wrong docRequestIds when DocRequest 1 (not 0) requested the transaction -> rejected
+        val secondDocMdlReq = buildMdocTxRequest(setOf(1), 2)
+        val secondDocMdlEncReq = buildMdocTxRequest(setOf(1), 2, encryptionParameters)
+        val wrongDocIdsMdlError = assertFailsWith<IllegalStateException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+                addDocument(mdlWithTxAuth, listOf(mdlGivenNameClaim), omittedMdlNamespaces, docRequestIds = listOf(0))
+            }.verify(
+                sessionTranscript,
+                deviceRequest = secondDocMdlReq,
+                documentTypeRepository = txRepo,
+                atTime = mdlTimeValidityBegin
+            )
+        }
+        assertEquals(
+            "Transaction '${TestTxType.identifier}' resolves to DocRequest 1 which is not " +
+                "in document docRequestIds [0]",
+            wrongDocIdsMdlError.message
+        )
+        val wrongDocIdsMdlEncError = assertFailsWith<IllegalStateException> {
+            EncryptedDocuments.Builder(sessionTranscript, encryptionParameters, listOf(0)).apply {
+                addDocument(mdlWithTxAuth, listOf(mdlGivenNameClaim), omittedMdlNamespaces, docRequestIds = listOf(0))
+            }.build().decrypt(
+                recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+                encryptionParameters = encryptionParameters,
+                sessionTranscript = sessionTranscript,
+                atTime = mdlTimeValidityBegin,
+                deviceRequest = secondDocMdlEncReq,
+                documentTypeRepository = txRepo
+            )
+        }
+        assertEquals(wrongDocIdsMdlError.message, wrongDocIdsMdlEncError.cause?.message)
+
+        val secondDocPidReq = buildSdJwtTxRequest(setOf(1), 2)
+        val secondDocPidEncReq = buildSdJwtTxRequest(setOf(1), 2, encryptionParameters)
+        val wrongDocIdsPidError = assertFailsWith<IllegalStateException> {
+            buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK, version = "1.1") {
+                addOtherDocument(makeSdJwtOtherDoc(sessionTranscript, listOf(0), omittedPidClaim))
+            }.verify(
+                sessionTranscript,
+                deviceRequest = secondDocPidReq,
+                documentTypeRepository = txRepo,
+                atTime = euPidTimeSigned
+            )
+        }
+        assertEquals(wrongDocIdsMdlError.message, wrongDocIdsPidError.message)
+        val wrongDocIdsPidEncError = assertFailsWith<IllegalStateException> {
+            EncryptedDocuments.Builder(sessionTranscript, encryptionParameters, listOf(0)).apply {
+                addOtherDocument(makeSdJwtOtherDoc(encSessionTranscript, listOf(0), omittedPidClaim))
+            }.build().decrypt(
+                recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+                encryptionParameters = encryptionParameters,
+                sessionTranscript = sessionTranscript,
+                atTime = euPidTimeSigned,
+                deviceRequest = secondDocPidEncReq,
+                documentTypeRepository = txRepo
+            )
+        }
+        assertEquals(wrongDocIdsMdlError.message, wrongDocIdsPidEncError.cause?.message)
+
+        // 4. Unrequested transaction in response with omitted docRequestId -> rejected in all paths
+        val noTxMdlReq = buildMdocTxRequest(emptySet(), 1)
+        val noTxMdlEncReq = buildMdocTxRequest(emptySet(), 1, encryptionParameters)
+        for (docReqIds in listOf(listOf(0), null)) {
+            assertFailsWith<IllegalStateException> {
+                buildDeviceResponse(
+                    sessionTranscript,
+                    DeviceResponse.STATUS_OK,
+                    version = if (docReqIds == null) "1.0" else "1.1"
+                ) {
+                    addDocument(
+                        mdlWithTxAuth,
+                        listOf(mdlGivenNameClaim),
+                        omittedMdlNamespaces,
+                        docRequestIds = docReqIds
+                    )
+                }.verify(
+                    sessionTranscript,
+                    deviceRequest = noTxMdlReq,
+                    documentTypeRepository = txRepo,
+                    atTime = mdlTimeValidityBegin
+                )
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            EncryptedDocuments.Builder(sessionTranscript, encryptionParameters, listOf(0)).apply {
+                addDocument(mdlWithTxAuth, listOf(mdlGivenNameClaim), omittedMdlNamespaces, docRequestIds = listOf(0))
+            }.build().decrypt(
+                recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+                encryptionParameters = encryptionParameters,
+                sessionTranscript = sessionTranscript,
+                atTime = mdlTimeValidityBegin,
+                deviceRequest = noTxMdlEncReq,
+                documentTypeRepository = txRepo
+            )
+        }
+
+        val noTxPidReq = buildSdJwtTxRequest(emptySet(), 1)
+        val noTxPidEncReq = buildSdJwtTxRequest(emptySet(), 1, encryptionParameters)
+        for (docReqIds in listOf(listOf(0), null)) {
+            assertFailsWith<IllegalStateException> {
+                buildDeviceResponse(
+                    sessionTranscript,
+                    DeviceResponse.STATUS_OK,
+                    version = if (docReqIds == null) "1.0" else "1.1"
+                ) {
+                    addOtherDocument(makeSdJwtOtherDoc(sessionTranscript, docReqIds, omittedPidClaim))
+                }.verify(
+                    sessionTranscript,
+                    deviceRequest = noTxPidReq,
+                    documentTypeRepository = txRepo,
+                    atTime = euPidTimeSigned
+                )
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            EncryptedDocuments.Builder(sessionTranscript, encryptionParameters, listOf(0)).apply {
+                addOtherDocument(makeSdJwtOtherDoc(encSessionTranscript, listOf(0), omittedPidClaim))
+            }.build().decrypt(
+                recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+                encryptionParameters = encryptionParameters,
+                sessionTranscript = sessionTranscript,
+                atTime = euPidTimeSigned,
+                deviceRequest = noTxPidEncReq,
+                documentTypeRepository = txRepo
+            )
+        }
+
+        // 5. Malformed docRequestId / doc_request_id ("0", null, non-map/non-object) -> rejected in all paths
+        val malformedMdlItems = listOf(
+            buildCborMap { put("docRequestId", "0") },
+            buildCborMap { put("docRequestId", Simple.NULL) },
+            "not-a-map".toDataItem()
+        )
+        for (badItem in malformedMdlItems) {
+            val badNs = makeMdocTxNamespaces(null, badItem)
+            for (docReqIds in listOf(listOf(0), null)) {
+                assertFailsWith<IllegalStateException> {
+                    buildDeviceResponse(
+                        sessionTranscript,
+                        DeviceResponse.STATUS_OK,
+                        version = if (docReqIds == null) "1.0" else "1.1"
+                    ) {
+                        addDocument(mdlWithTxAuth, listOf(mdlGivenNameClaim), badNs, docRequestIds = docReqIds)
+                    }.verify(
+                        sessionTranscript,
+                        deviceRequest = singleMdlClearReq,
+                        documentTypeRepository = txRepo,
+                        atTime = mdlTimeValidityBegin
+                    )
+                }
+            }
+            assertFailsWith<IllegalStateException> {
+                EncryptedDocuments.Builder(sessionTranscript, encryptionParameters, listOf(0)).apply {
+                    addDocument(mdlWithTxAuth, listOf(mdlGivenNameClaim), badNs, docRequestIds = listOf(0))
+                }.build().decrypt(
+                    recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+                    encryptionParameters = encryptionParameters,
+                    sessionTranscript = sessionTranscript,
+                    atTime = mdlTimeValidityBegin,
+                    deviceRequest = singleMdlEncReq,
+                    documentTypeRepository = txRepo
+                )
+            }
+        }
+
+        val malformedPidClaims = listOf(
+            buildJsonObject { put("doc_request_id", "0") },
+            buildJsonObject { put("doc_request_id", JsonNull) },
+            JsonPrimitive("not-an-object")
+        )
+        for (badClaim in malformedPidClaims) {
+            for (docReqIds in listOf(listOf(0), null)) {
+                assertFailsWith<IllegalStateException> {
+                    buildDeviceResponse(
+                        sessionTranscript,
+                        DeviceResponse.STATUS_OK,
+                        version = if (docReqIds == null) "1.0" else "1.1"
+                    ) {
+                        addOtherDocument(makeSdJwtOtherDoc(sessionTranscript, docReqIds, badClaim))
+                    }.verify(
+                        sessionTranscript,
+                        deviceRequest = singlePidClearReq,
+                        documentTypeRepository = txRepo,
+                        atTime = euPidTimeSigned
+                    )
+                }
+            }
+            assertFailsWith<IllegalStateException> {
+                EncryptedDocuments.Builder(sessionTranscript, encryptionParameters, listOf(0)).apply {
+                    addOtherDocument(makeSdJwtOtherDoc(encSessionTranscript, listOf(0), badClaim))
+                }.build().decrypt(
+                    recipientPrivateKey = AsymmetricKey.anonymous(recipientKey),
+                    encryptionParameters = encryptionParameters,
+                    sessionTranscript = sessionTranscript,
+                    atTime = euPidTimeSigned,
+                    deviceRequest = singlePidEncReq,
+                    documentTypeRepository = txRepo
+                )
+            }
+        }
     }
 
     @Test
