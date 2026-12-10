@@ -109,7 +109,7 @@ actual fun QrCodeScanner(
         OutlinedTextField(
             value = manualUri,
             onValueChange = { manualUri = it },
-            label = { Text("QR Code URI (e.g. mdoc:...)") },
+            label = { Text("QR Code URI (e.g. mdoc:... or mdocreader:...)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )

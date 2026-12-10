@@ -4485,7 +4485,7 @@ class BleHciTransportTest {
             val encodedReaderEngagement = Cbor.encode(
                 readerEngagement.toDataItem(MdocEngagementType.READER_QR)
             )
-            val qrUri = "mdoc:" + encodedReaderEngagement.toBase64Url()
+            val qrUri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
 
             var holderTelemetry: PresentmentTelemetry? = null
             coroutineScope {

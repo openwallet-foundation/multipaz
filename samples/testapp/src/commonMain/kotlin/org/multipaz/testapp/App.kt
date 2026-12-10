@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
@@ -98,11 +99,14 @@ import org.multipaz.document.setIosSdJwtVcTypes
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.knowntypes.addKnownTypes
 import org.multipaz.eventlogger.SimpleEventLogger
+import org.multipaz.mdoc.engagement.ReaderEngagement
+import org.multipaz.mdoc.transport.MdocTransportOptions
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.mdoc.zkp.ZkSystemRepository
 import org.multipaz.mdoc.zkp.longfellow.LongfellowZkSystem
 import org.multipaz.mpzpass.MpzPass
 import org.multipaz.nfc.ExternalNfcReaderStore
+import org.multipaz.presentment.Iso18013ReaderQrPresentment
 import org.multipaz.presentment.PresentmentSource
 import org.multipaz.presentment.SimplePresentmentSource
 import org.multipaz.presentment.SimpleRequesterHistory
@@ -254,6 +258,8 @@ class App private constructor (val promptModel: PromptModel) {
     private val urlsToOpen = Channel<String>()
 
     private val documentsToView = Channel<String>()
+
+    private val readerQrUris = Channel<String>(Channel.BUFFERED)
 
     lateinit var provisioningSupport: ProvisioningSupport
         private set
@@ -1081,6 +1087,8 @@ class App private constructor (val promptModel: PromptModel) {
             url.startsWith(MDOC_URL_SCHEME)) {
             // On Android, URI schemes are handled by a dedicated activity, so this code is called only on iOS
             uriSchemePresentation(url)
+        } else if (url.startsWith(ReaderEngagement.QR_URI_PREFIX)) {
+            readerQrUris.trySend(url)
         } else if (url.startsWith(ProvisioningSupport.APP_LINK_BASE_URL)) {
             CoroutineScope(Dispatchers.Default).launch {
                 provisioningSupport.processAppLinkInvocation(url)
@@ -1240,6 +1248,33 @@ class App private constructor (val promptModel: PromptModel) {
         }
 
         snackbarHostState = remember { SnackbarHostState() }
+        LaunchedEffect(true) {
+            while (true) {
+                val readerQrUri = readerQrUris.receive()
+                try {
+                    withContext(Dispatchers.Main + promptModel) {
+                        Iso18013ReaderQrPresentment(
+                            uri = readerQrUri,
+                            source = getPresentmentSource(),
+                            transportFactory = TestAppConfiguration.mdocTransportFactory,
+                            options = MdocTransportOptions(
+                                bleUseL2CAP = settingsModel.presentmentBleL2CapEnabled.value,
+                                bleExportPeripheralAddress = settingsModel.presentmentBleExportPeripheralAddress.value,
+                                bleUsePeripheralAddress = settingsModel.presentmentBleUsePeripheralAddress.value,
+                            ),
+                            preferredConnectionMethodOrder = settingsModel.presentmentNegotiatedHandoverPreferredOrder.value,
+                            bleDirectL2capEnabled = settingsModel.presentmentBleL2CapInEngagementEnabled.value,
+                            onConnecting = { showToast("Connecting to reader...") },
+                        )
+                    }
+                    showToast("The data was shared")
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Logger.e(TAG, "Error processing Reader QR URI", e)
+                    showToast("Reader QR failed: ${e.message ?: e::class.simpleName}")
+                }
+            }
+        }
         val verticalCardListState = rememberVerticalCardListState()
 
         val provisioningIssuerUrl = remember { mutableStateOf<String?>(null) }

@@ -45,6 +45,7 @@ import org.multipaz.documenttype.knowntypes.EUPersonalID
 import org.multipaz.eventlogger.Event
 import org.multipaz.eventlogger.EventLogger
 import org.multipaz.eventlogger.EventPresentmentUriSchemeOpenID4VP
+import org.multipaz.mdoc.engagement.ReaderEngagement
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.prompt.promptModelSilentConsent
@@ -1159,5 +1160,29 @@ class UriSchemeQueryParsingTest {
             checkAudience = { it == clientId },
             checkCreationTime = { true },
         )
+    }
+
+    @Test
+    fun readerQrUriSchemeIsRejectedByUriSchemePresentment() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+        var httpRequests = 0
+        val factory = mockEngineFactory {
+            httpRequests++
+            error("uriSchemePresentment must not issue HTTP requests for Reader QR URIs")
+        }
+        for (badUri in listOf("${ReaderEngagement.QR_URI_PREFIX}AAAA", "MDOCREADER:AAAA")) {
+            val error = assertFailsWith<IllegalArgumentException> {
+                uriSchemePresentment(
+                    source = harness.presentmentSource,
+                    uri = badUri,
+                    appId = null,
+                    origin = null,
+                    httpClientEngineFactory = factory,
+                )
+            }
+            assertTrue(error.message.orEmpty().contains("Iso18013ReaderQrPresentment"))
+        }
+        assertEquals(0, httpRequests)
     }
 }

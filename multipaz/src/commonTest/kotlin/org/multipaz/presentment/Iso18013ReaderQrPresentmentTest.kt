@@ -131,7 +131,7 @@ class Iso18013ReaderQrPresentmentTest {
         val encodedReaderEngagement = Cbor.encode(
             readerEngagement.toDataItem(MdocEngagementType.READER_QR)
         )
-        val uri = "mdoc:" + encodedReaderEngagement.toBase64Url()
+        val uri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
         val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
         var verifiedResponse: DeviceResponse? = null
 
@@ -462,7 +462,7 @@ class Iso18013ReaderQrPresentmentTest {
             val encodedReaderEngagement = Cbor.encode(
                 readerEngagement.toDataItem(MdocEngagementType.READER_QR)
             )
-            val uri = "mdoc:" + encodedReaderEngagement.toBase64Url()
+            val uri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
             val readerHandover = ReaderEngagement.computeHandover(encodedReaderEngagement)
 
             var holderTelemetry: PresentmentTelemetry? = null
@@ -590,7 +590,7 @@ class Iso18013ReaderQrPresentmentTest {
             val encodedReaderEngagement = Cbor.encode(
                 readerEngagement.toDataItem(MdocEngagementType.READER_QR)
             )
-            val uri = "mdoc:" + encodedReaderEngagement.toBase64Url()
+            val uri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
             val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
 
             val readerJob = launch {
@@ -662,7 +662,7 @@ class Iso18013ReaderQrPresentmentTest {
             val encodedReaderEngagement = Cbor.encode(
                 readerEngagement.toDataItem(MdocEngagementType.READER_QR)
             )
-            val uri = "mdoc:" + encodedReaderEngagement.toBase64Url()
+            val uri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
             val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
 
             val readerJob = launch {
@@ -774,7 +774,7 @@ class Iso18013ReaderQrPresentmentTest {
             canonicalReMap.copyOfRange(1, canonicalReMap.size) +
             byteArrayOf(0xFF.toByte())
 
-        val uri = "mdoc:" + nonCanonicalReaderEngagement.toBase64Url()
+        val uri = ReaderEngagement.QR_URI_PREFIX + nonCanonicalReaderEngagement.toBase64Url()
         val expectedHandover = ReaderEngagement.computeHandover(nonCanonicalReaderEngagement)
 
         val nonCanonicalEReaderKeyBytes = ByteString(
@@ -835,8 +835,27 @@ class Iso18013ReaderQrPresentmentTest {
         val bleUuid = UUID.randomUUID()
         val p256Key = Crypto.createEcPrivateKey(EcCurve.P256).use { it.publicKey }
 
-        // 1. Annex A "mdoc://" URL, wrong scheme, and empty payload are rejected
-        for (badUri in listOf("mdoc://example.com/1234", "https://example.com", "mdoc:")) {
+        assertEquals("mdoc:", DeviceEngagement.QR_URI_PREFIX)
+        assertEquals("mdocreader:", ReaderEngagement.QR_URI_PREFIX)
+
+        val validEncodedRe = Cbor.encode(
+            buildReaderEngagement(eReaderKey = p256Key, version = "1.1") {
+                addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = bleUuid))
+            }.toDataItem(MdocEngagementType.READER_QR)
+        )
+        val validPayloadB64 = validEncodedRe.toBase64Url()
+
+        // 1. Legacy "mdoc:", uppercase "MDOCREADER:", authority forms, empty payload, Annex A, and wrong scheme rejected
+        val badUris = listOf(
+            DeviceEngagement.QR_URI_PREFIX + validPayloadB64,
+            "MDOCREADER:$validPayloadB64",
+            "mdocreader://$validPayloadB64",
+            "mdocreader://example.com/1234",
+            "mdocreader:",
+            "mdoc://example.com/1234",
+            "https://example.com",
+        )
+        for (badUri in badUris) {
             var telemetry: PresentmentTelemetry? = null
             assertFailsWith<IllegalArgumentException> {
                 Iso18013ReaderQrPresentment(
@@ -887,7 +906,7 @@ class Iso18013ReaderQrPresentmentTest {
             },
         )
         for (badItem in invalidReaderEngagementItems) {
-            val badUri = "mdoc:" + Cbor.encode(badItem).toBase64Url()
+            val badUri = ReaderEngagement.QR_URI_PREFIX + Cbor.encode(badItem).toBase64Url()
             assertFailsWith<IllegalArgumentException> {
                 Iso18013ReaderQrPresentment(
                     uri = badUri,
@@ -918,7 +937,7 @@ class Iso18013ReaderQrPresentmentTest {
 
         // 4. Unsupported EReaderKey curve aborts cleanly before opening transport
         val p384Key = Crypto.createEcPrivateKey(EcCurve.P384).use { it.publicKey }
-        val p384Uri = "mdoc:" + Cbor.encode(
+        val p384Uri = ReaderEngagement.QR_URI_PREFIX + Cbor.encode(
             buildReaderEngagement(eReaderKey = p384Key, version = "1.1") {
                 addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = bleUuid))
             }.toDataItem(MdocEngagementType.READER_QR)
@@ -1008,7 +1027,7 @@ class Iso18013ReaderQrPresentmentTest {
         val source = createTestPresentmentSource(eventLogger = eventLogger)
         val hangingFactory = InMemoryReaderQrTransportFactory(simulateConnectionHang = true)
         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { it.publicKey }
-        val uri = "mdoc:" + Cbor.encode(
+        val uri = ReaderEngagement.QR_URI_PREFIX + Cbor.encode(
             buildReaderEngagement(eReaderKey = eReaderKey, version = "1.1") {
                 addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = UUID.randomUUID()))
             }.toDataItem(MdocEngagementType.READER_QR)

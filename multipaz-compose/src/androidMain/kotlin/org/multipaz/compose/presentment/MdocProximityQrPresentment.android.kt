@@ -27,6 +27,7 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.document.Document
 import org.multipaz.mdoc.engagement.Capability
+import org.multipaz.mdoc.engagement.DeviceEngagement
 import org.multipaz.mdoc.engagement.EngagementType
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
@@ -153,7 +154,8 @@ private fun MdocProximityQrPresentmentAndroid(
                             }
                             val deviceEngagement = deviceEngagementObj.toDataItem()
                             val encodedDeviceEngagement = ByteString(Cbor.encode(deviceEngagement))
-                            qrCodeToShow = "mdoc:" + encodedDeviceEngagement.toByteArray().toBase64Url()
+                            qrCodeToShow = DeviceEngagement.QR_URI_PREFIX +
+                                encodedDeviceEngagement.toByteArray().toBase64Url()
 
                             state = StateAndroid.SHOW_QR_CODE
 

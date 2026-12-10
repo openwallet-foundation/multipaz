@@ -24,7 +24,7 @@ enum class MdocEngagementType {
     DEVICE_QR,
 
     /**
-     * Reverse one-way engagement in a `ReaderEngagement` QR code (`mdoc:` URI).
+     * Reverse one-way engagement in a `ReaderEngagement` QR code (`mdocreader:` URI).
      */
     READER_QR,
 

@@ -131,6 +131,11 @@ data class DeviceEngagement private constructor(
         private val RESERVED_KEYS = setOf(0L, 1L, 2L, 5L, 6L)
 
         /**
+         * URI prefix for ISO/IEC 18013-5 Device QR engagement (`mdoc:<base64url(DeviceEngagement)>`).
+         */
+        const val QR_URI_PREFIX = "mdoc:"
+
+        /**
          * Parses CBOR compliant with the CDDL for `DeviceEngagement` according to ISO 18013-5.
          *
          * @param dataItem the `DeviceEngagement` CBOR.

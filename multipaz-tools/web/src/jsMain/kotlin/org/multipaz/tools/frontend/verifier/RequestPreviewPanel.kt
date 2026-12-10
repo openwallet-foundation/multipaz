@@ -18,6 +18,7 @@ import org.multipaz.cbor.CdnGeneratorOptions
 import org.multipaz.cbor.DataItem
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
+import org.multipaz.mdoc.engagement.ReaderEngagement
 import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.transport.isWebBluetoothAvailable
 import org.multipaz.tools.frontend.CborDiagnosticViewer
@@ -508,7 +509,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                                 +"Reader QR URI Template:"
                                 div {
                                     css { marginTop = 4.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SKY_400) }
-                                    +"mdoc:<base64url(ReaderEngagement)>"
+                                    +"${ReaderEngagement.QR_URI_PREFIX}<base64url(ReaderEngagement)>"
                                 }
                             } else {
                                 val validScheme = validateAnnexAScheme(props.annexAScheme)
