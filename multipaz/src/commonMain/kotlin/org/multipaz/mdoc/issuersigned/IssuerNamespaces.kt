@@ -61,7 +61,7 @@ data class IssuerNamespaces(
      * Returns a new object filtering the [IssuerSignedItem] so they match a request.
      *
      * @param requestedClaims the list of data elements to request.
-     * @param iso18013AgeOverSubstitution `true` to apply ISO/IEC 18013-5 Clause 13.4.6 nearest
+     * @param iso18013AgeOverSubstitution `true` to apply ISO/IEC 18013-5 Clause 12.4.6 nearest
      *   `age_over_NN` substitution and max-2 capping for mDL (`org.iso.18013.5.1.mDL`), `false`
      *   for exact claim path lookups.
      * @return a new object containing the matching [IssuerSignedItem] entries.
@@ -290,7 +290,11 @@ data class IssuerNamespaces(
                 val innerMap = mutableMapOf<String, IssuerSignedItem>()
                 for (issuerSignedItemBytes in namespaceDataItemValue.asArray) {
                     val issuerSignedItem = IssuerSignedItem(dataItem = issuerSignedItemBytes.asTaggedEncodedCbor)
-                    innerMap[issuerSignedItem.dataElementIdentifier] = issuerSignedItem
+                    val elementIdentifier = issuerSignedItem.dataElementIdentifier
+                    require(!innerMap.containsKey(elementIdentifier)) {
+                        "Duplicate elementIdentifier '$elementIdentifier' in namespace '$namespaceName'"
+                    }
+                    innerMap[elementIdentifier] = issuerSignedItem
                 }
                 ret[namespaceName] = innerMap
             }

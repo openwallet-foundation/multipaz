@@ -38,6 +38,8 @@ import org.multipaz.cbor.buildCborArray
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Hkdf
 import org.multipaz.crypto.SignatureVerificationException
+import org.multipaz.mdoc.util.asDocRequestIds
+import org.multipaz.mdoc.util.mdocVersionCompareTo
 import org.multipaz.mdoc.zkp.ZkDocument
 
 /**
@@ -132,7 +134,7 @@ class DeviceResponseParser(
             expectedDocType: String,
             issuerSigned: DataItem,
             builder: Document.Builder
-        ): MobileSecurityObjectParser.MobileSecurityObject {
+        ): Pair<MobileSecurityObjectParser.MobileSecurityObject, Map<String, Set<String>>> {
             val issuerAuth = issuerSigned["issuerAuth"].asCoseSign1
 
             // 18013-5 clause "9.1.2.4 Signing method and structure for MSO" guarantees
@@ -199,6 +201,7 @@ class DeviceResponseParser(
             }
 
             // nameSpaces may be absent...
+            val issuerElementNames = mutableMapOf<String, MutableSet<String>>()
             val nameSpaces = issuerSigned.getOrNull("nameSpaces")
             if (nameSpaces != null) {
                 for (nameSpaceDataItem in nameSpaces.asMap.keys) {
@@ -207,6 +210,7 @@ class DeviceResponseParser(
                         ?: throw IllegalArgumentException(
                             "No digestID MSO entry for namespace $nameSpace"
                         )
+                    val seenElements = issuerElementNames.getOrPut(nameSpace) { mutableSetOf() }
                     val elementsDataItem = nameSpaces[nameSpaceDataItem]
                     for (elem in elementsDataItem.asArray) {
                         require(
@@ -220,6 +224,9 @@ class DeviceResponseParser(
                             Crypto.digest(parsedMso.digestAlgorithm, encodedIssuerSignedItemBytes)
                         val issuerSignedItem = Cbor.decode(elem.asTagged.asBstr)
                         val elementName = issuerSignedItem["elementIdentifier"].asTstr
+                        require(seenElements.add(elementName)) {
+                            "Duplicate elementIdentifier '$elementName' in namespace '$nameSpace'"
+                        }
                         val elementValue = issuerSignedItem["elementValue"]
                         val digestId = issuerSignedItem["digestID"].asNumber
                         val digest = innerDigestMapping[digestId]
@@ -238,7 +245,7 @@ class DeviceResponseParser(
                     }
                 }
             }
-            return parsedMso
+            return Pair(parsedMso, issuerElementNames)
         }
 
         @Suppress("DEPRECATION")
@@ -248,6 +255,7 @@ class DeviceResponseParser(
             encodedSessionTranscript: ByteArray,
             parsedMso: MobileSecurityObjectParser.MobileSecurityObject,
             eReaderKey: AsymmetricKey?,
+            issuerElementNames: Map<String, Set<String>>,
             builder: Document.Builder
         ) {
             val deviceKey = parsedMso.deviceKey
@@ -343,6 +351,9 @@ class DeviceResponseParser(
                 val innerMap = nameSpaces[nameSpaceDataItem]
                 for (elementNameDataItem in innerMap.asMap.keys) {
                     val elementName = elementNameDataItem.asTstr
+                    require(issuerElementNames[nameSpace]?.contains(elementName) != true) {
+                        "Data element '$elementName' in namespace '$nameSpace' appears in both issuerSigned and deviceSigned"
+                    }
                     val authorizedByNamespace =
                         parsedMso.deviceKeyAuthorizedNameSpaces?.contains(nameSpace) == true
                     val authorizedByElement =
@@ -369,16 +380,40 @@ class DeviceResponseParser(
         ) {
             val deviceResponse = Cbor.decode(encodedDeviceResponse!!)
             version = deviceResponse["version"].asTstr
-            require(version.compareTo("1.0") >= 0) { "Given version '$version' not >= '1.0'" }
+            require(version.mdocVersionCompareTo("1.0") >= 0) { "Given version '$version' not >= '1.0'" }
+            val requireDocRequestIds = version.mdocVersionCompareTo("1.1") >= 0
+
+            val documentsDataItem = deviceResponse.getOrNull("documents")
+            val zkDocumentDataItem = deviceResponse.getOrNull("zkDocuments")
+            val encryptedDocumentsDataItem = deviceResponse.getOrNull("encryptedDocuments")
+            val otherDocumentsDataItem = deviceResponse.getOrNull("otherDocuments")
+            status = deviceResponse["status"].asNumber
+            if (status != Constants.DEVICE_RESPONSE_STATUS_OK && (
+                    documentsDataItem?.asArray?.isNotEmpty() == true ||
+                    zkDocumentDataItem?.asArray?.isNotEmpty() == true ||
+                    encryptedDocumentsDataItem?.asArray?.isNotEmpty() == true ||
+                    otherDocumentsDataItem?.asArray?.isNotEmpty() == true
+                )
+            ) {
+                throw IllegalArgumentException(
+                    "DeviceResponse with non-zero status ($status) must not contain any documents"
+                )
+            }
 
             // Try to get documents, either documents or zkDocuments can be populated, not both.
-            val documentsDataItem = deviceResponse.getOrNull("documents")
             if (documentsDataItem != null) {
                 for (documentItem in documentsDataItem.asArray) {
+                    if (requireDocRequestIds) {
+                        val docRequestIdsItem = documentItem.getOrNull("docRequestIds")
+                            ?: throw IllegalArgumentException(
+                                "Missing mandatory 'docRequestIds' in Document for DeviceResponse version '$version'"
+                            )
+                        docRequestIdsItem.asDocRequestIds()
+                    }
                     val docType = documentItem["docType"].asTstr
                     val builder = Document.Builder(docType)
                     val issuerSignedItem = documentItem["issuerSigned"]
-                    val parsedMso = parseIssuerSigned(docType, issuerSignedItem, builder)
+                    val (parsedMso, issuerElementNames) = parseIssuerSigned(docType, issuerSignedItem, builder)
                     builder.setDeviceKey(parsedMso.deviceKey)
                     val deviceSigned = documentItem["deviceSigned"]
                     parseDeviceSigned(
@@ -387,22 +422,26 @@ class DeviceResponseParser(
                         encodedSessionTranscript,
                         parsedMso,
                         eReaderKey,
+                        issuerElementNames,
                         builder
                     )
                     _documents.add(builder.build())
                 }
             }
 
-            val zkDocumentDataItem = deviceResponse.getOrNull("zkDocuments")
             if (zkDocumentDataItem != null) {
                 val zkDocumentsArray = zkDocumentDataItem.asArray
 
-                for (zkDocumentDataItem in zkDocumentsArray) {
-                    val zkDocument = ZkDocument.fromDataItem(zkDocumentDataItem)
+                for (zkDocumentItem in zkDocumentsArray) {
+                    val zkDocument = ZkDocument.fromDataItem(zkDocumentItem)
+                    if (requireDocRequestIds && zkDocument.docRequestIds == null) {
+                        throw IllegalArgumentException(
+                            "Missing mandatory 'docRequestIds' in ZkDocument for DeviceResponse version '$version'"
+                        )
+                    }
                     _zkDocuments.add(zkDocument)
                 }
             }
-            status = deviceResponse["status"].asNumber
 
             // TODO: maybe also parse + convey "documentErrors" and "errors" keys in
             //  DeviceResponse map.

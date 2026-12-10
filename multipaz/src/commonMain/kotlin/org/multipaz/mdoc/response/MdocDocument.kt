@@ -118,7 +118,9 @@ class MdocDocument(
         put("docType", docType)
         putCborMap("issuerSigned") {
             put("issuerAuth", issuerAuth.toDataItem())
-            put("nameSpaces", issuerNamespaces.toDataItem())
+            if (issuerNamespaces.data.isNotEmpty()) {
+                put("nameSpaces", issuerNamespaces.toDataItem())
+            }
         }
         if (deviceAuth != null) {
             putCborMap("deviceSigned") {
@@ -385,7 +387,20 @@ class MdocDocument(
             }
         }
 
-        // Check mDL-specific cross-checks per ISO/IEC 18013-5 Second Edition Clauses 13.1 and 13.4.11
+        // Reject duplicate data elements returned in both IssuerSigned and DeviceSigned (Clause 9.3.3)
+        for ((namespaceName, innerMap) in deviceNamespaces.data) {
+            val issuerElements = issuerNamespaces.data[namespaceName] ?: continue
+            for (dataElementName in innerMap.keys) {
+                if (issuerElements.containsKey(dataElementName)) {
+                    throw IllegalStateException(
+                        "Data element '$dataElementName' in namespace '$namespaceName' appears in both " +
+                            "issuerSigned and deviceSigned"
+                    )
+                }
+            }
+        }
+
+        // Check mDL-specific cross-checks per ISO/IEC 18013-5 Second Edition Clauses 12.1 and 12.4.11
         if (docType == "org.iso.18013.5.1.mDL") {
             val mdlElements = issuerNamespaces.data["org.iso.18013.5.1"]
                 ?.mapValues { it.value.dataElementValue }
@@ -517,11 +532,15 @@ class MdocDocument(
                     val innerMap = mutableMapOf<String, ByteString>()
                     for (issuerSignedItemBytes in namespaceDataItemValue.asArray) {
                         val issuerSignedItem = IssuerSignedItem(issuerSignedItemBytes.asTaggedEncodedCbor)
+                        val elementId = issuerSignedItem.dataElementIdentifier
+                        require(!innerMap.containsKey(elementId)) {
+                            "Duplicate elementIdentifier '$elementId' in namespace '$namespaceName'"
+                        }
                         val digest = Crypto.digest(
                             algorithm = mso.digestAlgorithm,
                             message = Cbor.encode(issuerSignedItemBytes)
                         )
-                        innerMap[issuerSignedItem.dataElementIdentifier] = ByteString(digest)
+                        innerMap[elementId] = ByteString(digest)
                     }
                     issuerNamespaceDigests[namespaceName] = innerMap
                 }
@@ -726,7 +745,7 @@ class MdocDocument(
          * @param deviceNamespaces additional device-signed claims to present.
          * @param errors the errors to return.
          * @param docRequestIds optional list of `DocRequest` indices satisfied by this document.
-         * @param iso18013AgeOverSubstitution `true` to apply ISO/IEC 18013-5 Clause 13.4.6 nearest
+         * @param iso18013AgeOverSubstitution `true` to apply ISO/IEC 18013-5 Clause 12.4.6 nearest
          *   `age_over_NN` substitution and max-2 capping for mDL (`org.iso.18013.5.1.mDL`), `false`
          *   for exact claim path protocols such as OpenID4VP DCQL.
          * @param deviceSignatureAlgorithm optional explicit COSE signature algorithm to advertise in

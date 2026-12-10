@@ -342,7 +342,6 @@
     <ID>UndocumentedPublicProperty:BaseStorage.kt$BaseStorage.Companion$const val MAX_KEY_SIZE = 1024</ID>
     <ID>UndocumentedPublicProperty:BaseStorageTable.kt$BaseStorageTable$val spec: StorageTableSpec</ID>
     <ID>UndocumentedPublicProperty:Capability.kt$Capability$EXTENDED_REQUEST_SUPPORT : Capability</ID>
-    <ID>UndocumentedPublicProperty:Capability.kt$Capability$HANDOVER_SESSION_ESTABLISHMENT_SUPPORT : Capability</ID>
     <ID>UndocumentedPublicProperty:Capability.kt$Capability$READER_AUTH_ALL_SUPPORT : Capability</ID>
     <ID>UndocumentedPublicProperty:CborSerializableGenerated.kt$CborSerializableGenerated$val schemaId: String</ID>
     <ID>UndocumentedPublicProperty:ClientRegistrationImpl.kt$ClientRegistrationImpl$var registrationChallenge: ByteString? = null</ID>

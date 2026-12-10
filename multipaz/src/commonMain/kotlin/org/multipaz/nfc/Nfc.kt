@@ -19,7 +19,7 @@ object Nfc {
     /**
      * The Application ID for ISO mdoc NFC Concurrent Channel Engagement (CCE).
      *
-     * Reference: ISO/IEC 18013-5 Second Edition clause 9.5.2
+     * Reference: ISO/IEC 18013-5 Second Edition clause 8.5.2
      */
     val ISO_MDOC_NFC_CCE_APPLICATION_ID = ByteString("A0000002480401".fromHex())
 
@@ -115,7 +115,7 @@ object Nfc {
     /**
      * Parameter value 2 for SELECT when requesting that no response data field is returned.
      *
-     * Reference: ISO/IEC 7816-4 clause 11.2.2, ISO/IEC 18013-5 clause 11.2.4 Table 11
+     * Reference: ISO/IEC 7816-4 clause 11.2.2, ISO/IEC 18013-5 clause 10.2.4 Table 11
      */
     const val INS_SELECT_P2_NO_RESPONSE_DATA = 0x0c
 
@@ -240,21 +240,21 @@ object Nfc {
     /**
      * The external type for Connection Handover BLE Options (`ChBleOptions`).
      *
-     * Reference: ISO/IEC 18013-5 Second Edition clause 11.1.3.
+     * Reference: ISO/IEC 18013-5 Second Edition clause 10.1.3.
      */
     const val EXTERNAL_TYPE_ISO_18013_5_CH_BLE_OPTIONS = "iso.org:18013:chbleoptions"
 
     /**
      * The external type for `DeviceEngagement` in NFC Connection Handover.
      *
-     * Reference: ISO/IEC 18013-5 Second Edition clause 9.4.
+     * Reference: ISO/IEC 18013-5 Second Edition clause 8.4.
      */
     const val EXTERNAL_TYPE_ISO_18013_5_DEVICE_ENGAGEMENT = "iso.org:18013:deviceengagement"
 
     /**
      * The external type for `ReaderEngagement` in NFC Connection Handover.
      *
-     * Reference: ISO/IEC 18013-5 Second Edition clause 9.4.
+     * Reference: ISO/IEC 18013-5 Second Edition clause 8.4.
      */
     const val EXTERNAL_TYPE_ISO_18013_5_READER_ENGAGEMENT = "iso.org:18013:readerengagement"
 }

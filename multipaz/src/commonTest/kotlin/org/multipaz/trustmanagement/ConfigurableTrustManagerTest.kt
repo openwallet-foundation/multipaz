@@ -221,13 +221,13 @@ class ConfigurableTrustManagerTest {
             provider = "Test RICAL provider",
             date = now,
             nextUpdate = null,
-            notAfter = null,
+            notAfter = validUntil,
             certificateInfos = listOf(
                 RicalCertificateInfo(
                     certificate = breweryReaderRootCert,
                 )
             ),
-            id = null,
+            id = 1L,
             latestRicalUrl = null,
             extensions = emptyMap(),
         )

@@ -36,6 +36,17 @@ data class ZkDocumentData (
     val deviceSigned: Map<String, Map<String, DataItem>>,
     val msoX5chain: X509CertChain?,
 ) {
+    init {
+        for ((namespaceName, deviceElements) in deviceSigned) {
+            val issuerElements = issuerSigned[namespaceName] ?: continue
+            for (elementId in deviceElements.keys) {
+                require(!issuerElements.containsKey(elementId)) {
+                    "Data element '$elementId' in namespace '$namespaceName' appears in both " +
+                        "issuerSigned and deviceSigned"
+                }
+            }
+        }
+    }
     /**
      * Converts this ZkDocumentData instance to a CBOR DataItem representation.
      *
@@ -130,41 +141,13 @@ data class ZkDocumentData (
             ) { "timestamp is not a tdate" }
             val timestamp = taggedTimestamp.asTagged.asTstr
 
-            val issuerSigned = mutableMapOf<String, Map<String, DataItem>>()
-            dataItem.getOrNull("issuerSigned")?.asMap?.let { issuerSignedMap ->
-                require(issuerSignedMap.isNotEmpty()) {
-                    "'issuerSigned' map in ZkDocumentData must be omitted when empty"
-                }
-                issuerSignedMap.forEach { (nameSpaceItem, dataElementsItem) ->
-                    val elementsArray = dataElementsItem.asArray
-                    require(elementsArray.isNotEmpty()) {
-                        "ZkNameSpaces entry '${nameSpaceItem.asTstr}' in issuerSigned must not be empty"
-                    }
-                    val dataElementsMap = mutableMapOf<String, DataItem>()
-                    elementsArray.forEach { zkSignedItem ->
-                        dataElementsMap[zkSignedItem["elementIdentifier"].asTstr] = zkSignedItem["elementValue"]
-                    }
-                    issuerSigned[nameSpaceItem.asTstr] = dataElementsMap
-                }
-            }
+            val issuerSigned = dataItem.getOrNull("issuerSigned")?.let {
+                parseZkNameSpaces(it, "issuerSigned")
+            } ?: emptyMap()
 
-            val deviceSigned = mutableMapOf<String, Map<String, DataItem>>()
-            dataItem.getOrNull("deviceSigned")?.asMap?.let { deviceSignedMap ->
-                require(deviceSignedMap.isNotEmpty()) {
-                    "'deviceSigned' map in ZkDocumentData must be omitted when empty"
-                }
-                deviceSignedMap.forEach { (nameSpaceItem, dataElementsItem) ->
-                    val elementsArray = dataElementsItem.asArray
-                    require(elementsArray.isNotEmpty()) {
-                        "ZkNameSpaces entry '${nameSpaceItem.asTstr}' in deviceSigned must not be empty"
-                    }
-                    val dataElementsMap = mutableMapOf<String, DataItem>()
-                    elementsArray.forEach { zkSignedItem ->
-                        dataElementsMap[zkSignedItem["elementIdentifier"].asTstr] = zkSignedItem["elementValue"]
-                    }
-                    deviceSigned[nameSpaceItem.asTstr] = dataElementsMap
-                }
-            }
+            val deviceSigned = dataItem.getOrNull("deviceSigned")?.let {
+                parseZkNameSpaces(it, "deviceSigned")
+            } ?: emptyMap()
 
             val msoX5chain = dataItem.getOrNull("msoX5chain")?.asX509CertChain
             return ZkDocumentData(
@@ -175,6 +158,34 @@ data class ZkDocumentData (
                 deviceSigned = deviceSigned,
                 msoX5chain = msoX5chain
             )
+        }
+
+        private fun parseZkNameSpaces(
+            namespacesItem: DataItem,
+            fieldName: String,
+        ): Map<String, Map<String, DataItem>> {
+            val namespacesMap = namespacesItem.asMap
+            require(namespacesMap.isNotEmpty()) {
+                "'$fieldName' map in ZkDocumentData must be omitted when empty"
+            }
+            return buildMap {
+                namespacesMap.forEach { (nameSpaceItem, dataElementsItem) ->
+                    val namespaceName = nameSpaceItem.asTstr
+                    val elementsArray = dataElementsItem.asArray
+                    require(elementsArray.isNotEmpty()) {
+                        "ZkNameSpaces entry '$namespaceName' in $fieldName must not be empty"
+                    }
+                    val dataElementsMap = mutableMapOf<String, DataItem>()
+                    elementsArray.forEach { zkSignedItem ->
+                        val elementId = zkSignedItem["elementIdentifier"].asTstr
+                        require(!dataElementsMap.containsKey(elementId)) {
+                            "Duplicate elementIdentifier '$elementId' in namespace '$namespaceName' ($fieldName)"
+                        }
+                        dataElementsMap[elementId] = zkSignedItem["elementValue"]
+                    }
+                    put(namespaceName, dataElementsMap)
+                }
+            }
         }
     }
 }

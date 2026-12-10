@@ -126,7 +126,7 @@ abstract class MdocTransport {
      *
      * @param eSenderKeyBytes The exact wire-encoded `EDeviceKeyBytes` if using forward engagement
      *   or `EReaderKeyBytes` if using reverse engagement, including the `#6.24` CBOR tag, used for
-     *   BLE `Ident` derivation per ISO/IEC 18013-5 Second Edition clause 11.1.4.1.
+     *   BLE `Ident` derivation per ISO/IEC 18013-5 Second Edition clause 10.1.4.1.
      */
     abstract suspend fun open(eSenderKeyBytes: ByteString)
 

@@ -1403,7 +1403,7 @@ private suspend fun getQueryResult(
                     docRequestInfo = DocRequestInfo(
                         docResponseEncryption = EncryptionParameters.fromValues(
                             recipientPublicKey = documentEncryptionKey.publicKey,
-                            recipientCertificates = listOf(documentEncryptionKeyCertification)
+                            recipientCertificates = listOf(X509CertChain(listOf(documentEncryptionKeyCertification)))
                         )
                     ),
                 )

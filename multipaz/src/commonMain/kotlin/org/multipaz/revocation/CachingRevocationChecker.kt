@@ -82,7 +82,7 @@ class CachingRevocationChecker(
         bypassCache: Boolean,
         preferJwt: Boolean
     ): RevocationCheckResult {
-        // TODO(ISO 18013-5 Second Edition Clause 12.3.6.6): Support MSO Revocation Aggregation
+        // TODO(ISO 18013-5 Second Edition Clause 11.3.6.6): Support MSO Revocation Aggregation
         //   via `aggregation_uri` and X.509 extension 1.0.23220.4.2.1 (`OID.ISO_23220_4_REVOCATION_AGGREGATION_URI`).
         return when (revocationStatus) {
             is RevocationStatus.StatusList ->

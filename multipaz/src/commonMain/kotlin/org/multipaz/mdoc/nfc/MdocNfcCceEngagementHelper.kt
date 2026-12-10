@@ -34,7 +34,7 @@ import kotlin.math.min
 /**
  * Helper used for NFC Concurrent Channel Engagement (CCE) on the mdoc side.
  *
- * This implements NFC Concurrent Channel Engagement according to ISO/IEC 18013-5 Second Edition clause 9.5.
+ * This implements NFC Concurrent Channel Engagement according to ISO/IEC 18013-5 Second Edition clause 8.5.
  *
  * APDUs received from the NFC tag reader should be passed to the [processApdu] method.
  *

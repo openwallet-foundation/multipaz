@@ -9,6 +9,7 @@ import org.multipaz.cbor.putCborMap
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseNumberLabel
+import org.multipaz.cose.CoseSign1
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.fromHex
@@ -19,6 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -161,5 +163,56 @@ class IdentifierListTest {
             IdentifierList.fromCwtNoTrust(critCwt, fetchedAt = now)
         }
         assertTrue(noTrustCritErr.message!!.contains("crit"))
+    }
+
+    @Test
+    fun testAggregationUriRoundTrip() = runTest {
+        val dsKey = createTestDsKey()
+        val iacaCert = dsKey.certChain.certificates.last()
+        val dsCert = dsKey.certChain.certificates.first()
+        val id1 = ByteString("1122334455667788990011223344556677889900112233445566778899001122".fromHex())
+        val creationTime = dsCert.validityNotBefore
+        val expirationTime = dsCert.validityNotAfter
+        val aggregationUri = "https://example.com/status-aggregation/1"
+
+        // 1. With aggregationUri set via Builder.setAggregationUri
+        val builderList = IdentifierList.Builder()
+            .apply { add(id1) }
+            .setAggregationUri(aggregationUri)
+            .build()
+        assertEquals(aggregationUri, builderList.aggregationUri)
+
+        val cwtWithUri = IdentifierList(
+            identifiers = builderList.identifiers,
+            creationTime = creationTime,
+            expirationTime = expirationTime,
+            aggregationUri = builderList.aggregationUri,
+        ).serializeAsCwt(dsKey, "https://example.com/identifierlists/agg")
+        val payloadMap = org.multipaz.cbor.Cbor.decode(
+            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(cwtWithUri).asTagged).payload!!
+        )
+        assertEquals(aggregationUri, payloadMap[65530L]["aggregation_uri"].asTstr)
+
+        val parsedTrusted = IdentifierList.fromCwt(cwtWithUri, iacaCert, atTime = creationTime + 100.seconds)
+        assertEquals(aggregationUri, parsedTrusted.aggregationUri)
+        assertTrue(parsedTrusted.contains(id1))
+
+        val parsedNoTrust = IdentifierList.fromCwtNoTrust(cwtWithUri, fetchedAt = creationTime + 100.seconds)
+        assertEquals(aggregationUri, parsedNoTrust.aggregationUri)
+
+        // 2. Without aggregationUri (via direct constructor) -> omitted on wire and null on parse
+        val noUriList = IdentifierList(
+            identifiers = setOf(id1),
+            creationTime = creationTime,
+            expirationTime = expirationTime,
+            aggregationUri = null,
+        )
+        assertNull(noUriList.aggregationUri)
+        val cwtNoUri = noUriList.serializeAsCwt(dsKey, "https://example.com/identifierlists/noagg")
+        val payloadNoUri = org.multipaz.cbor.Cbor.decode(
+            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(cwtNoUri).asTagged).payload!!
+        )
+        assertFalse(payloadNoUri[65530L].hasKey("aggregation_uri"))
+        assertNull(IdentifierList.fromCwt(cwtNoUri, iacaCert, atTime = creationTime + 100.seconds).aggregationUri)
     }
 }

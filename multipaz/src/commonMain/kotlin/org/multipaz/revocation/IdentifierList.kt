@@ -27,21 +27,24 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
- * Revocation list as defined in ISO/IEC 18013-5 Section 12.3.6.4 "Identifier list details"
+ * Revocation list as defined in ISO/IEC 18013-5 Section 11.3.6.4 "Identifier list details"
  *
  * Documents with identifiers in the [identifiers] set are considered invalid/revoked. Document
  * identifier for the purposes of revocation is stored [RevocationStatus.IdentifierList.id] in
  * [org.multipaz.mdoc.mso.MobileSecurityObject.revocationStatus].
  *
+ * @property aggregationUri optional URI of a revocation list aggregation endpoint (`aggregation_uri`).
  * @param [identifiers] set of identifiers of revoked document
  * @param [creationTime] time when this object was created
  * @param [expirationTime] time when this object expires and should be refreshed
+ * @param [aggregationUri] optional URI of a revocation list aggregation endpoint (`aggregation_uri`)
  */
 @CborSerializable(typeId = "identifierList")
 class IdentifierList(
     internal val identifiers: Set<ByteString>,
     override val creationTime: Instant = Clock.System.now(),
-    override val expirationTime: Instant = creationTime + 20.minutes
+    override val expirationTime: Instant = creationTime + 20.minutes,
+    val aggregationUri: String? = null,
 ): RevocationData() {
     /**
      * Serializes this list as CWT.
@@ -66,6 +69,7 @@ class IdentifierList(
                     putCborMap(identifier.toByteArray().toDataItem()) {}
                 }
             }
+            aggregationUri?.let { put("aggregation_uri", it) }
         }
         put(TTL_CLAIM, (expirationTime - creationTime).inWholeSeconds)
     }
@@ -91,6 +95,7 @@ class IdentifierList(
      */
     class Builder {
         private val identifiers = mutableSetOf<ByteString>()
+        private var aggregationUri: String? = null
 
         /**
          * Adds an identifier to the list.
@@ -102,10 +107,24 @@ class IdentifierList(
         }
 
         /**
+         * Sets the optional aggregation URI for this identifier list.
+         *
+         * @param aggregationUri the `aggregation_uri` value or `null`.
+         * @return the builder.
+         */
+        fun setAggregationUri(aggregationUri: String?): Builder {
+            this.aggregationUri = aggregationUri
+            return this
+        }
+
+        /**
          * Builds [IdentifierList] object.
          */
         fun build(): IdentifierList {
-            return IdentifierList(identifiers.toSet())
+            return IdentifierList(
+                identifiers = identifiers.toSet(),
+                aggregationUri = aggregationUri,
+            )
         }
     }
 
@@ -208,6 +227,7 @@ class IdentifierList(
                 ttlExpiration != null -> ttlExpiration
                 else -> fetchedAt + 20.minutes
             }
+            val aggregationUri = identifierListClaim.getOrNull("aggregation_uri")?.asTstr
             val parsedIdentifiers = buildSet {
                 for (identifier in identifiers.items.keys) {
                     if (identifier is Bstr) {
@@ -219,6 +239,7 @@ class IdentifierList(
                 identifiers = parsedIdentifiers,
                 creationTime = creationTime,
                 expirationTime = expirationTime,
+                aggregationUri = aggregationUri,
             )
         }
     }

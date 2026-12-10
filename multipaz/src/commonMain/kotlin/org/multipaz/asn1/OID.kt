@@ -169,8 +169,14 @@ enum class OID(
     /** mDoc Document Signer (DS). */
     ISO_23220_4_MDOC_DS("1.0.23220.4.1.2", "mDoc Document Signer (DS)"),
 
+    /** mDoc IACA Link. */
+    ISO_23220_4_MDOC_IACA_LINK("1.0.23220.4.1.4", "mDoc IACA Link"),
+
     /** mDoc Reader Auth. */
     ISO_23220_4_MDOC_READER_AUTH("1.0.23220.4.1.6", "mDoc Reader Auth"),
+
+    /** mDoc IACA. */
+    ISO_23220_4_MDOC_IACA("1.0.23220.4.1.7", "mDoc IACA"),
 
     /** mDoc VICAL. */
     ISO_23220_4_MDOC_VICAL("1.0.23220.4.1.8", "mDoc VICAL"),

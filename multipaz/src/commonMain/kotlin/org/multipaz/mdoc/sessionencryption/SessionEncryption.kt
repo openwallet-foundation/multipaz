@@ -312,7 +312,7 @@ class SessionEncryption(
         /**
          * Encodes the initial unencrypted `SessionMessage` sent by the mdoc to the mdoc reader in
          * Reader QR engagement (`{"deviceEngagementBytes": #6.24(bstr .cbor DeviceEngagement)}`)
-         * according to ISO/IEC 18013-5 Second Edition clauses 9.7 and 12.2.4.
+         * according to ISO/IEC 18013-5 Second Edition clauses 8.7 and 11.2.4.
          *
          * @param encodedDeviceEngagement the CBOR-encoded `DeviceEngagement` bytes.
          * @return the CBOR-encoded `SessionMessage` bytes.
@@ -327,7 +327,7 @@ class SessionEncryption(
         /**
          * Extracts the raw CBOR-encoded `DeviceEngagement` bytes (`#6.24(bstr .cbor DeviceEngagement)`)
          * from the initial unencrypted `SessionMessage` sent by the mdoc in Reader QR engagement
-         * according to ISO/IEC 18013-5 Second Edition clauses 9.7 and 12.2.4.
+         * according to ISO/IEC 18013-5 Second Edition clauses 8.7 and 11.2.4.
          *
          * @param sessionMessage the CBOR-encoded initial `SessionMessage` bytes.
          * @return the exact inner `DeviceEngagement` CBOR byte array.

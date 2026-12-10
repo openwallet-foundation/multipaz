@@ -5,6 +5,7 @@ import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.Uint
 import org.multipaz.cbor.addCborMap
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
@@ -47,9 +48,7 @@ data class SignedRical(
                 rical.nextUpdate?.let {
                     put("nextUpdate", Instant.fromEpochSeconds(it.epochSeconds).toDataItemDateTimeString())
                 }
-                rical.notAfter?.let {
-                    put("notAfter", Instant.fromEpochSeconds(it.epochSeconds).toDataItemDateTimeString())
-                }
+                put("notAfter", Instant.fromEpochSeconds(rical.notAfter.epochSeconds).toDataItemDateTimeString())
                 putCborArray("certificateInfos") {
                     for (certInfo in rical.certificateInfos) {
                         addCborMap {
@@ -97,7 +96,7 @@ data class SignedRical(
                         }
                     }
                 }
-                rical.id?.let { put("id", it.toDataItem()) }
+                put("id", rical.id.toDataItem())
                 rical.latestRicalUrl?.let { put("latestRicalUrl", it.toDataItem()) }
                 if (rical.extensions.isNotEmpty()) {
                     putCborMap("extensions") {
@@ -175,7 +174,11 @@ data class SignedRical(
             val type = ricalMap["type"].asTstr
             val nextUpdate = ricalMap.getOrNull("nextUpdate")?.asDateTimeString
             val notAfter = ricalMap.getOrNull("notAfter")?.asDateTimeString
-            val ricalIssueID = ricalMap.getOrNull("id")?.asNumber
+                ?: throw IllegalArgumentException("Missing mandatory 'notAfter' in RICAL")
+            val idItem = ricalMap.getOrNull("id")
+                ?: throw IllegalArgumentException("Missing mandatory 'id' in RICAL")
+            val ricalIssueID = (idItem as? Uint)?.value?.takeIf { it <= Long.MAX_VALUE.toULong() }?.toLong()
+                ?: throw IllegalArgumentException("Invalid 'id' in RICAL: must be a non-negative integer fitting in Long")
             val latestRicalUrl = ricalMap.getOrNull("latestRicalUrl")?.asTstr
             val extensions = ricalMap.getOrNull("extensions")?.let {
                 it.asMap.entries.associate { (extName, extValue) -> Pair(extName.asTstr, extValue) }

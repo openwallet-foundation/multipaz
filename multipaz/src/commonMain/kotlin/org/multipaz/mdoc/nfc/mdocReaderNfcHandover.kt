@@ -108,9 +108,9 @@ enum class MdocReaderNfcEngagementType {
  * @property cceEReaderKey optional explicit ephemeral reader private key to include in
  *   `ReaderEngagement` during CCE handover.
  * @property readerEngagement optional [ReaderEngagement] to send in NFC CCE (`CCEHandoverRequest`,
- *   ISO/IEC 18013-5 Second Edition clause 9.5.4) and/or as an `"mdocreader"` auxiliary data record
+ *   ISO/IEC 18013-5 Second Edition clause 8.5.4) and/or as an `"mdocreader"` auxiliary data record
  *   in NFC Negotiated Handover `HandoverRequest` messages (ISO/IEC 18013-5 Second Edition clause
- *   9.4). Its [ReaderEngagement.connectionMethods] (`DeviceRetrievalMethods` field) must be empty;
+ *   8.4). Its [ReaderEngagement.connectionMethods] (`DeviceRetrievalMethods` field) must be empty;
  *   for NFC CCE, any secondary connection methods offered in `negotiatedHandoverConnectionMethods`
  *   are merged in automatically if applicable. If [ReaderEngagement.eReaderKey] is non-null and
  *   NFC CCE is enabled, [cceEReaderKey] must also be provided with a matching public key.
@@ -378,7 +378,7 @@ private suspend fun mdocReaderNfcCceHandover(
     options: MdocReaderNfcHandoverOptions,
 ): MdocReaderNfcHandoverResult {
     val eReaderKey = options.cceEReaderKey ?: Crypto.createEcPrivateKey(options.cceEReaderKeyCurve)
-    // Per ISO/IEC 18013-5 Second Edition clauses 9.5.1 and 11.2.1, NfcOptions are never sent in CCEHandoverRequest
+    // Per ISO/IEC 18013-5 Second Edition clauses 8.5.1 and 10.2.1, NfcOptions are never sent in CCEHandoverRequest
     // because NFC is already the active CCE engagement and primary transport channel.
     val cceSecondaryMethods = negotiatedHandoverConnectionMethods.filterNot { it is MdocConnectionMethod.Nfc }
 

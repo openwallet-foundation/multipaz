@@ -354,7 +354,7 @@ private class Iso18013PresentmentSession(
                 val deviceEngagementToUse = currentParams.deviceEngagement
                 val handoverToUse = currentParams.handover
 
-                // Per ISO/IEC 18013-5 Second Edition clause 12.2.4, if the mdoc received an EReaderKey in
+                // Per ISO/IEC 18013-5 Second Edition clause 11.2.4, if the mdoc received an EReaderKey in
                 // ReaderEngagement (step 0) matching the curve of EDeviceKey (step 1), it uses that key and
                 // ignores any EReaderKey in the first SessionMessage (step 2); otherwise it extracts EReaderKey
                 // from the first SessionMessage.

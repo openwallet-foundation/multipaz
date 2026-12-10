@@ -545,7 +545,7 @@ class VerificationUtilTest {
                     "org.iso.18013.5.1" to mapOf("given_name" to "Erika".toDataItem())
                 ),
                 deviceSigned = mapOf(
-                    "org.iso.18013.5.1" to mapOf("given_name" to "Mallory".toDataItem()),
+                    "org.iso.18013.5.1" to mapOf("device_note" to "Mallory".toDataItem()),
                     "org.iso.23220.5.1" to mapOf("CHV_1" to Simple.TRUE),
                 ),
                 msoX5chain = createTestMdlDsCertChain(),

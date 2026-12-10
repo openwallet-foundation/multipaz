@@ -25,6 +25,7 @@ import org.multipaz.documenttype.knowntypes.DrivingLicense
 import org.multipaz.documenttype.knowntypes.EUPersonalID
 import org.multipaz.mdoc.request.buildDeviceRequest
 import org.multipaz.mdoc.util.MdocUtil
+import org.multipaz.presentment.EncryptionTargetIdentity
 import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.PresentmentCredentialMatchSourceIso18013
 import org.multipaz.presentment.PresentmentUseCase
@@ -51,6 +52,7 @@ class DocumentMatchGroupsTest {
         val credDocA2: Credential,
         val credDocB: Credential,
         val source: PresentmentCredentialMatchSourceIso18013,
+        val testCertChain: X509CertChain,
     )
 
     private suspend fun createTestCredentials(): TestCredentials {
@@ -137,6 +139,7 @@ class DocumentMatchGroupsTest {
             credDocA2 = credDocA2,
             credDocB = credDocB,
             source = source,
+            testCertChain = X509CertChain(listOf(dsCert, iacaCert)),
         )
     }
 
@@ -200,7 +203,9 @@ class DocumentMatchGroupsTest {
             source = creds.source,
             transactionData = emptyList(),
             encryptionRequested = true,
-            encryptionTargetTrustMetadata = borderTrust,
+            encryptionTargetIdentities = listOf(
+                EncryptionTargetIdentity(creds.testCertChain, borderTrust)
+            ),
         )
 
         // Even when the encrypted match appears first in solution.matches, direct claims precede encrypted claims.
@@ -249,7 +254,9 @@ class DocumentMatchGroupsTest {
             source = creds.source,
             transactionData = emptyList(),
             encryptionRequested = true,
-            encryptionTargetTrustMetadata = borderTrust,
+            encryptionTargetIdentities = listOf(
+                EncryptionTargetIdentity(creds.testCertChain, borderTrust)
+            ),
         )
 
         val groups = groupMatchesByDocument(listOf(docAPlain, docBPlain, docAEncrypted))
@@ -290,7 +297,9 @@ class DocumentMatchGroupsTest {
             source = creds.source,
             transactionData = emptyList(),
             encryptionRequested = true,
-            encryptionTargetTrustMetadata = borderTrust,
+            encryptionTargetIdentities = listOf(
+                EncryptionTargetIdentity(creds.testCertChain, borderTrust)
+            ),
         )
 
         val groups = groupMatchesByDocument(listOf(plainMatch, encryptedMatch))
@@ -369,7 +378,9 @@ class DocumentMatchGroupsTest {
             source = creds.source,
             transactionData = emptyList(),
             encryptionRequested = true,
-            encryptionTargetTrustMetadata = targetA,
+            encryptionTargetIdentities = listOf(
+                EncryptionTargetIdentity(creds.testCertChain, targetA)
+            ),
         )
         val encB = PresentmentCredentialMatch(
             credential = creds.credDocA2,
@@ -377,7 +388,9 @@ class DocumentMatchGroupsTest {
             source = creds.source,
             transactionData = emptyList(),
             encryptionRequested = true,
-            encryptionTargetTrustMetadata = targetB,
+            encryptionTargetIdentities = listOf(
+                EncryptionTargetIdentity(creds.testCertChain, targetB)
+            ),
         )
 
         val groups = groupMatchesByDocument(listOf(encA, encB))
@@ -621,7 +634,9 @@ class DocumentMatchGroupsTest {
             source = creds.source,
             transactionData = emptyList(),
             encryptionRequested = true,
-            encryptionTargetTrustMetadata = targetA,
+            encryptionTargetIdentities = listOf(
+                EncryptionTargetIdentity(creds.testCertChain, targetA)
+            ),
             additionalDisclosedClaims = listOf(encryptedExtra),
         )
 

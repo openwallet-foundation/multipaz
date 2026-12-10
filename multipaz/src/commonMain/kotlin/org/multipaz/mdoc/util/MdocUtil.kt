@@ -507,7 +507,7 @@ object MdocUtil {
         validUntil: Instant,
         crlUrl: String? = null,
     ): X509Cert {
-        // TODO(ISO 18013-5 Second Edition Clause 12.3.6.6 / Annex B.1.4): Support optional MSO Revocation
+        // TODO(ISO 18013-5 Second Edition Clause 11.3.6.6 / Annex B.1.4): Support optional MSO Revocation
         //   Aggregation URI X.509 extension (OID.ISO_23220_4_REVOCATION_AGGREGATION_URI, 1.0.23220.4.2.1).
         val iacaCert = iacaKey.certChain.certificates.first()
         val builder = X509Cert.Builder(

@@ -610,7 +610,7 @@ class DocumentType private constructor(
     ): KeylessMdocCredential {
         require(mdocDocumentType != null)
         require(mdocDocumentType.docType != "org.iso.18013.5.1.mDL") {
-            "mDL (org.iso.18013.5.1.mDL) must always be key-bound per ISO/IEC 18013-5 Clause 13.3"
+            "mDL (org.iso.18013.5.1.mDL) must always be key-bound per ISO/IEC 18013-5 Clause 12.3"
         }
 
         val issuerNamespaces = buildIssuerNamespaces(

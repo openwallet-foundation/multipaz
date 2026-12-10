@@ -57,10 +57,10 @@ import org.multipaz.request.TrustedRequesterIdentity
  *    - If any selected credential match requests encryption (`encryptionRequested == true`) and
  *      its encryption target is not in a trust list (`encryptionTargetTrustMetadata == null`),
  *      [ConsentRiskReason.UNTRUSTED_ENCRYPTION_TARGET] is added.
- *    - If any such untrusted encryption target is **anonymous** (`encryptionTargetCertificationChain == null`),
+ *    - If any such untrusted encryption target is **anonymous** (`encryptionTargetIdentities.isEmpty()`),
  *      the request is escalated to [ConsentRiskLevel.HIGH_RISK]; if all such targets are
- *      **unverified** (`encryptionTargetCertificationChain != null`, i.e. presented a certificate
- *      chain not in the trust list), it escalates to [ConsentRiskLevel.WARNING] (unless another
+ *      **unverified** (`encryptionTargetIdentities.isNotEmpty()`, i.e. presented certificate
+ *      chains not in the trust list), it escalates to [ConsentRiskLevel.WARNING] (unless another
  *      condition escalates to [ConsentRiskLevel.HIGH_RISK]).
  *
  * 5. **Untrusted requester checks** (when `isRequesterTrusted` is `false`):
@@ -105,8 +105,8 @@ import org.multipaz.request.TrustedRequesterIdentity
  * 6. **Trusted requester**:
  *    - When `isRequesterTrusted` is `true` and step 3 did not trigger:
  *      - If an untrusted encryption target is present (step 4), returns
- *        [ConsentRiskLevel.HIGH_RISK] (when `encryptionTargetCertificationChain == null`) or
- *        [ConsentRiskLevel.WARNING] (when `encryptionTargetCertificationChain != null`) with
+ *        [ConsentRiskLevel.HIGH_RISK] (when `encryptionTargetIdentities.isEmpty()`) or
+ *        [ConsentRiskLevel.WARNING] (when `encryptionTargetIdentities.isNotEmpty()`) with
  *        [ConsentRiskReason.UNTRUSTED_ENCRYPTION_TARGET].
  *      - Otherwise returns [ConsentRiskLevel.NORMAL] with an empty set of reasons.
  *
@@ -191,7 +191,7 @@ fun defaultClassifyRisk(
     }
     val hasUntrustedEncryptionTarget = untrustedEncryptionMatches.isNotEmpty()
     val hasAnonymousEncryptionTarget = untrustedEncryptionMatches.any {
-        it.encryptionTargetCertificationChain == null
+        it.encryptionTargetIdentities.isEmpty()
     }
 
     if (!isRequesterTrusted) {

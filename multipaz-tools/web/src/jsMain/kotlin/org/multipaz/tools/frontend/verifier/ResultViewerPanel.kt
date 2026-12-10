@@ -1640,11 +1640,11 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                                     } else {
                                         p {
                                             css { fontSize = 12.px; color = Color(VerifierColors.SLATE_300) }
-                                            +"Provide the P-256 recipient private key (PEM / JWK / COSE Key) to decrypt this EncryptedDocuments payload:"
+                                            +"Provide the EC (P-256, P-384, or P-521) recipient private key (PEM / JWK / COSE Key) to decrypt this EncryptedDocuments payload:"
                                         }
                                     }
                                     textarea {
-                                        placeholder = "Paste P-256 recipient private key (PEM / JWK / COSE Key)..."
+                                        placeholder = "Paste EC P-256/P-384/P-521 recipient private key (PEM / JWK / COSE Key)..."
                                         value = manualKeyInputs[idx] ?: ""
                                         onChange = { manualKeyInputs = manualKeyInputs + (idx to it.target.value) }
                                         rows = 3
@@ -1697,7 +1697,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                                                     var parsed: EcPrivateKey? = null
                                                     try {
                                                         val candidate = parsePrivateKeyFromInput(keyRaw) as? EcPrivateKey
-                                                            ?: throw IllegalArgumentException("HPKE docResponseEncryption requires an EC P-256 private key")
+                                                            ?: throw IllegalArgumentException("HPKE docResponseEncryption requires an EC P-256, P-384, or P-521 private key")
                                                         parsed = candidate
                                                         val reqEnc = reqId?.let {
                                                             res.deviceRequest?.docRequests?.getOrNull(it)?.docRequestInfo?.docResponseEncryption

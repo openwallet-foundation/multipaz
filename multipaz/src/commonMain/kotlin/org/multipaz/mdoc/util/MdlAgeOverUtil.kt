@@ -11,7 +11,7 @@ private const val AGE_OVER_PREFIX = "age_over_"
 private const val AGE_OVER_IDENTIFIER_LENGTH = 11
 
 /**
- * Parses an ISO/IEC 18013-5 Clause 13.4.6 `age_over_NN` data element identifier where `NN` is
+ * Parses an ISO/IEC 18013-5 Clause 12.4.6 `age_over_NN` data element identifier where `NN` is
  * two ASCII digits (`"00"`..`"99"`), returning `0`..`99` or `null` if [dataElementName] does not
  * match that exact format.
  */
@@ -59,7 +59,7 @@ internal fun DataItem.asBooleanOrNull(): Boolean? = when (this) {
 }
 
 /**
- * Implements ISO/IEC 18013-5 Clause 13.4.6 nearest-attestation lookup for an `age_over_NN`
+ * Implements ISO/IEC 18013-5 Clause 12.4.6 nearest-attestation lookup for an `age_over_NN`
  * request against [candidates] stored on an mDL:
  * 1. Among attestations `age_over_nn` with value `true` and `nn >= NN`, select the one
  *    minimizing `nn - NN`.
@@ -108,7 +108,7 @@ internal fun <T> findNearestAgeOver(
 /**
  * Returns `true` if a disclosed issuer-signed `age_over_nn` element with boolean value
  * [returnedValue] validly answers a request for [requestedDataElementName] under
- * ISO/IEC 18013-5 Clause 13.4.6 (`true` with `nn >= NN`, or `false` with `nn <= NN`).
+ * ISO/IEC 18013-5 Clause 12.4.6 (`true` with `nn >= NN`, or `false` with `nn <= NN`).
  */
 internal fun isValidMdlAgeOverSubstitution(
     requestedDataElementName: String,

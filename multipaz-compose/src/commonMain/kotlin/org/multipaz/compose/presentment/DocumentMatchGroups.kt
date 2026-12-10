@@ -2,10 +2,10 @@ package org.multipaz.compose.presentment
 
 import org.multipaz.claim.Claim
 import org.multipaz.credential.Credential
-import org.multipaz.crypto.X509CertChain
 import org.multipaz.document.Document
 import org.multipaz.documenttype.DocumentAttributeSensitivity
 import org.multipaz.documenttype.Icon
+import org.multipaz.presentment.EncryptionTargetIdentity
 import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.PresentmentUseCase
 import org.multipaz.trustmanagement.TrustMetadata
@@ -27,7 +27,7 @@ internal data class DisplayClaim(
 internal data class ClaimSection(
     val storesData: Boolean,
     val encryptionRequested: Boolean,
-    val encryptionTargetCertificationChain: X509CertChain?,
+    val encryptionTargetIdentities: List<EncryptionTargetIdentity>,
     val encryptionTargetTrustMetadata: TrustMetadata?,
     val claims: List<Claim>,
     val displayClaims: List<DisplayClaim> = collapseClaimsForDisplay(claims),
@@ -48,7 +48,7 @@ internal data class DocumentMatchGroup(
 
 private data class RecipientBucketKey(
     val encryptionRequested: Boolean,
-    val encryptionTargetCertificationChain: X509CertChain?,
+    val encryptionTargetIdentities: List<EncryptionTargetIdentity>,
     val encryptionTargetTrustMetadata: TrustMetadata?,
 )
 
@@ -162,7 +162,7 @@ internal data class StackedDocumentMatchGroup(
 private data class ClaimSectionSignature(
     val storesData: Boolean,
     val encryptionRequested: Boolean,
-    val encryptionTargetCertificationChain: X509CertChain?,
+    val encryptionTargetIdentities: List<EncryptionTargetIdentity>,
     val encryptionTargetTrustMetadata: TrustMetadata?,
     val displayClaims: List<DisplayClaim>,
 )
@@ -170,7 +170,7 @@ private data class ClaimSectionSignature(
 private fun ClaimSection.toSignature() = ClaimSectionSignature(
     storesData = storesData,
     encryptionRequested = encryptionRequested,
-    encryptionTargetCertificationChain = encryptionTargetCertificationChain,
+    encryptionTargetIdentities = encryptionTargetIdentities,
     encryptionTargetTrustMetadata = encryptionTargetTrustMetadata,
     displayClaims = displayClaims,
 )
@@ -213,7 +213,7 @@ private fun buildClaimSections(
     for (match in orderedMatches) {
         val key = RecipientBucketKey(
             encryptionRequested = match.encryptionRequested,
-            encryptionTargetCertificationChain = match.encryptionTargetCertificationChain,
+            encryptionTargetIdentities = match.encryptionTargetIdentities,
             encryptionTargetTrustMetadata = match.encryptionTargetTrustMetadata,
         )
         byRecipient.getOrPut(key) { mutableListOf() }.add(match)
@@ -236,7 +236,7 @@ private fun buildClaimSections(
                 ClaimSection(
                     storesData = false,
                     encryptionRequested = recipient.encryptionRequested,
-                    encryptionTargetCertificationChain = recipient.encryptionTargetCertificationChain,
+                    encryptionTargetIdentities = recipient.encryptionTargetIdentities,
                     encryptionTargetTrustMetadata = recipient.encryptionTargetTrustMetadata,
                     claims = notStoredClaims,
                 )
@@ -247,7 +247,7 @@ private fun buildClaimSections(
                 ClaimSection(
                     storesData = true,
                     encryptionRequested = recipient.encryptionRequested,
-                    encryptionTargetCertificationChain = recipient.encryptionTargetCertificationChain,
+                    encryptionTargetIdentities = recipient.encryptionTargetIdentities,
                     encryptionTargetTrustMetadata = recipient.encryptionTargetTrustMetadata,
                     claims = storedClaims,
                 )

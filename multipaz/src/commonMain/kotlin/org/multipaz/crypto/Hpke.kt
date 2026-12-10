@@ -235,6 +235,16 @@ object Hpke {
             )
 
             /**
+             * A cipher suite for HPKE using [Kem.DHKEM_P384_HKDF_SHA384] as the KEM,
+             * [Kdf.HKDF_SHA384] as the KDF, and [Aead.AES_256_GCM] as the AEAD.
+             */
+            val DHKEM_P384_HKDF_SHA384_HKDF_SHA384_AES_256_GCM = CipherSuite(
+                kem = Kem.DHKEM_P384_HKDF_SHA384,
+                kdf = Kdf.HKDF_SHA384,
+                aead = Aead.AES_256_GCM,
+            )
+
+            /**
              * A cipher suite for HPKE using [Kem.DHKEM_P521_HKDF_SHA512] as the KEM,
              * [Kdf.HKDF_SHA512] as the KDF, and [Aead.AES_256_GCM] as the AEAD.
              */

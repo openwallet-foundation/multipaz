@@ -37,7 +37,7 @@ private const val TAG = "Iso18013ReaderQrPresentment"
 
 /**
  * Performs holder-side proximity presentment using ISO/IEC 18013-5 Second Edition **Reader QR**
- * engagement (clauses 9.7 and 12.2.4).
+ * engagement (clauses 8.7 and 11.2.4).
  *
  * This parses the scanned `mdocreader:<base64url(ReaderEngagement)>` [uri], validates that the reader's
  * ephemeral key curve is in [supportedCurves], selects a BLE connection method according to

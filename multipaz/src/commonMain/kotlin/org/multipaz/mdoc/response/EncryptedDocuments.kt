@@ -18,6 +18,7 @@ import org.multipaz.cose.CoseSign1
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
+import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.Hpke
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
@@ -29,6 +30,7 @@ import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.request.DocRequest
 import org.multipaz.mdoc.request.EncryptionParameters
 import org.multipaz.mdoc.util.asDocRequestIds
+import org.multipaz.mdoc.util.mdocVersionCompareTo
 import org.multipaz.mdoc.util.validateDocRequestIds
 import org.multipaz.mdoc.zkp.ZkDocument
 import org.multipaz.presentment.TransactionData
@@ -56,6 +58,13 @@ data class EncryptedDocuments internal constructor(
     init {
         validateDocRequestIds(docRequestIds)
     }
+
+    /**
+     * Set to `true` by [DeviceResponse] when `DeviceResponse.version` is `"1.1"` or higher so
+     * that [decrypt] enforces mandatory `docRequestIds` on decrypted inner documents even when
+     * `deviceRequest` is omitted.
+     */
+    internal var requireInnerDocRequestIds: Boolean = false
 
     internal fun toDataItem() = buildCborMap {
         put("enc", enc.toByteArray())
@@ -91,6 +100,8 @@ data class EncryptedDocuments internal constructor(
      *   in the decrypted response, not only ones answering a delegating type — check
      *   [org.multipaz.verification.JsonVerifiedPresentation.delegation] on each returned
      *   presentation if delegation is expected only for some of them.
+     * @param requireDocRequestIds whether decrypted inner documents must include non-empty
+     *   `docRequestIds` (mandatory when `DeviceResponse.version` is `"1.1"`).
      * @return a [EncryptedDocumentsPlaintext].
      */
     suspend fun decrypt(
@@ -107,6 +118,7 @@ data class EncryptedDocuments internal constructor(
             maxOtherDocumentDecompressedSize
         ),
         delegation: DelegationPolicy? = null,
+        requireDocRequestIds: Boolean = this.requireInnerDocRequestIds,
     ): EncryptedDocumentsPlaintext {
         require(maxOtherDocumentDecompressedSize >= 0) {
             "maxOtherDocumentDecompressedSize must be non-negative, was $maxOtherDocumentDecompressedSize"
@@ -127,17 +139,43 @@ data class EncryptedDocuments internal constructor(
                 taggedItem = Bstr(Cbor.encode(encSessionTranscript))
             )
         )
-        val decrypter = Hpke.getDecrypter(
-            cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
+        val cipherSuite = hpkeCipherSuiteForCurve(encryptionParameters.recipientPublicKey.curve)
+        val plaintext = Hpke.getDecrypter(
+            cipherSuite = cipherSuite,
             receiverPrivateKey = recipientPrivateKey,
             encapsulatedKey = enc.toByteArray(),
             info = encSessionTranscriptBytes
-        )
-        val plaintext = decrypter.decrypt(
-            ciphertext = ciphertext.toByteArray(),
-            aad = byteArrayOf()
-        )
+        ).use { decrypter ->
+            decrypter.decrypt(
+                ciphertext = ciphertext.toByteArray(),
+                aad = byteArrayOf()
+            )
+        }
         val encDocsPt = EncryptedDocumentsPlaintext.fromDataItem(Cbor.decode(plaintext))
+
+        if (requireDocRequestIds) {
+            encDocsPt.documents.forEachIndexed { index, doc ->
+                val innerIds = doc.docRequestIds
+                    ?: throw IllegalStateException(
+                        "Missing mandatory 'docRequestIds' in decrypted Document at index $index"
+                    )
+                validateInnerDocRequestIds(innerIds)
+            }
+            encDocsPt.zkDocuments.forEachIndexed { index, zkDoc ->
+                val innerIds = zkDoc.docRequestIds
+                    ?: throw IllegalStateException(
+                        "Missing mandatory 'docRequestIds' in decrypted ZkDocument at index $index"
+                    )
+                validateInnerDocRequestIds(innerIds)
+            }
+            encDocsPt.otherDocuments.forEachIndexed { index, otherDoc ->
+                val innerIds = otherDoc.docRequestIds
+                    ?: throw IllegalStateException(
+                        "Missing mandatory 'docRequestIds' in decrypted OtherDocument at index $index"
+                    )
+                validateInnerDocRequestIds(innerIds)
+            }
+        }
 
         if (deviceRequest != null) {
             val hasAnyDocResponseEncryption = deviceRequest.docRequests.any {
@@ -389,6 +427,7 @@ data class EncryptedDocuments internal constructor(
         private val sessionTranscript: DataItem,
         private val encryptionParameters: EncryptionParameters,
         private val docRequestIds: List<Int>,
+        private val requireInnerDocRequestIds: Boolean = false,
     ) {
         private val documents = mutableListOf<MdocDocument>()
         private val zkDocuments = mutableListOf<ZkDocument>()
@@ -538,6 +577,35 @@ data class EncryptedDocuments internal constructor(
          * @return a [EncryptedDocuments] structure.
          */
         suspend fun build(): EncryptedDocuments {
+            if (requireInnerDocRequestIds) {
+                documents.forEachIndexed { index, doc ->
+                    val innerIds = doc.docRequestIds
+                        ?: throw IllegalStateException(
+                            "Missing mandatory 'docRequestIds' in encrypted Document at index $index"
+                        )
+                    check(innerIds.distinct().size == innerIds.size && innerIds.all { it in docRequestIds }) {
+                        "Invalid inner docRequestIds $innerIds for EncryptedDocuments $docRequestIds"
+                    }
+                }
+                zkDocuments.forEachIndexed { index, zkDoc ->
+                    val innerIds = zkDoc.docRequestIds
+                        ?: throw IllegalStateException(
+                            "Missing mandatory 'docRequestIds' in encrypted ZkDocument at index $index"
+                        )
+                    check(innerIds.distinct().size == innerIds.size && innerIds.all { it in docRequestIds }) {
+                        "Invalid inner docRequestIds $innerIds for EncryptedDocuments $docRequestIds"
+                    }
+                }
+                otherDocuments.forEachIndexed { index, otherDoc ->
+                    val innerIds = otherDoc.docRequestIds
+                        ?: throw IllegalStateException(
+                            "Missing mandatory 'docRequestIds' in encrypted OtherDocument at index $index"
+                        )
+                    check(innerIds.distinct().size == innerIds.size && innerIds.all { it in docRequestIds }) {
+                        "Invalid inner docRequestIds $innerIds for EncryptedDocuments $docRequestIds"
+                    }
+                }
+            }
             val encSessionTranscript = getEncSessionTranscript()
             val encSessionTranscriptBytes = Cbor.encode(
                 Tagged(
@@ -551,27 +619,44 @@ data class EncryptedDocuments internal constructor(
                 otherDocuments = otherDocuments,
             )
 
-            val encrypter = Hpke.getEncrypter(
-                cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
+            val cipherSuite = hpkeCipherSuiteForCurve(encryptionParameters.recipientPublicKey.curve)
+            val (encapsulatedKey, ciphertext) = Hpke.getEncrypter(
+                cipherSuite = cipherSuite,
                 receiverPublicKey = encryptionParameters.recipientPublicKey,
                 info = encSessionTranscriptBytes,
-            )
-            val ciphertext = encrypter.encrypt(
-                plaintext = Cbor.encode(encryptedDocumentsPlaintext.toDataItem()),
-                aad = byteArrayOf()
-            )
+            ).use { encrypter ->
+                encrypter.encapsulatedKey to encrypter.encrypt(
+                    plaintext = Cbor.encode(encryptedDocumentsPlaintext.toDataItem()),
+                    aad = byteArrayOf()
+                )
+            }
             return EncryptedDocuments(
-                enc = encrypter.encapsulatedKey,
+                enc = encapsulatedKey,
                 ciphertext = ByteString(ciphertext),
                 docRequestIds = docRequestIds
-            )
+            ).also {
+                it.requireInnerDocRequestIds = requireInnerDocRequestIds
+            }
         }
     }
 
     companion object {
         /**
+         * Returns the ISO/IEC 18013-5 Second Edition Clause 11.6.4 Table 20 HPKE cipher suite for
+         * [curve].
+         */
+        internal fun hpkeCipherSuiteForCurve(curve: EcCurve): Hpke.CipherSuite = when (curve) {
+            EcCurve.P256 -> Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM
+            EcCurve.P384 -> Hpke.CipherSuite.DHKEM_P384_HKDF_SHA384_HKDF_SHA384_AES_256_GCM
+            EcCurve.P521 -> Hpke.CipherSuite.DHKEM_P521_HKDF_SHA512_HKDF_SHA512_AES_256_GCM
+            else -> throw IllegalArgumentException(
+                "Unsupported curve $curve for ISO/IEC 18013-5 document response encryption"
+            )
+        }
+
+        /**
          * Builds the `SessionTranscript` structure used for document response encryption according
-         * to ISO/IEC 18013-5 Second Edition Clauses 12.6.4 and 12.7.1:
+         * to ISO/IEC 18013-5 Second Edition Clauses 11.6.4 and 11.7.1:
          * ```
          * SessionTranscript = [ null, null, EncryptedDocumentsHandover ]
          * EncryptedDocumentsHandover = [
@@ -636,7 +721,7 @@ data class EncryptedDocuments internal constructor(
 }
 
 internal fun DocRequest.allowsKeyless(deviceRequest: DeviceRequest): Boolean =
-    deviceRequest.version != "1.0" && docRequestInfo?.nonKeyBoundSupported == true
+    deviceRequest.version.mdocVersionCompareTo("1.1") >= 0 && docRequestInfo?.nonKeyBoundSupported == true
 
 internal fun matchesMdocIssuerIdentifiers(
     document: MdocDocument,

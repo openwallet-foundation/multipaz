@@ -339,11 +339,31 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
     val credentialsPresented = mutableListOf<Credential>()
     lateinit var eventData: EventPresentmentData
 
-    val includeDocRequestIds = deviceRequest.version.mdocVersionCompareTo("1.1") >= 0
+    val useExtendedRequestProcessing = deviceRequest.deviceRequestInfo?.useCases?.isNotEmpty() == true
+    val responseVersion = if (useExtendedRequestProcessing) "1.1" else "1.0"
+    val includeDocRequestIds = responseVersion.mdocVersionCompareTo("1.1") >= 0
+    val selectedDocsByRequestId = selection.matches.groupBy(
+        keySelector = { (it.source as PresentmentCredentialMatchSourceIso18013).docRequest.docRequestId },
+        valueTransform = { it.credential.document.identifier }
+    )
+    for (match in selection.matches) {
+        val src = match.source as PresentmentCredentialMatchSourceIso18013
+        val dr = deviceRequest.docRequests.getOrNull(src.docRequest.docRequestId) ?: src.docRequest
+        dr.docRequestInfo?.docResponseEncryption?.matchSameDocuments?.let { targetId ->
+            val targetDocIds = selectedDocsByRequestId[targetId]
+            val srcDocIds = selectedDocsByRequestId[dr.docRequestId]
+            if (targetDocIds.isNullOrEmpty() || srcDocIds.isNullOrEmpty() || srcDocIds.toSet() != targetDocIds.toSet()) {
+                throw Iso18015ResponseException(
+                    "DocRequest ${dr.docRequestId} violates matchSameDocuments=$targetId"
+                )
+            }
+        }
+    }
     val deviceResponse = try {
         buildDeviceResponse(
             sessionTranscript = sessionTranscript,
             status = DeviceResponse.STATUS_OK,
+            version = responseVersion,
             eReaderKey = eReaderKey,
         ) {
         var totalMdlAgeOverReturned = 0
@@ -405,7 +425,7 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
             // The session transcript to use depends on whether the response is to be encrypted
             val sessionTranscriptToUse = docRequest.docRequestInfo?.docResponseEncryption?.let {
                 try {
-                    it.validateCertificateChain(atTime = creationTime)
+                    it.validateCertificateChains(atTime = creationTime)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     throw Iso18015ResponseException("Invalid docResponseEncryption certificate chain", e)

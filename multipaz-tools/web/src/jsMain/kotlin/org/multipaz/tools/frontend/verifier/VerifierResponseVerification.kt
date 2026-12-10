@@ -34,6 +34,7 @@ import org.multipaz.mdoc.response.EncryptedDocuments
 import org.multipaz.mdoc.response.EncryptedDocumentsPlaintext
 import org.multipaz.mdoc.response.MdocDocument
 import org.multipaz.mdoc.response.OtherDocument
+import org.multipaz.mdoc.util.mdocVersionCompareTo
 import org.multipaz.mdoc.zkp.ProofVerificationFailureException
 import org.multipaz.mdoc.zkp.ZkDocument
 import org.multipaz.mdoc.zkp.ZkSystemRepository
@@ -441,6 +442,7 @@ internal suspend fun evaluateDeviceResponseVerification(
         val satisfaction = checkDeviceRequestSatisfaction(
             deviceRequest = deviceRequest,
             documentTypeRepository = documentTypeRepository,
+            requireDocRequestIds = devResp.version.mdocVersionCompareTo("1.1") >= 0,
             clearMdocs = clearDocs,
             clearOthers = clearOthers,
             clearZkDocs = verifiedClearZkDocs,
@@ -494,7 +496,7 @@ private data class RequestSatisfactionResult(
 )
 
 private fun docRequestAllowsKeyless(req: DocRequest, deviceRequest: DeviceRequest): Boolean =
-    deviceRequest.version != "1.0" && req.docRequestInfo?.nonKeyBoundSupported == true
+    deviceRequest.version.mdocVersionCompareTo("1.1") >= 0 && req.docRequestInfo?.nonKeyBoundSupported == true
 
 private fun certChainMatchesIssuerIdentifiers(chain: X509CertChain?, req: DocRequest): Boolean {
     val reqIssuerIds = req.docRequestInfo?.issuerIdentifiers
@@ -522,6 +524,7 @@ private fun sdJwtVctMatchesDocRequest(
 private suspend fun checkDeviceRequestSatisfaction(
     deviceRequest: DeviceRequest,
     documentTypeRepository: DocumentTypeRepository?,
+    requireDocRequestIds: Boolean,
     clearMdocs: List<MdocDocument>,
     clearOthers: List<OtherDocument>,
     clearZkDocs: List<ZkDocument>,
@@ -549,6 +552,11 @@ private suspend fun checkDeviceRequestSatisfaction(
 
     for (doc in clearMdocs) {
         val explicitIds = doc.docRequestIds
+        if (explicitIds == null && requireDocRequestIds) {
+            errors += "Clear MdocDocument (${doc.docType}) is missing mandatory 'docRequestIds' for DeviceResponse v1.1+"
+            hasDirectDocViolation = true
+            continue
+        }
         val targetIds = explicitIds ?: findLegacyMdocMatchingIds(deviceRequest, doc)
         if (targetIds.isEmpty()) {
             errors += "Clear MdocDocument (${doc.docType}) does not match any requested mso_mdoc DocRequest"
@@ -633,6 +641,11 @@ private suspend fun checkDeviceRequestSatisfaction(
         val sdJwtKb = parsed?.second
         val vct = sdJwt?.credentialType
         val explicitIds = other.docRequestIds
+        if (explicitIds == null && requireDocRequestIds) {
+            errors += "Clear OtherDocument (${other.docFormat}, vct=${vct ?: "<none>"}) is missing mandatory 'docRequestIds' for DeviceResponse v1.1+"
+            hasDirectDocViolation = true
+            continue
+        }
         val targetIds = explicitIds ?: findLegacyOtherMatchingIds(
             deviceRequest = deviceRequest,
             documentTypeRepository = documentTypeRepository,
@@ -725,6 +738,11 @@ private suspend fun checkDeviceRequestSatisfaction(
         val label = if (isEncrypted) "Encrypted" else "Clear"
         for (zkDoc in zkDocs) {
             val explicitIds = zkDoc.docRequestIds
+            if (explicitIds == null && requireDocRequestIds) {
+                errors += "$label ZkDocument (${zkDoc.documentData.docType}) is missing mandatory 'docRequestIds' for DeviceResponse v1.1+"
+                hasDirectDocViolation = true
+                continue
+            }
             val targetIds = explicitIds ?: if (scopedDocRequestIds != null) {
                 scopedDocRequestIds.filter { reqId ->
                     val req = deviceRequest.docRequests.getOrNull(reqId) ?: return@filter false
@@ -826,6 +844,11 @@ private suspend fun checkDeviceRequestSatisfaction(
         )
         for (doc in pt.documents) {
             val explicitIds = doc.docRequestIds
+            if (explicitIds == null && requireDocRequestIds) {
+                errors += "Encrypted MdocDocument (${doc.docType}) is missing mandatory 'docRequestIds' for DeviceResponse v1.1+"
+                hasDirectDocViolation = true
+                continue
+            }
             val ids = explicitIds ?: block.docRequestIds.filter { reqId ->
                 val req = deviceRequest.docRequests.getOrNull(reqId) ?: return@filter false
                 req.docType == doc.docType &&
@@ -912,6 +935,11 @@ private suspend fun checkDeviceRequestSatisfaction(
                 continue
             }
             val explicitIds = other.docRequestIds
+            if (explicitIds == null && requireDocRequestIds) {
+                errors += "Encrypted OtherDocument (${other.docFormat}, vct=${vct ?: "<none>"}) is missing mandatory 'docRequestIds' for DeviceResponse v1.1+"
+                hasDirectDocViolation = true
+                continue
+            }
             val ids = explicitIds ?: block.docRequestIds.filter { reqId ->
                 val req = deviceRequest.docRequests.getOrNull(reqId) ?: return@filter false
                 other.docFormat == "dc+sd-jwt" &&

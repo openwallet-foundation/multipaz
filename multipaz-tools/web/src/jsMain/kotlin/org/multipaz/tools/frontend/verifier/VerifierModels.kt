@@ -282,10 +282,12 @@ data class TransactionDataEntryConfig(
 data class DocEncryptionConfig(
     val enabled: Boolean = false,
     val mode: String = "ephemeral", // "ephemeral" or "custom"
+    val ephemeralCurve: String = EcCurve.P256.name, // P256, P384, or P521
     val recipientPrivateKey: EcPrivateKey? = null,
     val customPublicKeyText: String = "",
     val customCertChainPem: String = "",
     val nonceHex: String = "",
+    val matchSameDocuments: String = "",
 )
 
 data class DocRequestConfig(
@@ -616,6 +618,21 @@ fun parseX509CertChainFromInput(raw: String): X509CertChain {
     return X509CertChain(listOf(X509Cert(ByteString(bytes))))
 }
 
+fun parseX509CertChainsFromInput(raw: String): List<X509CertChain> {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    val sections = trimmed.split(Regex("(?m)^\\s*---\\s*$"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    return sections.map { parseX509CertChainFromInput(it) }
+}
+
+internal fun encryptionCurveFromName(name: String): EcCurve = when (name) {
+    EcCurve.P384.name, "P-384" -> EcCurve.P384
+    EcCurve.P521.name, "P-521" -> EcCurve.P521
+    else -> EcCurve.P256
+}
+
 /**
  * Parses a [PrivateKey] from PEM (PKCS#8 or SEC1 EC), JWK JSON, or COSE Key Hex/Base64.
  */
@@ -793,10 +810,14 @@ fun configFromDeviceRequest(
             DocEncryptionConfig(
                 enabled = true,
                 mode = "custom",
+                ephemeralCurve = enc.recipientPublicKey.curve.name,
                 recipientPrivateKey = null,
                 customPublicKeyText = Cbor.encode(enc.recipientPublicKey.toCoseKey().toDataItem()).toHex(),
-                customCertChainPem = enc.recipientCertificates.joinToString("\n") { it.toPem() },
+                customCertChainPem = enc.recipientCertificates.joinToString("\n---\n") { chain ->
+                    chain.certificates.joinToString("\n") { it.toPem() }
+                },
                 nonceHex = enc.nonce?.toByteArray()?.toHex() ?: "",
+                matchSameDocuments = enc.matchSameDocuments?.toString() ?: "",
             )
         } ?: DocEncryptionConfig()
 
@@ -1039,10 +1060,12 @@ fun buildUnsignedDeviceRequestFallbackCdn(
             val docEnc = if (docReq.encryption.enabled && docReq.encryption.recipientPrivateKey != null) {
                 val nonceBytes = docReq.encryption.nonceHex.trim().takeIf { it.isNotEmpty() }
                     ?.let { ByteString(it.fromHex()) }
+                val matchSameDocs = docReq.encryption.matchSameDocuments.trim().takeIf { it.isNotEmpty() }?.toIntOrNull()
                 EncryptionParameters.fromValues(
                     recipientPublicKey = docReq.encryption.recipientPrivateKey.publicKey,
                     recipientCertificates = emptyList(),
                     nonce = nonceBytes,
+                    matchSameDocuments = matchSameDocs,
                 )
             } else {
                 null
@@ -1461,6 +1484,11 @@ suspend fun resolveDocEncryption(enc: DocEncryptionConfig): Pair<EncryptionParam
             }
         }
     }
+    val matchSameDocs = enc.matchSameDocuments.trim().takeIf { it.isNotEmpty() }?.let { rawIdx ->
+        rawIdx.toIntOrNull()?.takeIf { it >= 0 }
+            ?: throw IllegalArgumentException("Invalid matchSameDocuments DocRequest index '$rawIdx'")
+    }
+    val supportedCurves = setOf(EcCurve.P256, EcCurve.P384, EcCurve.P521)
     return if (enc.mode == "custom" && enc.customPublicKeyText.isNotBlank()) {
         val pubText = enc.customPublicKeyText.trim()
         require(!containsPrivateKeyMaterial(pubText)) {
@@ -1469,7 +1497,7 @@ suspend fun resolveDocEncryption(enc: DocEncryptionConfig): Pair<EncryptionParam
         val pubKey = when {
             pubText.startsWith("{") -> EcPublicKey.fromJwk(Json.parseToJsonElement(pubText).jsonObject)
             pubText.contains("-----BEGIN") -> PublicKey.fromPem(pubText) as? EcPublicKey
-                ?: throw IllegalArgumentException("Custom docResponseEncryption public key must be EC P-256")
+                ?: throw IllegalArgumentException("Custom docResponseEncryption public key must be EC P-256, P-384, or P-521")
             else -> {
                 val di = try {
                     Cdn.parse(pubText)
@@ -1479,34 +1507,42 @@ suspend fun resolveDocEncryption(enc: DocEncryptionConfig): Pair<EncryptionParam
                 CoseKey.fromDataItem(di).ecPublicKey
             }
         }
-        require(pubKey.curve == EcCurve.P256) {
-            "Custom docResponseEncryption public key must use EC P-256 (got ${pubKey.curve.name})"
+        require(pubKey.curve in supportedCurves) {
+            "Custom docResponseEncryption public key must use EC P-256, P-384, or P-521 (got ${pubKey.curve.name})"
         }
-        val certs = if (enc.customCertChainPem.isNotBlank()) {
+        val certChains = if (enc.customCertChainPem.isNotBlank()) {
             require(!containsPrivateKeyMaterial(enc.customCertChainPem)) {
                 "Private key fields detected in Custom Recipient Certificate Chain; paste ONLY certificates."
             }
-            val chain = parseX509CertChainFromInput(enc.customCertChainPem)
+            val chains = parseX509CertChainsFromInput(enc.customCertChainPem)
             val now = Clock.System.now()
-            chain.validate(validateAt = now)
-            require(chain.certificates.firstOrNull()?.publicKey == pubKey) {
-                "Custom encryption recipient leaf certificate does not match the recipient public key"
+            for ((idx, chain) in chains.withIndex()) {
+                chain.validate(validateAt = now)
+                require(chain.certificates.firstOrNull()?.publicKey == pubKey) {
+                    "Custom encryption recipient leaf certificate at chain #$idx does not match the recipient public key"
+                }
             }
-            chain.certificates
+            chains
         } else {
             emptyList()
         }
         EncryptionParameters.fromValues(
             recipientPublicKey = pubKey,
-            recipientCertificates = certs,
+            recipientCertificates = certChains,
             nonce = nonceBytes,
+            matchSameDocuments = matchSameDocs,
         ) to null
     } else {
-        val privKey = enc.recipientPrivateKey?.duplicate() ?: Crypto.createEcPrivateKey(EcCurve.P256)
+        val targetCurve = encryptionCurveFromName(enc.ephemeralCurve)
+        val privKey = enc.recipientPrivateKey
+            ?.takeIf { it.curve == targetCurve }
+            ?.duplicate()
+            ?: Crypto.createEcPrivateKey(targetCurve)
         EncryptionParameters.fromValues(
             recipientPublicKey = privKey.publicKey,
             recipientCertificates = emptyList(),
             nonce = nonceBytes,
+            matchSameDocuments = matchSameDocs,
         ) to privKey
     }
 }
@@ -1670,6 +1706,7 @@ fun deviceRequestConfigToJsonObject(config: DeviceRequestConfig): JsonObject = b
                 putJsonObject("encryption") {
                     put("enabled", dr.encryption.enabled)
                     put("mode", dr.encryption.mode)
+                    put("ephemeralCurve", dr.encryption.ephemeralCurve)
                     val safePubText = if (containsPrivateKeyMaterial(dr.encryption.customPublicKeyText)) {
                         ""
                     } else {
@@ -1683,6 +1720,7 @@ fun deviceRequestConfigToJsonObject(config: DeviceRequestConfig): JsonObject = b
                     }
                     put("customCertChainPem", safeCertChainPem)
                     put("nonceHex", dr.encryption.nonceHex)
+                    put("matchSameDocuments", dr.encryption.matchSameDocuments)
                 }
                 putJsonArray("namespaces") {
                     dr.namespaces.forEach { ns ->
@@ -1776,9 +1814,11 @@ fun deviceRequestConfigFromJsonString(raw: String): DeviceRequestConfig {
             DocEncryptionConfig(
                 enabled = encObj["enabled"]?.jsonPrimitive?.booleanOrNull ?: false,
                 mode = encObj["mode"]?.jsonPrimitive?.content ?: "ephemeral",
+                ephemeralCurve = encObj["ephemeralCurve"]?.jsonPrimitive?.content ?: EcCurve.P256.name,
                 customPublicKeyText = rawCustomPub,
                 customCertChainPem = rawCustomCertChain,
                 nonceHex = encObj["nonceHex"]?.jsonPrimitive?.content ?: "",
+                matchSameDocuments = encObj["matchSameDocuments"]?.jsonPrimitive?.content ?: "",
             )
         } else {
             DocEncryptionConfig()

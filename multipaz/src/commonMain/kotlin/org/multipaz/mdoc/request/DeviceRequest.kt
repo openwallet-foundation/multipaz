@@ -60,6 +60,7 @@ import org.multipaz.mdoc.util.isMdlAgeOverElement
 import org.multipaz.mdoc.util.mdocVersionCompareTo
 import org.multipaz.mdoc.zkp.ZkSystemSpec
 import org.multipaz.openid.dcql.DcqlQuery
+import org.multipaz.presentment.EncryptionTargetIdentity
 import org.multipaz.presentment.FaceMatchingMode
 import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.PresentmentCredentialMatchSourceIso18013
@@ -141,8 +142,65 @@ data class DeviceRequest private constructor(
             }
         }
         val seenZkSystemSpecs = mutableMapOf<String, ZkSystemSpec>()
-        for (docRequest in docRequests) {
-            val specs = docRequest.docRequestInfo?.zkRequest?.systemSpecs ?: continue
+        docRequests.forEachIndexed { docRequestIndex, docRequest ->
+            docRequest.docRequestInfo?.docResponseEncryption?.matchSameDocuments?.let { targetId ->
+                require(targetId in docRequests.indices) {
+                    "DocRequest at index $docRequestIndex has matchSameDocuments=$targetId out of range " +
+                        "(docRequests.size=${docRequests.size})"
+                }
+                require(targetId != docRequestIndex) {
+                    "DocRequest at index $docRequestIndex has matchSameDocuments referencing itself ($targetId)"
+                }
+            }
+            docRequest.docRequestInfo?.let { info ->
+                if (info.dataElementIdentifierMapping.isNotEmpty()) {
+                    require(
+                        docRequest.nameSpaces.keys.all {
+                            it == "_" || it == ISO_18013_TRANSACTION_DATA_NAMESPACE
+                        }
+                    ) {
+                        "DocRequest at index $docRequestIndex with dataElementIdentifierMapping must only use " +
+                            "namespace '_' or '$ISO_18013_TRANSACTION_DATA_NAMESPACE' " +
+                            "(was ${docRequest.nameSpaces.keys})"
+                    }
+                    val missingElements = mutableListOf<String>()
+                    docRequest.nameSpaces["_"]?.keys?.forEach { elementId ->
+                        if (elementId !in info.dataElementIdentifierMapping) {
+                            missingElements.add(elementId)
+                        }
+                    }
+                    info.alternativeDataElements.forEach { altSet ->
+                        val reqNs = altSet.requestedElement.namespace
+                        require(reqNs == "_" || reqNs == ISO_18013_TRANSACTION_DATA_NAMESPACE) {
+                            "DocRequest at index $docRequestIndex alternativeDataElements must use namespace '_' " +
+                                "when dataElementIdentifierMapping is present"
+                        }
+                        if (reqNs == "_" &&
+                            altSet.requestedElement.dataElement !in info.dataElementIdentifierMapping
+                        ) {
+                            missingElements.add(altSet.requestedElement.dataElement)
+                        }
+                        altSet.alternativeElementSets.forEach { refs ->
+                            refs.forEach { ref ->
+                                require(ref.namespace == "_" || ref.namespace == ISO_18013_TRANSACTION_DATA_NAMESPACE) {
+                                    "DocRequest at index $docRequestIndex alternativeDataElements must use " +
+                                        "namespace '_' when dataElementIdentifierMapping is present"
+                                }
+                                if (ref.namespace == "_" &&
+                                    ref.dataElement !in info.dataElementIdentifierMapping
+                                ) {
+                                    missingElements.add(ref.dataElement)
+                                }
+                            }
+                        }
+                    }
+                    require(missingElements.isEmpty()) {
+                        "DocRequest at index $docRequestIndex is missing dataElementIdentifierMapping entries " +
+                            "for: ${missingElements.distinct()}"
+                    }
+                }
+            }
+            val specs = docRequest.docRequestInfo?.zkRequest?.systemSpecs ?: return@forEachIndexed
             for (spec in specs) {
                 val existing = seenZkSystemSpecs.put(spec.id, spec)
                 if (existing != null && existing != spec) {
@@ -762,7 +820,7 @@ data class DeviceRequest private constructor(
                 Logger.w(
                     TAG,
                     "DeviceRequest requests $totalMdlAgeOverRequested age_over_NN data elements " +
-                        "for $MDL_DOCTYPE; ISO/IEC 18013-5 Clause 13.4.6 allows at most $MAX_MDL_AGE_OVER_ELEMENTS"
+                        "for $MDL_DOCTYPE; ISO/IEC 18013-5 Clause 12.4.6 allows at most $MAX_MDL_AGE_OVER_ELEMENTS"
                 )
             }
             val docRequestsUsingSecondEditionFeature = docRequests.any {
@@ -875,28 +933,24 @@ data class DeviceRequest private constructor(
             val docRequestInfo = docRequest.docRequestInfo
             docRequestInfo?.docResponseEncryption?.let { encParams ->
                 try {
-                    encParams.validateCertificateChain(atTime = atTime)
+                    encParams.validateCertificateChains(atTime = atTime)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     throw Iso18015ResponseException("Invalid docResponseEncryption certificate chain", e)
                 }
             }
-            val encryptionTargetCertificationChain =
-                docRequestInfo?.docResponseEncryption?.recipientCertificates?.let {
-                    if (it.isNotEmpty()) {
-                        X509CertChain(it)
-                    } else {
-                        null
-                    }
-                }
-            val encryptionTargetTrustMetadata = encryptionTargetCertificationChain?.let {
-                val requester = Requester(
-                    requesterIdentities = listOf(
-                        Iso18013RequesterIdentity(certChain = it)
+            val encryptionTargetIdentities =
+                docRequestInfo?.docResponseEncryption?.recipientCertificates?.map { chain ->
+                    val requester = Requester(
+                        requesterIdentities = listOf(
+                            Iso18013RequesterIdentity(certChain = chain)
+                        )
                     )
-                )
-                presentmentSource.resolveTrust(requester)?.trustMetadata
-            }
+                    EncryptionTargetIdentity(
+                        certChain = chain,
+                        trustMetadata = presentmentSource.resolveTrust(requester)?.trustMetadata,
+                    )
+                } ?: emptyList()
             val additionalDisclosedClaims = if (credential is SdJwtVcCredential) {
                 val requestedPaths = claims.keys.mapNotNull { requestedClaim ->
                     (requestedClaim as? MdocRequestedClaim)?.let {
@@ -918,8 +972,7 @@ data class DeviceRequest private constructor(
                 faceMatchNeeded = faceMatchNeeded,
                 chv1Requested = chv1Requested,
                 encryptionRequested = docRequestInfo?.docResponseEncryption != null,
-                encryptionTargetCertificationChain = encryptionTargetCertificationChain,
-                encryptionTargetTrustMetadata = encryptionTargetTrustMetadata,
+                encryptionTargetIdentities = encryptionTargetIdentities,
                 additionalDisclosedClaims = additionalDisclosedClaims,
             )
         }
@@ -939,32 +992,115 @@ data class DeviceRequest private constructor(
         val useCases = mutableListOf<PresentmentUseCase>()
 
         if (deviceRequestInfo == null || deviceRequestInfo.useCases.isEmpty()) {
-            // ISO/IEC 18013-5:2021 request without UseCases: require every DocRequest to be satisfied.
+            // ISO/IEC 18013-5:2021 request without UseCases: require every DocRequest to be satisfied,
+            // coupling any DocRequests linked by matchSameDocuments into one PresentmentUseCase.
             if (docRequests.isEmpty()) {
                 throw Iso18015ResponseException("No DocRequests in request")
             }
-            docRequestResults.forEachIndexed { index, result ->
-                if (result.matches.isEmpty()) {
-                    val detail = result.failureReason?.let { ": $it" } ?: ""
-                    val label = if (index == 0) "first DocRequest" else "DocRequest at index $index"
-                    throw Iso18015ResponseException("No matching credentials for $label$detail")
+            val adjacency = Array(docRequests.size) { mutableListOf<Int>() }
+            docRequests.forEachIndexed { index, docRequest ->
+                docRequest.docRequestInfo?.docResponseEncryption?.matchSameDocuments?.let { targetId ->
+                    adjacency[index].add(targetId)
+                    adjacency[targetId].add(index)
                 }
-                val solutions = result.matches.map { match ->
-                    PresentmentUseCaseSolution(listOf(match.toPresentmentCredentialMatch()))
+            }
+            val visited = BooleanArray(docRequests.size)
+            for (start in docRequests.indices) {
+                if (visited[start]) continue
+                val component = mutableListOf<Int>()
+                val queue = ArrayDeque<Int>()
+                visited[start] = true
+                queue.addLast(start)
+                while (queue.isNotEmpty()) {
+                    val current = queue.removeFirst()
+                    component.add(current)
+                    for (neighbor in adjacency[current]) {
+                        if (!visited[neighbor]) {
+                            visited[neighbor] = true
+                            queue.addLast(neighbor)
+                        }
+                    }
                 }
-                useCases.add(
-                    PresentmentUseCase(
-                        optional = false,
-                        solutions = solutions,
-                        allowMultiple = result.docRequest.docRequestInfo?.uniqueDocSetRequired == false
+                component.sort()
+                if (component.size == 1) {
+                    val index = component.single()
+                    val result = docRequestResults[index]
+                    if (result.matches.isEmpty()) {
+                        val detail = result.failureReason?.let { ": $it" } ?: ""
+                        val label = if (index == 0) "first DocRequest" else "DocRequest at index $index"
+                        throw Iso18015ResponseException("No matching credentials for $label$detail")
+                    }
+                    val solutions = result.matches.map { match ->
+                        PresentmentUseCaseSolution(listOf(match.toPresentmentCredentialMatch()))
+                    }
+                    useCases.add(
+                        PresentmentUseCase(
+                            optional = false,
+                            solutions = solutions,
+                            allowMultiple = result.docRequest.docRequestInfo?.uniqueDocSetRequired == false
+                        )
                     )
-                )
+                } else {
+                    var commonDocIds = docRequestResults[component.first()].matches.map {
+                        it.credential.document.identifier
+                    }.distinct()
+                    for (id in component.drop(1)) {
+                        val idDocs = docRequestResults[id].matches.map {
+                            it.credential.document.identifier
+                        }.toSet()
+                        commonDocIds = commonDocIds.filter { it in idDocs }
+                    }
+                    if (commonDocIds.isEmpty()) {
+                        val reasons = component.mapNotNull { docRequestResults[it].failureReason }.toMutableList()
+                        if (component.all { docRequestResults[it].matches.isNotEmpty() }) {
+                            reasons.add("No matching credential satisfies matchSameDocuments")
+                        }
+                        val detail = if (reasons.isNotEmpty()) {
+                            ": ${reasons.distinct().joinToString("; ")}"
+                        } else {
+                            ""
+                        }
+                        throw Iso18015ResponseException(
+                            "No matching credentials for coupled DocRequests ${component.joinToString(", ")}$detail"
+                        )
+                    }
+                    val solutions = mutableListOf<PresentmentUseCaseSolution>()
+                    for (docId in commonDocIds) {
+                        val perReqMatches = component.map { id ->
+                            docRequestResults[id].matches.filter { it.credential.document.identifier == docId }
+                        }
+                        val paths = try {
+                            perReqMatches.map { it.size }.generateAllPaths()
+                        } catch (e: IllegalArgumentException) {
+                            throw Iso18015ResponseException(
+                                "Too many credential combinations for matchSameDocuments",
+                                e
+                            )
+                        }
+                        for (path in paths) {
+                            val matches = component.indices.map { idx ->
+                                perReqMatches[idx][path[idx]].toPresentmentCredentialMatch()
+                            }
+                            solutions.add(PresentmentUseCaseSolution(matches))
+                        }
+                    }
+                    useCases.add(
+                        PresentmentUseCase(
+                            optional = false,
+                            solutions = solutions,
+                            allowMultiple = component.any {
+                                docRequests[it].docRequestInfo?.uniqueDocSetRequired == false
+                            }
+                        )
+                    )
+                }
             }
         } else {
             // Handle ISO 18013-5 Second Edition UseCases (similar to DCQL credential sets)
             for (useCase in deviceRequestInfo.useCases) {
                 val solutions = mutableListOf<PresentmentUseCaseSolution>()
                 var satisfied = false
+                val useCaseFailureReasons = mutableListOf<String>()
 
                 // A UseCase has multiple DocumentSets (which act as options).
                 // Each DocumentSet is a list of DocRequestIDs (references to docRequests).
@@ -981,19 +1117,50 @@ data class DeviceRequest private constructor(
                         } catch (e: IllegalArgumentException) {
                             throw Iso18015ResponseException("Too many credential combinations for UseCase", e)
                         }
-                        for (path in paths) {
-                            val matches = path.mapIndexed { index, n ->
+                        val idToPositions = docRequestIds.withIndex().groupBy({ it.value }, { it.index })
+                        val validPaths = paths.filter { path ->
+                            docRequestIds.indices.all { index ->
                                 val id = docRequestIds[index]
-                                docRequestResults[id].matches[n].toPresentmentCredentialMatch()
+                                val targetId = docRequests[id].docRequestInfo?.docResponseEncryption?.matchSameDocuments
+                                    ?: return@all true
+                                val matchDocId = docRequestResults[id].matches[path[index]].credential.document.identifier
+                                val targetPositions = idToPositions[targetId]
+                                if (targetPositions != null) {
+                                    targetPositions.all { targetPos ->
+                                        docRequestResults[targetId].matches[path[targetPos]].credential.document.identifier ==
+                                            matchDocId
+                                    }
+                                } else {
+                                    val guaranteedInOtherMandatoryUseCase = deviceRequestInfo.useCases.any { other ->
+                                        other !== useCase &&
+                                            other.mandatory &&
+                                            other.documentSets.isNotEmpty() &&
+                                            other.documentSets.all { targetId in it.docRequestIds }
+                                    }
+                                    guaranteedInOtherMandatoryUseCase &&
+                                        docRequestResults[targetId].matches.any {
+                                            it.credential.document.identifier == matchDocId
+                                        }
+                                }
                             }
-                            solutions.add(
-                                PresentmentUseCaseSolution(
-                                    matches = matches,
-                                    optionIndex = documentSetIndex,
-                                )
-                            )
                         }
-                        satisfied = true
+                        if (validPaths.isNotEmpty()) {
+                            for (path in validPaths) {
+                                val matches = path.mapIndexed { index, n ->
+                                    val id = docRequestIds[index]
+                                    docRequestResults[id].matches[n].toPresentmentCredentialMatch()
+                                }
+                                solutions.add(
+                                    PresentmentUseCaseSolution(
+                                        matches = matches,
+                                        optionIndex = documentSetIndex,
+                                    )
+                                )
+                            }
+                            satisfied = true
+                        } else {
+                            useCaseFailureReasons.add("No matching document satisfies matchSameDocuments constraint")
+                        }
                     }
                 }
 
@@ -1002,6 +1169,7 @@ data class DeviceRequest private constructor(
                         .flatMap { it.docRequestIds }
                         .filter { id -> id >= 0 && id < docRequestResults.size }
                         .mapNotNull { id -> docRequestResults[id].failureReason }
+                        .plus(useCaseFailureReasons)
                         .distinct()
                     val detail = if (reasons.isNotEmpty()) ": ${reasons.joinToString("; ")}" else ""
                     throw Iso18015ResponseException("No credentials match required UseCase$detail")
@@ -1234,7 +1402,7 @@ data class DeviceRequest private constructor(
         // Each requested element in 'nameSpaces' creates a requirement.
         // A requirement has a list of Options. Option 0 is the base request.
         // If 'alternativeDataElements' covers this element, it provides additional Options.
-        // Per ISO/IEC 18013-5 Clause 13.4.6, an mDL reader shall not request more than two
+        // Per ISO/IEC 18013-5 Clause 12.4.6, an mDL reader shall not request more than two
         // age_over_NN data elements and an mDL should not return more than two age_over_NN
         // data elements; cap mDL age_over_NN requirements to MAX_MDL_AGE_OVER_ELEMENTS (2).
         val logicalRequirements = mutableListOf<List<List<MdocRequestedClaim>>>()

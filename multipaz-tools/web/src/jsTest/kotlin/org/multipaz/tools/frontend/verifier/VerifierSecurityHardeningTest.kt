@@ -353,16 +353,39 @@ class VerifierSecurityHardeningTest {
             sessionTranscript = st,
             docRequestInfo = DocRequestInfo(docResponseEncryption = encParams),
         )
-        val resp = buildDeviceResponse(
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceResponse(
+                sessionTranscript = st,
+                status = DeviceResponse.STATUS_GENERAL_ERROR,
+            ) {
+                addEncryptedDocuments(encParams, docRequestIds = listOf(0)) {
+                    addDocument(fix.mdlCred, listOf(mdlClaim("given_name")), docRequestIds = listOf(0))
+                }
+            }
+        }
+        val validEncryptedResp = buildDeviceResponse(
             sessionTranscript = st,
-            status = DeviceResponse.STATUS_GENERAL_ERROR,
+            status = DeviceResponse.STATUS_OK,
         ) {
             addEncryptedDocuments(encParams, docRequestIds = listOf(0)) {
                 addDocument(fix.mdlCred, listOf(mdlClaim("given_name")), docRequestIds = listOf(0))
             }
         }
+        val malformedNonOkItem = buildCborMap {
+            for ((k, v) in validEncryptedResp.toDataItem().asMap) {
+                put(k, v)
+            }
+            put("status", DeviceResponse.STATUS_GENERAL_ERROR)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DeviceResponse.fromDataItem(malformedNonOkItem)
+        }
+        val errorOnlyResp = buildDeviceResponse(
+            sessionTranscript = st,
+            status = DeviceResponse.STATUS_GENERAL_ERROR,
+        ) {}
         val evaluated = evaluateDeviceResponseVerification(
-            devResp = resp,
+            devResp = errorOnlyResp,
             sessionTranscript = st,
             eReaderKey = null,
             deviceRequest = req,
@@ -2051,5 +2074,123 @@ class VerifierSecurityHardeningTest {
         )
         assertEquals("failed", dupPidEncEval.verificationStatus)
         assertTrue(dupPidEncEval.verificationError.contains("uniqueDocSetRequired"), dupPidEncEval.verificationError)
+    }
+
+    @Test
+    fun v11MandatoryDocRequestIdsAndP384P521Encryption() = runTest {
+        val fix = createFixture()
+        val st = testSessionTranscript()
+
+        suspend fun makeReaderChain(leafPubKey: org.multipaz.crypto.EcPublicKey, caName: String): X509CertChain {
+            val rootKey = Crypto.createEcPrivateKey(EcCurve.P256)
+            val rootCert = MdocUtil.generateReaderRootCertificate(
+                readerRootKey = AsymmetricKey.anonymous(rootKey),
+                subject = X500Name.fromName("CN=$caName"),
+                serial = ASN1Integer.fromRandom(64),
+                validFrom = certValidFrom,
+                validUntil = certValidUntil,
+                crlUrl = "https://example.com/crl",
+            )
+            val leafCert = MdocUtil.generateReaderCertificate(
+                readerRootKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(rootCert)), rootKey),
+                readerKey = leafPubKey,
+                subject = X500Name.fromName("CN=Recipient"),
+                dnsName = "recipient.example.com",
+                serial = ASN1Integer.fromRandom(64),
+                validFrom = certValidFrom,
+                validUntil = certValidUntil,
+            )
+            return X509CertChain(listOf(leafCert, rootCert))
+        }
+
+        // 1. P-384 and P-521 encrypted responses with multi-chain recipientCertificates and matchSameDocuments
+        for (curve in listOf(EcCurve.P384, EcCurve.P521)) {
+            val encKey = Crypto.createEcPrivateKey(curve)
+            val chain1 = makeReaderChain(encKey.publicKey, "CA1-${curve.name}")
+            val chain2 = makeReaderChain(encKey.publicKey, "CA2-${curve.name}")
+            val encParams = EncryptionParameters.fromValues(
+                recipientPublicKey = encKey.publicKey,
+                recipientCertificates = listOf(chain1, chain2),
+                matchSameDocuments = 0,
+            )
+            val req = buildDeviceRequest(
+                sessionTranscript = st,
+                version = "1.1",
+                deviceRequestInfo = deviceRequestInfoForIds(0, 1),
+            ) {
+                addDocRequest(
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
+                )
+                addDocRequest(
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("family_name" to false)),
+                    docRequestInfo = DocRequestInfo(docResponseEncryption = encParams),
+                )
+            }
+            val resp = buildDeviceResponse(
+                sessionTranscript = st,
+                status = DeviceResponse.STATUS_OK,
+                version = "1.1",
+            ) {
+                addDocument(fix.mdlCred, listOf(mdlClaim("given_name")), docRequestIds = listOf(0))
+                addEncryptedDocuments(encParams, docRequestIds = listOf(1)) {
+                    addDocument(fix.mdlCred, listOf(mdlClaim("family_name")), docRequestIds = listOf(1))
+                }
+            }
+            val eval = evaluateDeviceResponseVerification(
+                devResp = resp,
+                sessionTranscript = st,
+                eReaderKey = null,
+                deviceRequest = req,
+                documentTypeRepository = fix.docTypeRepo,
+                docEncryptionPrivateKeys = mapOf(1 to encKey),
+                trustManager = fix.trustManager,
+                trustEntriesCount = 1,
+                atTime = signedAt,
+            )
+            assertEquals("verified", eval.verificationStatus, "Curve $curve failed: ${eval.verificationError}")
+            assertEquals(1, eval.decryptedBlocks.size)
+            assertTrue(eval.decryptedBlocks.single().error == null)
+
+            // 2. Re-tag valid v1.0 response missing docRequestIds as v1.1 -> fails closed on clear & encrypted docs
+            val v10MissingIds = buildDeviceResponse(
+                sessionTranscript = st,
+                status = DeviceResponse.STATUS_OK,
+                version = "1.0",
+            ) {
+                addDocument(fix.mdlCred, listOf(mdlClaim("given_name")), docRequestIds = null)
+                addEncryptedDocuments(encParams, docRequestIds = listOf(1)) {
+                    addDocument(fix.mdlCred, listOf(mdlClaim("family_name")), docRequestIds = null)
+                }
+            }
+            val v11MissingIds = DeviceResponse.fromDataItem(
+                buildCborMap {
+                    for ((k, v) in v10MissingIds.toDataItem().asMap) {
+                        if (k == org.multipaz.cbor.Tstr("version")) {
+                            put("version", "1.1")
+                        } else {
+                            put(k, v)
+                        }
+                    }
+                }
+            )
+            val missingIdsEval = evaluateDeviceResponseVerification(
+                devResp = v11MissingIds,
+                sessionTranscript = st,
+                eReaderKey = null,
+                deviceRequest = req,
+                documentTypeRepository = fix.docTypeRepo,
+                docEncryptionPrivateKeys = mapOf(1 to encKey),
+                trustManager = fix.trustManager,
+                trustEntriesCount = 1,
+                atTime = signedAt,
+            )
+            assertEquals("failed", missingIdsEval.verificationStatus)
+            assertTrue(
+                missingIdsEval.verificationError.contains("docRequestIds"),
+                missingIdsEval.verificationError,
+            )
+        }
     }
 }

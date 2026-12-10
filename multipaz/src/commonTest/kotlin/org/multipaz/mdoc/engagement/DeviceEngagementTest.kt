@@ -4,6 +4,10 @@ import kotlinx.coroutines.test.runTest
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tstr
+import org.multipaz.cbor.buildCborArray
+import org.multipaz.cbor.buildCborMap
+import org.multipaz.cbor.putCborArray
+import org.multipaz.cbor.putCborMap
 import org.multipaz.cbor.toDataItem
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
@@ -269,6 +273,74 @@ class DeviceEngagementTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun testFdisEngagementVersionAndCapabilitiesRules() = runTest {
+        val key = Crypto.createEcPrivateKey(EcCurve.P256).publicKey
+        val secArr = buildDeviceEngagement(eDeviceKey = key) {}.toDataItem()[1L]
+
+        // 1. DeviceEngagement v1.0 rejects key 5 (originInfos) and key 6 (capabilities)
+        assertFailsWith<IllegalArgumentException> {
+            DeviceEngagement.fromDataItem(
+                buildCborMap {
+                    put(0L, "1.0")
+                    put(1L, secArr)
+                    putCborArray(5L) {}
+                }
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DeviceEngagement.fromDataItem(
+                buildCborMap {
+                    put(0L, "1.0")
+                    put(1L, secArr)
+                    putCborMap(6L) {
+                        put(Capability.EXTENDED_REQUEST_SUPPORT.identifier.toLong(), Simple.TRUE)
+                    }
+                }
+            )
+        }
+
+        // 2. Empty capabilities map (key 6) rejected on DeviceEngagement
+        assertFailsWith<IllegalArgumentException> {
+            DeviceEngagement.fromDataItem(
+                buildCborMap {
+                    put(0L, "1.1")
+                    put(1L, secArr)
+                    putCborMap(6L) {}
+                }
+            )
+        }
+
+        // 3. READER_AUTH_ALL_SUPPORT != Simple.TRUE rejected
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceEngagement(eDeviceKey = key) {
+                addCapability(Capability.READER_AUTH_ALL_SUPPORT, Simple.FALSE)
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceEngagement(eDeviceKey = key) {
+                addCapability(Capability.READER_AUTH_ALL_SUPPORT, 1.toDataItem())
+            }
+        }
+
+        // 4. Version "1.10" compares >= "1.1" (mdocVersionCompareTo, not lexicographic)
+        val de110 = DeviceEngagement.fromDataItem(
+            buildCborMap {
+                put(0L, "1.10")
+                put(1L, secArr)
+                putCborArray(5L) {}
+                putCborMap(6L) {
+                    put(Capability.READER_AUTH_ALL_SUPPORT.identifier.toLong(), Simple.TRUE)
+                }
+            }
+        )
+        assertEquals("1.10", de110.version)
+        assertEquals(Simple.TRUE, de110.capabilities[Capability.READER_AUTH_ALL_SUPPORT])
+
+        val re110 = buildReaderEngagement(eReaderKey = key, version = "1.10") {}
+        assertEquals("1.10", re110.withCceDetails(key, emptyList()).version)
     }
 
 }

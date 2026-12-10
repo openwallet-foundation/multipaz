@@ -91,7 +91,7 @@ internal fun encodeNfcNdefHandoverCarrier(
         carrierDataReference.encodeToByteString(),
         buildByteString {
             appendUInt8(0x01) // Version
-            // Per ISO/IEC 18013-5 Second Edition clause 11.2.3, maximum command/response data
+            // Per ISO/IEC 18013-5 Second Edition clause 10.2.3, maximum command/response data
             // length fields are mandatory for the mdoc and shall not be used by the mdoc reader.
             if (handoverType != MdocNfcHandoverType.NEGOTIATED_HR) {
                 appendNfcEncodedInt(
@@ -199,7 +199,7 @@ internal fun decodeNfcNdefHandoverCarrier(
                     Logger.w(
                         TAG,
                         "Reader included NFC command/response max length in Handover Request " +
-                            "(prohibited by ISO/IEC 18013-5 Second Edition clause 11.2.3); accepting for 2021 compatibility"
+                            "(prohibited by ISO/IEC 18013-5 Second Edition clause 10.2.3); accepting for 2021 compatibility"
                     )
                 }
                 MdocConnectionMethod.Nfc(

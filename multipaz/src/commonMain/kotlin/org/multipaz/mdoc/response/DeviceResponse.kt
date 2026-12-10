@@ -26,6 +26,7 @@ import org.multipaz.mdoc.issuersigned.IssuerNamespaces
 import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.request.EncryptionParameters
 import org.multipaz.mdoc.response.DeviceResponse.Companion.STATUS_OK
+import org.multipaz.mdoc.util.mdocVersionCompareTo
 import org.multipaz.mdoc.zkp.ZkDocument
 import org.multipaz.openid.OpenID4VPVpFormatsSupported
 import org.multipaz.presentment.TransactionData
@@ -43,7 +44,7 @@ import kotlin.time.Instant
  * Note that you have to manually call [verify] before accessing the [documents] field
  * for instances created this way.
  *
- * @property version the version of the device response (`"1.0"`).
+ * @property version the version of the device response (`"1.0"` or `"1.1"`).
  * @property status the status field containing for example [STATUS_OK] or [STATUS_GENERAL_ERROR].
  * @property documents a list of returned and verified documents.
  * @property zkDocuments a list of returned documents with ZKP.
@@ -61,6 +62,24 @@ data class DeviceResponse internal constructor(
     val otherDocuments: List<OtherDocument>,
     val documentErrors: List<Map<String, Int>>
 ) {
+    init {
+        require(
+            status == STATUS_OK || (
+                documents_.isEmpty() &&
+                    zkDocuments.isEmpty() &&
+                    encryptedDocuments.isEmpty() &&
+                    otherDocuments.isEmpty()
+                )
+        ) {
+            "DeviceResponse with non-zero status ($status) must not contain any documents"
+        }
+        if (version.mdocVersionCompareTo("1.1") >= 0) {
+            for (encDoc in encryptedDocuments) {
+                encDoc.requireInnerDocRequestIds = true
+            }
+        }
+    }
+
     private var numTimesVerifyCalled = 0
 
     val documents: List<MdocDocument>
@@ -123,7 +142,7 @@ data class DeviceResponse internal constructor(
      * @param atTime the point in time for validating whether returned documents are valid.
      * @param rejectIfValidUntilAfterNotAfter if true, rejects the MSO if its `validUntil` date exceeds
      *   the Document Signer certificate validity period according to ISO/IEC 18013-5 Second Edition
-     *   clause 12.8.1. This defaults to `false` as this check is discretionary for readers ("may reject")
+     *   clause 11.8.1. This defaults to `false` as this check is discretionary for readers ("may reject")
      *   and official test vectors in ISO/IEC 18013-5:2021 Annex D have `validUntil` after `notAfter`.
      * @param maxOtherDocumentDecompressedSize maximum allowed decompressed size in bytes for each
      *   [OtherDocument] payload. Defaults to [OtherDocument.DEFAULT_MAX_DECOMPRESSED_SIZE].
@@ -161,6 +180,35 @@ data class DeviceResponse internal constructor(
             "maxTotalOtherDocumentsDecompressedSize must be non-negative, was $maxTotalOtherDocumentsDecompressedSize"
         }
         numTimesVerifyCalled += 1
+        val requireDocRequestIds = version.mdocVersionCompareTo("1.1") >= 0
+        if (requireDocRequestIds) {
+            documents_.forEachIndexed { index, doc ->
+                if (doc.docRequestIds == null) {
+                    throw IllegalStateException(
+                        "Missing mandatory 'docRequestIds' in Document at index $index for DeviceResponse version '$version'"
+                    )
+                }
+            }
+            zkDocuments.forEachIndexed { index, zkDoc ->
+                if (zkDoc.docRequestIds == null) {
+                    throw IllegalStateException(
+                        "Missing mandatory 'docRequestIds' in ZkDocument at index $index for DeviceResponse version '$version'"
+                    )
+                }
+            }
+            otherDocuments.forEachIndexed { index, otherDoc ->
+                if (otherDoc.docRequestIds == null) {
+                    throw IllegalStateException(
+                        "Missing mandatory 'docRequestIds' in OtherDocument at index $index for DeviceResponse version '$version'"
+                    )
+                }
+            }
+        }
+        encryptedDocuments.forEach { encDoc ->
+            if (encDoc.docRequestIds.distinct().size != encDoc.docRequestIds.size) {
+                throw IllegalStateException("Duplicate docRequestIds ${encDoc.docRequestIds} in EncryptedDocuments")
+            }
+        }
         if (deviceRequest != null &&
             deviceRequest.docRequests.any { it.hasTransactionData() } &&
             documentTypeRepository == null
@@ -278,9 +326,6 @@ data class DeviceResponse internal constructor(
                 }
             }
             encryptedDocuments.forEach { encDoc ->
-                if (encDoc.docRequestIds.distinct().size != encDoc.docRequestIds.size) {
-                    throw IllegalStateException("Duplicate docRequestIds ${encDoc.docRequestIds} in EncryptedDocuments")
-                }
                 for (reqId in encDoc.docRequestIds) {
                     val req = deviceRequest.docRequests.getOrNull(reqId)
                         ?: throw IllegalStateException("Invalid docRequestId $reqId for EncryptedDocuments")
@@ -542,7 +587,7 @@ data class DeviceResponse internal constructor(
      * @param atTime the point in time for validating whether returned documents are valid.
      * @param rejectIfValidUntilAfterNotAfter if true, rejects the MSO if its `validUntil` date exceeds
      *   the Document Signer certificate validity period according to ISO/IEC 18013-5 Second Edition
-     *   clause 12.8.1. This defaults to `false` as this check is discretionary for readers ("may reject")
+     *   clause 11.8.1. This defaults to `false` as this check is discretionary for readers ("may reject")
      *   and official test vectors in ISO/IEC 18013-5:2021 Annex D have `validUntil` after `notAfter`.
      * @param keyBindingRequired if true (the default), rejects non-key-bound documents that omit `deviceSigned`.
      * @throws IllegalStateException if validation fails.
@@ -557,9 +602,16 @@ data class DeviceResponse internal constructor(
         if (otherDocuments.isNotEmpty() || encryptedDocuments.isNotEmpty()) {
             throw IllegalStateException("Not a single-document DeviceResponse")
         }
+        val requireDocRequestIds = version.mdocVersionCompareTo("1.1") >= 0
         if (documents_.size == 1 && zkDocuments.isEmpty()) {
+            val doc = documents_.first()
+            if (requireDocRequestIds && doc.docRequestIds == null) {
+                throw IllegalStateException(
+                    "Missing mandatory 'docRequestIds' in Document for DeviceResponse version '$version'"
+                )
+            }
             numTimesVerifyCalled += 1
-            documents_.first().verify(
+            doc.verify(
                 sessionTranscript = sessionTranscript,
                 eReaderKey = null,
                 transactionData = transactionData,
@@ -568,6 +620,12 @@ data class DeviceResponse internal constructor(
                 keyBindingRequired = keyBindingRequired,
             )
         } else if (zkDocuments.size == 1 && documents_.isEmpty()) {
+            val zkDoc = zkDocuments.first()
+            if (requireDocRequestIds && zkDoc.docRequestIds == null) {
+                throw IllegalStateException(
+                    "Missing mandatory 'docRequestIds' in ZkDocument for DeviceResponse version '$version'"
+                )
+            }
             if (transactionData.isNotEmpty()) {
                 throw IllegalStateException("Transaction data is not supported with ZkDocument")
             }
@@ -1019,10 +1077,12 @@ data class DeviceResponse internal constructor(
             docRequestIds: List<Int>,
             builderAction: suspend EncryptedDocuments.Builder.() -> Unit
         ) {
+            val versionToUse = version ?: "1.0"
             val builder = EncryptedDocuments.Builder(
                 sessionTranscript = sessionTranscript,
                 encryptionParameters = encryptionParameters,
-                docRequestIds = docRequestIds
+                docRequestIds = docRequestIds,
+                requireInnerDocRequestIds = versionToUse.mdocVersionCompareTo("1.1") >= 0,
             )
             builder.builderAction()
             addEncryptedDocuments(builder.build())
@@ -1059,6 +1119,23 @@ data class DeviceResponse internal constructor(
          */
         fun build(): DeviceResponse {
             val versionToUse = version ?: "1.0"
+            if (versionToUse.mdocVersionCompareTo("1.1") >= 0) {
+                documents.forEachIndexed { index, doc ->
+                    requireNotNull(doc.docRequestIds) {
+                        "Document at index $index must specify 'docRequestIds' when DeviceResponse version is '$versionToUse'"
+                    }
+                }
+                zkDocuments.forEachIndexed { index, zkDoc ->
+                    requireNotNull(zkDoc.docRequestIds) {
+                        "ZkDocument at index $index must specify 'docRequestIds' when DeviceResponse version is '$versionToUse'"
+                    }
+                }
+                otherDocuments.forEachIndexed { index, otherDoc ->
+                    requireNotNull(otherDoc.docRequestIds) {
+                        "OtherDocument at index $index must specify 'docRequestIds' when DeviceResponse version is '$versionToUse'"
+                    }
+                }
+            }
 
             val deviceResponse = DeviceResponse(
                 version = versionToUse,
