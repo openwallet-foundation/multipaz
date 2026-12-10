@@ -54,6 +54,9 @@ import org.multipaz.presentment.TransactionProtocol
 import org.multipaz.presentment.computeDeviceNamespaces
 import org.multipaz.presentment.mdocPerformFaceMatching
 import org.multipaz.presentment.mdocPresentmentAuthenticateUser
+import org.multipaz.presentment.presentOrDelegate
+import org.multipaz.presentment.requestedSdJwtDelegation
+import org.multipaz.presentment.validateTransactionRequests
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.OpenID4VPRequesterIdentity
@@ -436,7 +439,7 @@ object OpenID4VP {
         )
     }
 
-    private fun resolveTransactionDataForPresentment(
+    private suspend fun resolveTransactionDataForPresentment(
         authorizationRequest: AuthorizationRequest,
         source: PresentmentSource,
     ): Map<String, List<TransactionData<*>>> {
@@ -460,7 +463,11 @@ object OpenID4VP {
         } catch (err: IllegalArgumentException) {
             throw IllegalStateException("Problem processing transaction(s)", err)
         }
-        return parsed
+        return try {
+            validateTransactionRequests(parsed)
+        } catch (err: IllegalArgumentException) {
+            throw IllegalStateException("Problem processing transaction(s)", err)
+        }
     }
 
     @OptIn(ExperimentalEncodingApi::class)
@@ -607,6 +614,10 @@ object OpenID4VP {
             vpTokenEnvelopeJson
         }
 
+        // A transaction type's refusal in any presentation must not use up the credential: the
+        // use is counted once, here, after every presentation of the response succeeded.
+        selection.matches.forEach { it.credential.increaseUsageCount() }
+
         if (selection.matches.isNotEmpty()) {
             source.requesterHistory?.recordShare(
                 requester = requester,
@@ -720,7 +731,6 @@ object OpenID4VP {
                 addDocument(document)
             }
         }
-        match.credential.increaseUsageCount()
         return Cbor.encode(deviceResponse.toDataItem()).toBase64Url()
     }
 
@@ -821,9 +831,13 @@ object OpenID4VP {
         val pathsToDisclose = claims.map { claim: JsonRequestedClaim -> claim.claimPath }
         val filteredSdJwt = sdJwt.filter(pathsToDisclose)
 
-        (sdjwtVcCredential as Credential).increaseUsageCount()
-
         return if (sdjwtVcCredential is SecureAreaBoundCredential) {
+            // An ordinary SD-JWT+KB, or a Delegated SD-JWT if a transaction asks for a delegation.
+            val delegation = requestedSdJwtDelegation(
+                sdjwtVcCredential,
+                match.transactionData,
+                match.transactionUserInput
+            )
             val transactionResponse = processTransactions(
                 sdjwtVcCredential,
                 match.transactionData,
@@ -840,7 +854,8 @@ object OpenID4VP {
                         "$allowedKbAlgs"
                 )
             }
-            filteredSdJwt.present(
+            filteredSdJwt.presentOrDelegate(
+                delegation = delegation,
                 signingKey = AsymmetricKey.anonymous(
                     alias = sdjwtVcCredential.alias,
                     secureArea = sdjwtVcCredential.secureArea,
@@ -863,7 +878,7 @@ object OpenID4VP {
                         put(key, response)
                     }
                 }
-            }.compactSerialization
+            }
         } else {
             check(match.transactionData.isEmpty()) {
                 "Transaction data is not supported for keyless SD-JWT credentials"

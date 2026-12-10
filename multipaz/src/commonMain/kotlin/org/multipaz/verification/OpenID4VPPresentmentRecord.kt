@@ -62,7 +62,8 @@ class OpenID4VPPresentmentRecord(
     override suspend fun verify(
         atTime: Instant,
         documentTypeRepository: DocumentTypeRepository?,
-        zkSystemRepository: ZkSystemRepository?
+        zkSystemRepository: ZkSystemRepository?,
+        delegation: DelegationPolicy?
     ): List<VerifiedPresentation> {
         val parsedVpToken = try {
             VpToken.fromJsonString(vpToken)
@@ -83,6 +84,7 @@ class OpenID4VPPresentmentRecord(
                 documentTypeRepository = documentTypeRepository,
                 zkSystemRepository = zkSystemRepository,
                 expectedAudience = expectedAudience,
+                delegation = delegation,
             )
         }
         val clientMetadata = request["client_metadata"]?.let { elem ->
@@ -132,6 +134,7 @@ class OpenID4VPPresentmentRecord(
             dcqlQuery = dcqlQuery,
             vpFormatsSupported = clientMetadata?.vpFormatsSupported,
             expectedAudiences = derivedAudiences,
+            delegation = delegation,
         )
     }
 

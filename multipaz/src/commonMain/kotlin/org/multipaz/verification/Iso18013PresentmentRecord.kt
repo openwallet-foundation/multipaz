@@ -73,7 +73,8 @@ class Iso18013PresentmentRecord(
     override suspend fun verify(
         atTime: Instant,
         documentTypeRepository: DocumentTypeRepository?,
-        zkSystemRepository: ZkSystemRepository?
+        zkSystemRepository: ZkSystemRepository?,
+        delegation: DelegationPolicy?
     ): List<VerifiedPresentation> {
         val deviceRequest = DeviceRequest.fromDataItem(request)
         return VerificationUtil.verifyMdocDeviceResponse(
@@ -84,6 +85,7 @@ class Iso18013PresentmentRecord(
             documentTypeRepository = documentTypeRepository,
             zkSystemRepository = zkSystemRepository,
             request = deviceRequest,
+            delegation = delegation,
         )
     }
 

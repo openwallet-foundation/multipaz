@@ -341,14 +341,46 @@ abstract class TransactionType<PayloadT: Any>(
      *
      * When `true`:
      * - [isApplicable] returns `false` for credentials other than [KeyBoundSdJwtVcCredential].
+     * - The wallet answers with a Delegated SD-JWT: [generateSdJwtDelegation] must return a
+     *   delegation for each item of this type, or the request is refused when the response is
+     *   generated — after the person approved, but before anything is signed and before the
+     *   credential's use is counted.
      * - Verification rejects non-delegated SD-JWT+KB presentations, ISO mdoc presentations, and
      *   `dSD-JWT+KB` presentations where transaction data is bound only to a trailing `KB-JWT`
      *   rather than the terminal `KB-SD-JWT` hop.
      * - [verifySdJwtDelegation] must be overridden to validate the delegated mandates against the
      *   request; its default implementation fails closed with [IllegalStateException].
+     *
+     * A type that returns a delegation from [generateSdJwtDelegation] must set this to `true`:
+     * the presentment refuses a request whose type does not declare it. A request in which more
+     * than one transaction type sets this is refused before any consent is shown.
      */
     open val delegates: Boolean
         get() = false
+
+    /**
+     * Generates a delegation for an SD-JWT credential.
+     *
+     * If this returns non-`null`, the response is a Delegated SD-JWT where the returned
+     * mandates are appended as a new `KB-SD-JWT` hop, instead of an ordinary SD-JWT+KB.
+     * Types that don't delegate keep the default and use [generateSdJwtResponseClaims].
+     *
+     * This is asked for OpenID4VP and ISO/IEC 18013-5 requests alike. In an OpenID4VP
+     * request the Delegated SD-JWT takes the place of the ordinary presentation. In an
+     * ISO/IEC 18013-5 request it is carried in an [org.multipaz.mdoc.response.OtherDocument],
+     * in the clear or in [org.multipaz.mdoc.response.EncryptedDocuments] as the request
+     * asks, with the `nonce` and `aud` set to the session transcript hash.
+     *
+     * @param transactionData transaction data
+     * @param credential credential being presented
+     * @param userInput additional data specified by the user
+     * @return the delegation to perform or `null` if this transaction doesn't delegate
+     */
+    open suspend fun generateSdJwtDelegation(
+        transactionData: TransactionData<PayloadT>,
+        credential: Credential,
+        userInput: TransactionUserInput?,
+    ): SdJwtDelegation? = null
 
     /**
      * Verifies transaction response returned in an Mdoc presentation.
@@ -420,6 +452,30 @@ abstract class TransactionType<PayloadT: Any>(
             )
         }
     }
+
+    /**
+     * Validates the transaction data items of this type in a request, before any consent is
+     * shown, whether it is an OpenID4VP or an ISO/IEC 18013-5 one.
+     *
+     * For OpenID4VP this is called once per credential query, with every item of this type that
+     * targets that credential. For ISO/IEC 18013-5 it is called once per matching candidate
+     * credential, so possibly several times for one request — or not at all, when no credential
+     * matches — and an implementation should be idempotent across those calls. Unlike
+     * [parseOpenId4VpRequest] this is `suspend`, so it can do work such as hashing disclosures.
+     * A type that resolves something here, to show it to the person, can return items holding
+     * it, and those are the ones the rest of the presentment uses.
+     *
+     * @param items the transaction data items of this type for one credential query
+     * @return the items to go on with, one for each of [items] in the same order, each the same
+     *   as the one it replaces except for what the type resolved onto it; [items] itself by
+     *   default
+     * @throws IllegalArgumentException if the request is malformed, which aborts it.
+     * @throws CancellationException if the coroutine is cancelled.
+     */
+    @Throws(IllegalArgumentException::class, CancellationException::class)
+    open suspend fun validateTransactionRequest(
+        items: List<TransactionData<PayloadT>>
+    ): List<TransactionData<PayloadT>> = items
 
     companion object {
         private const val TAG = "TransactionType"

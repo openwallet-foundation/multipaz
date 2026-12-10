@@ -7,6 +7,7 @@ import org.multipaz.credential.Credential
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.document.Document
+import org.multipaz.documenttype.SdJwtDelegation
 import org.multipaz.documenttype.TransactionType
 import org.multipaz.documenttype.TransactionUserInput
 
@@ -86,6 +87,18 @@ class TransactionData<PayloadT: Any>(
         userInput: TransactionUserInput?,
         docRequestId: Int? = null
     ): Map<String, JsonElement> = type.generateSdJwtResponseClaims(this, credential, userInput, docRequestId)
+
+    /**
+     * Generates a delegation for an SD-JWT credential.
+     *
+     * @param credential credential being presented
+     * @param userInput additional data specified by the user
+     * @return the delegation to perform or `null` if this transaction doesn't delegate
+     */
+    suspend fun generateSdJwtDelegation(
+        credential: Credential,
+        userInput: TransactionUserInput?,
+    ): SdJwtDelegation? = type.generateSdJwtDelegation(this, credential, userInput)
 
     /**
      * Verifies transaction response returned in an Mdoc presentation.

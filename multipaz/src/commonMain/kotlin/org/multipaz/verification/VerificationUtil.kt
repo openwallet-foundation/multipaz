@@ -39,6 +39,8 @@ import org.multipaz.crypto.JsonWebEncryption
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
+import org.multipaz.crypto.PublicKey
+import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
@@ -73,8 +75,11 @@ import org.multipaz.openid.vp.computeOpenID4VPSessionTranscript
 import org.multipaz.presentment.TransactionData
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
+import org.multipaz.revocation.RevocationStatus
+import org.multipaz.sdjwt.DelegatedSdJwt
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
+import org.multipaz.sdjwt.VerifiedDelegatedSdJwt
 import org.multipaz.sdjwt.validateSdJwtVcHeaderAndCertChain
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
@@ -1019,6 +1024,13 @@ object VerificationUtil {
      * @param expectedAudiences optional set of allowed Key Binding JWT `aud` claim values (e.g.
      *   derived from multi-origin `expected_origins`). Specify at most one of [expectedAudience]
      *   or [expectedAudiences].
+     * @param delegation whether an SD-JWT credential may be returned as a Delegated SD-JWT
+     *   (`dSD-JWT` or `dSD-JWT+KB`, see `draft-ietf-oauth-delegate-sd-jwt`), and what kinds of
+     *   one are accepted; `null` (the default) refuses delegation, see [verifySdJwtPresentation].
+     *   A non-`null` policy applies to **every** SD-JWT credential query in the response, not
+     *   only queries whose transaction data holds a delegating type — check
+     *   [JsonVerifiedPresentation.delegation] on each returned presentation if delegation is
+     *   expected only for some of them.
      * @return a list of [VerifiedPresentation], one for each credential in the response.
      */
     suspend fun verifyOpenID4VPResponse(
@@ -1034,6 +1046,7 @@ object VerificationUtil {
         dcqlQuery: DcqlQuery,
         vpFormatsSupported: OpenID4VPVpFormatsSupported? = null,
         expectedAudiences: Set<String>? = null,
+        delegation: DelegationPolicy? = null,
     ): List<VerifiedPresentation> {
         val parsedVpToken = try {
             VpToken.fromJson(vpToken)
@@ -1052,6 +1065,7 @@ object VerificationUtil {
             dcqlQuery = dcqlQuery,
             vpFormatsSupported = vpFormatsSupported,
             expectedAudiences = expectedAudiences,
+            delegation = delegation,
         )
     }
 
@@ -1085,6 +1099,11 @@ object VerificationUtil {
      *   Key Binding JWT.
      * @param expectedAudiences optional set of allowed KB-JWT `aud` claim values. Specify at most
      *   one of [expectedAudience] or [expectedAudiences].
+     * @param delegation whether a Delegated SD-JWT (`dSD-JWT` or `dSD-JWT+KB`, see
+     *   `draft-ietf-oauth-delegate-sd-jwt`) is accepted, and what kinds of one. If `null`
+     *   (default), such a presentation is refused. If non-`null`, it is verified with
+     *   [DelegatedSdJwt.verify] and the result is available in
+     *   [JsonVerifiedPresentation.delegation].
      * @return a [VerifiedPresentation] instance.
      */
     suspend fun verifySdJwtPresentation(
@@ -1100,11 +1119,30 @@ object VerificationUtil {
         allowedSdJwtAlgorithms: List<String>? = null,
         allowedKbJwtAlgorithms: List<String>? = null,
         expectedAudiences: Set<String>? = null,
+        delegation: DelegationPolicy? = null,
     ): VerifiedPresentation {
         require(expectedAudience == null || expectedAudiences == null) {
             "Specify at most one of expectedAudience or expectedAudiences"
         }
         val resolvedAudiences = expectedAudiences ?: expectedAudience?.let { setOf(it) }
+        if (compactSerialization.contains("~~")) {
+            check(delegation != null) {
+                "Delegated SD-JWT presentation was not expected; pass a DelegationPolicy to accept one"
+            }
+            return verifyDelegatedSdJwtPresentation(
+                delegatedSdJwt = DelegatedSdJwt.fromCompactSerialization(compactSerialization),
+                nonce = nonce,
+                documentTypeRepository = documentTypeRepository,
+                transactionData = transactionData,
+                identifier = identifier,
+                now = now,
+                resolvedAudiences = resolvedAudiences,
+                docRequestIds = docRequestIds,
+                allowedSdJwtAlgorithms = allowedSdJwtAlgorithms,
+                allowedKbJwtAlgorithms = allowedKbJwtAlgorithms,
+                delegation = delegation,
+            )
+        }
         val (sdJwt, sdJwtKb) = if (compactSerialization.endsWith("~")) {
             Pair(SdJwt.fromCompactSerialization(compactSerialization), null)
         } else {
@@ -1185,6 +1223,143 @@ object VerificationUtil {
             throw IllegalStateException("`cnf` claim present in SD-JWT, but no Key Binding JWT was provided")
         }
 
+        return buildJsonVerifiedPresentation(
+            issuerCertChain = issuerCertChain,
+            processedPayload = processedPayload,
+            revocationStatus = sdJwt.revocationStatus,
+            holderBody = sdJwtKb?.jwtBody,
+            delegation = null,
+            documentTypeRepository = documentTypeRepository,
+            transactionData = transactionData,
+            identifier = identifier,
+            now = now,
+            docRequestIds = docRequestIds,
+        )
+    }
+
+    /**
+     * Checks that a signed segment's `alg` header is in an allowlist of JOSE algorithms, against
+     * the public key that signed it.
+     */
+    private fun checkAlgInAllowlist(
+        alg: String,
+        signerKey: PublicKey,
+        allowedAlgorithms: List<String>,
+        segmentName: String,
+    ) {
+        if (!OpenID4VPVpFormatsSupported.matchesJoseAlgorithm(
+                wireAlg = alg,
+                publicKey = signerKey,
+                allowedAlgs = allowedAlgorithms,
+            )
+        ) {
+            throw IllegalStateException(
+                "$segmentName algorithm '$alg' is not in allowed kb-jwt_alg_values " +
+                    "$allowedAlgorithms"
+            )
+        }
+    }
+
+    /**
+     * Verifies a Delegated SD-JWT (`dSD-JWT` or `dSD-JWT+KB`) and generates the
+     * [VerifiedPresentation] for it.
+     *
+     * Open delegation and several mandates in the final hop are accepted only if the caller's
+     * [DelegationPolicy] says so.
+     */
+    private suspend fun verifyDelegatedSdJwtPresentation(
+        delegatedSdJwt: DelegatedSdJwt,
+        nonce: String,
+        documentTypeRepository: DocumentTypeRepository?,
+        transactionData: List<TransactionData<*>>,
+        identifier: String?,
+        now: Instant,
+        resolvedAudiences: Set<String>?,
+        docRequestIds: List<Int>?,
+        allowedSdJwtAlgorithms: List<String>?,
+        allowedKbJwtAlgorithms: List<String>?,
+        delegation: DelegationPolicy,
+    ): VerifiedPresentation {
+        val rootSdJwt = delegatedSdJwt.rootSdJwt
+        val issuerCertChain = validateSdJwtVcHeaderAndCertChain(sdJwt = rootSdJwt, atTime = now)
+        val issuerPublicKey = issuerCertChain.certificates.first().publicKey
+        if (allowedSdJwtAlgorithms != null) {
+            val issuerAlg = (rootSdJwt.jwtHeader["alg"] as? JsonPrimitive)
+                ?.takeIf { it.isString }?.content
+                ?: throw IllegalStateException("Missing or invalid 'alg' header in SD-JWT")
+            if (!OpenID4VPVpFormatsSupported.matchesJoseAlgorithm(
+                    wireAlg = issuerAlg,
+                    publicKey = issuerPublicKey,
+                    allowedAlgs = allowedSdJwtAlgorithms,
+                )
+            ) {
+                throw IllegalStateException(
+                    "SD-JWT issuer algorithm '$issuerAlg' is not in allowed sd-jwt_alg_values " +
+                        "$allowedSdJwtAlgorithms"
+                )
+            }
+        }
+        val verified = delegatedSdJwt.verify(
+            issuerKey = issuerPublicKey,
+            checkNonce = { nonceInCredential -> nonceInCredential == nonce },
+            checkAudience = { audienceInCredential ->
+                resolvedAudiences != null && audienceInCredential in resolvedAudiences
+            },
+            checkCreationTime = { creationTime ->
+                val drift = (now - creationTime).absoluteValue
+                drift < 5.minutes
+            },
+            transactionData = transactionData,
+            allowOpenDelegation = delegation.allowOpenDelegation,
+            allowMultipleDelegatePayloads = delegation.allowMultipleDelegatePayloads,
+            // The `kb-jwt_alg_values` allowlist is enforced on every key-binding segment,
+            // against the exact key that signs it as the chain resolves the key: a hop's `cnf`
+            // is disclosed in its `delegate_payload`, not at the top level of its body, so the
+            // keys cannot be read off the hops directly.
+            checkKbAlg = allowedKbJwtAlgorithms?.let { allowedAlgorithms ->
+                { alg, signerKey, segmentName ->
+                    checkAlgInAllowlist(alg, signerKey, allowedAlgorithms, segmentName)
+                }
+            },
+        )
+        return buildJsonVerifiedPresentation(
+            issuerCertChain = issuerCertChain,
+            processedPayload = verified.rootPayload,
+            revocationStatus = rootSdJwt.revocationStatus,
+            // The holder's signed claims are in the final KB-JWT if there is one, else in the
+            // final KB-SD-JWT.
+            holderBody = verified.keyBindingBody ?: delegatedSdJwt.delegations.last().jwtBody,
+            delegation = verified,
+            documentTypeRepository = documentTypeRepository,
+            transactionData = transactionData,
+            identifier = identifier,
+            now = now,
+            docRequestIds = docRequestIds,
+        )
+    }
+
+    /**
+     * Generates a [JsonVerifiedPresentation] from an already verified SD-JWT presentation.
+     *
+     * @param processedPayload the processed payload of the issuer-signed SD-JWT.
+     * @param revocationStatus the revocation status of the issuer-signed SD-JWT, which is the root
+     *  of a delegation.
+     * @param holderBody the claims signed by the holder (the body of the KB-JWT, or of the final
+     *  KB-SD-JWT of a delegation) or `null` if the presentation is not key bound.
+     * @param delegation the verified delegation chain or `null` if it is not a delegation.
+     */
+    private suspend fun buildJsonVerifiedPresentation(
+        issuerCertChain: X509CertChain,
+        processedPayload: JsonObject,
+        revocationStatus: RevocationStatus?,
+        holderBody: JsonObject?,
+        delegation: VerifiedDelegatedSdJwt?,
+        documentTypeRepository: DocumentTypeRepository?,
+        transactionData: List<TransactionData<*>>,
+        identifier: String?,
+        now: Instant,
+        docRequestIds: List<Int>?,
+    ): JsonVerifiedPresentation {
         val vct = processedPayload["vct"]!!.jsonPrimitive.content
         val validFrom = processedPayload["nbf"]?.toNumericDateInstant("nbf")
         val validUntil = processedPayload["exp"]?.toNumericDateInstant("exp")
@@ -1209,14 +1384,14 @@ object VerificationUtil {
             ))
         }
 
-        val transactionResults = if (transactionData.isEmpty() || sdJwtKb == null) {
+        val transactionResults = if (transactionData.isEmpty() || holderBody == null) {
             null
         } else {
             buildMap<String, JsonElement> {
                 for (transaction in transactionData) {
-                    val responseClaims = sdJwtKb.jwtBody[transaction.type.kbJwtResponseClaimName]?.jsonObject ?: emptyMap()
+                    val responseClaims = holderBody[transaction.type.kbJwtResponseClaimName]?.jsonObject ?: emptyMap()
                     transaction.verifySdJwtResponse(responseClaims)
-                    sdJwtKb.jwtBody[transaction.type.kbJwtResponseClaimName]?.let {
+                    holderBody[transaction.type.kbJwtResponseClaimName]?.let {
                         put(transaction.type.identifier, it)
                     }
                 }
@@ -1224,8 +1399,8 @@ object VerificationUtil {
         }
 
         val deviceSignedClaims = mutableListOf<JsonClaim>()
-        if (sdJwtKb != null) {
-            for ((claimName, claimValue) in sdJwtKb.jwtBody) {
+        if (holderBody != null) {
+            for ((claimName, claimValue) in holderBody) {
                 val jsonAttr = dt?.jsonDocumentType?.getDocumentAttribute(claimName)
                 // TODO: should we pass claims that we know were transaction results? Right now
                 //  we pass everything.
@@ -1253,9 +1428,10 @@ object VerificationUtil {
             transactionResponses = transactionResults,
             vpTokenIdentifier = identifier,
             transactionData = transactionData,
-            revocationStatus = sdJwt.revocationStatus,
+            revocationStatus = revocationStatus,
             docRequestIds = docRequestIds,
-            keyBound = sdJwtKb != null,
+            keyBound = holderBody != null,
+            delegation = delegation,
         )
     }
 
@@ -1275,6 +1451,12 @@ object VerificationUtil {
      * @param zkSystemRepository a [ZkSystemRepository] used for verifying ZKP proofs or `null`.
      * @param request request that produced this response, required if the response contains
      *  `dc+sd-jwt` `OtherDocument`s or if transaction data was sent in the request.
+     * @param delegation whether an SD-JWT VC in an `OtherDocument` may be a Delegated SD-JWT
+     *  (`draft-ietf-oauth-delegate-sd-jwt`), and what kinds of one are accepted; `null` (the
+     *  default) refuses delegation, see [verifySdJwtPresentation]. A non-`null` policy applies
+     *  to every `dc+sd-jwt` document in the response, not only ones answering a delegating
+     *  type — check [JsonVerifiedPresentation.delegation] on each returned presentation if
+     *  delegation is expected only for some of them.
      * @return a list of [VerifiedPresentation], one for each document in the response.
      */
     suspend fun verifyMdocDeviceResponse(
@@ -1285,6 +1467,7 @@ object VerificationUtil {
         documentTypeRepository: DocumentTypeRepository?,
         zkSystemRepository: ZkSystemRepository?,
         request: DeviceRequest?,
+        delegation: DelegationPolicy? = null,
     ): List<VerifiedPresentation> {
         val deviceResponse = DeviceResponse.fromDataItem(deviceResponse)
         if (deviceResponse.status != DeviceResponse.STATUS_OK) {
@@ -1297,7 +1480,8 @@ object VerificationUtil {
             eReaderKey = eReaderKey,
             deviceRequest = request,
             documentTypeRepository = documentTypeRepository,
-            atTime = now
+            atTime = now,
+            delegation = delegation,
         )
         val presentations = createVerifiedPresentationList(
             now = now,
@@ -1306,6 +1490,7 @@ object VerificationUtil {
             documentTypeRepository = documentTypeRepository,
             zkSystemRepository = zkSystemRepository,
             request = request,
+            delegation = delegation,
         )
         if (request != null) {
             checkDeviceRequestSatisfied(request, presentations, documentTypeRepository)
@@ -1581,6 +1766,7 @@ object VerificationUtil {
         zkSystemRepository: ZkSystemRepository?,
         vpTokenIdentifier: String? = null,
         request: DeviceRequest? = null,
+        delegation: DelegationPolicy? = null,
     ): List<VerifiedPresentation> {
         if (deviceResponse.encryptedDocuments.isNotEmpty()) {
             throw IllegalStateException("Unexpected encryptedDocuments in DeviceResponse")
@@ -1763,6 +1949,33 @@ object VerificationUtil {
             if (document.docFormat != "dc+sd-jwt") {
                 throw IllegalStateException("Unsupported OtherDocument format '${document.docFormat}'")
             }
+            // A delegation was verified where the document was — DeviceResponse.verify() for
+            // a document in the clear, EncryptedDocuments.decrypt() for an encrypted one —
+            // and the result is kept on the document: build the presentation from it,
+            // without verifying the delegation again. A transaction type's verifier hook
+            // may carry state (a replay guard, say), and a second verification would refuse
+            // every valid presentation.
+            val verifiedDelegation = document.verifiedDelegation
+            if (verifiedDelegation != null) {
+                verifiedPresentations.add(
+                    buildJsonVerifiedPresentation(
+                        issuerCertChain = verifiedDelegation.issuerCertChain,
+                        processedPayload = verifiedDelegation.verified.rootPayload,
+                        revocationStatus = verifiedDelegation.revocationStatus,
+                        // The holder's signed claims are in the final KB-JWT if there is
+                        // one, else in the final KB-SD-JWT.
+                        holderBody = verifiedDelegation.verified.keyBindingBody
+                            ?: verifiedDelegation.verified.delegations.last().kbSdJwt.jwtBody,
+                        delegation = verifiedDelegation.verified,
+                        documentTypeRepository = documentTypeRepository,
+                        transactionData = document.transactionData,
+                        identifier = null,
+                        now = now,
+                        docRequestIds = document.docRequestIds,
+                    )
+                )
+                continue
+            }
             val sdJwtKbCompactSerialization = document.decompressData().decodeToString()
 
             val sessionTranscriptBytes = Tagged(
@@ -1771,9 +1984,10 @@ object VerificationUtil {
             )
             val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes))
 
-            // TODO: we want this routine (createVerifiedPresentationList) to just extract
-            //  the data, rather than deal with all verification details (including transactions),
-            //  like we do for mdoc and zkp, we will need to split verifySdJwtPresentation into
+            // TODO: the ordinary (non-delegated) path still verifies here; we want this
+            //  routine (createVerifiedPresentationList) to just extract the data, rather
+            //  than deal with all verification details (including transactions), like we
+            //  do for mdoc and zkp, we will need to split verifySdJwtPresentation into
             //  verification and and data extraction for this
             verifiedPresentations.add(
                 verifySdJwtPresentation(
@@ -1785,6 +1999,7 @@ object VerificationUtil {
                     expectedAudience = document.expectedAudience,
                     keyBindingRequired = document.keyBindingRequired,
                     docRequestIds = document.docRequestIds,
+                    delegation = delegation,
                 )
             )
         }

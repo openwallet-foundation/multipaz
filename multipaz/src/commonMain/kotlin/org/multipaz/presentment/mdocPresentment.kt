@@ -482,13 +482,20 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
                         path
                     }
                     val filteredSdJwtVc = sdJwtVc.filter(pathsToDisclose)
+                    // An SD-JWT+KB, or a Delegated SD-JWT if a transaction asks for a delegation.
+                    val delegation = requestedSdJwtDelegation(
+                        match.credential,
+                        match.transactionData,
+                        match.transactionUserInput
+                    )
                     val transactionResponse = processTransactions(
                         credential = match.credential,
                         transactionData = match.transactionData,
                         docRequestId = docRequest.docRequestId,
                         transactionUserInput = match.transactionUserInput
                     )
-                    val sdJwtKb = filteredSdJwtVc.present(
+                    val presentation = filteredSdJwtVc.presentOrDelegate(
+                        delegation = delegation,
                         signingKey = AsymmetricKey.AnonymousSecureAreaBased(
                             alias = match.credential.alias,
                             secureArea = match.credential.secureArea,
@@ -507,7 +514,7 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
                     }
                     val otherDocument = OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(sdJwtKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+                        data = ByteString(presentation.encodeToByteArray().zlibDeflate()),
                         docRequestIds = listOf(docRequest.docRequestId),
                     )
                     docRequest.docRequestInfo?.docResponseEncryption?.let { encryptionParameters ->

@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
+import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.documenttype.TransactionType
@@ -207,6 +208,8 @@ class DelegatedSdJwt private constructor(
      * @param type optional `typ` header override (`"kb+sd-jwt"`, `"kb-sd-jwt+kb"`, or
      *   `"kb+sd-jwt+kb"`). When `null` (default), selects `"kb-sd-jwt+kb"` if any payload in
      *   [delegatePayloads] contains `cnf`, or `"kb+sd-jwt"` otherwise.
+     * @param kbJwtAlgorithmHeader optional explicit JOSE `alg` header override for the new
+     *   `KB-SD-JWT`, or `null` to use the signing key's default JOSE algorithm.
      * @param creationTime timestamp (`iat`) for the new `KB-SD-JWT`.
      * @param random [Random] source used to generate disclosure salts for clear payloads.
      * @param saltSizeNumBits salt size in bits (at least 128 and a multiple of 8).
@@ -216,7 +219,8 @@ class DelegatedSdJwt private constructor(
      * @throws IllegalArgumentException if this [DelegatedSdJwt] is already [keyBound], the maximum
      *   hop limit is exceeded, the preceding hop does not endorse a single `cnf` key, [signingKey]
      *   does not match it, [delegatePayloads] is empty or malformed, [type] is incompatible with
-     *   `cnf`, or extra claims collide with reserved claims.
+     *   `cnf`, [kbJwtAlgorithmHeader] is incompatible with [signingKey], or extra claims collide
+     *   with reserved claims.
      * @throws CancellationException if the coroutine is cancelled.
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
@@ -228,6 +232,7 @@ class DelegatedSdJwt private constructor(
         digestAlgorithm: Algorithm = Algorithm.SHA256,
         useIssuerJwtHash: Boolean = false,
         type: String? = null,
+        kbJwtAlgorithmHeader: String? = null,
         creationTime: Instant = Clock.System.now(),
         random: Random = Crypto.secureRandom,
         saltSizeNumBits: Int = 128,
@@ -251,6 +256,7 @@ class DelegatedSdJwt private constructor(
             digestAlgorithm = digestAlgorithm,
             useIssuerJwtHash = useIssuerJwtHash,
             type = type,
+            kbJwtAlgorithmHeader = kbJwtAlgorithmHeader,
             creationTime = creationTime,
             random = random,
             saltSizeNumBits = saltSizeNumBits,
@@ -489,8 +495,9 @@ class DelegatedSdJwt private constructor(
      * 1. [rootSdJwt] signature and disclosures via [SdJwt.verify].
      * 2. Each `KB-SD-JWT` hop in [delegations]: its `typ` header (`"kb-sd-jwt+kb"` /
      *    `"kb+sd-jwt+kb"` for intermediate or key-bound hops; `"kb+sd-jwt"` for a terminal
-     *    un-key-bound hop unless [allowOpenDelegation] is `true`), signature under the preceding
-     *    hop's `cnf.jwk`, binding hash (`sd_hash` or `issuer_jwt_hash`), RFC 9901 disclosure
+     *    un-key-bound hop unless [allowOpenDelegation] is `true`), the [checkKbAlg] check when
+     *    given, signature under the preceding hop's `cnf.jwk`, binding hash (`sd_hash` or
+     *    `issuer_jwt_hash`), RFC 9901 disclosure
      *    integrity, `delegate_payload` cardinality and non-disclosed `cnf` invariant, and `iat`.
      * 3. Freshness (`nonce`, `aud`, `iat`) and [transactionData] on either the terminal
      *    `KB-SD-JWT` (for `dSD-JWT`) or the final `KB-JWT` (for `dSD-JWT+KB`). Requests containing
@@ -520,11 +527,20 @@ class DelegatedSdJwt private constructor(
      *   response) is accepted; defaults to `false`.
      * @param allowMultipleDelegatePayloads whether the final `dSD-JWT` hop (without a trailing
      *   `KB-JWT`) may carry multiple disclosed items in `delegate_payload`; defaults to `false`.
+     * @param checkKbAlg optional check invoked before each key-binding segment's signature is
+     *   verified, with a segment name (such as `"KB-SD-JWT hop 0"` or `"KB-JWT"`), the `alg`
+     *   from the segment's JOSE header, and the exact key that signs the segment: for each hop
+     *   the key the preceding verified segment names in `cnf` — the root's for the first hop,
+     *   whether in its top-level `cnf` or, when the root itself delegates through a disclosed
+     *   `delegate_payload` element, in that element's `cnf` — and for a trailing `KB-JWT` the key
+     *   the final hop names. A hop carries its `cnf` inside a disclosed `delegate_payload`
+     *   element, never at the top level of its body, so a check must take the key from this
+     *   callback and not from [SdJwt.kbKey]. Throwing from the check refuses the presentation.
      * @return a [VerifiedDelegatedSdJwt] containing the verified root payload, per-hop delegation
      *   results, and optional final `KB-JWT` body.
      * @throws SignatureVerificationException if any signature in the chain fails validation.
      * @throws IllegalStateException if chain binding, `typ`, `cnf`, cardinality, `nonce`, `aud`,
-     *   `iat`, or transaction data checks fail.
+     *   `iat`, transaction data, or [checkKbAlg] checks fail.
      * @throws IllegalArgumentException if any SD-JWT or disclosure structure in the chain is
      *   malformed.
      * @throws CancellationException if the coroutine is cancelled.
@@ -543,6 +559,7 @@ class DelegatedSdJwt private constructor(
         transactionData: List<TransactionData<*>> = emptyList(),
         allowOpenDelegation: Boolean = false,
         allowMultipleDelegatePayloads: Boolean = false,
+        checkKbAlg: ((alg: String, signerKey: PublicKey, segmentName: String) -> Unit)? = null,
     ): VerifiedDelegatedSdJwt {
         val rootPayload = rootSdJwt.verify(issuerKey)
         var currentKey = resolveRootDelegationKey(rootSdJwt, rootPayload)
@@ -570,6 +587,12 @@ class DelegatedSdJwt private constructor(
                         "Delegated SD-JWT carries open delegation '$typ' without final key binding"
                     )
                 }
+            }
+
+            if (checkKbAlg != null) {
+                val alg = (hop.jwtHeader["alg"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    ?: throw IllegalStateException("Missing or invalid 'alg' header in KB-SD-JWT hop $i")
+                checkKbAlg(alg, currentKey, "KB-SD-JWT hop $i")
             }
 
             val hopPayload = hop.verify(currentKey)
@@ -638,6 +661,11 @@ class DelegatedSdJwt private constructor(
         }
 
         if (keyBinding != null) {
+            if (checkKbAlg != null) {
+                val alg = (keyBinding.jwtHeader["alg"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    ?: throw IllegalStateException("Missing or invalid 'alg' header in KB-JWT")
+                checkKbAlg(alg, currentKey, "KB-JWT")
+            }
             keyBinding.verifyKbJwt(
                 kbKey = currentKey,
                 checkNonce = checkNonce,
@@ -770,6 +798,7 @@ class DelegatedSdJwt private constructor(
             digestAlgorithm: Algorithm,
             useIssuerJwtHash: Boolean,
             type: String?,
+            kbJwtAlgorithmHeader: String?,
             creationTime: Instant,
             random: Random,
             saltSizeNumBits: Int,
@@ -786,6 +815,7 @@ class DelegatedSdJwt private constructor(
                 digestAlgorithm = digestAlgorithm,
                 useIssuerJwtHash = useIssuerJwtHash,
                 type = type,
+                kbJwtAlgorithmHeader = kbJwtAlgorithmHeader,
                 creationTime = creationTime,
                 random = random,
                 saltSizeNumBits = saltSizeNumBits,
@@ -810,6 +840,7 @@ class DelegatedSdJwt private constructor(
             digestAlgorithm: Algorithm,
             useIssuerJwtHash: Boolean,
             type: String?,
+            kbJwtAlgorithmHeader: String?,
             creationTime: Instant,
             random: Random,
             saltSizeNumBits: Int,
@@ -823,6 +854,20 @@ class DelegatedSdJwt private constructor(
             }
             require(signingKey.publicKey == expectedSigningKey) {
                 "Public part of signing key does not match key in 'cnf' claim"
+            }
+            if (kbJwtAlgorithmHeader != null) {
+                val pubKey = signingKey.publicKey
+                val isCompatible = if (pubKey is EcPublicKey && pubKey.curve.supportsSigning) {
+                    val fullySpecified = pubKey.curve.defaultSigningAlgorithmFullySpecified.joseAlgorithmIdentifier
+                    val generic = pubKey.curve.defaultSigningAlgorithm.joseAlgorithmIdentifier
+                    kbJwtAlgorithmHeader == fullySpecified || kbJwtAlgorithmHeader == generic
+                } else {
+                    signingKey.algorithm.isSigning &&
+                        kbJwtAlgorithmHeader == signingKey.algorithm.joseAlgorithmIdentifier
+                }
+                require(isCompatible) {
+                    "kbJwtAlgorithmHeader '$kbJwtAlgorithmHeader' is incompatible with signing key"
+                }
             }
 
             val digestObjects = mutableListOf<JsonObject>()
@@ -952,6 +997,9 @@ class DelegatedSdJwt private constructor(
             val kbSdJwtToken = buildJwt(
                 type = effectiveType,
                 key = signingKey,
+                header = {
+                    kbJwtAlgorithmHeader?.let { put("alg", it) }
+                },
                 creationTime = creationTime,
             ) {
                 put("nonce", nonce)
