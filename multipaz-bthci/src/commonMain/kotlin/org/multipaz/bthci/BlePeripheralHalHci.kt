@@ -592,6 +592,17 @@ class BlePeripheralHalHci(
     private fun handleLeConnected(handle: Int, peerAddrType: Int, peerAddr: ByteArray) {
         enqueue {
             if (closed || shuttingDown) return@enqueue
+            if (connectionHandle >= 0) {
+                if (connectionHandle != handle) {
+                    Logger.w(
+                        TAG,
+                        "Rejecting unexpected LE connection handle=$handle while active " +
+                            "connectionHandle=$connectionHandle"
+                    )
+                    engine?.let { disconnectConnectionHandle(it, handle) }
+                }
+                return@enqueue
+            }
             connectionHandle = handle
             negotiatedMtu = 23
         }
@@ -870,6 +881,16 @@ class BlePeripheralHalHci(
                         return@enqueue
                     }
                     if (attr.characteristicUuid != null) {
+                        if (activeL2capChannel != null) {
+                            sendAttError(
+                                hci,
+                                handle,
+                                opcode,
+                                attrHandle,
+                                BleHciConstants.ATT_ERR_READ_NOT_PERMITTED
+                            )
+                            return@enqueue
+                        }
                         if (opcode == BleHciConstants.ATT_OP_READ_BLOB_REQ) {
                             sendAttError(
                                 hci,
@@ -932,6 +953,10 @@ class BlePeripheralHalHci(
                         sendAttError(hci, handle, opcode, attrHandle, BleHciConstants.ATT_ERR_INVALID_HANDLE)
                         return@enqueue
                     }
+                    if (activeL2capChannel != null) {
+                        sendAttError(hci, handle, opcode, attrHandle, BleHciConstants.ATT_ERR_WRITE_NOT_PERMITTED)
+                        return@enqueue
+                    }
                     if (attr.uuid16 == BleHciConstants.GATT_UUID_CCCD) {
                         if (value.size != 2) {
                             sendAttError(
@@ -978,7 +1003,7 @@ class BlePeripheralHalHci(
                     }
                 }
                 BleHciConstants.ATT_OP_WRITE_CMD -> {
-                    if (pdu.size < 3) return@enqueue
+                    if (pdu.size < 3 || activeL2capChannel != null) return@enqueue
                     val attrHandle = u16le(pdu, 1)
                     val value = pdu.copyOfRange(3, pdu.size)
                     val attr = attributesByHandle[attrHandle] ?: return@enqueue

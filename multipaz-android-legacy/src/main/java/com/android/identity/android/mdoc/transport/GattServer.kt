@@ -67,11 +67,62 @@ internal class GattServer(
     private var incomingMessage = ByteArrayOutputStream()
     private var writingQueue: Queue<ByteArray> = ArrayDeque()
     private var gattServer: BluetoothGattServer? = null
+    private val peerLock = Any()
     private var currentConnection: BluetoothDevice? = null
+    private var boundViaL2cap = false
+    private var sessionEnded = false
+    private val mtuByPeerAddress = LinkedHashMap<String, Int>()
     private var negotiatedMtu = 0
     private var l2capServer: L2CAPServer? = null
     private var identValue: ByteArray? = null
     private var usingL2CAP = false
+
+    internal var responseSenderForTesting: ((
+        device: BluetoothDevice,
+        requestId: Int,
+        status: Int,
+        value: ByteArray?,
+    ) -> Unit)? = null
+
+    internal var notificationSenderForTesting: ((
+        device: BluetoothDevice,
+        characteristic: BluetoothGattCharacteristic,
+        value: ByteArray,
+    ) -> Boolean)? = null
+
+    internal fun currentCharacteristicValueSizeForTesting(): Int = characteristicValueSize
+
+    internal fun tryBindL2cap(): Boolean = synchronized(peerLock) {
+        if (sessionEnded || currentConnection != null || boundViaL2cap) {
+            false
+        } else {
+            boundViaL2cap = true
+            true
+        }
+    }
+
+    internal fun markL2capDisconnected() {
+        synchronized(peerLock) {
+            if (boundViaL2cap) {
+                boundViaL2cap = false
+                sessionEnded = true
+            }
+        }
+    }
+
+    private fun sendGattResponse(
+        device: BluetoothDevice,
+        requestId: Int,
+        status: Int,
+        value: ByteArray?,
+    ) {
+        val sender = responseSenderForTesting
+        if (sender != null) {
+            sender(device, requestId, status, value)
+        } else {
+            gattServer?.sendResponse(device, requestId, status, 0, value)
+        }
+    }
 
     fun setEDeviceKeyBytes(encodedEDeviceKeyBytes: ByteArray) {
         val ikm: ByteArray = encodedEDeviceKeyBytes
@@ -157,23 +208,27 @@ internal class GattServer(
         Logger.i(TAG, "Is L2CAP supported: $usingL2CAP")
         if (usingL2CAP) {
             // Start L2CAP socket server
-            l2capServer = L2CAPServer(object : L2CAPServer.Listener {
-                override fun onPeerConnected() {
-                    reportPeerConnected()
-                }
+            l2capServer = L2CAPServer(
+                listener = object : L2CAPServer.Listener {
+                    override fun onPeerConnected() {
+                        reportPeerConnected()
+                    }
 
-                override fun onPeerDisconnected() {
-                    reportPeerDisconnected()
-                }
+                    override fun onPeerDisconnected() {
+                        markL2capDisconnected()
+                        reportPeerDisconnected()
+                    }
 
-                override fun onMessageReceived(data: ByteArray) {
-                    reportMessageReceived(data)
-                }
+                    override fun onMessageReceived(data: ByteArray) {
+                        reportMessageReceived(data)
+                    }
 
-                override fun onError(error: Throwable) {
-                    reportError(error)
-                }
-            })
+                    override fun onError(error: Throwable) {
+                        reportError(error)
+                    }
+                },
+                onPeerAccepted = { tryBindL2cap() },
+            )
             psm = l2capServer!!.start(bluetoothManager.adapter)
             if (psm == null) {
                 Logger.w(TAG, "Error starting L2CAP server")
@@ -202,6 +257,10 @@ internal class GattServer(
     fun stop() {
         Logger.i(TAG, "stop")
         inhibitCallbacks = true
+        synchronized(peerLock) {
+            sessionEnded = true
+            mtuByPeerAddress.clear()
+        }
         if (l2capServer != null) {
             l2capServer!!.stop()
             l2capServer = null
@@ -214,13 +273,25 @@ internal class GattServer(
 
     override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
         Logger.d(TAG, "onConnectionStateChange: ${device.address} $status + $newState")
-        if (newState == BluetoothProfile.STATE_DISCONNECTED && currentConnection != null &&
-            device.address == currentConnection!!.address) {
-            Logger.d(TAG, "Device ${currentConnection!!.address} which we're currently " +
-                        "connected to, has disconnected")
-            currentConnection = null
-            incomingMessage.reset()
-            reportPeerDisconnected()
+        if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+            val disconnectedBoundPeer = synchronized(peerLock) {
+                mtuByPeerAddress.remove(device.address)
+                if (!boundViaL2cap && currentConnection != null && device.address == currentConnection!!.address) {
+                    currentConnection = null
+                    sessionEnded = true
+                    true
+                } else {
+                    false
+                }
+            }
+            if (disconnectedBoundPeer) {
+                Logger.d(
+                    TAG,
+                    "Device ${device.address} which we're currently connected to, has disconnected"
+                )
+                incomingMessage.reset()
+                reportPeerDisconnected()
+            }
         }
     }
 
@@ -234,15 +305,42 @@ internal class GattServer(
         }
         Logger.d(TAG, "onCharacteristicReadRequest: ${device.address} $requestId " +
                 "$offset ${characteristic.uuid}")
-        val server = gattServer ?: return
+        if (gattServer == null && responseSenderForTesting == null) {
+            return
+        }
+        val rejectReason = synchronized(peerLock) {
+            when {
+                sessionEnded ->
+                    "Ignoring characteristic read request from ${device.address} after session ended"
+                boundViaL2cap ->
+                    "Ignoring characteristic read request from ${device.address} after L2CAP connection was established"
+                currentConnection != null && device.address != currentConnection!!.address ->
+                    "Ignoring characteristic read request from ${device.address} " +
+                        "since we're already connected to ${currentConnection!!.address}"
+                else -> null
+            }
+        }
+        if (rejectReason != null) {
+            Logger.e(TAG, rejectReason)
+            try {
+                sendGattResponse(
+                    device,
+                    requestId,
+                    BluetoothGatt.GATT_FAILURE,
+                    null
+                )
+            } catch (e: SecurityException) {
+                reportError(e)
+            }
+            return
+        }
         if (characteristicIdentUuid != null && characteristic.uuid == characteristicIdentUuid) {
             try {
                 val ident = if (identValue != null) identValue!! else ByteArray(0)
-                server.sendResponse(
+                sendGattResponse(
                     device,
                     requestId,
                     BluetoothGatt.GATT_SUCCESS,
-                    0,
                     ident
                 )
             } catch (e: Exception) {
@@ -262,11 +360,10 @@ internal class GattServer(
             //   seem to give enough guidance on it.
             val encodedPsmValue = ByteBuffer.allocate(4).putInt(currentPsm).array()
             try {
-                server.sendResponse(
+                sendGattResponse(
                     device,
                     requestId,
                     BluetoothGatt.GATT_SUCCESS,
-                    0,
                     encodedPsmValue
                 )
             } catch (e: Exception) {
@@ -303,15 +400,41 @@ internal class GattServer(
                 "$offset ${characteristic.uuid} ${bytes.toHex()}"
         )
 
-        // If we are connected to a device, ignore write from any other device
-        if (currentConnection != null &&
-            device.address != currentConnection!!.address
-        ) {
-            Logger.e(
-                TAG,
-                "Ignoring characteristic write request from ${device.address} " +
-                    "since we're already connected to ${currentConnection!!.address}"
-            )
+        var rejectReason: String? = null
+        var boundConnection: BluetoothDevice? = null
+        synchronized(peerLock) {
+            boundConnection = currentConnection
+            when {
+                sessionEnded -> {
+                    rejectReason =
+                        "Ignoring characteristic write request from ${device.address} after session ended"
+                }
+                boundViaL2cap -> {
+                    rejectReason =
+                        "Ignoring characteristic write request from ${device.address} " +
+                            "after L2CAP connection was established"
+                }
+                boundConnection != null && device.address != boundConnection!!.address -> {
+                    rejectReason =
+                        "Ignoring characteristic write request from ${device.address} " +
+                            "since we're already connected to ${boundConnection!!.address}"
+                }
+            }
+        }
+        if (rejectReason != null) {
+            Logger.e(TAG, rejectReason!!)
+            if (responseNeeded) {
+                try {
+                    sendGattResponse(
+                        device,
+                        requestId,
+                        BluetoothGatt.GATT_FAILURE,
+                        null
+                    )
+                } catch (e: SecurityException) {
+                    reportError(e)
+                }
+            }
             return
         }
         if (charUuid == characteristicStateUuid) {
@@ -322,25 +445,51 @@ internal class GattServer(
                 return
             }
             if (bytes[0].toInt() == 0x01) {
-                // Close server socket when the connection was done by state characteristic
-                stopL2CAPServer()
-                if (currentConnection != null) {
-                    Logger.e(
-                        TAG,
-                        "Ignoring connection attempt from ${device.address} " +
-                            "since we're already connected to ${currentConnection!!.address}"
-                    )
+                val startRejectReason = synchronized(peerLock) {
+                    when {
+                        sessionEnded ->
+                            "Ignoring connection attempt from ${device.address} after session ended"
+                        boundViaL2cap ->
+                            "Ignoring connection attempt from ${device.address} after L2CAP connection was established"
+                        currentConnection != null ->
+                            "Ignoring connection attempt from ${device.address} " +
+                                "since we're already connected to ${currentConnection!!.address}"
+                        else -> {
+                            currentConnection = device
+                            mtuByPeerAddress[device.address]?.let { mtu ->
+                                negotiatedMtu = mtu
+                                characteristicValueSizeMemoized = 0
+                            }
+                            null
+                        }
+                    }
+                }
+                if (startRejectReason != null) {
+                    Logger.e(TAG, startRejectReason)
+                    if (responseNeeded) {
+                        try {
+                            sendGattResponse(
+                                device,
+                                requestId,
+                                BluetoothGatt.GATT_FAILURE,
+                                null
+                            )
+                        } catch (e: SecurityException) {
+                            reportError(e)
+                        }
+                    }
                     return
                 }
-                currentConnection = device
+                // Close server socket only after winning the atomic GATT-vs-L2CAP bind lock.
+                stopL2CAPServer()
                 Logger.d(
                     TAG,
                     "Received connection (state 0x01 on State characteristic) " +
-                        "from ${currentConnection!!.address}"
+                        "from ${device.address}"
                 )
                 reportPeerConnected()
             } else if (bytes[0].toInt() == 0x02) {
-                if (currentConnection == null) {
+                if (boundConnection == null) {
                     reportError(
                         IllegalStateException("Write 0x02 on State but not connected yet")
                     )
@@ -355,7 +504,7 @@ internal class GattServer(
                 reportError(Error("Invalid value with length ${bytes.size}"))
                 return
             }
-            if (currentConnection == null) {
+            if (boundConnection == null) {
                 // We expect a write 0x01 on the State characteristic before we consider
                 // the device to be connected.
                 reportError(Error("Write on Client2Server but not connected yet"))
@@ -399,11 +548,10 @@ internal class GattServer(
             }
             if (responseNeeded) {
                 try {
-                    gattServer?.sendResponse(
+                    sendGattResponse(
                         device,
                         requestId,
                         BluetoothGatt.GATT_SUCCESS,
-                        0,
                         null
                     )
                 } catch (e: SecurityException) {
@@ -453,13 +601,40 @@ internal class GattServer(
                         "${descriptor.characteristic.uuid} $offset ${bytes.toHex()}"
             )
         }
+        val rejectReason = synchronized(peerLock) {
+            when {
+                sessionEnded ->
+                    "Ignoring descriptor write request from ${device.address} after session ended"
+                boundViaL2cap ->
+                    "Ignoring descriptor write request from ${device.address} after L2CAP connection was established"
+                currentConnection != null && device.address != currentConnection!!.address ->
+                    "Ignoring descriptor write request from ${device.address} " +
+                        "since we're already connected to ${currentConnection!!.address}"
+                else -> null
+            }
+        }
+        if (rejectReason != null) {
+            Logger.e(TAG, rejectReason)
+            if (responseNeeded) {
+                try {
+                    sendGattResponse(
+                        device,
+                        requestId,
+                        BluetoothGatt.GATT_FAILURE,
+                        null
+                    )
+                } catch (e: SecurityException) {
+                    reportError(e)
+                }
+            }
+            return
+        }
         if (responseNeeded) {
             try {
-                gattServer?.sendResponse(
+                sendGattResponse(
                     device,
                     requestId,
                     BluetoothGatt.GATT_SUCCESS,
-                    0,
                     null
                 )
             } catch (e: SecurityException) {
@@ -469,15 +644,30 @@ internal class GattServer(
     }
 
     override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
-        negotiatedMtu = mtu
-        Logger.d(TAG, "Negotiated MTU $mtu for $${device.address}")
+        val isBoundPeer = synchronized(peerLock) {
+            val peerAddress = device.address
+            if (peerAddress !in mtuByPeerAddress && mtuByPeerAddress.size >= MAX_TRACKED_PEERS) {
+                val firstKey = mtuByPeerAddress.keys.firstOrNull()
+                if (firstKey != null) {
+                    mtuByPeerAddress.remove(firstKey)
+                }
+            }
+            mtuByPeerAddress[peerAddress] = mtu
+            val bound = !sessionEnded && !boundViaL2cap && currentConnection?.address == peerAddress
+            if (bound) {
+                negotiatedMtu = mtu
+                characteristicValueSizeMemoized = 0
+            }
+            bound
+        }
+        Logger.d(TAG, "Negotiated MTU $mtu for ${device.address} (bound=$isBoundPeer)")
     }
 
     private var characteristicValueSizeMemoized = 0
     private val characteristicValueSize: Int
-        get() {
+        get() = synchronized(peerLock) {
             if (characteristicValueSizeMemoized > 0) {
-                return characteristicValueSizeMemoized
+                return@synchronized characteristicValueSizeMemoized
             }
             var mtuSize = negotiatedMtu
             if (mtuSize == 0) {
@@ -485,13 +675,14 @@ internal class GattServer(
                 mtuSize = 23
             }
             characteristicValueSizeMemoized = DataTransportBle.bleCalculateAttributeValueSize(mtuSize)
-            return characteristicValueSizeMemoized
+            characteristicValueSizeMemoized
         }
 
     fun drainWritingQueue() {
         Logger.d(TAG, "drainWritingQueue")
         val chunk = writingQueue.poll() ?: return
-        val server = gattServer ?: run {
+        val server = gattServer
+        if (server == null && notificationSenderForTesting == null) {
             writingQueue.clear()
             return
         }
@@ -502,20 +693,22 @@ internal class GattServer(
             //  underlying BLE subsystem.
             Thread.sleep(1000)
             Logger.d(TAG, "Shutting down GattServer now")
-            try {
-                val connection = currentConnection
-                if (connection != null) {
-                    server.cancelConnection(connection)
+            if (server != null) {
+                try {
+                    val connection = synchronized(peerLock) { currentConnection }
+                    if (connection != null) {
+                        server.cancelConnection(connection)
+                    }
+                    server.close()
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Logger.e(TAG, "Caught Exception while shutting down", e)
                 }
-                server.close()
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Logger.e(TAG, "Caught Exception while shutting down", e)
             }
             gattServer = null
             return
         }
-        val connection = currentConnection ?: run {
+        val connection = synchronized(peerLock) { currentConnection } ?: run {
             writingQueue.clear()
             return
         }
@@ -527,7 +720,9 @@ internal class GattServer(
         Logger.d(TAG, "Sending chunk with ${chunk.size} bytes (last=$isLast)")
         charServer2Client.setValue(chunk)
         try {
-            if (!server.notifyCharacteristicChanged(connection, charServer2Client, false)) {
+            val sent = notificationSenderForTesting?.invoke(connection, charServer2Client, chunk)
+                ?: server!!.notifyCharacteristicChanged(connection, charServer2Client, false)
+            if (!sent) {
                 reportError(
                     IllegalStateException("Error calling notifyCharacteristicsChanged on Server2Client")
                 )
@@ -542,6 +737,16 @@ internal class GattServer(
 
     override fun onNotificationSent(device: BluetoothDevice, status: Int) {
         Logger.d(TAG, "onNotificationSent $status for ${device.address}")
+        val isBoundPeer = synchronized(peerLock) {
+            !sessionEnded && !boundViaL2cap && currentConnection?.address == device.address
+        }
+        if (!isBoundPeer) {
+            Logger.w(
+                TAG,
+                "Ignoring onNotificationSent for ${device.address}; not the active bound GATT peer"
+            )
+            return
+        }
         if (status != BluetoothGatt.GATT_SUCCESS) {
             reportError(Error("Error in onNotificationSent status=$status"))
             return
@@ -625,7 +830,7 @@ internal class GattServer(
 
     fun sendTransportSpecificTermination() {
         val server = gattServer ?: return
-        val connection = currentConnection ?: return
+        val connection = synchronized(peerLock) { currentConnection } ?: return
         val charState = characteristicState ?: return
         val terminationCode = byteArrayOf(0x02.toByte())
         charState.setValue(terminationCode)
@@ -652,5 +857,6 @@ internal class GattServer(
     companion object {
         private const val TAG = "GattServer"
         private const val MAX_GATT_MESSAGE_BYTES = 16 * 1024 * 1024
+        private const val MAX_TRACKED_PEERS = 64
     }
 }
