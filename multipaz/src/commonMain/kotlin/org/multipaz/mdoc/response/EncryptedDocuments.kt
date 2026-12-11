@@ -2,11 +2,13 @@ package org.multipaz.mdoc.response
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
@@ -851,6 +853,122 @@ internal fun validateSdJwtAgainstDocRequest(
     }
 }
 
+internal fun resolveUnambiguousTransactionDocRequestId(
+    transactionId: String,
+    allowedIds: List<Int>,
+    deviceRequest: DeviceRequest,
+    documentTypeRepository: DocumentTypeRepository
+): Int {
+    val matchingIds = deviceRequest.docRequests.indices.filter { id ->
+        deviceRequest.docRequests[id].getTransactionData(documentTypeRepository).any {
+            it.type.identifier == transactionId
+        }
+    }
+    if (matchingIds.isEmpty()) {
+        throw IllegalStateException(
+            "Transaction '$transactionId' was not requested in any DocRequest"
+        )
+    }
+    if (matchingIds.size > 1) {
+        throw IllegalStateException(
+            "Transaction '$transactionId' requested in multiple DocRequests ($matchingIds), " +
+                "but response omitted docRequestId"
+        )
+    }
+    val resolvedId = matchingIds.single()
+    if (resolvedId !in allowedIds) {
+        throw IllegalStateException(
+            "Transaction '$transactionId' resolves to DocRequest $resolvedId which is not in " +
+                "document docRequestIds $allowedIds"
+        )
+    }
+    return resolvedId
+}
+
+internal fun resolveMdocTransactionDocRequestId(
+    transactionItem: DataItem,
+    transactionId: String,
+    allowedIds: List<Int>,
+    deviceRequest: DeviceRequest,
+    documentTypeRepository: DocumentTypeRepository,
+    validateRequested: Boolean = true,
+): Int {
+    val transactionMap = transactionItem as? CborMap
+        ?: throw IllegalStateException("Invalid response item for transaction '$transactionId'")
+    if (!transactionMap.hasKey("docRequestId")) {
+        return resolveUnambiguousTransactionDocRequestId(
+            transactionId = transactionId,
+            allowedIds = allowedIds,
+            deviceRequest = deviceRequest,
+            documentTypeRepository = documentTypeRepository
+        )
+    }
+    val transactionDocRequestId = transactionMap.getOrNull("docRequestId") as? Uint
+        ?: throw IllegalStateException("'docRequestId' is invalid for transaction '$transactionId'")
+    val id = transactionDocRequestId.value.toInt()
+    if (transactionDocRequestId.value != id.toULong() || id !in deviceRequest.docRequests.indices) {
+        throw IllegalStateException("Invalid 'docRequestId' value ${transactionDocRequestId.value}")
+    }
+    if (id !in allowedIds) {
+        throw IllegalStateException(
+            "Signed transaction 'docRequestId' $id is not in document docRequestIds $allowedIds"
+        )
+    }
+    if (validateRequested) {
+        val requestedTxIds = deviceRequest.docRequests[id].getTransactionData(documentTypeRepository)
+            .map { it.type.identifier }
+            .toSet()
+        if (transactionId !in requestedTxIds) {
+            throw IllegalStateException("Transaction '$transactionId' was not requested in DocRequest $id")
+        }
+    }
+    return id
+}
+
+internal fun resolveSdJwtTransactionDocRequestId(
+    transactionResponse: JsonElement,
+    transactionId: String,
+    allowedIds: List<Int>,
+    deviceRequest: DeviceRequest,
+    documentTypeRepository: DocumentTypeRepository,
+    validateRequested: Boolean = true,
+): Int {
+    val transactionObj = transactionResponse as? JsonObject
+        ?: throw IllegalStateException("Invalid response object for transaction '$transactionId'")
+    val docRequestIdElement = transactionObj["doc_request_id"]
+        ?: return resolveUnambiguousTransactionDocRequestId(
+            transactionId = transactionId,
+            allowedIds = allowedIds,
+            deviceRequest = deviceRequest,
+            documentTypeRepository = documentTypeRepository
+        )
+    val transactionDocRequestId = (docRequestIdElement as? JsonPrimitive)
+        ?.takeIf { !it.isString }
+        ?.intOrNull
+        ?: throw IllegalStateException("'doc_request_id' is invalid for transaction '$transactionId'")
+    if (transactionDocRequestId !in deviceRequest.docRequests.indices) {
+        throw IllegalStateException("Invalid 'doc_request_id' value $transactionDocRequestId")
+    }
+    if (transactionDocRequestId !in allowedIds) {
+        throw IllegalStateException(
+            "Signed transaction 'doc_request_id' $transactionDocRequestId is not in " +
+                "document docRequestIds $allowedIds"
+        )
+    }
+    if (validateRequested) {
+        val requestedTxIds = deviceRequest.docRequests[transactionDocRequestId]
+            .getTransactionData(documentTypeRepository)
+            .map { it.type.identifier }
+            .toSet()
+        if (transactionId !in requestedTxIds) {
+            throw IllegalStateException(
+                "Transaction '$transactionId' was not requested in DocRequest $transactionDocRequestId"
+            )
+        }
+    }
+    return transactionDocRequestId
+}
+
 internal fun validateSignedMdocTransactionDocRequestIds(
     document: MdocDocument,
     allowedIds: List<Int>,
@@ -860,25 +978,13 @@ internal fun validateSignedMdocTransactionDocRequestIds(
     val txMap = document.deviceNamespaces.data[ISO_18013_TRANSACTION_DATA_NAMESPACE] ?: return
     for (transactionType in documentTypeRepository.transactionTypes) {
         val transactionItem = txMap[transactionType.identifier] ?: continue
-        val transactionDocRequestId = transactionItem.getOrNull("docRequestId") as? Uint
-            ?: throw IllegalStateException(
-                "'docRequestId' is missing or invalid for transaction '${transactionType.identifier}'"
-            )
-        val id = transactionDocRequestId.value.toInt()
-        if (transactionDocRequestId.value != id.toULong() || id !in deviceRequest.docRequests.indices) {
-            throw IllegalStateException("Invalid 'docRequestId' value ${transactionDocRequestId.value}")
-        }
-        if (id !in allowedIds) {
-            throw IllegalStateException(
-                "Signed transaction 'docRequestId' $id is not in document docRequestIds $allowedIds"
-            )
-        }
-        val requestedTxIds = deviceRequest.docRequests[id].getTransactionData(documentTypeRepository)
-            .map { it.type.identifier }
-            .toSet()
-        if (transactionType.identifier !in requestedTxIds) {
-            throw IllegalStateException("Transaction '${transactionType.identifier}' was not requested in DocRequest $id")
-        }
+        resolveMdocTransactionDocRequestId(
+            transactionItem = transactionItem,
+            transactionId = transactionType.identifier,
+            allowedIds = allowedIds,
+            deviceRequest = deviceRequest,
+            documentTypeRepository = documentTypeRepository
+        )
     }
 }
 
@@ -905,10 +1011,11 @@ internal fun resolveEncryptedMdocTransactions(
         }
         for (tx in requiredTx) {
             val responseItem = returnedTxMap?.get(tx.type.identifier)
-            val signedId = (responseItem?.getOrNull("docRequestId") as? Uint)?.value
+            val signedId = ((responseItem as? CborMap)?.getOrNull("docRequestId") as? Uint)?.value
             if (signedId != null && signedId != reqId.toULong()) {
                 throw IllegalStateException(
-                    "Transaction '${tx.type.identifier}' response docRequestId $signedId does not match DocRequest $reqId"
+                    "Transaction '${tx.type.identifier}' response docRequestId $signedId " +
+                        "does not match DocRequest $reqId"
                 )
             }
             result.add(tx)
@@ -923,31 +1030,15 @@ internal fun validateSignedSdJwtTransactionDocRequestIds(
     deviceRequest: DeviceRequest,
     documentTypeRepository: DocumentTypeRepository
 ) {
-    val sdJwtBody = signedBody
     for (transactionType in documentTypeRepository.transactionTypes) {
-        val transactionResponse = sdJwtBody[transactionType.kbJwtResponseClaimName] ?: continue
-        val transactionDocRequestId =
-            ((transactionResponse as? JsonObject)?.get("doc_request_id") as? JsonPrimitive)?.intOrNull
-                ?: throw IllegalStateException(
-                    "'doc_request_id' is missing or invalid for transaction '${transactionType.identifier}'"
-                )
-        if (transactionDocRequestId !in deviceRequest.docRequests.indices) {
-            throw IllegalStateException("Invalid 'doc_request_id' value $transactionDocRequestId")
-        }
-        if (transactionDocRequestId !in allowedIds) {
-            throw IllegalStateException(
-                "Signed transaction 'doc_request_id' $transactionDocRequestId is not in document docRequestIds $allowedIds"
-            )
-        }
-        val requestedTxIds = deviceRequest.docRequests[transactionDocRequestId]
-            .getTransactionData(documentTypeRepository)
-            .map { it.type.identifier }
-            .toSet()
-        if (transactionType.identifier !in requestedTxIds) {
-            throw IllegalStateException(
-                "Transaction '${transactionType.identifier}' was not requested in DocRequest $transactionDocRequestId"
-            )
-        }
+        val transactionResponse = signedBody[transactionType.kbJwtResponseClaimName] ?: continue
+        resolveSdJwtTransactionDocRequestId(
+            transactionResponse = transactionResponse,
+            transactionId = transactionType.identifier,
+            allowedIds = allowedIds,
+            deviceRequest = deviceRequest,
+            documentTypeRepository = documentTypeRepository
+        )
     }
 }
 
@@ -968,7 +1059,9 @@ internal fun resolveEncryptedSdJwtTransactions(
         }
         for (tx in requiredTx) {
             val signedId = ((signedBody?.get(tx.type.kbJwtResponseClaimName) as? JsonObject)
-                ?.get("doc_request_id") as? JsonPrimitive)?.intOrNull
+                ?.get("doc_request_id") as? JsonPrimitive)
+                ?.takeIf { !it.isString }
+                ?.intOrNull
             if (signedId != null && signedId != reqId) {
                 throw IllegalStateException(
                     "Transaction '${tx.type.identifier}' response doc_request_id $signedId does not match DocRequest $reqId"
