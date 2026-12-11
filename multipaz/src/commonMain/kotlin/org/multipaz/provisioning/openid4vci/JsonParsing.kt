@@ -161,8 +161,9 @@ internal open class JsonParsing(val source: String) {
      * Extracts the claims descriptions from the `claims` array of [element], as defined in Appendix B.2 of
      * OpenID4VCI 1.0.
      *
-     * Only the path and the display properties are kept. Claims descriptions with a malformed path and display
-     * objects which are malformed are skipped, since they only affect how the credential is presented to the user.
+     * The path, the display properties and `mandatory` are kept. Claims descriptions with a malformed path and
+     * display objects which are malformed are skipped, and a `mandatory` value which is not a boolean is taken as
+     * `false`, since they only affect how the credential is presented to the user.
      *
      * @param element the `credential_metadata` object of a credential configuration, or `null`.
      * @return the claims descriptions, or `null` if [element] has no `claims` array.
@@ -203,8 +204,22 @@ internal open class JsonParsing(val source: String) {
                     name = (name as? JsonPrimitive)?.contentOrNull,
                     locale = (locale as? JsonPrimitive)?.contentOrNull
                 )
-            }
+            },
+            mandatory = parseMandatory(claim["mandatory"])
         )
+    }
+
+    // OpenID4VCI 1.0 Appendix B.2: `mandatory` is an optional boolean which defaults to `false`.
+    private fun parseMandatory(value: JsonElement?): Boolean {
+        if (value == null) {
+            return false
+        }
+        val mandatory = (value as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+        if (mandatory == null) {
+            Logger.w(TAG, "$source: ignoring malformed claim mandatory: $value")
+            return false
+        }
+        return mandatory
     }
 
     private fun isOptionalString(value: JsonElement?): Boolean =
