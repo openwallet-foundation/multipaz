@@ -21,17 +21,23 @@ import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.tools.frontend.mainScope
 import org.multipaz.tools.frontend.renderSdJwtDetails
 import org.multipaz.tools.frontend.verifier.LiveRevocationCheckState
+import org.multipaz.tools.frontend.verifier.RevocationArtifactReference
 import org.multipaz.tools.frontend.verifier.VerifierColors
 import org.multipaz.tools.frontend.verifier.VerifierRuntime
 import org.multipaz.tools.frontend.verifier.badgeChip
+import org.multipaz.tools.frontend.verifier.collectRevocationArtifactsForDisplay
 import org.multipaz.tools.frontend.verifier.decodeSafeRasterImageDataUri
 import org.multipaz.tools.frontend.verifier.detectImageMime
 import org.multipaz.tools.frontend.verifier.extractTrustedIssuerAggregationUri
 import org.multipaz.tools.frontend.verifier.formatInstant
 import org.multipaz.tools.frontend.verifier.openExternalVerifierTool
 import org.multipaz.tools.frontend.verifier.renderCertChainSection
+import org.multipaz.tools.frontend.verifier.renderRevocationArtifactsDiagnosticSection
+import org.multipaz.tools.frontend.verifier.renderRevocationArtifactsRawSection
 import org.multipaz.tools.frontend.verifier.renderRevocationStatusSection
 import org.multipaz.tools.frontend.verifier.renderTrustBadge
+import org.multipaz.tools.frontend.verifier.revocationStatusEmbeddedCert
+import org.multipaz.tools.frontend.verifier.revocationStatusUri
 import org.multipaz.trustmanagement.TrustResult
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64
@@ -250,23 +256,34 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                     throw e
                 } catch (e: Throwable) {
                     if (!isActive || revGenRef.current != gen) return@launch
+                    val captured = rt.collectCapturedArtifacts(
+                        revocationStatus = rs,
+                        issuerAggregationUri = issuerAggUri,
+                    )
                     revocationStates = revocationStates + (
                         cardKey to LiveRevocationCheckState(
                             isLoading = false,
                             checkedAt = Clock.System.now(),
                             issuerAggregationUri = issuerAggUri,
                             errorMessage = e.message ?: e.toString(),
+                            fetchedArtifacts = captured,
                         )
                     )
                     return@forEachIndexed
                 }
                 if (!isActive || revGenRef.current != gen) return@launch
+                val captured = rt.collectCapturedArtifacts(
+                    revocationStatus = rs,
+                    issuerAggregationUri = issuerAggUri,
+                    checkResult = checkRes,
+                )
                 revocationStates = revocationStates + (
                     cardKey to LiveRevocationCheckState(
                         isLoading = false,
                         result = checkRes,
                         checkedAt = Clock.System.now(),
                         issuerAggregationUri = issuerAggUri,
+                        fetchedArtifacts = captured,
                     )
                 )
             }
@@ -324,12 +341,18 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
             } catch (e: Throwable) {
                 if (revGenRef.current == gen) {
                     val cur = revocationStates[cardKey] ?: prev
+                    val captured = rt.collectCapturedArtifacts(
+                        revocationStatus = revStatus,
+                        issuerAggregationUri = issuerAggUri,
+                        prevState = cur,
+                    )
                     revocationStates = revocationStates + (
                         cardKey to cur.copy(
                             isLoading = false,
                             checkedAt = Clock.System.now(),
                             issuerAggregationUri = issuerAggUri,
                             errorMessage = e.message ?: e.toString(),
+                            fetchedArtifacts = captured,
                         )
                     )
                 }
@@ -337,6 +360,12 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
             }
             if (revGenRef.current == gen) {
                 val cur = revocationStates[cardKey] ?: prev
+                val captured = rt.collectCapturedArtifacts(
+                    revocationStatus = revStatus,
+                    issuerAggregationUri = issuerAggUri,
+                    prevState = cur,
+                    checkResult = checkRes,
+                )
                 revocationStates = revocationStates + (
                     cardKey to cur.copy(
                         isLoading = false,
@@ -344,6 +373,7 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                         checkedAt = Clock.System.now(),
                         issuerAggregationUri = issuerAggUri,
                         errorMessage = null,
+                        fetchedArtifacts = captured,
                     )
                 )
             }
@@ -374,10 +404,16 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
             )
             if (revGenRef.current == gen) {
                 val cur = revocationStates[cardKey] ?: prev
+                val captured = rt.collectCapturedArtifacts(
+                    issuerAggregationUri = aggregationUri,
+                    prevState = cur,
+                    aggregationResult = aggRes,
+                )
                 revocationStates = revocationStates + (
                     cardKey to cur.copy(
                         aggregationPrefetching = false,
                         aggregationResult = aggRes,
+                        fetchedArtifacts = captured,
                     )
                 )
             }
@@ -874,7 +910,11 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                                     cursor = Cursor.pointer
                                 }
                                 onClick = {
-                                    window.navigator.clipboard.writeText(value)
+                                    try {
+                                        window.navigator.clipboard.writeText(value)
+                                    } catch (_: Throwable) {
+                                        // Headless DOM environments without Clipboard API ignore copy failures.
+                                    }
                                     copiedKey = keyId
                                     window.setTimeout({ copiedKey = null }, 1500)
                                 }
@@ -948,6 +988,51 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                         )
                     }
                 }
+                val revReferences = result.verifiedPresentations.mapIndexedNotNull { idx, credRes ->
+                    val vp = credRes.presentation
+                    val rs = vp.revocationStatus
+                    val cardKey = "$idx-${credRes.credentialQueryId}"
+                    val state = revocationStates[cardKey]
+                    if (rs != null || state != null) {
+                        val docTitle = when (vp) {
+                            is MdocVerifiedPresentation -> vp.docType
+                            is JsonVerifiedPresentation -> vp.vct
+                        }
+                        RevocationArtifactReference(
+                            sourceLabel = "Credential #${idx + 1} ($docTitle)",
+                            statusUri = revocationStatusUri(rs),
+                            aggregationUri = state?.result?.aggregationUri ?: state?.issuerAggregationUri,
+                            prefetchedListUris = state?.aggregationResult?.listUris.orEmpty(),
+                            embeddedCertificate = revocationStatusEmbeddedCert(rs),
+                            liveState = state,
+                        )
+                    } else {
+                        null
+                    }
+                }
+                val revCollection = collectRevocationArtifactsForDisplay(
+                    references = revReferences,
+                    store = props.runtime?.revocationArtifactStore,
+                )
+                renderRevocationArtifactsDiagnosticSection(
+                    collection = revCollection,
+                    onOpenX509Inspector = props.onOpenX509Inspector,
+                )
+                renderRevocationArtifactsRawSection(
+                    collection = revCollection,
+                    copiedKey = copiedKey,
+                    onCopy = { keyId, value ->
+                        try {
+                            window.navigator.clipboard.writeText(value)
+                        } catch (_: Throwable) {
+                            // Headless DOM environments without Clipboard API ignore copy failures.
+                        }
+                        copiedKey = keyId
+                        window.setTimeout({ copiedKey = null }, 1500)
+                    },
+                    onOpenInspector = { path -> openExternalVerifierTool(path) },
+                    onOpenX509Inspector = props.onOpenX509Inspector,
+                )
             }
         }
     }

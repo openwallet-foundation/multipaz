@@ -59,7 +59,9 @@ import org.multipaz.mdoc.vical.SignedVical
 import org.multipaz.mdoc.vical.Vical
 import org.multipaz.mdoc.vical.VicalCertificateInfo
 import org.multipaz.request.MdocRequestedClaim
+import org.multipaz.revocation.IdentifierList
 import org.multipaz.revocation.RevocationStatus
+import org.multipaz.revocation.StatusList
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.SecureAreaRepository
@@ -89,6 +91,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -2082,6 +2085,548 @@ class Iso180135VerifierUiTest {
         } finally {
             resultRoot.unmount()
             resultContainer.remove()
+        }
+    }
+
+    @Test
+    fun testResultViewerPanelDisplaysCapturedRevocationArtifactsAndEmbeddedCert() = runTest {
+        val now = kotlin.time.Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val certFrom = now - 2.days
+        val certUntil = now + 30.days
+        val docTypeRepo = createVerifierDocTypeRepository()
+        val rt = VerifierRuntime.initialize()
+        rt.clearRevocationCache()
+
+        val iacaPriv = Crypto.createEcPrivateKey(EcCurve.P256)
+        val iacaCert = MdocUtil.generateIacaCertificate(
+            iacaKey = AsymmetricKey.AnonymousExplicit(iacaPriv),
+            subject = X500Name.fromName("C=US,CN=ISO Artifact Test IACA"),
+            serial = ASN1Integer(991),
+            validFrom = certFrom,
+            validUntil = certUntil,
+            revocationAggregationUri = "https://issuer.example/agg",
+        )
+        val dsPriv = Crypto.createEcPrivateKey(EcCurve.P256)
+        val dsCert = MdocUtil.generateDsCertificate(
+            iacaKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(iacaCert)), iacaPriv),
+            dsKey = dsPriv.publicKey,
+            subject = X500Name.fromName("C=US,CN=ISO Artifact Test DS"),
+            serial = ASN1Integer(992),
+            validFrom = certFrom,
+            validUntil = certUntil,
+        )
+        val dsKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(dsCert, iacaCert)), dsPriv)
+
+        val storage = EphemeralStorage()
+        val secureArea = SoftwareSecureArea.create(storage)
+        val secureAreaRepo = SecureAreaRepository.Builder().add(secureArea).build()
+        val docStore = buildDocumentStore(storage = storage, secureAreaRepository = secureAreaRepo) {}
+        val storeDoc = docStore.createDocument()
+        val issuerNs = buildIssuerNamespaces(randomProvider = Random(11)) {
+            addNamespace(DrivingLicense.MDL_NAMESPACE) {
+                addDataElement("given_name", Tstr("Alice"))
+            }
+        }
+        val mdlCred = KeyBoundMdocCredential.create(
+            document = storeDoc,
+            asReplacementForIdentifier = null,
+            domain = "iso_artifact_test",
+            secureArea = secureArea,
+            docType = DrivingLicense.MDL_DOCTYPE,
+            createKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256),
+        )
+        val revokedId = ByteString(byteArrayOf(0x11, 0x22, 0x33, 0x44))
+        val idListUri = "https://issuer.example/idlist/artifact.cwt"
+        val jwtStatusUri = "https://issuer.example/status/artifact.jwt"
+        val oversizedStatusUri = "https://issuer.example/status/oversized.cwt"
+        val aggUri = "https://issuer.example/agg"
+
+        val idListBytes = IdentifierList(
+            identifiers = setOf(revokedId),
+            creationTime = now - 1.days,
+            expirationTime = now + 2.days,
+            aggregationUri = aggUri,
+        ).serializeAsCwt(dsKey, idListUri)
+        val jwtStatusBytes = StatusList.Builder(2).apply {
+            addStatus(0, 1)
+        }.build().compress(aggregationUri = aggUri).serializeAsJwt(dsKey, jwtStatusUri).encodeToByteArray()
+        val manifestBytes = """{"status_lists":["$idListUri","$jwtStatusUri"]}""".encodeToByteArray()
+        val oversizedCwtBytes = ByteArray(MAX_REVOCATION_HASH_LINK_BYTES + 256) { 0xA5.toByte() }
+
+        val mso1 = MobileSecurityObject(
+            version = "1.0",
+            docType = DrivingLicense.MDL_DOCTYPE,
+            signedAt = certFrom,
+            validFrom = certFrom,
+            validUntil = certUntil,
+            expectedUpdate = certUntil,
+            digestAlgorithm = Algorithm.SHA256,
+            valueDigests = issuerNs.getValueDigests(Algorithm.SHA256),
+            deviceKey = mdlCred.getAttestation().publicKey,
+            revocationStatus = RevocationStatus.IdentifierList(
+                id = revokedId,
+                uri = idListUri,
+                certificate = dsCert,
+            ),
+        )
+        val taggedMso1 = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso1.toDataItem()))))
+        val issuerAuth1 = Cbor.encode(
+            Cose.coseSign1Sign(
+                signingKey = dsKey,
+                message = taggedMso1,
+                includeMessageInPayload = true,
+                protectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                ),
+                unprotectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to dsKey.certChain.toCoseX5Chain(),
+                ),
+            ).toDataItem()
+        )
+        mdlCred.certify(
+            ByteString(
+                Cbor.encode(
+                    buildCborMap {
+                        put("nameSpaces", issuerNs.toDataItem())
+                        put("issuerAuth", RawCbor(issuerAuth1))
+                    }
+                )
+            )
+        )
+
+        val storeDoc2 = docStore.createDocument()
+        val mdlCred2 = KeyBoundMdocCredential.create(
+            document = storeDoc2,
+            asReplacementForIdentifier = null,
+            domain = "iso_artifact_test_2",
+            secureArea = secureArea,
+            docType = DrivingLicense.MDL_DOCTYPE,
+            createKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256),
+        )
+        val mso2 = MobileSecurityObject(
+            version = "1.0",
+            docType = DrivingLicense.MDL_DOCTYPE,
+            signedAt = certFrom,
+            validFrom = certFrom,
+            validUntil = certUntil,
+            expectedUpdate = certUntil,
+            digestAlgorithm = Algorithm.SHA256,
+            valueDigests = issuerNs.getValueDigests(Algorithm.SHA256),
+            deviceKey = mdlCred2.getAttestation().publicKey,
+            revocationStatus = RevocationStatus.StatusList(
+                idx = 1,
+                uri = oversizedStatusUri,
+                certificate = null,
+            ),
+        )
+        val taggedMso2 = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso2.toDataItem()))))
+        val issuerAuth2 = Cbor.encode(
+            Cose.coseSign1Sign(
+                signingKey = dsKey,
+                message = taggedMso2,
+                includeMessageInPayload = true,
+                protectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                ),
+                unprotectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to dsKey.certChain.toCoseX5Chain(),
+                ),
+            ).toDataItem()
+        )
+        mdlCred2.certify(
+            ByteString(
+                Cbor.encode(
+                    buildCborMap {
+                        put("nameSpaces", issuerNs.toDataItem())
+                        put("issuerAuth", RawCbor(issuerAuth2))
+                    }
+                )
+            )
+        )
+
+        val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(Simple.NULL) }
+        val presentedMdoc1 = MdocDocument.fromPresentment(
+            sessionTranscript = st,
+            eReaderKey = null,
+            credential = mdlCred,
+            requestedClaims = listOf(
+                MdocRequestedClaim(
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    namespaceName = DrivingLicense.MDL_NAMESPACE,
+                    dataElementName = "given_name",
+                    intentToRetain = false,
+                )
+            ),
+            docRequestIds = listOf(0),
+        )
+        val presentedMdoc2 = MdocDocument.fromPresentment(
+            sessionTranscript = st,
+            eReaderKey = null,
+            credential = mdlCred2,
+            requestedClaims = listOf(
+                MdocRequestedClaim(
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    namespaceName = DrivingLicense.MDL_NAMESPACE,
+                    dataElementName = "given_name",
+                    intentToRetain = false,
+                )
+            ),
+            docRequestIds = listOf(1),
+        )
+        val transcriptBytes = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(st))))
+        val transcriptHashB64 = Crypto.digest(Algorithm.SHA256, transcriptBytes).toBase64Url()
+        val sdJwtHolderPriv = Crypto.createEcPrivateKey(EcCurve.P256)
+        val issuedSdJwt = SdJwt.create(
+            issuerKey = dsKey,
+            kbKey = sdJwtHolderPriv.publicKey,
+            claims = buildJsonObject { put("given_name", "Alice") },
+            nonSdClaims = buildJsonObject {
+                put("iss", "https://issuer.example")
+                put("vct", EUPersonalID.EUPID_VCT)
+                put("nbf", certFrom.epochSeconds)
+                put(
+                    "status",
+                    buildJsonObject {
+                        put(
+                            "status_list",
+                            buildJsonObject {
+                                put("idx", 0)
+                                put("uri", jwtStatusUri)
+                            },
+                        )
+                    },
+                )
+            },
+            creationTime = now - 1.days,
+            expiresIn = 10.days,
+        ).present(
+            signingKey = AsymmetricKey.anonymous(sdJwtHolderPriv, Algorithm.ESP256),
+            nonce = transcriptHashB64,
+            audience = transcriptHashB64,
+            creationTime = now,
+        )
+        val compressedSdJwt = ByteString(issuedSdJwt.compactSerialization.encodeToByteArray().zlibDeflate())
+        val devResp = buildDeviceResponse(sessionTranscript = st, status = DeviceResponse.STATUS_OK) {
+            addDocument(presentedMdoc1)
+            addDocument(presentedMdoc2)
+            addOtherDocument(OtherDocument("dc+sd-jwt", compressedSdJwt, docRequestIds = listOf(2)))
+        }.apply {
+            verify(sessionTranscript = st, atTime = now)
+        }
+
+        // Seed captured artifacts directly in VerifierRuntime's RevocationArtifactStore
+        rt.builtInTrustManager.setEntries(
+            listOf(
+                TrustEntryX509Cert(
+                    identifier = "artifact-test-iaca",
+                    metadata = TrustMetadata(displayName = "Artifact Test IACA"),
+                    certificate = iacaCert,
+                )
+            )
+        )
+        rt.revocationArtifactStore.record(
+            uri = idListUri,
+            acceptHeader = "application/identifierlist+cwt",
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/identifierlist+cwt"),
+            decodedBody = idListBytes,
+        )
+        rt.revocationArtifactStore.record(
+            uri = jwtStatusUri,
+            acceptHeader = "application/statuslist+jwt",
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/statuslist+jwt"),
+            decodedBody = jwtStatusBytes,
+        )
+        rt.revocationArtifactStore.record(
+            uri = aggUri,
+            acceptHeader = "application/json",
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/json"),
+            decodedBody = manifestBytes,
+        )
+        rt.revocationArtifactStore.record(
+            uri = oversizedStatusUri,
+            acceptHeader = "application/statuslist+cwt",
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/statuslist+cwt"),
+            decodedBody = oversizedCwtBytes,
+        )
+
+        val openedPaths = mutableListOf<String>()
+        val openedX509Pems = mutableListOf<String>()
+        val container = document.createElement("div")
+        document.body!!.appendChild(container)
+        val root = createRoot(container.unsafeCast<Element>())
+        try {
+            root.render(
+                ResultViewerPanel.create {
+                    this.result = VerifierResponseResult(
+                        transport = VerifierTransport.ANNEX_C,
+                        timestampEpochMs = now.toEpochMilliseconds(),
+                        title = "Artifact Viewer Test",
+                        deviceResponse = devResp,
+                        deviceRequest = null,
+                        sessionTranscript = st,
+                        docEncryptionKeys = emptyMap(),
+                        verificationError = "",
+                        transportError = "",
+                        rawRequestHex = "",
+                        rawResponseHex = "",
+                        rawSessionTranscriptHex = "",
+                        rawEncryptionInfoHex = "",
+                        rawW3cJson = "",
+                        readerEngagementUri = "",
+                        verificationStatus = "verified",
+                    )
+                    this.docTypeRepo = docTypeRepo
+                    this.runtime = rt
+                    this.trustEntriesVersion = 1
+                    this.hasTrustedIssuers = true
+                    this.onOpenTrustedIssuers = {}
+                    this.onOpenInParser = { openedPaths += it }
+                    this.onOpenX509Inspector = { openedX509Pems += it }
+                    this.onBackToConfigure = {}
+                }
+            )
+
+            // Wait for trust evaluation & auto revocation attempts to settle
+            repeat(30) {
+                awaitBrowserTick(50)
+                if (container.textContent.orEmpty().contains("Alice")) return@repeat
+            }
+
+            // Verify "Raw CBOR / CDN" renders decoded revocation artifacts + signer /x509
+            val rawTabBtn = findButton(container) { it.textContent?.trim() == "Raw CBOR / CDN" }
+            assertNotNull(rawTabBtn)
+            rawTabBtn.click()
+            repeat(20) {
+                awaitBrowserTick(50)
+                if (container.textContent.orEmpty().contains("Revocation Artifacts Decoded")) return@repeat
+            }
+            val rawTabText = container.textContent.orEmpty()
+            assertTrue(rawTabText.contains("Revocation Artifacts Decoded"), "Got: $rawTabText")
+            assertTrue(rawTabText.contains("identifier_list: 1 revoked identifier(s)"))
+            assertTrue(rawTabText.contains("# CWT Claims Payload (decoded)"))
+            assertTrue(rawTabText.contains("// JWT Claims Payload"))
+            assertTrue(rawTabText.contains("Advertised lists: 2"))
+            assertTrue(rawTabText.contains("Embedded Status Signing Certificate"))
+            assertTrue(rawTabText.contains("Revocation Token Signer Certificate Chain"))
+            val inspectX509Btn = findButton(container) { it.textContent?.trim() == "Inspect /x509" }
+            assertNotNull(inspectX509Btn)
+            inspectX509Btn.click()
+            assertTrue(openedX509Pems.isNotEmpty(), "Expected /x509 inspector callback when clicking Inspect /x509")
+            assertNull(container.querySelector("a"), "Must not render untrusted <a> links in Raw CBOR / CDN")
+
+            // Verify "Hex & Artifacts" renders raw payloads, Copy, /cbor#, /sdjwt#, and >64 KiB guard
+            val artifactsTabBtn = findButton(container) { it.textContent?.trim() == "Hex & Artifacts" }
+            assertNotNull(artifactsTabBtn)
+            artifactsTabBtn.click()
+            repeat(20) {
+                awaitBrowserTick(50)
+                if (container.textContent.orEmpty().contains("Revocation Raw Artifacts")) return@repeat
+            }
+            val artifactsText = container.textContent.orEmpty()
+            assertTrue(artifactsText.contains("Revocation Raw Artifacts"), "Got: $artifactsText")
+            assertTrue(artifactsText.contains(idListBytes.toHex()))
+            assertTrue(artifactsText.contains(jwtStatusBytes.decodeToString().trim()))
+            assertTrue(artifactsText.contains("Too large for URL hash inspector (> 64 KiB)"))
+
+            val cborBtns = mutableListOf<org.w3c.dom.HTMLButtonElement>()
+            val allBtns = container.querySelectorAll("button")
+            for (i in 0 until allBtns.length) {
+                val btn = allBtns.item(i) as? org.w3c.dom.HTMLButtonElement ?: continue
+                if (btn.textContent?.trim() == "Open in CBOR Decoder ↗") cborBtns += btn
+            }
+            assertEquals(1, cborBtns.size, "Oversized >64 KiB CWT must not get /cbor# link; only the small CWT should")
+            cborBtns.single().click()
+            assertTrue(openedPaths.any { it == "/cbor#${idListBytes.toHex()}" }, "Expected /cbor# path, got: $openedPaths")
+
+            val jwtBtn = findButton(container) { it.textContent?.trim() == "Open in JWT / SD-JWT Inspector ↗" }
+            assertNotNull(jwtBtn)
+            jwtBtn.click()
+            assertTrue(
+                openedPaths.any { it.startsWith("/sdjwt#") && it.contains(jwtStatusBytes.decodeToString().trim()) },
+                "Expected /sdjwt# path, got: $openedPaths",
+            )
+
+            val signerBtn = findButton(container) { it.textContent?.trim() == "Inspect Signer /x509" }
+            assertNotNull(signerBtn)
+            val prevCount = openedX509Pems.size
+            signerBtn.click()
+            assertEquals(prevCount + 1, openedX509Pems.size)
+
+            val copyBtn = findButton(container) { it.textContent?.trim() == "Copy" }
+            assertNotNull(copyBtn)
+            copyBtn.click()
+            awaitBrowserTick(50)
+            assertNotNull(findButton(container) { it.textContent?.trim() == "Copied!" })
+        } finally {
+            rt.clearRevocationCache()
+            root.unmount()
+            container.remove()
+        }
+    }
+
+    @Test
+    fun testRequestWorkbenchPurposeHintsUiAndSummary() = runTest {
+        val docTypeRepo = createVerifierDocTypeRepository()
+        val initialCfg = DeviceRequestConfig(
+            title = "Purpose Hints UI Test",
+            versionMode = "1.1",
+            docRequests = listOf(
+                DocRequestConfig(
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    namespaces = listOf(
+                        NamespaceConfig(
+                            name = DrivingLicense.MDL_NAMESPACE,
+                            elements = listOf(DataElementConfig("family_name", false)),
+                        )
+                    ),
+                )
+            ),
+            deviceRequestInfoEnabled = true,
+            useCases = listOf(
+                UseCaseConfig(
+                    mandatory = true,
+                    documentSets = listOf(DocumentSetConfig(listOf(0))),
+                    purposeHints = emptyList(),
+                )
+            ),
+            readerAuthAllKeyRefs = emptyList(),
+        )
+        var latestConfig = initialCfg
+
+        val container = document.createElement("div")
+        document.body!!.appendChild(container)
+        val root = createRoot(container.unsafeCast<Element>())
+        try {
+            val harness = FC<Props> {
+                var cfg by useState(initialCfg)
+                RequestWorkbenchStep {
+                    this.config = cfg
+                    this.docTypeRepo = docTypeRepo
+                    this.longfellowCircuits = emptyList()
+                    this.poolStatuses = emptyList()
+                    this.importedKeys = emptyList()
+                    this.ephemeralKeys = emptyList()
+                    this.trustedAuthorityOptions = emptyList()
+                    this.previewDeviceRequest = null
+                    this.onChangeConfig = { next ->
+                        latestConfig = next
+                        cfg = next
+                    }
+                    this.onBackToSelect = {}
+                    this.onOpenKeysModal = {}
+                    this.onOpenTrustedIssuers = null
+                    this.onImportDeviceRequest = null
+                }
+                RequestPreviewPanel {
+                    this.config = cfg
+                    this.transport = VerifierTransport.ANNEX_C
+                    this.origin = "https://verifier.example"
+                    this.nonceHex = "00".repeat(32)
+                    this.hpkePrivateKey = null
+                    this.annexAScheme = "mdoc://"
+                    this.bleMaxWriteSize = 512
+                    this.sessionEncryptionCurve = EcCurve.P256
+                    this.previewDeviceRequest = null
+                    this.previewW3cJson = ""
+                    this.previewDevReqHex = ""
+                    this.previewReaderEngagement = null
+                    this.previewReaderEngagementHex = ""
+                    this.previewVersion = "1.1"
+                    this.previewSignatures = emptyList()
+                    this.previewPlaceholderUsed = false
+                    this.buildError = ""
+                    this.isInvoking = false
+                    this.invokeError = ""
+                    this.onChangeTransport = {}
+                    this.onChangeOrigin = {}
+                    this.onChangeNonceHex = {}
+                    this.onRegenerateNonce = {}
+                    this.onRegenerateHpkeKey = {}
+                    this.onChangeAnnexAScheme = {}
+                    this.onChangeBleMaxWriteSize = {}
+                    this.onChangeSessionEncryptionCurve = {}
+                    this.onInvokeAnnexC = {}
+                    this.onInvokeAnnexA = {}
+                    this.onInvokeProximityBle = {}
+                    this.onInvokeProximityBleDeviceQr = {}
+                    this.onManualDecryptAnnexC = {}
+                    this.onShareTemplate = {}
+                    this.onOpenTrustedIssuers = null
+                    this.onOpenInParser = {}
+                }
+            }
+
+            root.render(harness.create())
+            repeat(20) {
+                awaitBrowserTick(50)
+                if (findButton(container) { it.textContent.orEmpty().contains("Configure UseCases") } != null) {
+                    return@repeat
+                }
+            }
+            val ucToggle = findButton(container) { it.textContent.orEmpty().contains("Configure UseCases") }
+            assertNotNull(ucToggle, "Expected 'Configure UseCases & otherInfo ▼' button")
+            ucToggle.click()
+            awaitBrowserTick(50)
+
+            val drivingBtn = findButton(container) { it.textContent?.trim() == "Driving Privileges (2)" }
+            assertNotNull(drivingBtn, "Expected 'Driving Privileges (2)' preset button")
+            drivingBtn.click()
+            awaitBrowserTick(50)
+            awaitBrowserTick(50)
+
+            assertEquals(
+                listOf(PurposeHintConfig(ISO_18013_PURPOSE_CONTROLLER_ID, 2)),
+                latestConfig.useCases.single().purposeHints,
+            )
+            assertTrue(container.textContent.orEmpty().contains("Driving Privileges (org.iso.jtc1.sc17:2)"))
+
+            // Switch to Summary tab in RequestPreviewPanel and verify Purpose Hints row updates
+            val summaryTab = findButton(container) { it.textContent?.trim() == "Summary" }
+            assertNotNull(summaryTab)
+            summaryTab.click()
+            awaitBrowserTick(50)
+            assertTrue(
+                container.textContent.orEmpty().contains("Purpose Hints") &&
+                    container.textContent.orEmpty().contains("Driving Privileges (org.iso.jtc1.sc17:2)"),
+            )
+
+            // Add custom purpose hint row and test duplicate controller ID warning
+            val addCustomBtn = findButton(container) { it.textContent?.trim() == "+ Add Custom Purpose Hint" }
+            assertNotNull(addCustomBtn)
+            addCustomBtn.click()
+            awaitBrowserTick(50)
+
+            val controllerInputs = mutableListOf<org.w3c.dom.HTMLInputElement>()
+            val allInputs = container.querySelectorAll("input")
+            for (i in 0 until allInputs.length) {
+                val inp = allInputs.item(i) as? org.w3c.dom.HTMLInputElement ?: continue
+                if (inp.placeholder == "Controller ID (e.g. org.iso.jtc1.sc17)") controllerInputs += inp
+            }
+            assertEquals(2, controllerInputs.size)
+            setControlledInput(controllerInputs[1], "com.example.custom")
+            awaitBrowserTick(50)
+
+            val codeInputs = mutableListOf<org.w3c.dom.HTMLInputElement>()
+            val refreshedInputs = container.querySelectorAll("input")
+            for (i in 0 until refreshedInputs.length) {
+                val inp = refreshedInputs.item(i) as? org.w3c.dom.HTMLInputElement ?: continue
+                if (inp.placeholder == "Code") codeInputs += inp
+            }
+            assertEquals(2, codeInputs.size)
+            setControlledInput(codeInputs[1], "7")
+            awaitBrowserTick(50)
+            assertTrue(
+                latestConfig.useCases.single().purposeHints.contains(PurposeHintConfig("com.example.custom", 7)),
+                "Got hints: ${latestConfig.useCases.single().purposeHints}",
+            )
+
+            // Enter duplicate controller ID -> warning banner must appear
+            setControlledInput(controllerInputs[1], "org.iso.jtc1.sc17")
+            awaitBrowserTick(50)
+            assertTrue(container.textContent.orEmpty().contains("Duplicate controller ID(s): org.iso.jtc1.sc17"))
+        } finally {
+            root.unmount()
+            container.remove()
         }
     }
 }

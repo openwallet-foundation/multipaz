@@ -115,9 +115,10 @@ class VerifierRuntime private constructor(
     private val serverRootCerts: MutableMap<String, X509Cert>,
 ) {
     private val previewCache = mutableMapOf<String, CertifiedKey>()
+    internal val revocationArtifactStore = RevocationArtifactStore()
     val revocationChecker: CachingRevocationChecker = CachingRevocationChecker(
         storage = storage,
-        httpClient = HttpClient(RevocationProxyHttpClientEngine()),
+        httpClient = HttpClient(RevocationProxyHttpClientEngine(artifactStore = revocationArtifactStore)),
     )
 
     companion object {
@@ -580,8 +581,33 @@ class VerifierRuntime private constructor(
         )
     }
 
+    internal fun getRevocationArtifacts(uris: Collection<String>): Map<String, RevocationFetchedArtifact> =
+        revocationArtifactStore.getAll(uris)
+
+    internal fun collectCapturedArtifacts(
+        revocationStatus: RevocationStatus? = null,
+        issuerAggregationUri: String? = null,
+        prevState: LiveRevocationCheckState? = null,
+        checkResult: RevocationCheckResult? = null,
+        aggregationResult: RevocationAggregationResult? = null,
+    ): Map<String, RevocationFetchedArtifact> {
+        val uris = buildSet {
+            revocationStatusUri(revocationStatus)?.let { add(it) }
+            issuerAggregationUri?.takeIf { it.isNotBlank() }?.let { add(it) }
+            checkResult?.aggregationUri?.takeIf { it.isNotBlank() }?.let { add(it) }
+            prevState?.issuerAggregationUri?.takeIf { it.isNotBlank() }?.let { add(it) }
+            prevState?.result?.aggregationUri?.takeIf { it.isNotBlank() }?.let { add(it) }
+            prevState?.aggregationResult?.aggregationUri?.takeIf { it.isNotBlank() }?.let { add(it) }
+            prevState?.aggregationResult?.listUris?.forEach { add(it) }
+            aggregationResult?.aggregationUri?.takeIf { it.isNotBlank() }?.let { add(it) }
+            aggregationResult?.listUris?.forEach { add(it) }
+        }
+        return prevState?.fetchedArtifacts.orEmpty() + getRevocationArtifacts(uris)
+    }
+
     suspend fun clearRevocationCache() {
         revocationChecker.clearCache()
+        revocationArtifactStore.clear()
     }
 
     suspend fun getPoolStatuses(

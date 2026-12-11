@@ -15,6 +15,7 @@ import kotlinx.datetime.toLocalDateTime
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.revocation.RevocationCheckState
 import org.multipaz.revocation.RevocationStatus
+import org.multipaz.tools.frontend.CborDiagnosticViewer
 import org.multipaz.trustmanagement.TrustResult
 import org.multipaz.util.fromBase64
 import org.multipaz.util.fromBase64Url
@@ -24,12 +25,15 @@ import org.multipaz.util.toHex
 import react.ChildrenBuilder
 import react.dom.html.ReactHTML.button
 import react.dom.html.ReactHTML.div
+import react.dom.html.ReactHTML.h4
 import react.dom.html.ReactHTML.input
 import react.dom.html.ReactHTML.label
 import react.dom.html.ReactHTML.option
+import react.dom.html.ReactHTML.pre
 import react.dom.html.ReactHTML.select
 import react.dom.html.ReactHTML.span
 import web.cssom.AlignItems
+import web.cssom.Auto
 import web.cssom.Border
 import web.cssom.Color
 import web.cssom.Cursor
@@ -43,6 +47,7 @@ import web.cssom.LineStyle
 import web.cssom.None
 import web.cssom.Padding
 import web.cssom.TextAlign
+import web.cssom.WhiteSpace
 import web.cssom.WordBreak
 import web.cssom.number
 import web.cssom.pct
@@ -1127,4 +1132,387 @@ internal fun <T> List<T>.swapped(indexA: Int, indexB: Int): List<T> {
     copy[indexA] = copy[indexB]
     copy[indexB] = tmp
     return copy
+}
+
+private fun revocationArtifactHttpBadge(artifact: RevocationFetchedArtifact): Triple<String, String, String>? {
+    if (artifact.kind == RevocationArtifactKind.EMBEDDED_CERTIFICATE) {
+        return null
+    }
+    return when {
+        artifact.wasNotModified -> Triple("HTTP 304 (Cached)", "#1e3a8a", "#93c5fd")
+        artifact.statusCode in 200..299 -> Triple("HTTP ${artifact.statusCode}", "#064e3b", VerifierColors.EMERALD_400)
+        else -> Triple("HTTP ${artifact.statusCode}", "#7f1d1d", "#fecaca")
+    }
+}
+
+private fun ChildrenBuilder.renderUncapturedRevocationNotices(
+    notices: List<RevocationMissingUriNotice>,
+    keyPrefix: String,
+) {
+    notices.forEachIndexed { idx, notice ->
+        div {
+            key = "$keyPrefix-$idx-${notice.uri}"
+            css {
+                background = Color(VerifierColors.SLATE_950)
+                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
+                borderRadius = 8.px
+                padding = 10.px
+                display = Display.flex
+                flexDirection = FlexDirection.column
+                gap = 4.px
+            }
+            div {
+                css { fontSize = 11.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_300); wordBreak = WordBreak.breakAll }
+                +"Revocation URI: ${notice.uri}"
+            }
+            div {
+                css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                +"Referenced by: ${notice.referencedBy.joinToString(", ")}"
+            }
+            div {
+                css { fontSize = 11.px; color = Color(VerifierColors.AMBER_400) }
+                +notice.reason
+            }
+        }
+    }
+}
+
+/**
+ * Renders decoded CBOR / JWT / JSON diagnostics and signer certificate links for revocation
+ * artifacts inside Raw CBOR / CDN and OpenID4VP Raw Response & Artifacts views.
+ */
+internal fun ChildrenBuilder.renderRevocationArtifactsDiagnosticSection(
+    collection: RevocationDisplayCollection,
+    onOpenX509Inspector: (pem: String) -> Unit,
+) {
+    if (collection.items.isEmpty() && collection.uncapturedUris.isEmpty()) return
+
+    h4 {
+        css { fontSize = 13.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }
+        +"Revocation Artifacts Decoded (${collection.items.size})"
+    }
+
+    collection.items.forEachIndexed { idx, item ->
+        val artifact = item.artifact
+        val diag = decodeRevocationArtifactDiagnostic(artifact)
+        div {
+            key = "rev-diag-$idx-${artifact.uri}"
+            css {
+                background = Color(VerifierColors.SLATE_800)
+                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                borderRadius = 10.px
+                padding = 12.px
+                display = Display.flex
+                flexDirection = FlexDirection.column
+                gap = 8.px
+            }
+            div {
+                css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px }
+                div {
+                    css { display = Display.flex; alignItems = AlignItems.center; gap = 6.px; flexWrap = FlexWrap.wrap }
+                    badgeChip(artifact.kind.displayLabel, "#1e3a8a", "#93c5fd")
+                    revocationArtifactHttpBadge(artifact)?.let { (label, bg, fg) ->
+                        badgeChip(label, bg, fg)
+                    }
+                    badgeChip("${artifact.totalByteCount} bytes", VerifierColors.SLATE_900, VerifierColors.SLATE_300)
+                }
+                span {
+                    css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                    +"Fetched: ${formatInstant(artifact.fetchedAt)}"
+                }
+            }
+            div {
+                css { fontSize = 11.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SKY_400); wordBreak = WordBreak.breakAll }
+                +artifact.uri
+            }
+            div {
+                css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                +"Referenced by: ${item.referencedBy.joinToString(", ")}"
+            }
+            val httpMeta = buildList {
+                artifact.responseContentType?.let { add("Content-Type: $it") }
+                artifact.etag?.let { add("ETag: $it") }
+                artifact.lastModified?.let { add("Last-Modified: $it") }
+            }
+            if (httpMeta.isNotEmpty()) {
+                div {
+                    css { fontSize = 10.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_400); wordBreak = WordBreak.breakAll }
+                    +httpMeta.joinToString(" • ")
+                }
+            }
+            if (diag.summaryLines.isNotEmpty()) {
+                div {
+                    css {
+                        background = Color(VerifierColors.SLATE_950)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
+                        borderRadius = 6.px
+                        padding = Padding(6.px, 8.px)
+                        display = Display.flex
+                        flexDirection = FlexDirection.column
+                        gap = 2.px
+                        fontSize = 11.px
+                        fontFamily = FontFamily.monospace
+                        color = Color(VerifierColors.SLATE_300)
+                        wordBreak = WordBreak.breakAll
+                    }
+                    diag.summaryLines.forEachIndexed { sIdx, line ->
+                        div {
+                            key = "sum-$sIdx"
+                            +line
+                        }
+                    }
+                }
+            }
+            diag.warningMessage?.let { msg ->
+                div {
+                    css {
+                        background = Color("#451a03")
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.AMBER_500))
+                        borderRadius = 6.px
+                        padding = Padding(6.px, 8.px)
+                        fontSize = 11.px
+                        color = Color("#fde68a")
+                        wordBreak = WordBreak.breakAll
+                    }
+                    +msg
+                }
+            }
+            if (diag.diagnosticText.isNotEmpty()) {
+                if (diag.isCborDiagnostic) {
+                    CborDiagnosticViewer {
+                        diagText = diag.diagnosticText
+                        byteCount = diag.cborByteCount
+                        maxHeight = 260.px
+                    }
+                } else {
+                    pre {
+                        css {
+                            background = Color(VerifierColors.SLATE_950)
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
+                            borderRadius = 8.px
+                            padding = 10.px
+                            fontFamily = FontFamily.monospace
+                            fontSize = 11.px
+                            color = Color(VerifierColors.SLATE_100)
+                            wordBreak = WordBreak.breakAll
+                            whiteSpace = WhiteSpace.preWrap
+                            maxHeight = 260.px
+                            overflowY = Auto.auto
+                        }
+                        +diag.diagnosticText
+                    }
+                }
+            }
+            diag.signerCertChain?.let { chain ->
+                val chainTitle = if (artifact.kind == RevocationArtifactKind.EMBEDDED_CERTIFICATE) {
+                    "Embedded Status Signing Certificate"
+                } else {
+                    "Revocation Token Signer Certificate Chain"
+                }
+                renderCertChainSection(
+                    title = chainTitle,
+                    certChain = chain,
+                    checkTime = artifact.fetchedAt,
+                    onOpenX509Inspector = onOpenX509Inspector,
+                )
+            }
+        }
+    }
+
+    renderUncapturedRevocationNotices(collection.uncapturedUris, "rev-diag-missing")
+}
+
+/**
+ * Renders raw hex / compact JWT / JSON wire artifacts, HTTP headers, copy actions, and `/cbor#`,
+ * `/sdjwt#`, or `/x509#` inspector shortcuts for captured revocation artifacts.
+ */
+internal fun ChildrenBuilder.renderRevocationArtifactsRawSection(
+    collection: RevocationDisplayCollection,
+    copiedKey: String?,
+    onCopy: (keyId: String, value: String) -> Unit,
+    onOpenInspector: (pathWithHash: String) -> Unit,
+    onOpenX509Inspector: (pem: String) -> Unit,
+) {
+    if (collection.items.isEmpty() && collection.uncapturedUris.isEmpty()) return
+
+    h4 {
+        css { fontSize = 13.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }
+        +"Revocation Raw Artifacts (${collection.items.size})"
+    }
+
+    collection.items.forEachIndexed { idx, item ->
+        val artifact = item.artifact
+        val keyId = "rev-raw-$idx-${artifact.uri}"
+        val (previewText, displayTruncated) = buildRawArtifactDisplayText(artifact)
+        val diag = decodeRevocationArtifactDiagnostic(artifact)
+        val fullCopyText = extractRawArtifactText(artifact)
+        val isCwtArtifact = artifact.kind == RevocationArtifactKind.STATUS_LIST_CWT ||
+            artifact.kind == RevocationArtifactKind.IDENTIFIER_LIST_CWT
+        val isJwtArtifact = (artifact.kind == RevocationArtifactKind.STATUS_LIST_JWT ||
+            artifact.kind == RevocationArtifactKind.UNKNOWN) &&
+            isCompactJwsToken(fullCopyText)
+        val tooLargeForHashCbor = isCwtArtifact &&
+            artifact.bodyBytes.isNotEmpty() &&
+            (artifact.bodyTruncated || artifact.bodyBytes.size > MAX_REVOCATION_HASH_LINK_BYTES)
+        val tooLargeForHashJwt = isJwtArtifact &&
+            artifact.bodyBytes.isNotEmpty() &&
+            (artifact.bodyTruncated || fullCopyText.length > MAX_REVOCATION_HASH_LINK_BYTES)
+        val canOpenCbor = !artifact.bodyTruncated &&
+            artifact.bodyBytes.isNotEmpty() &&
+            artifact.bodyBytes.size <= MAX_REVOCATION_HASH_LINK_BYTES &&
+            isCwtArtifact
+        val canOpenJwt = !artifact.bodyTruncated &&
+            artifact.bodyBytes.isNotEmpty() &&
+            fullCopyText.length <= MAX_REVOCATION_HASH_LINK_BYTES &&
+            isJwtArtifact
+
+        div {
+            key = keyId
+            css {
+                background = Color(VerifierColors.SLATE_800)
+                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                borderRadius = 10.px
+                padding = 12.px
+                display = Display.flex
+                flexDirection = FlexDirection.column
+                gap = 8.px
+            }
+            div {
+                css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 8.px }
+                div {
+                    css { display = Display.flex; alignItems = AlignItems.center; gap = 6.px; flexWrap = FlexWrap.wrap }
+                    span {
+                        css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }
+                        +artifact.kind.displayLabel
+                    }
+                    revocationArtifactHttpBadge(artifact)?.let { (label, bg, fg) ->
+                        badgeChip(label, bg, fg)
+                    }
+                    badgeChip("${artifact.totalByteCount} bytes", VerifierColors.SLATE_900, VerifierColors.SLATE_300)
+                }
+                div {
+                    css { display = Display.flex; alignItems = AlignItems.center; gap = 6.px; flexWrap = FlexWrap.wrap }
+                    if (canOpenCbor) {
+                        button {
+                            css {
+                                padding = Padding(4.px, 10.px)
+                                borderRadius = 6.px
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                background = Color(VerifierColors.SLATE_900)
+                                color = Color(VerifierColors.SKY_400)
+                                fontSize = 11.px
+                                fontWeight = FontWeight.bold
+                                cursor = Cursor.pointer
+                            }
+                            onClick = { onOpenInspector("/cbor#${artifact.bodyBytes.toHex()}") }
+                            +"Open in CBOR Decoder ↗"
+                        }
+                    }
+                    if (canOpenJwt) {
+                        button {
+                            css {
+                                padding = Padding(4.px, 10.px)
+                                borderRadius = 6.px
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                background = Color(VerifierColors.SLATE_900)
+                                color = Color(VerifierColors.SKY_400)
+                                fontSize = 11.px
+                                fontWeight = FontWeight.bold
+                                cursor = Cursor.pointer
+                            }
+                            onClick = { onOpenInspector("/sdjwt#$fullCopyText") }
+                            +"Open in JWT / SD-JWT Inspector ↗"
+                        }
+                    }
+                    val inspectCert = artifact.embeddedCert ?: diag.signerCertChain?.certificates?.firstOrNull()
+                    if (inspectCert != null) {
+                        button {
+                            css {
+                                padding = Padding(4.px, 10.px)
+                                borderRadius = 6.px
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                background = Color(VerifierColors.SLATE_900)
+                                color = Color(VerifierColors.SKY_400)
+                                fontSize = 11.px
+                                fontWeight = FontWeight.bold
+                                cursor = Cursor.pointer
+                            }
+                            onClick = { onOpenX509Inspector(inspectCert.toPem()) }
+                            +if (artifact.embeddedCert != null) "Inspect /x509" else "Inspect Signer /x509"
+                        }
+                    }
+                    if (tooLargeForHashCbor || tooLargeForHashJwt) {
+                        span {
+                            css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                            +"Too large for URL hash inspector (> 64 KiB) — use Copy"
+                        }
+                    }
+                    if (fullCopyText.isNotEmpty()) {
+                        button {
+                            css {
+                                padding = Padding(4.px, 10.px)
+                                borderRadius = 6.px
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                background = Color(VerifierColors.SLATE_900)
+                                color = Color(VerifierColors.SKY_400)
+                                fontSize = 11.px
+                                cursor = Cursor.pointer
+                            }
+                            onClick = { onCopy(keyId, fullCopyText) }
+                            +if (copiedKey == keyId) "Copied!" else "Copy"
+                        }
+                    }
+                }
+            }
+            div {
+                css { fontSize = 11.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_300); wordBreak = WordBreak.breakAll }
+                +"URI: ${artifact.uri}"
+            }
+            val metaParts = buildList {
+                add("Referenced by: ${item.referencedBy.joinToString(", ")}")
+                artifact.responseContentType?.let { add("Content-Type: $it") }
+                artifact.etag?.let { add("ETag: $it") }
+                artifact.lastModified?.let { add("Last-Modified: $it") }
+            }
+            div {
+                css { fontSize = 10.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_400); wordBreak = WordBreak.breakAll }
+                +metaParts.joinToString(" • ")
+            }
+            if (artifact.bodyTruncated || displayTruncated) {
+                div {
+                    css { fontSize = 10.px; color = Color(VerifierColors.AMBER_400) }
+                    +"Large payload truncated for inline preview (${artifact.totalByteCount} bytes total)."
+                }
+            }
+            if (previewText.isNotEmpty()) {
+                pre {
+                    css {
+                        background = Color(VerifierColors.SLATE_950)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
+                        borderRadius = 8.px
+                        padding = 10.px
+                        fontFamily = FontFamily.monospace
+                        fontSize = 11.px
+                        color = Color(VerifierColors.SLATE_100)
+                        wordBreak = WordBreak.breakAll
+                        whiteSpace = WhiteSpace.preWrap
+                        maxHeight = 160.px
+                        overflowY = Auto.auto
+                    }
+                    +previewText
+                }
+            } else {
+                div {
+                    css { fontSize = 11.px; color = Color(VerifierColors.AMBER_400) }
+                    +if (artifact.wasNotModified) {
+                        "HTTP 304 Not Modified without captured body. Click 'Bypass Cache' in Revocation / Status to fetch live wire bytes."
+                    } else {
+                        "Empty wire payload (HTTP ${artifact.statusCode})."
+                    }
+                }
+            }
+        }
+    }
+
+    renderUncapturedRevocationNotices(collection.uncapturedUris, "rev-raw-missing")
 }

@@ -201,6 +201,8 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
     val evalGenRef = useRef(0)
     var revocationStates by useState<Map<String, LiveRevocationCheckState>>(emptyMap())
     val revGenRef = useRef(0)
+    var copiedArtifactKey by useState<String?>(null)
+    val copiedArtifactTimerRef = useRef<Int>(null)
     var overrideVerification by useState<EvaluatedResponseVerification?>(null)
     val lastResultRef = useRef<VerifierResponseResult>(null)
     val remainingBudgetRef = useRef(DeviceResponse.DEFAULT_MAX_TOTAL_OTHER_DOCUMENTS_DECOMPRESSED_SIZE)
@@ -209,6 +211,8 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
 
     useEffectWithCleanup(Unit) {
         onCleanup {
+            copiedArtifactTimerRef.current?.let { window.clearTimeout(it) }
+            copiedArtifactTimerRef.current = null
             pendingMdocCleanupTimerRef.current?.let { timerId ->
                 window.clearTimeout(timerId)
                 pendingMdocCleanupTimerRef.current = null
@@ -628,12 +632,18 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             } catch (e: Throwable) {
                 if (revGenRef.current == gen) {
                     val cur = revocationStates[cardKey] ?: prev
+                    val captured = rt.collectCapturedArtifacts(
+                        revocationStatus = revStatus,
+                        issuerAggregationUri = issuerAggUri,
+                        prevState = cur,
+                    )
                     revocationStates = revocationStates + (
                         cardKey to cur.copy(
                             isLoading = false,
                             checkedAt = Clock.System.now(),
                             issuerAggregationUri = issuerAggUri,
                             errorMessage = e.message ?: e.toString(),
+                            fetchedArtifacts = captured,
                         )
                     )
                 }
@@ -641,6 +651,12 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             }
             if (revGenRef.current == gen) {
                 val cur = revocationStates[cardKey] ?: prev
+                val captured = rt.collectCapturedArtifacts(
+                    revocationStatus = revStatus,
+                    issuerAggregationUri = issuerAggUri,
+                    prevState = cur,
+                    checkResult = checkRes,
+                )
                 revocationStates = revocationStates + (
                     cardKey to cur.copy(
                         isLoading = false,
@@ -648,6 +664,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         checkedAt = Clock.System.now(),
                         issuerAggregationUri = issuerAggUri,
                         errorMessage = null,
+                        fetchedArtifacts = captured,
                     )
                 )
             }
@@ -678,10 +695,16 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             )
             if (revGenRef.current == gen) {
                 val cur = revocationStates[cardKey] ?: prev
+                val captured = rt.collectCapturedArtifacts(
+                    issuerAggregationUri = aggregationUri,
+                    prevState = cur,
+                    aggregationResult = aggRes,
+                )
                 revocationStates = revocationStates + (
                     cardKey to cur.copy(
                         aggregationPrefetching = false,
                         aggregationResult = aggRes,
+                        fetchedArtifacts = captured,
                     )
                 )
             }
@@ -782,23 +805,34 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                     throw e
                 } catch (e: Throwable) {
                     if (!isActive || revGenRef.current != gen) return@launch
+                    val captured = rt!!.collectCapturedArtifacts(
+                        revocationStatus = rs,
+                        issuerAggregationUri = issuerAggUri,
+                    )
                     revocationStates = revocationStates + (
                         cardKey to LiveRevocationCheckState(
                             isLoading = false,
                             checkedAt = Clock.System.now(),
                             issuerAggregationUri = issuerAggUri,
                             errorMessage = e.message ?: e.toString(),
+                            fetchedArtifacts = captured,
                         )
                     )
                     continue
                 }
                 if (!isActive || revGenRef.current != gen) return@launch
+                val captured = rt!!.collectCapturedArtifacts(
+                    revocationStatus = rs,
+                    issuerAggregationUri = issuerAggUri,
+                    checkResult = checkRes,
+                )
                 revocationStates = revocationStates + (
                     cardKey to LiveRevocationCheckState(
                         isLoading = false,
                         result = checkRes,
                         checkedAt = Clock.System.now(),
                         issuerAggregationUri = issuerAggUri,
+                        fetchedArtifacts = captured,
                     )
                 )
             }
@@ -1717,6 +1751,93 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
         r != null && r.isTrusted && r.state == RevocationCheckState.SUSPENDED
     }
     val checkTime = Clock.System.now()
+    fun collectRevocationDisplayCollection(): RevocationDisplayCollection {
+        val revReferences = buildList {
+            clearDocs.forEachIndexed { idx, doc ->
+                val rs = try {
+                    doc.mso.revocationStatus
+                } catch (_: Throwable) {
+                    null
+                }
+                val state = revocationStates["clear-$idx"]
+                if (rs != null || state != null) {
+                    add(
+                        RevocationArtifactReference(
+                            sourceLabel = "Document #${idx + 1} (${doc.docType})",
+                            statusUri = revocationStatusUri(rs),
+                            aggregationUri = state?.result?.aggregationUri ?: state?.issuerAggregationUri,
+                            prefetchedListUris = state?.aggregationResult?.listUris.orEmpty(),
+                            embeddedCertificate = revocationStatusEmbeddedCert(rs),
+                            liveState = state,
+                        )
+                    )
+                }
+            }
+            devResp?.otherDocuments?.forEachIndexed { idx, other ->
+                val st = otherStates[idx]
+                val rs = st?.revocationStatus
+                val state = revocationStates["other-$idx"]
+                if (rs != null || state != null) {
+                    add(
+                        RevocationArtifactReference(
+                            sourceLabel = "OtherDocument #${idx + 1} (${other.docFormat})",
+                            statusUri = revocationStatusUri(rs),
+                            aggregationUri = state?.result?.aggregationUri ?: state?.issuerAggregationUri,
+                            prefetchedListUris = state?.aggregationResult?.listUris.orEmpty(),
+                            embeddedCertificate = revocationStatusEmbeddedCert(rs),
+                            liveState = state,
+                        )
+                    )
+                }
+            }
+            devResp?.encryptedDocuments?.indices?.forEach { blockIdx ->
+                val decState = encStates[blockIdx] ?: return@forEach
+                val pt = decState.plaintext ?: return@forEach
+                pt.documents.forEachIndexed { j, doc ->
+                    val rs = try {
+                        doc.mso.revocationStatus
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    val state = revocationStates["enc-$blockIdx-doc-$j"]
+                    if (rs != null || state != null) {
+                        add(
+                            RevocationArtifactReference(
+                                sourceLabel = "Encrypted #${blockIdx + 1} Doc #${j + 1} (${doc.docType})",
+                                statusUri = revocationStatusUri(rs),
+                                aggregationUri = state?.result?.aggregationUri ?: state?.issuerAggregationUri,
+                                prefetchedListUris = state?.aggregationResult?.listUris.orEmpty(),
+                                embeddedCertificate = revocationStatusEmbeddedCert(rs),
+                                liveState = state,
+                            )
+                        )
+                    }
+                }
+                pt.otherDocuments.forEachIndexed { j, other ->
+                    val st = decState.otherStates.getOrNull(j)
+                    val rs = st?.revocationStatus
+                    val state = revocationStates["enc-$blockIdx-other-$j"]
+                    if (rs != null || state != null) {
+                        add(
+                            RevocationArtifactReference(
+                                sourceLabel = "Encrypted #${blockIdx + 1} Other #${j + 1} (${other.docFormat})",
+                                statusUri = revocationStatusUri(rs),
+                                aggregationUri = state?.result?.aggregationUri ?: state?.issuerAggregationUri,
+                                prefetchedListUris = state?.aggregationResult?.listUris.orEmpty(),
+                                embeddedCertificate = revocationStatusEmbeddedCert(rs),
+                                liveState = state,
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        return collectRevocationArtifactsForDisplay(
+            references = revReferences,
+            store = props.runtime?.revocationArtifactStore,
+        )
+    }
+
     val (statusBg, statusFg, statusLabel) = when {
         res.transportError.isNotEmpty() -> Triple("#7f1d1d", "#fecaca", "TRANSPORT ERROR")
         effectiveVerificationStatus == "failed" -> Triple("#7f1d1d", "#fecaca", "VERIFICATION FAILED")
@@ -2175,6 +2296,10 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         maxHeight = 240.px
                     }
                 }
+                renderRevocationArtifactsDiagnosticSection(
+                    collection = collectRevocationDisplayCollection(),
+                    onOpenX509Inspector = props.onOpenX509Inspector,
+                )
             }
 
             ResultViewTab.ARTIFACTS -> {
@@ -2269,6 +2394,25 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         }
                     }
                 }
+                renderRevocationArtifactsRawSection(
+                    collection = collectRevocationDisplayCollection(),
+                    copiedKey = copiedArtifactKey,
+                    onCopy = { keyId, value ->
+                        try {
+                            window.navigator.clipboard.writeText(value)
+                        } catch (_: Throwable) {
+                            // Headless DOM environments without Clipboard API ignore copy failures.
+                        }
+                        copiedArtifactKey = keyId
+                        copiedArtifactTimerRef.current?.let { window.clearTimeout(it) }
+                        copiedArtifactTimerRef.current = window.setTimeout({
+                            copiedArtifactKey = null
+                            copiedArtifactTimerRef.current = null
+                        }, 1500)
+                    },
+                    onOpenInspector = props.onOpenInParser,
+                    onOpenX509Inspector = props.onOpenX509Inspector,
+                )
             }
         }
     }
