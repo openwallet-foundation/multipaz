@@ -412,5 +412,9 @@
   "group_residential_address": "ที่อยู่ปัจจุบัน",
   "group_place_of_birth": "สถานที่เกิด",
   "group_date_of_birth": "วันเกิด",
-  "group_passport_data": "ข้อมูลหนังสือเดินทาง"
+  "group_passport_data": "ข้อมูลหนังสือเดินทาง",
+  "driving_license_attribute_resident_street": "ถนนที่พำนัก",
+  "driving_license_attribute_expiry_date_after_validuntil": "วันหมดอายุหลังระยะเวลาใช้งานของ MSO",
+  "driving_license_description_resident_street": "ถนนที่ผู้ถือ mDL พักอาศัยอยู่",
+  "driving_license_description_expiry_date_after_validuntil": "ตัวบ่งชี้ว่า expiry_date ของ mDL อยู่หลังเวลา validUntil ของ MSO"
 }

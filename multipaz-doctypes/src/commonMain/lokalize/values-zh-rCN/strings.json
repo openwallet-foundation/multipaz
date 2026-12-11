@@ -412,5 +412,9 @@
   "group_residential_address": "居住地址",
   "group_place_of_birth": "出生地",
   "group_date_of_birth": "出生日期",
-  "group_passport_data": "护照数据"
+  "group_passport_data": "护照数据",
+  "driving_license_attribute_resident_street": "居住街道",
+  "driving_license_attribute_expiry_date_after_validuntil": "到期日期晚于 MSO 有效期",
+  "driving_license_description_resident_street": "mDL持有人居住的街道",
+  "driving_license_description_expiry_date_after_validuntil": "指示 mDL 的 expiry_date 晚于 MSO 的 validUntil 时间戳"
 }

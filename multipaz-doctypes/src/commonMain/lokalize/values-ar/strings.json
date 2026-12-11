@@ -412,5 +412,9 @@
   "group_residential_address": "عنوان السكن",
   "group_place_of_birth": "مكان الميلاد",
   "group_date_of_birth": "تاريخ الميلاد",
-  "group_passport_data": "بيانات جواز السفر"
+  "group_passport_data": "بيانات جواز السفر",
+  "driving_license_attribute_resident_street": "شارع الإقامة",
+  "driving_license_attribute_expiry_date_after_validuntil": "تاريخ الانتهاء بعد صلاحية MSO",
+  "driving_license_description_resident_street": "الشارع الذي يقيم فيه حامل mDL",
+  "driving_license_description_expiry_date_after_validuntil": "إشارة إلى أن expiry_date الخاص بـ mDL أحدث من الطابع الزمني validUntil الخاص بـ MSO"
 }

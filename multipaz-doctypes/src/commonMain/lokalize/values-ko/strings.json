@@ -412,5 +412,9 @@
   "group_residential_address": "거주지 주소",
   "group_place_of_birth": "출생지",
   "group_date_of_birth": "생년월일",
-  "group_passport_data": "여권 데이터"
+  "group_passport_data": "여권 데이터",
+  "driving_license_attribute_resident_street": "거주 도로명",
+  "driving_license_attribute_expiry_date_after_validuntil": "MSO 유효 기간 이후 만료일",
+  "driving_license_description_resident_street": "mDL 소지자가 거주하는 도로명",
+  "driving_license_description_expiry_date_after_validuntil": "mDL의 expiry_date가 MSO validUntil 타임스탬프보다 이후임을 나타냄"
 }

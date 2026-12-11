@@ -412,5 +412,9 @@
   "group_residential_address": "İkamet adresi",
   "group_place_of_birth": "Doğum yeri",
   "group_date_of_birth": "Doğum tarihi",
-  "group_passport_data": "Pasaport verileri"
+  "group_passport_data": "Pasaport verileri",
+  "driving_license_attribute_resident_street": "İkamet sokağı",
+  "driving_license_attribute_expiry_date_after_validuntil": "MSO geçerlilik süresinden sonraki son kullanma tarihi",
+  "driving_license_description_resident_street": "mDL sahibinin yaşadığı sokak",
+  "driving_license_description_expiry_date_after_validuntil": "mDL expiry_date değerinin MSO validUntil zaman damgasından sonra olduğunu gösterir"
 }

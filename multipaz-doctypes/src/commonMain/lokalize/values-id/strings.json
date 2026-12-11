@@ -412,5 +412,9 @@
   "group_residential_address": "Alamat tempat tinggal",
   "group_place_of_birth": "Tempat lahir",
   "group_date_of_birth": "Tanggal lahir",
-  "group_passport_data": "Data paspor"
+  "group_passport_data": "Data paspor",
+  "driving_license_attribute_resident_street": "Jalan domisili",
+  "driving_license_attribute_expiry_date_after_validuntil": "Tanggal kedaluwarsa setelah masa berlaku MSO",
+  "driving_license_description_resident_street": "Nama jalan tempat pemegang mDL tinggal",
+  "driving_license_description_expiry_date_after_validuntil": "Indikasi bahwa expiry_date mDL lebih lambat daripada stempel waktu validUntil MSO"
 }

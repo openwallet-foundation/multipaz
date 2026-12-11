@@ -412,5 +412,9 @@
   "group_residential_address": "आवासीय पता",
   "group_place_of_birth": "जन्म स्थान",
   "group_date_of_birth": "जन्म तिथि",
-  "group_passport_data": "पासपोर्ट डेटा"
+  "group_passport_data": "पासपोर्ट डेटा",
+  "driving_license_attribute_resident_street": "निवास की सड़क",
+  "driving_license_attribute_expiry_date_after_validuntil": "MSO वैधता के बाद की समाप्ति तिथि",
+  "driving_license_description_resident_street": "वह सड़क जहाँ mDL धारक रहता है",
+  "driving_license_description_expiry_date_after_validuntil": "यह संकेत कि mDL की expiry_date, MSO के validUntil टाइमस्टैम्प के बाद की है"
 }
