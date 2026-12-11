@@ -8,6 +8,8 @@ import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.ASN1Null
 import org.multipaz.asn1.ASN1ObjectIdentifier
 import org.multipaz.asn1.ASN1Sequence
+import org.multipaz.asn1.ASN1String
+import org.multipaz.asn1.ASN1StringTag
 import org.multipaz.asn1.OID
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Simple
@@ -23,6 +25,8 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -570,6 +574,56 @@ class X509CertTests {
 
         caKey.close()
         leafKey.close()
+    }
+
+    @Test
+    fun testRevocationAggregationUri() = runTest {
+        val caKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val oid = OID.ISO_23220_4_REVOCATION_AGGREGATION_URI.oid
+        val expectedUri = "https://agg.example.com/status-lists"
+
+        suspend fun buildWithExtension(extBytes: ByteArray?, critical: Boolean = false): X509Cert =
+            X509Cert.Builder(
+                publicKey = caKey.publicKey,
+                signingKey = AsymmetricKey.anonymous(caKey, Algorithm.ES256),
+                serialNumber = ASN1Integer(10L),
+                subject = X500Name.fromName("CN=IACA"),
+                issuer = X500Name.fromName("CN=IACA"),
+                validFrom = now - 1.hours,
+                validUntil = now + 1.hours,
+            ).apply {
+                if (extBytes != null) {
+                    addExtension(oid, critical, ByteString(extBytes))
+                }
+            }.build()
+
+        assertNull(buildWithExtension(null).revocationAggregationUri)
+
+        val validCert = buildWithExtension(
+            ASN1.encode(ASN1String(expectedUri, ASN1StringTag.UTF8_STRING.tag)),
+            critical = false,
+        )
+        assertFalse(oid in validCert.criticalExtensionOIDs)
+        assertEquals(expectedUri, validCert.revocationAggregationUri)
+
+        val ia5Cert = buildWithExtension(
+            ASN1.encode(ASN1String(expectedUri, ASN1StringTag.IA5_STRING.tag)),
+        )
+        assertFailsWith<IllegalArgumentException> { ia5Cert.revocationAggregationUri }
+
+        val blankCert = buildWithExtension(
+            ASN1.encode(ASN1String("   ", ASN1StringTag.UTF8_STRING.tag)),
+        )
+        assertFailsWith<IllegalArgumentException> { blankCert.revocationAggregationUri }
+
+        val trailingCert = buildWithExtension(
+            ASN1.encode(ASN1String(expectedUri, ASN1StringTag.UTF8_STRING.tag)) +
+                byteArrayOf(0x05, 0x00),
+        )
+        assertFailsWith<IllegalArgumentException> { trailingCert.revocationAggregationUri }
+
+        caKey.close()
     }
 }
 

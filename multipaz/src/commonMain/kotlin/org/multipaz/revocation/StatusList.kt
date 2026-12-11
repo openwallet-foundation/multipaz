@@ -9,6 +9,7 @@ import org.multipaz.crypto.X509Cert
 import org.multipaz.webtoken.WebTokenCheck
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.zlibDeflate
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
@@ -63,14 +64,24 @@ class StatusList(
 
     /**
      * Creates compressed form of the status list.
+     *
+     * @param timeToLive validity duration of the compressed status list.
+     * @param aggregationUri optional URI of a revocation list aggregation endpoint (`aggregation_uri`).
+     * @return the compressed [CompressedStatusList].
+     * @throws IllegalArgumentException if [aggregationUri] is blank.
      */
-    suspend fun compress(timeToLive: Duration = 20.minutes): CompressedStatusList {
+    @Throws(IllegalArgumentException::class, CancellationException::class)
+    suspend fun compress(
+        timeToLive: Duration = 20.minutes,
+        aggregationUri: String? = null,
+    ): CompressedStatusList {
         val creationTime = Clock.System.now()
         return CompressedStatusList(
             bitsPerItem = bitsPerItem,
-            compressedStatusList = ByteString( statusList.zlibDeflate(9)),
+            compressedStatusList = ByteString(statusList.zlibDeflate(9)),
             creationTime = creationTime,
-            expirationTime = creationTime + timeToLive
+            expirationTime = creationTime + timeToLive,
+            aggregationUri = aggregationUri,
         )
     }
 

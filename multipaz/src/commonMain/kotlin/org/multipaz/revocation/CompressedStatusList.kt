@@ -3,6 +3,7 @@ package org.multipaz.revocation
 import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -14,6 +15,7 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.Uint
 import org.multipaz.cbor.annotation.CborSerializable
 import org.multipaz.cbor.putCborMap
@@ -57,16 +59,21 @@ import kotlin.time.Instant
  * @param creationTime time of the status list creation, useful to determine freshness when
  *        the status list is served through HTTP in one of its serialized forms.
  * @param expirationTime when this status list expires
+ * @property aggregationUri optional URI of a revocation list aggregation endpoint (`aggregation_uri`).
  */
 @CborSerializable(typeId = "statusList")
 class CompressedStatusList(
     val bitsPerItem: Int,
     internal val compressedStatusList: ByteString,
     override val creationTime: Instant = Clock.System.now(),
-    override val expirationTime: Instant = creationTime + 20.minutes
+    override val expirationTime: Instant = creationTime + 20.minutes,
+    override val aggregationUri: String? = null,
 ): RevocationData() {
     init {
         require(bitsPerItem == 1 || bitsPerItem == 2 || bitsPerItem == 4 || bitsPerItem == 8)
+        require(aggregationUri == null || aggregationUri.isNotBlank()) {
+            "Status List: 'aggregation_uri' must not be blank"
+        }
     }
 
     /**
@@ -89,16 +96,17 @@ class CompressedStatusList(
         putJsonObject("status_list") {
             put("bits", bitsPerItem)
             put("lst", compressedStatusList.toByteArray().toBase64Url())
+            aggregationUri?.let { put("aggregation_uri", it) }
         }
         put("ttl", (expirationTime - creationTime).inWholeSeconds)
     }
 
     /**
-     * Creates JWT serialization of the status list.
+     * Creates CWT serialization of the status list.
      *
-     * @param key key that is used to sign JWT
-     * @param subject value for `sub` claim in JWT
-     * @return signed JWT that represents this status list
+     * @param key key that is used to sign CWT
+     * @param subject value for `sub` claim in CWT
+     * @return signed CWT that represents this status list
      */
     suspend fun serializeAsCwt(
         key: AsymmetricKey,
@@ -113,6 +121,7 @@ class CompressedStatusList(
         putCborMap(STATUS_LIST_CLAIM) {
             put("bits", bitsPerItem)
             put("lst", compressedStatusList.toByteArray())
+            aggregationUri?.let { put("aggregation_uri", it) }
         }
         put(TTL_CLAIM, (expirationTime - creationTime).inWholeSeconds)
     }
@@ -239,11 +248,19 @@ class CompressedStatusList(
         fun fromJson(json: JsonObject, expirationTime: Instant): CompressedStatusList {
             val lst = json["lst"]
                 ?: throw IllegalArgumentException("missing 'lst' in 'status_list' claim")
+            val aggregationUri = json["aggregation_uri"]?.let { elem ->
+                val prim = elem as? JsonPrimitive
+                require(prim != null && prim.isString && prim.content.isNotBlank()) {
+                    "Status List: 'aggregation_uri' must be a non-blank string"
+                }
+                prim.content
+            }
             return CompressedStatusList(
                 bitsPerItem = json["bits"]?.jsonPrimitive?.intOrNull
                     ?: throw IllegalArgumentException("missing 'bits' in 'status_list' claim"),
                 compressedStatusList = ByteString(lst.jsonPrimitive.content.fromBase64Url()),
-                expirationTime = expirationTime
+                expirationTime = expirationTime,
+                aggregationUri = aggregationUri,
             )
         }
 
@@ -363,10 +380,19 @@ class CompressedStatusList(
                 ?: throw IllegalArgumentException("missing 'lst' in 'status_list' claim")
             val bits = map["bits"] as? Uint
                 ?: throw IllegalArgumentException("missing 'bits' in 'status_list' claim")
+            val aggregationUri = map.getOrNull("aggregation_uri")?.let { item ->
+                val tstr = item as? Tstr
+                    ?: throw IllegalArgumentException("Status List: 'aggregation_uri' must be a CBOR text string")
+                require(tstr.value.isNotBlank()) {
+                    "Status List: 'aggregation_uri' must not be blank"
+                }
+                tstr.value
+            }
             return CompressedStatusList(
                 bitsPerItem = bits.value.toInt(),
                 compressedStatusList = ByteString(lst.value),
-                expirationTime = expirationTime
+                expirationTime = expirationTime,
+                aggregationUri = aggregationUri,
             )
         }
     }

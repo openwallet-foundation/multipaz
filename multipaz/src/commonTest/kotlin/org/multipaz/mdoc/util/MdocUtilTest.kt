@@ -18,6 +18,8 @@ package org.multipaz.mdoc.util
 import kotlinx.coroutines.test.runTest
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.asn1.ASN1String
+import org.multipaz.asn1.ASN1StringTag
 import org.multipaz.asn1.OID
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DiagnosticOption
@@ -47,6 +49,8 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class MdocUtilTest {
@@ -523,6 +527,7 @@ class MdocUtilTest {
         )
         assertEquals(null, iacaCert.getExtensionValue(OID.X509_EXTENSION_ISSUER_ALT_NAME.oid))
         assertEquals(null, iacaCert.getExtensionValue(OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid))
+        assertNull(iacaCert.revocationAggregationUri)
 
         val dsKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val dsCert = MdocUtil.generateDsCertificate(
@@ -538,6 +543,7 @@ class MdocUtilTest {
         )
         assertEquals(null, dsCert.getExtensionValue(OID.X509_EXTENSION_ISSUER_ALT_NAME.oid))
         assertEquals(null, dsCert.getExtensionValue(OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid))
+        assertNull(dsCert.revocationAggregationUri)
 
         val readerRootKey = AsymmetricKey.anonymous(
             Crypto.createEcPrivateKey(EcCurve.P256),
@@ -566,5 +572,69 @@ class MdocUtilTest {
             validUntil = validUntil,
         )
         assertEquals(null, readerCert.getExtensionValue(OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid))
+    }
+
+    @Test
+    fun testRevocationAggregationUriExtension() = runTest {
+        val validFrom = LocalDateTime(2026, 1, 1, 0, 0).toInstant(TimeZone.UTC)
+        val validUntil = LocalDateTime(2030, 1, 1, 0, 0).toInstant(TimeZone.UTC)
+        val oid = OID.ISO_23220_4_REVOCATION_AGGREGATION_URI.oid
+        val iacaAggUri = "https://issuer.example.com/iaca/aggregation"
+        val dsAggUri = "https://issuer.example.com/ds/aggregation"
+
+        val iacaRawKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val iacaAnon = AsymmetricKey.anonymous(iacaRawKey, Algorithm.ESP256)
+        val iacaCert = MdocUtil.generateIacaCertificate(
+            iacaKey = iacaAnon,
+            subject = X500Name.fromName("CN=Test IACA,C=US"),
+            serial = ASN1Integer(10),
+            validFrom = validFrom,
+            validUntil = validUntil,
+            revocationAggregationUri = iacaAggUri,
+        )
+        assertEquals(iacaAggUri, iacaCert.revocationAggregationUri)
+        assertFalse(oid in iacaCert.criticalExtensionOIDs)
+        val iacaDecoded = ASN1.decode(iacaCert.getExtensionValue(oid)!!) as ASN1String
+        assertEquals(ASN1StringTag.UTF8_STRING.tag, iacaDecoded.tag)
+        assertEquals(iacaAggUri, iacaDecoded.value)
+
+        val certifiedIaca = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(iacaCert)), iacaRawKey)
+        val dsRawKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val dsCert = MdocUtil.generateDsCertificate(
+            iacaKey = certifiedIaca,
+            dsKey = dsRawKey.publicKey,
+            subject = X500Name.fromName("CN=Test DS,C=US"),
+            serial = ASN1Integer(11),
+            validFrom = validFrom,
+            validUntil = validUntil,
+            revocationAggregationUri = dsAggUri,
+        )
+        assertEquals(dsAggUri, dsCert.revocationAggregationUri)
+        assertFalse(oid in dsCert.criticalExtensionOIDs)
+        val dsDecoded = ASN1.decode(dsCert.getExtensionValue(oid)!!) as ASN1String
+        assertEquals(ASN1StringTag.UTF8_STRING.tag, dsDecoded.tag)
+        assertEquals(dsAggUri, dsDecoded.value)
+
+        assertFailsWith<IllegalArgumentException> {
+            MdocUtil.generateIacaCertificate(
+                iacaKey = iacaAnon,
+                subject = X500Name.fromName("CN=Blank IACA,C=US"),
+                serial = ASN1Integer(12),
+                validFrom = validFrom,
+                validUntil = validUntil,
+                revocationAggregationUri = "  ",
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            MdocUtil.generateDsCertificate(
+                iacaKey = certifiedIaca,
+                dsKey = dsRawKey.publicKey,
+                subject = X500Name.fromName("CN=Blank DS,C=US"),
+                serial = ASN1Integer(13),
+                validFrom = validFrom,
+                validUntil = validUntil,
+                revocationAggregationUri = "",
+            )
+        }
     }
 }

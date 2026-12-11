@@ -51,6 +51,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 class TrustManagerTest {
 
@@ -344,8 +345,9 @@ class TrustManagerTest {
         val encodedSignedRical: ByteString,
     )
 
-    private suspend fun createTestIaca(): TestIaca {
-        val now = Clock.System.now().truncateToWholeSeconds()
+    private suspend fun createTestIaca(
+        now: Instant = Clock.System.now().truncateToWholeSeconds(),
+    ): TestIaca {
         val validFrom = now - 10.minutes
         val validUntil = now + 10.minutes
 
@@ -431,8 +433,9 @@ class TrustManagerTest {
         )
     }
 
-    private suspend fun createTestRical(): TestRical {
-        val now = Clock.System.now().truncateToWholeSeconds()
+    private suspend fun createTestRical(
+        now: Instant = Clock.System.now().truncateToWholeSeconds(),
+    ): TestRical {
         val validFrom = now - 10.minutes
         val validUntil = now + 10.minutes
 
@@ -2602,8 +2605,8 @@ class TrustManagerTest {
     fun vicalAndRicalPropagateTestOnlyMetadata() = runTestWithSetup {
         val now = Clock.System.now().truncateToWholeSeconds()
 
-        val testIaca = createTestIaca()
-        val testRical = createTestRical()
+        val testIaca = createTestIaca(now)
+        val testRical = createTestRical(now)
 
         val storage = EphemeralStorage()
         val tm = TrustManager(storage)
@@ -2663,8 +2666,8 @@ class TrustManagerTest {
     fun configurableTrustManagerPropagatesTestOnlyAndClearsOnSetEntries() = runTestWithSetup {
         val now = Clock.System.now().truncateToWholeSeconds()
 
-        val testIaca = createTestIaca()
-        val testRical = createTestRical()
+        val testIaca = createTestIaca(now)
+        val testRical = createTestRical(now)
 
         val ctm = ConfigurableTrustManager(
             identifier = "test-configurable",

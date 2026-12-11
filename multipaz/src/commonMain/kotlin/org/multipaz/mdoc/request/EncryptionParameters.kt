@@ -3,6 +3,7 @@ package org.multipaz.mdoc.request
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.Uint
 import org.multipaz.cbor.addCborArray
 import org.multipaz.cbor.buildCborMap
@@ -124,7 +125,27 @@ data class EncryptionParameters(
             item.value.toInt()
         }
 
+    /**
+     * Additional RFU or extension entries in `EncryptionParameters` (`* tstr => RFU`), excluding the
+     * reserved keys `recipientPublicKey`, `nonce`, `recipientCertificates`, and `matchSameDocuments`.
+     */
+    val otherInfo: Map<String, DataItem>
+        get() = dataItem.asMap.entries.mapNotNull { (key, value) ->
+            if (key is Tstr && key.asTstr !in RESERVED_KEYS) {
+                key.asTstr to value
+            } else {
+                null
+            }
+        }.toMap()
+
     companion object {
+        private val RESERVED_KEYS = setOf(
+            "recipientPublicKey",
+            "nonce",
+            "recipientCertificates",
+            "matchSameDocuments",
+        )
+
         private val SUPPORTED_CURVES = setOf(
             EcCurve.P256,
             EcCurve.P384,
@@ -139,13 +160,18 @@ data class EncryptionParameters(
          * @param nonce optional nonce to use.
          * @param matchSameDocuments optional index of another `DocRequest` whose response should be
          *   sourced from the same document(s).
+         * @param otherInfo optional additional string-keyed entries (`* tstr => RFU`).
          * @return a [EncryptionParameters] instance.
+         * @throws IllegalArgumentException if any certificate chain is empty, [matchSameDocuments] is
+         *   negative, or an [otherInfo] key is blank or reserved.
          */
+        @Throws(IllegalArgumentException::class)
         fun fromValues(
             recipientPublicKey: EcPublicKey,
             recipientCertificates: List<X509CertChain> = emptyList(),
             nonce: ByteString? = null,
             matchSameDocuments: Int? = null,
+            otherInfo: Map<String, DataItem> = emptyMap(),
         ) = EncryptionParameters(buildCborMap {
             put("recipientPublicKey", recipientPublicKey.toCoseKey().toDataItem())
             nonce?.let {
@@ -170,6 +196,15 @@ data class EncryptionParameters(
                     "EncryptionParameters matchSameDocuments must be non-negative, got $it"
                 }
                 put("matchSameDocuments", it)
+            }
+            for ((key, value) in otherInfo) {
+                require(key.isNotBlank()) {
+                    "EncryptionParameters otherInfo key must not be blank"
+                }
+                require(key !in RESERVED_KEYS) {
+                    "Key '$key' is reserved in EncryptionParameters"
+                }
+                put(key, value)
             }
         })
     }

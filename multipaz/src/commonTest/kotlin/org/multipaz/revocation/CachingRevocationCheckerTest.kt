@@ -3,15 +3,27 @@ package org.multipaz.revocation
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.asn1.ASN1String
+import org.multipaz.asn1.ASN1StringTag
+import org.multipaz.asn1.OID
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
@@ -21,6 +33,7 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.crypto.buildX509Cert
 import org.multipaz.document.DocumentStore
+import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
@@ -537,5 +550,554 @@ class CachingRevocationCheckerTest {
         val info = cred.getRevocationInfo(emptyTrustManager)
         assertNotNull(info)
         assertNull(info.certificate)
+    }
+
+    @Test
+    fun prefetchFromAggregationUriPopulatesCacheForStatusAndIdentifierLists() = runTest {
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val aggUri = "https://issuer.example/aggregation"
+        val iacaPriv = Crypto.createEcPrivateKey(EcCurve.P256)
+        val iacaCert = MdocUtil.generateIacaCertificate(
+            iacaKey = AsymmetricKey.anonymous(iacaPriv, Algorithm.ESP256),
+            subject = X500Name.fromName("CN=Agg IACA,C=US"),
+            serial = ASN1Integer(100L),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+            revocationAggregationUri = aggUri,
+        )
+        val dsPriv = Crypto.createEcPrivateKey(EcCurve.P256)
+        val dsCert = MdocUtil.generateDsCertificate(
+            iacaKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(iacaCert)), iacaPriv),
+            dsKey = dsPriv.publicKey,
+            subject = X500Name.fromName("CN=Agg DS,C=US"),
+            serial = ASN1Integer(101L),
+            validFrom = now - 1.days,
+            validUntil = now + 10.days,
+        )
+        val dsKey = AsymmetricKey.X509CertifiedExplicit(
+            certChain = X509CertChain(listOf(dsCert, iacaCert)),
+            privateKey = dsPriv,
+            algorithm = Algorithm.ESP256,
+        )
+
+        val jwtUri = "https://issuer.example/status/list1.jwt"
+        val cwtUri = "https://issuer.example/status/list2.cwt"
+        val idUri = "https://issuer.example/idlist/list3.cwt"
+
+        val jwtBytes = StatusList.Builder(1).apply { addStatus(0, 1) }.build()
+            .compress(aggregationUri = aggUri)
+            .serializeAsJwt(dsKey, jwtUri)
+            .encodeToByteArray()
+        val cwtBytes = StatusList.Builder(2).apply { addStatus(1, 2) }.build()
+            .compress(aggregationUri = aggUri)
+            .serializeAsCwt(dsKey, cwtUri)
+        val revokedId = ByteString("11223344".fromHex())
+        val idListBytes = IdentifierList(
+            identifiers = setOf(revokedId),
+            creationTime = now,
+            expirationTime = now + 2.hours,
+            aggregationUri = aggUri,
+        ).serializeAsCwt(dsKey, idUri)
+
+        val manifestJson = buildJsonObject {
+            putJsonArray("status_lists") {
+                add(jwtUri)
+                add(cwtUri)
+                add(idUri)
+            }
+        }.toString()
+
+        val requestCounts = mutableMapOf<String, Int>()
+        val engine = MockEngine { request ->
+            val url = request.url.toString()
+            requestCounts[url] = (requestCounts[url] ?: 0) + 1
+            when (url) {
+                aggUri -> respond(
+                    content = manifestJson,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+                jwtUri -> respond(
+                    content = jwtBytes,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/statuslist+jwt"),
+                )
+                cwtUri -> respond(
+                    content = cwtBytes,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/statuslist+cwt"),
+                )
+                idUri -> respond(
+                    content = idListBytes,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/identifierlist+cwt"),
+                )
+                else -> respond(content = "not found", status = HttpStatusCode.NotFound)
+            }
+        }
+        val checker = CachingRevocationChecker(
+            storage = EphemeralStorage(),
+            httpClient = HttpClient(engine),
+            useETag = false,
+            useLastModified = false,
+        )
+
+        val aggResult = checker.prefetchForIssuer(issuerCert = iacaCert, onlyTrusted = true, atTime = now)
+        assertNotNull(aggResult)
+        assertNull(aggResult.error)
+        assertEquals(aggUri, aggResult.aggregationUri)
+        assertEquals(listOf(jwtUri, cwtUri, idUri), aggResult.listUris)
+        assertEquals(listOf(jwtUri, cwtUri, idUri), aggResult.fetchedUris)
+        assertTrue(aggResult.failedUris.isEmpty())
+        assertEquals(1, requestCounts[aggUri])
+        assertEquals(1, requestCounts[jwtUri])
+        assertEquals(1, requestCounts[cwtUri])
+        assertEquals(1, requestCounts[idUri])
+
+        // Subsequent check() calls hit cache without extra network requests
+        val jwtCheck = checker.check(
+            revocationStatus = RevocationStatus.StatusList(idx = 0, uri = jwtUri, certificate = null),
+            issuerCert = iacaCert,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = true,
+        )
+        assertEquals(RevocationCheckState.INVALID, jwtCheck.state)
+        assertTrue(jwtCheck.isTrusted)
+        assertEquals(aggUri, jwtCheck.aggregationUri)
+
+        val cwtCheck = checker.check(
+            revocationStatus = RevocationStatus.StatusList(idx = 1, uri = cwtUri, certificate = null),
+            issuerCert = iacaCert,
+            onlyTrusted = true,
+            atTime = now,
+        )
+        assertEquals(RevocationCheckState.SUSPENDED, cwtCheck.state)
+        assertTrue(cwtCheck.isTrusted)
+        assertEquals(aggUri, cwtCheck.aggregationUri)
+
+        val idCheck = checker.check(
+            revocationStatus = RevocationStatus.IdentifierList(id = revokedId, uri = idUri, certificate = null),
+            issuerCert = iacaCert,
+            onlyTrusted = true,
+            atTime = now,
+        )
+        assertEquals(RevocationCheckState.INVALID, idCheck.state)
+        assertTrue(idCheck.isTrusted)
+        assertEquals(aggUri, idCheck.aggregationUri)
+
+        // Credentials carrying embedded status.certificate matching issuerCert must also hit prefetched cache
+        val idCheckWithEmbeddedCert = checker.check(
+            revocationStatus = RevocationStatus.IdentifierList(id = revokedId, uri = idUri, certificate = iacaCert),
+            issuerCert = iacaCert,
+            onlyTrusted = true,
+            atTime = now,
+        )
+        assertEquals(RevocationCheckState.INVALID, idCheckWithEmbeddedCert.state)
+        assertTrue(idCheckWithEmbeddedCert.isTrusted)
+        assertEquals(aggUri, idCheckWithEmbeddedCert.aggregationUri)
+        assertEquals(4, requestCounts.values.sum())
+
+        // Negative: rogue embedded status.certificate must fail closed (onlyTrusted=true) and never hit trusted cache
+        val roguePriv = Crypto.createEcPrivateKey(EcCurve.P256)
+        val rogueCert = MdocUtil.generateIacaCertificate(
+            iacaKey = AsymmetricKey.anonymous(roguePriv, Algorithm.ESP256),
+            subject = X500Name.fromName("CN=Rogue IACA,C=US"),
+            serial = ASN1Integer(999L),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+        )
+        val rogueStrict = checker.check(
+            revocationStatus = RevocationStatus.IdentifierList(id = revokedId, uri = idUri, certificate = rogueCert),
+            issuerCert = iacaCert,
+            onlyTrusted = true,
+            atTime = now,
+        )
+        assertEquals(RevocationCheckState.UNKNOWN, rogueStrict.state)
+        assertFalse(rogueStrict.isTrusted)
+        assertEquals(4, requestCounts.values.sum())
+
+        val rogueAdvisory = checker.check(
+            revocationStatus = RevocationStatus.IdentifierList(id = revokedId, uri = idUri, certificate = rogueCert),
+            issuerCert = iacaCert,
+            onlyTrusted = false,
+            atTime = now,
+        )
+        assertEquals(RevocationCheckState.INVALID, rogueAdvisory.state)
+        assertFalse(rogueAdvisory.isTrusted)
+    }
+
+    @Test
+    fun bypassCacheUpdatesExistingCacheEntry() = runTest {
+        val dsKey = createTestDsKey()
+        val iacaCert = dsKey.certChain.certificates.last()
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val uri = "https://issuer.example/status/bypass-cache"
+        val validJwt = StatusList.Builder(1).build().compress().serializeAsJwt(dsKey, uri)
+        val revokedJwt = StatusList.Builder(1).apply { addStatus(0, 1) }.build().compress().serializeAsJwt(dsKey, uri)
+
+        var serveRevoked = false
+        var fetchCount = 0
+        val engine = MockEngine {
+            fetchCount++
+            respond(
+                content = if (serveRevoked) revokedJwt else validJwt,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/statuslist+jwt"),
+            )
+        }
+        val checker = CachingRevocationChecker(
+            storage = EphemeralStorage(),
+            httpClient = HttpClient(engine),
+            useETag = false,
+            useLastModified = false,
+        )
+
+        val first = checker.check(
+            revocationStatus = RevocationStatus.StatusList(idx = 0, uri = uri, certificate = null),
+            issuerCert = iacaCert,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = true,
+        )
+        assertEquals(RevocationCheckState.VALID, first.state)
+        assertEquals(1, fetchCount)
+
+        serveRevoked = true
+        val refreshed = checker.check(
+            revocationStatus = RevocationStatus.StatusList(idx = 0, uri = uri, certificate = null),
+            issuerCert = iacaCert,
+            onlyTrusted = true,
+            atTime = now,
+            bypassCache = true,
+            preferJwt = true,
+        )
+        assertEquals(RevocationCheckState.INVALID, refreshed.state)
+        assertEquals(2, fetchCount)
+
+        // Cached entry must now hold the updated list so bypassCache=false sees INVALID with 0 fetches
+        val cachedAfterRefresh = checker.check(
+            revocationStatus = RevocationStatus.StatusList(idx = 0, uri = uri, certificate = null),
+            issuerCert = iacaCert,
+            onlyTrusted = true,
+            atTime = now,
+            bypassCache = false,
+            preferJwt = true,
+        )
+        assertEquals(RevocationCheckState.INVALID, cachedAfterRefresh.state)
+        assertEquals(2, fetchCount)
+    }
+
+    @Test
+    fun prefetchForIssuerAndAggregationUriSecurityAndNegativeCases() = runTest {
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val legitimateKey = createTestDsKey()
+        val legitimateRoot = legitimateKey.certChain.certificates.last()
+        val attackerKey = createTestDsKey()
+
+        val aggUri = "https://issuer.example/aggregation"
+        val iacaWithAggPriv = Crypto.createEcPrivateKey(EcCurve.P256)
+        val iacaWithAggCert = MdocUtil.generateIacaCertificate(
+            iacaKey = AsymmetricKey.anonymous(iacaWithAggPriv, Algorithm.ESP256),
+            subject = X500Name.fromName("CN=IACA Agg,C=US"),
+            serial = ASN1Integer(200L),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+            revocationAggregationUri = aggUri,
+        )
+        val badExtCert = buildX509Cert(
+            publicKey = iacaWithAggPriv.publicKey,
+            signingKey = AsymmetricKey.anonymous(iacaWithAggPriv, Algorithm.ESP256),
+            serialNumber = ASN1Integer(201L),
+            subject = X500Name.fromName("CN=Bad Agg,C=US"),
+            issuer = X500Name.fromName("CN=Bad Agg,C=US"),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+        ) {
+            addExtension(
+                OID.ISO_23220_4_REVOCATION_AGGREGATION_URI.oid,
+                false,
+                ByteString(ASN1.encode(ASN1String("   ", ASN1StringTag.UTF8_STRING.tag))),
+            )
+        }
+
+        val evilAggUri = "https://evil.example/agg"
+        val untrustedUri = "https://attacker.example/status/untrusted.jwt"
+        val trustedUri = "https://issuer.example/status/trusted.jwt"
+        val sharedIdUri = "https://issuer.example/shared-id-uri"
+        val attackerJwt = StatusList.Builder(1).build()
+            .compress(aggregationUri = evilAggUri)
+            .serializeAsJwt(attackerKey, untrustedUri)
+        val trustedJwt = StatusList.Builder(1).build()
+            .compress(aggregationUri = null)
+            .serializeAsJwt(legitimateKey, trustedUri)
+        val idListBytes = IdentifierList(
+            identifiers = setOf(ByteString("aa".fromHex())),
+            creationTime = now,
+            expirationTime = now + 2.hours,
+        ).serializeAsCwt(legitimateKey, sharedIdUri)
+
+        val aggPartial = "https://issuer.example/agg-partial"
+        val aggOverflow = "https://issuer.example/agg-overflow"
+        val aggBadJson = "https://issuer.example/agg-bad-json"
+        val aggBadType = "https://issuer.example/agg-bad-type"
+        val aggHttp500 = "https://issuer.example/agg-500"
+        val aggNonString = "https://issuer.example/agg-nonstring"
+        val aggSharedId = "https://issuer.example/agg-shared-id"
+
+        var fetchedCount = 0
+        val engine = MockEngine { request ->
+            fetchedCount++
+            when (request.url.toString()) {
+                untrustedUri -> respond(
+                    content = attackerJwt,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/statuslist+jwt"),
+                )
+                trustedUri -> respond(
+                    content = trustedJwt,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/statuslist+jwt"),
+                )
+                sharedIdUri -> respond(
+                    content = idListBytes,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/identifierlist+cwt"),
+                )
+                aggPartial -> respond(
+                    content = buildJsonObject {
+                        putJsonArray("status_lists") {
+                            add(trustedUri)
+                            add(untrustedUri)
+                        }
+                    }.toString(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+                aggOverflow -> respond(
+                    content = buildJsonObject {
+                        putJsonArray("status_lists") {
+                            add("https://issuer.example/a")
+                            add("https://issuer.example/b")
+                            add("https://issuer.example/c")
+                        }
+                    }.toString(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+                aggBadJson -> respond(
+                    content = "{not-json",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+                aggBadType -> respond(
+                    content = """{"status_lists": []}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Text.Plain.toString()),
+                )
+                aggNonString -> respond(
+                    content = """{"status_lists": ["javascript:alert(1)"]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+                aggHttp500 -> respond(content = "err", status = HttpStatusCode.InternalServerError)
+                aggSharedId -> respond(
+                    content = buildJsonObject {
+                        putJsonArray("status_lists") { add(sharedIdUri) }
+                    }.toString(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+                else -> respond(content = "missing", status = HttpStatusCode.NotFound)
+            }
+        }
+        val checker = CachingRevocationChecker(
+            storage = EphemeralStorage(),
+            httpClient = HttpClient(engine),
+            useETag = false,
+            useLastModified = false,
+        )
+
+        // 1. prefetchForIssuer returns null when extension is absent, and returns error when malformed
+        assertNull(checker.prefetchForIssuer(legitimateRoot, atTime = now))
+        val badExtRes = checker.prefetchForIssuer(badExtCert, atTime = now)
+        assertNotNull(badExtRes)
+        assertNotNull(badExtRes.error)
+
+        // 2. Untrusted token's aggregation_uri must NOT be surfaced when isTrusted = false
+        val untrustedRes = checker.check(
+            revocationStatus = RevocationStatus.StatusList(idx = 0, uri = untrustedUri, certificate = null),
+            issuerCert = null,
+            onlyTrusted = false,
+            atTime = now,
+            preferJwt = true,
+        )
+        assertEquals(RevocationCheckState.VALID, untrustedRes.state)
+        assertFalse(untrustedRes.isTrusted)
+        assertNull(untrustedRes.aggregationUri)
+
+        val untrustedWithIacaExt = checker.check(
+            revocationStatus = RevocationStatus.StatusList(idx = 0, uri = untrustedUri, certificate = null),
+            issuerCert = iacaWithAggCert,
+            onlyTrusted = false,
+            atTime = now,
+            preferJwt = true,
+        )
+        assertFalse(untrustedWithIacaExt.isTrusted)
+        assertEquals(aggUri, untrustedWithIacaExt.aggregationUri)
+
+        // 3. Invalid inputs & negative aggregation responses
+        assertNotNull(checker.prefetchFromAggregationUri("ftp://issuer.example/agg", iacaWithAggCert).error)
+        assertIs<InvalidRequestException>(
+            checker.prefetchFromAggregationUri(aggPartial, issuerCert = null, onlyTrusted = true).error
+        )
+        assertNotNull(checker.prefetchFromAggregationUri(aggHttp500, legitimateRoot, atTime = now).error)
+        assertNotNull(checker.prefetchFromAggregationUri(aggBadType, legitimateRoot, atTime = now).error)
+        assertNotNull(checker.prefetchFromAggregationUri(aggBadJson, legitimateRoot, atTime = now).error)
+        assertNotNull(checker.prefetchFromAggregationUri(aggNonString, legitimateRoot, atTime = now).error)
+
+        val countBeforeOverflow = fetchedCount
+        val overflowRes = checker.prefetchFromAggregationUri(
+            aggregationUri = aggOverflow,
+            issuerCert = legitimateRoot,
+            atTime = now,
+            maxLists = 2,
+        )
+        assertNotNull(overflowRes.error)
+        assertTrue(overflowRes.fetchedUris.isEmpty())
+        assertEquals(countBeforeOverflow + 1, fetchedCount)
+
+        // 4. Partial success: trusted list succeeds while untrusted list lands in failedUris
+        val partialRes = checker.prefetchFromAggregationUri(aggPartial, legitimateRoot, onlyTrusted = true, atTime = now)
+        assertNull(partialRes.error)
+        assertEquals(listOf(trustedUri), partialRes.fetchedUris)
+        assertTrue(partialRes.failedUris.containsKey(untrustedUri))
+
+        // 5. Cross-type cache mismatch (IdentifierList cached under sharedIdUri checked as StatusList)
+        val sharedPrefetch = checker.prefetchFromAggregationUri(
+            aggSharedId,
+            legitimateRoot,
+            onlyTrusted = true,
+            atTime = now,
+        )
+        assertNull(sharedPrefetch.error)
+        assertEquals(listOf(sharedIdUri), sharedPrefetch.fetchedUris)
+        val crossTypeCheck = checker.check(
+            revocationStatus = RevocationStatus.StatusList(idx = 0, uri = sharedIdUri, certificate = null),
+            issuerCert = legitimateRoot,
+            onlyTrusted = true,
+            atTime = now,
+            bypassCache = false,
+        )
+        assertEquals(RevocationCheckState.UNKNOWN, crossTypeCheck.state)
+        assertFalse(crossTypeCheck.isTrusted)
+        assertNotNull(crossTypeCheck.error)
+    }
+
+    @Test
+    fun headerlessAndSpoofedOversizedStreamsAbortEarly() = runTest {
+        val dsKey = createTestDsKey()
+        val iacaCert = dsKey.certChain.certificates.last()
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+
+        val aggHeaderlessUri = "https://issuer.example/agg-oversized-headerless"
+        val aggSpoofedUri = "https://issuer.example/agg-oversized-spoofed"
+        val statusHeaderlessUri = "https://issuer.example/status-oversized-headerless"
+        val statusSpoofedUri = "https://issuer.example/status-oversized-spoofed"
+
+        val oversizedAggBytes = ByteArray(2 * 1024 * 1024 + 1024) { '{'.code.toByte() }
+        val oversizedStatusBytes = ByteArray(16 * 1024 * 1024 + 1024) { 0x41 }
+
+        val engine = MockEngine { req ->
+            when (req.url.toString()) {
+                aggHeaderlessUri -> {
+                    // Stream in 64 KiB chunks without Content-Length and verify consumer cancels mid-stream.
+                    val ch = ByteChannel(autoFlush = true)
+                    backgroundScope.launch {
+                        val chunk = ByteArray(64 * 1024) { '{'.code.toByte() }
+                        try {
+                            repeat(40) {
+                                ch.writeFully(chunk)
+                            }
+                            ch.close()
+                        } catch (_: Throwable) {
+                            // Expected when bounded reader closes/cancels after exceeding 2 MiB.
+                        }
+                    }
+                    respond(
+                        content = ch,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                }
+                aggSpoofedUri -> respond(
+                    content = ByteReadChannel(oversizedAggBytes),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(
+                        HttpHeaders.ContentType to listOf(ContentType.Application.Json.toString()),
+                        HttpHeaders.ContentLength to listOf("64"),
+                    ),
+                )
+                statusHeaderlessUri -> respond(
+                    content = ByteReadChannel(oversizedStatusBytes),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/statuslist+cwt"),
+                )
+                statusSpoofedUri -> respond(
+                    content = ByteReadChannel(oversizedStatusBytes),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(
+                        HttpHeaders.ContentType to listOf("application/statuslist+jwt"),
+                        HttpHeaders.ContentLength to listOf("128"),
+                    ),
+                )
+                else -> respond(content = "not found", status = HttpStatusCode.NotFound)
+            }
+        }
+
+        val checker = CachingRevocationChecker(
+            storage = EphemeralStorage(),
+            httpClient = HttpClient(engine),
+            useETag = false,
+            useLastModified = false,
+        )
+
+        val aggHeaderlessRes = checker.prefetchFromAggregationUri(
+            aggregationUri = aggHeaderlessUri,
+            issuerCert = iacaCert,
+            atTime = now,
+        )
+        assertNotNull(aggHeaderlessRes.error)
+        assertTrue(aggHeaderlessRes.error!!.message!!.contains("maximum size"))
+
+        val aggSpoofedRes = checker.prefetchFromAggregationUri(
+            aggregationUri = aggSpoofedUri,
+            issuerCert = iacaCert,
+            atTime = now,
+        )
+        assertNotNull(aggSpoofedRes.error)
+        assertTrue(aggSpoofedRes.error!!.message!!.contains("maximum size"))
+
+        val statusHeaderlessRes = checker.check(
+            revocationStatus = RevocationStatus.StatusList(idx = 0, uri = statusHeaderlessUri, certificate = null),
+            issuerCert = iacaCert,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.UNKNOWN, statusHeaderlessRes.state)
+        assertFalse(statusHeaderlessRes.isTrusted)
+        assertTrue(statusHeaderlessRes.error?.message?.contains("maximum size") == true)
+
+        val statusSpoofedRes = checker.check(
+            revocationStatus = RevocationStatus.StatusList(idx = 0, uri = statusSpoofedUri, certificate = null),
+            issuerCert = iacaCert,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = true,
+        )
+        assertEquals(RevocationCheckState.UNKNOWN, statusSpoofedRes.state)
+        assertFalse(statusSpoofedRes.isTrusted)
+        assertTrue(statusSpoofedRes.error?.message?.contains("maximum size") == true)
     }
 }

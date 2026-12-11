@@ -3,6 +3,7 @@ package org.multipaz.mdoc
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
@@ -14,12 +15,14 @@ import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
 import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
@@ -1189,6 +1192,7 @@ class AnnexDSecondEditionTest {
         val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_5_DEVICE_REQUEST.fromHex()))
         val encParams = assertNotNull(req.docRequests[1].docRequestInfo?.docResponseEncryption)
         assertEquals(0, encParams.matchSameDocuments)
+        assertTrue(encParams.otherInfo.isEmpty())
         assertContentEquals(
             TV.D6_5_ENCRYPTION_PARAMETERS.fromHex(),
             Cbor.encode(encParams.dataItem)
@@ -1535,6 +1539,8 @@ class AnnexDSecondEditionTest {
         )
         assertEquals(Instant.parse("2027-02-01T00:00:00Z"), identifierList.creationTime)
         assertEquals(ANNEX_D_TIME + 1.days, identifierList.expirationTime)
+        assertNull(identifierList.aggregationUri)
+        assertNull(trustedRevCa.revocationAggregationUri)
         assertFalse(identifierList.contains(revStatus.id))
         assertTrue(identifierList.contains(revokedId))
         assertTrue(identifierList.contains(ByteString("9609545d7e37e31656cc9476fd87d910".fromHex())))
@@ -1574,6 +1580,7 @@ class AnnexDSecondEditionTest {
         assertEquals(RevocationCheckState.VALID, validResult.state)
         assertTrue(validResult.isTrusted)
         assertNull(validResult.error)
+        assertNull(validResult.aggregationUri)
         assertEquals(1, fetchCount)
 
         val revokedResult = checker.check(
@@ -1596,6 +1603,79 @@ class AnnexDSecondEditionTest {
         )
         assertEquals(RevocationCheckState.UNKNOWN, expiredResult.state)
         assertFalse(expiredResult.isTrusted)
+
+        assertNull(checker.prefetchForIssuer(trustedRevCa, atTime = ANNEX_D_TIME))
+
+        val aggUri = "https://example.org/utopia/aggregation"
+        var prefetchFetches = 0
+        val prefetchChecker = CachingRevocationChecker(
+            storage = EphemeralStorage(),
+            httpClient = HttpClient(
+                MockEngine { request ->
+                    prefetchFetches++
+                    when (request.url.toString()) {
+                        aggUri -> respond(
+                            content = buildJsonObject {
+                                putJsonArray("status_lists") {
+                                    add(revStatus.uri)
+                                }
+                            }.toString(),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                        )
+                        revStatus.uri -> respond(
+                            content = TV.D6_10_IDENTIFIER_LIST_CWT.fromHex(),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/identifierlist+cwt")
+                        )
+                        else -> respond(content = "Not Found", status = HttpStatusCode.NotFound)
+                    }
+                }
+            ),
+            useETag = false,
+            useLastModified = false,
+        )
+
+        // Fail-closed: onlyTrusted = true without issuerCert rejects prefetch before any network fetch
+        val untrustedPrefetch = prefetchChecker.prefetchFromAggregationUri(
+            aggregationUri = aggUri,
+            issuerCert = null,
+            onlyTrusted = true,
+            atTime = ANNEX_D_TIME,
+        )
+        assertNotNull(untrustedPrefetch.error)
+        assertTrue(untrustedPrefetch.fetchedUris.isEmpty())
+        assertEquals(0, prefetchFetches)
+
+        val trustedPrefetch = prefetchChecker.prefetchFromAggregationUri(
+            aggregationUri = aggUri,
+            issuerCert = trustedRevCa,
+            onlyTrusted = true,
+            atTime = ANNEX_D_TIME,
+        )
+        assertNull(trustedPrefetch.error)
+        assertEquals(listOf(revStatus.uri), trustedPrefetch.fetchedUris)
+        assertTrue(trustedPrefetch.failedUris.isEmpty())
+        assertEquals(2, prefetchFetches)
+
+        // Subsequent check() hits the cache seeded by aggregation prefetch without extra HTTP calls
+        val cachedValid = prefetchChecker.check(
+            revocationStatus = revStatus,
+            issuerCert = trustedRevCa,
+            onlyTrusted = true,
+            atTime = ANNEX_D_TIME,
+        )
+        assertEquals(RevocationCheckState.VALID, cachedValid.state)
+        assertTrue(cachedValid.isTrusted)
+        val cachedRevoked = prefetchChecker.check(
+            revocationStatus = revStatus.copy(id = revokedId),
+            issuerCert = trustedRevCa,
+            onlyTrusted = true,
+            atTime = ANNEX_D_TIME,
+        )
+        assertEquals(RevocationCheckState.INVALID, cachedRevoked.state)
+        assertTrue(cachedRevoked.isTrusted)
+        assertEquals(2, prefetchFetches)
     }
 
     /**

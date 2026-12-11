@@ -73,7 +73,8 @@ private val SecurityHeaders = createApplicationPlugin("SecurityHeaders") {
         val requestPath = call.request.path()
         if (requestPath.startsWith("/api/annex-a/") ||
             requestPath.startsWith("/api/openid4vp/") ||
-            requestPath == "/api/verifier/certify-keys"
+            requestPath == "/api/verifier/certify-keys" ||
+            requestPath == "/api/verifier/revocation-fetch"
         ) {
             call.response.headers.append(HttpHeaders.CacheControl, "no-store")
             call.response.headers.append(HttpHeaders.Pragma, "no-cache")
@@ -549,6 +550,47 @@ private fun Route.configureTrustedIssuersEndpoints(
     }
 }
 
+private fun Route.configureRevocationProxyEndpoints(
+    revocationProxyService: RevocationProxyService,
+    trustedProxies: Set<String>,
+) {
+    post("/api/verifier/revocation-fetch") {
+        try {
+            val bodyBytes = when (val res = readBoundedBody(call, RevocationProxyService.MAX_REQUEST_BODY_BYTES)) {
+                is BoundedBodyResult.Ok -> res.bytes
+                is BoundedBodyResult.Error -> {
+                    call.respondJsonError(res.status, res.message)
+                    return@post
+                }
+            }
+            val req = Json.decodeFromString(RevocationFetchRequest.serializer(), bodyBytes.toString(Charsets.UTF_8))
+            val clientIp = resolveClientIp(
+                remoteHost = call.request.origin.remoteHost,
+                xForwardedFor = call.request.headers["X-Forwarded-For"],
+                trustedProxies = trustedProxies,
+            )
+            val result = revocationProxyService.fetch(req, clientIp)
+            call.respondText(
+                Json.encodeToString(RevocationFetchResponse.serializer(), result),
+                ContentType.Application.Json,
+                HttpStatusCode.OK,
+            )
+        } catch (e: RateLimitExceededException) {
+            call.respondJsonError(HttpStatusCode.TooManyRequests, e.message ?: "Rate limit exceeded")
+        } catch (_: SerializationException) {
+            call.respondJsonError(HttpStatusCode.BadRequest, "Invalid JSON request body")
+        } catch (e: IllegalArgumentException) {
+            call.respondJsonError(HttpStatusCode.BadRequest, e.message ?: "Invalid revocation fetch request")
+        } catch (e: RevocationUpstreamException) {
+            call.respondJsonError(e.statusCode, e.message ?: "Upstream revocation fetch failed")
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            call.application.log.error("Error handling /api/verifier/revocation-fetch", e)
+            call.respondJsonError(HttpStatusCode.InternalServerError, "Internal server error")
+        }
+    }
+}
+
 internal fun Application.configureToolsRouting(
     store: ShortLinkStore,
     readerCaService: ReaderCaService,
@@ -557,6 +599,7 @@ internal fun Application.configureToolsRouting(
     trustedProxies: Set<String> = parseTrustedProxies(System.getenv("TRUSTED_PROXIES")),
     enableSpaStatic: Boolean = true,
     trustedIssuersService: TrustedIssuersService? = null,
+    revocationProxyService: RevocationProxyService = RevocationProxyService(),
 ) {
     if (pluginOrNull(CallLogging) == null) {
         install(CallLogging)
@@ -569,6 +612,10 @@ internal fun Application.configureToolsRouting(
         configureReaderCaEndpoints(readerCaService = readerCaService, trustedProxies = trustedProxies)
         configureAnnexARelayEndpoints(annexARelayService = annexARelayService, trustedProxies = trustedProxies)
         configureOpenId4VpRelayEndpoints(relayService = openId4VpRelayService, trustedProxies = trustedProxies)
+        configureRevocationProxyEndpoints(
+            revocationProxyService = revocationProxyService,
+            trustedProxies = trustedProxies,
+        )
         trustedIssuersService?.let {
             configureTrustedIssuersEndpoints(trustedIssuersService = it)
         }
@@ -596,6 +643,7 @@ object Main {
         }
         val annexARelayService = AnnexARelayService()
         val openId4VpRelayService = OpenId4VpRelayService()
+        val revocationProxyService = RevocationProxyService()
 
         val server = embeddedServer(Netty, port = port, host = "0.0.0.0") {
             configureToolsRouting(
@@ -604,6 +652,7 @@ object Main {
                 annexARelayService = annexARelayService,
                 openId4VpRelayService = openId4VpRelayService,
                 trustedIssuersService = trustedIssuersService,
+                revocationProxyService = revocationProxyService,
             )
         }
         server.start(wait = true)

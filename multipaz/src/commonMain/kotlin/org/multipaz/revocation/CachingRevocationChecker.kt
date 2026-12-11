@@ -1,17 +1,33 @@
+// ByteReadChannel.readAvailable lives in io.ktor.utils.io; needed for bounded streaming reads.
+@file:Suppress("ForbiddenImport")
+
 package org.multipaz.revocation
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
-import io.ktor.client.request.get
-import io.ktor.client.statement.readRawBytes
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.etag
+import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.CborMap
+import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.annotation.CborSerializable
+import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.X509Cert
@@ -23,6 +39,7 @@ import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.Logger
+import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.webtoken.WebTokenCheck
 import kotlin.time.Clock
@@ -82,8 +99,6 @@ class CachingRevocationChecker(
         bypassCache: Boolean,
         preferJwt: Boolean
     ): RevocationCheckResult {
-        // TODO(ISO 18013-5 Second Edition Clause 11.3.6.6): Support MSO Revocation Aggregation
-        //   via `aggregation_uri` and X.509 extension 1.0.23220.4.2.1 (`OID.ISO_23220_4_REVOCATION_AGGREGATION_URI`).
         return when (revocationStatus) {
             is RevocationStatus.StatusList ->
                 checkStatusList(revocationStatus, issuerCert, onlyTrusted, atTime, bypassCache, preferJwt)
@@ -97,19 +112,194 @@ class CachingRevocationChecker(
         }
     }
 
+    /**
+     * Fetches a revocation list aggregation manifest from [aggregationUri] (per ISO/IEC 18013-5
+     * Second Edition Clause 11.3.6.3 and IETF Token Status List Section 9) and proactively
+     * downloads, validates, and caches all advertised status or identifier lists.
+     *
+     * Does not follow `aggregation_uri` claims recursively inside the fetched lists. Never throws
+     * exceptions for non-cancellation errors; manifest-level errors are reported in
+     * [RevocationAggregationResult.error] and per-list errors in
+     * [RevocationAggregationResult.failedUris].
+     *
+     * @param aggregationUri HTTP or HTTPS URI of the revocation list aggregation endpoint.
+     * @param issuerCert trusted issuer root certificate used to verify fetched status/identifier lists.
+     * @param onlyTrusted whether to require valid trusted signatures on fetched lists.
+     * @param atTime reference point in time for signature, expiration, and freshness checks.
+     * @param bypassCache if `true`, forces fetching fresh list payloads from the network.
+     * @param preferJwt if `true`, prefers JWT over CWT in the `Accept` header when fetching lists.
+     * @param maxLists maximum number of distinct list URIs accepted from `status_lists`.
+     * @return [RevocationAggregationResult] describing discovered, fetched, and failed list URIs.
+     */
+    suspend fun prefetchFromAggregationUri(
+        aggregationUri: String,
+        issuerCert: X509Cert? = null,
+        onlyTrusted: Boolean = true,
+        atTime: Instant = Clock.System.now(),
+        bypassCache: Boolean = false,
+        preferJwt: Boolean = false,
+        maxLists: Int = DEFAULT_MAX_AGGREGATED_LISTS,
+    ): RevocationAggregationResult {
+        if (maxLists <= 0) {
+            return RevocationAggregationResult(
+                aggregationUri = aggregationUri,
+                error = IllegalArgumentException("maxLists must be positive, got $maxLists"),
+            )
+        }
+        if (!isValidHttpUri(aggregationUri)) {
+            return RevocationAggregationResult(
+                aggregationUri = aggregationUri,
+                error = IllegalArgumentException("Invalid revocation aggregation URI '$aggregationUri'"),
+            )
+        }
+        if (onlyTrusted && issuerCert == null) {
+            return RevocationAggregationResult(
+                aggregationUri = aggregationUri,
+                error = InvalidRequestException(
+                    "Aggregation list verification requires a trusted issuerCert when onlyTrusted=true"
+                ),
+            )
+        }
+
+        val listUris = try {
+            httpClient.prepareGet(aggregationUri) {
+                timeout {
+                    requestTimeoutMillis = httpTimeout.inWholeMilliseconds
+                }
+                headers.append(HttpHeaders.Accept, ContentType.Application.Json.toString())
+            }.execute { response ->
+                if (response.status != HttpStatusCode.OK) {
+                    throw IllegalStateException("HTTP Status ${response.status} fetching aggregation manifest")
+                }
+
+                val contentType = response.contentType()?.withoutParameters()
+                if (contentType != null && contentType != ContentType.Application.Json) {
+                    throw IllegalArgumentException("Unexpected aggregation Content-Type '$contentType'")
+                }
+
+                val rawBytes = readResponseBodyBounded(
+                    response = response,
+                    maxBytes = MAX_AGGREGATION_DOCUMENT_BYTES,
+                    label = "Aggregation",
+                )
+                parseAggregationManifest(rawBytes.decodeToString())
+            }
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: Exception) {
+            return RevocationAggregationResult(aggregationUri = aggregationUri, error = err)
+        }
+
+        if (listUris.size > maxLists) {
+            return RevocationAggregationResult(
+                aggregationUri = aggregationUri,
+                listUris = listUris.take(maxLists),
+                error = IllegalArgumentException(
+                    "Aggregation manifest contains ${listUris.size} entries, exceeding maximum of $maxLists"
+                ),
+            )
+        }
+
+        val acceptHeader = if (preferJwt) {
+            "$STATUSLIST_JWT, $STATUSLIST_CWT;q=0.9, $IDENTIFIERLIST_CWT;q=0.9"
+        } else {
+            "$STATUSLIST_CWT, $IDENTIFIERLIST_CWT;q=0.9, $STATUSLIST_JWT;q=0.8"
+        }
+
+        val fetchedUris = mutableListOf<String>()
+        val failedUris = linkedMapOf<String, Throwable>()
+        for (listUri in listUris) {
+            val cacheKey = buildCacheKey(listUri, trustedRootCert = issuerCert, onlyTrusted = onlyTrusted)
+            val (item, error) = fetchOrGetCached(
+                uri = listUri,
+                cacheKey = cacheKey,
+                atTime = atTime,
+                acceptHeader = acceptHeader,
+                bypassCache = bypassCache,
+            ) { bytes, listContentType ->
+                parseAggregatedListToken(
+                    bytes = bytes,
+                    contentType = listContentType,
+                    uri = listUri,
+                    cert = issuerCert,
+                    onlyTrusted = onlyTrusted,
+                    atTime = atTime,
+                )
+            }
+            when {
+                item == null -> {
+                    failedUris[listUri] = error ?: IllegalStateException("Failed to fetch revocation list")
+                }
+                item.data.expirationTime <= atTime -> {
+                    failedUris[listUri] = error ?: IllegalStateException("Revocation list is expired at $atTime")
+                }
+                onlyTrusted && !item.isTrusted -> {
+                    failedUris[listUri] = error
+                        ?: InvalidRequestException("Revocation list signature could not be verified")
+                }
+                else -> {
+                    fetchedUris.add(listUri)
+                }
+            }
+        }
+        return RevocationAggregationResult(
+            aggregationUri = aggregationUri,
+            listUris = listUris,
+            fetchedUris = fetchedUris,
+            failedUris = failedUris,
+        )
+    }
+
+    /**
+     * Extracts the MSO revocation aggregation URI extension (`1.0.23220.4.2.1`) from [issuerCert]
+     * and prefetches all advertised status and identifier lists via [prefetchFromAggregationUri].
+     *
+     * Returns `null` if [issuerCert] does not include the `1.0.23220.4.2.1` extension. Never
+     * throws exceptions for non-cancellation errors.
+     *
+     * @param issuerCert issuer certificate (typically an IACA root certificate).
+     * @param onlyTrusted whether to require valid trusted signatures on fetched lists.
+     * @param atTime reference point in time for signature, expiration, and freshness checks.
+     * @param bypassCache if `true`, forces fetching fresh list payloads from the network.
+     * @param preferJwt if `true`, prefers JWT over CWT in the `Accept` header when fetching lists.
+     * @param maxLists maximum number of distinct list URIs accepted from `status_lists`.
+     * @return [RevocationAggregationResult], or `null` when the extension is not present.
+     */
+    suspend fun prefetchForIssuer(
+        issuerCert: X509Cert,
+        onlyTrusted: Boolean = true,
+        atTime: Instant = Clock.System.now(),
+        bypassCache: Boolean = false,
+        preferJwt: Boolean = false,
+        maxLists: Int = DEFAULT_MAX_AGGREGATED_LISTS,
+    ): RevocationAggregationResult? {
+        val aggregationUri = try {
+            issuerCert.revocationAggregationUri
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: Exception) {
+            return RevocationAggregationResult(aggregationUri = "", error = err)
+        } ?: return null
+        return prefetchFromAggregationUri(
+            aggregationUri = aggregationUri,
+            issuerCert = issuerCert,
+            onlyTrusted = onlyTrusted,
+            atTime = atTime,
+            bypassCache = bypassCache,
+            preferJwt = preferJwt,
+            maxLists = maxLists,
+        )
+    }
+
     private suspend fun buildCacheKey(
         uri: String,
-        issuerCert: X509Cert?,
-        statusCert: X509Cert?,
+        trustedRootCert: X509Cert?,
         onlyTrusted: Boolean,
     ): String {
-        val issuerFp = issuerCert?.let {
+        val rootFp = trustedRootCert?.let {
             Crypto.digest(Algorithm.SHA256, it.encoded.toByteArray()).toBase64Url()
         } ?: "none"
-        val statusCertFp = statusCert?.let {
-            Crypto.digest(Algorithm.SHA256, it.encoded.toByteArray()).toBase64Url()
-        } ?: "none"
-        return "$uri|$issuerFp|$statusCertFp|$onlyTrusted"
+        return "$uri|$rootFp|$onlyTrusted"
     }
 
     private suspend fun resolveTrustedRootCert(
@@ -185,8 +375,8 @@ class CachingRevocationChecker(
             return Pair(freshCachedData, null)
         }
 
-        val response = try {
-            httpClient.get(uri) {
+        return try {
+            httpClient.prepareGet(uri) {
                 timeout {
                     requestTimeoutMillis = httpTimeout.inWholeMilliseconds
                 }
@@ -200,59 +390,314 @@ class CachingRevocationChecker(
                 if (acceptHeader != null) {
                     headers.append(HttpHeaders.Accept, acceptHeader)
                 }
+            }.execute { response ->
+                if (response.status == HttpStatusCode.NotModified) {
+                    return@execute if (freshCachedData != null) {
+                        Pair(freshCachedData, null)
+                    } else if (cachedData != null) {
+                        Pair(null, IllegalStateException("Cached revocation data is expired at $atTime"))
+                    } else {
+                        Pair(null, IllegalStateException("Unexpected HTTP Status ${response.status}"))
+                    }
+                }
+
+                if (response.status != HttpStatusCode.OK) {
+                    return@execute Pair(freshCachedData, IllegalStateException("HTTP Status ${response.status}"))
+                }
+
+                val rawBytes = readResponseBodyBounded(
+                    response = response,
+                    maxBytes = MAX_REVOCATION_RESPONSE_BYTES,
+                    label = "Revocation",
+                )
+                val (data, isTrusted) = parser.invoke(rawBytes, response.contentType())
+                val updatedCacheEntry = StoredRevocationData(
+                    lastModified = response.headers[HttpHeaders.LastModified],
+                    etag = response.etag(),
+                    isTrusted = isTrusted,
+                    data = data
+                )
+                saveCacheEntry(
+                    table = table,
+                    cacheKey = cacheKey,
+                    entry = updatedCacheEntry,
+                    entryExists = rawCachedData != null,
+                )
+                Pair(updatedCacheEntry, null)
             }
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
-            return Pair(freshCachedData, err)
-        }
-
-        if (response.status == HttpStatusCode.NotModified) {
-            return if (freshCachedData != null) {
-                Pair(freshCachedData, null)
-            } else if (cachedData != null) {
-                Pair(null, IllegalStateException("Cached revocation data is expired at $atTime"))
-            } else {
-                Pair(null, IllegalStateException("Unexpected HTTP Status ${response.status}"))
-            }
-        }
-
-        if (response.status != HttpStatusCode.OK) {
-            return Pair(freshCachedData, IllegalStateException("HTTP Status ${response.status}"))
-        }
-
-        try {
-            val (data, isTrusted) = parser.invoke(response.readRawBytes(), response.contentType())
-            val updatedCacheEntry = StoredRevocationData(
-                lastModified = response.headers[HttpHeaders.LastModified],
-                etag = response.etag(),
-                isTrusted = isTrusted,
-                data = data
-            )
-            val serialized = ByteString(updatedCacheEntry.toCbor())
-            val expiration = Clock.System.now() + cachingDuration
-            if (rawCachedData == null) {
-                try {
-                    table.insert(cacheKey, serialized, expiration = expiration)
-                } catch (err: KeyExistsStorageException) {
-                    // another thread might have written it meanwhile
-                    Logger.w(TAG, "Cache entry already exists: possible access from multiple coroutines", err)
-                }
-            } else {
-                try {
-                    table.update(cacheKey, serialized, expiration = expiration)
-                } catch (err: NoRecordStorageException) {
-                    // cache might have been cleared
-                    Logger.w(TAG, "Cache entry was cleared from a different coroutine", err)
-                }
-            }
-            return Pair(updatedCacheEntry, null)
-        } catch (err: CancellationException) {
-            throw err
-        } catch (err: Exception) {
-            return Pair(freshCachedData, err)
+            Pair(freshCachedData, err)
         }
     }
+
+    private suspend fun readResponseBodyBounded(
+        response: HttpResponse,
+        maxBytes: Int,
+        label: String,
+    ): ByteArray {
+        val channel = response.bodyAsChannel()
+        val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        if (contentLength != null && contentLength > maxBytes) {
+            val err = IllegalStateException("$label response exceeds maximum size ($contentLength bytes)")
+            channel.cancel(err)
+            throw err
+        }
+        val out = ByteStringBuilder()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = channel.readAvailable(buf, 0, buf.size)
+            if (read < 0) {
+                break
+            }
+            if (read == 0) {
+                continue
+            }
+            total += read
+            if (total > maxBytes) {
+                val err = IllegalStateException("$label response exceeds maximum size ($total bytes)")
+                channel.cancel(err)
+                throw err
+            }
+            out.append(buf, 0, read)
+        }
+        return out.toByteString().toByteArray()
+    }
+
+    private suspend fun saveCacheEntry(
+        table: StorageTable,
+        cacheKey: String,
+        entry: StoredRevocationData,
+        entryExists: Boolean,
+    ) {
+        val serialized = ByteString(entry.toCbor())
+        val expiration = Clock.System.now() + cachingDuration
+        if (!entryExists) {
+            try {
+                table.insert(cacheKey, serialized, expiration = expiration)
+            } catch (_: KeyExistsStorageException) {
+                try {
+                    table.update(cacheKey, serialized, expiration = expiration)
+                } catch (updateErr: NoRecordStorageException) {
+                    Logger.w(TAG, "Cache entry vanished while updating existing entry", updateErr)
+                }
+            }
+        } else {
+            try {
+                table.update(cacheKey, serialized, expiration = expiration)
+            } catch (_: NoRecordStorageException) {
+                try {
+                    table.insert(cacheKey, serialized, expiration = expiration)
+                } catch (insertErr: KeyExistsStorageException) {
+                    Logger.w(TAG, "Cache entry already exists after concurrent recreation", insertErr)
+                }
+            }
+        }
+    }
+
+    private suspend fun parseStatusListCwt(
+        bytes: ByteArray,
+        uri: String,
+        cert: X509Cert?,
+        onlyTrusted: Boolean,
+        atTime: Instant,
+    ): Pair<CompressedStatusList, Boolean> {
+        Logger.dCbor(TAG, "Status list (CWT) for $uri", bytes)
+        return try {
+            if (cert != null) {
+                Pair(
+                    first = CompressedStatusList.fromCwt(
+                        cwt = bytes,
+                        trustedRootCert = cert,
+                        checks = mapOf(WebTokenCheck.SUB to uri),
+                        atTime = atTime,
+                        fetchedAt = atTime,
+                    ),
+                    second = true,
+                )
+            } else if (onlyTrusted) {
+                throw InvalidRequestException("Status list (CWT) could not be validated, no trusted root")
+            } else {
+                Logger.w(TAG, "Status list (CWT) could not be validated, attempt using it anyway")
+                Pair(
+                    first = CompressedStatusList.fromCwtNoTrust(bytes, fetchedAt = atTime),
+                    second = false,
+                )
+            }
+        } catch (err: InvalidRequestException) {
+            if (onlyTrusted) {
+                throw err
+            }
+            Logger.w(TAG, "Status list (CWT) could not be validated, attempt using it anyway", err)
+            Pair(
+                first = CompressedStatusList.fromCwtNoTrust(bytes, fetchedAt = atTime),
+                second = false,
+            )
+        }
+    }
+
+    private suspend fun parseStatusListJwt(
+        jwtString: String,
+        uri: String,
+        cert: X509Cert?,
+        onlyTrusted: Boolean,
+        atTime: Instant,
+    ): Pair<CompressedStatusList, Boolean> {
+        Logger.d(TAG, "Status list (JWT) for $uri: $jwtString")
+        return try {
+            if (cert != null) {
+                Pair(
+                    first = CompressedStatusList.fromJwt(
+                        jwt = jwtString,
+                        trustedRootCert = cert,
+                        checks = mapOf(WebTokenCheck.SUB to uri),
+                        atTime = atTime,
+                        fetchedAt = atTime,
+                    ),
+                    second = true,
+                )
+            } else if (onlyTrusted) {
+                throw InvalidRequestException("Status list (JWT) could not be validated, no trusted root")
+            } else {
+                Logger.w(TAG, "Status list (JWT) could not be validated, attempt using it anyway")
+                Pair(
+                    first = CompressedStatusList.fromJwtNoTrust(jwtString, fetchedAt = atTime),
+                    second = false,
+                )
+            }
+        } catch (err: InvalidRequestException) {
+            if (onlyTrusted) {
+                throw err
+            }
+            Logger.w(TAG, "Status list (JWT) could not be validated, attempt using it anyway", err)
+            Pair(
+                first = CompressedStatusList.fromJwtNoTrust(jwtString, fetchedAt = atTime),
+                second = false,
+            )
+        }
+    }
+
+    private suspend fun parseIdentifierListCwt(
+        bytes: ByteArray,
+        uri: String,
+        cert: X509Cert?,
+        onlyTrusted: Boolean,
+        atTime: Instant,
+    ): Pair<IdentifierList, Boolean> {
+        Logger.dCbor(TAG, "Identifier list (CWT) for $uri", bytes)
+        return try {
+            if (cert != null) {
+                Pair(
+                    first = IdentifierList.fromCwt(
+                        cwt = bytes,
+                        trustedRootCert = cert,
+                        checks = mapOf(WebTokenCheck.SUB to uri),
+                        atTime = atTime,
+                        fetchedAt = atTime,
+                    ),
+                    second = true,
+                )
+            } else if (onlyTrusted) {
+                throw InvalidRequestException("Identifier list could not be validated, no trusted root")
+            } else {
+                Logger.w(TAG, "Identifier list could not be validated, attempt using it anyway")
+                Pair(first = IdentifierList.fromCwtNoTrust(bytes, fetchedAt = atTime), second = false)
+            }
+        } catch (err: InvalidRequestException) {
+            if (onlyTrusted) {
+                throw err
+            }
+            Logger.w(TAG, "Identifier list could not be validated, attempt using it anyway", err)
+            Pair(first = IdentifierList.fromCwtNoTrust(bytes, fetchedAt = atTime), second = false)
+        }
+    }
+
+    private suspend fun parseAggregatedListToken(
+        bytes: ByteArray,
+        contentType: ContentType?,
+        uri: String,
+        cert: X509Cert?,
+        onlyTrusted: Boolean,
+        atTime: Instant,
+    ): Pair<RevocationData, Boolean> {
+        val mediaType = contentType?.withoutParameters()
+        return when (mediaType) {
+            IDENTIFIERLIST_CWT -> parseIdentifierListCwt(bytes, uri, cert, onlyTrusted, atTime)
+            STATUSLIST_CWT -> parseStatusListCwt(bytes, uri, cert, onlyTrusted, atTime)
+            STATUSLIST_JWT -> parseStatusListJwt(bytes.decodeToString(), uri, cert, onlyTrusted, atTime)
+            else -> {
+                val peekedCwt = peekCwtTypeAndBody(bytes)
+                if (peekedCwt != null) {
+                    val (typ, body) = peekedCwt
+                    if (typ == IDENTIFIERLIST_CWT.toString() || (typ == null && body.hasKey(IDENTIFIER_LIST_CLAIM))) {
+                        parseIdentifierListCwt(bytes, uri, cert, onlyTrusted, atTime)
+                    } else {
+                        parseStatusListCwt(bytes, uri, cert, onlyTrusted, atTime)
+                    }
+                } else {
+                    parseStatusListJwt(bytes.decodeToString(), uri, cert, onlyTrusted, atTime)
+                }
+            }
+        }
+    }
+
+    private fun peekCwtTypeAndBody(bytes: ByteArray): Pair<String?, CborMap>? =
+        try {
+            val cbor = Cbor.decode(bytes)
+            val unwrapped = if (cbor is Tagged && cbor.tagNumber == Tagged.COSE_SIGN1) {
+                cbor.taggedItem
+            } else {
+                cbor
+            }
+            val sign1 = unwrapped.asCoseSign1
+            val typ = (sign1.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_TYP)] as? Tstr)?.value
+            val payload = sign1.payload ?: return null
+            val body = Cbor.decode(payload) as? CborMap ?: return null
+            typ to body
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+
+    private fun parseAggregationManifest(jsonText: String): List<String> {
+        val root = Json.parseToJsonElementBounded(jsonText) as? JsonObject
+            ?: throw IllegalArgumentException("Aggregation manifest must be a JSON object")
+        val statusLists = root["status_lists"] as? JsonArray
+            ?: throw IllegalArgumentException("Aggregation manifest missing required 'status_lists' array")
+        val uris = LinkedHashSet<String>()
+        for (entry in statusLists) {
+            val prim = entry as? JsonPrimitive
+                ?: throw IllegalArgumentException("Aggregation 'status_lists' entries must be strings")
+            require(prim.isString && isValidHttpUri(prim.content)) {
+                "Invalid URI in aggregation 'status_lists': '${prim.content}'"
+            }
+            uris.add(prim.content)
+        }
+        return uris.toList()
+    }
+
+    private fun isValidHttpUri(uri: String): Boolean {
+        if (uri.isEmpty() || uri != uri.trim()) {
+            return false
+        }
+        val lower = uri.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+            return false
+        }
+        val schemeEnd = uri.indexOf("://") + 3
+        if (uri.length <= schemeEnd) {
+            return false
+        }
+        return uri.none { it.isWhitespace() || it.code < 0x20 || it.code == 0x7F }
+    }
+
+    private fun safeCertAggregationUri(issuerCert: X509Cert?): String? =
+        try {
+            issuerCert?.revocationAggregationUri
+        } catch (_: IllegalArgumentException) {
+            null
+        }
 
     private suspend fun checkStatusList(
         status: RevocationStatus.StatusList,
@@ -272,7 +717,7 @@ class CachingRevocationChecker(
         } catch (err: InvalidRequestException) {
             return RevocationCheckResult(RevocationCheckState.UNKNOWN, false, err)
         }
-        val cacheKey = buildCacheKey(status.uri, issuerCert, status.certificate, onlyTrusted)
+        val cacheKey = buildCacheKey(status.uri, trustedRootCert = cert, onlyTrusted = onlyTrusted)
         return fetchOrGetCached(
             uri = status.uri,
             cacheKey = cacheKey,
@@ -284,78 +729,17 @@ class CachingRevocationChecker(
             },
             bypassCache = bypassCache
         ) { bytes, contentType ->
-            if (contentType != STATUSLIST_JWT) {
+            val mediaType = contentType?.withoutParameters()
+            if (mediaType != STATUSLIST_JWT) {
                 try {
-                    Logger.dCbor(TAG, "Status list (CWT) for ${status.uri}", bytes)
-                    return@fetchOrGetCached if (cert != null) {
-                        Pair(
-                            first = CompressedStatusList.fromCwt(
-                                cwt = bytes,
-                                trustedRootCert = cert,
-                                checks = mapOf(WebTokenCheck.SUB to status.uri),
-                                atTime = atTime,
-                                fetchedAt = atTime,
-                            ),
-                            second = true
-                        )
-                    } else if (onlyTrusted) {
-                        throw InvalidRequestException("Status list (CWT) could not be validated, no trusted root")
-                    } else {
-                        Logger.w(TAG, "Status list (CWT) could not be validated, attempt using it anyway")
-                        Pair(
-                            first = CompressedStatusList.fromCwtNoTrust(bytes, fetchedAt = atTime),
-                            second = false
-                        )
-                    }
-                } catch (err: InvalidRequestException) {
-                    if (onlyTrusted) {
-                        throw err
-                    }
-                    Logger.w(TAG, "Status list (CWT) could not be validated, attempt using it anyway", err)
-                    return@fetchOrGetCached Pair(
-                        first = CompressedStatusList.fromCwtNoTrust(bytes, fetchedAt = atTime),
-                        second = false
-                    )
+                    return@fetchOrGetCached parseStatusListCwt(bytes, status.uri, cert, onlyTrusted, atTime)
                 } catch (err: IllegalArgumentException) {
-                    if (contentType == STATUSLIST_CWT) {
+                    if (mediaType == STATUSLIST_CWT) {
                         throw err
                     }
                 }
             }
-            val jwtString = bytes.decodeToString()
-            Logger.d(TAG, "Status list (JWT) for ${status.uri}: $jwtString")
-            try {
-                if (cert != null) {
-                    Pair(
-                        first = CompressedStatusList.fromJwt(
-                            jwt = jwtString,
-                            trustedRootCert = cert,
-                            checks = mapOf(WebTokenCheck.SUB to status.uri),
-                            atTime = atTime,
-                            fetchedAt = atTime,
-                        ),
-                        second = true
-                    )
-                } else if (onlyTrusted) {
-                    throw InvalidRequestException("Status list (JWT) could not be validated, no trusted root")
-                } else {
-                    Logger.w(TAG, "Status list (JWT) could not be validated, attempt using it anyway")
-                    Pair(
-                        first = CompressedStatusList.fromJwtNoTrust(jwtString, fetchedAt = atTime),
-                        second = false
-                    )
-                }
-            } catch (err: InvalidRequestException) {
-                if (onlyTrusted) {
-                    throw err
-                }
-                // Untrusted path
-                Logger.w(TAG, "Status list (JWT) could not be validated, attempt using it anyway", err)
-                Pair(
-                    first = CompressedStatusList.fromJwtNoTrust(jwtString, fetchedAt = atTime),
-                    second = false,
-                )
-            }
+            parseStatusListJwt(bytes.decodeToString(), status.uri, cert, onlyTrusted, atTime)
         }.let { (item, error) ->
             if (item == null) {
                 RevocationCheckResult(RevocationCheckState.UNKNOWN, false, error)
@@ -372,12 +756,40 @@ class CachingRevocationChecker(
                     error = InvalidRequestException("Status list signature could not be verified")
                 )
             } else {
+                val compressedList = item.data as? CompressedStatusList
+                    ?: return RevocationCheckResult(
+                        state = RevocationCheckState.UNKNOWN,
+                        isTrusted = false,
+                        error = IllegalStateException(
+                            "Cached revocation entry for ${status.uri} is not a StatusList"
+                        ),
+                    )
+                val resolvedAggregationUri = if (item.isTrusted) {
+                    compressedList.aggregationUri ?: safeCertAggregationUri(issuerCert)
+                } else {
+                    safeCertAggregationUri(issuerCert)
+                }
                 try {
-                    val statusList = (item.data as CompressedStatusList).decompress()
+                    val statusList = compressedList.decompress()
                     when (val code = statusList[status.idx]) {
-                        0 -> RevocationCheckResult(RevocationCheckState.VALID, item.isTrusted, error)
-                        1 -> RevocationCheckResult(RevocationCheckState.INVALID, item.isTrusted, error)
-                        2 -> RevocationCheckResult(RevocationCheckState.SUSPENDED, item.isTrusted, error)
+                        0 -> RevocationCheckResult(
+                            state = RevocationCheckState.VALID,
+                            isTrusted = item.isTrusted,
+                            error = error,
+                            aggregationUri = resolvedAggregationUri,
+                        )
+                        1 -> RevocationCheckResult(
+                            state = RevocationCheckState.INVALID,
+                            isTrusted = item.isTrusted,
+                            error = error,
+                            aggregationUri = resolvedAggregationUri,
+                        )
+                        2 -> RevocationCheckResult(
+                            state = RevocationCheckState.SUSPENDED,
+                            isTrusted = item.isTrusted,
+                            error = error,
+                            aggregationUri = resolvedAggregationUri,
+                        )
                         else -> RevocationCheckResult(
                             state = RevocationCheckState.UNKNOWN,
                             isTrusted = false,
@@ -413,40 +825,15 @@ class CachingRevocationChecker(
         } catch (err: InvalidRequestException) {
             return RevocationCheckResult(RevocationCheckState.UNKNOWN, false, err)
         }
-        val cacheKey = buildCacheKey(status.uri, issuerCert, status.certificate, onlyTrusted)
+        val cacheKey = buildCacheKey(status.uri, trustedRootCert = cert, onlyTrusted = onlyTrusted)
         return fetchOrGetCached(
             uri = status.uri,
             cacheKey = cacheKey,
             atTime = atTime,
+            acceptHeader = IDENTIFIERLIST_CWT.toString(),
             bypassCache = bypassCache
         ) { bytes, _ ->
-            Logger.dCbor(TAG, "Identifier list (CWT) for ${status.uri}", bytes)
-            try {
-                if (cert != null) {
-                    Pair(
-                        first = IdentifierList.fromCwt(
-                            cwt = bytes,
-                            trustedRootCert = cert,
-                            checks = mapOf(WebTokenCheck.SUB to status.uri),
-                            atTime = atTime,
-                            fetchedAt = atTime,
-                        ),
-                        second = true
-                    )
-                } else if (onlyTrusted) {
-                    throw InvalidRequestException("Identifier list could not be validated, no trusted root")
-                } else {
-                    Logger.w(TAG, "Identifier list could not be validated, attempt using it anyway")
-                    // Trust cannot be verified
-                    Pair(first = IdentifierList.fromCwtNoTrust(bytes, fetchedAt = atTime), second = false)
-                }
-            } catch (err: InvalidRequestException) {
-                if (onlyTrusted) {
-                    throw err
-                }
-                Logger.w(TAG, "Identifier list could not be validated, attempt using it anyway", err)
-                Pair(first = IdentifierList.fromCwtNoTrust(bytes, fetchedAt = atTime), second = false)
-            }
+            parseIdentifierListCwt(bytes, status.uri, cert, onlyTrusted, atTime)
         }.let { (item, error) ->
             if (item == null) {
                 RevocationCheckResult(RevocationCheckState.UNKNOWN, false, error)
@@ -463,11 +850,33 @@ class CachingRevocationChecker(
                     error = InvalidRequestException("Identifier list signature could not be verified")
                 )
             } else {
-                val identifierList = item.data as IdentifierList
-                if (identifierList.contains(status.id)) {
-                    RevocationCheckResult(RevocationCheckState.INVALID, item.isTrusted, error)
+                val identifierList = item.data as? IdentifierList
+                    ?: return RevocationCheckResult(
+                        state = RevocationCheckState.UNKNOWN,
+                        isTrusted = false,
+                        error = IllegalStateException(
+                            "Cached revocation entry for ${status.uri} is not an IdentifierList"
+                        ),
+                    )
+                val resolvedAggregationUri = if (item.isTrusted) {
+                    identifierList.aggregationUri ?: safeCertAggregationUri(issuerCert)
                 } else {
-                    RevocationCheckResult(RevocationCheckState.VALID, item.isTrusted, error)
+                    safeCertAggregationUri(issuerCert)
+                }
+                if (identifierList.contains(status.id)) {
+                    RevocationCheckResult(
+                        state = RevocationCheckState.INVALID,
+                        isTrusted = item.isTrusted,
+                        error = error,
+                        aggregationUri = resolvedAggregationUri,
+                    )
+                } else {
+                    RevocationCheckResult(
+                        state = RevocationCheckState.VALID,
+                        isTrusted = item.isTrusted,
+                        error = error,
+                        aggregationUri = resolvedAggregationUri,
+                    )
                 }
             }
         }
@@ -485,8 +894,13 @@ class CachingRevocationChecker(
 
     companion object {
         private const val TAG = "CachingRevocationChecker"
+        private const val IDENTIFIER_LIST_CLAIM = 65530L
+        private const val DEFAULT_MAX_AGGREGATED_LISTS = 64
+        private const val MAX_REVOCATION_RESPONSE_BYTES = 16 * 1024 * 1024
+        private const val MAX_AGGREGATION_DOCUMENT_BYTES = 2 * 1024 * 1024
         private val STATUSLIST_JWT = ContentType("application", "statuslist+jwt")
         private val STATUSLIST_CWT = ContentType("application", "statuslist+cwt")
+        private val IDENTIFIERLIST_CWT = ContentType("application", "identifierlist+cwt")
 
         private val cacheTableSpec = StorageTableSpec(
             name = "RevocationCache",

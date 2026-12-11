@@ -111,6 +111,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
     var builtInTrustEntries by useState<List<TrustEntry>>(emptyList())
     var builtInTrustEnabled by useState(true)
     var trustEntries by useState<List<TrustEntry>>(emptyList())
+    var trustEntriesVersion by useState(0)
     var trustedAuthorityOptions by useState<List<TrustedAuthorityOption>>(emptyList())
 
     // Wizard state
@@ -1124,6 +1125,8 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
             OpenId4VpWizardStep.RESULTS -> {
                 OpenId4VpResultViewerPanel {
                     this.result = verificationResult
+                    this.runtime = runtime
+                    this.trustEntriesVersion = trustEntriesVersion
                     this.hasTrustedIssuers = activeTrustEntriesCount > 0
                     this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
                     this.onOpenX509Inspector = { pem -> openX509Inspector(pem) }
@@ -1253,6 +1256,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
             if (rt != null) {
                 mainScope.launch {
                     builtInTrustCoordinator.sync { target -> rt.setBuiltInTrustedIssuers(target) }
+                    trustEntriesVersion += 1
                 }
             }
         }
@@ -1262,6 +1266,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
             if (rt != null) {
                 mainScope.launch {
                     trustEntries = rt.userTrustManager.getEntries()
+                    trustEntriesVersion += 1
                 }
             }
         }

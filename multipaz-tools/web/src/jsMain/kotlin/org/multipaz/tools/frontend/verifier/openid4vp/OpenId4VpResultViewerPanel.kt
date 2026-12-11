@@ -8,29 +8,37 @@ package org.multipaz.tools.frontend.verifier.openid4vp
 import emotion.react.css
 import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.serialization.json.JsonPrimitive
 import org.multipaz.cbor.Bstr
 import org.multipaz.documenttype.DocumentAttributeType
+import org.multipaz.revocation.RevocationCheckState
+import org.multipaz.revocation.RevocationStatus
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.tools.frontend.mainScope
 import org.multipaz.tools.frontend.renderSdJwtDetails
+import org.multipaz.tools.frontend.verifier.LiveRevocationCheckState
 import org.multipaz.tools.frontend.verifier.VerifierColors
+import org.multipaz.tools.frontend.verifier.VerifierRuntime
 import org.multipaz.tools.frontend.verifier.badgeChip
 import org.multipaz.tools.frontend.verifier.decodeSafeRasterImageDataUri
 import org.multipaz.tools.frontend.verifier.detectImageMime
+import org.multipaz.tools.frontend.verifier.extractTrustedIssuerAggregationUri
 import org.multipaz.tools.frontend.verifier.formatInstant
 import org.multipaz.tools.frontend.verifier.openExternalVerifierTool
 import org.multipaz.tools.frontend.verifier.renderCertChainSection
 import org.multipaz.tools.frontend.verifier.renderRevocationStatusSection
 import org.multipaz.tools.frontend.verifier.renderTrustBadge
+import org.multipaz.trustmanagement.TrustResult
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64
 import org.multipaz.util.toHex
 import org.multipaz.verification.JsonVerifiedPresentation
 import org.multipaz.verification.MdocVerifiedPresentation
+import kotlin.time.Clock
 import react.ChildrenBuilder
 import react.FC
 import react.Props
@@ -73,6 +81,8 @@ import web.cssom.px
 
 external interface OpenId4VpResultViewerPanelProps : Props {
     var result: OpenId4VpVerificationResult?
+    var runtime: VerifierRuntime?
+    var trustEntriesVersion: Int
     var hasTrustedIssuers: Boolean
     var onOpenTrustedIssuers: () -> Unit
     var onOpenX509Inspector: (pem: String) -> Unit
@@ -86,14 +96,71 @@ private enum class OpenId4VpResultTab {
 
 private val IMAGE_CLAIM_LEAF_NAMES = setOf("portrait", "picture", "photo", "signature_usual_mark")
 
+internal data class OpenId4VpBannerStyle(
+    val background: String,
+    val foreground: String,
+    val label: String,
+)
+
+/**
+ * Resolves the top summary banner styling for an OpenID4VP verification result using live
+ * dynamic trust evaluations and live revocation checks.
+ */
+internal fun resolveOpenId4VpBannerStyle(
+    result: OpenId4VpVerificationResult,
+    dynamicTrustResults: Map<String, TrustResult>,
+    revocationStates: Map<String, LiveRevocationCheckState>,
+    hasTrustedIssuers: Boolean,
+    trustEvalReady: Boolean,
+): OpenId4VpBannerStyle {
+    val hasAnyTrustedRevoked = result.verifiedPresentations.indices.any { idx ->
+        val credRes = result.verifiedPresentations[idx]
+        val cardKey = "$idx-${credRes.credentialQueryId}"
+        val revRes = revocationStates[cardKey]?.result
+        revRes != null && revRes.isTrusted && revRes.state == RevocationCheckState.INVALID
+    }
+    val hasAnyTrustedSuspended = result.verifiedPresentations.indices.any { idx ->
+        val credRes = result.verifiedPresentations[idx]
+        val cardKey = "$idx-${credRes.credentialQueryId}"
+        val revRes = revocationStates[cardKey]?.result
+        revRes != null && revRes.isTrusted && revRes.state == RevocationCheckState.SUSPENDED
+    }
+    val effectiveAllTrustedNonTest = trustEvalReady &&
+        result.verifiedPresentations.isNotEmpty() &&
+        result.verifiedPresentations.withIndex().all { (idx, credRes) ->
+            val cardKey = "$idx-${credRes.credentialQueryId}"
+            val tr = dynamicTrustResults[cardKey] ?: credRes.trustResult
+            credRes.claimsVerified && tr != null && tr.isTrusted && tr.trustPoints.none { it.metadata.testOnly }
+        }
+
+    return when {
+        result.status == OpenId4VpVerificationStatus.WALLET_ERROR ->
+            OpenId4VpBannerStyle("#78350f", VerifierColors.AMBER_400, "WALLET ERROR")
+        result.status == OpenId4VpVerificationStatus.FAILED ->
+            OpenId4VpBannerStyle("#7f1d1d", "#fecaca", "VERIFICATION FAILED")
+        hasAnyTrustedRevoked ->
+            OpenId4VpBannerStyle("#7f1d1d", "#fecaca", "CREDENTIAL REVOKED")
+        hasAnyTrustedSuspended ->
+            OpenId4VpBannerStyle("#78350f", VerifierColors.AMBER_400, "CREDENTIAL SUSPENDED")
+        effectiveAllTrustedNonTest && hasTrustedIssuers ->
+            OpenId4VpBannerStyle("#064e3b", VerifierColors.EMERALD_400, "VERIFIED")
+        else ->
+            OpenId4VpBannerStyle("#78350f", VerifierColors.AMBER_400, "VERIFIED • CHECK TRUST")
+    }
+}
+
 val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props ->
     var activeTab by useState(OpenId4VpResultTab.DECODED)
     var copiedKey by useState<String?>(null)
     var expandedSdJwtCards by useState<Set<String>>(emptySet())
     var parsedSdJwtCache by useState<Map<String, Pair<SdJwt, SdJwtKb?>>>(emptyMap())
+    var dynamicTrustResults by useState<Map<String, TrustResult>>(emptyMap())
+    var trustEvalDone by useState(false)
+    var revocationStates by useState<Map<String, LiveRevocationCheckState>>(emptyMap())
 
     val pendingTimerRef = useRef<Int>(null)
     val lastPendingHexRef = useRef<String>(null)
+    val revGenRef = useRef(0)
 
     useEffectWithCleanup(Unit) {
         onCleanup {
@@ -106,6 +173,109 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
     }
 
     val result = props.result
+
+    useEffectWithCleanup(result, props.runtime, props.trustEntriesVersion) {
+        val gen = (revGenRef.current ?: 0) + 1
+        revGenRef.current = gen
+        revocationStates = emptyMap()
+        dynamicTrustResults = emptyMap()
+        trustEvalDone = false
+        val rt = props.runtime
+        val curResult = result
+        if (curResult == null || rt == null) {
+            trustEvalDone = true
+            return@useEffectWithCleanup
+        }
+        val allowLiveRevocation =
+            curResult.status == OpenId4VpVerificationStatus.VERIFIED ||
+                curResult.status == OpenId4VpVerificationStatus.WARNING
+        val job = mainScope.launch {
+            val evaluatedTrusts = linkedMapOf<String, TrustResult>()
+            curResult.verifiedPresentations.forEachIndexed { idx, credRes ->
+                if (!isActive || revGenRef.current != gen) return@launch
+                val cardKey = "$idx-${credRes.credentialQueryId}"
+                val vp = credRes.presentation
+                val presentedDocType = when (vp) {
+                    is MdocVerifiedPresentation -> vp.docType
+                    is JsonVerifiedPresentation -> vp.vct
+                }
+                val refreshedTrust = vp.documentSignerCertChain?.let { chain ->
+                    try {
+                        rt.trustManager.verify(
+                            chain = chain.certificates,
+                            atTime = curResult.checkedAt,
+                            docType = presentedDocType,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Error) {
+                        throw e
+                    } catch (e: Exception) {
+                        TrustResult(isTrusted = false, error = e)
+                    }
+                }
+                if (refreshedTrust != null) {
+                    evaluatedTrusts[cardKey] = refreshedTrust
+                }
+            }
+            if (!isActive || revGenRef.current != gen) return@launch
+            dynamicTrustResults = evaluatedTrusts
+            trustEvalDone = true
+
+            if (!allowLiveRevocation) return@launch
+            curResult.verifiedPresentations.forEachIndexed { idx, credRes ->
+                if (!isActive || revGenRef.current != gen) return@launch
+                val vp = credRes.presentation
+                val rs = vp.revocationStatus ?: return@forEachIndexed
+                if (!credRes.claimsVerified) return@forEachIndexed
+                val cardKey = "$idx-${credRes.credentialQueryId}"
+                val effectiveTrust = evaluatedTrusts[cardKey] ?: credRes.trustResult
+                val issuerAggUri = extractTrustedIssuerAggregationUri(effectiveTrust)
+                revocationStates = revocationStates + (
+                    cardKey to LiveRevocationCheckState(
+                        isLoading = true,
+                        issuerAggregationUri = issuerAggUri,
+                    )
+                )
+                val checkRes = try {
+                    rt.checkRevocation(
+                        revocationStatus = rs,
+                        trustResult = effectiveTrust,
+                        preferJwt = vp is JsonVerifiedPresentation,
+                        bypassCache = false,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Error) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (!isActive || revGenRef.current != gen) return@launch
+                    revocationStates = revocationStates + (
+                        cardKey to LiveRevocationCheckState(
+                            isLoading = false,
+                            checkedAt = Clock.System.now(),
+                            issuerAggregationUri = issuerAggUri,
+                            errorMessage = e.message ?: e.toString(),
+                        )
+                    )
+                    return@forEachIndexed
+                }
+                if (!isActive || revGenRef.current != gen) return@launch
+                revocationStates = revocationStates + (
+                    cardKey to LiveRevocationCheckState(
+                        isLoading = false,
+                        result = checkRes,
+                        checkedAt = Clock.System.now(),
+                        issuerAggregationUri = issuerAggUri,
+                    )
+                )
+            }
+        }
+        onCleanup {
+            job.cancel()
+        }
+    }
+
     if (result == null) {
         div {
             css {
@@ -121,12 +291,106 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
         return@FC
     }
 
-    val (statusBg, statusFg, statusLabel) = when (result.status) {
-        OpenId4VpVerificationStatus.VERIFIED -> Triple("#064e3b", VerifierColors.EMERALD_400, "VERIFIED")
-        OpenId4VpVerificationStatus.WARNING -> Triple("#78350f", VerifierColors.AMBER_400, "VERIFIED • CHECK TRUST")
-        OpenId4VpVerificationStatus.WALLET_ERROR -> Triple("#78350f", VerifierColors.AMBER_400, "WALLET ERROR")
-        OpenId4VpVerificationStatus.FAILED -> Triple("#7f1d1d", "#fecaca", "VERIFICATION FAILED")
+    fun triggerRevocationRefresh(
+        cardKey: String,
+        revStatus: RevocationStatus,
+        effectiveTrust: TrustResult?,
+        preferJwt: Boolean,
+        bypassCache: Boolean,
+    ) {
+        val rt = props.runtime ?: return
+        val gen = revGenRef.current ?: 0
+        val prev = revocationStates[cardKey] ?: LiveRevocationCheckState()
+        val issuerAggUri = extractTrustedIssuerAggregationUri(effectiveTrust) ?: prev.issuerAggregationUri
+        revocationStates = revocationStates + (
+            cardKey to prev.copy(
+                isLoading = true,
+                issuerAggregationUri = issuerAggUri,
+                errorMessage = null,
+            )
+        )
+        mainScope.launch {
+            val checkRes = try {
+                rt.checkRevocation(
+                    revocationStatus = revStatus,
+                    trustResult = effectiveTrust,
+                    preferJwt = preferJwt,
+                    bypassCache = bypassCache,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Error) {
+                throw e
+            } catch (e: Throwable) {
+                if (revGenRef.current == gen) {
+                    val cur = revocationStates[cardKey] ?: prev
+                    revocationStates = revocationStates + (
+                        cardKey to cur.copy(
+                            isLoading = false,
+                            checkedAt = Clock.System.now(),
+                            issuerAggregationUri = issuerAggUri,
+                            errorMessage = e.message ?: e.toString(),
+                        )
+                    )
+                }
+                return@launch
+            }
+            if (revGenRef.current == gen) {
+                val cur = revocationStates[cardKey] ?: prev
+                revocationStates = revocationStates + (
+                    cardKey to cur.copy(
+                        isLoading = false,
+                        result = checkRes,
+                        checkedAt = Clock.System.now(),
+                        issuerAggregationUri = issuerAggUri,
+                        errorMessage = null,
+                    )
+                )
+            }
+        }
     }
+
+    fun triggerAggregationPrefetch(
+        cardKey: String,
+        aggregationUri: String,
+        effectiveTrust: TrustResult?,
+        preferJwt: Boolean,
+    ) {
+        val rt = props.runtime ?: return
+        val gen = revGenRef.current ?: 0
+        val prev = revocationStates[cardKey] ?: LiveRevocationCheckState()
+        revocationStates = revocationStates + (
+            cardKey to prev.copy(
+                aggregationPrefetching = true,
+                aggregationResult = null,
+            )
+        )
+        mainScope.launch {
+            val aggRes = rt.prefetchRevocationAggregation(
+                aggregationUri = aggregationUri,
+                trustResult = effectiveTrust,
+                preferJwt = preferJwt,
+                bypassCache = true,
+            )
+            if (revGenRef.current == gen) {
+                val cur = revocationStates[cardKey] ?: prev
+                revocationStates = revocationStates + (
+                    cardKey to cur.copy(
+                        aggregationPrefetching = false,
+                        aggregationResult = aggRes,
+                    )
+                )
+            }
+        }
+    }
+
+    val (statusBg, statusFg, statusLabel) = resolveOpenId4VpBannerStyle(
+        result = result,
+        dynamicTrustResults = dynamicTrustResults,
+        revocationStates = revocationStates,
+        hasTrustedIssuers = props.hasTrustedIssuers,
+        trustEvalReady = trustEvalDone || props.runtime == null,
+    )
 
     div {
         css {
@@ -343,8 +607,10 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                                 }
                             }
 
+                            val cardKey = "$idx-${credRes.credentialQueryId}"
+                            val effectiveTrust = dynamicTrustResults[cardKey] ?: credRes.trustResult
                             renderTrustBadge(
-                                trust = credRes.trustResult,
+                                trust = effectiveTrust,
                                 hasTrustedIssuers = props.hasTrustedIssuers,
                                 onOpenTrustedIssuers = props.onOpenTrustedIssuers,
                                 trustAllowed = credRes.claimsVerified,
@@ -527,7 +793,41 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                             }
 
                             vp.revocationStatus?.let { rs ->
-                                renderRevocationStatusSection(rs)
+                                val liveAllowed = credRes.claimsVerified &&
+                                    (result.status == OpenId4VpVerificationStatus.VERIFIED ||
+                                        result.status == OpenId4VpVerificationStatus.WARNING) &&
+                                    props.runtime != null
+                                val revCardKey = "$idx-${credRes.credentialQueryId}"
+                                val effectiveTrust = dynamicTrustResults[revCardKey] ?: credRes.trustResult
+                                renderRevocationStatusSection(
+                                    revocationStatus = rs,
+                                    liveState = revocationStates[revCardKey],
+                                    onRefresh = if (liveAllowed) {
+                                        { bypassCache ->
+                                            triggerRevocationRefresh(
+                                                cardKey = revCardKey,
+                                                revStatus = rs,
+                                                effectiveTrust = effectiveTrust,
+                                                preferJwt = vp is JsonVerifiedPresentation,
+                                                bypassCache = bypassCache,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onPrefetchAggregation = if (liveAllowed) {
+                                        { aggUri ->
+                                            triggerAggregationPrefetch(
+                                                cardKey = revCardKey,
+                                                aggregationUri = aggUri,
+                                                effectiveTrust = effectiveTrust,
+                                                preferJwt = vp is JsonVerifiedPresentation,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                )
                             }
 
                             vp.documentSignerCertChain?.let { chain ->

@@ -5,6 +5,7 @@
 
 package org.multipaz.tools.frontend.verifier
 
+import io.ktor.client.HttpClient
 import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.await
@@ -38,6 +39,10 @@ import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.mdoc.vical.SignedVical
+import org.multipaz.revocation.CachingRevocationChecker
+import org.multipaz.revocation.RevocationAggregationResult
+import org.multipaz.revocation.RevocationCheckResult
+import org.multipaz.revocation.RevocationStatus
 import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.Storage
@@ -51,6 +56,7 @@ import org.multipaz.trustmanagement.TrustEntryVical
 import org.multipaz.trustmanagement.TrustEntryX509Cert
 import org.multipaz.trustmanagement.TrustManager
 import org.multipaz.trustmanagement.TrustMetadata
+import org.multipaz.trustmanagement.TrustResult
 import org.multipaz.util.fromBase64
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
@@ -109,6 +115,10 @@ class VerifierRuntime private constructor(
     private val serverRootCerts: MutableMap<String, X509Cert>,
 ) {
     private val previewCache = mutableMapOf<String, CertifiedKey>()
+    val revocationChecker: CachingRevocationChecker = CachingRevocationChecker(
+        storage = storage,
+        httpClient = HttpClient(RevocationProxyHttpClientEngine()),
+    )
 
     companion object {
         private const val DB_NAME = "MultipazToolsVerifier"
@@ -536,6 +546,42 @@ class VerifierRuntime private constructor(
         previewCache.remove(profileId)
         val manager = keyManagers[profileId] ?: return
         manager.clearKeys()
+    }
+
+    suspend fun checkRevocation(
+        revocationStatus: RevocationStatus,
+        trustResult: TrustResult?,
+        preferJwt: Boolean,
+        bypassCache: Boolean = false,
+    ): RevocationCheckResult {
+        val trustedRoot = resolveTrustedIssuerRootCert(trustResult)
+        return revocationChecker.check(
+            revocationStatus = revocationStatus,
+            issuerCert = trustedRoot,
+            onlyTrusted = trustedRoot != null,
+            bypassCache = bypassCache,
+            preferJwt = preferJwt,
+        )
+    }
+
+    suspend fun prefetchRevocationAggregation(
+        aggregationUri: String,
+        trustResult: TrustResult?,
+        preferJwt: Boolean,
+        bypassCache: Boolean = false,
+    ): RevocationAggregationResult {
+        val trustedRoot = resolveTrustedIssuerRootCert(trustResult)
+        return revocationChecker.prefetchFromAggregationUri(
+            aggregationUri = aggregationUri,
+            issuerCert = trustedRoot,
+            onlyTrusted = trustedRoot != null,
+            bypassCache = bypassCache,
+            preferJwt = preferJwt,
+        )
+    }
+
+    suspend fun clearRevocationCache() {
+        revocationChecker.clearCache()
     }
 
     suspend fun getPoolStatuses(

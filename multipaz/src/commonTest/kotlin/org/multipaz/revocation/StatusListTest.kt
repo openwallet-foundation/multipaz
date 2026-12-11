@@ -33,6 +33,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.hours
@@ -767,6 +768,101 @@ class StatusListTest {
         assertFailsWith<IllegalArgumentException> {
             CompressedStatusList.fromCwtNoTrust(critCwt, fetchedAt = now)
         }
+    }
+
+    @Test
+    fun testAggregationUriJwtAndCwt() = runTest {
+        val dsKey = createTestDsKey()
+        val iacaCert = dsKey.certChain.certificates.last()
+        val now = dsKey.certChain.certificates.first().validityNotBefore + 5.minutes
+        val aggUri = "https://example.com/status-aggregation/1"
+        val builder = StatusList.Builder(2).apply {
+            addStatus(0, 1)
+            addStatus(5, 2)
+        }
+        val compressedWithUri = builder.build().compress(aggregationUri = aggUri)
+        assertEquals(aggUri, compressedWithUri.aggregationUri)
+
+        val jwt = compressedWithUri.serializeAsJwt(dsKey, "https://example.com/status/1")
+        val jwtTrusted = CompressedStatusList.fromJwt(jwt, iacaCert, atTime = now, fetchedAt = now)
+        assertEquals(aggUri, jwtTrusted.aggregationUri)
+        assertEquals(1, jwtTrusted.decompress()[0])
+        assertEquals(2, jwtTrusted.decompress()[5])
+        assertEquals(aggUri, CompressedStatusList.fromJwtNoTrust(jwt, fetchedAt = now).aggregationUri)
+
+        val cwt = compressedWithUri.serializeAsCwt(dsKey, "https://example.com/status/1")
+        val cwtTrusted = CompressedStatusList.fromCwt(cwt, iacaCert, atTime = now, fetchedAt = now)
+        assertEquals(aggUri, cwtTrusted.aggregationUri)
+        assertEquals(1, cwtTrusted.decompress()[0])
+        assertEquals(2, cwtTrusted.decompress()[5])
+        assertEquals(aggUri, CompressedStatusList.fromCwtNoTrust(cwt, fetchedAt = now).aggregationUri)
+
+        val compressedWithoutUri = builder.build().compress()
+        assertNull(compressedWithoutUri.aggregationUri)
+        val plainJwt = compressedWithoutUri.serializeAsJwt(dsKey, "https://example.com/status/2")
+        val plainCwt = compressedWithoutUri.serializeAsCwt(dsKey, "https://example.com/status/2")
+        assertNull(CompressedStatusList.fromJwt(plainJwt, iacaCert, atTime = now).aggregationUri)
+        assertNull(CompressedStatusList.fromCwt(plainCwt, iacaCert, atTime = now).aggregationUri)
+
+        val bangkokParsed = CompressedStatusList.fromCwtNoTrust(testCwtStatusList, fetchedAt = now)
+        assertEquals(
+            "https://bangkok2026.mdoc.online/RevocationLists/" +
+                "3BD2DEB60E6533CB5F7122704ACC2CEE523ACEEB/statuslist.cwt",
+            bangkokParsed.aggregationUri,
+        )
+
+        val lstBase64 = compressedWithUri.compressedStatusList.toByteArray().toBase64Url()
+        val badJwtBlank = buildJwt(type = "statuslist+jwt", key = dsKey, creationTime = now, expiresIn = 2.hours) {
+            put("sub", "https://example.com/status/bad")
+            putJsonObject("status_list") {
+                put("bits", 2)
+                put("lst", lstBase64)
+                put("aggregation_uri", "   ")
+            }
+        }
+        val badJwtType = buildJwt(type = "statuslist+jwt", key = dsKey, creationTime = now, expiresIn = 2.hours) {
+            put("sub", "https://example.com/status/bad")
+            putJsonObject("status_list") {
+                put("bits", 2)
+                put("lst", lstBase64)
+                put("aggregation_uri", 123)
+            }
+        }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromJwt(badJwtBlank, iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromJwtNoTrust(badJwtBlank, fetchedAt = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromJwt(badJwtType, iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromJwtNoTrust(badJwtType, fetchedAt = now) }
+
+        val badCwtBlank = buildCwt(
+            type = "application/statuslist+cwt",
+            key = dsKey,
+            creationTime = now,
+            expiresIn = 2.hours,
+        ) {
+            put(WebTokenClaim.Sub, "https://example.com/status/bad")
+            putCborMap(65533L) {
+                put("bits", 2)
+                put("lst", compressedWithUri.compressedStatusList.toByteArray())
+                put("aggregation_uri", "  ")
+            }
+        }
+        val badCwtType = buildCwt(
+            type = "application/statuslist+cwt",
+            key = dsKey,
+            creationTime = now,
+            expiresIn = 2.hours,
+        ) {
+            put(WebTokenClaim.Sub, "https://example.com/status/bad")
+            putCborMap(65533L) {
+                put("bits", 2)
+                put("lst", compressedWithUri.compressedStatusList.toByteArray())
+                put("aggregation_uri", 42L)
+            }
+        }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwt(badCwtBlank, iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwtNoTrust(badCwtBlank, fetchedAt = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwt(badCwtType, iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwtNoTrust(badCwtType, fetchedAt = now) }
     }
 
     suspend fun testRoundtrip(size: Int, bits: Int, useJwt: Boolean) {
