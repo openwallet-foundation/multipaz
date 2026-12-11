@@ -453,6 +453,10 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                         encryptionSummary
                     )
                     summaryRow(
+                        "Purpose Hints",
+                        formatPurposeHintsSummaryText(props.config),
+                    )
+                    summaryRow(
                         "Encoded Size",
                         if (props.previewDevReqHex.isNotEmpty()) "${props.previewDevReqHex.length / 2} bytes" else "—"
                     )

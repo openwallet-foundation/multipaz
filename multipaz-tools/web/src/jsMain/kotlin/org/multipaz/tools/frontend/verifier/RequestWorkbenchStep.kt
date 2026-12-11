@@ -313,7 +313,15 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                 }
             }
             if (optStrings.isNotEmpty()) {
-                val expr = if (optStrings.size == 1) optStrings.first() else "(${optStrings.joinToString(" OR ")})"
+                val baseExpr = if (optStrings.size == 1) optStrings.first() else "(${optStrings.joinToString(" OR ")})"
+                val hintLabels = uc.purposeHints
+                    .filter { it.namespace.isNotBlank() }
+                    .map { h -> describePurposeHint(h.namespace, h.code) }
+                val expr = if (hintLabels.isNotEmpty()) {
+                    "$baseExpr [purpose: ${hintLabels.joinToString(", ")}]"
+                } else {
+                    baseExpr
+                }
                 if (uc.mandatory) required += expr else optional += expr
             }
         }
@@ -3617,6 +3625,180 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                 props.onChangeConfig(config.copy(useCases = nextUcs))
                             }
                             +"+ Add DocumentSet Option"
+                        }
+
+                        // Purpose Hints (ISO 18013-5 UseCase.purposeHints)
+                        val dupControllers = findDuplicatePurposeHintControllerIds(uc.purposeHints)
+                        div {
+                            css {
+                                display = Display.flex
+                                flexDirection = FlexDirection.column
+                                gap = 6.px
+                                background = Color(VerifierColors.SLATE_900)
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                borderRadius = 6.px
+                                padding = 8.px
+                            }
+                            div {
+                                css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px }
+                                span {
+                                    css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }
+                                    +"Purpose Hints (ISO 18013-5 purposeHints)"
+                                }
+                                span {
+                                    css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                                    +"Controller $ISO_18013_PURPOSE_CONTROLLER_ID presets or custom controller IDs"
+                                }
+                            }
+                            div {
+                                css { display = Display.flex; flexWrap = FlexWrap.wrap; gap = 6.px; alignItems = AlignItems.center }
+                                ISO_18013_STANDARD_PURPOSE_HINTS.forEach { (presetCode, presetLabel) ->
+                                    val isActivePreset = uc.purposeHints.any {
+                                        it.namespace.trim() == ISO_18013_PURPOSE_CONTROLLER_ID && it.code == presetCode
+                                    }
+                                    button {
+                                        key = "ph-preset-$ucIdx-$presetCode"
+                                        css {
+                                            padding = Padding(3.px, 8.px)
+                                            borderRadius = 6.px
+                                            border = Border(
+                                                1.px,
+                                                LineStyle.solid,
+                                                Color(if (isActivePreset) VerifierColors.EMERALD_400 else VerifierColors.SLATE_600),
+                                            )
+                                            background = Color(if (isActivePreset) "#064e3b" else VerifierColors.SLATE_800)
+                                            color = Color(if (isActivePreset) VerifierColors.EMERALD_400 else VerifierColors.SLATE_300)
+                                            fontSize = 11.px
+                                            fontWeight = if (isActivePreset) FontWeight.bold else FontWeight.normal
+                                            cursor = Cursor.pointer
+                                        }
+                                        onClick = {
+                                            val nextUcs = config.useCases.mapIndexed { i, u ->
+                                                if (i == ucIdx) {
+                                                    u.copy(purposeHints = toggleIsoPurposeHint(u.purposeHints, presetCode))
+                                                } else {
+                                                    u
+                                                }
+                                            }
+                                            props.onChangeConfig(config.copy(useCases = nextUcs))
+                                        }
+                                        +if (isActivePreset) "✓ $presetLabel" else presetLabel
+                                    }
+                                }
+                            }
+                            if (dupControllers.isNotEmpty()) {
+                                div {
+                                    css {
+                                        background = Color("#451a03")
+                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.AMBER_500))
+                                        borderRadius = 6.px
+                                        padding = Padding(4.px, 8.px)
+                                        fontSize = 11.px
+                                        color = Color("#fde68a")
+                                    }
+                                    +"Duplicate controller ID(s): ${dupControllers.joinToString(", ")}. Each UseCase maps a controller ID to one integer purpose code."
+                                }
+                            }
+                            uc.purposeHints.forEachIndexed { hintIdx, hint ->
+                                div {
+                                    key = "ph-row-$ucIdx-$hintIdx"
+                                    css { display = Display.flex; flexWrap = FlexWrap.wrap; gap = 6.px; alignItems = AlignItems.center }
+                                    input {
+                                        css {
+                                            flexGrow = number(1.0)
+                                            minWidth = 190.px
+                                            background = Color(VerifierColors.SLATE_800)
+                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                            color = Color(VerifierColors.SLATE_100)
+                                            padding = Padding(4.px, 8.px)
+                                            borderRadius = 6.px
+                                            fontSize = 11.px
+                                            fontFamily = FontFamily.monospace
+                                        }
+                                        placeholder = "Controller ID (e.g. org.iso.jtc1.sc17)"
+                                        value = hint.namespace
+                                        onChange = { ev ->
+                                            val nextNs = ev.target.value
+                                            val nextUcs = config.useCases.mapIndexed { i, u ->
+                                                if (i == ucIdx) {
+                                                    val nextHints = u.purposeHints.mapIndexed { hI, h ->
+                                                        if (hI == hintIdx) h.copy(namespace = nextNs) else h
+                                                    }
+                                                    u.copy(purposeHints = nextHints)
+                                                } else {
+                                                    u
+                                                }
+                                            }
+                                            props.onChangeConfig(config.copy(useCases = nextUcs))
+                                        }
+                                    }
+                                    input {
+                                        type = "number".unsafeCast<InputType>()
+                                        css {
+                                            width = 76.px
+                                            background = Color(VerifierColors.SLATE_800)
+                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                            color = Color(VerifierColors.SLATE_100)
+                                            padding = Padding(4.px, 8.px)
+                                            borderRadius = 6.px
+                                            fontSize = 11.px
+                                            fontFamily = FontFamily.monospace
+                                        }
+                                        placeholder = "Code"
+                                        value = hint.code.toString()
+                                        onChange = { ev ->
+                                            val parsed = ev.target.value.trim().toIntOrNull()
+                                            if (parsed != null) {
+                                                val nextUcs = config.useCases.mapIndexed { i, u ->
+                                                    if (i == ucIdx) {
+                                                        val nextHints = u.purposeHints.mapIndexed { hI, h ->
+                                                            if (hI == hintIdx) h.copy(code = parsed) else h
+                                                        }
+                                                        u.copy(purposeHints = nextHints)
+                                                    } else {
+                                                        u
+                                                    }
+                                                }
+                                                props.onChangeConfig(config.copy(useCases = nextUcs))
+                                            }
+                                        }
+                                    }
+                                    if (hint.namespace.trim() == ISO_18013_PURPOSE_CONTROLLER_ID) {
+                                        span {
+                                            css { fontSize = 10.px; color = Color(VerifierColors.EMERALD_400) }
+                                            +describePurposeHint(hint.namespace, hint.code)
+                                        }
+                                    }
+                                    button {
+                                        css { background = Color("transparent"); border = None.none; color = Color(VerifierColors.RED_400); fontSize = 11.px; cursor = Cursor.pointer }
+                                        onClick = {
+                                            val nextUcs = config.useCases.mapIndexed { i, u ->
+                                                if (i == ucIdx) {
+                                                    u.copy(purposeHints = u.purposeHints.filterIndexed { hI, _ -> hI != hintIdx })
+                                                } else {
+                                                    u
+                                                }
+                                            }
+                                            props.onChangeConfig(config.copy(useCases = nextUcs))
+                                        }
+                                        +"Remove"
+                                    }
+                                }
+                            }
+                            button {
+                                css { alignSelf = AlignSelf.flexStart; padding = Padding(4.px, 8.px); borderRadius = 4.px; border = None.none; background = Color(VerifierColors.SLATE_800); color = Color(VerifierColors.SKY_400); fontSize = 11.px; cursor = Cursor.pointer }
+                                onClick = {
+                                    val nextUcs = config.useCases.mapIndexed { i, u ->
+                                        if (i == ucIdx) {
+                                            u.copy(purposeHints = u.purposeHints + PurposeHintConfig(namespace = "", code = 1))
+                                        } else {
+                                            u
+                                        }
+                                    }
+                                    props.onChangeConfig(config.copy(useCases = nextUcs))
+                                }
+                                +"+ Add Custom Purpose Hint"
+                            }
                         }
                     }
                 }

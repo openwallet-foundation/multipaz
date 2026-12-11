@@ -316,8 +316,77 @@ data class DocumentSetConfig(
     val docRequestIds: List<Int> = listOf(0),
 )
 
+internal const val ISO_18013_PURPOSE_CONTROLLER_ID = "org.iso.jtc1.sc17"
+
+internal val ISO_18013_STANDARD_PURPOSE_HINTS: List<Pair<Int, String>> = listOf(
+    1 to "Identity Verification (1)",
+    2 to "Driving Privileges (2)",
+    3 to "Age Verification (3)",
+)
+
+internal fun describePurposeHint(namespace: String, code: Int): String {
+    val trimmedNs = namespace.trim()
+    if (trimmedNs == ISO_18013_PURPOSE_CONTROLLER_ID) {
+        val label = when (code) {
+            1 -> "Identity Verification"
+            2 -> "Driving Privileges"
+            3 -> "Age Verification"
+            else -> null
+        }
+        if (label != null) {
+            return "$label ($trimmedNs:$code)"
+        }
+    }
+    return if (trimmedNs.isEmpty()) "code=$code" else "$trimmedNs:$code"
+}
+
+internal fun toggleIsoPurposeHint(
+    hints: List<PurposeHintConfig>,
+    code: Int,
+): List<PurposeHintConfig> {
+    val existing = hints.firstOrNull { it.namespace.trim() == ISO_18013_PURPOSE_CONTROLLER_ID }
+    val withoutIso = hints.filterNot { it.namespace.trim() == ISO_18013_PURPOSE_CONTROLLER_ID }
+    return if (existing != null && existing.code == code) {
+        withoutIso
+    } else {
+        listOf(PurposeHintConfig(namespace = ISO_18013_PURPOSE_CONTROLLER_ID, code = code)) + withoutIso
+    }
+}
+
+internal fun findDuplicatePurposeHintControllerIds(hints: List<PurposeHintConfig>): Set<String> {
+    val seen = hashSetOf<String>()
+    val duplicates = linkedSetOf<String>()
+    for (hint in hints) {
+        val controllerId = hint.namespace.trim()
+        if (controllerId.isNotEmpty() && !seen.add(controllerId)) {
+            duplicates.add(controllerId)
+        }
+    }
+    return duplicates
+}
+
+internal fun formatPurposeHintsSummaryText(config: DeviceRequestConfig): String {
+    if (config.versionMode == "1.0" || !config.deviceRequestInfoEnabled) {
+        return "None"
+    }
+    val allHints = buildList {
+        config.useCases.forEachIndexed { ucIdx, uc ->
+            val ucHints = uc.purposeHints.filter { it.namespace.isNotBlank() }
+            if (ucHints.isNotEmpty()) {
+                val joined = ucHints.joinToString(", ") { describePurposeHint(it.namespace, it.code) }
+                if (config.useCases.size > 1) {
+                    add("UC#${ucIdx + 1}: $joined")
+                } else {
+                    add(joined)
+                }
+            }
+        }
+    }
+    return if (allHints.isEmpty()) "None" else allHints.joinToString(" • ")
+}
+
 data class PurposeHintConfig(
-    val namespace: String = "org.iso.jtc1.sc17",
+    val namespace: String = ISO_18013_PURPOSE_CONTROLLER_ID,
     val code: Int = 1,
 )
 
@@ -1154,16 +1223,24 @@ internal fun buildDeviceRequestInfoFromConfig(config: DeviceRequestConfig): Devi
     if (!effectiveDeviceRequestInfoNeeded) return null
 
     val useCases = if (config.deviceRequestInfoEnabled && config.useCases.isNotEmpty()) {
-        config.useCases.map { uc ->
+        config.useCases.mapIndexed { ucIdx, uc ->
             val validDocSets = uc.documentSets.map { ds ->
                 val ids = ds.docRequestIds.filter { it in config.docRequests.indices }
                 DocumentSet(ids.ifEmpty { listOf(0) })
             }.ifEmpty { listOf(DocumentSet(config.docRequests.indices.toList())) }
+            val purposeHintsMap = linkedMapOf<String, Int>()
+            for (hint in uc.purposeHints) {
+                val controllerId = hint.namespace.trim()
+                if (controllerId.isEmpty()) continue
+                require(!purposeHintsMap.containsKey(controllerId)) {
+                    "Duplicate purposeHints controllerId '$controllerId' in UseCase #${ucIdx + 1}"
+                }
+                purposeHintsMap[controllerId] = hint.code
+            }
             UseCase(
                 mandatory = uc.mandatory,
                 documentSets = validDocSets,
-                purposeHints = uc.purposeHints.filter { it.namespace.isNotBlank() }
-                    .associate { it.namespace to it.code },
+                purposeHints = purposeHintsMap,
             )
         }
     } else {
@@ -2043,13 +2120,15 @@ fun deviceRequestConfigFromJsonString(raw: String): DeviceRequestConfig {
             documentSets = uObj["documentSets"]?.jsonArray?.map { dsEl ->
                 DocumentSetConfig(dsEl.jsonArray.mapNotNull { it.jsonPrimitive.intOrNull })
             } ?: emptyList(),
-            purposeHints = uObj["purposeHints"]?.jsonArray?.map { hEl ->
+            purposeHints = (uObj["purposeHints"]?.jsonArray ?: emptyList()).also { arr ->
+                require(arr.size <= 16) { "Template contains too many purposeHints in a UseCase (max 16)" }
+            }.map { hEl ->
                 val hObj = hEl.jsonObject
                 PurposeHintConfig(
-                    namespace = hObj["namespace"]?.jsonPrimitive?.content ?: "",
+                    namespace = hObj["namespace"]?.jsonPrimitive?.takeIf { it.isString }?.content ?: "",
                     code = hObj["code"]?.jsonPrimitive?.intOrNull ?: 1,
                 )
-            } ?: emptyList(),
+            },
         )
     }
 

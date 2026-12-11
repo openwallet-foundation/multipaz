@@ -77,7 +77,9 @@ import org.multipaz.openid.vp.AuthorizationResponse
 import org.multipaz.openid.vp.buildAuthorizationRequest
 import org.multipaz.openid.vp.buildVpToken
 import org.multipaz.request.MdocRequestedClaim
+import org.multipaz.revocation.IdentifierList
 import org.multipaz.revocation.RevocationStatus
+import org.multipaz.revocation.StatusList
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.SecureAreaRepository
@@ -85,7 +87,9 @@ import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.tools.frontend.X509ParserComponent
 import org.multipaz.tools.frontend.decodeInputToBytes
+import org.multipaz.tools.frontend.verifier.RevocationProxyFetchResponse
 import org.multipaz.tools.frontend.verifier.TrustedAuthorityOption
+import org.multipaz.tools.frontend.verifier.VerifierRuntime
 import org.multipaz.tools.frontend.verifier.buildX509InspectorPath
 import org.multipaz.tools.frontend.verifier.createVerifierDocTypeRepository
 import org.multipaz.tools.frontend.verifier.decodeSafeRasterImageDataUri
@@ -101,8 +105,10 @@ import org.multipaz.trustmanagement.TrustResult
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toHex
 import org.multipaz.utopia.knowntypes.PingTransaction
 import org.multipaz.verification.JsonVerifiedPresentation
+import org.multipaz.verification.MdocVerifiedPresentation
 import org.multipaz.verification.VerifierIdentity
 import kotlin.random.Random
 import kotlin.test.Test
@@ -5239,6 +5245,194 @@ class OpenId4VpVerifierTest {
         } finally {
             wbRoot.unmount()
             wbContainer.remove()
+        }
+    }
+
+    @Test
+    fun testOpenId4VpResultViewerDisplaysRevocationArtifacts() = runTest {
+        suspend fun awaitBrowserTick(ms: Int = 50) {
+            Promise<Unit> { resolve, _ ->
+                window.setTimeout({ resolve(Unit) }, ms)
+            }.await()
+        }
+
+        fun findButton(
+            root: org.w3c.dom.Element,
+            predicate: (org.w3c.dom.HTMLButtonElement) -> Boolean,
+        ): org.w3c.dom.HTMLButtonElement? {
+            val btns = root.querySelectorAll("button")
+            for (i in 0 until btns.length) {
+                val btn = btns.item(i) as? org.w3c.dom.HTMLButtonElement ?: continue
+                if (predicate(btn)) return btn
+            }
+            return null
+        }
+
+        val fix = createFixture()
+        val dsCert = fix.dsKey.certChain.certificates.first()
+        val rt = VerifierRuntime.initialize()
+        rt.clearRevocationCache()
+        val now = Clock.System.now()
+        val jwtStatusUri = "https://status.example.org/oid4vp-list.jwt"
+        val cwtIdUri = "https://status.example.org/oid4vp-idlist.cwt"
+        val aggUri = "https://status.example.org/oid4vp-agg"
+        val revokedId = ByteString(byteArrayOf(0x01, 0x02, 0x03))
+
+        val jwtStatusBytes = StatusList.Builder(2).apply {
+            addStatus(0, 1)
+        }.build().compress(aggregationUri = aggUri).serializeAsJwt(fix.dsKey, jwtStatusUri).encodeToByteArray()
+        val idListBytes = IdentifierList(
+            identifiers = setOf(revokedId),
+            creationTime = now - 1.minutes,
+            expirationTime = now + 20.minutes,
+            aggregationUri = aggUri,
+        ).serializeAsCwt(fix.dsKey, cwtIdUri)
+        val manifestBytes = """{"status_lists":["$jwtStatusUri","$cwtIdUri"]}""".encodeToByteArray()
+
+        rt.revocationArtifactStore.record(
+            uri = jwtStatusUri,
+            acceptHeader = "application/statuslist+jwt",
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/statuslist+jwt"),
+            decodedBody = jwtStatusBytes,
+        )
+        rt.revocationArtifactStore.record(
+            uri = cwtIdUri,
+            acceptHeader = "application/identifierlist+cwt",
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/identifierlist+cwt"),
+            decodedBody = idListBytes,
+        )
+        rt.revocationArtifactStore.record(
+            uri = aggUri,
+            acceptHeader = "application/json",
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/json"),
+            decodedBody = manifestBytes,
+        )
+
+        val sdVp = JsonVerifiedPresentation(
+            documentSignerCertChain = fix.dsKey.certChain,
+            issuerSignedClaims = emptyList(),
+            deviceSignedClaims = emptyList(),
+            zkpUsed = false,
+            validFrom = validFrom,
+            validUntil = validUntil,
+            signedAt = signedAt,
+            expectedUpdate = validUntil,
+            vct = EUPersonalID.EUPID_VCT,
+            transactionResponses = null,
+            vpTokenIdentifier = "pid",
+            transactionData = emptyList(),
+            revocationStatus = RevocationStatus.StatusList(
+                idx = 0,
+                uri = jwtStatusUri,
+                certificate = dsCert,
+            ),
+            keyBound = true,
+        )
+        val mdocVp = MdocVerifiedPresentation(
+            documentSignerCertChain = fix.dsKey.certChain,
+            issuerSignedClaims = emptyList(),
+            deviceSignedClaims = emptyList(),
+            zkpUsed = false,
+            validFrom = validFrom,
+            validUntil = validUntil,
+            signedAt = signedAt,
+            expectedUpdate = validUntil,
+            docType = DrivingLicense.MDL_DOCTYPE,
+            transactionResponses = null,
+            vpTokenIdentifier = "mdl",
+            transactionData = emptyList(),
+            revocationStatus = RevocationStatus.IdentifierList(
+                id = revokedId,
+                uri = cwtIdUri,
+                certificate = null,
+            ),
+        )
+
+        val openedX509 = mutableListOf<String>()
+        val container = document.createElement("div")
+        document.body!!.appendChild(container)
+        val root = createRoot(container.unsafeCast<Element>())
+        try {
+            root.render(
+                OpenId4VpResultViewerPanel.create {
+                    this.result = OpenId4VpVerificationResult(
+                        status = OpenId4VpVerificationStatus.VERIFIED,
+                        protocolLabel = "W3C Digital Credentials API (openid4vp-v1-signed)",
+                        responseModeWire = "dc_api.jwt",
+                        wasEncrypted = true,
+                        jweDecrypted = true,
+                        encryptionSummary = "alg=ECDH-ES, enc=A256GCM",
+                        apvVerified = true,
+                        stateVerified = true,
+                        rawResponseText = """{"response":"enc"}""",
+                        verifiedPresentations = listOf(
+                            OpenId4VpVerifiedCredentialResult(
+                                credentialQueryId = "pid",
+                                format = "dc+sd-jwt",
+                                presentation = sdVp,
+                                trustResult = TrustResult(isTrusted = true),
+                                rawEncodedPresentation = "",
+                                claimsVerified = true,
+                                keyBound = true,
+                                zkpUsed = false,
+                            ),
+                            OpenId4VpVerifiedCredentialResult(
+                                credentialQueryId = "mdl",
+                                format = "mso_mdoc",
+                                presentation = mdocVp,
+                                trustResult = TrustResult(isTrusted = true),
+                                rawEncodedPresentation = "",
+                                claimsVerified = true,
+                                keyBound = true,
+                                zkpUsed = false,
+                            ),
+                        ),
+                        checkedAt = now,
+                        durationMs = 5,
+                    )
+                    this.runtime = rt
+                    this.trustEntriesVersion = 1
+                    this.hasTrustedIssuers = true
+                    this.onOpenTrustedIssuers = {}
+                    this.onOpenX509Inspector = { openedX509 += it }
+                    this.onBackToConfigure = {}
+                }
+            )
+
+            repeat(20) {
+                awaitBrowserTick(50)
+                if (findButton(container) { it.textContent?.trim() == "Raw Response & Artifacts" } != null) return@repeat
+            }
+            val rawTab = findButton(container) { it.textContent?.trim() == "Raw Response & Artifacts" }
+            assertNotNull(rawTab)
+            rawTab.click()
+
+            repeat(20) {
+                awaitBrowserTick(50)
+                val t = container.textContent.orEmpty()
+                if (t.contains("Revocation Artifacts Decoded") && t.contains("Revocation Raw Artifacts")) {
+                    return@repeat
+                }
+            }
+            val rawText = container.textContent.orEmpty()
+            assertTrue(rawText.contains("Revocation Artifacts Decoded"), "Got: $rawText")
+            assertTrue(rawText.contains("Revocation Raw Artifacts"), "Got: $rawText")
+            assertTrue(rawText.contains("// JWT Claims Payload"))
+            assertTrue(rawText.contains("# CWT Claims Payload (decoded)"))
+            assertTrue(rawText.contains("identifier_list: 1 revoked identifier(s)"))
+            assertTrue(rawText.contains(idListBytes.toHex()))
+            assertTrue(rawText.contains("Embedded Status Signing Certificate"))
+            assertNotNull(findButton(container) { it.textContent?.trim() == "Open in CBOR Decoder ↗" })
+            assertNotNull(findButton(container) { it.textContent?.trim() == "Open in JWT / SD-JWT Inspector ↗" })
+            val inspectBtn = findButton(container) { it.textContent?.trim() == "Inspect /x509" }
+            assertNotNull(inspectBtn)
+            inspectBtn.click()
+            assertTrue(openedX509.isNotEmpty())
+            assertNull(container.querySelector("a"), "Must render plain URIs/buttons without clickable <a> tags")
+        } finally {
+            rt.clearRevocationCache()
+            root.unmount()
+            container.remove()
         }
     }
 }

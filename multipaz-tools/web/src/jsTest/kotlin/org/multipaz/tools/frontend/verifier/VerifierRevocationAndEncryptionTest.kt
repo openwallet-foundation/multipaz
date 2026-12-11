@@ -854,4 +854,418 @@ class VerifierRevocationAndEncryptionTest {
             ).label,
         )
     }
+
+    @Test
+    fun revocationArtifactStoreClassificationDiagnosticsAndDisplayCollection() = runTest {
+        val fix = buildMdlFixture()
+        val dsCert = fix.dsKey.certChain.certificates.first()
+        val listCreation = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+        val aggUri = "https://issuer.example/aggregation"
+        val cwtStatusUri = "https://issuer.example/status/mdl.cwt"
+        val jwtStatusUri = "https://issuer.example/status/sdjwt.jwt"
+        val idListUri = "https://issuer.example/idlist/mdl.cwt"
+        val revokedId = ByteString(byteArrayOf(0x0A, 0x0B, 0x0C, 0x0D))
+
+        val cwtStatusBytes = StatusList.Builder(2).apply {
+            addStatus(0, 0)
+            addStatus(1, 1)
+        }.build().compress(aggregationUri = aggUri).serializeAsCwt(fix.dsKey, cwtStatusUri)
+        val jwtStatusBytes = StatusList.Builder(2).apply {
+            addStatus(0, 2)
+        }.build().compress(aggregationUri = aggUri).serializeAsJwt(fix.dsKey, jwtStatusUri).encodeToByteArray()
+        val idListBytes = IdentifierList(
+            identifiers = setOf(revokedId),
+            creationTime = listCreation,
+            expirationTime = listCreation + 2.hours,
+            aggregationUri = aggUri,
+        ).serializeAsCwt(fix.dsKey, idListUri)
+        val manifestBytes = """{"status_lists":["$cwtStatusUri","$jwtStatusUri","$idListUri"]}""".encodeToByteArray()
+
+        var tick = listCreation
+        val store = RevocationArtifactStore(maxEntries = 3, nowProvider = { tick })
+
+        // 1. 200 OK followed by 304 Not Modified preserves bodyBytes/contentType/kind and refreshes etag/timestamp
+        val firstFetch = store.record(
+            uri = cwtStatusUri,
+            acceptHeader = "application/statuslist+cwt",
+            response = RevocationProxyFetchResponse(
+                status = 200,
+                contentType = "application/statuslist+cwt",
+                etag = "\"etag-1\"",
+                lastModified = "Mon, 01 Dec 2026 00:00:00 GMT",
+                bodyBase64 = cwtStatusBytes.toBase64(),
+            ),
+            decodedBody = cwtStatusBytes,
+        )
+        assertEquals(RevocationArtifactKind.STATUS_LIST_CWT, firstFetch.kind)
+        assertFalse(firstFetch.wasNotModified)
+        assertEquals(cwtStatusBytes.size, firstFetch.totalByteCount)
+
+        tick = listCreation + 30.seconds
+        val notModifiedAfter200 = store.record(
+            uri = cwtStatusUri,
+            acceptHeader = "application/statuslist+cwt",
+            response = RevocationProxyFetchResponse(
+                status = 304,
+                etag = "\"etag-2\"",
+            ),
+            decodedBody = ByteArray(0),
+        )
+        assertEquals(304, notModifiedAfter200.statusCode)
+        assertTrue(notModifiedAfter200.wasNotModified)
+        assertEquals(RevocationArtifactKind.STATUS_LIST_CWT, notModifiedAfter200.kind)
+        assertEquals("application/statuslist+cwt", notModifiedAfter200.responseContentType)
+        assertEquals("\"etag-2\"", notModifiedAfter200.etag)
+        assertEquals("Mon, 01 Dec 2026 00:00:00 GMT", notModifiedAfter200.lastModified)
+        assertTrue(cwtStatusBytes.contentEquals(notModifiedAfter200.bodyBytes))
+        assertEquals(tick, notModifiedAfter200.fetchedAt)
+
+        // 2. 304 without prior cached entry records empty body with actionable Bypass Cache warning
+        val uncached304 = store.record(
+            uri = "https://issuer.example/status/uncached-304",
+            acceptHeader = "application/statuslist+cwt",
+            response = RevocationProxyFetchResponse(status = 304),
+            decodedBody = ByteArray(0),
+        )
+        assertTrue(uncached304.wasNotModified)
+        assertEquals(0, uncached304.bodyBytes.size)
+        val diag304 = decodeRevocationArtifactDiagnostic(uncached304)
+        assertTrue(diag304.warningMessage.orEmpty().contains("Bypass Cache"))
+
+        // 3. HTTP 404 error JSON body must remain UNKNOWN (never AGGREGATION_MANIFEST)
+        val errJson = """{"status_lists":["https://ignored.example/x"],"error":"not found"}""".encodeToByteArray()
+        val errArtifact = store.record(
+            uri = "https://issuer.example/status/missing",
+            acceptHeader = "application/json",
+            response = RevocationProxyFetchResponse(
+                status = 404,
+                contentType = "application/json",
+                bodyBase64 = errJson.toBase64(),
+            ),
+            decodedBody = errJson,
+        )
+        assertEquals(RevocationArtifactKind.UNKNOWN, errArtifact.kind)
+
+        // 4. LRU eviction with maxEntries = 3: touching cwtStatusUri before 4th insert keeps cwtStatusUri
+        store.record(
+            uri = cwtStatusUri,
+            acceptHeader = "application/statuslist+cwt",
+            response = RevocationProxyFetchResponse(
+                status = 200,
+                contentType = "application/statuslist+cwt",
+                bodyBase64 = cwtStatusBytes.toBase64(),
+            ),
+            decodedBody = cwtStatusBytes,
+        )
+        store.record(
+            uri = jwtStatusUri,
+            acceptHeader = "application/statuslist+jwt",
+            response = RevocationProxyFetchResponse(
+                status = 200,
+                contentType = "application/statuslist+jwt",
+                bodyBase64 = jwtStatusBytes.toBase64(),
+            ),
+            decodedBody = jwtStatusBytes,
+        )
+        assertNull(store.get("https://issuer.example/status/uncached-304"))
+        assertNotNull(store.get(cwtStatusUri))
+        assertNotNull(store.get(jwtStatusUri))
+        assertEquals(3, store.snapshot().size)
+
+        // 5. Generic application/octet-stream classification & > 2 MiB truncation guard
+        assertEquals(
+            RevocationArtifactKind.IDENTIFIER_LIST_CWT,
+            classifyRevocationArtifact("application/octet-stream", null, idListBytes),
+        )
+        assertEquals(
+            RevocationArtifactKind.STATUS_LIST_CWT,
+            classifyRevocationArtifact("application/octet-stream", null, cwtStatusBytes),
+        )
+        assertEquals(
+            RevocationArtifactKind.STATUS_LIST_JWT,
+            classifyRevocationArtifact("text/plain", null, jwtStatusBytes),
+        )
+        assertEquals(
+            RevocationArtifactKind.AGGREGATION_MANIFEST,
+            classifyRevocationArtifact("text/plain", null, manifestBytes),
+        )
+        val hugeBytes = ByteArray(MAX_REVOCATION_ARTIFACT_BYTES + 128) { 0x41 }
+        val truncatedArtifact = store.record(
+            uri = "https://issuer.example/huge",
+            acceptHeader = "application/statuslist+cwt",
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/statuslist+cwt"),
+            decodedBody = hugeBytes,
+        )
+        assertTrue(truncatedArtifact.bodyTruncated)
+        assertEquals(MAX_REVOCATION_ARTIFACT_BYTES, truncatedArtifact.bodyBytes.size)
+        assertEquals(MAX_REVOCATION_ARTIFACT_BYTES + 128, truncatedArtifact.totalByteCount)
+        assertTrue(
+            decodeRevocationArtifactDiagnostic(truncatedArtifact).warningMessage.orEmpty().contains("2 MiB"),
+        )
+        store.clear()
+        assertTrue(store.snapshot().isEmpty())
+
+        // 6. Diagnostic decoding for StatusList CWT, IdentifierList CWT, StatusList JWT, Manifest, Embedded Cert,
+        // oversized CWT (>256 KiB), and malformed payloads
+        val storeFull = RevocationArtifactStore(maxEntries = 16, nowProvider = { tick })
+        val cwtArt = storeFull.record(
+            uri = cwtStatusUri,
+            acceptHeader = null,
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/statuslist+cwt"),
+            decodedBody = cwtStatusBytes,
+        )
+        val cwtDiag = decodeRevocationArtifactDiagnostic(cwtArt)
+        assertTrue(cwtDiag.isCborDiagnostic)
+        assertTrue(cwtDiag.summaryLines.any { it.contains("COSE typ: application/statuslist+cwt") })
+        assertTrue(cwtDiag.summaryLines.any { it.contains("status_list: bits=2") })
+        assertTrue(cwtDiag.summaryLines.any { it.contains("aggregation_uri: $aggUri") })
+        assertTrue(cwtDiag.diagnosticText.contains("# CWT Claims Payload (decoded)"))
+        assertTrue(cwtDiag.diagnosticText.contains("# Full COSE_Sign1 Envelope"))
+        assertNotNull(cwtDiag.signerCertChain)
+        assertEquals(dsCert, cwtDiag.signerCertChain!!.certificates.first())
+
+        val idArt = storeFull.record(
+            uri = idListUri,
+            acceptHeader = null,
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/identifierlist+cwt"),
+            decodedBody = idListBytes,
+        )
+        val idDiag = decodeRevocationArtifactDiagnostic(idArt)
+        assertTrue(idDiag.isCborDiagnostic)
+        assertTrue(idDiag.summaryLines.any { it.contains("identifier_list: 1 revoked identifier(s)") })
+        assertTrue(idDiag.summaryLines.any { it.contains("aggregation_uri: $aggUri") })
+        assertNotNull(idDiag.signerCertChain)
+
+        val jwtArt = storeFull.record(
+            uri = jwtStatusUri,
+            acceptHeader = null,
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/statuslist+jwt"),
+            decodedBody = jwtStatusBytes,
+        )
+        val jwtDiag = decodeRevocationArtifactDiagnostic(jwtArt)
+        assertFalse(jwtDiag.isCborDiagnostic)
+        assertTrue(jwtDiag.summaryLines.any { it.contains("typ: statuslist+jwt") })
+        assertTrue(jwtDiag.summaryLines.any { it.contains("status_list: bits=2") })
+        assertTrue(jwtDiag.diagnosticText.contains("// JWT Protected Header"))
+        assertTrue(jwtDiag.diagnosticText.contains("// JWT Claims Payload"))
+        assertNotNull(jwtDiag.signerCertChain)
+        assertEquals(dsCert, jwtDiag.signerCertChain!!.certificates.first())
+
+        val aggArt = storeFull.record(
+            uri = aggUri,
+            acceptHeader = "application/json",
+            response = RevocationProxyFetchResponse(status = 200, contentType = "application/json"),
+            decodedBody = manifestBytes,
+        )
+        val aggDiag = decodeRevocationArtifactDiagnostic(aggArt)
+        assertTrue(aggDiag.summaryLines.any { it == "Advertised lists: 3" })
+        assertTrue(aggDiag.diagnosticText.contains(idListUri))
+
+        val oversizedCborArt = RevocationFetchedArtifact(
+            uri = "https://issuer.example/oversized.cwt",
+            statusCode = 200,
+            responseContentType = "application/statuslist+cwt",
+            bodyBytes = ByteArray(MAX_REVOCATION_DIAGNOSTIC_CBOR_BYTES + 1) { 0x01 },
+            fetchedAt = tick,
+            kind = RevocationArtifactKind.STATUS_LIST_CWT,
+        )
+        assertTrue(
+            decodeRevocationArtifactDiagnostic(oversizedCborArt).warningMessage.orEmpty().contains("256 KiB"),
+        )
+        val badCborArt = RevocationFetchedArtifact(
+            uri = "https://issuer.example/bad.cwt",
+            statusCode = 200,
+            responseContentType = "application/statuslist+cwt",
+            bodyBytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte()),
+            fetchedAt = tick,
+            kind = RevocationArtifactKind.STATUS_LIST_CWT,
+        )
+        assertTrue(
+            decodeRevocationArtifactDiagnostic(badCborArt).warningMessage.orEmpty().contains("Failed to decode CBOR/CWT"),
+        )
+
+        // 7. collectRevocationArtifactsForDisplay deduplication, embedded cert synthesis, and distinct uncaptured notices
+        val col = collectRevocationArtifactsForDisplay(
+            references = listOf(
+                RevocationArtifactReference(
+                    sourceLabel = "Doc #1",
+                    statusUri = cwtStatusUri,
+                    aggregationUri = aggUri,
+                    prefetchedListUris = listOf("https://issuer.example/prefetched-missing"),
+                    embeddedCertificate = dsCert,
+                    liveState = LiveRevocationCheckState(
+                        result = RevocationCheckResult(RevocationCheckState.VALID, isTrusted = true, aggregationUri = aggUri),
+                        aggregationResult = RevocationAggregationResult(aggregationUri = aggUri, listUris = listOf("https://issuer.example/prefetched-missing")),
+                    ),
+                ),
+                RevocationArtifactReference(
+                    sourceLabel = "Doc #2",
+                    statusUri = cwtStatusUri, // shared with Doc #1
+                    aggregationUri = "https://issuer.example/agg-not-prefetched",
+                    liveState = LiveRevocationCheckState(
+                        result = RevocationCheckResult(RevocationCheckState.VALID, isTrusted = true),
+                    ),
+                ),
+                RevocationArtifactReference(
+                    sourceLabel = "Doc #3",
+                    statusUri = "https://issuer.example/cached-before-capture",
+                    liveState = LiveRevocationCheckState(
+                        result = RevocationCheckResult(RevocationCheckState.VALID, isTrusted = true),
+                    ),
+                ),
+                RevocationArtifactReference(
+                    sourceLabel = "Doc #4",
+                    statusUri = "https://issuer.example/in-progress",
+                    liveState = LiveRevocationCheckState(isLoading = true, result = null),
+                ),
+            ),
+            store = storeFull,
+        )
+        val cwtItem = col.items.firstOrNull { it.artifact.uri == cwtStatusUri }
+        assertNotNull(cwtItem)
+        assertEquals(listOf("Doc #1", "Doc #2"), cwtItem.referencedBy)
+        assertTrue(col.items.any { it.artifact.kind == RevocationArtifactKind.EMBEDDED_CERTIFICATE && it.artifact.embeddedCert == dsCert })
+
+        val noticeByUri = col.uncapturedUris.associateBy { it.uri }
+        assertTrue(noticeByUri["https://issuer.example/cached-before-capture"]!!.reason.contains("Bypass Cache"))
+        assertTrue(noticeByUri["https://issuer.example/in-progress"]!!.reason.contains("in progress or failed"))
+        assertTrue(noticeByUri["https://issuer.example/agg-not-prefetched"]!!.reason.contains("Prefetch Aggregated Lists"))
+        assertTrue(noticeByUri["https://issuer.example/prefetched-missing"]!!.reason.contains("during prefetch"))
+    }
+
+    @Test
+    fun useCasePurposeHintsValidationSummaryAndRoundTrip() = runTest {
+        val docTypeRepo = DocumentTypeRepository().apply { addDocumentType(DrivingLicense.getDocumentType()) }
+
+        // 1. Preset toggle helper preserves custom controller IDs and toggles ISO preset cleanly
+        val customHint = PurposeHintConfig("com.example.verifier", 7)
+        val afterEnable = toggleIsoPurposeHint(listOf(customHint), 2)
+        assertEquals(
+            listOf(PurposeHintConfig(ISO_18013_PURPOSE_CONTROLLER_ID, 2), customHint),
+            afterEnable,
+        )
+        val afterSwitch = toggleIsoPurposeHint(afterEnable, 3)
+        assertEquals(
+            listOf(PurposeHintConfig(ISO_18013_PURPOSE_CONTROLLER_ID, 3), customHint),
+            afterSwitch,
+        )
+        val afterToggleOff = toggleIsoPurposeHint(afterSwitch, 3)
+        assertEquals(listOf(customHint), afterToggleOff)
+
+        // 2. Describe and duplicate detection
+        assertEquals(
+            "Driving Privileges (org.iso.jtc1.sc17:2)",
+            describePurposeHint(ISO_18013_PURPOSE_CONTROLLER_ID, 2),
+        )
+        assertEquals(
+            "org.iso.jtc1.sc17:99",
+            describePurposeHint(ISO_18013_PURPOSE_CONTROLLER_ID, 99),
+        )
+        assertEquals(
+            setOf("org.iso.jtc1.sc17"),
+            findDuplicatePurposeHintControllerIds(
+                listOf(
+                    PurposeHintConfig(" org.iso.jtc1.sc17 ", 1),
+                    PurposeHintConfig("org.iso.jtc1.sc17", 2),
+                    PurposeHintConfig("com.example.a", 4),
+                )
+            ),
+        )
+
+        // 3. Build + CBOR round-trip + Summary formatting
+        val baseConfig = DeviceRequestConfig(
+            title = "Purpose Hints Roundtrip",
+            versionMode = "1.1",
+            docRequests = listOf(
+                DocRequestConfig(
+                    docType = DrivingLicense.MDL_DOCTYPE,
+                    namespaces = listOf(
+                        NamespaceConfig(
+                            name = DrivingLicense.MDL_NAMESPACE,
+                            elements = listOf(DataElementConfig("family_name", false)),
+                        )
+                    ),
+                )
+            ),
+            deviceRequestInfoEnabled = true,
+            useCases = listOf(
+                UseCaseConfig(
+                    mandatory = true,
+                    documentSets = listOf(DocumentSetConfig(listOf(0))),
+                    purposeHints = listOf(
+                        PurposeHintConfig(" org.iso.jtc1.sc17 ", 2),
+                        PurposeHintConfig("com.example.verifier", 9),
+                    ),
+                )
+            ),
+            readerAuthAllKeyRefs = emptyList(),
+        )
+        assertTrue(formatPurposeHintsSummaryText(baseConfig).contains("Driving Privileges (org.iso.jtc1.sc17:2)"))
+        assertTrue(formatPurposeHintsSummaryText(baseConfig).contains("com.example.verifier:9"))
+        assertEquals("None", formatPurposeHintsSummaryText(baseConfig.copy(versionMode = "1.0")))
+        assertEquals("None", formatPurposeHintsSummaryText(baseConfig.copy(deviceRequestInfoEnabled = false)))
+
+        val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val built = buildSignedDeviceRequest(
+            config = baseConfig,
+            sessionTranscript = st,
+            allZkSpecs = emptyList(),
+            resolveSigningKey = { error("unsigned") },
+        )
+        try {
+            val parsed = DeviceRequest.fromDataItem(built.deviceRequest.toDataItem())
+            val cborHints = parsed.deviceRequestInfo?.useCases?.single()?.purposeHints
+            assertEquals(
+                mapOf("org.iso.jtc1.sc17" to 2, "com.example.verifier" to 9),
+                cborHints,
+            )
+            val roundTripped = configFromDeviceRequest(parsed, "Roundtrip", docTypeRepo, null)
+            assertEquals(
+                listOf(
+                    PurposeHintConfig("org.iso.jtc1.sc17", 2),
+                    PurposeHintConfig("com.example.verifier", 9),
+                ),
+                roundTripped.useCases.single().purposeHints,
+            )
+        } finally {
+            built.docEncryptionPrivateKeys.values.forEach { runCatching { it.close() } }
+        }
+
+        // 4. Duplicate controllerId rejection (including trimmed duplicates)
+        assertFailsWith<IllegalArgumentException> {
+            buildDeviceRequestInfoFromConfig(
+                baseConfig.copy(
+                    useCases = listOf(
+                        UseCaseConfig(
+                            mandatory = true,
+                            documentSets = listOf(DocumentSetConfig(listOf(0))),
+                            purposeHints = listOf(
+                                PurposeHintConfig("org.iso.jtc1.sc17", 1),
+                                PurposeHintConfig(" org.iso.jtc1.sc17 ", 3),
+                            ),
+                        )
+                    )
+                )
+            )
+        }
+
+        // 5. JSON template round-trip + max 16 purposeHints bound
+        val templateJson = deviceRequestConfigToJsonString(baseConfig)
+        val imported = deviceRequestConfigFromJsonString(templateJson)
+        assertEquals(baseConfig.useCases.single().purposeHints, imported.useCases.single().purposeHints)
+
+        val oversizedHintsConfig = baseConfig.copy(
+            useCases = listOf(
+                UseCaseConfig(
+                    mandatory = true,
+                    documentSets = listOf(DocumentSetConfig(listOf(0))),
+                    purposeHints = (1..17).map { PurposeHintConfig("com.example.h$it", it) },
+                )
+            )
+        )
+        val oversizedJson = deviceRequestConfigToJsonString(oversizedHintsConfig)
+        assertFailsWith<IllegalArgumentException> {
+            deviceRequestConfigFromJsonString(oversizedJson)
+        }
+    }
 }
