@@ -93,6 +93,7 @@ import org.multipaz.trustmanagement.TrustEntry
 import org.multipaz.trustmanagement.TrustEntryVical
 import org.multipaz.trustmanagement.TrustEntryX509Cert
 import org.multipaz.utopia.knowntypes.PingTransaction
+import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
 import org.multipaz.utopia.knowntypes.addUtopiaTypes
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
@@ -278,6 +279,12 @@ data class TransactionDataEntryConfig(
     val cborHex: String,
     val cdnText: String,
 )
+
+internal fun validateTextAcceptanceTransactions(entries: List<TransactionDataEntryConfig>) {
+    require(entries.count { it.typeIdentifier.trim() == TextAcceptanceTransaction.identifier } <= 1) {
+        "Only one text acceptance transaction is allowed per document request"
+    }
+}
 
 data class DocEncryptionConfig(
     val enabled: Boolean = false,
@@ -1131,6 +1138,7 @@ suspend fun buildUnsignedDeviceRequestFallbackCdn(
     config: DeviceRequestConfig,
     allZkSpecs: List<ZkSystemSpec>,
 ): String {
+    config.docRequests.forEach { validateTextAcceptanceTransactions(it.transactionData) }
     val tempKeysToClose = mutableListOf<EcPrivateKey>()
     return try {
         require(config.docRequests.isNotEmpty())
@@ -1324,6 +1332,7 @@ private fun buildDocRequestInfoFromConfig(
     }
 
     val txInfo = if (docReq.transactionData.isNotEmpty()) {
+        validateTextAcceptanceTransactions(docReq.transactionData)
         val txMap = linkedMapOf<String, DataItem>()
         for (tx in docReq.transactionData) {
             if (tx.typeIdentifier.isBlank()) continue
@@ -2207,6 +2216,19 @@ fun buildPingTransactionCbor(
     PingTransaction.Payload(
         string = text.takeIf { it.isNotEmpty() },
         blob = blobHex.trim().takeIf { it.isNotEmpty() }?.let { ByteString(it.fromHex()) },
+    )
+)
+
+/**
+ * Helper to construct default CBOR payload for [TextAcceptanceTransaction].
+ */
+fun buildTextAcceptanceTransactionCbor(
+    summary: String,
+    text: String,
+): DataItem = TextAcceptanceTransaction.serializeIso18013Request(
+    TextAcceptanceTransaction.Payload(
+        summary = summary,
+        text = text,
     )
 )
 

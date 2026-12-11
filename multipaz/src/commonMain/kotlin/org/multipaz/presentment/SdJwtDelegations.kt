@@ -37,6 +37,10 @@ internal suspend fun requestedSdJwtDelegation(
 ): SdJwtDelegation? {
     val delegations = mutableListOf<Pair<TransactionType<*>, SdJwtDelegation>>()
     for (data in transactionData) {
+        // This runs before the response is generated (and before the credential's use is counted),
+        // so gate it the same way as generateMdocResponseElements() and
+        // generateSdJwtResponseClaims(): a type that requires acceptance is refused here too.
+        data.type.checkPresentationAllowed(transactionUserInput[data.type.identifier])
         val delegation = data.generateSdJwtDelegation(
             credential,
             transactionUserInput[data.type.identifier],

@@ -24,7 +24,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -32,6 +35,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
@@ -53,6 +57,7 @@ import org.multipaz.consent.defaultClassifyRisk
 import org.multipaz.context.initializeApplication
 import org.multipaz.documenttype.knowntypes.AgeVerification
 import org.multipaz.documenttype.knowntypes.DrivingLicense
+import org.multipaz.documenttype.knowntypes.EUPersonalID
 import org.multipaz.documenttype.knowntypes.PhotoID
 import org.multipaz.presentment.PresentmentData
 import org.multipaz.presentment.RequesterHistory
@@ -778,6 +783,47 @@ class ConsentGoldenScreenshotTest {
                 capture("main", "Main AP2 delegate mandate prompt")
                 clickViewDetails()
                 capture("tx_details", "AP2 mandate transaction details page")
+            }
+        }
+
+        // 2.5 text_acceptance
+        run {
+            val (req, trusted) = eco.trustedWebRequester(
+                rpId = ConsentGoldenEcosystem.RP_VINEYARDS,
+                origin = "https://orders.utopiavineyards.example.com",
+            )
+            val canned = EUPersonalID.getDocumentType().cannedRequests.first {
+                it.id == "mandatory"
+            }
+            val pd = eco.executeCannedDcql(
+                cannedRequest = canned,
+                transactionDataMap = mapOf(
+                    "cred1" to listOf(goldenTextAcceptanceTransactionData())
+                ),
+            )
+            runScenario(
+                categoryDir = cat2Dir,
+                categoryTitle = cat2Title,
+                categoryDescription = cat2Desc,
+                scenarioId = "text_acceptance",
+                title = "Text Acceptance (WYSIWYS Statement Blocking Continue)",
+                requesterSummary = "Utopia Vineyards — Over-the-Internet (ISO 18013-7)",
+                protocolSummary = "EU PID + TextAcceptanceTransaction",
+                riskBadge = "NORMAL",
+                description = "Accepting a fixed work-order statement alongside an EU PID presentation. The prompt shows a short summary and keeps Continue blocked until the holder opens the full statement and ticks the acceptance box; the details page renders the text verbatim with the checkbox disabled until scrolled to the end.",
+                requester = req,
+                trustedRequesterIdentity = trusted,
+                presentmentData = pd,
+            ) {
+                capture("main", "Main prompt with statement summary and Continue blocked until the statement is accepted")
+                // The first "View details" chip opens the EU PID claims; the second one opens the
+                // transaction details page with the full statement.
+                clickViewDetails(index = 1)
+                assertAcceptanceCheckboxEnabled(enabled = false)
+                capture("tx_details", "Full statement at the top of the details page, acceptance checkbox not yet reachable")
+                scrollToBottom()
+                assertAcceptanceCheckboxEnabled(enabled = true)
+                capture("tx_details_scrolled", "End of the statement with the acceptance checkbox enabled")
             }
         }
 
@@ -2586,6 +2632,28 @@ class ConsentGoldenScreenshotTest {
         fun scrollToExactTextAtIndex(text: String, index: Int) {
             composeTestRule.onAllNodes(hasText(text, substring = false))[index].performScrollTo()
             settleUi()
+        }
+
+        fun scrollToBottom() {
+            // performScrollTo() only scrolls a node just into view, which leaves any trailing
+            // padding scrollable, so the prompt never reports reaching the bottom. Swipe the
+            // scrollable container until it stops moving instead.
+            repeat(20) {
+                composeTestRule.onAllNodes(hasScrollAction())[0].performTouchInput { swipeUp() }
+                settleUi()
+            }
+        }
+
+        fun assertAcceptanceCheckboxEnabled(enabled: Boolean) {
+            val node = composeTestRule.onNodeWithText(
+                "I have read and agree to the terms above.",
+                substring = false,
+            )
+            if (enabled) {
+                node.assertIsEnabled()
+            } else {
+                node.assertIsNotEnabled()
+            }
         }
 
         fun clickNodeWithText(text: String) {

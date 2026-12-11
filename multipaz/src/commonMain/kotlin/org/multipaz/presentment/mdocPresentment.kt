@@ -21,6 +21,7 @@ import org.multipaz.document.Document
 import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
 import org.multipaz.documenttype.ISO_23220_5_CHV_1_DATA_ELEMENT
 import org.multipaz.documenttype.ISO_23220_5_CHV_1_NAMESPACE
+import org.multipaz.documenttype.checkTransactionsPresentable
 import org.multipaz.eventlogger.EventPresentmentData
 import org.multipaz.mdoc.credential.KeyBoundMdocCredential
 import org.multipaz.mdoc.credential.MdocCredential
@@ -833,6 +834,14 @@ internal suspend fun computeTransactionResponse(
     if (match.transactionData.isEmpty()) {
         return buildDeviceNamespaces {}
     }
+    // Refuse to sign a transaction that requires explicit acceptance unless the wallet actually
+    // collected it, and refuse more than one such transaction per type. This keeps presentment
+    // fail-closed when no consent prompt was shown or no application renderer was registered for
+    // the type.
+    checkTransactionsPresentable(
+        transactions = match.transactionData,
+        transactionUserInput = match.transactionUserInput
+    )
     val isIso18013 = match.source is PresentmentCredentialMatchSourceIso18013
     val docRequestId = (match.source as? PresentmentCredentialMatchSourceIso18013)?.docRequest?.docRequestId
     val groupedByNamespace = mutableMapOf<String, MutableMap<String, DataItem>>()

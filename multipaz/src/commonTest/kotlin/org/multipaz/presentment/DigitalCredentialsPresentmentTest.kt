@@ -110,6 +110,7 @@ import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.securearea.software.SoftwareKeyUnlockData
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.trustmanagement.TrustPoint
+import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
@@ -278,6 +279,58 @@ class DigitalCredentialsPresentmentTest {
         identifier = "buz",
     )
 
+    /**
+     * A type that, like the SDK's text acceptance type, refuses to present unless the wallet
+     * collected an explicit acceptance from the holder.
+     */
+    private object AcceptanceTransactionType: BooleanTransaction(
+        displayName = "Acceptance",
+        identifier = "acceptance",
+    ) {
+        const val TEXT = "I accept the work order."
+
+        override val requiresUserAcceptance: Boolean = true
+
+        data class UserInput(
+            val accepted: Boolean = false,
+        ) : TransactionUserInput() {
+            override fun generateMdocResponseElements(
+                transactionData: TransactionData<*>,
+                credential: Credential
+            ): Map<String, DataItem> = emptyMap()
+
+            override fun generateSdJwtResponseClaims(
+                transactionData: TransactionData<*>,
+                credential: Credential
+            ): Map<String, JsonElement> = emptyMap()
+        }
+
+        override fun isUserInputAccepted(userInput: TransactionUserInput?): Boolean =
+            userInput is UserInput && userInput.accepted
+
+        override suspend fun generateMdocResponseElements(
+            transactionData: TransactionData<Boolean>,
+            credential: Credential,
+            userInput: TransactionUserInput?,
+            docRequestId: Int?
+        ): Map<String, DataItem> = buildMap {
+            check(isUserInputAccepted(userInput))
+            putAll(super.generateMdocResponseElements(transactionData, credential, userInput, docRequestId))
+            put("text", Tstr(TEXT))
+        }
+
+        override suspend fun generateSdJwtResponseClaims(
+            transactionData: TransactionData<Boolean>,
+            credential: Credential,
+            userInput: TransactionUserInput?,
+            docRequestId: Int?
+        ): Map<String, JsonElement> = buildMap {
+            check(isUserInputAccepted(userInput))
+            putAll(super.generateSdJwtResponseClaims(transactionData, credential, userInput, docRequestId))
+            put("text", JsonPrimitive(TEXT))
+        }
+    }
+
     companion object {
         private const val TAG = "DigitalCredentialsPresentmentTest"
 
@@ -329,6 +382,7 @@ class DigitalCredentialsPresentmentTest {
     private class TipPresentmentSource(
         documentStore: DocumentStore,
         documentTypeRepository: DocumentTypeRepository,
+        private val extraTransactionUserInput: Map<String, TransactionUserInput> = emptyMap(),
     ) : PresentmentSource(
         documentStore = documentStore,
         documentTypeRepository = documentTypeRepository
@@ -386,11 +440,15 @@ class DigitalCredentialsPresentmentTest {
                 for (selection in selections[index]) {
                     if (selection in useCase.solutions.indices) {
                         for (match in useCase.solutions[selection].matches) {
+                            val perType = mutableMapOf<String, TransactionUserInput>()
+                            perType.putAll(extraTransactionUserInput)
                             val tip = tipPercentByCredential[match.credential] ?: tipPercent
                             if (tip != null) {
-                                userInput[match] = mapOf(
-                                    PaymentTransaction.identifier to PaymentTransaction.UserInput(tipPercent = tip)
-                                )
+                                perType[PaymentTransaction.identifier] =
+                                    PaymentTransaction.UserInput(tipPercent = tip)
+                            }
+                            if (perType.isNotEmpty()) {
+                                userInput[match] = perType
                             }
                         }
                     }
@@ -1348,6 +1406,22 @@ class DigitalCredentialsPresentmentTest {
         assertTrue(reasons.any { it == "At most one transaction type may request a delegation" }, reasons.toString())
     }
 
+    @Test
+    fun OID4VP_SDJWT_acceptanceTransactionMultipleItemsAreRefusedBeforeConsent() = runTestWithSetup {
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(AcceptanceTransactionType)
+
+        // The response is keyed by type, so a second statement would be dropped while one
+        // acceptance appeared to cover both: refuse the request before the holder is asked.
+        val error = assertFailsWith<IllegalStateException> {
+            presentWithTransactions(listOf(AcceptanceTransactionType, AcceptanceTransactionType))
+        }
+        val reasons = generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }.toList()
+        assertTrue(
+            reasons.any { it.contains("At most one transaction") && it.contains(AcceptanceTransactionType.identifier) },
+            reasons.toString()
+        )
+    }
+
     // Delegate SD-JWT §7.1 sends one item per mandate, so a request for several mandates holds
     // several items of the one type, answered by one Delegated SD-JWT.
     @Test
@@ -1739,6 +1813,9 @@ class DigitalCredentialsPresentmentTest {
     private suspend fun presentOverIso(
         transactionTypes: List<TransactionType<Boolean>>,
         encrypted: Boolean = false,
+        transactionUserInput: Map<String, TransactionUserInput> = emptyMap(),
+        additionalTransactionData: Map<String, DataItem> = emptyMap(),
+        creationTime: Instant = Clock.System.now(),
     ): IsoDelegationResponse {
         val encryptionKey = if (encrypted) Crypto.createEcPrivateKey(EcCurve.P256) else null
         val encryptionParameters = encryptionKey?.let {
@@ -1765,6 +1842,7 @@ class DigitalCredentialsPresentmentTest {
         val source = TipPresentmentSource(
             documentStore = documentStoreTestHarness.documentStore,
             documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
+            extraTransactionUserInput = transactionUserInput,
         )
         val deviceRequest = buildDeviceRequest(
             sessionTranscript = sessionTranscript,
@@ -1782,7 +1860,8 @@ class DigitalCredentialsPresentmentTest {
                 docType = "org.multipaz.payment.sca.1",
                 nameSpaces = mapOf(
                     "_" to mapOf("sdjwtvc_account_id" to false),
-                    ISO_18013_TRANSACTION_DATA_NAMESPACE to transactionTypes.associate { it.identifier to true }
+                    ISO_18013_TRANSACTION_DATA_NAMESPACE to
+                        (transactionTypes.map { it.identifier } + additionalTransactionData.keys).associateWith { true }
                 ),
                 docRequestInfo = DocRequestInfo(
                     docFormat = "dc+sd-jwt",
@@ -1790,13 +1869,13 @@ class DigitalCredentialsPresentmentTest {
                         "sdjwtvc_account_id" to buildJsonArray { add("account_id") }
                     ),
                     transactionData = TransactionsInfo(
-                        data = transactionTypes.associate { it.identifier to it.serializeIso18013Request(true) }
+                        data = transactionTypes.associate { it.identifier to it.serializeIso18013Request(true) } +
+                            additionalTransactionData
                     ),
                     docResponseEncryption = encryptionParameters
                 )
             )
         }
-        val creationTime = Clock.System.now()
         val isoResponse = mdocPresentment(
             deviceRequest = deviceRequest,
             eReaderKey = null,
@@ -2114,6 +2193,57 @@ class DigitalCredentialsPresentmentTest {
                 documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
             )
         }
+    }
+
+    @Test
+    fun Iso18013_acceptanceTransaction_presentmentRecordVerifyAtTime() = runTestWithSetup {
+        documentStoreTestHarness.documentTypeRepository.addTransactionType(TextAcceptanceTransaction)
+        val payload = TextAcceptanceTransaction.Payload(
+            summary = "I accept the work order.",
+            text = "I accept the work order.\nThe price is 100 units.",
+        )
+        val transactionData = mapOf(
+            TextAcceptanceTransaction.identifier to TextAcceptanceTransaction.serializeIso18013Request(payload)
+        )
+        val creationTime = Clock.System.now() - 1.hours
+
+        // Without the holder's acceptance the presentation is refused before it is signed.
+        assertFailsWith<IllegalStateException> {
+            presentOverIso(emptyList(), additionalTransactionData = transactionData, creationTime = creationTime)
+        }
+
+        val response = presentOverIso(
+            emptyList(),
+            transactionUserInput = mapOf(
+                TextAcceptanceTransaction.identifier to
+                    TextAcceptanceTransaction.UserInput(accepted = true)
+            ),
+            additionalTransactionData = transactionData,
+            creationTime = creationTime,
+        )
+        response.verifyDeviceResponse()
+
+        // The record verifies at the presentation's creation time and exposes the signed
+        // statement, so a verifier can show what the holder accepted after the fact.
+        val record = Iso18013PresentmentRecord(
+            response = response.deviceResponse.toDataItem(),
+            sessionTranscript = response.sessionTranscript,
+            request = response.deviceRequest.toDataItem(),
+            eDeviceKey = null,
+            encryptionInfo = null,
+            origin = ORIGIN,
+        )
+        val presentations = record.verify(
+            atTime = response.creationTime,
+            documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
+        )
+        val presentation = assertIs<JsonVerifiedPresentation>(presentations.single())
+        val transactionResponse = assertIs<JsonObject>(
+            presentation.transactionResponses?.get(TextAcceptanceTransaction.identifier)
+        )
+        assertEquals(JsonPrimitive(payload.summary), transactionResponse["summary"])
+        assertEquals(JsonPrimitive(payload.text), transactionResponse["text"])
+        assertEquals(JsonPrimitive(0), transactionResponse["doc_request_id"])
     }
 
     @Test

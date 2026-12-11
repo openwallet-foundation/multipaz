@@ -127,6 +127,21 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
     var payAmount by useState("42.50")
     var pingText by useState("Confirm authorization")
     var pingBlobHex by useState("010203")
+    var textAcceptanceSummary by useState(
+        "I accept work order PLUMB-2026-0042 from Acme Plumbing Ltd. to repair the kitchen sink trap " +
+            "for 2,000 Rupees on 16 October 2026."
+    )
+    var textAcceptanceText by useState(
+        "I accept contract number PLUMB-2026-0042 from Acme Plumbing Ltd.\n" +
+            "\n" +
+            "Scope of work: repair the kitchen sink trap, replace the flexible hose, and test the " +
+            "drain for leaks.\n" +
+            "\n" +
+            "Price: 2,000 Rupees, payable on completion. No deposit is required.\n" +
+            "\n" +
+            "Work date: 16 October 2026, between 09:00 and 12:00. Any change to the scope, price, " +
+            "or date must be agreed in writing before the change is made."
+    )
     var customTxJson by useState("""{"type":"org.multipaz.transaction.ping","credential_ids":["mdl"],"string":"hello"}""")
     var txError by useState("")
 
@@ -1158,6 +1173,10 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                 onChangePingText = { pingText = it },
                 pingBlobHex = pingBlobHex,
                 onChangePingBlobHex = { pingBlobHex = it },
+                textAcceptanceSummary = textAcceptanceSummary,
+                onChangeTextAcceptanceSummary = { textAcceptanceSummary = it },
+                textAcceptanceText = textAcceptanceText,
+                onChangeTextAcceptanceText = { textAcceptanceText = it },
                 customTxJson = customTxJson,
                 onChangeCustomTxJson = { customTxJson = it },
                 txError = txError,
@@ -2492,6 +2511,10 @@ private fun ChildrenBuilder.renderTransactionDataSection(
     onChangePingText: (String) -> Unit,
     pingBlobHex: String,
     onChangePingBlobHex: (String) -> Unit,
+    textAcceptanceSummary: String,
+    onChangeTextAcceptanceSummary: (String) -> Unit,
+    textAcceptanceText: String,
+    onChangeTextAcceptanceText: (String) -> Unit,
     customTxJson: String,
     onChangeCustomTxJson: (String) -> Unit,
     txError: String,
@@ -2527,6 +2550,7 @@ private fun ChildrenBuilder.renderTransactionDataSection(
                 }
                 option { value = "payment"; +"Payment Transaction" }
                 option { value = "ping"; +"Ping Transaction" }
+                option { value = "text_acceptance"; +"Text Acceptance Transaction" }
                 option { value = "custom"; +"Custom JSON" }
             }
         }
@@ -2598,6 +2622,31 @@ private fun ChildrenBuilder.renderTransactionDataSection(
                         }
                     }
                 }
+                "text_acceptance" -> {
+                    input {
+                        type = "text".unsafeCast<InputType>()
+                        placeholder = "Summary"
+                        value = textAcceptanceSummary
+                        onChange = { onChangeTextAcceptanceSummary(it.target.value) }
+                        css {
+                            width = 100.pct; background = Color(VerifierColors.SLATE_950)
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                            borderRadius = 6.px; padding = Padding(4.px, 8.px)
+                            color = Color(VerifierColors.SLATE_100); fontSize = 11.px
+                        }
+                    }
+                    textarea {
+                        placeholder = "Full statement text"
+                        value = textAcceptanceText
+                        onChange = { onChangeTextAcceptanceText(it.target.value) }
+                        css {
+                            width = 100.pct; minHeight = 80.px; background = Color(VerifierColors.SLATE_950)
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                            borderRadius = 6.px; padding = 6.px; fontFamily = FontFamily.monospace
+                            color = Color(VerifierColors.SLATE_100); fontSize = 11.px
+                        }
+                    }
+                }
                 else -> {
                     textarea {
                         value = customTxJson
@@ -2634,6 +2683,11 @@ private fun ChildrenBuilder.renderTransactionDataSection(
                                 buildPaymentTransactionDataDraft(payPayee, payCurrency, amt, targetIds)
                             }
                             "ping" -> buildPingTransactionDataDraft(pingText, pingBlobHex, targetIds)
+                            "text_acceptance" -> buildTextAcceptanceTransactionDataDraft(
+                                summary = textAcceptanceSummary,
+                                text = textAcceptanceText,
+                                credentialIds = targetIds,
+                            )
                             else -> {
                                 val elem = Json.parseToJsonElement(customTxJson) as? JsonObject
                                     ?: throw IllegalArgumentException("Transaction JSON must be an object")
