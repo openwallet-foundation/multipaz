@@ -1,5 +1,7 @@
 package org.multipaz.compose.presentment
 
+import org.multipaz.documenttype.TransactionUserInput
+import org.multipaz.presentment.PresentmentCredentialMatch
 import org.multipaz.presentment.TransactionData
 import org.multipaz.prompt.TransactionDataRendererRepository
 
@@ -20,6 +22,12 @@ internal sealed interface TransactionDataBlock {
  * drawn together, in the place of the first of them. A type with no usable renderer never reaches
  * here: the consent prompt refuses the request before it is shown, see
  * `checkMissingTransactionDataRenderer()`. Renderers made for another UI toolkit are ignored.
+ *
+ * A type that requires user acceptance (see
+ * [org.multipaz.documenttype.TransactionType.requiresUserAcceptance]) is additionally gated when
+ * signing: the prompt keeps its continue action disabled until the collected input accepts it,
+ * and the library refuses to generate a response without it, see
+ * [org.multipaz.documenttype.checkTransactionsPresentable].
  *
  * @param transactionData the transaction data items of one credential, in request order.
  * @param transactionDataRendererRepository the repository to look up renderers in, or `null` for none.
@@ -53,4 +61,24 @@ internal fun transactionDataBlocks(
         }
     }
     return blocks
+}
+
+/**
+ * Determines whether the consent prompt may continue for a selection, using the same fail-closed
+ * rule the library enforces when it generates the response: a transaction that requires user
+ * acceptance blocks continuing until the collected input accepts it.
+ *
+ * @param matches the selected credential matches.
+ * @param transactionUserInput the input the user has given, keyed by match and transaction type
+ * identifier.
+ */
+internal fun transactionsAllowContinue(
+    matches: Collection<PresentmentCredentialMatch>,
+    transactionUserInput: Map<PresentmentCredentialMatch, Map<String, TransactionUserInput>>,
+): Boolean = matches.all { match ->
+    match.transactionData.all { transactionData ->
+        transactionData.type.isPresentationAllowed(
+            transactionUserInput[match]?.get(transactionData.type.identifier)
+        )
+    }
 }

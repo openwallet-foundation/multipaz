@@ -438,10 +438,11 @@ fun Consent(
             )
         }
 
-    // TODO: it seems that we do not need to worry about transactionUserInput here; if we actually
-    //  do, we should add it BOTH as key to remember and as a parameter to toPresentmentSelection
     val currentSelection = remember(selections, presentmentData) {
         presentmentData.toPresentmentSelection(selections, emptyMap())
+    }
+    val canContinue = remember(currentSelection, transactionUserInput) {
+        transactionsAllowContinue(currentSelection.matches, transactionUserInput)
     }
     val purposes = remember(
         requester,
@@ -559,6 +560,7 @@ fun Consent(
                     scrollState = scrollState,
                     coolOffComplete = coolOffComplete,
                     onCoolOffComplete = { coolOffComplete = true },
+                    canContinue = canContinue,
                     requesterHistoryLoaded = requesterHistoryLoaded,
                     requesterHistoryEntry = requesterHistoryEntry,
                     transactionUserInput = transactionUserInput,
@@ -1712,6 +1714,7 @@ private fun TransactionDetailsPage(
     onBackClicked: () -> Unit,
 ) {
     val details = target.block.renderer.details ?: return
+    val detailsScrollState = rememberScrollState()
     Column {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1730,7 +1733,7 @@ private fun TransactionDetailsPage(
         }
         Column(
             modifier = Modifier
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(detailsScrollState)
                 .padding(top = 12.dp, bottom = 16.dp)
         ) {
             details(
@@ -1742,6 +1745,7 @@ private fun TransactionDetailsPage(
                     purposes = purposes,
                     userInput = userInput,
                     onUserInputChanged = onUserInputChanged,
+                    isScrolledToBottom = !detailsScrollState.canScrollForward,
                 )
             )
         }
@@ -1763,6 +1767,7 @@ private fun ConsentPage(
     scrollState: ScrollState,
     coolOffComplete: Boolean,
     onCoolOffComplete: () -> Unit,
+    canContinue: Boolean,
     requesterHistoryLoaded: Boolean,
     requesterHistoryEntry: RequesterHistoryEntry?,
     transactionUserInput: Map<PresentmentCredentialMatch, Map<String, TransactionUserInput>>,
@@ -1941,6 +1946,7 @@ private fun ConsentPage(
             requireCoolOff = (riskLevel == ConsentRiskLevel.HIGH_RISK),
             coolOffComplete = coolOffComplete,
             onCoolOffComplete = onCoolOffComplete,
+            canContinue = canContinue,
         )
     }
 }
@@ -2842,6 +2848,7 @@ private fun ButtonSection(
     requireCoolOff: Boolean = false,
     coolOffComplete: Boolean = false,
     onCoolOffComplete: () -> Unit = {},
+    canContinue: Boolean = true,
 ) {
     val coroutineScope = rememberCoroutineScope()
     val showMoreButton = scrollState.canScrollForward
@@ -2865,6 +2872,7 @@ private fun ButtonSection(
     }
 
     val isWaiting = requireCoolOff && !showMoreButton && !coolOffComplete
+    val isBlocked = !canContinue && !showMoreButton
     val disabledTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
     val disabledFillColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
     val disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
@@ -2905,16 +2913,20 @@ private fun ButtonSection(
                             topLeft = Offset(x = xOffset, y = 0f),
                             size = size.copy(width = fillWidth)
                         )
+                    } else if (isBlocked) {
+                        drawRect(color = disabledTrackColor)
                     }
                 },
-            enabled = !isWaiting,
+            enabled = !isWaiting && !isBlocked,
             colors = ButtonDefaults.buttonColors(
                 disabledContainerColor = Color.Transparent,
                 disabledContentColor = disabledContentColor,
             ),
             onClick = {
                 if (!showMoreButton) {
-                    onConfirm()
+                    if (canContinue) {
+                        onConfirm()
+                    }
                 } else {
                     coroutineScope.launch {
                         val step = (scrollState.viewportSize * 0.9).toInt()

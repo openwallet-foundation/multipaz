@@ -56,6 +56,7 @@ import org.multipaz.tools.frontend.verifier.newUiId
 import org.multipaz.tools.frontend.verifier.validateJsonNestingDepth
 import org.multipaz.tools.frontend.verifier.validateOpenId4VpScheme
 import org.multipaz.utopia.knowntypes.PingTransaction
+import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
@@ -1247,6 +1248,30 @@ fun buildPingTransactionDataDraft(
     return OpenId4VpTransactionDataDraft(
         id = newUiId("tx_ping"),
         type = PingTransaction.identifier,
+        credentialIds = credentialIds,
+        jsonPayload = json,
+    )
+}
+
+/**
+ * Serializes a [TextAcceptanceTransaction.Payload] as OpenID4VP `transaction_data` JSON.
+ */
+fun buildTextAcceptanceTransactionDataDraft(
+    summary: String,
+    text: String,
+    credentialIds: List<String>,
+): OpenId4VpTransactionDataDraft {
+    val json = TextAcceptanceTransaction.serializeOpenId4VpRequest(
+        payload = TextAcceptanceTransaction.Payload(
+            summary = summary,
+            text = text,
+        ),
+        credentialIds = credentialIds,
+        hashAlgorithms = listOf(Algorithm.SHA256),
+    )
+    return OpenId4VpTransactionDataDraft(
+        id = newUiId("tx_text_acceptance"),
+        type = TextAcceptanceTransaction.identifier,
         credentialIds = credentialIds,
         jsonPayload = json,
     )

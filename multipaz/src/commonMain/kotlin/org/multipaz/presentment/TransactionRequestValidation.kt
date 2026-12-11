@@ -1,6 +1,7 @@
 package org.multipaz.presentment
 
 import org.multipaz.documenttype.TransactionType
+import org.multipaz.documenttype.checkTransactionsPresentable
 
 /**
  * Validates the transaction data of a request, before any consent is shown, with
@@ -10,6 +11,12 @@ import org.multipaz.documenttype.TransactionType
  * which more than one transaction type [TransactionType.delegates] is refused: several items of
  * the one type are answered together, by one Delegated SD-JWT, but two types would each ask for
  * their own.
+ *
+ * A request carrying more than one item of a type that
+ * [TransactionType.requiresUserAcceptance] is also refused here, before the holder is asked to
+ * accept: the response is keyed by type, so a second statement would be silently dropped while
+ * the one acceptance appeared to cover both. [checkTransactionsPresentable] keeps that check at
+ * signing time as defense in depth.
  *
  * @param transactionDataMap maps credential id in the query to its transaction data.
  * @return [transactionDataMap] with each item replaced by the one its type returned, in order.
@@ -21,7 +28,13 @@ internal suspend fun validateTransactionRequests(
     require(items.filter { it.type.delegates }.map { it.type }.distinct().size <= 1) {
         "At most one transaction type may request a delegation"
     }
-    val validated = items.groupBy { it.type }.mapValues { (type, typeItems) ->
+    val byType = items.groupBy { it.type }
+    for ((type, typeItems) in byType) {
+        require(!type.requiresUserAcceptance || typeItems.size == 1) {
+            "At most one transaction '${type.identifier}' may require the holder to accept it"
+        }
+    }
+    val validated = byType.mapValues { (type, typeItems) ->
         @Suppress("UNCHECKED_CAST")
         val returned = (type as TransactionType<Any>).validateTransactionRequest(
             typeItems as List<TransactionData<Any>>

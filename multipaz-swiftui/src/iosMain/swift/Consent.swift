@@ -913,13 +913,17 @@ private struct TransactionDetailsView: View {
     let onUserInputChanged: (TransactionUserInput) -> Void
     let isActive: Bool
     let onScrollMetricsChange: ((CGFloat, CGFloat) -> Void)?
+    @State private var isScrolledToBottom = false
 
     var body: some View {
         SmartSheet(
             maxHeight: maxHeight,
             updateDetents: false,
             isActive: isActive,
-            onScrollMetricsChange: onScrollMetricsChange
+            onScrollMetricsChange: onScrollMetricsChange,
+            onAtBottomChange: { atBottom in
+                isScrolledToBottom = atBottom
+            }
         ) {
         } content: {
             if let details = target.renderer.details {
@@ -930,7 +934,8 @@ private struct TransactionDetailsView: View {
                     hasClaims: target.hasClaims,
                     purposes: purposes,
                     userInput: userInput,
-                    onUserInputChanged: onUserInputChanged
+                    onUserInputChanged: onUserInputChanged,
+                    isScrolledToBottom: isScrolledToBottom
                 ))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
@@ -1363,6 +1368,18 @@ public struct Consent: View {
         let currentSelection: PresentmentSelection? = selections.isEmpty
             ? nil
             : presentmentData.toPresentmentSelection(selections: kotlinSelections, transactionUserInput: [:])
+        let canContinue: Bool = {
+            guard let currentSelection = currentSelection else { return true }
+            for match in currentSelection.matches {
+                let inputForMatch = transactionUserInput[match] ?? [:]
+                for data in match.transactionData {
+                    if !data.type.isPresentationAllowed(userInput: inputForMatch[data.type.identifier]) {
+                        return false
+                    }
+                }
+            }
+            return true
+        }()
         let encryptionTargets: [EncryptionTargetInfo] = {
             guard let currentSelection = currentSelection else { return [] }
             var list: [EncryptionTargetInfo] = []
@@ -1406,6 +1423,7 @@ public struct Consent: View {
                         transactionDataRendererRepository: transactionDataRendererRepository,
                         selections: selections,
                         transactionUserInput: $transactionUserInput,
+                        canContinue: canContinue,
                         sheetHeight: $sheetHeight,
                         isSheetScrollable: $isSheetScrollable,
                         coolOffComplete: $coolOffComplete,
@@ -2308,6 +2326,7 @@ private struct ConsentMain: View {
     let transactionDataRendererRepository: TransactionDataRendererRepository?
     let selections: [Int]
     @Binding var transactionUserInput: [PresentmentCredentialMatch: [String: TransactionUserInput]]
+    let canContinue: Bool
     @Binding var sheetHeight: CGFloat
     @Binding var isSheetScrollable: Bool
     @Binding var coolOffComplete: Bool
@@ -2458,6 +2477,7 @@ private struct ConsentMain: View {
                 requireCoolOff: riskLevel == .highRisk,
                 isTesting: isTesting,
                 coolOffComplete: $coolOffComplete,
+                canContinue: canContinue,
                 onScrollDown: scrollDown,
                 onConfirm: {
                     onConfirm(presentmentData.toPresentmentSelection(
@@ -2476,6 +2496,7 @@ private struct ConsentButtonFooter: View {
     let requireCoolOff: Bool
     let isTesting: Bool
     @Binding var coolOffComplete: Bool
+    let canContinue: Bool
     let onScrollDown: () -> Void
     let onConfirm: () -> Void
     let onCancel: () -> Void
@@ -2485,6 +2506,8 @@ private struct ConsentButtonFooter: View {
     var body: some View {
         let showMoreButton = !isAtBottom
         let isWaiting = requireCoolOff && !showMoreButton && !coolOffComplete
+        let isBlocked = !canContinue && !showMoreButton
+        let isDisabled = isWaiting || isBlocked
         let effectiveProgress: CGFloat = isTesting ? (isWaiting ? 0.35 : 0.0) : coolOffProgress
         let buttonText: String = {
             if showMoreButton {
@@ -2512,13 +2535,13 @@ private struct ConsentButtonFooter: View {
             Button(action: {
                 if showMoreButton {
                     onScrollDown()
-                } else if !isWaiting {
+                } else if !isDisabled {
                     onConfirm()
                 }
             }) {
                 Text(buttonText)
                     .font(.headline)
-                    .foregroundStyle(isWaiting ? Color.primary.opacity(0.6) : Color.white)
+                    .foregroundStyle(isDisabled ? Color.primary.opacity(0.6) : Color.white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
                     .background {
@@ -2531,6 +2554,9 @@ private struct ConsentButtonFooter: View {
                                         .fill(Color.accentColor.opacity(0.28))
                                         .frame(width: geo.size.width * effectiveProgress)
                                 }
+                            } else if isBlocked {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.12))
                             } else {
                                 Rectangle()
                                     .fill(Color.accentColor)
@@ -2540,7 +2566,7 @@ private struct ConsentButtonFooter: View {
                     .clipShape(Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(isWaiting)
+            .disabled(isDisabled)
         }
         .padding(.horizontal)
         .padding(.top, 8)
@@ -2683,7 +2709,8 @@ private struct UseCaseSection: View {
                                                 userInput: transactionUserInput[match]?[identifier],
                                                 onUserInputChanged: { userInput in
                                                     onTransactionUserInputChanged(match, identifier, userInput)
-                                                }
+                                                },
+                                                isScrolledToBottom: true
                                             ))
                                             if renderer.details != nil {
                                                 ViewDetailsChipButton {

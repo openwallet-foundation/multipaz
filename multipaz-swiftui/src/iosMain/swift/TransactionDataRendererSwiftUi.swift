@@ -69,8 +69,9 @@ func transactionDataBlocks(
 
 extension TransactionDataRendererRepository {
     /// Adds this toolkit's renderers for the SDK's own transaction types — currently
-    /// ``PaymentTransactionRendererSwiftUi`` for `PaymentTransaction` and
-    /// ``PingTransactionRendererSwiftUi`` for `PingTransaction`.
+    /// ``PaymentTransactionRendererSwiftUi`` for `PaymentTransaction`,
+    /// ``PingTransactionRendererSwiftUi`` for `PingTransaction` and
+    /// ``TextAcceptanceTransactionRendererSwiftUi`` for `TextAcceptanceTransaction`.
     ///
     /// Called once, where the wallet creates its presentment source. A transaction type with no
     /// renderer in the repository is refused, so a wallet upgrading the SDK should call this to
@@ -84,6 +85,10 @@ extension TransactionDataRendererRepository {
         addRenderer(
             identifier: PingTransaction.shared.identifier,
             renderer: PingTransactionRendererSwiftUi()
+        )
+        addRenderer(
+            identifier: TextAcceptanceTransaction.shared.identifier,
+            renderer: TextAcceptanceTransactionRendererSwiftUi()
         )
     }
 }
