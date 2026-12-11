@@ -110,6 +110,7 @@ import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.utopia.knowntypes.DigitalPaymentCredential
 import org.multipaz.utopia.knowntypes.Loyalty
+import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
 import org.multipaz.utopia.knowntypes.UtopiaBoardingPass
 import org.multipaz.utopia.knowntypes.UtopiaMovieTicket
 import kotlin.random.Random
@@ -358,6 +359,18 @@ class SwiftConsentGoldenEcosystem private constructor(
                         GoldenAp2MandateTransaction.sampleData,
                     )
                 )
+            ),
+        )
+    }
+
+    suspend fun executeTextAcceptanceCannedDcql(cannedRequestId: String): PresentmentData {
+        val canned = EUPersonalID.getDocumentType().cannedRequests.first {
+            it.id == cannedRequestId
+        }
+        return executeCannedDcql(
+            cannedRequest = canned,
+            transactionDataMap = mapOf(
+                "cred1" to listOf(goldenTextAcceptanceTransactionData())
             ),
         )
     }
@@ -913,6 +926,12 @@ class SwiftConsentGoldenEcosystem private constructor(
                 validFrom = VALID_FROM,
                 validUntil = VALID_UNTIL,
                 randomProvider = rng,
+                deviceKeyAuthorizedNamespaces = listOf(
+                    TextAcceptanceTransaction.openId4VpMdocResponseNamespace
+                ),
+                deviceKeyAuthorizedDataElements = mapOf(
+                    ISO_18013_TRANSACTION_DATA_NAMESPACE to listOf(TextAcceptanceTransaction.identifier)
+                ),
             )
 
             val wholesaleDoc = documentStore.createDocument(
@@ -1503,6 +1522,65 @@ private fun <PayloadT : Any> goldenTransactionData(
     protocol = TransactionProtocol.OPENID4VP,
     rawBytes = ByteString("${type.identifier}:$payload".encodeToByteArray()),
 )
+
+private fun goldenTextAcceptanceTransactionData(
+    summary: String = GOLDEN_TEXT_ACCEPTANCE_SUMMARY,
+    text: String = GOLDEN_TEXT_ACCEPTANCE_TEXT,
+): TransactionData<TextAcceptanceTransaction.Payload> = goldenTransactionData(
+    type = TextAcceptanceTransaction,
+    payload = TextAcceptanceTransaction.Payload(
+        summary = summary,
+        text = text,
+    ),
+)
+
+private const val GOLDEN_TEXT_ACCEPTANCE_SUMMARY =
+    "I accept work order VINE-2026-0073 from Utopia Vineyards Ltd. to replace the leaking valve " +
+        "on the north irrigation line for 1,500 Rupees on 2 July 2026."
+
+private const val GOLDEN_TEXT_ACCEPTANCE_TEXT =
+    "I accept work order number VINE-2026-0073 from Utopia Vineyards Ltd.\n" +
+    "\n" +
+    "Scope of work: replace the leaking valve on the north irrigation line, flush the " +
+    "line, and check the pressure regulator.\n" +
+    "\n" +
+    "Price: 1,500 Rupees, payable on completion. No deposit is required.\n" +
+    "\n" +
+    "Work date: 2 July 2026, between 08:00 and 11:00. If the contractor cannot attend, we " +
+    "will agree a new date in writing.\n" +
+    "\n" +
+    "The contractor will protect the surrounding vines, remove all replaced parts, and " +
+    "clean up on completion.\n" +
+    "\n" +
+    "Any additional parts or labour require my approval before they are installed or " +
+    "performed.\n" +
+    "\n" +
+    "The contractor confirms that the work will be performed by a qualified irrigation " +
+    "engineer and that the repaired line will be free from leaks for 30 days.\n" +
+    "\n" +
+    "I may cancel this agreement before the work date without charge. Cancelling on the " +
+    "work date may incur a call-out fee of 500 Rupees.\n" +
+    "\n" +
+    "Payment: I will pay by bank transfer within 2 business days of completion. Late " +
+    "payment may incur a 2% monthly charge.\n" +
+    "\n" +
+    "Access: I will provide safe access to the north irrigation line and a working power " +
+    "outlet. The contractor will bring all tools and materials needed for the work.\n" +
+    "\n" +
+    "Changes: Any change to the scope, price, or date must be agreed in writing before the " +
+    "change is made.\n" +
+    "\n" +
+    "Liability: The contractor is insured for accidental damage caused during the work. " +
+    "Pre-existing faults are excluded.\n" +
+    "\n" +
+    "Confidentiality: The contractor will not disclose the layout of the vineyard or any " +
+    "information about the harvest to any third party.\n" +
+    "\n" +
+    "Disputes: If we cannot agree on a remedy, the matter will be referred to the Utopia " +
+    "Vineyards owners' association before any legal action is taken.\n" +
+    "\n" +
+    "This acceptance covers the work, price, and date described above and no other work. " +
+    "It does not create an ongoing maintenance contract."
 
 private fun utopiaPaymentTransactionData(
     payeeName: String,

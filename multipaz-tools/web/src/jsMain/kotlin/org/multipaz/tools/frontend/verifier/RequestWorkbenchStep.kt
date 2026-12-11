@@ -2406,6 +2406,58 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                     }
                                 }
 
+                                // Quick Add Text Acceptance Transaction
+                                div {
+                                    css { background = Color(VerifierColors.SLATE_900); padding = 10.px; borderRadius = 6.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
+                                    span { css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_300) }; +"+ Add Text Acceptance Transaction (org.multipaz.transaction.text_acceptance)" }
+                                    input {
+                                        css { width = 100.pct; background = Color(VerifierColors.SLATE_800); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); color = Color(VerifierColors.SLATE_100); padding = Padding(4.px, 6.px); fontSize = 12.px }
+                                        placeholder = "Summary (shown on consent prompt)"
+                                        value = textAcceptanceSummaries[docReq.id] ?: DEFAULT_TEXT_ACCEPTANCE_SUMMARY
+                                        onChange = { ev -> textAcceptanceSummaries = textAcceptanceSummaries + (docReq.id to ev.target.value) }
+                                    }
+                                    textarea {
+                                        css { width = 100.pct; height = 80.px; background = Color(VerifierColors.SLATE_800); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); color = Color(VerifierColors.SLATE_100); padding = 8.px; fontSize = 12.px; fontFamily = FontFamily.monospace }
+                                        placeholder = "Full statement text"
+                                        value = textAcceptanceTexts[docReq.id] ?: DEFAULT_TEXT_ACCEPTANCE_TEXT
+                                        onChange = { ev -> textAcceptanceTexts = textAcceptanceTexts + (docReq.id to ev.target.value) }
+                                    }
+                                    div {
+                                        css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
+                                        button {
+                                            css { padding = Padding(5.px, 10.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.AMBER_500); color = Color("#ffffff"); fontSize = 11.px; fontWeight = FontWeight.bold; cursor = Cursor.pointer }
+                                            onClick = {
+                                                val summary = textAcceptanceSummaries[docReq.id] ?: DEFAULT_TEXT_ACCEPTANCE_SUMMARY
+                                                val text = textAcceptanceTexts[docReq.id] ?: DEFAULT_TEXT_ACCEPTANCE_TEXT
+                                                try {
+                                                    val item = buildTextAcceptanceTransactionCbor(summary = summary, text = text)
+                                                    val newEntry = TransactionDataEntryConfig(
+                                                        typeIdentifier = "org.multipaz.transaction.text_acceptance",
+                                                        displayName = "Text acceptance",
+                                                        cborHex = Cbor.encode(item).toHex(),
+                                                        cdnText = Cdn.encode(item, CdnGeneratorOptions.Pretty),
+                                                    )
+                                                    validateTextAcceptanceTransactions(docReq.transactionData + newEntry)
+                                                    updateDoc(docIdx) { d ->
+                                                        val nextTx = d.transactionData + newEntry
+                                                        d.copy(transactionData = nextTx, namespaces = syncTransactionNamespace(d.namespaces, nextTx))
+                                                    }
+                                                    txEditorErrors = txEditorErrors - docReq.id
+                                                } catch (e: IllegalArgumentException) {
+                                                    txEditorErrors = txEditorErrors + (docReq.id to "Invalid text acceptance payload: ${e.message ?: e}")
+                                                }
+                                            }
+                                            +"+ Add Text Acceptance"
+                                        }
+                                    }
+                                    txEditorErrors[docReq.id]?.let { err ->
+                                        div {
+                                            css { width = 100.pct; fontSize = 11.px; color = Color(VerifierColors.RED_400) }
+                                            +err
+                                        }
+                                    }
+                                }
+
                                 // Quick Add Ping Transaction & Custom CBOR
                                 div {
                                     css { background = Color(VerifierColors.SLATE_900); padding = 10.px; borderRadius = 6.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
@@ -2443,58 +2495,6 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                                 }
                                             }
                                             +"+ Add Ping"
-                                        }
-                                    }
-
-                                    // Quick Add Text Acceptance Transaction
-                                    div {
-                                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px; marginTop = 4.px }
-                                        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_300) }; +"+ Add Text Acceptance Transaction (org.multipaz.transaction.text_acceptance)" }
-                                        input {
-                                            css { width = 100.pct; background = Color(VerifierColors.SLATE_800); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); color = Color(VerifierColors.SLATE_100); padding = Padding(4.px, 6.px); fontSize = 12.px }
-                                            placeholder = "Summary (shown on consent prompt)"
-                                            value = textAcceptanceSummaries[docReq.id] ?: DEFAULT_TEXT_ACCEPTANCE_SUMMARY
-                                            onChange = { ev -> textAcceptanceSummaries = textAcceptanceSummaries + (docReq.id to ev.target.value) }
-                                        }
-                                        textarea {
-                                            css { width = 100.pct; height = 80.px; background = Color(VerifierColors.SLATE_800); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); color = Color(VerifierColors.SLATE_100); padding = 8.px; fontSize = 12.px; fontFamily = FontFamily.monospace }
-                                            placeholder = "Full statement text"
-                                            value = textAcceptanceTexts[docReq.id] ?: DEFAULT_TEXT_ACCEPTANCE_TEXT
-                                            onChange = { ev -> textAcceptanceTexts = textAcceptanceTexts + (docReq.id to ev.target.value) }
-                                        }
-                                        div {
-                                            css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
-                                            button {
-                                                css { padding = Padding(5.px, 10.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.AMBER_500); color = Color("#ffffff"); fontSize = 11.px; fontWeight = FontWeight.bold; cursor = Cursor.pointer }
-                                                onClick = {
-                                                    val summary = textAcceptanceSummaries[docReq.id] ?: DEFAULT_TEXT_ACCEPTANCE_SUMMARY
-                                                    val text = textAcceptanceTexts[docReq.id] ?: DEFAULT_TEXT_ACCEPTANCE_TEXT
-                                                    try {
-                                                        val item = buildTextAcceptanceTransactionCbor(summary = summary, text = text)
-                                                        val newEntry = TransactionDataEntryConfig(
-                                                            typeIdentifier = "org.multipaz.transaction.text_acceptance",
-                                                            displayName = "Text acceptance",
-                                                            cborHex = Cbor.encode(item).toHex(),
-                                                            cdnText = Cdn.encode(item, CdnGeneratorOptions.Pretty),
-                                                        )
-                                                        validateTextAcceptanceTransactions(docReq.transactionData + newEntry)
-                                                        updateDoc(docIdx) { d ->
-                                                            val nextTx = d.transactionData + newEntry
-                                                            d.copy(transactionData = nextTx, namespaces = syncTransactionNamespace(d.namespaces, nextTx))
-                                                        }
-                                                        txEditorErrors = txEditorErrors - docReq.id
-                                                    } catch (e: IllegalArgumentException) {
-                                                        txEditorErrors = txEditorErrors + (docReq.id to "Invalid text acceptance payload: ${e.message ?: e}")
-                                                    }
-                                                }
-                                                +"+ Add Text Acceptance"
-                                            }
-                                        }
-                                        txEditorErrors[docReq.id]?.let { err ->
-                                            div {
-                                                css { width = 100.pct; fontSize = 11.px; color = Color(VerifierColors.RED_400) }
-                                                +err
-                                            }
                                         }
                                     }
 

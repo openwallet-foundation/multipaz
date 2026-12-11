@@ -911,6 +911,7 @@ private struct TransactionDetailsView: View {
     let purposes: Set<PresentmentPurpose>
     let userInput: TransactionUserInput?
     let onUserInputChanged: (TransactionUserInput) -> Void
+    let scrollToBottomTrigger: Int
     let isActive: Bool
     let onScrollMetricsChange: ((CGFloat, CGFloat) -> Void)?
     @State private var isScrolledToBottom = false
@@ -919,6 +920,7 @@ private struct TransactionDetailsView: View {
         SmartSheet(
             maxHeight: maxHeight,
             updateDetents: false,
+            scrollToBottomTrigger: scrollToBottomTrigger,
             isActive: isActive,
             onScrollMetricsChange: onScrollMetricsChange,
             onAtBottomChange: { atBottom in
@@ -1660,6 +1662,7 @@ public struct Consent: View {
                                     current[target.identifier] = input
                                     transactionUserInput[target.match] = current
                                 },
+                                scrollToBottomTrigger: scrollToBottomTrigger,
                                 isActive: true,
                                 onScrollMetricsChange: onMetrics
                             )

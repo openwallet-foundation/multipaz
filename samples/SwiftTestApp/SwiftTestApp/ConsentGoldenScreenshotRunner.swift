@@ -415,6 +415,22 @@ enum ConsentGoldenScreenshotRunner {
                 }
             }
 
+            // 2.5 text_acceptance
+            do {
+                let pair = eco.trustedWebRequester(
+                    rpId: SwiftConsentGoldenEcosystem.companion.RP_VINEYARDS,
+                    origin: "https://orders.utopiavineyards.example.com"
+                )
+                let pd = try await eco.executeTextAcceptanceCannedDcql(cannedRequestId: "mandatory")
+                try await runScenario(categoryDir: cat2, scenarioId: "text_acceptance", pair: pair, presentmentData: pd) { s in
+                    try await s.capture("main")
+                    await s.showTransactionDetails()
+                    try await s.capture("tx_details")
+                    await s.scrollToBottom()
+                    try await s.capture("tx_details_scrolled")
+                }
+            }
+
             // =====================================================================================
             // Category 3: 03_multi_credential
             // =====================================================================================
@@ -1475,6 +1491,10 @@ private func buildGoldenTransactionDataRendererRepository() -> TransactionDataRe
     renderers.addRenderer(
         identifier: PaymentTransaction.shared.identifier,
         renderer: PaymentTransactionRendererSwiftUi()
+    )
+    renderers.addRenderer(
+        identifier: TextAcceptanceTransaction.shared.identifier,
+        renderer: TextAcceptanceTransactionRendererSwiftUi()
     )
     return renderers
 }

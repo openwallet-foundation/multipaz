@@ -432,12 +432,6 @@ object TestAppUtils {
                         PingTransaction.openId4VpMdocResponseNamespace,
                         TextAcceptanceTransaction.openId4VpMdocResponseNamespace,
                     ),
-                    deviceKeyAuthorizedDataElements = mapOf(
-                        ISO_18013_TRANSACTION_DATA_NAMESPACE to listOf(
-                            PingTransaction.identifier,
-                            TextAcceptanceTransaction.identifier,
-                        )
-                    ),
                     dsKeyPq = dsKeyPq,
                     dsKeyPqt = dsKeyPqt,
                 )
@@ -460,12 +454,6 @@ object TestAppUtils {
                     deviceKeyAuthorizedNamespaces = listOf(
                         PingTransaction.openId4VpMdocResponseNamespace,
                         TextAcceptanceTransaction.openId4VpMdocResponseNamespace,
-                    ),
-                    deviceKeyAuthorizedDataElements = mapOf(
-                        ISO_18013_TRANSACTION_DATA_NAMESPACE to listOf(
-                            PingTransaction.identifier,
-                            TextAcceptanceTransaction.identifier,
-                        )
                     ),
                     dsKeyPq = dsKeyPq,
                     dsKeyPqt = dsKeyPqt,
@@ -531,12 +519,6 @@ object TestAppUtils {
                     deviceKeyAuthorizedNamespaces = listOf(
                         PingTransaction.openId4VpMdocResponseNamespace,
                         TextAcceptanceTransaction.openId4VpMdocResponseNamespace,
-                    ),
-                    deviceKeyAuthorizedDataElements = mapOf(
-                        ISO_18013_TRANSACTION_DATA_NAMESPACE to listOf(
-                            PingTransaction.identifier,
-                            TextAcceptanceTransaction.identifier,
-                        )
                     ),
                     dsKeyPq = dsKeyPq,
                     dsKeyPqt = dsKeyPqt,
@@ -632,12 +614,6 @@ object TestAppUtils {
                     deviceKeyAuthorizedNamespaces = listOf(
                         PaymentTransaction.openId4VpMdocResponseNamespace,
                         PingTransaction.openId4VpMdocResponseNamespace,
-                    ),
-                    deviceKeyAuthorizedDataElements = mapOf(
-                        ISO_18013_TRANSACTION_DATA_NAMESPACE to listOf(
-                            PaymentTransaction.identifier,
-                            PingTransaction.identifier,
-                        )
                     ),
                     dsKeyPq = dsKeyPq,
                     dsKeyPqt = dsKeyPqt,
@@ -915,20 +891,34 @@ object TestAppUtils {
         }
     }
 
+    private fun computeDeviceKeyAuthorizedNamespaces(
+        deviceKeyAuthorizedNamespaces: List<String>,
+    ): List<String> = if (ISO_18013_TRANSACTION_DATA_NAMESPACE in deviceKeyAuthorizedNamespaces) {
+        deviceKeyAuthorizedNamespaces
+    } else {
+        deviceKeyAuthorizedNamespaces + ISO_18013_TRANSACTION_DATA_NAMESPACE
+    }
+
     private fun computeDeviceKeyAuthorizedDataElements(
         documentType: DocumentType,
         deviceKeyAuthorizedDataElements: Map<String, List<String>>,
+        authorizedNamespaces: List<String>,
     ): Map<String, List<String>> {
-        if (documentType.mdocDocumentType?.supportsPortraitImageEquivalence == null) {
-            return deviceKeyAuthorizedDataElements
+        // ISO/IEC 18013-5 §9.1.2.4 forbids listing a namespace in both AuthorizedNameSpaces
+        // and AuthorizedDataElements.
+        val filtered = deviceKeyAuthorizedDataElements.filterKeys { it !in authorizedNamespaces }
+        if (documentType.mdocDocumentType?.supportsPortraitImageEquivalence == null ||
+            ISO_23220_5_CHV_1_NAMESPACE in authorizedNamespaces
+        ) {
+            return filtered
         }
-        val existing = deviceKeyAuthorizedDataElements[ISO_23220_5_CHV_1_NAMESPACE] ?: emptyList()
+        val existing = filtered[ISO_23220_5_CHV_1_NAMESPACE] ?: emptyList()
         return if (!existing.contains(ISO_23220_5_CHV_1_DATA_ELEMENT)) {
-            deviceKeyAuthorizedDataElements + (
+            filtered + (
                 ISO_23220_5_CHV_1_NAMESPACE to (existing + ISO_23220_5_CHV_1_DATA_ELEMENT)
             )
         } else {
-            deviceKeyAuthorizedDataElements
+            filtered
         }
     }
 
@@ -1003,13 +993,14 @@ object TestAppUtils {
         // (https://github.com/longfellow-zk/longfellow-zk/issues/220), a ZKP-friendly
         // document is issued without any key authorizations. Remove this once it is fixed.
         val effectiveAuthorizedNamespaces =
-            if (zkFriendly) emptyList() else deviceKeyAuthorizedNamespaces
+            if (zkFriendly) emptyList() else computeDeviceKeyAuthorizedNamespaces(deviceKeyAuthorizedNamespaces)
         val effectiveAuthorizedDataElements = if (zkFriendly) {
             emptyMap()
         } else {
             computeDeviceKeyAuthorizedDataElements(
                 documentType,
-                deviceKeyAuthorizedDataElements
+                deviceKeyAuthorizedDataElements,
+                effectiveAuthorizedNamespaces,
             )
         }
 
@@ -1274,9 +1265,13 @@ object TestAppUtils {
             Pair(creds, null)
         }
 
+        val effectiveAuthorizedNamespaces = computeDeviceKeyAuthorizedNamespaces(
+            deviceKeyAuthorizedNamespaces
+        )
         val effectiveAuthorizedDataElements = computeDeviceKeyAuthorizedDataElements(
             documentType,
-            deviceKeyAuthorizedDataElements
+            deviceKeyAuthorizedDataElements,
+            effectiveAuthorizedNamespaces,
         )
 
         val signatureAlgorithm = dsKey.algorithm.curve?.defaultSigningAlgorithm ?: dsKey.algorithm
@@ -1292,7 +1287,7 @@ object TestAppUtils {
                 digestAlgorithm = Algorithm.SHA256,
                 valueDigests = issuerNamespaces.getValueDigests(Algorithm.SHA256),
                 deviceKey = mdocCredential.getAttestation().publicKey,
-                deviceKeyAuthorizedNamespaces = deviceKeyAuthorizedNamespaces,
+                deviceKeyAuthorizedNamespaces = effectiveAuthorizedNamespaces,
                 deviceKeyAuthorizedDataElements = effectiveAuthorizedDataElements,
             )
             val taggedEncodedMso = Cbor.encode(Tagged(
