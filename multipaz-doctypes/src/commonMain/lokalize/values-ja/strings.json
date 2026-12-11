@@ -412,5 +412,9 @@
   "group_residential_address": "居住地住所",
   "group_place_of_birth": "出生地",
   "group_date_of_birth": "生年月日",
-  "group_passport_data": "パスポートデータ"
+  "group_passport_data": "パスポートデータ",
+  "driving_license_attribute_resident_street": "居住通り",
+  "driving_license_attribute_expiry_date_after_validuntil": "MSO有効期間後の有効期限",
+  "driving_license_description_resident_street": "mDL保持者が居住する通り",
+  "driving_license_description_expiry_date_after_validuntil": "mDLのexpiry_dateがMSOのvalidUntilタイムスタンプより後であることを示す指標"
 }

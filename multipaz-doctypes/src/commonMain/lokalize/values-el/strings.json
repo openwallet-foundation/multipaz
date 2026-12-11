@@ -412,5 +412,9 @@
   "group_residential_address": "Διεύθυνση κατοικίας",
   "group_place_of_birth": "Τόπος γέννησης",
   "group_date_of_birth": "Ημερομηνία γέννησης",
-  "group_passport_data": "Δεδομένα διαβατηρίου"
+  "group_passport_data": "Δεδομένα διαβατηρίου",
+  "driving_license_attribute_resident_street": "Οδός κατοικίας",
+  "driving_license_attribute_expiry_date_after_validuntil": "Ημερομηνία λήξης μετά την ισχύ MSO",
+  "driving_license_description_resident_street": "Η οδός όπου διαμένει ο κάτοχος της mDL",
+  "driving_license_description_expiry_date_after_validuntil": "Ένδειξη ότι το expiry_date της mDL είναι μεταγενέστερο από τη χρονική σήμανση validUntil του MSO"
 }

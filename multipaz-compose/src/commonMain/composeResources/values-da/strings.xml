@@ -51,15 +51,10 @@
     <string name="credential_presentment_warning_untrusted_encryption_target">En del af dine oplysninger vil blive krypteret til en ukendt modtager. Fortsæt kun, hvis du stoler på anmoderen.</string>
     <string name="credential_presentment_warning_intent_to_retain">Denne anmoder har til hensigt at gemme dine oplysninger. Fortsæt kun, hvis du stoler på anmoderen.</string>
     <string name="credential_presentment_warning_transaction_data">Denne anmodning godkender en transaktion med en ikke-verificeret anmoder. Fortsæt kun, hvis du stoler på anmoderen.</string>
-    <string name="credential_presentment_info_verifier_in_trust_list">Identitetslæseren, der anmoder om disse data, er betroet.</string>
-    <string name="credential_presentment_info_verifier_in_trust_list_website">Websitet, der anmoder om disse data, er betroet.</string>
-    <string name="credential_presentment_info_verifier_in_trust_list_app">Applikationen, der anmoder om disse data, er betroet.</string>
-    <string name="credential_presentment_privacy_policy">Gennemgå [%1$s privatlivspolitik](%2$s)</string>
     <string name="credential_presentment_card_art_description">Kortgrafik</string>
     <string name="credential_presentment_verifier_icon_description">Verifikator-ikon</string>
     <string name="credential_presentment_data_element_icon_description">Dataelement-ikon</string>
     <string name="credential_presentment_warning_icon_description">Advarselsikon</string>
-    <string name="credential_presentment_select_document">Vælg dokument</string>
     <string name="credential_presentment_requester_information">Anmoders information</string>
     <string name="credential_presentment_requester_info_verified_title">%1$s er en verificeret anmoder</string>
     <string name="credential_presentment_requester_info_verified_body">Tegnebogen har verificeret den digitale signatur på denne anmodning og bekræftet, at %1$s er på tegnebogens tillidsliste.</string>
@@ -141,19 +136,6 @@
     <string name="certificate_viewer_validity_in_the_past">Dette certifikat er ikke længere gyldigt, det udløb %1$s</string>
     <string name="certificate_viewer_validity_in_the_future">Dette certifikat er endnu ikke gyldigt, det vil være gyldigt %1$s</string>
     <string name="certificate_viewer_valid_now">Gyldigt nu, udløber %1$s</string>
-    <string name="presentment_connecting_to_reader">Opretter forbindelse til læser</string>
-    <string name="presentment_success">Oplysningerne blev delt</string>
-    <string name="presentment_error">Noget gik galt</string>
-    <string name="presentment_canceled">Præsentationen blev annulleret</string>
-    <string name="presentment_timeout">Timeout under venten på læser</string>
-    <string name="presentment_waiting_for_request">Venter på anmodning</string>
-    <string name="presentment_document_picker_title">Vælg dokument</string>
-    <string name="presentment_document_picker_text">Flere dokumenter kan opfylde anmodningen. Vælg ét.</string>
-    <string name="presentment_document_picker_cancel">Annuller</string>
-    <string name="presentment_document_picker_continue">Fortsæt</string>
-    <string name="passphrase_pin_screen_delete">Slet</string>
-    <string name="passphrase_pin_screen_cancel">Annuller</string>
-    <string name="passphrase_pin_screen_done">Udført</string>
     <string name="pin_prompt_try_again">Forkert pinkode, prøv igen</string>
     <string name="pin_prompt_too_many_attempts">For mange forkerte pinkoder, prøv igen senere</string>
     <string name="passphrase_prompt_try_again">Forkert adgangskode, prøv igen</string>
@@ -165,7 +147,7 @@
     <string name="provisioning_processing_authorization">Behandler autorisation...</string>
     <string name="provisioning_authorized">Autoriseret</string>
     <string name="provisioning_requestion_credentials">Anmoder om legitimationsoplysninger...</string>
-    <string name="provisioning_credentials_issued">Legitimationsoplysninger udstedt</string>
+    <string name="provisioning_credentials_issued">%1$d legitimationsoplysninger udstedt</string>
     <string name="provisioning_browser">Åbner browser, fortsæt der</string>
     <string name="provisioning_retry">Prøv venligst igen</string>
     <string name="provisioning_error">Fejl ved klargøring (fejlkode: %1$s)</string>
@@ -291,7 +273,7 @@
     <string name="credential_presentment_share_something_else">Del noget andet…</string>
     <string name="credential_presentment_not_sharing_any_document">Del noget...</string>
     <string name="credential_presentment_dont_return_any_document">Del intet</string>
-    <string name="credential_presentment_no_document_returned">Intet dokument returneret</string>
+    <string name="credential_presentment_no_document_returned">Intet dokument delt</string>
     <string name="credential_presentment_transaction_data">Inkluderer transaktionsdata:</string>
     <string name="issuer_loading">Indlæser udstederdata...</string>
     <string name="issuer_loading_failed">Indlæsning af udstederdata mislykkedes</string>
@@ -315,4 +297,73 @@
     <string name="certificate_viewer_tab_intermediate">Mellemliggende</string>
     <string name="certificate_viewer_tab_intermediate_n">Mellem %1$d</string>
     <string name="certificate_viewer_tab_root">Rod</string>
+    <string name="presentment_activity_transaction_details_cant_be_shown">Transaktionsdetaljerne kan ikke vises</string>
+    <string name="credential_presentment_simple_age_over_known_requester">%1$s vil gerne vide, om du er ældre end %2$d</string>
+    <string name="credential_presentment_simple_age_over_unknown_requester">En ukendt anmoder vil gerne vide, om du er ældre end %1$d</string>
+    <string name="credential_presentment_simple_age_over_anonymous_requester">En anonym anmoder vil gerne vide, om du er ældre end %1$d</string>
+    <string name="credential_presentment_simple_age_in_years_known_requester">%1$s vil gerne vide din alder</string>
+    <string name="credential_presentment_simple_age_in_years_unknown_requester">En ukendt anmoder vil gerne vide din alder</string>
+    <string name="credential_presentment_simple_age_in_years_anonymous_requester">En anonym anmoder vil gerne vide din alder</string>
+    <string name="credential_presentment_simple_age_birth_year_known_requester">%1$s vil gerne vide dit fødselsår</string>
+    <string name="credential_presentment_simple_age_birth_year_unknown_requester">En ukendt anmoder vil gerne vide dit fødselsår</string>
+    <string name="credential_presentment_simple_age_birth_year_anonymous_requester">En anonym anmoder vil gerne vide dit fødselsår</string>
+    <string name="credential_presentment_simple_using_document">[app_icon] **%1$s** bruger [card_art] **%2$s** til kun at dele følgende: %3$s. Ingen andre identificerende data deles. [Flere detaljer](details)</string>
+    <string name="credential_presentment_simple_claim_age_over">at du er ældre end %1$d</string>
+    <string name="credential_presentment_simple_claim_age_over_and_portrait">at du er ældre end %1$d, dit portræt</string>
+    <string name="credential_presentment_simple_claim_not_age_over">at du ikke er ældre end %1$d</string>
+    <string name="credential_presentment_simple_claim_not_age_over_and_portrait">at du ikke er ældre end %1$d, dit portræt</string>
+    <string name="credential_presentment_simple_claim_age_in_years">din alder</string>
+    <string name="credential_presentment_simple_claim_age_in_years_and_portrait">din alder, dit portræt</string>
+    <string name="credential_presentment_simple_claim_age_birth_year">dit fødselsår</string>
+    <string name="credential_presentment_simple_claim_age_birth_year_and_portrait">dit fødselsår, dit portræt</string>
+    <string name="credential_presentment_requester_info_request">Anmodning</string>
+    <string name="credential_presentment_requester_info_request_iso18013">ISO/IEC 18013-5 CBOR</string>
+    <string name="credential_presentment_requester_info_request_openid4vp">OpenID4VP JSON</string>
+    <string name="credential_presentment_requester_info_request_openid4vp_jwt">OpenID4VP JWT</string>
+    <string name="credential_presentment_copy">Kopiér</string>
+    <string name="credential_presentment_text_acceptance_tx_approved">Ved at fortsætte med denne transaktion accepterer du følgende:</string>
+    <string name="credential_presentment_text_acceptance_tx_review_hint">Åbn hele aftalen, og acceptér den, før du fortsætter.</string>
+    <string name="credential_presentment_text_acceptance_tx_accept_checkbox">Jeg har læst og accepterer vilkårene ovenfor.</string>
+    <string name="credential_presentment_text_acceptance_tx_scroll_hint">Rul ned til slutningen af aftalen for at acceptere den.</string>
+    <string name="jwt_viewer_copy">Kopiér</string>
+    <string name="jwt_viewer_header">Header</string>
+    <string name="jwt_viewer_protected_header">Beskyttet header</string>
+    <string name="jwt_viewer_unprotected_header">Ubeskyttet header</string>
+    <string name="jwt_viewer_payload">Payload</string>
+    <string name="jwt_viewer_signature">Signatur</string>
+    <string name="jwt_viewer_signatures">Signaturer (%1$d)</string>
+    <string name="jwt_viewer_signature_item">Signatur %1$d</string>
+    <string name="jwt_viewer_signature_item_with_client_id">Signatur %1$d (%2$s)</string>
+    <string name="jwt_viewer_unsigned">Usigneret</string>
+    <string name="jwt_viewer_issuer_signed_jwt">Udstedersigneret JWT</string>
+    <string name="jwt_viewer_disclosures">Videregivelser (%1$d)</string>
+    <string name="jwt_viewer_disclosure_item">Videregivelse %1$d</string>
+    <string name="jwt_viewer_disclosure_item_with_name">Videregivelse %1$d (%2$s)</string>
+    <string name="jwt_viewer_key_binding_jwt">Nøglebindings-JWT</string>
+    <string name="jwt_viewer_raw_token">Rå token</string>
+    <string name="jwt_viewer_parse_error">Kan ikke fortolkes som JWT / SD-JWT</string>
+    <plurals name="cbor_viewer_cbor_size">
+        <item quantity="one">Kodet CBOR-størrelse: %1$s byte</item>
+        <item quantity="other">Kodet CBOR-størrelse: %1$s bytes</item>
+    </plurals>
+    <plurals name="json_viewer_json_size">
+        <item quantity="one">JSON-payloadstørrelse: %1$s byte</item>
+        <item quantity="other">JSON-payloadstørrelse: %1$s bytes</item>
+    </plurals>
+    <plurals name="jwt_viewer_jwt_size">
+        <item quantity="one">JWT-størrelse: %1$s byte</item>
+        <item quantity="other">JWT-størrelse: %1$s bytes</item>
+    </plurals>
+    <plurals name="jwt_viewer_multisigned_jwt_size">
+        <item quantity="one">Multisigneret JWT-størrelse: %1$s byte</item>
+        <item quantity="other">Multisigneret JWT-størrelse: %1$s bytes</item>
+    </plurals>
+    <plurals name="jwt_viewer_sd_jwt_size">
+        <item quantity="one">SD-JWT-størrelse: %1$s byte</item>
+        <item quantity="other">SD-JWT-størrelse: %1$s bytes</item>
+    </plurals>
+    <plurals name="jwt_viewer_sd_jwt_kb_size">
+        <item quantity="one">SD-JWT+KB-størrelse: %1$s byte</item>
+        <item quantity="other">SD-JWT+KB-størrelse: %1$s bytes</item>
+    </plurals>
 </resources>

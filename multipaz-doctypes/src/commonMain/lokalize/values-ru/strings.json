@@ -412,5 +412,9 @@
   "group_residential_address": "Адрес проживания",
   "group_place_of_birth": "Место рождения",
   "group_date_of_birth": "Дата рождения",
-  "group_passport_data": "Паспортные данные"
+  "group_passport_data": "Паспортные данные",
+  "driving_license_attribute_resident_street": "Улица проживания",
+  "driving_license_attribute_expiry_date_after_validuntil": "Дата истечения срока действия позже срока действия MSO",
+  "driving_license_description_resident_street": "Улица, на которой проживает владелец mDL",
+  "driving_license_description_expiry_date_after_validuntil": "Указание на то, что дата expiry_date в mDL позже метки времени validUntil в MSO"
 }

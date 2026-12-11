@@ -412,5 +412,9 @@
   "group_residential_address": "כתובת מגורים",
   "group_place_of_birth": "מקום לידה",
   "group_date_of_birth": "תאריך לידה",
-  "group_passport_data": "נתוני דרכון"
+  "group_passport_data": "נתוני דרכון",
+  "driving_license_attribute_resident_street": "רחוב מגורים",
+  "driving_license_attribute_expiry_date_after_validuntil": "תאריך תפוגה לאחר תוקף ה-MSO",
+  "driving_license_description_resident_street": "הרחוב שבו בעל ה-mDL מתגורר",
+  "driving_license_description_expiry_date_after_validuntil": "ציון לכך ש-expiry_date של ה-mDL מאוחר יותר מחותמת הזמן validUntil של ה-MSO"
 }

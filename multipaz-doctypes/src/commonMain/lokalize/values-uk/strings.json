@@ -412,5 +412,9 @@
   "group_residential_address": "Адреса проживання",
   "group_place_of_birth": "Місце народження",
   "group_date_of_birth": "Дата народження",
-  "group_passport_data": "Паспортні дані"
+  "group_passport_data": "Паспортні дані",
+  "driving_license_attribute_resident_street": "Вулиця проживання",
+  "driving_license_attribute_expiry_date_after_validuntil": "Дата закінчення терміну дії пізніше терміну дії MSO",
+  "driving_license_description_resident_street": "Вулиця, на якій проживає власник mDL",
+  "driving_license_description_expiry_date_after_validuntil": "Вказівка на те, що дата expiry_date в mDL є пізнішою за часову мітку validUntil в MSO"
 }

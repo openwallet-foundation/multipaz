@@ -412,5 +412,9 @@
   "group_residential_address": "Adresa bydliště",
   "group_place_of_birth": "Místo narození",
   "group_date_of_birth": "Datum narození",
-  "group_passport_data": "Údaje z pasu"
+  "group_passport_data": "Údaje z pasu",
+  "driving_license_attribute_resident_street": "Ulice bydliště",
+  "driving_license_attribute_expiry_date_after_validuntil": "Datum vypršení platnosti po platnosti MSO",
+  "driving_license_description_resident_street": "Ulice, kde držitel mDL bydlí",
+  "driving_license_description_expiry_date_after_validuntil": "Údaj o tom, že datum expiry_date na mDL je pozdější než časové razítko validUntil v MSO"
 }

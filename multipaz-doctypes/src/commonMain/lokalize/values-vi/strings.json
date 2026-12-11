@@ -412,5 +412,9 @@
   "group_residential_address": "Địa chỉ cư trú",
   "group_place_of_birth": "Nơi sinh",
   "group_date_of_birth": "Ngày sinh",
-  "group_passport_data": "Dữ liệu hộ chiếu"
+  "group_passport_data": "Dữ liệu hộ chiếu",
+  "driving_license_attribute_resident_street": "Đường cư trú",
+  "driving_license_attribute_expiry_date_after_validuntil": "Ngày hết hạn sau thời hạn hiệu lực của MSO",
+  "driving_license_description_resident_street": "Tên đường nơi người giữ mDL cư trú",
+  "driving_license_description_expiry_date_after_validuntil": "Dấu hiệu cho thấy expiry_date của mDL muộn hơn dấu thời gian validUntil của MSO"
 }

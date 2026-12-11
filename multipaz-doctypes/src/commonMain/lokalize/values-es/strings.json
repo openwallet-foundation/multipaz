@@ -412,5 +412,9 @@
   "group_residential_address": "Dirección de residencia",
   "group_place_of_birth": "Lugar de nacimiento",
   "group_date_of_birth": "Fecha de nacimiento",
-  "group_passport_data": "Datos del pasaporte"
+  "group_passport_data": "Datos del pasaporte",
+  "driving_license_attribute_resident_street": "Calle de residencia",
+  "driving_license_attribute_expiry_date_after_validuntil": "Fecha de vencimiento posterior a la validez del MSO",
+  "driving_license_description_resident_street": "La calle donde reside el titular de la mDL",
+  "driving_license_description_expiry_date_after_validuntil": "Indicación de que expiry_date de la mDL es posterior a la marca de tiempo validUntil del MSO"
 }

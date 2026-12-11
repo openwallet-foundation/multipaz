@@ -412,5 +412,9 @@
   "group_residential_address": "Woonadres",
   "group_place_of_birth": "Geboorteplaats",
   "group_date_of_birth": "Geboortedatum",
-  "group_passport_data": "Paspoortgegevens"
+  "group_passport_data": "Paspoortgegevens",
+  "driving_license_attribute_resident_street": "Woonstraat",
+  "driving_license_attribute_expiry_date_after_validuntil": "Vervaldatum na MSO-geldigheid",
+  "driving_license_description_resident_street": "De straat waar de mDL-houder woont",
+  "driving_license_description_expiry_date_after_validuntil": "Indicatie dat de expiry_date van het mDL later ligt dan het validUntil-tijdstempel van de MSO"
 }

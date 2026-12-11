@@ -412,5 +412,9 @@
   "group_residential_address": "Bopælsadresse",
   "group_place_of_birth": "Fødested",
   "group_date_of_birth": "Fødselsdato",
-  "group_passport_data": "Pasdata"
+  "group_passport_data": "Pasdata",
+  "driving_license_attribute_resident_street": "Bopælsgade",
+  "driving_license_attribute_expiry_date_after_validuntil": "Udløbsdato efter MSO-gyldighed",
+  "driving_license_description_resident_street": "Gaden, hvor mDL-indehaveren bor",
+  "driving_license_description_expiry_date_after_validuntil": "Angivelse af, at mDL expiry_date er senere end MSO validUntil-tidsstemplet"
 }
