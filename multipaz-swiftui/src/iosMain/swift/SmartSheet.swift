@@ -230,9 +230,15 @@ public struct SmartSheet<Header: View, Content: View, Footer: View>: View {
                 }
             }
             .onChange(of: scrollToBottomTrigger) {
+                guard isActive else { return }
                 let maxScroll = max(0, scrollContentHeight - scrollContainerHeight)
                 currentScrollY = maxScroll
                 scrollPosition = .init(point: CGPoint(x: 0, y: maxScroll))
+                reportAtBottom(
+                    offsetY: maxScroll,
+                    containerHeight: scrollContainerHeight,
+                    contentHeight: scrollContentHeight
+                )
             }
             
             // 3. Measure Footer

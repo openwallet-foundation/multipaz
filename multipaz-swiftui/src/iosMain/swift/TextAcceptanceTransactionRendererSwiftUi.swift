@@ -45,7 +45,7 @@ private struct TextAcceptanceSummary: View {
                 .fixedSize(horizontal: false, vertical: true)
             // Show every statement's summary. The details page always has the full text.
             ForEach(payloads.indices, id: \.self) { index in
-                Text(payloads[index].summary)
+                Text(verbatim: payloads[index].summary)
                     .font(.subheadline)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -61,7 +61,6 @@ private struct TextAcceptanceSummary: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, context.hasClaims ? 12 : 0)
     }
 }
 
@@ -89,7 +88,7 @@ private struct TextAcceptanceDetails: View {
                 if index > 0 {
                     Divider()
                 }
-                Text(payload.text)
+                Text(verbatim: payload.text)
                     .font(.subheadline)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)

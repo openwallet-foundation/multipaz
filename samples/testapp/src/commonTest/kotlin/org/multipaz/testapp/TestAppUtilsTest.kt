@@ -21,13 +21,24 @@ import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.document.DocumentStore
 import org.multipaz.document.buildDocumentStore
 import org.multipaz.documenttype.DocumentTypeRepository
+import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
+import org.multipaz.documenttype.TransactionType
 import org.multipaz.documenttype.knowntypes.DrivingLicense
+import org.multipaz.documenttype.knowntypes.PaymentTransaction
+import org.multipaz.documenttype.knowntypes.PhotoID
 import org.multipaz.documenttype.knowntypes.addKnownTypes
 import org.multipaz.mdoc.credential.KeyBoundMdocCredential
+import org.multipaz.mdoc.credential.KeylessMdocCredential
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.openid.OpenID4VPVpFormatsSupported
 import org.multipaz.openid.dcql.DcqlQuery
 import org.multipaz.presentment.SimplePresentmentSource
+import org.multipaz.presentment.TransactionData
+import org.multipaz.presentment.TransactionProtocol
+import org.multipaz.utopia.knowntypes.DigitalPaymentCredential
+import org.multipaz.utopia.knowntypes.PingTransaction
+import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
+import org.multipaz.utopia.knowntypes.UtopiaMovieTicket
 import org.multipaz.prompt.Reason
 import org.multipaz.securearea.BatchCreateKeyResult
 import org.multipaz.securearea.CreateKeySettings
@@ -1124,6 +1135,172 @@ class TestAppUtilsTest {
             dsKey.privateKey.close()
             dsKeyPq.privateKey.close()
             dsKeyPqt.privateKey.close()
+        }
+    }
+
+    @Test
+    fun testAddMdocCredentialsAuthorizesAllIsoTransactions() = runTest {
+        val now = Clock.System.now().truncateToWholeSeconds()
+        val secureArea = SoftwareSecureArea.create(EphemeralStorage())
+        val documentStore = createTestStore(secureArea)
+        val ecIaca = createBundledEcIaca()
+        val dsKey = generateDsKey(Algorithm.ESP256, ecIaca, now)
+
+        val keySettingsFunc: (
+            ByteString, Algorithm, Boolean, Instant, Instant
+        ) -> CreateKeySettings = { _, alg, userAuth, validFrom, validUntil ->
+            SoftwareCreateKeySettings.Builder()
+                .setAlgorithm(alg)
+                .setUserAuthenticationRequired(
+                    userAuth,
+                    if (userAuth) setOf(SoftwareUserAuthType.PASSCODE, SoftwareUserAuthType.BIOMETRIC) else emptySet()
+                )
+                .setValidityPeriod(validFrom, validUntil)
+                .build()
+        }
+
+        try {
+            // Non-ZK key-bound mdoc (e.g. PhotoID) authorizes org.iso.transactiondata by default,
+            // and overlapping per-element entries for that namespace are stripped to satisfy
+            // ISO/IEC 18013-5 §9.1.2.4.
+            val photoIdDoc = documentStore.createDocument(displayName = "Test Photo ID", typeDisplayName = "Photo ID")
+            TestAppUtils.addMdocCredentials(
+                document = photoIdDoc,
+                documentType = PhotoID.getDocumentType(),
+                secureArea = secureArea,
+                secureAreaCreateKeySettingsFunc = keySettingsFunc,
+                deviceKeyAlgorithm = Algorithm.ESP256,
+                deviceKeyMacAlgorithm = Algorithm.UNSET,
+                signedAt = now - 1.hours,
+                validFrom = now - 1.hours,
+                validUntil = now + 10.days,
+                dsKey = dsKey,
+                numCredentialsPerDomain = 1,
+                givenNameOverride = "Erika",
+                displayName = "Test Photo ID",
+                deviceKeyAuthorizedDataElements = mapOf(
+                    ISO_18013_TRANSACTION_DATA_NAMESPACE to listOf(PingTransaction.identifier)
+                ),
+            )
+            val photoIdCreds = photoIdDoc.getCertifiedCredentials().filterIsInstance<KeyBoundMdocCredential>()
+            assertEquals(2, photoIdCreds.size)
+
+            val isoPingTx = PingTransaction.parseCbor(
+                PingTransaction.serializeIso18013Request(PingTransaction.sampleData.payload)
+            )
+            val isoTextAcceptanceTx = TextAcceptanceTransaction.parseCbor(
+                TextAcceptanceTransaction.serializeIso18013Request(TextAcceptanceTransaction.sampleData.payload)
+            )
+            val isoPaymentTx = PaymentTransaction.parseCbor(
+                PaymentTransaction.serializeIso18013Request(PaymentTransaction.sampleData.payload)
+            )
+            val arbitraryTxType = object : TransactionType<String>(
+                displayName = "Arbitrary",
+                identifier = "org.example.arbitrary_tx",
+            ) {}
+            val isoArbitraryTx = TransactionData(
+                type = arbitraryTxType,
+                payload = "payload",
+                protocol = TransactionProtocol.ISO_18013_5,
+                rawBytes = ByteString(),
+            )
+
+            for (cred in photoIdCreds) {
+                assertTrue(
+                    ISO_18013_TRANSACTION_DATA_NAMESPACE in cred.mso.deviceKeyAuthorizedNamespaces,
+                    "Expected $ISO_18013_TRANSACTION_DATA_NAMESPACE in deviceKeyAuthorizedNamespaces"
+                )
+                assertFalse(
+                    ISO_18013_TRANSACTION_DATA_NAMESPACE in cred.mso.deviceKeyAuthorizedDataElements,
+                    "Namespace must not appear in both AuthorizedNameSpaces and AuthorizedDataElements"
+                )
+                assertFalse(
+                    cred.mso.validate(now).hasErrors,
+                    "Expected valid MSO, got errors: ${cred.mso.validate(now).errors}"
+                )
+                assertTrue(PingTransaction.isApplicable(isoPingTx, cred))
+                assertTrue(TextAcceptanceTransaction.isApplicable(isoTextAcceptanceTx, cred))
+                assertTrue(arbitraryTxType.isApplicable(isoArbitraryTx, cred))
+                assertFalse(PaymentTransaction.isApplicable(isoPaymentTx, cred))
+            }
+
+            // Payment card credential also authorizes org.iso.transactiondata and accepts PaymentTransaction.
+            val paymentDoc = documentStore.createDocument(displayName = "Test Payment Card", typeDisplayName = "Payment Card")
+            TestAppUtils.addMdocCredentials(
+                document = paymentDoc,
+                documentType = DigitalPaymentCredential.getDocumentType(),
+                secureArea = secureArea,
+                secureAreaCreateKeySettingsFunc = keySettingsFunc,
+                deviceKeyAlgorithm = Algorithm.ESP256,
+                deviceKeyMacAlgorithm = Algorithm.UNSET,
+                signedAt = now - 1.hours,
+                validFrom = now - 1.hours,
+                validUntil = now + 10.days,
+                dsKey = dsKey,
+                numCredentialsPerDomain = 1,
+                givenNameOverride = "Erika",
+                displayName = "Test Payment Card",
+            )
+            val paymentCreds = paymentDoc.getCertifiedCredentials().filterIsInstance<KeyBoundMdocCredential>()
+            assertEquals(2, paymentCreds.size)
+            for (cred in paymentCreds) {
+                assertTrue(ISO_18013_TRANSACTION_DATA_NAMESPACE in cred.mso.deviceKeyAuthorizedNamespaces)
+                assertFalse(cred.mso.validate(now).hasErrors)
+                assertTrue(PaymentTransaction.isApplicable(isoPaymentTx, cred))
+                assertTrue(TextAcceptanceTransaction.isApplicable(isoTextAcceptanceTx, cred))
+            }
+
+            // ZKP-friendly credentials still omit keyAuthorizations for Longfellow compatibility.
+            val zkDoc = documentStore.createDocument(displayName = "Test ZK mDL", typeDisplayName = "Driving License")
+            TestAppUtils.addMdocCredentials(
+                document = zkDoc,
+                documentType = DrivingLicense.getDocumentType(),
+                secureArea = secureArea,
+                secureAreaCreateKeySettingsFunc = keySettingsFunc,
+                deviceKeyAlgorithm = Algorithm.ESP256,
+                deviceKeyMacAlgorithm = Algorithm.UNSET,
+                signedAt = now - 1.hours,
+                validFrom = now - 1.hours,
+                validUntil = now + 10.days,
+                dsKey = dsKey,
+                numCredentialsPerDomain = 1,
+                givenNameOverride = "Erika",
+                displayName = "Test ZK mDL",
+                zkFriendly = true,
+            )
+            val zkCreds = zkDoc.getCertifiedCredentials().filterIsInstance<KeyBoundMdocCredential>()
+            assertEquals(2, zkCreds.size)
+            for (cred in zkCreds) {
+                assertTrue(cred.mso.deviceKeyAuthorizedNamespaces.isEmpty())
+                assertTrue(cred.mso.deviceKeyAuthorizedDataElements.isEmpty())
+                assertFalse(cred.mso.validate(now).hasErrors)
+            }
+
+            // Keyless mdoc credentials keep deviceKey = null and empty keyAuthorizations.
+            val ticketDoc = documentStore.createDocument(displayName = "Test Ticket", typeDisplayName = "Movie Ticket")
+            TestAppUtils.addMdocCredentials(
+                document = ticketDoc,
+                documentType = UtopiaMovieTicket.getDocumentType(),
+                secureArea = secureArea,
+                secureAreaCreateKeySettingsFunc = keySettingsFunc,
+                deviceKeyAlgorithm = Algorithm.ESP256,
+                deviceKeyMacAlgorithm = Algorithm.UNSET,
+                signedAt = now - 1.hours,
+                validFrom = now - 1.hours,
+                validUntil = now + 10.days,
+                dsKey = dsKey,
+                numCredentialsPerDomain = 1,
+                givenNameOverride = "Erika",
+                displayName = "Test Ticket",
+            )
+            val ticketCred = ticketDoc.getCertifiedCredentials().single() as KeylessMdocCredential
+            assertNull(ticketCred.mso.deviceKey)
+            assertTrue(ticketCred.mso.deviceKeyAuthorizedNamespaces.isEmpty())
+            assertTrue(ticketCred.mso.deviceKeyAuthorizedDataElements.isEmpty())
+            assertFalse(ticketCred.mso.validate(now).hasErrors)
+        } finally {
+            ecIaca.privateKey.close()
+            dsKey.privateKey.close()
         }
     }
 }
