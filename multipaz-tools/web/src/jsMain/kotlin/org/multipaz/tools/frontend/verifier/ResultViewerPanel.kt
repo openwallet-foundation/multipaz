@@ -30,6 +30,7 @@ import org.multipaz.mdoc.response.EncryptedDocumentsPlaintext
 import org.multipaz.mdoc.response.MdocDocument
 import org.multipaz.mdoc.response.OtherDocument
 import org.multipaz.mdoc.zkp.ZkDocument
+import org.multipaz.revocation.RevocationCheckState
 import org.multipaz.revocation.RevocationStatus
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
@@ -198,6 +199,9 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
     var expandedSdJwtCards by useState<Set<String>>(emptySet())
     var trustEvalDone by useState(false)
     val evalGenRef = useRef(0)
+    var revocationStates by useState<Map<String, LiveRevocationCheckState>>(emptyMap())
+    val revGenRef = useRef(0)
+    var overrideVerification by useState<EvaluatedResponseVerification?>(null)
     val lastResultRef = useRef<VerifierResponseResult>(null)
     val remainingBudgetRef = useRef(DeviceResponse.DEFAULT_MAX_TOTAL_OTHER_DOCUMENTS_DECOMPRESSED_SIZE)
     val pendingMdocCleanupTimerRef = useRef<Int>(null)
@@ -410,18 +414,20 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
         }
     }
 
-    useEffectWithCleanup(props.result, props.trustEntriesVersion) {
+    useEffectWithCleanup(props.result, props.trustEntriesVersion, overrideVerification) {
         val res = props.result
         val devResp = res?.deviceResponse
         val rt = props.runtime
         val gen = (evalGenRef.current ?: 0) + 1
         evalGenRef.current = gen
 
-        if (lastResultRef.current !== res) {
+        val isNewResult = lastResultRef.current !== res
+        if (isNewResult) {
             lastResultRef.current = res
             manualKeyInputs = emptyMap()
             manualNonceInputs = emptyMap()
             expandedSdJwtCards = emptySet()
+            overrideVerification = null
         }
 
         mdocTrusts = emptyMap()
@@ -432,8 +438,12 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
 
         if (res == null || devResp == null) return@useEffectWithCleanup
 
-        val canEvaluateTrust = res.verificationStatus == "verified" &&
-            res.verificationError.isEmpty() &&
+        val activeOverride = if (isNewResult) null else overrideVerification
+        val activeStatus = activeOverride?.verificationStatus ?: res.verificationStatus
+        val activeError = activeOverride?.verificationError ?: res.verificationError
+        val activeDecryptedBlocks = activeOverride?.decryptedBlocks ?: res.decryptedEncryptedBlocks
+        val canEvaluateTrust = activeStatus == "verified" &&
+            activeError.isEmpty() &&
             !res.zkpUnverified &&
             devResp.status == DeviceResponse.STATUS_OK
         val evalAtTime = Clock.System.now()
@@ -506,8 +516,8 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             otherStates = oMap
 
             val eMap = linkedMapOf<Int, DecryptedEncState>()
-            if (res.decryptedEncryptedBlocks.isNotEmpty()) {
-                for (outcome in res.decryptedEncryptedBlocks) {
+            if (activeDecryptedBlocks.isNotEmpty()) {
+                for (outcome in activeDecryptedBlocks) {
                     if (!isActive || evalGenRef.current != gen) return@launch
                     val pt = outcome.plaintext
                     if (pt != null) {
@@ -582,6 +592,219 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
         }
         onCleanup {
             job.cancel()
+        }
+    }
+
+    fun triggerRevocationRefresh(
+        cardKey: String,
+        revStatus: RevocationStatus,
+        trustResult: TrustResult?,
+        preferJwt: Boolean,
+        bypassCache: Boolean,
+    ) {
+        val rt = props.runtime ?: return
+        val gen = revGenRef.current ?: 0
+        val prev = revocationStates[cardKey] ?: LiveRevocationCheckState()
+        val issuerAggUri = extractTrustedIssuerAggregationUri(trustResult) ?: prev.issuerAggregationUri
+        revocationStates = revocationStates + (
+            cardKey to prev.copy(
+                isLoading = true,
+                issuerAggregationUri = issuerAggUri,
+                errorMessage = null,
+            )
+        )
+        mainScope.launch {
+            val checkRes = try {
+                rt.checkRevocation(
+                    revocationStatus = revStatus,
+                    trustResult = trustResult,
+                    preferJwt = preferJwt,
+                    bypassCache = bypassCache,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Error) {
+                throw e
+            } catch (e: Throwable) {
+                if (revGenRef.current == gen) {
+                    val cur = revocationStates[cardKey] ?: prev
+                    revocationStates = revocationStates + (
+                        cardKey to cur.copy(
+                            isLoading = false,
+                            checkedAt = Clock.System.now(),
+                            issuerAggregationUri = issuerAggUri,
+                            errorMessage = e.message ?: e.toString(),
+                        )
+                    )
+                }
+                return@launch
+            }
+            if (revGenRef.current == gen) {
+                val cur = revocationStates[cardKey] ?: prev
+                revocationStates = revocationStates + (
+                    cardKey to cur.copy(
+                        isLoading = false,
+                        result = checkRes,
+                        checkedAt = Clock.System.now(),
+                        issuerAggregationUri = issuerAggUri,
+                        errorMessage = null,
+                    )
+                )
+            }
+        }
+    }
+
+    fun triggerAggregationPrefetch(
+        cardKey: String,
+        aggregationUri: String,
+        trustResult: TrustResult?,
+        preferJwt: Boolean,
+    ) {
+        val rt = props.runtime ?: return
+        val gen = revGenRef.current ?: 0
+        val prev = revocationStates[cardKey] ?: LiveRevocationCheckState()
+        revocationStates = revocationStates + (
+            cardKey to prev.copy(
+                aggregationPrefetching = true,
+                aggregationResult = null,
+            )
+        )
+        mainScope.launch {
+            val aggRes = rt.prefetchRevocationAggregation(
+                aggregationUri = aggregationUri,
+                trustResult = trustResult,
+                preferJwt = preferJwt,
+                bypassCache = true,
+            )
+            if (revGenRef.current == gen) {
+                val cur = revocationStates[cardKey] ?: prev
+                revocationStates = revocationStates + (
+                    cardKey to cur.copy(
+                        aggregationPrefetching = false,
+                        aggregationResult = aggRes,
+                    )
+                )
+            }
+        }
+    }
+
+    useEffectWithCleanup(props.result, props.runtime, props.trustEntriesVersion, trustEvalDone, encStates, overrideVerification) {
+        val gen = (revGenRef.current ?: 0) + 1
+        revGenRef.current = gen
+        revocationStates = emptyMap()
+        val res = props.result
+        val devResp = res?.deviceResponse
+        val rt = props.runtime
+        val activeOverride = if (res != null && lastResultRef.current === res) overrideVerification else null
+        val activeStatus = activeOverride?.verificationStatus ?: res?.verificationStatus
+        val activeError = activeOverride?.verificationError ?: res?.verificationError ?: ""
+        val canAutoCheck = res != null &&
+            devResp != null &&
+            rt != null &&
+            trustEvalDone &&
+            res.transportError.isEmpty() &&
+            activeError.isEmpty() &&
+            activeStatus == "verified" &&
+            !res.zkpUnverified &&
+            devResp.status == DeviceResponse.STATUS_OK
+        if (!canAutoCheck) {
+            return@useEffectWithCleanup
+        }
+        val targets = mutableListOf<Triple<String, Pair<RevocationStatus, Boolean>, TrustResult?>>()
+        val clearDocsList = try {
+            devResp!!.documents
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        clearDocsList.forEachIndexed { idx, doc ->
+            val rs = try {
+                doc.mso.revocationStatus
+            } catch (_: Throwable) {
+                null
+            }
+            if (rs != null) {
+                targets += Triple("clear-$idx", rs to false, mdocTrusts[idx])
+            }
+        }
+        devResp!!.otherDocuments.indices.forEach { idx ->
+            val st = otherStates[idx]
+            val rs = st?.revocationStatus
+            if (rs != null && st.disclosedClaimsVerified) {
+                targets += Triple("other-$idx", rs to true, st.trustResult)
+            }
+        }
+        devResp.encryptedDocuments.indices.forEach { blockIdx ->
+            val decState = encStates[blockIdx] ?: return@forEach
+            val pt = decState.plaintext ?: return@forEach
+            if (decState.error != null) return@forEach
+            pt.documents.forEachIndexed { j, doc ->
+                val rs = try {
+                    doc.mso.revocationStatus
+                } catch (_: Throwable) {
+                    null
+                }
+                if (rs != null) {
+                    targets += Triple("enc-$blockIdx-doc-$j", rs to false, decState.mdocTrusts.getOrNull(j))
+                }
+            }
+            pt.otherDocuments.indices.forEach { j ->
+                val st = decState.otherStates.getOrNull(j)
+                val rs = st?.revocationStatus
+                if (rs != null && st.disclosedClaimsVerified) {
+                    targets += Triple("enc-$blockIdx-other-$j", rs to true, st.trustResult)
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            return@useEffectWithCleanup
+        }
+        val revJob: Job = mainScope.launch {
+            for ((cardKey, statusAndPref, tr) in targets) {
+                if (!isActive || revGenRef.current != gen) return@launch
+                val (rs, preferJwt) = statusAndPref
+                val issuerAggUri = extractTrustedIssuerAggregationUri(tr)
+                revocationStates = revocationStates + (
+                    cardKey to LiveRevocationCheckState(
+                        isLoading = true,
+                        issuerAggregationUri = issuerAggUri,
+                    )
+                )
+                val checkRes = try {
+                    rt!!.checkRevocation(
+                        revocationStatus = rs,
+                        trustResult = tr,
+                        preferJwt = preferJwt,
+                        bypassCache = false,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Error) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (!isActive || revGenRef.current != gen) return@launch
+                    revocationStates = revocationStates + (
+                        cardKey to LiveRevocationCheckState(
+                            isLoading = false,
+                            checkedAt = Clock.System.now(),
+                            issuerAggregationUri = issuerAggUri,
+                            errorMessage = e.message ?: e.toString(),
+                        )
+                    )
+                    continue
+                }
+                if (!isActive || revGenRef.current != gen) return@launch
+                revocationStates = revocationStates + (
+                    cardKey to LiveRevocationCheckState(
+                        isLoading = false,
+                        result = checkRes,
+                        checkedAt = Clock.System.now(),
+                        issuerAggregationUri = issuerAggUri,
+                    )
+                )
+            }
+        }
+        onCleanup {
+            revJob.cancel()
         }
     }
 
@@ -903,7 +1126,36 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             }
 
             mso?.revocationStatus?.let { revStatus ->
-                renderRevocationStatusSection(revStatus)
+                val liveAllowed = claimsVerified && props.runtime != null
+                renderRevocationStatusSection(
+                    revocationStatus = revStatus,
+                    liveState = revocationStates[cardKey],
+                    onRefresh = if (liveAllowed) {
+                        { bypassCache ->
+                            triggerRevocationRefresh(
+                                cardKey = cardKey,
+                                revStatus = revStatus,
+                                trustResult = trustResult,
+                                preferJwt = false,
+                                bypassCache = bypassCache,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onPrefetchAggregation = if (liveAllowed) {
+                        { aggUri ->
+                            triggerAggregationPrefetch(
+                                cardKey = cardKey,
+                                aggregationUri = aggUri,
+                                trustResult = trustResult,
+                                preferJwt = false,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
             }
 
             if (issuerChain != null) {
@@ -1083,7 +1335,36 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 }
                 state.sdJwt != null -> {
                     state.revocationStatus?.let { revStatus ->
-                        renderRevocationStatusSection(revStatus)
+                        val liveAllowed = claimsVerified && state.disclosedClaimsVerified && props.runtime != null
+                        renderRevocationStatusSection(
+                            revocationStatus = revStatus,
+                            liveState = revocationStates[cardKey],
+                            onRefresh = if (liveAllowed) {
+                                { bypassCache ->
+                                    triggerRevocationRefresh(
+                                        cardKey = cardKey,
+                                        revStatus = revStatus,
+                                        trustResult = state.trustResult,
+                                        preferJwt = true,
+                                        bypassCache = bypassCache,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onPrefetchAggregation = if (liveAllowed) {
+                                { aggUri ->
+                                    triggerAggregationPrefetch(
+                                        cardKey = cardKey,
+                                        aggregationUri = aggUri,
+                                        trustResult = state.trustResult,
+                                        preferJwt = true,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
                     }
                     val claimsJson = state.disclosedClaims
                     val claimRows = if (claimsJson != null) flattenSdJwtClaims(claimsJson) else emptyList()
@@ -1375,10 +1656,13 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
     } catch (_: Throwable) {
         emptyList()
     }
+    val currentOverride = if (lastResultRef.current === res) overrideVerification else null
+    val effectiveVerificationStatus = currentOverride?.verificationStatus ?: res.verificationStatus
+    val effectiveVerificationError = currentOverride?.verificationError ?: res.verificationError
     val verifiedOk = devResp != null &&
         res.transportError.isEmpty() &&
-        res.verificationError.isEmpty() &&
-        res.verificationStatus == "verified" &&
+        effectiveVerificationError.isEmpty() &&
+        effectiveVerificationStatus == "verified" &&
         !res.zkpUnverified &&
         devResp.status == DeviceResponse.STATUS_OK
     val allTrustResults: List<TrustResult?> = if (devResp != null) {
@@ -1424,12 +1708,22 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
     val allTrustedNonTest = allTrustResults.all { tr ->
         tr != null && tr.isTrusted && tr.trustPoints.none { it.metadata.testOnly }
     }
+    val hasTrustedRevoked = verifiedOk && revocationStates.values.any { st ->
+        val r = st.result
+        r != null && r.isTrusted && r.state == RevocationCheckState.INVALID
+    }
+    val hasTrustedSuspended = verifiedOk && revocationStates.values.any { st ->
+        val r = st.result
+        r != null && r.isTrusted && r.state == RevocationCheckState.SUSPENDED
+    }
     val checkTime = Clock.System.now()
     val (statusBg, statusFg, statusLabel) = when {
         res.transportError.isNotEmpty() -> Triple("#7f1d1d", "#fecaca", "TRANSPORT ERROR")
-        res.verificationStatus == "failed" -> Triple("#7f1d1d", "#fecaca", "VERIFICATION FAILED")
+        effectiveVerificationStatus == "failed" -> Triple("#7f1d1d", "#fecaca", "VERIFICATION FAILED")
         res.zkpUnverified -> Triple("#78350f", VerifierColors.AMBER_400, "UNVERIFIED • ZKP NOT CHECKED")
-        res.verificationStatus == "partial" -> Triple("#78350f", VerifierColors.AMBER_400, "PARTIALLY VERIFIED")
+        effectiveVerificationStatus == "partial" -> Triple("#78350f", VerifierColors.AMBER_400, "PARTIALLY VERIFIED")
+        hasTrustedRevoked -> Triple("#7f1d1d", "#fecaca", "CREDENTIAL REVOKED")
+        hasTrustedSuspended -> Triple("#78350f", VerifierColors.AMBER_400, "CREDENTIAL SUSPENDED")
         verifiedOk -> if (
             trustEvalDone &&
             hasCheckableCreds &&
@@ -1536,7 +1830,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             }
         }
 
-        if (res.verificationError.isNotEmpty()) {
+        if (effectiveVerificationError.isNotEmpty()) {
             div {
                 css {
                     background = Color("#450a0a")
@@ -1546,7 +1840,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                     fontSize = 12.px
                     color = Color("#fecaca")
                 }
-                +"Verification Error: ${res.verificationError}"
+                +"Verification Error: $effectiveVerificationError"
             }
         }
 
@@ -1703,13 +1997,29 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                                                             res.deviceRequest?.docRequests?.getOrNull(it)?.docRequestInfo?.docResponseEncryption
                                                         }
                                                         val overrideNonce = manualNonceInputs[idx]?.trim() ?: ""
+                                                        val parseNonceOrThrow = { hexStr: String ->
+                                                            ByteString(hexStr.fromHex()).also { bytes ->
+                                                                require(bytes.size >= 16) {
+                                                                    "Response encryption nonce must be at least 16 bytes (${bytes.size} given)"
+                                                                }
+                                                            }
+                                                        }
                                                         val encParams = when {
+                                                            reqEnc != null && overrideNonce.isNotEmpty() ->
+                                                                org.multipaz.mdoc.request.EncryptionParameters.fromValues(
+                                                                    recipientPublicKey = reqEnc.recipientPublicKey,
+                                                                    recipientCertificates = reqEnc.recipientCertificates,
+                                                                    nonce = parseNonceOrThrow(overrideNonce),
+                                                                    matchSameDocuments = reqEnc.matchSameDocuments,
+                                                                    otherInfo = reqEnc.otherInfo,
+                                                                )
                                                             reqEnc != null -> reqEnc
-                                                            overrideNonce.isNotEmpty() -> org.multipaz.mdoc.request.EncryptionParameters.fromValues(
-                                                                recipientPublicKey = candidate.publicKey,
-                                                                recipientCertificates = emptyList(),
-                                                                nonce = ByteString(overrideNonce.fromHex()),
-                                                            )
+                                                            overrideNonce.isNotEmpty() ->
+                                                                org.multipaz.mdoc.request.EncryptionParameters.fromValues(
+                                                                    recipientPublicKey = candidate.publicKey,
+                                                                    recipientCertificates = emptyList(),
+                                                                    nonce = parseNonceOrThrow(overrideNonce),
+                                                                )
                                                             else -> {
                                                                 if (evalGenRef.current == gen) {
                                                                     encStates = encStates + (
@@ -1721,21 +2031,35 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                                                                 return@launch
                                                             }
                                                         }
-                                                        val currentBudget = remainingBudgetRef.current
-                                                            ?: DeviceResponse.DEFAULT_MAX_TOTAL_OTHER_DOCUMENTS_DECOMPRESSED_SIZE
-                                                        val (newState, nextBudget) = decryptEncBlock(
-                                                            encDoc = encDoc,
-                                                            privKey = candidate,
-                                                            encParams = encParams,
-                                                            res = res,
-                                                            rt = props.runtime,
-                                                            remainingBudget = currentBudget,
-                                                            canEvaluateTrust = verifiedOk,
+                                                        val sessionTranscript = res.sessionTranscript
+                                                            ?: throw IllegalStateException(
+                                                                "Missing sessionTranscript for manual decryption verification"
+                                                            )
+                                                        val existingBlocks =
+                                                            currentOverride?.decryptedBlocks ?: res.decryptedEncryptedBlocks
+                                                        val (newOutcome, updatedEval) = reevaluateAfterManualBlockDecryption(
+                                                            devResp = devResp,
+                                                            sessionTranscript = sessionTranscript,
+                                                            deviceRequest = res.deviceRequest,
+                                                            documentTypeRepository = props.docTypeRepo,
+                                                            blockIdx = idx,
+                                                            recipientPrivateKey = candidate,
+                                                            encryptionParameters = encParams,
+                                                            existingDecryptedBlocks = existingBlocks,
+                                                            coreVerifyError = res.coreVerifyError,
+                                                            hasZkVerifyFailure = res.hasZkVerifyFailure,
+                                                            trustManager = props.runtime?.trustManager,
+                                                            trustEntriesCount = if (props.hasTrustedIssuers) 1 else 0,
                                                             atTime = checkTime,
                                                         )
                                                         if (evalGenRef.current == gen) {
-                                                            remainingBudgetRef.current = nextBudget
-                                                            encStates = encStates + (idx to newState)
+                                                            if (newOutcome.error == null) {
+                                                                overrideVerification = updatedEval
+                                                            } else {
+                                                                encStates = encStates + (
+                                                                    idx to DecryptedEncState(error = newOutcome.error)
+                                                                )
+                                                            }
                                                         }
                                                     } catch (e: CancellationException) {
                                                         throw e

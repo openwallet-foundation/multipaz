@@ -700,7 +700,8 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         val updatedDocRequests = currentCfg.docRequests.map { dr ->
             if (dr.encryption.enabled && dr.encryption.mode == "ephemeral") {
                 try {
-                    val freshKey = Crypto.createEcPrivateKey(EcCurve.P256)
+                    val targetCurve = encryptionCurveFromName(dr.encryption.ephemeralCurve)
+                    val freshKey = Crypto.createEcPrivateKey(targetCurve)
                     val freshNonce = Crypto.secureRandom.nextBytes(16).toHex()
                     dr.copy(
                         encryption = dr.encryption.copy(
@@ -775,6 +776,8 @@ val Iso180135VerifierComponent: FC<Props> = FC {
             verificationStatus = evaluated.verificationStatus,
             zkpUnverified = evaluated.zkpUnverified,
             decryptedEncryptedBlocks = evaluated.decryptedBlocks,
+            coreVerifyError = evaluated.coreVerifyError,
+            hasZkVerifyFailure = evaluated.hasZkVerifyFailure,
             transportError = "",
             rawRequestHex = rawReqHex,
             rawResponseHex = rawRespBytes.toHex(),

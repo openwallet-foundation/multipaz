@@ -5,6 +5,7 @@ import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.annotation.CborSerializable
 import org.multipaz.cbor.putCborMap
 import org.multipaz.cbor.toDataItem
@@ -44,8 +45,13 @@ class IdentifierList(
     internal val identifiers: Set<ByteString>,
     override val creationTime: Instant = Clock.System.now(),
     override val expirationTime: Instant = creationTime + 20.minutes,
-    val aggregationUri: String? = null,
+    override val aggregationUri: String? = null,
 ): RevocationData() {
+    init {
+        require(aggregationUri == null || aggregationUri.isNotBlank()) {
+            "Identifier List: 'aggregation_uri' must not be blank"
+        }
+    }
     /**
      * Serializes this list as CWT.
      *
@@ -227,7 +233,14 @@ class IdentifierList(
                 ttlExpiration != null -> ttlExpiration
                 else -> fetchedAt + 20.minutes
             }
-            val aggregationUri = identifierListClaim.getOrNull("aggregation_uri")?.asTstr
+            val aggregationUri = identifierListClaim.getOrNull("aggregation_uri")?.let { item ->
+                val tstr = item as? Tstr
+                    ?: throw IllegalArgumentException("Identifier List: 'aggregation_uri' must be a CBOR text string")
+                require(tstr.value.isNotBlank()) {
+                    "Identifier List: 'aggregation_uri' must not be blank"
+                }
+                tstr.value
+            }
             val parsedIdentifiers = buildSet {
                 for (identifier in identifiers.items.keys) {
                     if (identifier is Bstr) {

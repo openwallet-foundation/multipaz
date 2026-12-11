@@ -28,6 +28,7 @@ import org.multipaz.documenttype.ISO_23220_5_CHV_1_DATA_ELEMENT
 import org.multipaz.documenttype.ISO_23220_5_CHV_1_NAMESPACE
 import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.request.DocRequest
+import org.multipaz.mdoc.request.EncryptionParameters
 import org.multipaz.mdoc.request.ElementReference
 import org.multipaz.mdoc.response.DeviceResponse
 import org.multipaz.mdoc.response.EncryptedDocuments
@@ -58,6 +59,8 @@ data class EvaluatedResponseVerification(
     val zkpUnverified: Boolean,
     val decryptedBlocks: List<DecryptedEncryptedBlockOutcome>,
     val issuerTrustSummary: String,
+    val coreVerifyError: String? = null,
+    val hasZkVerifyFailure: Boolean = false,
 )
 
 private val CUSTOM_URI_SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*$")
@@ -276,6 +279,7 @@ internal suspend fun evaluateDeviceResponseVerification(
     trustEntriesCount: Int,
     atTime: Instant = Clock.System.now(),
     zkSystemRepository: ZkSystemRepository = defaultVerifierZkSystemRepository(),
+    manualBlockDecryptions: Map<Int, Pair<EcPrivateKey, EncryptionParameters>> = emptyMap(),
 ): EvaluatedResponseVerification {
     val errors = mutableListOf<String>()
 
@@ -304,13 +308,14 @@ internal suspend fun evaluateDeviceResponseVerification(
 
     val decryptedBlocks = mutableListOf<DecryptedEncryptedBlockOutcome>()
     devResp.encryptedDocuments.forEachIndexed { idx, block ->
+        val manualEntry = manualBlockDecryptions[idx]
         val matchingReqId = block.docRequestIds.firstOrNull { reqId ->
             docEncryptionPrivateKeys[reqId] != null &&
                 deviceRequest?.docRequests?.getOrNull(reqId)?.docRequestInfo?.docResponseEncryption != null
         } ?: block.docRequestIds.firstOrNull { it in docEncryptionPrivateKeys }
 
-        val privKey = matchingReqId?.let { docEncryptionPrivateKeys[it] }
-        val encParams = matchingReqId?.let {
+        val privKey = manualEntry?.first ?: matchingReqId?.let { docEncryptionPrivateKeys[it] }
+        val encParams = manualEntry?.second ?: matchingReqId?.let {
             deviceRequest?.docRequests?.getOrNull(it)?.docRequestInfo?.docResponseEncryption
         }
 
@@ -324,68 +329,18 @@ internal suspend fun evaluateDeviceResponseVerification(
                 plaintext = null,
                 error = errMsg,
             )
-            errors += errMsg
         } else {
-            try {
-                val pt = block.decrypt(
-                    recipientPrivateKey = AsymmetricKey.anonymous(privKey),
-                    encryptionParameters = encParams,
-                    sessionTranscript = sessionTranscript,
-                    deviceRequest = deviceRequest,
-                    documentTypeRepository = documentTypeRepository,
-                    atTime = atTime,
-                )
-                if (pt.zkDocuments.isNotEmpty()) {
-                    val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
-                        originalSessionTranscript = sessionTranscript,
-                        encryptionParameters = encParams,
-                    )
-                    pt.zkDocuments.forEachIndexed { zkIdx, zkDoc ->
-                        try {
-                            val requestedSpec = resolveAllowedZkSpec(
-                                zkDoc = zkDoc,
-                                deviceRequest = deviceRequest,
-                                scopedDocRequestIds = block.docRequestIds,
-                            )
-                            verifyZkDocument(
-                                zkDoc = zkDoc,
-                                effectiveSessionTranscript = encSessionTranscript,
-                                requestedSpec = requestedSpec,
-                                zkSystemRepository = zkSystemRepository,
-                                atTime = atTime,
-                            )
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Error) {
-                            throw e
-                        } catch (e: Throwable) {
-                            throw IllegalStateException(
-                                "ZK document #${zkIdx + 1} verification failed: ${e.message ?: e}",
-                                e,
-                            )
-                        }
-                    }
-                }
-                decryptedBlocks += DecryptedEncryptedBlockOutcome(
-                    index = idx,
-                    docRequestIds = block.docRequestIds,
-                    plaintext = pt,
-                    error = null,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Error) {
-                throw e
-            } catch (e: Throwable) {
-                val errMsg = "Encrypted document block #${idx + 1} verification failed: ${e.message ?: e}"
-                decryptedBlocks += DecryptedEncryptedBlockOutcome(
-                    index = idx,
-                    docRequestIds = block.docRequestIds,
-                    plaintext = null,
-                    error = errMsg,
-                )
-                errors += errMsg
-            }
+            decryptedBlocks += decryptAndVerifyEncryptedBlock(
+                blockIndex = idx,
+                block = block,
+                recipientPrivateKey = privKey,
+                encryptionParameters = encParams,
+                sessionTranscript = sessionTranscript,
+                deviceRequest = deviceRequest,
+                documentTypeRepository = documentTypeRepository,
+                zkSystemRepository = zkSystemRepository,
+                atTime = atTime,
+            )
         }
     }
 
@@ -416,6 +371,181 @@ internal suspend fun evaluateDeviceResponseVerification(
         }
     }
 
+    return finalizeDeviceResponseEvaluation(
+        devResp = devResp,
+        deviceRequest = deviceRequest,
+        documentTypeRepository = documentTypeRepository,
+        initialErrors = errors,
+        coreVerifyError = coreVerifyError,
+        hasZkVerifyFailure = hasZkVerifyFailure,
+        verifiedClearZkDocs = verifiedClearZkDocs,
+        decryptedBlocks = decryptedBlocks,
+        trustManager = trustManager,
+        trustEntriesCount = trustEntriesCount,
+        atTime = atTime,
+    )
+}
+
+internal suspend fun reevaluateAfterManualBlockDecryption(
+    devResp: DeviceResponse,
+    sessionTranscript: DataItem,
+    deviceRequest: DeviceRequest?,
+    documentTypeRepository: DocumentTypeRepository?,
+    blockIdx: Int,
+    recipientPrivateKey: EcPrivateKey,
+    encryptionParameters: EncryptionParameters,
+    existingDecryptedBlocks: List<DecryptedEncryptedBlockOutcome>,
+    coreVerifyError: String?,
+    hasZkVerifyFailure: Boolean,
+    trustManager: TrustManagerInterface?,
+    trustEntriesCount: Int,
+    atTime: Instant = Clock.System.now(),
+    zkSystemRepository: ZkSystemRepository = defaultVerifierZkSystemRepository(),
+): Pair<DecryptedEncryptedBlockOutcome, EvaluatedResponseVerification> {
+    val block = devResp.encryptedDocuments.getOrNull(blockIdx)
+        ?: throw IllegalArgumentException("Encrypted document block #$blockIdx not found")
+    val newOutcome = decryptAndVerifyEncryptedBlock(
+        blockIndex = blockIdx,
+        block = block,
+        recipientPrivateKey = recipientPrivateKey,
+        encryptionParameters = encryptionParameters,
+        sessionTranscript = sessionTranscript,
+        deviceRequest = deviceRequest,
+        documentTypeRepository = documentTypeRepository,
+        zkSystemRepository = zkSystemRepository,
+        atTime = atTime,
+    )
+    val mergedBlocks = devResp.encryptedDocuments.indices.map { idx ->
+        if (idx == blockIdx) {
+            newOutcome
+        } else {
+            existingDecryptedBlocks.firstOrNull { it.index == idx }
+                ?: DecryptedEncryptedBlockOutcome(
+                    index = idx,
+                    docRequestIds = devResp.encryptedDocuments[idx].docRequestIds,
+                    plaintext = null,
+                    error = "Encrypted document block #${idx + 1} could not be decrypted " +
+                        "(missing recipient private key or encryption parameters)",
+                )
+        }
+    }
+    val initialErrors = mutableListOf<String>()
+    if (devResp.status != DeviceResponse.STATUS_OK) {
+        initialErrors += "DeviceResponse returned non-OK status (${devResp.status})"
+    }
+    if (!coreVerifyError.isNullOrBlank()) {
+        initialErrors += coreVerifyError
+    }
+    val verifiedClearZkDocs = if (hasZkVerifyFailure) {
+        initialErrors += "One or more clear ZK documents failed verification"
+        emptyList()
+    } else {
+        devResp.zkDocuments
+    }
+    val evaluated = finalizeDeviceResponseEvaluation(
+        devResp = devResp,
+        deviceRequest = deviceRequest,
+        documentTypeRepository = documentTypeRepository,
+        initialErrors = initialErrors,
+        coreVerifyError = coreVerifyError,
+        hasZkVerifyFailure = hasZkVerifyFailure,
+        verifiedClearZkDocs = verifiedClearZkDocs,
+        decryptedBlocks = mergedBlocks,
+        trustManager = trustManager,
+        trustEntriesCount = trustEntriesCount,
+        atTime = atTime,
+    )
+    return newOutcome to evaluated
+}
+
+private suspend fun decryptAndVerifyEncryptedBlock(
+    blockIndex: Int,
+    block: org.multipaz.mdoc.response.EncryptedDocuments,
+    recipientPrivateKey: EcPrivateKey,
+    encryptionParameters: EncryptionParameters,
+    sessionTranscript: DataItem,
+    deviceRequest: DeviceRequest?,
+    documentTypeRepository: DocumentTypeRepository?,
+    zkSystemRepository: ZkSystemRepository,
+    atTime: Instant,
+): DecryptedEncryptedBlockOutcome = try {
+    val pt = block.decrypt(
+        recipientPrivateKey = AsymmetricKey.anonymous(recipientPrivateKey),
+        encryptionParameters = encryptionParameters,
+        sessionTranscript = sessionTranscript,
+        deviceRequest = deviceRequest,
+        documentTypeRepository = documentTypeRepository,
+        atTime = atTime,
+    )
+    if (pt.zkDocuments.isNotEmpty()) {
+        val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
+            originalSessionTranscript = sessionTranscript,
+            encryptionParameters = encryptionParameters,
+        )
+        pt.zkDocuments.forEachIndexed { zkIdx, zkDoc ->
+            try {
+                val requestedSpec = resolveAllowedZkSpec(
+                    zkDoc = zkDoc,
+                    deviceRequest = deviceRequest,
+                    scopedDocRequestIds = block.docRequestIds,
+                )
+                verifyZkDocument(
+                    zkDoc = zkDoc,
+                    effectiveSessionTranscript = encSessionTranscript,
+                    requestedSpec = requestedSpec,
+                    zkSystemRepository = zkSystemRepository,
+                    atTime = atTime,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Error) {
+                throw e
+            } catch (e: Throwable) {
+                throw IllegalStateException(
+                    "ZK document #${zkIdx + 1} verification failed: ${e.message ?: e}",
+                    e,
+                )
+            }
+        }
+    }
+    DecryptedEncryptedBlockOutcome(
+        index = blockIndex,
+        docRequestIds = block.docRequestIds,
+        plaintext = pt,
+        error = null,
+    )
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Error) {
+    throw e
+} catch (e: Throwable) {
+    DecryptedEncryptedBlockOutcome(
+        index = blockIndex,
+        docRequestIds = block.docRequestIds,
+        plaintext = null,
+        error = "Encrypted document block #${blockIndex + 1} verification failed: ${e.message ?: e}",
+    )
+}
+
+private suspend fun finalizeDeviceResponseEvaluation(
+    devResp: DeviceResponse,
+    deviceRequest: DeviceRequest?,
+    documentTypeRepository: DocumentTypeRepository?,
+    initialErrors: List<String>,
+    coreVerifyError: String?,
+    hasZkVerifyFailure: Boolean,
+    verifiedClearZkDocs: List<ZkDocument>,
+    decryptedBlocks: List<DecryptedEncryptedBlockOutcome>,
+    trustManager: TrustManagerInterface?,
+    trustEntriesCount: Int,
+    atTime: Instant,
+): EvaluatedResponseVerification {
+    val errors = initialErrors.toMutableList()
+    for (outcome in decryptedBlocks) {
+        if (outcome.error != null) {
+            errors += outcome.error
+        }
+    }
     val clearDocs = try {
         devResp.documents
     } catch (_: Throwable) {
@@ -487,6 +617,8 @@ internal suspend fun evaluateDeviceResponseVerification(
         zkpUnverified = false,
         decryptedBlocks = decryptedBlocks,
         issuerTrustSummary = issuerTrustSummary,
+        coreVerifyError = coreVerifyError,
+        hasZkVerifyFailure = hasZkVerifyFailure,
     )
 }
 

@@ -214,5 +214,43 @@ class IdentifierListTest {
         )
         assertFalse(payloadNoUri[65530L].hasKey("aggregation_uri"))
         assertNull(IdentifierList.fromCwt(cwtNoUri, iacaCert, atTime = creationTime + 100.seconds).aggregationUri)
+
+        // 3. Reject blank or non-string aggregation_uri values
+        assertFailsWith<IllegalArgumentException> {
+            IdentifierList(identifiers = setOf(id1), aggregationUri = "  ")
+        }
+        val now = creationTime + 100.seconds
+        val badBlankCwt = buildCwt(
+            type = "application/identifierlist+cwt",
+            key = dsKey,
+            creationTime = now,
+            expiresIn = 2.hours,
+        ) {
+            put(WebTokenClaim.Sub, "https://example.com/identifierlists/bad")
+            putCborMap(65530L) {
+                put("aggregation_uri", " ")
+                putCborMap("identifiers") {
+                    putCborMap(id1.toByteArray().toDataItem()) {}
+                }
+            }
+        }
+        val badTypeCwt = buildCwt(
+            type = "application/identifierlist+cwt",
+            key = dsKey,
+            creationTime = now,
+            expiresIn = 2.hours,
+        ) {
+            put(WebTokenClaim.Sub, "https://example.com/identifierlists/bad")
+            putCborMap(65530L) {
+                put("aggregation_uri", 123L)
+                putCborMap("identifiers") {
+                    putCborMap(id1.toByteArray().toDataItem()) {}
+                }
+            }
+        }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwt(badBlankCwt, iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwtNoTrust(badBlankCwt, fetchedAt = now) }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwt(badTypeCwt, iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwtNoTrust(badTypeCwt, fetchedAt = now) }
     }
 }

@@ -10,6 +10,8 @@ import org.multipaz.asn1.ASN1Object
 import org.multipaz.asn1.ASN1ObjectIdentifier
 import org.multipaz.asn1.ASN1OctetString
 import org.multipaz.asn1.ASN1Sequence
+import org.multipaz.asn1.ASN1String
+import org.multipaz.asn1.ASN1StringTag
 import org.multipaz.asn1.ASN1TagClass
 import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.ASN1Time
@@ -315,6 +317,30 @@ data class X509Cert(
         val ca = (seq.elements.firstOrNull() as? ASN1Boolean)?.value ?: false
             val pathLen = seq.elements.filterIsInstance<ASN1Integer>().firstOrNull()?.toLong()
             return Pair(ca, pathLen)
+        }
+
+    /**
+     * The MSO revocation list aggregation URI (OID `1.0.23220.4.2.1`,
+     * `id-mdoc-ext-revocationAggregationURI`), or `null` if the extension is not present.
+     *
+     * Per ISO/IEC 18013-5 Second Edition Clause 11.3.6.3, when present the extension value is a
+     * DER-encoded `UTF8String` representing the URI of the Status List Aggregation endpoint.
+     *
+     * @throws IllegalArgumentException if the extension is present but malformed, not a
+     *   `UTF8String`, or blank.
+     */
+    val revocationAggregationUri: String?
+        get() {
+            val extVal = getExtensionValue(OID.ISO_23220_4_REVOCATION_AGGREGATION_URI.oid) ?: return null
+            val decoded = ASN1.decode(extVal) as? ASN1String
+                ?: throw IllegalArgumentException("Revocation aggregation URI extension must be an ASN.1 string")
+            require(decoded.tag == ASN1StringTag.UTF8_STRING.tag) {
+                "Revocation aggregation URI extension must be UTF8String, got tag ${decoded.tag}"
+            }
+            require(decoded.value.isNotBlank()) {
+                "Revocation aggregation URI extension must not be blank"
+            }
+            return decoded.value
         }
 
     /**

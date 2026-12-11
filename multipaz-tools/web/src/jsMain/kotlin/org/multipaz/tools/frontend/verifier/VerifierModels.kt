@@ -283,11 +283,13 @@ data class DocEncryptionConfig(
     val enabled: Boolean = false,
     val mode: String = "ephemeral", // "ephemeral" or "custom"
     val ephemeralCurve: String = EcCurve.P256.name, // P256, P384, or P521
+    val ephemeralAttachSelfSignedCert: Boolean = false,
     val recipientPrivateKey: EcPrivateKey? = null,
     val customPublicKeyText: String = "",
     val customCertChainPem: String = "",
     val nonceHex: String = "",
     val matchSameDocuments: String = "",
+    val otherInfo: List<OtherInfoEntryConfig> = emptyList(),
 )
 
 data class DocRequestConfig(
@@ -373,6 +375,8 @@ data class VerifierResponseResult(
     val verificationStatus: String,
     val zkpUnverified: Boolean = false,
     val decryptedEncryptedBlocks: List<DecryptedEncryptedBlockOutcome> = emptyList(),
+    val coreVerifyError: String? = null,
+    val hasZkVerifyFailure: Boolean = false,
 )
 
 internal const val MAX_ISSUER_IDENTIFIER_AKIS = 32
@@ -621,9 +625,23 @@ fun parseX509CertChainFromInput(raw: String): X509CertChain {
 fun parseX509CertChainsFromInput(raw: String): List<X509CertChain> {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return emptyList()
-    val sections = trimmed.split(Regex("(?m)^\\s*---\\s*$"))
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
+    val sections = mutableListOf<String>()
+    val current = mutableListOf<String>()
+    for (line in trimmed.lineSequence()) {
+        if (line.trim() == "---") {
+            val chunk = current.joinToString("\n").trim()
+            if (chunk.isNotEmpty()) {
+                sections += chunk
+            }
+            current.clear()
+        } else {
+            current += line
+        }
+    }
+    val trailing = current.joinToString("\n").trim()
+    if (trailing.isNotEmpty()) {
+        sections += trailing
+    }
     return sections.map { parseX509CertChainFromInput(it) }
 }
 
@@ -818,6 +836,9 @@ fun configFromDeviceRequest(
                 },
                 nonceHex = enc.nonce?.toByteArray()?.toHex() ?: "",
                 matchSameDocuments = enc.matchSameDocuments?.toString() ?: "",
+                otherInfo = enc.otherInfo.map { (k, v) ->
+                    OtherInfoEntryConfig(k, Cdn.encode(v, CdnGeneratorOptions.Default))
+                },
             )
         } ?: DocEncryptionConfig()
 
@@ -1037,11 +1058,12 @@ fun validateRawDeviceRequestCdn(
  * Synchronously builds a clean unsigned `DeviceRequest` CDN seed when switching from visual mode
  * before an async preview has finished or while visual config is incomplete.
  */
-fun buildUnsignedDeviceRequestFallbackCdn(
+suspend fun buildUnsignedDeviceRequestFallbackCdn(
     config: DeviceRequestConfig,
     allZkSpecs: List<ZkSystemSpec>,
 ): String {
-    try {
+    val tempKeysToClose = mutableListOf<EcPrivateKey>()
+    return try {
         require(config.docRequests.isNotEmpty())
         val devReqInfo = buildDeviceRequestInfoFromConfig(config)
         val explicitVersion = when (config.versionMode) {
@@ -1057,16 +1079,12 @@ fun buildUnsignedDeviceRequestFallbackCdn(
         config.docRequests.forEachIndexed { docIdx, docReq ->
             require(docReq.docType.isNotBlank()) { "DocRequest #$docIdx requires a DocType / VCT" }
             val nsMap = collectDocRequestNamespaces(docIdx, docReq)
-            val docEnc = if (docReq.encryption.enabled && docReq.encryption.recipientPrivateKey != null) {
-                val nonceBytes = docReq.encryption.nonceHex.trim().takeIf { it.isNotEmpty() }
-                    ?.let { ByteString(it.fromHex()) }
-                val matchSameDocs = docReq.encryption.matchSameDocuments.trim().takeIf { it.isNotEmpty() }?.toIntOrNull()
-                EncryptionParameters.fromValues(
-                    recipientPublicKey = docReq.encryption.recipientPrivateKey.publicKey,
-                    recipientCertificates = emptyList(),
-                    nonce = nonceBytes,
-                    matchSameDocuments = matchSameDocs,
-                )
+            val docEnc = if (docReq.encryption.enabled) {
+                val (params, createdKey) = resolveDocEncryption(docReq.encryption)
+                if (createdKey != null) {
+                    tempKeysToClose += createdKey
+                }
+                params
             } else {
                 null
             }
@@ -1077,7 +1095,7 @@ fun buildUnsignedDeviceRequestFallbackCdn(
                 docRequestInfo = docReqInfo,
             )
         }
-        return Cdn.encode(builder.build().toDataItem(), CdnGeneratorOptions.Pretty)
+        Cdn.encode(builder.build().toDataItem(), CdnGeneratorOptions.Pretty)
     } catch (_: Throwable) {
         val minimalBuilder = DeviceRequest.Builder(
             sessionTranscript = Simple.NULL,
@@ -1096,11 +1114,18 @@ fun buildUnsignedDeviceRequestFallbackCdn(
             docType = "org.iso.18013.5.1.mDL",
             nameSpaces = mapOf("org.iso.18013.5.1" to mapOf("given_name" to false)),
         )
-        return Cdn.encode(minimalBuilder.build().toDataItem(), CdnGeneratorOptions.Pretty)
+        Cdn.encode(minimalBuilder.build().toDataItem(), CdnGeneratorOptions.Pretty)
+    } finally {
+        tempKeysToClose.forEach { key ->
+            try {
+                key.close()
+            } catch (_: Throwable) {
+            }
+        }
     }
 }
 
-private fun buildDeviceRequestInfoFromConfig(config: DeviceRequestConfig): DeviceRequestInfo? {
+internal fun buildDeviceRequestInfoFromConfig(config: DeviceRequestConfig): DeviceRequestInfo? {
     val anyDocUsesSecondEdition = config.docRequests.any { dr ->
         dr.alternativeDataElements.isNotEmpty() ||
             dr.issuerIdentifiersHex.isNotBlank() ||
@@ -1150,9 +1175,18 @@ private fun buildDeviceRequestInfoFromConfig(config: DeviceRequestConfig): Devic
             )
         )
     }
-    val otherInfoMap = config.deviceRequestOtherInfo
-        .filter { it.key.isNotBlank() && it.cdnValue.isNotBlank() }
-        .associate { entry -> entry.key.trim() to Cdn.parse(entry.cdnValue.trim()) }
+    val otherInfoMap = linkedMapOf<String, DataItem>()
+    for (entry in config.deviceRequestOtherInfo) {
+        val key = entry.key.trim()
+        val rawVal = entry.cdnValue.trim()
+        if (key.isEmpty() && rawVal.isEmpty()) continue
+        require(key.isNotEmpty()) { "DeviceRequestInfo.otherInfo entries require a non-blank key" }
+        require(key != "useCases") {
+            "DeviceRequestInfo.otherInfo cannot use reserved key 'useCases'; configure UseCases above instead"
+        }
+        require(rawVal.isNotEmpty()) { "DeviceRequestInfo.otherInfo entry '$key' requires a CDN value" }
+        otherInfoMap[key] = Cdn.parse(rawVal)
+    }
     return DeviceRequestInfo.fromValues(useCases = useCases, otherInfo = otherInfoMap)
 }
 
@@ -1473,6 +1507,40 @@ internal fun containsPrivateKeyMaterial(rawText: String): Boolean {
     }
 }
 
+private val RESERVED_ENCRYPTION_PARAMETER_KEYS = setOf(
+    "recipientPublicKey",
+    "nonce",
+    "recipientCertificates",
+    "matchSameDocuments",
+)
+
+private suspend fun buildSelfSignedRecipientCertChain(recipientPrivKey: EcPrivateKey): X509CertChain {
+    val signingAlgorithm = when (recipientPrivKey.curve) {
+        EcCurve.P256 -> Algorithm.ESP256
+        EcCurve.P384 -> Algorithm.ESP384
+        EcCurve.P521 -> Algorithm.ESP512
+        else -> throw IllegalArgumentException(
+            "Unsupported docResponseEncryption ephemeral curve: ${recipientPrivKey.curve}"
+        )
+    }
+    val now = Clock.System.now()
+    val subject = X500Name.fromName("CN=Ephemeral mdoc Response Recipient, O=Multipaz Tools Verifier")
+    val cert = X509Cert.Builder(
+        publicKey = recipientPrivKey.publicKey,
+        signingKey = AsymmetricKey.anonymous(recipientPrivKey, signingAlgorithm),
+        serialNumber = ASN1Integer.fromRandom(128),
+        subject = subject,
+        issuer = subject,
+        validFrom = now - 5.minutes,
+        validUntil = now + 1.days,
+    )
+        .includeSubjectKeyIdentifier(true)
+        .includeAuthorityKeyIdentifierAsSubjectKeyIdentifier(true)
+        .setKeyUsage(setOf(X509KeyUsage.KEY_AGREEMENT))
+        .build()
+    return X509CertChain(listOf(cert))
+}
+
 /**
  * Resolves a [DocEncryptionConfig] into ISO 18013-5 [EncryptionParameters] and optional private key.
  */
@@ -1487,6 +1555,18 @@ suspend fun resolveDocEncryption(enc: DocEncryptionConfig): Pair<EncryptionParam
     val matchSameDocs = enc.matchSameDocuments.trim().takeIf { it.isNotEmpty() }?.let { rawIdx ->
         rawIdx.toIntOrNull()?.takeIf { it >= 0 }
             ?: throw IllegalArgumentException("Invalid matchSameDocuments DocRequest index '$rawIdx'")
+    }
+    val otherInfoMap = linkedMapOf<String, DataItem>()
+    for (entry in enc.otherInfo) {
+        val key = entry.key.trim()
+        val rawVal = entry.cdnValue.trim()
+        if (key.isEmpty() && rawVal.isEmpty()) continue
+        require(key.isNotEmpty()) { "EncryptionParameters.otherInfo entries require a non-blank key" }
+        require(key !in RESERVED_ENCRYPTION_PARAMETER_KEYS) {
+            "EncryptionParameters.otherInfo cannot override reserved key '$key'"
+        }
+        require(rawVal.isNotEmpty()) { "EncryptionParameters.otherInfo entry '$key' requires a CDN value" }
+        otherInfoMap[key] = Cdn.parse(rawVal)
     }
     val supportedCurves = setOf(EcCurve.P256, EcCurve.P384, EcCurve.P521)
     return if (enc.mode == "custom" && enc.customPublicKeyText.isNotBlank()) {
@@ -1531,6 +1611,7 @@ suspend fun resolveDocEncryption(enc: DocEncryptionConfig): Pair<EncryptionParam
             recipientCertificates = certChains,
             nonce = nonceBytes,
             matchSameDocuments = matchSameDocs,
+            otherInfo = otherInfoMap,
         ) to null
     } else {
         val targetCurve = encryptionCurveFromName(enc.ephemeralCurve)
@@ -1538,11 +1619,17 @@ suspend fun resolveDocEncryption(enc: DocEncryptionConfig): Pair<EncryptionParam
             ?.takeIf { it.curve == targetCurve }
             ?.duplicate()
             ?: Crypto.createEcPrivateKey(targetCurve)
+        val ephemeralCerts = if (enc.ephemeralAttachSelfSignedCert) {
+            listOf(buildSelfSignedRecipientCertChain(privKey))
+        } else {
+            emptyList()
+        }
         EncryptionParameters.fromValues(
             recipientPublicKey = privKey.publicKey,
-            recipientCertificates = emptyList(),
+            recipientCertificates = ephemeralCerts,
             nonce = nonceBytes,
             matchSameDocuments = matchSameDocs,
+            otherInfo = otherInfoMap,
         ) to privKey
     }
 }
@@ -1707,6 +1794,7 @@ fun deviceRequestConfigToJsonObject(config: DeviceRequestConfig): JsonObject = b
                     put("enabled", dr.encryption.enabled)
                     put("mode", dr.encryption.mode)
                     put("ephemeralCurve", dr.encryption.ephemeralCurve)
+                    put("ephemeralAttachSelfSignedCert", dr.encryption.ephemeralAttachSelfSignedCert)
                     val safePubText = if (containsPrivateKeyMaterial(dr.encryption.customPublicKeyText)) {
                         ""
                     } else {
@@ -1721,6 +1809,14 @@ fun deviceRequestConfigToJsonObject(config: DeviceRequestConfig): JsonObject = b
                     put("customCertChainPem", safeCertChainPem)
                     put("nonceHex", dr.encryption.nonceHex)
                     put("matchSameDocuments", dr.encryption.matchSameDocuments)
+                    putJsonArray("otherInfo") {
+                        dr.encryption.otherInfo.forEach { o ->
+                            addJsonObject {
+                                put("key", o.key)
+                                put("cdnValue", o.cdnValue)
+                            }
+                        }
+                    }
                 }
                 putJsonArray("namespaces") {
                     dr.namespaces.forEach { ns ->
@@ -1811,14 +1907,24 @@ fun deviceRequestConfigFromJsonString(raw: String): DeviceRequestConfig {
             require(!containsPrivateKeyMaterial(rawCustomCertChain)) {
                 "Template customCertChainPem must not contain private key material"
             }
+            val encOtherInfo = encObj["otherInfo"]?.jsonArray?.map { oEl ->
+                val oObj = oEl.jsonObject
+                OtherInfoEntryConfig(
+                    key = oObj["key"]?.jsonPrimitive?.content ?: "",
+                    cdnValue = oObj["cdnValue"]?.jsonPrimitive?.content ?: "",
+                )
+            } ?: emptyList()
             DocEncryptionConfig(
                 enabled = encObj["enabled"]?.jsonPrimitive?.booleanOrNull ?: false,
                 mode = encObj["mode"]?.jsonPrimitive?.content ?: "ephemeral",
                 ephemeralCurve = encObj["ephemeralCurve"]?.jsonPrimitive?.content ?: EcCurve.P256.name,
+                ephemeralAttachSelfSignedCert =
+                    encObj["ephemeralAttachSelfSignedCert"]?.jsonPrimitive?.booleanOrNull ?: false,
                 customPublicKeyText = rawCustomPub,
                 customCertChainPem = rawCustomCertChain,
                 nonceHex = encObj["nonceHex"]?.jsonPrimitive?.content ?: "",
                 matchSameDocuments = encObj["matchSameDocuments"]?.jsonPrimitive?.content ?: "",
+                otherInfo = encOtherInfo,
             )
         } else {
             DocEncryptionConfig()

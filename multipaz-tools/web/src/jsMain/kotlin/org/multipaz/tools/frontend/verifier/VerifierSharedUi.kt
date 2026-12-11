@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.revocation.RevocationCheckState
 import org.multipaz.revocation.RevocationStatus
 import org.multipaz.trustmanagement.TrustResult
 import org.multipaz.util.fromBase64
@@ -873,9 +874,15 @@ internal fun ChildrenBuilder.renderIssuerIdentifiersSection(
 }
 
 /**
- * Renders credential revocation / status-list reference details (plain text URI, no clickable links).
+ * Renders credential revocation / status-list reference details (plain text URI, no clickable links)
+ * alongside optional live verification verdict, refresh controls, and revocation aggregation prefetch.
  */
-internal fun ChildrenBuilder.renderRevocationStatusSection(revocationStatus: RevocationStatus) {
+internal fun ChildrenBuilder.renderRevocationStatusSection(
+    revocationStatus: RevocationStatus,
+    liveState: LiveRevocationCheckState? = null,
+    onRefresh: ((bypassCache: Boolean) -> Unit)? = null,
+    onPrefetchAggregation: ((uri: String) -> Unit)? = null,
+) {
     div {
         css {
             background = Color(VerifierColors.SLATE_900)
@@ -884,11 +891,95 @@ internal fun ChildrenBuilder.renderRevocationStatusSection(revocationStatus: Rev
             padding = 8.px
             display = Display.flex
             flexDirection = FlexDirection.column
-            gap = 4.px
+            gap = 6.px
         }
-        span {
-            css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }
-            +"Revocation / Status Reference"
+        div {
+            css {
+                display = Display.flex
+                justifyContent = JustifyContent.spaceBetween
+                alignItems = AlignItems.center
+                flexWrap = FlexWrap.wrap
+                gap = 6.px
+            }
+            div {
+                css { display = Display.flex; alignItems = AlignItems.center; gap = 6.px; flexWrap = FlexWrap.wrap }
+                span {
+                    css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }
+                    +"Revocation / Status"
+                }
+                if (liveState != null) {
+                    val liveRes = liveState.result
+                    when {
+                        liveState.isLoading -> badgeChip("CHECKING...", "#1e3a8a", "#93c5fd")
+                        liveRes != null -> {
+                            val (bg, fg, label) = when (liveRes.state) {
+                                RevocationCheckState.VALID -> Triple(
+                                    if (liveRes.isTrusted) "#064e3b" else "#451a03",
+                                    if (liveRes.isTrusted) VerifierColors.EMERALD_400 else VerifierColors.AMBER_400,
+                                    if (liveRes.isTrusted) "VALID" else "VALID (Advisory)",
+                                )
+                                RevocationCheckState.INVALID -> Triple(
+                                    if (liveRes.isTrusted) "#7f1d1d" else "#78350f",
+                                    if (liveRes.isTrusted) "#fecaca" else VerifierColors.AMBER_400,
+                                    if (liveRes.isTrusted) "REVOKED" else "REVOKED (Advisory)",
+                                )
+                                RevocationCheckState.SUSPENDED -> Triple(
+                                    "#78350f",
+                                    VerifierColors.AMBER_400,
+                                    if (liveRes.isTrusted) "SUSPENDED" else "SUSPENDED (Advisory)",
+                                )
+                                RevocationCheckState.UNKNOWN -> Triple(
+                                    VerifierColors.SLATE_800,
+                                    VerifierColors.AMBER_400,
+                                    "UNKNOWN",
+                                )
+                            }
+                            badgeChip(label, bg, fg)
+                            when {
+                                liveRes.isTrusted -> badgeChip("Signature Trusted", "#064e3b", VerifierColors.EMERALD_400)
+                                liveRes.state != RevocationCheckState.UNKNOWN ->
+                                    badgeChip("Advisory • Issuer Not Trusted", "#451a03", VerifierColors.AMBER_400)
+                                else -> badgeChip("Unverified", VerifierColors.SLATE_800, VerifierColors.SLATE_400)
+                            }
+                        }
+                        liveState.errorMessage != null -> badgeChip("CHECK ERROR", "#7f1d1d", "#fecaca")
+                    }
+                }
+            }
+            if (onRefresh != null) {
+                val busy = liveState?.isLoading == true
+                div {
+                    css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
+                    button {
+                        disabled = busy
+                        css {
+                            padding = Padding(2.px, 8.px)
+                            borderRadius = 5.px
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                            background = Color(VerifierColors.SLATE_800)
+                            color = Color(if (busy) VerifierColors.SLATE_400 else VerifierColors.SKY_400)
+                            fontSize = 10.px
+                            cursor = if (busy) Cursor.notAllowed else Cursor.pointer
+                        }
+                        onClick = { onRefresh(false) }
+                        +"Refresh"
+                    }
+                    button {
+                        disabled = busy
+                        css {
+                            padding = Padding(2.px, 8.px)
+                            borderRadius = 5.px
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                            background = Color(VerifierColors.SLATE_800)
+                            color = Color(if (busy) VerifierColors.SLATE_400 else VerifierColors.AMBER_400)
+                            fontSize = 10.px
+                            cursor = if (busy) Cursor.notAllowed else Cursor.pointer
+                        }
+                        onClick = { onRefresh(true) }
+                        +"Bypass Cache"
+                    }
+                }
+            }
         }
         when (revocationStatus) {
             is RevocationStatus.StatusList -> {
@@ -902,10 +993,6 @@ internal fun ChildrenBuilder.renderRevocationStatusSection(revocationStatus: Rev
                         +"Embedded status signing certificate: ${cert.subject.commonName ?: cert.subject.name}"
                     }
                 }
-                span {
-                    css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
-                    +"Status list is not fetched live in-browser."
-                }
             }
             is RevocationStatus.IdentifierList -> {
                 span {
@@ -918,15 +1005,92 @@ internal fun ChildrenBuilder.renderRevocationStatusSection(revocationStatus: Rev
                         +"Embedded status signing certificate: ${cert.subject.commonName ?: cert.subject.name}"
                     }
                 }
-                span {
-                    css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
-                    +"Identifier list is not fetched live in-browser."
-                }
             }
             is RevocationStatus.Unknown -> {
                 span {
                     css { fontSize = 11.px; color = Color(VerifierColors.AMBER_400) }
                     +"Unrecognized revocation status structure present in credential."
+                }
+            }
+        }
+        if (liveState == null) {
+            span {
+                css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                +"Live revocation status check runs once credential verification succeeds."
+            }
+        } else {
+            liveState.checkedAt?.let { checkedAt ->
+                span {
+                    css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                    +"Checked: ${formatInstant(checkedAt)}"
+                }
+            }
+            val displayError = liveState.errorMessage ?: liveState.result?.error?.let { it.message ?: it.toString() }
+            if (!displayError.isNullOrBlank()) {
+                span {
+                    css { fontSize = 10.px; color = Color("#fca5a5"); wordBreak = WordBreak.breakAll }
+                    +"Revocation check detail: $displayError"
+                }
+            }
+            val aggUri = liveState.result?.aggregationUri ?: liveState.issuerAggregationUri
+            if (!aggUri.isNullOrBlank()) {
+                div {
+                    css {
+                        display = Display.flex
+                        justifyContent = JustifyContent.spaceBetween
+                        alignItems = AlignItems.center
+                        flexWrap = FlexWrap.wrap
+                        gap = 6.px
+                        borderTop = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
+                        paddingTop = 4.px
+                    }
+                    span {
+                        css { fontSize = 10.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_300); wordBreak = WordBreak.breakAll }
+                        +"Aggregation URI: $aggUri"
+                    }
+                    if (onPrefetchAggregation != null) {
+                        val prefetchBusy = liveState.aggregationPrefetching
+                        button {
+                            disabled = prefetchBusy
+                            css {
+                                padding = Padding(2.px, 8.px)
+                                borderRadius = 5.px
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                background = Color(VerifierColors.SLATE_800)
+                                color = Color(if (prefetchBusy) VerifierColors.SLATE_400 else VerifierColors.EMERALD_400)
+                                fontSize = 10.px
+                                cursor = if (prefetchBusy) Cursor.notAllowed else Cursor.pointer
+                            }
+                            onClick = { onPrefetchAggregation(aggUri) }
+                            +if (prefetchBusy) "Prefetching..." else "Prefetch Aggregated Lists"
+                        }
+                    }
+                }
+            }
+            liveState.aggregationResult?.let { aggRes ->
+                val msg = if (aggRes.error != null) {
+                    "Aggregation prefetch error: ${aggRes.error!!.message ?: aggRes.error}"
+                } else {
+                    val failSuffix = if (aggRes.failedUris.isEmpty()) {
+                        ""
+                    } else {
+                        " (${aggRes.failedUris.size} failed)"
+                    }
+                    "Prefetched ${aggRes.fetchedUris.size}/${aggRes.listUris.size} list(s)$failSuffix"
+                }
+                span {
+                    css {
+                        fontSize = 10.px
+                        color = Color(
+                            if (aggRes.error != null || aggRes.failedUris.isNotEmpty()) {
+                                VerifierColors.AMBER_400
+                            } else {
+                                VerifierColors.EMERALD_400
+                            }
+                        )
+                        wordBreak = WordBreak.breakAll
+                    }
+                    +msg
                 }
             }
         }

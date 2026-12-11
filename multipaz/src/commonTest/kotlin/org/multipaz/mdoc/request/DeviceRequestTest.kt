@@ -4290,6 +4290,31 @@ class DeviceRequestTest {
                 }
             )
         }
+
+        // EncryptionParameters.otherInfo CBOR round-trip and reserved/blank key rejection
+        val epWithOther = EncryptionParameters.fromValues(
+            recipientPublicKey = recipientKeyP256.publicKey,
+            otherInfo = mapOf("x-custom" to "abc".toDataItem(), "x-version" to 2L.toDataItem()),
+        )
+        val parsedWithOther = EncryptionParameters(Cbor.decode(Cbor.encode(epWithOther.dataItem)))
+        assertEquals(
+            mapOf("x-custom" to "abc".toDataItem(), "x-version" to 2L.toDataItem()),
+            parsedWithOther.otherInfo,
+        )
+        for (badKey in listOf(
+            "recipientPublicKey",
+            "nonce",
+            "recipientCertificates",
+            "matchSameDocuments",
+            "   ",
+        )) {
+            assertFailsWith<IllegalArgumentException> {
+                EncryptionParameters.fromValues(
+                    recipientPublicKey = recipientKeyP256.publicKey,
+                    otherInfo = mapOf(badKey to 1L.toDataItem()),
+                )
+            }
+        }
     }
 
     @Test

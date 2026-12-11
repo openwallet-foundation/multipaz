@@ -461,16 +461,18 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                         }
                         onClick = {
                             if (!isRawMode) {
-                                val initialCdn = props.previewDeviceRequest?.let { previewItem ->
-                                    Cdn.encode(
-                                        stripReaderAuthFromDeviceRequestDataItem(previewItem),
-                                        CdnGeneratorOptions.Pretty,
-                                    )
-                                } ?: buildUnsignedDeviceRequestFallbackCdn(config, props.longfellowCircuits)
-                                rawCdnText = initialCdn
-                                showImportPanel = false
-                                importError = ""
-                                props.onChangeConfig(config.copy(rawDeviceRequestCdnOverride = initialCdn))
+                                mainScope.launch {
+                                    val initialCdn = props.previewDeviceRequest?.let { previewItem ->
+                                        Cdn.encode(
+                                            stripReaderAuthFromDeviceRequestDataItem(previewItem),
+                                            CdnGeneratorOptions.Pretty,
+                                        )
+                                    } ?: buildUnsignedDeviceRequestFallbackCdn(config, props.longfellowCircuits)
+                                    rawCdnText = initialCdn
+                                    showImportPanel = false
+                                    importError = ""
+                                    props.onChangeConfig(config.copy(rawDeviceRequestCdnOverride = initialCdn))
+                                }
                             } else {
                                 try {
                                     val (_, parsedDevReq) = parseRawDeviceRequestCdn(rawCdnText)
@@ -2099,6 +2101,31 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                                 +"🔄 Regenerate Keypair"
                                             }
                                         }
+                                        label {
+                                            css {
+                                                display = Display.flex
+                                                alignItems = AlignItems.center
+                                                gap = 6.px
+                                                fontSize = 11.px
+                                                color = Color(VerifierColors.SLATE_300)
+                                                cursor = Cursor.pointer
+                                            }
+                                            input {
+                                                type = "checkbox".unsafeCast<InputType>()
+                                                checked = docReq.encryption.ephemeralAttachSelfSignedCert
+                                                onChange = { ev ->
+                                                    val checked = ev.target.checked
+                                                    updateDoc(docIdx) { d ->
+                                                        d.copy(
+                                                            encryption = d.encryption.copy(
+                                                                ephemeralAttachSelfSignedCert = checked
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            +"Attach self-signed recipient certificate (recipientCertificates)"
+                                        }
                                     } else {
                                         textarea {
                                             css {
@@ -2188,6 +2215,20 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                             +"🎲 Nonce"
                                         }
                                     }
+
+                                    renderOtherInfoEntriesEditor(
+                                        title = "EncryptionParameters.otherInfo (RFU / Extension Map)",
+                                        helperText = "Optional CBOR Diagnostic Notation (CDN) entries on docResponseEncryption " +
+                                            "(cannot override recipientPublicKey, nonce, recipientCertificates, or matchSameDocuments).",
+                                        entries = docReq.encryption.otherInfo,
+                                        keyPlaceholder = "Extension key (e.g. x-policy)",
+                                        valuePlaceholder = "CDN value (e.g. \"strict\" or 1)",
+                                        onEntriesChanged = { nextOther ->
+                                            updateDoc(docIdx) { d ->
+                                                d.copy(encryption = d.encryption.copy(otherInfo = nextOther))
+                                            }
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -3286,7 +3327,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                 button {
                     css { padding = Padding(4.px, 10.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_800); color = Color(VerifierColors.SLATE_300); fontSize = 12.px; cursor = Cursor.pointer }
                     onClick = { showUseCasesPanel = !showUseCasesPanel }
-                    +if (showUseCasesPanel) "Hide Details ▲" else "Configure UseCases ▼"
+                    +if (showUseCasesPanel) "Hide Details ▲" else "Configure UseCases & otherInfo ▼"
                 }
             }
 
@@ -3578,6 +3619,135 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                             +"+ Add DocumentSet Option"
                         }
                     }
+                }
+
+                renderOtherInfoEntriesEditor(
+                    title = "DeviceRequestInfo.otherInfo (Proprietary / RFU Entries)",
+                    helperText = "Optional CBOR Diagnostic Notation (CDN) entries on top-level DeviceRequestInfo " +
+                        "(\"useCases\" is reserved and configured above).",
+                    entries = config.deviceRequestOtherInfo,
+                    keyPlaceholder = "Extension key (e.g. x-request-meta)",
+                    valuePlaceholder = "CDN value (e.g. {\"tier\": 2})",
+                    onEntriesChanged = { nextOther ->
+                        props.onChangeConfig(config.copy(deviceRequestOtherInfo = nextOther))
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun react.ChildrenBuilder.renderOtherInfoEntriesEditor(
+    title: String,
+    helperText: String,
+    entries: List<OtherInfoEntryConfig>,
+    keyPlaceholder: String,
+    valuePlaceholder: String,
+    onEntriesChanged: (List<OtherInfoEntryConfig>) -> Unit,
+) {
+    div {
+        css {
+            background = Color(VerifierColors.SLATE_900)
+            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+            borderRadius = 6.px
+            padding = 10.px
+            display = Display.flex
+            flexDirection = FlexDirection.column
+            gap = 6.px
+        }
+        div {
+            css {
+                display = Display.flex
+                justifyContent = JustifyContent.spaceBetween
+                alignItems = AlignItems.center
+                flexWrap = FlexWrap.wrap
+                gap = 6.px
+            }
+            span {
+                css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_300) }
+                +title
+            }
+            button {
+                css {
+                    padding = Padding(3.px, 8.px)
+                    borderRadius = 5.px
+                    border = None.none
+                    background = Color(VerifierColors.SLATE_700)
+                    color = Color(VerifierColors.SKY_400)
+                    fontSize = 11.px
+                    cursor = Cursor.pointer
+                }
+                onClick = {
+                    onEntriesChanged(entries + OtherInfoEntryConfig("", ""))
+                }
+                +"+ Add Entry"
+            }
+        }
+        p {
+            css { margin = 0.px; fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
+            +helperText
+        }
+        entries.forEachIndexed { entryIdx, entry ->
+            div {
+                key = "oi-$entryIdx"
+                css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
+                input {
+                    css {
+                        width = 160.px
+                        background = Color(VerifierColors.SLATE_950)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                        borderRadius = 5.px
+                        color = Color(VerifierColors.SLATE_100)
+                        fontFamily = FontFamily.monospace
+                        fontSize = 11.px
+                        padding = Padding(4.px, 8.px)
+                    }
+                    placeholder = keyPlaceholder
+                    value = entry.key
+                    onChange = { ev ->
+                        val nextKey = ev.target.value
+                        onEntriesChanged(
+                            entries.mapIndexed { idx, cur ->
+                                if (idx == entryIdx) cur.copy(key = nextKey) else cur
+                            }
+                        )
+                    }
+                }
+                input {
+                    css {
+                        flexGrow = number(1.0)
+                        minWidth = 180.px
+                        background = Color(VerifierColors.SLATE_950)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                        borderRadius = 5.px
+                        color = Color(VerifierColors.SLATE_100)
+                        fontFamily = FontFamily.monospace
+                        fontSize = 11.px
+                        padding = Padding(4.px, 8.px)
+                    }
+                    placeholder = valuePlaceholder
+                    value = entry.cdnValue
+                    onChange = { ev ->
+                        val nextVal = ev.target.value
+                        onEntriesChanged(
+                            entries.mapIndexed { idx, cur ->
+                                if (idx == entryIdx) cur.copy(cdnValue = nextVal) else cur
+                            }
+                        )
+                    }
+                }
+                button {
+                    css {
+                        background = Color("transparent")
+                        border = None.none
+                        color = Color(VerifierColors.RED_400)
+                        fontSize = 11.px
+                        cursor = Cursor.pointer
+                    }
+                    onClick = {
+                        onEntriesChanged(entries.filterIndexed { idx, _ -> idx != entryIdx })
+                    }
+                    +"Remove"
                 }
             }
         }

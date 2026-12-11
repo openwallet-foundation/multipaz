@@ -414,6 +414,26 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                 val encryptedCount = previewDevReq?.docRequests?.count {
                     it.docRequestInfo?.docResponseEncryption != null
                 } ?: props.config.docRequests.count { it.encryption.enabled }
+                val encryptionCurves = previewDevReq?.docRequests
+                    ?.mapNotNull { it.docRequestInfo?.docResponseEncryption?.recipientPublicKey?.curve?.name }
+                    ?.distinct()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: props.config.docRequests
+                        .filter { it.encryption.enabled }
+                        .map { dr ->
+                            if (dr.encryption.mode == "custom") {
+                                "Custom"
+                            } else {
+                                encryptionCurveFromName(dr.encryption.ephemeralCurve).name
+                            }
+                        }
+                        .distinct()
+                val encryptionSummary = if (encryptedCount > 0) {
+                    val label = encryptionCurves.joinToString(", ").ifEmpty { "HPKE" }
+                    "$encryptedCount DocRequest(s) ($label HPKE)"
+                } else {
+                    "Off"
+                }
                 div {
                     css { background = Color(VerifierColors.SLATE_800); borderRadius = 8.px; padding = 12.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px; fontSize = 12.px }
                     if (props.config.rawDeviceRequestCdnOverride != null) {
@@ -430,7 +450,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                     )
                     summaryRow(
                         "Encrypted Documents",
-                        if (encryptedCount > 0) "$encryptedCount DocRequest(s) P-256 HPKE" else "Off"
+                        encryptionSummary
                     )
                     summaryRow(
                         "Encoded Size",

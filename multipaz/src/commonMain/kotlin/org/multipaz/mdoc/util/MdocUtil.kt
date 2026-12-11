@@ -20,6 +20,8 @@ import org.multipaz.asn1.ASN1Encoding
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.ASN1ObjectIdentifier
 import org.multipaz.asn1.ASN1Sequence
+import org.multipaz.asn1.ASN1String
+import org.multipaz.asn1.ASN1StringTag
 import org.multipaz.asn1.ASN1TagClass
 import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.OID
@@ -46,6 +48,7 @@ import org.multipaz.cbor.buildCborMap
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.X509Extension
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 
 /**
@@ -420,6 +423,11 @@ object MdocUtil {
             ))
         )
 
+    private fun encodeRevocationAggregationUri(uri: String): ByteArray {
+        require(uri.isNotBlank()) { "revocationAggregationUri must not be blank" }
+        return ASN1.encode(ASN1String(uri, ASN1StringTag.UTF8_STRING.tag))
+    }
+
     /**
      * Generates a self-signed IACA certificate according to ISO/IEC 18013-5 Annex B.1.2.
      *
@@ -431,8 +439,13 @@ object MdocUtil {
      * @param issuerAltNameUrl optional issuer alternative name (see RFC 5280 section 4.2.1.7),
      * e.g. "http://issuer.example.com/informative/web/page".
      * @param crlUrl optional URL for revocation (see RFC 5280 section 4.2.1.13).
+     * @param revocationAggregationUri optional MSO revocation list aggregation URI encoded as a
+     * non-critical `UTF8String` extension with OID `1.0.23220.4.2.1` per ISO/IEC 18013-5 Second
+     * Edition Clause 11.3.6.3 and Table B.1.
      * @return a [X509Cert] with all the required extensions.
+     * @throws IllegalArgumentException if [revocationAggregationUri] is blank.
      */
+    @Throws(IllegalArgumentException::class, CancellationException::class)
     suspend fun generateIacaCertificate(
         iacaKey: AsymmetricKey,
         subject: X500Name,
@@ -440,7 +453,8 @@ object MdocUtil {
         validFrom: Instant,
         validUntil: Instant,
         issuerAltNameUrl: String? = null,
-        crlUrl: String? = null
+        crlUrl: String? = null,
+        revocationAggregationUri: String? = null,
     ): X509Cert {
         val builder = X509Cert.Builder(
             publicKey = iacaKey.publicKey,
@@ -483,6 +497,14 @@ object MdocUtil {
                 encodeCrlDistributionPointUrl(crlUrl)
             )
         }
+        if (revocationAggregationUri != null) {
+            // From ISO/IEC 18013-5 Second Edition Table B.1 & Clause 11.3.6.3: non-critical DER UTF8String.
+            builder.addExtension(
+                OID.ISO_23220_4_REVOCATION_AGGREGATION_URI.oid,
+                false,
+                encodeRevocationAggregationUri(revocationAggregationUri)
+            )
+        }
         return builder.build()
     }
 
@@ -496,8 +518,13 @@ object MdocUtil {
      * @param validFrom the point in time the certificate should be valid from.
      * @param validUntil the point in time the certificate should be valid until.
      * @param crlUrl optional URL for revocation; if null, copied from the IACA certificate if present.
+     * @param revocationAggregationUri optional MSO revocation list aggregation URI encoded as a
+     * non-critical `UTF8String` extension with OID `1.0.23220.4.2.1`; omitted when `null` (this
+     * extension is normally placed on the IACA root certificate).
      * @return a [X509Cert] with all the required extensions.
+     * @throws IllegalArgumentException if [revocationAggregationUri] is blank.
      */
+    @Throws(IllegalArgumentException::class, CancellationException::class)
     suspend fun generateDsCertificate(
         iacaKey: AsymmetricKey.X509Certified,
         dsKey: PublicKey,
@@ -506,9 +533,8 @@ object MdocUtil {
         validFrom: Instant,
         validUntil: Instant,
         crlUrl: String? = null,
+        revocationAggregationUri: String? = null,
     ): X509Cert {
-        // TODO(ISO 18013-5 Second Edition Clause 11.3.6.6 / Annex B.1.4): Support optional MSO Revocation
-        //   Aggregation URI X.509 extension (OID.ISO_23220_4_REVOCATION_AGGREGATION_URI, 1.0.23220.4.2.1).
         val iacaCert = iacaKey.certChain.certificates.first()
         val builder = X509Cert.Builder(
             publicKey = dsKey,
@@ -545,6 +571,13 @@ object MdocUtil {
                 OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid,
                 false,
                 encodedCrlDp
+            )
+        }
+        if (revocationAggregationUri != null) {
+            builder.addExtension(
+                OID.ISO_23220_4_REVOCATION_AGGREGATION_URI.oid,
+                false,
+                encodeRevocationAggregationUri(revocationAggregationUri)
             )
         }
         return builder.build()

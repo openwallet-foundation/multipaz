@@ -189,7 +189,8 @@ private func calcRequestData(
         validFrom: validFrom.toKotlinInstant().truncateToWholeSeconds(),
         validUntil: validUntil.toKotlinInstant().truncateToWholeSeconds(),
         issuerAltNameUrl: "https://issuer.example.com",
-        crlUrl: "https://issuer.example.com/crl"
+        crlUrl: "https://issuer.example.com/crl",
+        revocationAggregationUri: nil
     )
     let dsKey = try! await Crypto.shared.createEcPrivateKey(curve: EcCurve.p256)
     let dsCert = try! await MdocUtil.shared.generateDsCertificate(
@@ -203,7 +204,8 @@ private func calcRequestData(
         serial:  ASN1Integer.companion.fromRandom(numBits: 128, random: KotlinRandom.companion),
         validFrom: validFrom.toKotlinInstant().truncateToWholeSeconds(),
         validUntil: validUntil.toKotlinInstant().truncateToWholeSeconds(),
-        crlUrl: "https://issuer.example.com/crl"
+        crlUrl: "https://issuer.example.com/crl",
+        revocationAggregationUri: nil
     )
     
     let mdlDoc = try! await documentStore.createDocument(
@@ -979,11 +981,12 @@ private func calcRequestData(
                 uniqueDocSetRequired: nil,
                 maximumResponseSize: nil,
                 zkRequest: nil,
-                docResponseEncryption: EncryptionParameters.companion.fromValues(
+                docResponseEncryption: try! EncryptionParameters.companion.fromValues(
                     recipientPublicKey: documentEncryptionKey.publicKey,
                     recipientCertificates: [ X509CertChain(certificates: [ documentEncryptionKeyCertification ]) ],
                     nonce: nil,
-                    matchSameDocuments: nil
+                    matchSameDocuments: nil,
+                    otherInfo: [:]
                 ),
                 docFormat: nil,
                 dataElementIdentifierMapping: [:],
