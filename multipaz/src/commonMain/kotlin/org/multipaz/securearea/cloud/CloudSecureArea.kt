@@ -857,7 +857,7 @@ open class CloudSecureArea protected constructor(
     }
 
     @CborSerializable(
-        schemaHash = "3UFen3JPJSUlsRkNuQciIhGxap7dV6hAJa-dBqC-92c"
+        schemaHash = "l9Pew4DQ7jRmMeKmA_zgzDGSX0RMlu16g7aGMjCkkKw"
     )
     internal data class KeyMetadata(
         val algorithm: Algorithm,

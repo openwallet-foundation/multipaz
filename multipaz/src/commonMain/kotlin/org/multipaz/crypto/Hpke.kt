@@ -10,8 +10,8 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.experimental.xor
 
 /**
- * Hybrid Public Key Encryption according to [RFC 9180](https://datatracker.ietf.org/doc/rfc9180/)
- * and `draft-ietf-hpke-pq-05`.
+ * Hybrid Public Key Encryption according to [RFC 9180](https://datatracker.ietf.org/doc/rfc9180/),
+ * `draft-ietf-hpke-hpke-05`, and `draft-ietf-hpke-pq-05`.
  */
 object Hpke {
 
@@ -154,21 +154,28 @@ object Hpke {
     /**
      * Key-derivation functions to use for HPKE.
      *
-     * Reference: RFC 9180 Table 3.
+     * Reference: RFC 9180 Table 3 and `draft-ietf-hpke-pq-05` Table 1.
      */
     enum class Kdf(
-        internal val alg: Algorithm,
-        internal val algId: Int,       // According to RFC 9180 Table 3
-        internal val nh: Int,          // KDF hash output size in bytes
+        internal val alg: Algorithm?,
+        internal val algId: Int,       // RFC 9180 Table 3 / draft-ietf-hpke-pq-05 Table 1
+        internal val nh: Int,          // Security strength / KDF hash output size in bytes
+        internal val isOneStage: Boolean = false,
     ) {
         /** HMAC-based key derivation function that uses SHA-2 hashing with a 256-bit digest. */
         HKDF_SHA256(alg = Algorithm.HMAC_SHA256, algId = 0x0001, nh = 32),
 
-        /** HMAC-based key derivation function that uses SHA-2 hashing with a 256-bit digest. */
+        /** HMAC-based key derivation function that uses SHA-2 hashing with a 384-bit digest. */
         HKDF_SHA384(alg = Algorithm.HMAC_SHA384, algId = 0x0002, nh = 48),
 
-        /** HMAC-based key derivation function that uses SHA-2 hashing with a 256-bit digest. */
-        HKDF_SHA512(alg = Algorithm.HMAC_SHA512, algId = 0x0003, nh = 64)
+        /** HMAC-based key derivation function that uses SHA-2 hashing with a 512-bit digest. */
+        HKDF_SHA512(alg = Algorithm.HMAC_SHA512, algId = 0x0003, nh = 64),
+
+        /** One-stage XOF key derivation function using FIPS 202 SHAKE128 (`draft-ietf-hpke-pq-05`). */
+        SHAKE128(alg = null, algId = 0x0010, nh = 32, isOneStage = true),
+
+        /** One-stage XOF key derivation function using FIPS 202 SHAKE256 (`draft-ietf-hpke-pq-05`). */
+        SHAKE256(alg = null, algId = 0x0011, nh = 64, isOneStage = true),
     }
 
     /**
@@ -235,6 +242,16 @@ object Hpke {
             )
 
             /**
+             * A cipher suite for HPKE using [Kem.DHKEM_P256_HKDF_SHA256] as the KEM,
+             * [Kdf.HKDF_SHA256] as the KDF, and [Aead.AES_256_GCM] as the AEAD.
+             */
+            val DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_256_GCM = CipherSuite(
+                kem = Kem.DHKEM_P256_HKDF_SHA256,
+                kdf = Kdf.HKDF_SHA256,
+                aead = Aead.AES_256_GCM,
+            )
+
+            /**
              * A cipher suite for HPKE using [Kem.DHKEM_P384_HKDF_SHA384] as the KEM,
              * [Kdf.HKDF_SHA384] as the KDF, and [Aead.AES_256_GCM] as the AEAD.
              */
@@ -291,6 +308,26 @@ object Hpke {
             val DHKEM_P256_HKDF_SHA256_HKDF_SHA256_CHACHA20_POLY1305 = CipherSuite(
                 kem = Kem.DHKEM_P256_HKDF_SHA256,
                 kdf = Kdf.HKDF_SHA256,
+                aead = Aead.CHACHA20_POLY1305,
+            )
+
+            /**
+             * A cipher suite for HPKE using [Kem.DHKEM_X448_HKDF_SHA512] as the KEM,
+             * [Kdf.HKDF_SHA512] as the KDF, and [Aead.AES_256_GCM] as the AEAD.
+             */
+            val DHKEM_X448_HKDF_SHA512_HKDF_SHA512_AES_256_GCM = CipherSuite(
+                kem = Kem.DHKEM_X448_HKDF_SHA512,
+                kdf = Kdf.HKDF_SHA512,
+                aead = Aead.AES_256_GCM,
+            )
+
+            /**
+             * A cipher suite for HPKE using [Kem.DHKEM_X448_HKDF_SHA512] as the KEM,
+             * [Kdf.HKDF_SHA512] as the KDF, and [Aead.CHACHA20_POLY1305] as the AEAD.
+             */
+            val DHKEM_X448_HKDF_SHA512_HKDF_SHA512_CHACHA20_POLY1305 = CipherSuite(
+                kem = Kem.DHKEM_X448_HKDF_SHA512,
+                kdf = Kdf.HKDF_SHA512,
                 aead = Aead.CHACHA20_POLY1305,
             )
 
@@ -403,6 +440,56 @@ object Hpke {
                 kdf = Kdf.HKDF_SHA256,
                 aead = Aead.CHACHA20_POLY1305,
             )
+
+            /**
+             * A cipher suite for HPKE using [Kem.MLKEM768_P256] as the KEM,
+             * [Kdf.SHAKE256] as the KDF, and [Aead.AES_256_GCM] as the AEAD.
+             */
+            val MLKEM768_P256_SHAKE256_AES_256_GCM = CipherSuite(
+                kem = Kem.MLKEM768_P256,
+                kdf = Kdf.SHAKE256,
+                aead = Aead.AES_256_GCM,
+            )
+
+            /**
+             * A cipher suite for HPKE using [Kem.MLKEM768_X25519] as the KEM,
+             * [Kdf.SHAKE256] as the KDF, and [Aead.AES_256_GCM] as the AEAD.
+             */
+            val MLKEM768_X25519_SHAKE256_AES_256_GCM = CipherSuite(
+                kem = Kem.MLKEM768_X25519,
+                kdf = Kdf.SHAKE256,
+                aead = Aead.AES_256_GCM,
+            )
+
+            /**
+             * A cipher suite for HPKE using [Kem.MLKEM1024_P384] as the KEM,
+             * [Kdf.SHAKE256] as the KDF, and [Aead.AES_256_GCM] as the AEAD.
+             */
+            val MLKEM1024_P384_SHAKE256_AES_256_GCM = CipherSuite(
+                kem = Kem.MLKEM1024_P384,
+                kdf = Kdf.SHAKE256,
+                aead = Aead.AES_256_GCM,
+            )
+
+            /**
+             * A cipher suite for HPKE using [Kem.ML_KEM_768] as the KEM,
+             * [Kdf.SHAKE256] as the KDF, and [Aead.AES_256_GCM] as the AEAD.
+             */
+            val ML_KEM_768_SHAKE256_AES_256_GCM = CipherSuite(
+                kem = Kem.ML_KEM_768,
+                kdf = Kdf.SHAKE256,
+                aead = Aead.AES_256_GCM,
+            )
+
+            /**
+             * A cipher suite for HPKE using [Kem.ML_KEM_1024] as the KEM,
+             * [Kdf.SHAKE256] as the KDF, and [Aead.AES_256_GCM] as the AEAD.
+             */
+            val ML_KEM_1024_SHAKE256_AES_256_GCM = CipherSuite(
+                kem = Kem.ML_KEM_1024,
+                kdf = Kdf.SHAKE256,
+                aead = Aead.AES_256_GCM,
+            )
         }
     }
 
@@ -432,12 +519,13 @@ object Hpke {
             kemAlg.isHybridKem -> HybridKem.SEED_SIZE
             else -> throw UnsupportedOperationException("Unsupported KEM algorithm $kemAlg")
         }
-        val seed = labeledDeriveShake256(
+        val seed = labeledDeriveOneStage(
             suiteId = getKemSuiteId(kem),
+            kdf = Kdf.SHAKE256,
             ikm = ikm,
             label = "DeriveKeyPair",
             context = byteArrayOf(),
-            length = seedLength
+            length = seedLength,
         )
         return try {
             when {
@@ -480,14 +568,21 @@ object Hpke {
     private fun getKemSuiteId(cipherSuite: CipherSuite): ByteArray =
         getKemSuiteId(cipherSuite.kem)
 
-    private fun labeledDeriveShake256(
+    private fun labeledDeriveOneStage(
         suiteId: ByteArray,
+        kdf: Kdf,
         ikm: ByteArray,
         label: String,
         context: ByteArray,
-        length: Int
+        length: Int,
     ): ByteArray {
+        require(length in 0..65535) {
+            "One-stage HPKE KDF output length must be in 0..65535, got $length"
+        }
         val labelBytes = label.encodeToByteArray()
+        require(labelBytes.size <= 65535) {
+            "One-stage HPKE KDF label exceeds 65535 bytes"
+        }
         val domainHeader = buildByteString {
             appendString("HPKE-v1")
             append(suiteId)
@@ -496,7 +591,11 @@ object Hpke {
             appendInt16(length)
         }.toByteArray()
         return try {
-            Sha3.shake256(ikm, domainHeader, context, outputLength = length)
+            when (kdf) {
+                Kdf.SHAKE128 -> Sha3.shake128(ikm, domainHeader, context, outputLength = length)
+                Kdf.SHAKE256 -> Sha3.shake256(ikm, domainHeader, context, outputLength = length)
+                else -> throw IllegalArgumentException("KDF $kdf is not a one-stage KDF")
+            }
         } finally {
             domainHeader.secureZero()
         }
@@ -518,10 +617,11 @@ object Hpke {
         label: String,
         ikm: ByteArray
     ): ByteArray {
+        val hmacAlg = kdf.alg ?: throw IllegalArgumentException("KDF $kdf is not a two-stage HKDF")
         val labelBytes = label.encodeToByteArray()
         val labeledIkm = "HPKE-v1".encodeToByteArray() + suiteId + labelBytes + ikm
         return SecretKey(labeledIkm).use {
-            Hkdf.extract(kdf.alg, it, salt).use { prk -> prk.encoded }
+            Hkdf.extract(hmacAlg, it, salt).use { prk -> prk.encoded }
         }
     }
 
@@ -533,11 +633,12 @@ object Hpke {
         info: ByteArray,
         length: Int
     ): ByteArray {
+        val hmacAlg = kdf.alg ?: throw IllegalArgumentException("KDF $kdf is not a two-stage HKDF")
         val labelBytes = label.encodeToByteArray()
         val lengthBytes = buildByteString { appendInt16(length) }.toByteArray()
         val labeledInfo = lengthBytes + "HPKE-v1".encodeToByteArray() + suiteId + labelBytes + info
         return SecretKey(prk).use {
-            Hkdf.expand(kdf.alg, it, labeledInfo, length).use { okm -> okm.encoded }
+            Hkdf.expand(hmacAlg, it, labeledInfo, length).use { okm -> okm.encoded }
         }
     }
 
@@ -586,6 +687,12 @@ object Hpke {
             require(pskId != null) {
                 "psk is non-null but pskId is null"
             }
+            require(psk.isNotEmpty()) {
+                "psk must not be empty"
+            }
+            require(pskId.isNotEmpty()) {
+                "pskId must not be empty"
+            }
         }
         if (pskId != null) {
             require(psk != null) {
@@ -613,6 +720,12 @@ object Hpke {
             require(pskId != null) {
                 "psk is non-null but pskId is null"
             }
+            require(psk.isNotEmpty()) {
+                "psk must not be empty"
+            }
+            require(pskId.isNotEmpty()) {
+                "pskId must not be empty"
+            }
         }
         if (pskId != null) {
             require(psk != null) {
@@ -621,6 +734,56 @@ object Hpke {
         }
 
         val hpkeSuiteId = getHpkeSuiteId(cipherSuite)
+        if (cipherSuite.kdf.isOneStage) {
+            val pskBytes = psk ?: byteArrayOf()
+            val pskIdBytes = pskId ?: byteArrayOf()
+            require(pskBytes.size <= 65535) { "HPKE one-stage KDF psk exceeds 65535 bytes" }
+            require(sharedSecret.size <= 65535) { "HPKE one-stage KDF shared_secret exceeds 65535 bytes" }
+            require(pskIdBytes.size <= 65535) { "HPKE one-stage KDF psk_id exceeds 65535 bytes" }
+            require(info.size <= 65535) { "HPKE one-stage KDF info exceeds 65535 bytes" }
+            val secrets = buildByteString {
+                appendInt16(pskBytes.size)
+                append(pskBytes)
+                appendInt16(sharedSecret.size)
+                append(sharedSecret)
+            }.toByteArray()
+            val context = buildByteString {
+                append(mode.value.toByte())
+                appendInt16(pskIdBytes.size)
+                append(pskIdBytes)
+                appendInt16(info.size)
+                append(info)
+            }.toByteArray()
+            val nk = cipherSuite.aead.nk
+            val nn = cipherSuite.aead.nn
+            val nh = cipherSuite.kdf.nh
+            var derived: ByteArray? = null
+            var keyBytes: ByteArray? = null
+            return try {
+                derived = labeledDeriveOneStage(
+                    suiteId = hpkeSuiteId,
+                    kdf = cipherSuite.kdf,
+                    ikm = secrets,
+                    label = "secret",
+                    context = context,
+                    length = nk + nn + nh,
+                )
+                keyBytes = derived.copyOfRange(0, nk)
+                val key = SecretKey(keyBytes)
+                val baseNonce = derived.copyOfRange(nk, nk + nn)
+                val exporterSecret = derived.copyOfRange(nk + nn, nk + nn + nh)
+                HpkeContext(
+                    cipherSuite = cipherSuite,
+                    key = key,
+                    baseNonce = baseNonce,
+                    exporterSecret = exporterSecret,
+                )
+            } finally {
+                secrets.secureZero()
+                derived?.secureZero()
+                keyBytes?.secureZero()
+            }
+        }
         val pskIdHash = labeledExtract(
             suiteId = hpkeSuiteId,
             kdf = cipherSuite.kdf,
@@ -807,7 +970,7 @@ object Hpke {
         /**
          * Exports a secret.
          *
-         * This generates a secret according to Section 5.3 of RFC 9180.
+         * This generates a secret according to Section 5.3 of RFC 9180 and `draft-ietf-hpke-hpke-05`.
          *
          * @param context domain-specific context.
          * @param length length of the secret to generate.
@@ -816,14 +979,27 @@ object Hpke {
             context: ByteArray,
             length: Int,
         ): ByteArray {
-            return labeledExpand(
-                suiteId = getHpkeSuiteId(hpkeContext.cipherSuite),
-                kdf = hpkeContext.cipherSuite.kdf,
-                prk = hpkeContext.exporterSecret,
-                label = "sec",
-                info = context,
-                length = length
-            )
+            val kdf = hpkeContext.cipherSuite.kdf
+            val suiteId = getHpkeSuiteId(hpkeContext.cipherSuite)
+            return if (kdf.isOneStage) {
+                labeledDeriveOneStage(
+                    suiteId = suiteId,
+                    kdf = kdf,
+                    ikm = hpkeContext.exporterSecret,
+                    label = "sec",
+                    context = context,
+                    length = length,
+                )
+            } else {
+                labeledExpand(
+                    suiteId = suiteId,
+                    kdf = kdf,
+                    prk = hpkeContext.exporterSecret,
+                    label = "sec",
+                    info = context,
+                    length = length,
+                )
+            }
         }
     }
 
@@ -1109,7 +1285,7 @@ object Hpke {
         /**
          * Exports a secret.
          *
-         * This generates a secret according to Section 5.3 of RFC 9180.
+         * This generates a secret according to Section 5.3 of RFC 9180 and `draft-ietf-hpke-hpke-05`.
          *
          * @param context domain-specific context.
          * @param length length of the secret to generate.
@@ -1118,14 +1294,27 @@ object Hpke {
             context: ByteArray,
             length: Int,
         ): ByteArray {
-            return labeledExpand(
-                suiteId = getHpkeSuiteId(hpkeContext.cipherSuite),
-                kdf = hpkeContext.cipherSuite.kdf,
-                prk = hpkeContext.exporterSecret,
-                label = "sec",
-                info = context,
-                length = length
-            )
+            val kdf = hpkeContext.cipherSuite.kdf
+            val suiteId = getHpkeSuiteId(hpkeContext.cipherSuite)
+            return if (kdf.isOneStage) {
+                labeledDeriveOneStage(
+                    suiteId = suiteId,
+                    kdf = kdf,
+                    ikm = hpkeContext.exporterSecret,
+                    label = "sec",
+                    context = context,
+                    length = length,
+                )
+            } else {
+                labeledExpand(
+                    suiteId = suiteId,
+                    kdf = kdf,
+                    prk = hpkeContext.exporterSecret,
+                    label = "sec",
+                    info = context,
+                    length = length,
+                )
+            }
         }
     }
 

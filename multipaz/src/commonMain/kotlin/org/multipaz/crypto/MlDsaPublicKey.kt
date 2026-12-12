@@ -84,6 +84,16 @@ data class MlDsaPublicKey(
         )
     }
 
+    override suspend fun toJwkThumbprint(
+        digestAlgorithm: Algorithm,
+        alg: Algorithm,
+    ): ByteString {
+        require(alg == algorithm) {
+            "JWK algorithm $alg is not compatible with $algorithm"
+        }
+        return toJwkThumbprint(digestAlgorithm)
+    }
+
     /**
      * Encodes this public key as a DER-encoded SubjectPublicKeyInfo sequence.
      */

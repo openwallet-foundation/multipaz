@@ -3,14 +3,16 @@ package org.multipaz.crypto
 import kotlin.concurrent.Volatile
 
 /**
- * Pure-Kotlin implementation of NIST FIPS 202 SHA-3 (SHA3-256, SHA3-384, SHA3-512) and SHAKE256.
+ * Pure-Kotlin implementation of NIST FIPS 202 SHA-3 (SHA3-256, SHA3-384, SHA3-512) and SHAKE
+ * (SHAKE128, SHAKE256).
  *
  * Used as a fallback on platforms lacking native SHA-3 digest support (such as Android Conscrypt,
- * pre-iOS 26 CryptoKit, and WebCrypto) and for XOF operations (`SHAKE256`) in PQ/T hybrid KEM seed
- * expansion and HPKE `deriveKeyPair`.
+ * pre-iOS 26 CryptoKit, and WebCrypto) and for XOF operations (`SHAKE128`/`SHAKE256`) in PQ/T
+ * hybrid KEM seed expansion and HPKE one-stage KDF / `deriveKeyPair`.
  */
 internal object Sha3 {
 
+    private const val RATE_BYTES_128 = 168 // 1344 bits (SHAKE128)
     private const val RATE_BYTES_256 = 136 // 1088 bits (SHA3-256 and SHAKE256)
     private const val RATE_BYTES_384 = 104 // 832 bits (SHA3-384)
     private const val RATE_BYTES_512 = 72 // 576 bits (SHA3-512)
@@ -89,6 +91,19 @@ internal object Sha3 {
             domainSuffix = DOMAIN_SHA3,
             outputLength = SHA3_512_OUTPUT_BYTES,
         )
+
+    /**
+     * Computes [outputLength] bytes of FIPS 202 SHAKE128 output over the concatenated [chunks].
+     */
+    fun shake128(vararg chunks: ByteArray, outputLength: Int): ByteArray {
+        require(outputLength >= 0) { "outputLength must be non-negative, got $outputLength" }
+        return sponge(
+            chunks = chunks,
+            rateBytes = RATE_BYTES_128,
+            domainSuffix = DOMAIN_SHAKE,
+            outputLength = outputLength,
+        )
+    }
 
     /**
      * Computes [outputLength] bytes of FIPS 202 SHAKE256 output over the concatenated [chunks].
