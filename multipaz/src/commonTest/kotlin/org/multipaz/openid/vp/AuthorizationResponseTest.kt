@@ -394,6 +394,37 @@ class AuthorizationResponseTest {
             )
         }
 
+        // JOSE-HPKE JWEs must be rejected by OpenID4VP (which pins ECDH-ES) even when requireApv=false
+        val hpkeIntegratedJwe = JsonWebEncryption.encryptHpke(
+            claimsSet = AuthorizationResponse.Success(sampleVpToken(), state = "expected-s").toJson(),
+            recipientPublicKey = encPrivKey.publicKey,
+            alg = Algorithm.HPKE_0,
+            kid = "k1",
+        )
+        assertFailsWith<IllegalArgumentException> {
+            AuthorizationResponse.fromDirectPostParams(
+                params = mapOf("response" to hpkeIntegratedJwe),
+                authorizationRequest = encDpReq,
+                responseEncryptionKey = encKey,
+                requireApv = false,
+            )
+        }
+        val hpkeKeyEncJwe = JsonWebEncryption.encryptHpke(
+            claimsSet = AuthorizationResponse.Success(sampleVpToken(), state = "expected-s").toJson(),
+            recipientPublicKey = encPrivKey.publicKey,
+            alg = Algorithm.HPKE_0_KE,
+            encAlg = Algorithm.A128GCM,
+            kid = "k1",
+        )
+        assertFailsWith<IllegalArgumentException> {
+            AuthorizationResponse.fromDirectPostParams(
+                params = mapOf("response" to hpkeKeyEncJwe),
+                authorizationRequest = encDpReq,
+                responseEncryptionKey = encKey,
+                requireApv = false,
+            )
+        }
+
         // Encrypted payload containing nested 'response' is rejected for both DC API and direct_post
         val nestedResponseJwe = JsonWebEncryption.encrypt(
             claimsSet = buildJsonObject {
@@ -431,6 +462,22 @@ class AuthorizationResponseTest {
                 data = buildJsonObject { put("response", nestedResponseJwe) },
                 authorizationRequest = encDcReq,
                 responseEncryptionKey = encKey,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            AuthorizationResponse.fromDcApiData(
+                data = buildJsonObject { put("response", hpkeIntegratedJwe) },
+                authorizationRequest = encDcReq,
+                responseEncryptionKey = encKey,
+                requireApv = false,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            AuthorizationResponse.fromDcApiData(
+                data = buildJsonObject { put("response", hpkeKeyEncJwe) },
+                authorizationRequest = encDcReq,
+                responseEncryptionKey = encKey,
+                requireApv = false,
             )
         }
 

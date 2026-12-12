@@ -238,11 +238,12 @@ sealed class PrivateKey : AutoCloseable {
                     val algName = jwk["alg"]?.jsonPrimitive?.content
                         ?: throw IllegalArgumentException("Missing alg in AKP JWK")
                     val alg = Algorithm.fromJoseAlgorithmIdentifier(algName)
+                    val hpkeKemAlg = alg.hpkeCipherSuite?.kem?.kemAlgorithm
                     when {
                         alg.isHybridSigning -> HybridPrivateKey.fromJwk(jwk)
                         alg.isMlDsa -> MlDsaPrivateKey.fromJwk(jwk)
-                        alg.isMlKem -> MlKemPrivateKey.fromJwk(jwk)
-                        alg.isHybridKem -> HybridKemPrivateKey.fromJwk(jwk)
+                        alg.isMlKem || hpkeKemAlg?.isMlKem == true -> MlKemPrivateKey.fromJwk(jwk)
+                        alg.isHybridKem || hpkeKemAlg?.isHybridKem == true -> HybridKemPrivateKey.fromJwk(jwk)
                         else -> throw IllegalArgumentException("Unsupported AKP algorithm $algName")
                     }
                 }

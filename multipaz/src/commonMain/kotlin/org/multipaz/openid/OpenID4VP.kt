@@ -21,6 +21,7 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPublicKey
+import org.multipaz.crypto.PublicKey
 import org.multipaz.document.Document
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.TransactionUserInput
@@ -40,6 +41,8 @@ import org.multipaz.openid.vp.AuthorizationResponse
 import org.multipaz.openid.vp.VpToken
 import org.multipaz.openid.vp.buildAuthorizationRequest
 import org.multipaz.openid.vp.buildVpToken
+import org.multipaz.openid.vp.computeOpenID4VPDcApiHpkeSessionInfo
+import org.multipaz.openid.vp.computeOpenID4VPHpkeSessionInfo
 import org.multipaz.openid.vp.computeOpenID4VPSessionTranscript
 import org.multipaz.presentment.AuthenticationFailedException
 import org.multipaz.presentment.FaceNotMatchedException
@@ -137,18 +140,21 @@ object OpenID4VP {
      *   Defaults to [DEFAULT_REQUEST_OBJECT_AUDIENCE].
      * @param walletNonce optional `wallet_nonce` claim echoed in signed Request Objects returned
      *   in response to `request_uri_method=post`, or `null` to omit.
+     * @param responseEncryptionAlg optional JWE `alg` (`ECDH-ES` or a JOSE-HPKE algorithm) for
+     *   [responseEncryptionKey]; inferred from [clientMetadata] or defaults to [Algorithm.ECDH_ES]
+     *   for EC keys when `null`.
      * @return the OpenID4VP request.
      * @throws IllegalArgumentException if [responseUri], [origin], [expectedOrigins], [expiresIn],
      *   [audience], or [walletNonce] is invalid for [responseMode], if any entry in
      *   [verifierIdentities] has a null/blank `clientId` or uses a reserved origin prefix, or if
-     *   [responseEncryptionKey], [responseEncryptionKeyId], and [clientMetadata] are inconsistent
-     *   or unsupported.
+     *   [responseEncryptionKey], [responseEncryptionKeyId], [responseEncryptionAlg], and
+     *   [clientMetadata] are inconsistent or unsupported.
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
     suspend fun generateRequest(
         origin: String,
         nonce: String,
-        responseEncryptionKey: EcPublicKey?,
+        responseEncryptionKey: PublicKey?,
         verifierIdentities: List<VerifierIdentity>,
         responseMode: ResponseMode,
         responseUri: String?,
@@ -161,6 +167,7 @@ object OpenID4VP {
         expiresIn: Duration? = DEFAULT_REQUEST_OBJECT_EXPIRES_IN,
         audience: String? = DEFAULT_REQUEST_OBJECT_AUDIENCE,
         walletNonce: String? = null,
+        responseEncryptionAlg: Algorithm? = null,
     ): JsonObject {
         val authResponseMode = when (responseMode) {
             ResponseMode.DC_API -> if (responseEncryptionKey != null) {
@@ -184,6 +191,7 @@ object OpenID4VP {
             this.responseUri = responseUri
             this.state = state
             this.responseEncryptionKey = responseEncryptionKey
+            this.responseEncryptionAlg = responseEncryptionAlg
             this.responseEncryptionKeyId = responseEncryptionKeyId
             this.clientMetadata = clientMetadata
             this.expiresIn = expiresIn
@@ -312,7 +320,8 @@ object OpenID4VP {
             responseMode = actualResponseMode,
             reReaderPublicKey = encParams?.publicKey,
             reKid = encParams?.kid,
-            reEncAlg = encParams?.encAlgorithm ?: Algorithm.UNSET,
+            reAlg = encParams?.alg ?: Algorithm.UNSET,
+            reEncAlg = encParams?.encAlgorithm,
             onDocumentsInFocus = onDocumentsInFocus,
             random = random,
             jweCompressionLevel = jweCompressionLevel,
@@ -432,7 +441,8 @@ object OpenID4VP {
             responseMode = responseMode,
             reReaderPublicKey = encParams?.publicKey,
             reKid = encParams?.kid,
-            reEncAlg = encParams?.encAlgorithm ?: Algorithm.UNSET,
+            reAlg = encParams?.alg ?: Algorithm.UNSET,
+            reEncAlg = encParams?.encAlgorithm,
             onDocumentsInFocus = onDocumentsInFocus,
             random = random,
             jweCompressionLevel = jweCompressionLevel,
@@ -481,9 +491,10 @@ object OpenID4VP {
         rawRequestJson: JsonObject,
         validatedIdentities: List<OpenID4VPRequesterIdentity>,
         responseMode: ResponseMode,
-        reReaderPublicKey: EcPublicKey?,
+        reReaderPublicKey: PublicKey?,
         reKid: String?,
-        reEncAlg: Algorithm,
+        reAlg: Algorithm,
+        reEncAlg: Algorithm?,
         onDocumentsInFocus: (documents: List<Document>) -> Unit,
         random: Random,
         jweCompressionLevel: Int?,
@@ -570,6 +581,7 @@ object OpenID4VP {
                                 clientId = clientId,
                                 nonce = nonce,
                                 reReaderPublicKey = reReaderPublicKey,
+                                reAlg = reAlg.takeIf { it != Algorithm.UNSET },
                                 responseUri = responseUri,
                                 requestIsForZk = requestIsForZk,
                                 faceMatchedCredentials = faceMatchedCredentials,
@@ -603,14 +615,51 @@ object OpenID4VP {
         Logger.dJson(TAG, "vpToken", vpTokenEnvelopeJson)
 
         val response = if (reReaderPublicKey != null) {
-            authResponse.toEncryptedDcApiData(
-                recipientPublicKey = reReaderPublicKey,
-                encAlgorithm = reEncAlg,
-                nonce = nonce,
-                kid = reKid,
-                compressionLevel = jweCompressionLevel,
-                random = random,
-            )
+            if (reAlg.isJoseHpke) {
+                val sessionInfo = when (responseMode) {
+                    ResponseMode.DC_API -> computeOpenID4VPDcApiHpkeSessionInfo(
+                        origin = requireNotNull(origin) {
+                            "invalid_request: caller origin is required for dc_api.jwt JOSE-HPKE encryption"
+                        },
+                        nonce = nonce,
+                    )
+                    ResponseMode.DIRECT_POST -> computeOpenID4VPHpkeSessionInfo(
+                        clientId = requireNotNull(clientId) {
+                            "invalid_request: client_id is required for direct_post.jwt JOSE-HPKE encryption"
+                        },
+                        nonce = nonce,
+                        responseUri = requireNotNull(responseUri) {
+                            "invalid_request: response_uri is required for direct_post.jwt JOSE-HPKE encryption"
+                        },
+                    )
+                }
+                buildJsonObject {
+                    put(
+                        "response",
+                        authResponse.encrypt(
+                            recipientPublicKey = reReaderPublicKey,
+                            encAlgorithm = reEncAlg,
+                            nonce = nonce,
+                            kid = reKid,
+                            compressionLevel = jweCompressionLevel,
+                            random = random,
+                            alg = reAlg,
+                            sessionInfo = sessionInfo,
+                        )
+                    )
+                }
+            } else {
+                authResponse.toEncryptedDcApiData(
+                    recipientPublicKey = reReaderPublicKey,
+                    encAlgorithm = requireNotNull(reEncAlg) {
+                        "Missing JWE enc algorithm for ECDH-ES response encryption"
+                    },
+                    nonce = nonce,
+                    kid = reKid,
+                    compressionLevel = jweCompressionLevel,
+                    random = random,
+                )
+            }
         } else {
             vpTokenEnvelopeJson
         }
@@ -644,7 +693,8 @@ object OpenID4VP {
         origin: String?,
         clientId: String?,
         nonce: String,
-        reReaderPublicKey: EcPublicKey?,
+        reReaderPublicKey: PublicKey?,
+        reAlg: Algorithm?,
         responseUri: String?,
         requestIsForZk: Boolean,
         faceMatchedCredentials: List<Credential> = emptyList(),
@@ -688,6 +738,7 @@ object OpenID4VP {
                 nonce = nonce,
                 responseEncryptionKey = reReaderPublicKey,
                 responseUri = responseUri,
+                responseEncryptionAlg = reAlg,
             )
         )
         Logger.dCbor(TAG, "encodedSessionTranscript", encodedSessionTranscript)

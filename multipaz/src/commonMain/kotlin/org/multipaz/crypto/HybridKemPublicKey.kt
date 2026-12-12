@@ -100,9 +100,18 @@ class HybridKemPublicKey(
      * @param digestAlgorithm the hash algorithm to apply (for example [Algorithm.SHA256]).
      * @return the digest bytes of the canonical JWK thumbprint input.
      */
-    override suspend fun toJwkThumbprint(digestAlgorithm: Algorithm): ByteString {
-        val joseAlgId = algorithm.joseAlgorithmIdentifier
-            ?: throw IllegalStateException("No JOSE algorithm identifier for $algorithm")
+    override suspend fun toJwkThumbprint(digestAlgorithm: Algorithm): ByteString =
+        toJwkThumbprint(digestAlgorithm, algorithm)
+
+    override suspend fun toJwkThumbprint(
+        digestAlgorithm: Algorithm,
+        alg: Algorithm,
+    ): ByteString {
+        require(alg == algorithm || alg.hpkeCipherSuite?.kem?.kemAlgorithm == algorithm) {
+            "JWK algorithm $alg is not compatible with $algorithm"
+        }
+        val joseAlgId = alg.joseAlgorithmIdentifier
+            ?: throw IllegalArgumentException("No JOSE algorithm identifier for $alg")
         val json = """{"alg":"$joseAlgId","kty":"AKP","pub":"${encoded.toByteArray().toBase64Url()}"}"""
         return ByteString(Crypto.digest(digestAlgorithm, json.encodeToByteArray()))
     }
@@ -155,6 +164,10 @@ class HybridKemPublicKey(
         /**
          * Decodes a [HybridKemPublicKey] from an `AKP` JSON Web Key.
          *
+         * Accepts `AKP` JWKs carrying either a raw hybrid KEM `alg` (e.g. `"MLKEM768-P256"`) or
+         * a PQ/T hybrid JOSE-HPKE `alg` (`"HPKE-8"`, `"HPKE-8-KE"`, `"HPKE-9"`, `"HPKE-9-KE"`,
+         * `"HPKE-10"`, `"HPKE-10-KE"`).
+         *
          * @param jwk the JSON Web Key object.
          * @return the decoded [HybridKemPublicKey].
          * @throws IllegalArgumentException if [jwk] is malformed or not a hybrid KEM AKP key.
@@ -165,11 +178,16 @@ class HybridKemPublicKey(
             require(kty == "AKP") { "Key type must be AKP, got $kty" }
             val algStr = jwk["alg"]?.jsonPrimitive?.content
                 ?: throw IllegalArgumentException("Missing alg in JWK")
-            val algorithm = Algorithm.fromJoseAlgorithmIdentifier(algStr)
-            require(algorithm.isHybridKem) { "Not a hybrid KEM algorithm: $algStr" }
+            val parsedAlg = Algorithm.fromJoseAlgorithmIdentifier(algStr)
+            val resolvedAlg = when {
+                parsedAlg.isHybridKem -> parsedAlg
+                parsedAlg.isJoseHpke && parsedAlg.hpkeCipherSuite?.kem?.kemAlgorithm?.isHybridKem == true ->
+                    parsedAlg.hpkeCipherSuite!!.kem.kemAlgorithm!!
+                else -> throw IllegalArgumentException("Not a hybrid KEM algorithm: $algStr")
+            }
             val pubBase64 = jwk["pub"]?.jsonPrimitive?.content
                 ?: throw IllegalArgumentException("Missing pub in JWK")
-            return HybridKemPublicKey(algorithm, ByteString(pubBase64.fromBase64Url()))
+            return HybridKemPublicKey(resolvedAlg, ByteString(pubBase64.fromBase64Url()))
         }
 
         /**

@@ -478,9 +478,9 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                     badgeChip("mode=${result.responseModeWire}", "#1e3a8a", "#93c5fd")
                     if (result.wasEncrypted) {
                         if (result.jweDecrypted) {
-                            badgeChip("JWE Decrypted (${result.encryptionSummary ?: "ECDH-ES"})", "#064e3b", VerifierColors.EMERALD_400)
+                            badgeChip("JWE Decrypted (${result.encryptionSummary ?: "JWE"})", "#064e3b", VerifierColors.EMERALD_400)
                         } else {
-                            badgeChip("JWE Decryption Failed (${result.encryptionSummary ?: "ECDH-ES"})", "#7f1d1d", "#fecaca")
+                            badgeChip("JWE Decryption Failed (${result.encryptionSummary ?: "JWE"})", "#7f1d1d", "#fecaca")
                         }
                     } else {
                         badgeChip("Unencrypted Response", VerifierColors.SLATE_700, VerifierColors.SLATE_300)

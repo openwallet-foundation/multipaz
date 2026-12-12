@@ -1989,8 +1989,8 @@ class OpenID4VPClientMetadataTest {
         val uriSessionReq = session.find<VerificationSession.OpenID4VPUriSchemeRequest>()
         val dcKey = AsymmetricKey.AnonymousExplicit(dcSessionReq.responseEncryptionKey!!)
         val uriKey = AsymmetricKey.AnonymousExplicit(uriSessionReq.responseEncryptionKey!!)
-        val dcEncPubKey = dcSessionReq.responseEncryptionKey!!.publicKey
-        val uriEncPubKey = uriSessionReq.responseEncryptionKey!!.publicKey
+        val dcEncPubKey = dcSessionReq.responseEncryptionKey!!.publicKey as EcPublicKey
+        val uriEncPubKey = uriSessionReq.responseEncryptionKey!!.publicKey as EcPublicKey
         val reqClientMeta = OpenID4VPClientMetadata.fromJson(
             signedRequestClaims(Json.parseToJsonElement(dcSessionReq.openID4VPRequest).jsonObject)["client_metadata"]!!
                 .jsonObject
@@ -3244,7 +3244,7 @@ class OpenID4VPClientMetadataTest {
             responseEncryptionKeyId = "uri-enc-kid",
         )
         val uriSessionReq = uriSession.find<VerificationSession.OpenID4VPUriSchemeRequest>()
-        val uriEncPubKey = uriSessionReq.responseEncryptionKey!!.publicKey
+        val uriEncPubKey = uriSessionReq.responseEncryptionKey!!.publicKey as EcPublicKey
         val uriBaseClaims = signedRequestClaims(Json.parseToJsonElement(uriSessionReq.openID4VPRequest).jsonObject)
 
         suspend fun signUriRequestWithMeta(clientMeta: JsonObject): String {

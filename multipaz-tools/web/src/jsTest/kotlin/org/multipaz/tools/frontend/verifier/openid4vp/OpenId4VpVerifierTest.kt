@@ -5435,4 +5435,732 @@ class OpenId4VpVerifierTest {
             container.remove()
         }
     }
+
+    @Test
+    fun joseHpkeSelectionTemplateImportAndOmittedEncMetadata() = runTest {
+        val now = Clock.System.now()
+        val origin = "https://verifier.example"
+        val responseUri = "$origin/response"
+        val supportedAlgs = supportedOpenId4VpResponseEncryptionAlgs()
+        assertTrue(Algorithm.ECDH_ES in supportedAlgs)
+        assertTrue(Algorithm.HPKE_0 in supportedAlgs, "Expected HPKE-0 in supported algs: $supportedAlgs")
+        assertTrue(Algorithm.HPKE_0_KE in supportedAlgs, "Expected HPKE-0-KE in supported algs: $supportedAlgs")
+        assertTrue(formatOpenId4VpResponseEncryptionAlgLabel(Algorithm.HPKE_0).contains("HPKE-0"))
+        assertTrue(formatOpenId4VpResponseEncryptionAlgLabel(Algorithm.HPKE_0_KE).contains("Key Enc"))
+
+        val mdlQuery = OpenId4VpCredentialQueryDraft(
+            id = "mdl",
+            format = OpenId4VpCredentialFormat.MSO_MDOC,
+            docType = DrivingLicense.MDL_DOCTYPE,
+            claims = listOf(OpenId4VpClaimDraft("given_name", listOf(DrivingLicense.MDL_NAMESPACE, "given_name"))),
+        )
+
+        // 1. Integrated HPKE omits encrypted_response_enc_values_supported per OpenID4VP 1.1 §5.1
+        val hpkeIntegratedKey = createOpenId4VpEncryptionPrivateKey(Algorithm.HPKE_0)
+        val hpkeKeKey = createOpenId4VpEncryptionPrivateKey(Algorithm.HPKE_0_KE)
+        val ecdhKey = createOpenId4VpEncryptionPrivateKey(Algorithm.ECDH_ES, EcCurve.P256)
+        try {
+            val integratedDraft = OpenId4VpRequestDraft(
+                credentials = listOf(mdlQuery),
+                transportMode = OpenId4VpTransportMode.W3C_DC_API,
+                authMode = OpenId4VpRequestAuthMode.UNSIGNED,
+                encryptResponse = true,
+                responseEncryptionKeys = listOf(
+                    OpenId4VpResponseEncryptionKeyDraft(
+                        id = "k1",
+                        curve = EcCurve.P256,
+                        kid = "hpke-int-1",
+                        alg = Algorithm.HPKE_0,
+                    )
+                ),
+            )
+            assertTrue(allOpenId4VpKeysAreHpkeIntegrated(integratedDraft.responseEncryptionKeys))
+            assertTrue(anyOpenId4VpKeyIsHpke(integratedDraft.responseEncryptionKeys))
+            assertTrue(matchesOpenId4VpEncryptionKeySpec(hpkeIntegratedKey, integratedDraft.responseEncryptionKeys.single()))
+
+            val integratedReq = buildOpenId4VpAuthorizationRequest(
+                draft = integratedDraft,
+                dcqlQuery = draftToDcqlQuery(integratedDraft),
+                nonce = "nonce-hpke-int",
+                state = null,
+                origin = origin,
+                responseUri = null,
+                responseEncryptionKeys = listOf(
+                    OpenId4VpResponseEncryptionKeyMaterial(
+                        publicKey = hpkeIntegratedKey.publicKey,
+                        kid = "hpke-int-1",
+                        alg = Algorithm.HPKE_0,
+                    )
+                ),
+                signerIdentities = emptyList(),
+                creationTime = now,
+            )
+            assertNull(
+                integratedReq.clientMetadata?.encryptedResponseEncValuesSupported,
+                "HPKE Integrated request must omit encrypted_response_enc_values_supported",
+            )
+            assertEquals("HPKE-0", integratedReq.clientMetadata?.jwks?.single()?.get("alg")?.jsonPrimitive?.content)
+
+            // 2. Key Encryption HPKE retains encrypted_response_enc_values_supported
+            val keDraft = integratedDraft.copy(
+                responseEncryptionKeys = listOf(
+                    OpenId4VpResponseEncryptionKeyDraft(
+                        id = "k1",
+                        curve = EcCurve.P256,
+                        kid = "hpke-ke-1",
+                        alg = Algorithm.HPKE_0_KE,
+                    )
+                ),
+            )
+            assertFalse(allOpenId4VpKeysAreHpkeIntegrated(keDraft.responseEncryptionKeys))
+            val keReq = buildOpenId4VpAuthorizationRequest(
+                draft = keDraft,
+                dcqlQuery = draftToDcqlQuery(keDraft),
+                nonce = "nonce-hpke-ke",
+                state = null,
+                origin = origin,
+                responseUri = null,
+                responseEncryptionKeys = listOf(
+                    OpenId4VpResponseEncryptionKeyMaterial(
+                        publicKey = hpkeKeKey.publicKey,
+                        kid = "hpke-ke-1",
+                        alg = Algorithm.HPKE_0_KE,
+                    )
+                ),
+                signerIdentities = emptyList(),
+                creationTime = now,
+            )
+            assertNotNull(keReq.clientMetadata?.encryptedResponseEncValuesSupported)
+            assertEquals("HPKE-0-KE", keReq.clientMetadata?.jwks?.single()?.get("alg")?.jsonPrimitive?.content)
+
+            // 3. Mixed ECDH-ES + HPKE-0 retains encrypted_response_enc_values_supported
+            val mixedDraft = integratedDraft.copy(
+                responseEncryptionKeys = listOf(
+                    OpenId4VpResponseEncryptionKeyDraft("k1", EcCurve.P256, "hpke-int-1", Algorithm.HPKE_0),
+                    OpenId4VpResponseEncryptionKeyDraft("k2", EcCurve.P256, "ecdh-1", Algorithm.ECDH_ES),
+                ),
+            )
+            val mixedReq = buildOpenId4VpAuthorizationRequest(
+                draft = mixedDraft,
+                dcqlQuery = draftToDcqlQuery(mixedDraft),
+                nonce = "nonce-hpke-mixed",
+                state = null,
+                origin = origin,
+                responseUri = null,
+                responseEncryptionKeys = listOf(
+                    OpenId4VpResponseEncryptionKeyMaterial(hpkeIntegratedKey.publicKey, "hpke-int-1", Algorithm.HPKE_0),
+                    OpenId4VpResponseEncryptionKeyMaterial(ecdhKey.publicKey, "ecdh-1", Algorithm.ECDH_ES),
+                ),
+                signerIdentities = emptyList(),
+                creationTime = now,
+            )
+            assertNotNull(mixedReq.clientMetadata?.encryptedResponseEncValuesSupported)
+
+            // 4. Import OpenID4VP request with HPKE + ECDH-ES jwks preserves algs & kids
+            val imported = importOpenId4VpInputToDraft(mixedReq.toJsonString())
+            assertEquals(2, imported.responseEncryptionKeys.size)
+            assertEquals(Algorithm.HPKE_0, imported.responseEncryptionKeys[0].alg)
+            assertEquals("hpke-int-1", imported.responseEncryptionKeys[0].kid)
+            assertEquals(Algorithm.ECDH_ES, imported.responseEncryptionKeys[1].alg)
+            assertEquals("ecdh-1", imported.responseEncryptionKeys[1].kid)
+
+            // 5. #template= round-trip preserves HPKE algs (including PQ/PQT if supported) & legacy fallback
+            val templateKeys = buildList {
+                add(OpenId4VpResponseEncryptionKeyDraft("k1", EcCurve.P256, "hpke-0", Algorithm.HPKE_0))
+                add(OpenId4VpResponseEncryptionKeyDraft("k2", EcCurve.P256, "hpke-0-ke", Algorithm.HPKE_0_KE))
+                if (Algorithm.HPKE_8 in supportedAlgs) {
+                    add(OpenId4VpResponseEncryptionKeyDraft("k3", EcCurve.P256, "hpke-8", Algorithm.HPKE_8))
+                }
+                if (Algorithm.HPKE_12 in supportedAlgs) {
+                    add(OpenId4VpResponseEncryptionKeyDraft("k4", EcCurve.P256, "hpke-12", Algorithm.HPKE_12))
+                }
+            }
+            val encodedTemplate = encodeOpenId4VpTemplateToBase64Url(
+                integratedDraft.copy(
+                    transportMode = OpenId4VpTransportMode.URI_SCHEME,
+                    responseEncryptionKeys = templateKeys,
+                )
+            )
+            val decodedTemplate = decodeOpenId4VpTemplateFromBase64Url(encodedTemplate)
+            assertEquals(templateKeys.map { it.alg }, decodedTemplate.responseEncryptionKeys.map { it.alg })
+            assertEquals(templateKeys.map { it.kid }, decodedTemplate.responseEncryptionKeys.map { it.kid })
+
+            // Legacy v1 template without "alg" defaults to ECDH-ES
+            val legacyJson = buildJsonObject {
+                put("v", 1)
+                putJsonArray("credentials") {}
+                put("encryptResponse", true)
+                putJsonArray("responseEncryptionKeys") {
+                    addJsonObject {
+                        put("curve", "P256")
+                        put("kid", "legacy-1")
+                    }
+                }
+            }
+            val legacyDecoded = decodeOpenId4VpTemplateFromBase64Url(
+                Json.encodeToString(JsonObject.serializer(), legacyJson).encodeToByteArray().toBase64Url()
+            )
+            assertEquals(Algorithm.ECDH_ES, legacyDecoded.responseEncryptionKeys.single().alg)
+            assertEquals("legacy-1", legacyDecoded.responseEncryptionKeys.single().kid)
+        } finally {
+            hpkeIntegratedKey.close()
+            hpkeKeKey.close()
+            ecdhKey.close()
+        }
+    }
+
+    @Test
+    fun joseHpkeDcApiAndDirectPostVerificationRoundTripsAndNegatives() = runTest {
+        val now = Clock.System.now()
+        val origin = "https://verifier.example"
+        val responseUri = "$origin/api/openid4vp/s/hpke/response"
+        val fix = createFixture()
+        val signer = generateSelfSignedReaderKey(
+            id = "hpke-signer",
+            label = "HPKE Test Verifier",
+            algorithm = Algorithm.ESP256,
+            subjectCn = "verifier.example",
+            autoRotate = false,
+            dnsName = "verifier.example",
+        )
+        val verifierIdentity = VerifierIdentity(
+            key = AsymmetricKey.X509CertifiedExplicit(signer.certChain, signer.privateKey, signer.algorithm),
+            clientId = "x509_san_dns:verifier.example",
+        )
+        val mdlQuery = OpenId4VpCredentialQueryDraft(
+            id = "mdl",
+            format = OpenId4VpCredentialFormat.MSO_MDOC,
+            docType = DrivingLicense.MDL_DOCTYPE,
+            claims = listOf(OpenId4VpClaimDraft("given_name", listOf(DrivingLicense.MDL_NAMESPACE, "given_name"))),
+        )
+
+        val supportedAlgs = supportedOpenId4VpResponseEncryptionAlgs()
+        val algsToTest = buildList {
+            add(Algorithm.HPKE_0)
+            add(Algorithm.HPKE_0_KE)
+            if (Algorithm.HPKE_8 in supportedAlgs) add(Algorithm.HPKE_8)
+            if (Algorithm.HPKE_12 in supportedAlgs) add(Algorithm.HPKE_12)
+            if (Algorithm.HPKE_8_KE in supportedAlgs) add(Algorithm.HPKE_8_KE)
+        }
+
+        try {
+            for (alg in algsToTest) {
+                val encPriv = createOpenId4VpEncryptionPrivateKey(alg)
+                val kid = "kid-${alg.joseAlgorithmIdentifier}"
+                try {
+                    // --- DC API (dc_api.jwt) ---
+                    val dcDraft = OpenId4VpRequestDraft(
+                        credentials = listOf(mdlQuery),
+                        transportMode = OpenId4VpTransportMode.W3C_DC_API,
+                        authMode = OpenId4VpRequestAuthMode.UNSIGNED,
+                        encryptResponse = true,
+                        responseEncryptionKeys = listOf(
+                            OpenId4VpResponseEncryptionKeyDraft("k1", EcCurve.P256, kid, alg)
+                        ),
+                    )
+                    val dcReq = buildOpenId4VpAuthorizationRequest(
+                        draft = dcDraft,
+                        dcqlQuery = draftToDcqlQuery(dcDraft),
+                        nonce = "dc-nonce-${alg.name}",
+                        state = null,
+                        origin = origin,
+                        responseUri = null,
+                        responseEncryptionKeys = listOf(
+                            OpenId4VpResponseEncryptionKeyMaterial(encPriv.publicKey, kid, alg)
+                        ),
+                        signerIdentities = emptyList(),
+                        creationTime = now,
+                    )
+                    val dcTranscript = dcReq.computeSessionTranscript(origin = origin)
+                    val dcDevResp = buildDeviceResponse(sessionTranscript = dcTranscript, status = DeviceResponse.STATUS_OK) {
+                        addDocument(
+                            credential = fix.mdlCred,
+                            requestedClaims = listOf(
+                                MdocRequestedClaim(
+                                    docType = DrivingLicense.MDL_DOCTYPE,
+                                    namespaceName = DrivingLicense.MDL_NAMESPACE,
+                                    dataElementName = "given_name",
+                                    intentToRetain = false,
+                                )
+                            ),
+                        )
+                    }
+                    val dcApiData = AuthorizationResponse.Success(
+                        vpToken = buildVpToken { addDeviceResponse("mdl", dcDevResp) },
+                        state = null,
+                    ).toEncryptedDcApiData(authorizationRequest = dcReq, origin = origin)
+
+                    val dcVerified = verifyOpenId4VpDcApiResponse(
+                        protocol = dcReq.dcApiProtocol,
+                        responseData = dcApiData,
+                        authorizationRequest = dcReq,
+                        origin = origin,
+                        responseEncryptionKeys = listOf(OpenId4VpSessionEncryptionKey("k1", kid, encPriv, alg)),
+                        requireApv = true,
+                        trustManager = fix.trustManager,
+                        documentTypeRepository = fix.docTypeRepo,
+                        atTime = now,
+                    )
+                    assertEquals(OpenId4VpVerificationStatus.VERIFIED, dcVerified.status, "DC API $alg: ${dcVerified.errorMessage}")
+                    assertTrue(dcVerified.wasEncrypted)
+                    assertTrue(dcVerified.jweDecrypted)
+                    assertNull(dcVerified.apvVerified, "JOSE-HPKE uses session_info rather than ECDH-ES apv")
+                    assertTrue(
+                        dcVerified.encryptionSummary.orEmpty().contains("alg=${alg.joseAlgorithmIdentifier}"),
+                        "Unexpected summary: ${dcVerified.encryptionSummary}",
+                    )
+                    if (alg.isJoseHpkeIntegrated) {
+                        assertTrue(dcVerified.encryptionSummary.orEmpty().contains("HPKE Integrated"))
+                    }
+
+                    // Wrong origin must fail HPKE session_info AEAD authentication
+                    val wrongOriginRes = verifyOpenId4VpDcApiResponse(
+                        protocol = dcReq.dcApiProtocol,
+                        responseData = dcApiData,
+                        authorizationRequest = dcReq,
+                        origin = "https://attacker.example",
+                        responseEncryptionKeys = listOf(OpenId4VpSessionEncryptionKey("k1", kid, encPriv, alg)),
+                        requireApv = true,
+                        trustManager = fix.trustManager,
+                        documentTypeRepository = fix.docTypeRepo,
+                        atTime = now,
+                    )
+                    assertEquals(OpenId4VpVerificationStatus.FAILED, wrongOriginRes.status)
+                    assertFalse(wrongOriginRes.jweDecrypted)
+
+                    // --- URI Scheme (direct_post.jwt) ---
+                    val dpDraft = OpenId4VpRequestDraft(
+                        credentials = listOf(mdlQuery),
+                        transportMode = OpenId4VpTransportMode.URI_SCHEME,
+                        authMode = OpenId4VpRequestAuthMode.SIGNED,
+                        encryptResponse = true,
+                        includeState = true,
+                        responseEncryptionKeys = listOf(
+                            OpenId4VpResponseEncryptionKeyDraft("k1", EcCurve.P256, kid, alg)
+                        ),
+                    )
+                    val dpReq = buildOpenId4VpAuthorizationRequest(
+                        draft = dpDraft,
+                        dcqlQuery = draftToDcqlQuery(dpDraft),
+                        nonce = "dp-nonce-${alg.name}",
+                        state = "dp-state-${alg.name}",
+                        origin = origin,
+                        responseUri = responseUri,
+                        responseEncryptionKeys = listOf(
+                            OpenId4VpResponseEncryptionKeyMaterial(encPriv.publicKey, kid, alg)
+                        ),
+                        signerIdentities = listOf(verifierIdentity),
+                        creationTime = now,
+                    )
+                    val dpTranscript = dpReq.computeSessionTranscript()
+                    val dpDevResp = buildDeviceResponse(sessionTranscript = dpTranscript, status = DeviceResponse.STATUS_OK) {
+                        addDocument(
+                            credential = fix.mdlCred,
+                            requestedClaims = listOf(
+                                MdocRequestedClaim(
+                                    docType = DrivingLicense.MDL_DOCTYPE,
+                                    namespaceName = DrivingLicense.MDL_NAMESPACE,
+                                    dataElementName = "given_name",
+                                    intentToRetain = false,
+                                )
+                            ),
+                        )
+                    }
+                    val dpParams = AuthorizationResponse.Success(
+                        vpToken = buildVpToken { addDeviceResponse("mdl", dpDevResp) },
+                        state = dpReq.state,
+                    ).toEncryptedDirectPostParams(authorizationRequest = dpReq)
+
+                    val dpVerified = verifyOpenId4VpDirectPostResponse(
+                        params = dpParams,
+                        authorizationRequest = dpReq,
+                        responseEncryptionKeys = listOf(OpenId4VpSessionEncryptionKey("k1", kid, encPriv, alg)),
+                        requireApv = true,
+                        trustManager = fix.trustManager,
+                        documentTypeRepository = fix.docTypeRepo,
+                        atTime = now,
+                    )
+                    assertEquals(OpenId4VpVerificationStatus.VERIFIED, dpVerified.status, "Direct Post $alg: ${dpVerified.errorMessage}")
+                    assertTrue(dpVerified.jweDecrypted)
+                    assertEquals(true, dpVerified.stateVerified)
+                    assertNull(dpVerified.apvVerified)
+                } finally {
+                    encPriv.close()
+                }
+            }
+
+            // Multi-key keyless jwks mixing ECDH-ES + HPKE-0 + HPKE-0-KE selects by alg
+            val kEcdh = createOpenId4VpEncryptionPrivateKey(Algorithm.ECDH_ES, EcCurve.P256)
+            val kHpkeInt = createOpenId4VpEncryptionPrivateKey(Algorithm.HPKE_0)
+            val kHpkeKe = createOpenId4VpEncryptionPrivateKey(Algorithm.HPKE_0_KE)
+            try {
+                val multiDraft = OpenId4VpRequestDraft(
+                    credentials = listOf(mdlQuery),
+                    transportMode = OpenId4VpTransportMode.W3C_DC_API,
+                    authMode = OpenId4VpRequestAuthMode.UNSIGNED,
+                    encryptResponse = true,
+                    responseEncryptionKeys = listOf(
+                        OpenId4VpResponseEncryptionKeyDraft("k1", EcCurve.P256, "", Algorithm.ECDH_ES),
+                        OpenId4VpResponseEncryptionKeyDraft("k2", EcCurve.P256, "", Algorithm.HPKE_0),
+                        OpenId4VpResponseEncryptionKeyDraft("k3", EcCurve.P256, "", Algorithm.HPKE_0_KE),
+                    ),
+                )
+                val multiReq = buildOpenId4VpAuthorizationRequest(
+                    draft = multiDraft,
+                    dcqlQuery = draftToDcqlQuery(multiDraft),
+                    nonce = "nonce-multi-hpke",
+                    state = null,
+                    origin = origin,
+                    responseUri = null,
+                    responseEncryptionKeys = listOf(
+                        OpenId4VpResponseEncryptionKeyMaterial(kEcdh.publicKey, null, Algorithm.ECDH_ES),
+                        OpenId4VpResponseEncryptionKeyMaterial(kHpkeInt.publicKey, null, Algorithm.HPKE_0),
+                        OpenId4VpResponseEncryptionKeyMaterial(kHpkeKe.publicKey, null, Algorithm.HPKE_0_KE),
+                    ),
+                    signerIdentities = emptyList(),
+                    creationTime = now,
+                )
+                val transcriptForHpkeKe = multiReq.computeSessionTranscript(
+                    origin = origin,
+                    responseEncryptionKey = kHpkeKe.publicKey,
+                    responseEncryptionAlg = Algorithm.HPKE_0_KE,
+                )
+                val devResp = buildDeviceResponse(sessionTranscript = transcriptForHpkeKe, status = DeviceResponse.STATUS_OK) {
+                    addDocument(
+                        credential = fix.mdlCred,
+                        requestedClaims = listOf(
+                            MdocRequestedClaim(
+                                docType = DrivingLicense.MDL_DOCTYPE,
+                                namespaceName = DrivingLicense.MDL_NAMESPACE,
+                                dataElementName = "given_name",
+                                intentToRetain = false,
+                            )
+                        ),
+                    )
+                }
+                val hpkeKeData = AuthorizationResponse.Success(
+                    vpToken = buildVpToken { addDeviceResponse("mdl", devResp) },
+                    state = null,
+                ).toEncryptedDcApiData(
+                    recipientPublicKey = kHpkeKe.publicKey,
+                    encAlgorithm = Algorithm.A256GCM,
+                    nonce = multiReq.nonce,
+                    kid = null,
+                    alg = Algorithm.HPKE_0_KE,
+                    origin = origin,
+                )
+                val multiSessionKeys = listOf(
+                    OpenId4VpSessionEncryptionKey("k1", null, kEcdh, Algorithm.ECDH_ES),
+                    OpenId4VpSessionEncryptionKey("k2", null, kHpkeInt, Algorithm.HPKE_0),
+                    OpenId4VpSessionEncryptionKey("k3", null, kHpkeKe, Algorithm.HPKE_0_KE),
+                )
+                val multiRes = verifyOpenId4VpDcApiResponse(
+                    protocol = multiReq.dcApiProtocol,
+                    responseData = hpkeKeData,
+                    authorizationRequest = multiReq,
+                    origin = origin,
+                    responseEncryptionKeys = multiSessionKeys,
+                    requireApv = true,
+                    trustManager = fix.trustManager,
+                    documentTypeRepository = fix.docTypeRepo,
+                    atTime = now,
+                )
+                assertEquals(OpenId4VpVerificationStatus.VERIFIED, multiRes.status, multiRes.errorMessage)
+                assertTrue(multiRes.encryptionSummary.orEmpty().contains("alg=HPKE-0-KE"))
+
+                // Cross-algorithm substitution: ECDH-ES JWE sent to a key advertised as HPKE-0 must fail
+                val crossAlgJwe = AuthorizationResponse.Success(
+                    vpToken = buildVpToken { addDeviceResponse("mdl", devResp) },
+                    state = null,
+                ).toEncryptedDcApiData(
+                    recipientPublicKey = kHpkeInt.publicKey,
+                    encAlgorithm = Algorithm.A256GCM,
+                    nonce = multiReq.nonce,
+                    kid = null,
+                    alg = Algorithm.ECDH_ES,
+                )
+                val crossAlgFail = verifyOpenId4VpDcApiResponse(
+                    protocol = multiReq.dcApiProtocol,
+                    responseData = crossAlgJwe,
+                    authorizationRequest = multiReq,
+                    origin = origin,
+                    responseEncryptionKeys = listOf(OpenId4VpSessionEncryptionKey("k2", null, kHpkeInt, Algorithm.HPKE_0)),
+                    requireApv = false,
+                    trustManager = fix.trustManager,
+                    documentTypeRepository = fix.docTypeRepo,
+                    atTime = now,
+                )
+                assertEquals(OpenId4VpVerificationStatus.FAILED, crossAlgFail.status)
+                assertFalse(crossAlgFail.jweDecrypted)
+
+                // (a) DC API selectedAlg pinning when clientMetadata omits jwks:
+                //     ECDH-ES JWE MUST be rejected when session key is pinned to HPKE-0,
+                //     while valid HPKE-0 JWE succeeds.
+                val noJwksDcReq = AuthorizationRequest.fromJson(
+                    buildJsonObject {
+                        put("response_type", "vp_token")
+                        put("response_mode", "dc_api.jwt")
+                        put("nonce", "nonce-no-jwks-pin")
+                        put("dcql_query", draftToDcqlQuery(multiDraft).toJson())
+                    }
+                )
+                val noJwksTranscript = noJwksDcReq.computeSessionTranscript(
+                    origin = origin,
+                    responseEncryptionKey = kHpkeInt.publicKey,
+                    responseEncryptionAlg = Algorithm.HPKE_0,
+                )
+                val noJwksDevResp = buildDeviceResponse(sessionTranscript = noJwksTranscript, status = DeviceResponse.STATUS_OK) {
+                    addDocument(
+                        credential = fix.mdlCred,
+                        requestedClaims = listOf(
+                            MdocRequestedClaim(
+                                docType = DrivingLicense.MDL_DOCTYPE,
+                                namespaceName = DrivingLicense.MDL_NAMESPACE,
+                                dataElementName = "given_name",
+                                intentToRetain = false,
+                            )
+                        ),
+                    )
+                }
+                val noJwksEcdhDowngrade = AuthorizationResponse.Success(
+                    vpToken = buildVpToken { addDeviceResponse("mdl", noJwksDevResp) },
+                    state = null,
+                ).toEncryptedDcApiData(
+                    recipientPublicKey = kHpkeInt.publicKey,
+                    encAlgorithm = Algorithm.A128GCM,
+                    nonce = noJwksDcReq.nonce,
+                    kid = "pin-1",
+                    alg = Algorithm.ECDH_ES,
+                )
+                val noJwksDowngradeFail = verifyOpenId4VpDcApiResponse(
+                    protocol = noJwksDcReq.dcApiProtocol,
+                    responseData = noJwksEcdhDowngrade,
+                    authorizationRequest = noJwksDcReq,
+                    origin = origin,
+                    responseEncryptionKeys = listOf(
+                        OpenId4VpSessionEncryptionKey("k-pin", "pin-1", kHpkeInt, Algorithm.HPKE_0)
+                    ),
+                    requireApv = false,
+                    trustManager = fix.trustManager,
+                    documentTypeRepository = fix.docTypeRepo,
+                    atTime = now,
+                )
+                assertEquals(OpenId4VpVerificationStatus.FAILED, noJwksDowngradeFail.status)
+                assertFalse(noJwksDowngradeFail.jweDecrypted)
+
+                val noJwksValidHpke = AuthorizationResponse.Success(
+                    vpToken = buildVpToken { addDeviceResponse("mdl", noJwksDevResp) },
+                    state = null,
+                ).toEncryptedDcApiData(
+                    recipientPublicKey = kHpkeInt.publicKey,
+                    encAlgorithm = null,
+                    nonce = noJwksDcReq.nonce,
+                    kid = "pin-1",
+                    alg = Algorithm.HPKE_0,
+                    origin = origin,
+                )
+                val noJwksValidRes = verifyOpenId4VpDcApiResponse(
+                    protocol = noJwksDcReq.dcApiProtocol,
+                    responseData = noJwksValidHpke,
+                    authorizationRequest = noJwksDcReq,
+                    origin = origin,
+                    responseEncryptionKeys = listOf(
+                        OpenId4VpSessionEncryptionKey("k-pin", "pin-1", kHpkeInt, Algorithm.HPKE_0)
+                    ),
+                    requireApv = true,
+                    trustManager = fix.trustManager,
+                    documentTypeRepository = fix.docTypeRepo,
+                    atTime = now,
+                )
+                assertEquals(OpenId4VpVerificationStatus.VERIFIED, noJwksValidRes.status, noJwksValidRes.errorMessage)
+                assertTrue(noJwksValidRes.jweDecrypted)
+                assertNull(noJwksValidRes.apvVerified)
+
+                // (b) Candidate whose cand.alg conflicts with clientMetadata.jwks MUST NOT be
+                //     silently rewritten to ECDH-ES (both DC API and Direct Post).
+                val ecdhAdvertisedDraft = OpenId4VpRequestDraft(
+                    credentials = listOf(mdlQuery),
+                    transportMode = OpenId4VpTransportMode.W3C_DC_API,
+                    authMode = OpenId4VpRequestAuthMode.UNSIGNED,
+                    encryptResponse = true,
+                    responseEncryptionKeys = listOf(
+                        OpenId4VpResponseEncryptionKeyDraft("k1", EcCurve.P256, "conflict-kid", Algorithm.ECDH_ES)
+                    ),
+                )
+                val ecdhAdvertisedReq = buildOpenId4VpAuthorizationRequest(
+                    draft = ecdhAdvertisedDraft,
+                    dcqlQuery = draftToDcqlQuery(ecdhAdvertisedDraft),
+                    nonce = "nonce-alg-conflict",
+                    state = null,
+                    origin = origin,
+                    responseUri = null,
+                    responseEncryptionKeys = listOf(
+                        OpenId4VpResponseEncryptionKeyMaterial(kEcdh.publicKey, "conflict-kid", Algorithm.ECDH_ES)
+                    ),
+                    signerIdentities = emptyList(),
+                    creationTime = now,
+                )
+                val ecdhValidPayload = AuthorizationResponse.Success(
+                    vpToken = buildVpToken { addDeviceResponse("mdl", devResp) },
+                    state = null,
+                ).toEncryptedDcApiData(authorizationRequest = ecdhAdvertisedReq)
+                val conflictingCandDcFail = verifyOpenId4VpDcApiResponse(
+                    protocol = ecdhAdvertisedReq.dcApiProtocol,
+                    responseData = ecdhValidPayload,
+                    authorizationRequest = ecdhAdvertisedReq,
+                    origin = origin,
+                    responseEncryptionKeys = listOf(
+                        OpenId4VpSessionEncryptionKey("k1", "conflict-kid", kEcdh, Algorithm.HPKE_0)
+                    ),
+                    requireApv = false,
+                    trustManager = fix.trustManager,
+                    documentTypeRepository = fix.docTypeRepo,
+                    atTime = now,
+                )
+                assertEquals(OpenId4VpVerificationStatus.FAILED, conflictingCandDcFail.status)
+                assertFalse(conflictingCandDcFail.jweDecrypted)
+
+                val dpConflictDraft = ecdhAdvertisedDraft.copy(
+                    transportMode = OpenId4VpTransportMode.URI_SCHEME,
+                    authMode = OpenId4VpRequestAuthMode.SIGNED,
+                    includeState = false,
+                )
+                val dpConflictReq = buildOpenId4VpAuthorizationRequest(
+                    draft = dpConflictDraft,
+                    dcqlQuery = draftToDcqlQuery(dpConflictDraft),
+                    nonce = "nonce-dp-conflict",
+                    state = null,
+                    origin = origin,
+                    responseUri = responseUri,
+                    responseEncryptionKeys = listOf(
+                        OpenId4VpResponseEncryptionKeyMaterial(kEcdh.publicKey, "conflict-kid", Algorithm.ECDH_ES)
+                    ),
+                    signerIdentities = listOf(verifierIdentity),
+                    creationTime = now,
+                )
+                val dpEcdhParams = AuthorizationResponse.Success(
+                    vpToken = buildVpToken { addDeviceResponse("mdl", devResp) },
+                    state = null,
+                ).toEncryptedDirectPostParams(authorizationRequest = dpConflictReq)
+                val conflictingCandDpFail = verifyOpenId4VpDirectPostResponse(
+                    params = dpEcdhParams,
+                    authorizationRequest = dpConflictReq,
+                    responseEncryptionKeys = listOf(
+                        OpenId4VpSessionEncryptionKey("k1", "conflict-kid", kEcdh, Algorithm.HPKE_0)
+                    ),
+                    requireApv = false,
+                    trustManager = fix.trustManager,
+                    documentTypeRepository = fix.docTypeRepo,
+                    atTime = now,
+                )
+                assertEquals(OpenId4VpVerificationStatus.FAILED, conflictingCandDpFail.status)
+                assertFalse(conflictingCandDpFail.jweDecrypted)
+            } finally {
+                kEcdh.close()
+                kHpkeInt.close()
+                kHpkeKe.close()
+            }
+        } finally {
+            signer.privateKey.close()
+        }
+    }
+
+    @Test
+    fun joseHpkePreviewPanelUiSelection() = runTest {
+        suspend fun awaitBrowserTick(ms: Int = 50) {
+            Promise<Unit> { resolve, _ ->
+                window.setTimeout({ resolve(Unit) }, ms)
+            }.await()
+        }
+        val container = document.createElement("div")
+        document.body!!.appendChild(container)
+        val root = createRoot(container.unsafeCast<Element>())
+        var latestDraft = OpenId4VpRequestDraft()
+
+        val harness = FC<Props> {
+            var currentDraft by useState { OpenId4VpRequestDraft() }
+            OpenId4VpPreviewPanel {
+                this.draft = currentDraft
+                this.onChangeDraft = { next ->
+                    latestDraft = next
+                    currentDraft = next
+                }
+                this.previewRequest = null
+                this.previewTranscriptHex = ""
+                this.previewError = ""
+                this.dcApiAvailable = false
+                this.isInvoking = false
+                this.invokeError = ""
+                this.onInvokeDcApi = {}
+                this.onStartUriScheme = {}
+                this.onShareShortLink = {}
+                this.onOpenTrustedIssuers = {}
+                this.onVerifyManualResponse = {}
+            }
+        }
+
+        try {
+            root.render(harness.create())
+            repeat(20) {
+                awaitBrowserTick(40)
+                if (container.querySelector("select[title='JWE response encryption algorithm (alg)']") != null) {
+                    return@repeat
+                }
+            }
+            val algSelect = container.querySelector("select[title='JWE response encryption algorithm (alg)']")
+                as? org.w3c.dom.HTMLSelectElement
+            assertNotNull(algSelect, "Expected JWE response encryption algorithm selector")
+            assertNotNull(
+                container.querySelector("select[title='ECDH-ES elliptic curve']"),
+                "Expected curve selector when ECDH-ES is selected",
+            )
+
+            // Switch to HPKE-0 (Integrated Encryption)
+            val selDyn: dynamic = algSelect
+            val hpke0Value = "HPKE-0"
+            js(
+                "var d = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value');" +
+                    "d.set.call(selDyn, hpke0Value);" +
+                    "selDyn.dispatchEvent(new Event('change', { bubbles: true }));"
+            )
+            repeat(20) {
+                awaitBrowserTick(40)
+                if (latestDraft.responseEncryptionKeys.firstOrNull()?.alg == Algorithm.HPKE_0) return@repeat
+            }
+            assertEquals(Algorithm.HPKE_0, latestDraft.responseEncryptionKeys.single().alg)
+            assertNull(
+                container.querySelector("select[title='ECDH-ES elliptic curve']"),
+                "Curve selector should be hidden for JOSE-HPKE",
+            )
+            val textAfterHpke0 = container.textContent.orEmpty()
+            assertTrue(textAfterHpke0.contains("Integrated"), "Expected Integrated badge: $textAfterHpke0")
+            assertTrue(textAfterHpke0.contains("session_info"), "Expected session_info note: $textAfterHpke0")
+            assertTrue(
+                textAfterHpke0.contains("enc: omitted (HPKE Integrated)"),
+                "Expected omitted enc summary for HPKE Integrated: $textAfterHpke0",
+            )
+
+            // Switch to HPKE-0-KE (Key Encryption)
+            val hpke0KeValue = "HPKE-0-KE"
+            js(
+                "var d = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value');" +
+                    "d.set.call(selDyn, hpke0KeValue);" +
+                    "selDyn.dispatchEvent(new Event('change', { bubbles: true }));"
+            )
+            repeat(20) {
+                awaitBrowserTick(40)
+                if (latestDraft.responseEncryptionKeys.firstOrNull()?.alg == Algorithm.HPKE_0_KE) return@repeat
+            }
+            assertEquals(Algorithm.HPKE_0_KE, latestDraft.responseEncryptionKeys.single().alg)
+            val textAfterKe = container.textContent.orEmpty()
+            assertTrue(textAfterKe.contains("Key Enc"), "Expected Key Enc badge: $textAfterKe")
+            assertFalse(
+                textAfterKe.contains("enc: omitted (HPKE Integrated)"),
+                "HPKE Key Encryption must not show omitted enc summary",
+            )
+        } finally {
+            root.unmount()
+            container.remove()
+        }
+    }
 }

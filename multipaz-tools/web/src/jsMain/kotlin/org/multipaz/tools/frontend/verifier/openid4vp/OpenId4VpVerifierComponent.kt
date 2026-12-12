@@ -361,13 +361,18 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
                     for (spec in draft.responseEncryptionKeys) {
                         val cleanKid = spec.kid.trim().takeIf { it.isNotEmpty() }
                         val reused = existingMap[spec.id]
-                        val entry = if (reused != null && reused.privateKey.curve == spec.curve) {
+                        val entry = if (
+                            reused != null &&
+                            reused.alg == spec.alg &&
+                            matchesOpenId4VpEncryptionKeySpec(reused.privateKey, spec)
+                        ) {
                             reused.copy(kid = cleanKid)
                         } else {
                             OpenId4VpSessionEncryptionKey(
                                 specId = spec.id,
                                 kid = cleanKid,
-                                privateKey = Crypto.createEcPrivateKey(spec.curve),
+                                privateKey = createOpenId4VpEncryptionPrivateKey(spec.alg, spec.curve),
+                                alg = spec.alg,
                             ).also { newlyCreatedEncKeys += it }
                         }
                         nextMap[spec.id] = entry
@@ -478,6 +483,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
                         OpenId4VpResponseEncryptionKeyMaterial(
                             publicKey = key.privateKey.publicKey,
                             kid = key.kid,
+                            alg = key.alg,
                         )
                     },
                     signerIdentities = resolvedIdentities,
@@ -568,7 +574,8 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
                     encKeys += OpenId4VpSessionEncryptionKey(
                         specId = spec.id,
                         kid = spec.kid.trim().takeIf { it.isNotEmpty() },
-                        privateKey = Crypto.createEcPrivateKey(spec.curve),
+                        privateKey = createOpenId4VpEncryptionPrivateKey(spec.alg, spec.curve),
+                        alg = spec.alg,
                     )
                 }
             }
@@ -641,6 +648,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
                     OpenId4VpResponseEncryptionKeyMaterial(
                         publicKey = key.privateKey.publicKey,
                         kid = key.kid,
+                        alg = key.alg,
                     )
                 },
                 signerIdentities = resolvedIdentities,
