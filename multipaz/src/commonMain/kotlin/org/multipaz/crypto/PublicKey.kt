@@ -58,6 +58,27 @@ sealed class PublicKey {
     abstract suspend fun toJwkThumbprint(digestAlgorithm: Algorithm): ByteString
 
     /**
+     * Gets the JSON Web Key Thumbprint for this key when represented as a JWK carrying [alg] as
+     * its `alg` parameter.
+     *
+     * For `AKP` keys (such as ML-KEM, ML-DSA, and PQ/T hybrid keys per RFC 9964 Section 3.2 and
+     * `draft-ietf-jose-hpke-pq-pqt`), [alg] is validated for compatibility with this key and
+     * included in the canonical thumbprint input (`{"alg":...,"kty":"AKP","pub":...}`). For
+     * `EC`, `OKP`, and `RSA` keys, RFC 7638 omits `alg` from the canonical thumbprint, so [alg]
+     * is ignored and this delegates directly to [toJwkThumbprint].
+     *
+     * @param digestAlgorithm the digest algorithm to use for creating the thumbprint.
+     * @param alg the JWK `alg` parameter associated with this key.
+     * @return the digest bytes of the canonical JWK thumbprint input.
+     * @throws IllegalArgumentException if this is an `AKP` key and [alg] is not compatible with
+     *   its key type.
+     */
+    open suspend fun toJwkThumbprint(
+        digestAlgorithm: Algorithm,
+        alg: Algorithm,
+    ): ByteString = toJwkThumbprint(digestAlgorithm)
+
+    /**
      * Serializes this public key as a CBOR [DataItem] encoding a COSE_Key.
      *
      * @return the [DataItem] representation.
@@ -182,11 +203,12 @@ sealed class PublicKey {
                     val algName = jwk["alg"]?.jsonPrimitive?.content
                         ?: throw IllegalArgumentException("Missing alg in AKP JWK")
                     val alg = Algorithm.fromJoseAlgorithmIdentifier(algName)
+                    val hpkeKemAlg = alg.hpkeCipherSuite?.kem?.kemAlgorithm
                     when {
                         alg.isHybridSigning -> HybridPublicKey.fromJwk(jwk)
                         alg.isMlDsa -> MlDsaPublicKey.fromJwk(jwk)
-                        alg.isMlKem -> MlKemPublicKey.fromJwk(jwk)
-                        alg.isHybridKem -> HybridKemPublicKey.fromJwk(jwk)
+                        alg.isMlKem || hpkeKemAlg?.isMlKem == true -> MlKemPublicKey.fromJwk(jwk)
+                        alg.isHybridKem || hpkeKemAlg?.isHybridKem == true -> HybridKemPublicKey.fromJwk(jwk)
                         else -> throw IllegalArgumentException("Unsupported AKP algorithm $algName")
                     }
                 }

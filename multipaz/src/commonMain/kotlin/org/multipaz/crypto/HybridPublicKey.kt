@@ -134,6 +134,16 @@ class HybridPublicKey(
         return ByteString(Crypto.digest(digestAlgorithm, json.encodeToByteArray()))
     }
 
+    override suspend fun toJwkThumbprint(
+        digestAlgorithm: Algorithm,
+        alg: Algorithm,
+    ): ByteString {
+        require(alg == algorithm) {
+            "JWK algorithm $alg is not compatible with $algorithm"
+        }
+        return toJwkThumbprint(digestAlgorithm)
+    }
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other == null || this::class != other::class) return false

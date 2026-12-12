@@ -69,9 +69,20 @@ data class MlKemPublicKey(
             }
         }
 
-    override suspend fun toJwkThumbprint(digestAlgorithm: Algorithm): ByteString {
+    override suspend fun toJwkThumbprint(digestAlgorithm: Algorithm): ByteString =
+        toJwkThumbprint(digestAlgorithm, algorithm)
+
+    override suspend fun toJwkThumbprint(
+        digestAlgorithm: Algorithm,
+        alg: Algorithm,
+    ): ByteString {
+        require(alg == algorithm || alg.hpkeCipherSuite?.kem?.kemAlgorithm == algorithm) {
+            "JWK algorithm $alg is not compatible with $algorithm"
+        }
+        val joseAlgId = alg.joseAlgorithmIdentifier
+            ?: throw IllegalArgumentException("Algorithm $alg has no JOSE algorithm identifier")
         val jsonStr = buildJsonObject {
-            put("alg", algorithm.joseAlgorithmIdentifier!!)
+            put("alg", joseAlgId)
             put("kty", "AKP")
             put("pub", encoded.toByteArray().toBase64Url())
         }.toString()
@@ -169,16 +180,25 @@ data class MlKemPublicKey(
 
         /**
          * Decodes a [MlKemPublicKey] from a JSON Web Key.
+         *
+         * Accepts `AKP` JWKs carrying either a raw ML-KEM `alg` (e.g. `"ML-KEM-768"`) or a pure
+         * post-quantum JOSE-HPKE `alg` (`"HPKE-12"`, `"HPKE-12-KE"`, `"HPKE-13"`, `"HPKE-13-KE"`).
          */
         fun fromJwk(jwk: JsonObject): MlKemPublicKey {
             val kty = jwk["kty"]?.jsonPrimitive?.content
             require(kty == "AKP") { "Expected kty to be AKP, got $kty" }
             val algStr = jwk["alg"]?.jsonPrimitive?.content
                 ?: throw IllegalArgumentException("Missing alg in JWK")
-            val algorithm = Algorithm.fromJoseAlgorithmIdentifier(algStr)
+            val parsedAlg = Algorithm.fromJoseAlgorithmIdentifier(algStr)
+            val resolvedAlg = when {
+                parsedAlg.isMlKem -> parsedAlg
+                parsedAlg.isJoseHpke && parsedAlg.hpkeCipherSuite?.kem?.kemAlgorithm?.isMlKem == true ->
+                    parsedAlg.hpkeCipherSuite!!.kem.kemAlgorithm!!
+                else -> throw IllegalArgumentException("Not an ML-KEM algorithm: $algStr")
+            }
             val pubBase64 = jwk["pub"]?.jsonPrimitive?.content
                 ?: throw IllegalArgumentException("Missing pub in JWK")
-            return MlKemPublicKey(algorithm, ByteString(pubBase64.fromBase64Url()))
+            return MlKemPublicKey(resolvedAlg, ByteString(pubBase64.fromBase64Url()))
         }
 
         /**

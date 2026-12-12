@@ -848,6 +848,7 @@ sealed class AuthorizationResponse {
                 expectedKid = clientMetadata?.findKidForKey(responseEncryptionKey.publicKey),
                 expectedApv = expectedNonce?.encodeToByteString(),
                 requireApv = requireApv,
+                allowedAlgAlgorithms = setOf(Algorithm.ECDH_ES),
             )
             val responseState = parseOptionalStateFromJson(
                 obj = decrypted,

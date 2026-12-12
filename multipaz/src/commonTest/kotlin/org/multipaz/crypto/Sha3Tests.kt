@@ -253,6 +253,59 @@ class Sha3Tests {
     }
 
     @Test
+    fun testShake128KnownAnswers() {
+        val cases = listOf(
+            Triple(
+                "",
+                32,
+                "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26"
+            ),
+            Triple(
+                "616263",
+                32,
+                "5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc8"
+            ),
+            Triple(
+                "616263",
+                64,
+                "5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc8" +
+                "44c50af32acd3f2cdd066568706f509bc1bdde58295dae3f891a9a0fca578378"
+            ),
+            Triple(
+                "616263",
+                200,
+                "5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc8" +
+                "44c50af32acd3f2cdd066568706f509bc1bdde58295dae3f891a9a0fca578378" +
+                "9a41f8611214ce612394df286a62d1a2252aa94db9c538956c717dc2bed4f232" +
+                "a0294c857c730aa16067ac1062f1201fb0d377cfb9cde4c63599b27f3462bba4" +
+                "a0ed296c801f9ff7f57302bb3076ee145f97a32ae68e76ab66c48d51675bd49a" +
+                "cc29082f5647584e6aa01b3f5af057805f973ff8ecb8b226ac32ada6f01c1fcd" +
+                "4818cb006aa5b4cd"
+            ),
+            Triple(
+                "00".repeat(168),
+                32,
+                "7c00ff4748870cb26da4dc078aff74477ab153fa1191c7b636fea6c01ecc1fab"
+            ),
+            Triple(
+                ByteArray(200) { ((it * 7 + 3) and 0xff).toByte() }.toHex(),
+                256,
+                "243a1de243bd9dce318a217d75b1b026985c06b5de480fc6236143b663f7fe2ce" +
+                "7e2f263c0b48a559e2500fba0fdc1ede9672bcc20a59771142bab360420c3a98" +
+                "bdfc1161a7d3a68b18c80025180c5c80c357977cd0b0da656a04d3e12ef4e5ca" +
+                "8b0c6a3731eecfadbf38e41de588e52b0f956140b159345a11a711ab04101fa3" +
+                "1428825d95b3026a949462953ef8bd80415e4ef6bc87372b9008865a209b4e6a" +
+                "3770cae7d475eb8ca3197b292f47cad2c378af9b209df0ec4b304044e23b028b" +
+                "58cb43fc02bdfaa8a9b2133bf27f1a0ff5f9d5238663eba2be0e922280caf63e" +
+                "eb22ceacb65d9130a82481017f24865b59ea9dba8e7cddc009ce07e33eff689"
+            ),
+        )
+        for ((inputHex, outLen, expectedHex) in cases) {
+            assertEquals(expectedHex, Sha3.shake128(inputHex.fromHex(), outputLength = outLen).toHex())
+        }
+    }
+
+    @Test
     fun testMultiChunkAndEdgeLengths() {
         val part1 = ByteArray(100) { (it * 7 + 1).toByte() }
         val part2 = ByteArray(36) { (it * 13 + 5).toByte() }
@@ -262,9 +315,17 @@ class Sha3Tests {
         assertContentEquals(Sha3.sha3_384(combined), Sha3.sha3_384(part1, part2, part3))
         assertContentEquals(Sha3.sha3_512(combined), Sha3.sha3_512(part1, part2, part3))
         assertContentEquals(
+            Sha3.shake128(combined, outputLength = 200),
+            Sha3.shake128(part1, part2, part3, outputLength = 200)
+        )
+        assertContentEquals(
             Sha3.shake256(combined, outputLength = 200),
             Sha3.shake256(part1, part2, part3, outputLength = 200)
         )
+        assertEquals(0, Sha3.shake128(part1, outputLength = 0).size)
+        assertFailsWith<IllegalArgumentException> {
+            Sha3.shake128(part1, outputLength = -1)
+        }
         assertEquals(0, Sha3.shake256(part1, outputLength = 0).size)
         assertFailsWith<IllegalArgumentException> {
             Sha3.shake256(part1, outputLength = -1)

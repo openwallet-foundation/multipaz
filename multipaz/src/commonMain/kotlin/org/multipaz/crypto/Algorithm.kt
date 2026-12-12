@@ -177,6 +177,10 @@ enum class Algorithm(
         description = "RSASSA-PSS using SHA-512 and MGF1 with SHA-512",
         isSigning = true, hashAlgorithm = SHA512),
 
+    /** JWE key agreement with Elliptic Curve Diffie-Hellman Ephemeral Static (RFC 7518 Section 4.6). */
+    ECDH_ES(joseAlgorithmIdentifier = "ECDH-ES",
+        description = "ECDH-ES"),
+
     // Fully-specified algorithms start here, see also
     //  https://datatracker.ietf.org/doc/draft-ietf-jose-fully-specified-algorithms/
     //
@@ -416,6 +420,174 @@ enum class Algorithm(
     MLKEM768_X25519(coseAlgorithmIdentifier = null, joseAlgorithmIdentifier = "MLKEM768-X25519",
         fullySpecified = true, description = "MLKEM768-X25519 (X-Wing)", isKeyEncapsulation = true),
 
+    /**
+     * JWE Integrated Encryption with HPKE using DHKEM(P-256, HKDF-SHA256), HKDF-SHA256,
+     * and AES-128-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 1).
+     */
+    HPKE_0(joseAlgorithmIdentifier = "HPKE-0", fullySpecified = true,
+        description = "HPKE-0 (DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-128-GCM)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using DHKEM(P-384, HKDF-SHA384), HKDF-SHA384,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 1).
+     */
+    HPKE_1(joseAlgorithmIdentifier = "HPKE-1", fullySpecified = true,
+        description = "HPKE-1 (DHKEM(P-384, HKDF-SHA384), HKDF-SHA384, AES-256-GCM)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using DHKEM(P-521, HKDF-SHA512), HKDF-SHA512,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 1).
+     */
+    HPKE_2(joseAlgorithmIdentifier = "HPKE-2", fullySpecified = true,
+        description = "HPKE-2 (DHKEM(P-521, HKDF-SHA512), HKDF-SHA512, AES-256-GCM)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using DHKEM(X25519, HKDF-SHA256), HKDF-SHA256,
+     * and AES-128-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 1).
+     */
+    HPKE_3(joseAlgorithmIdentifier = "HPKE-3", fullySpecified = true,
+        description = "HPKE-3 (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using DHKEM(X25519, HKDF-SHA256), HKDF-SHA256,
+     * and ChaCha20Poly1305 (`draft-ietf-jose-hpke-encrypt-22` Table 1).
+     */
+    HPKE_4(joseAlgorithmIdentifier = "HPKE-4", fullySpecified = true,
+        description = "HPKE-4 (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20Poly1305)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using DHKEM(X448, HKDF-SHA512), HKDF-SHA512,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 1).
+     */
+    HPKE_5(joseAlgorithmIdentifier = "HPKE-5", fullySpecified = true,
+        description = "HPKE-5 (DHKEM(X448, HKDF-SHA512), HKDF-SHA512, AES-256-GCM)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using DHKEM(X448, HKDF-SHA512), HKDF-SHA512,
+     * and ChaCha20Poly1305 (`draft-ietf-jose-hpke-encrypt-22` Table 1).
+     */
+    HPKE_6(joseAlgorithmIdentifier = "HPKE-6", fullySpecified = true,
+        description = "HPKE-6 (DHKEM(X448, HKDF-SHA512), HKDF-SHA512, ChaCha20Poly1305)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using DHKEM(P-256, HKDF-SHA256), HKDF-SHA256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 1).
+     */
+    HPKE_7(joseAlgorithmIdentifier = "HPKE-7", fullySpecified = true,
+        description = "HPKE-7 (DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM)"),
+
+    /**
+     * JWE Key Encryption with HPKE using DHKEM(P-256, HKDF-SHA256), HKDF-SHA256,
+     * and AES-128-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 2).
+     */
+    HPKE_0_KE(joseAlgorithmIdentifier = "HPKE-0-KE", fullySpecified = true,
+        description = "HPKE-0-KE (DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-128-GCM)"),
+
+    /**
+     * JWE Key Encryption with HPKE using DHKEM(P-384, HKDF-SHA384), HKDF-SHA384,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 2).
+     */
+    HPKE_1_KE(joseAlgorithmIdentifier = "HPKE-1-KE", fullySpecified = true,
+        description = "HPKE-1-KE (DHKEM(P-384, HKDF-SHA384), HKDF-SHA384, AES-256-GCM)"),
+
+    /**
+     * JWE Key Encryption with HPKE using DHKEM(P-521, HKDF-SHA512), HKDF-SHA512,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 2).
+     */
+    HPKE_2_KE(joseAlgorithmIdentifier = "HPKE-2-KE", fullySpecified = true,
+        description = "HPKE-2-KE (DHKEM(P-521, HKDF-SHA512), HKDF-SHA512, AES-256-GCM)"),
+
+    /**
+     * JWE Key Encryption with HPKE using DHKEM(X25519, HKDF-SHA256), HKDF-SHA256,
+     * and AES-128-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 2).
+     */
+    HPKE_3_KE(joseAlgorithmIdentifier = "HPKE-3-KE", fullySpecified = true,
+        description = "HPKE-3-KE (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM)"),
+
+    /**
+     * JWE Key Encryption with HPKE using DHKEM(X448, HKDF-SHA512), HKDF-SHA512,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 2).
+     */
+    HPKE_5_KE(joseAlgorithmIdentifier = "HPKE-5-KE", fullySpecified = true,
+        description = "HPKE-5-KE (DHKEM(X448, HKDF-SHA512), HKDF-SHA512, AES-256-GCM)"),
+
+    /**
+     * JWE Key Encryption with HPKE using DHKEM(P-256, HKDF-SHA256), HKDF-SHA256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-encrypt-22` Table 2).
+     */
+    HPKE_7_KE(joseAlgorithmIdentifier = "HPKE-7-KE", fullySpecified = true,
+        description = "HPKE-7-KE (DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using MLKEM768-P256, SHAKE256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-pq-pqt-02` Table 1).
+     */
+    HPKE_8(joseAlgorithmIdentifier = "HPKE-8", fullySpecified = true,
+        description = "HPKE-8 (MLKEM768-P256, SHAKE256, AES-256-GCM)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using MLKEM768-X25519, SHAKE256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-pq-pqt-02` Table 1).
+     */
+    HPKE_9(joseAlgorithmIdentifier = "HPKE-9", fullySpecified = true,
+        description = "HPKE-9 (MLKEM768-X25519, SHAKE256, AES-256-GCM)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using MLKEM1024-P384, SHAKE256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-pq-pqt-02` Table 1).
+     */
+    HPKE_10(joseAlgorithmIdentifier = "HPKE-10", fullySpecified = true,
+        description = "HPKE-10 (MLKEM1024-P384, SHAKE256, AES-256-GCM)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using ML-KEM-768, SHAKE256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-pq-pqt-02` Table 2).
+     */
+    HPKE_12(joseAlgorithmIdentifier = "HPKE-12", fullySpecified = true,
+        description = "HPKE-12 (ML-KEM-768, SHAKE256, AES-256-GCM)"),
+
+    /**
+     * JWE Integrated Encryption with HPKE using ML-KEM-1024, SHAKE256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-pq-pqt-02` Table 2).
+     */
+    HPKE_13(joseAlgorithmIdentifier = "HPKE-13", fullySpecified = true,
+        description = "HPKE-13 (ML-KEM-1024, SHAKE256, AES-256-GCM)"),
+
+    /**
+     * JWE Key Encryption with HPKE using MLKEM768-P256, SHAKE256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-pq-pqt-02` Table 3).
+     */
+    HPKE_8_KE(joseAlgorithmIdentifier = "HPKE-8-KE", fullySpecified = true,
+        description = "HPKE-8-KE (MLKEM768-P256, SHAKE256, AES-256-GCM)"),
+
+    /**
+     * JWE Key Encryption with HPKE using MLKEM768-X25519, SHAKE256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-pq-pqt-02` Table 3).
+     */
+    HPKE_9_KE(joseAlgorithmIdentifier = "HPKE-9-KE", fullySpecified = true,
+        description = "HPKE-9-KE (MLKEM768-X25519, SHAKE256, AES-256-GCM)"),
+
+    /**
+     * JWE Key Encryption with HPKE using MLKEM1024-P384, SHAKE256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-pq-pqt-02` Table 3).
+     */
+    HPKE_10_KE(joseAlgorithmIdentifier = "HPKE-10-KE", fullySpecified = true,
+        description = "HPKE-10-KE (MLKEM1024-P384, SHAKE256, AES-256-GCM)"),
+
+    /**
+     * JWE Key Encryption with HPKE using ML-KEM-768, SHAKE256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-pq-pqt-02` Table 4).
+     */
+    HPKE_12_KE(joseAlgorithmIdentifier = "HPKE-12-KE", fullySpecified = true,
+        description = "HPKE-12-KE (ML-KEM-768, SHAKE256, AES-256-GCM)"),
+
+    /**
+     * JWE Key Encryption with HPKE using ML-KEM-1024, SHAKE256,
+     * and AES-256-GCM (`draft-ietf-jose-hpke-pq-pqt-02` Table 4).
+     */
+    HPKE_13_KE(joseAlgorithmIdentifier = "HPKE-13-KE", fullySpecified = true,
+        description = "HPKE-13-KE (ML-KEM-1024, SHAKE256, AES-256-GCM)"),
+
     ;
 
     /** Whether this is an ML-DSA post-quantum signature algorithm. */
@@ -448,6 +620,65 @@ enum class Algorithm(
         get() = when (this) {
             MLKEM768_P256, MLKEM1024_P384, MLKEM768_X25519 -> true
             else -> false
+        }
+
+    /**
+     * Whether this is a JOSE-HPKE Integrated Encryption algorithm
+     * (`draft-ietf-jose-hpke-encrypt-22` Table 1 or `draft-ietf-jose-hpke-pq-pqt-02` Tables 1-2).
+     */
+    val isJoseHpkeIntegrated: Boolean
+        get() = when (this) {
+            HPKE_0, HPKE_1, HPKE_2, HPKE_3, HPKE_4, HPKE_5, HPKE_6, HPKE_7,
+            HPKE_8, HPKE_9, HPKE_10, HPKE_12, HPKE_13 -> true
+            else -> false
+        }
+
+    /**
+     * Whether this is a JOSE-HPKE Key Encryption algorithm
+     * (`draft-ietf-jose-hpke-encrypt-22` Table 2 or `draft-ietf-jose-hpke-pq-pqt-02` Tables 3-4).
+     */
+    val isJoseHpkeKeyEncryption: Boolean
+        get() = when (this) {
+            HPKE_0_KE, HPKE_1_KE, HPKE_2_KE, HPKE_3_KE, HPKE_5_KE, HPKE_7_KE,
+            HPKE_8_KE, HPKE_9_KE, HPKE_10_KE, HPKE_12_KE, HPKE_13_KE -> true
+            else -> false
+        }
+
+    /** Whether this is a JOSE-HPKE algorithm (Integrated Encryption or Key Encryption). */
+    val isJoseHpke: Boolean
+        get() = isJoseHpkeIntegrated || isJoseHpkeKeyEncryption
+
+    /**
+     * Whether this is a quantum-resistant (pure PQ or PQ/T hybrid) JOSE-HPKE algorithm
+     * (`draft-ietf-jose-hpke-pq-pqt-02`).
+     */
+    val isJoseHpkeQuantumResistant: Boolean
+        get() = when (this) {
+            HPKE_8, HPKE_9, HPKE_10, HPKE_12, HPKE_13,
+            HPKE_8_KE, HPKE_9_KE, HPKE_10_KE, HPKE_12_KE, HPKE_13_KE -> true
+            else -> false
+        }
+
+    /**
+     * The underlying [Hpke.CipherSuite] for a JOSE-HPKE algorithm, or `null` if this algorithm
+     * is not a JOSE-HPKE algorithm.
+     */
+    val hpkeCipherSuite: Hpke.CipherSuite?
+        get() = when (this) {
+            HPKE_0, HPKE_0_KE -> Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM
+            HPKE_1, HPKE_1_KE -> Hpke.CipherSuite.DHKEM_P384_HKDF_SHA384_HKDF_SHA384_AES_256_GCM
+            HPKE_2, HPKE_2_KE -> Hpke.CipherSuite.DHKEM_P521_HKDF_SHA512_HKDF_SHA512_AES_256_GCM
+            HPKE_3, HPKE_3_KE -> Hpke.CipherSuite.DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_128_GCM
+            HPKE_4 -> Hpke.CipherSuite.DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_CHACHA20_POLY1305
+            HPKE_5, HPKE_5_KE -> Hpke.CipherSuite.DHKEM_X448_HKDF_SHA512_HKDF_SHA512_AES_256_GCM
+            HPKE_6 -> Hpke.CipherSuite.DHKEM_X448_HKDF_SHA512_HKDF_SHA512_CHACHA20_POLY1305
+            HPKE_7, HPKE_7_KE -> Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_256_GCM
+            HPKE_8, HPKE_8_KE -> Hpke.CipherSuite.MLKEM768_P256_SHAKE256_AES_256_GCM
+            HPKE_9, HPKE_9_KE -> Hpke.CipherSuite.MLKEM768_X25519_SHAKE256_AES_256_GCM
+            HPKE_10, HPKE_10_KE -> Hpke.CipherSuite.MLKEM1024_P384_SHAKE256_AES_256_GCM
+            HPKE_12, HPKE_12_KE -> Hpke.CipherSuite.ML_KEM_768_SHAKE256_AES_256_GCM
+            HPKE_13, HPKE_13_KE -> Hpke.CipherSuite.ML_KEM_1024_SHAKE256_AES_256_GCM
+            else -> null
         }
 
     companion object {

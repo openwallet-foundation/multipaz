@@ -1038,6 +1038,331 @@ class HpkePqTests {
                     ),
                 ),
             ),
+// A.11
+            HpkePqVector(
+                kem = Hpke.Kem.MLKEM768_P256,
+                kdf = Hpke.Kdf.SHAKE128,
+                aead = Hpke.Aead.AES_256_GCM,
+                infoHex = "3466363436353230366636653230363132303437373236353633363936313665" +
+                    "3230353537323665",
+                ikmEHex = "67840d6911546d7784d58166c17a43c7a19c5866cc6db1b0c61f509ba0315927" +
+                    "e87cee3ed5836432af0ff3721e87baacf57de68411ba96b8d53d0bc6bf44abc2" +
+                    "8d6daab4b0c2452f8a8e25ba5d28bc734191c29a686c65d852c941dac3764cb4" +
+                    "4b7cdeecab2398339831370b9c3b2354e52385f93b09a46a6cb7fe80d94edf12" +
+                    "f8ba4906884c5e007212edc9a26837a1d6a5e8b18f41453cfd88d2ddbba6e1be",
+                ikmRHex = "2a881bc073b87cca19d9ef6992ae689d4c58b047c274b40784ec291734d7697f",
+                skRmHex = "66273a348484a1872c621b19cf037e6f8190c80ea79938d51d78cbd88be4403e",
+                pkRmHex = "2383c65847b054307438b3bfe68397875609e43b1a57d46573dc4c2992c457e3" +
+                    "648d2b5413636988a33922f7022505b29183c5862625a8d3bd820714cbab89f9" +
+                    "c1197c52748d011de275a7522cca2b866669c9930c84bac3ebb0a59662391b43" +
+                    "7d312eb786662d19cb80444f352a75189aa693a2b13abab836c8b43eaba003d6" +
+                    "88c70c9721f044cbd43e9cf49a508709775878c0438728daa8fa671da91bc978" +
+                    "fb3a2110110c317155211457651392a7cfb2b45b4ce21aa31b9903c389967170" +
+                    "f586065073a8688abd37298c829998c05054f9484ebf356bd90b1212880a27f4" +
+                    "31277a15605bc85b6c97475b34e4b875bbc6b77799324520c0137510383ac02d" +
+                    "48515ed01af7cc1265a4acd6c3baa3a50b0f325fbf0644e28811fef2822e01b5" +
+                    "364906a7b99c152790c5099ff136989cfb6f04425622e15c107b329b49119c78" +
+                    "7077497386dcbec64502a0f537d135ab2542b3653cb377c173d173cbc7b398c1" +
+                    "9a7fdddb3ee5d12cdbba96379422f935131efc6831ca9e7f9a86fe298b2f2985" +
+                    "4e3b9b9913831dc66bf1808a8a95ac30474fe467406c7b4ab45912b4e29689a7" +
+                    "ad9668ba6b36570b5c2fddd56fcce0c348998488813fc90c0232e70f9125a31a" +
+                    "aca469fc3764e23acdbcbb1a106ddd941f0b923a76f3a7f9a91582340188eb22" +
+                    "1d1aa67de6ce503cb48cdc7762155faaabb96ec471d1236597c577bef207d4e6" +
+                    "594319a0df1715d8c1988a234351a6b31c12334e59bc9d86050e7862f85b7bdf" +
+                    "418f5fa276dec41adbb6c223ec5f12579d4c552779200fdf5b213476cc023c4d" +
+                    "b5b9c8ff8b0ea9f5291f3789dd1c55c340111e21284a34a445fb2a27e7bfb261" +
+                    "28b04c0de3b73ad6a39606a0a84e347c62c26e11e60f6b22a2234baa0fe6233c" +
+                    "d82f42f282d90370a1e07050fc8edb3aa895fb03f3f29533073e82dba544765c" +
+                    "70b44ec70a91aed89f60c63499a635b565a571d7a5ece50a2e994d3d1736ad68" +
+                    "c5bb4bc3ceb76c00ec38764b0e2d912d3a91386ec3ab7e3785611c8f2c310cd6" +
+                    "d8044b3caadf959799bb1bf7523ca3f8ad95597c35e46412503b2ffa46e88c95" +
+                    "ba944d5e598e23a4a2b3266553d5b92e856ba2b95925574493c72abc02bdc201" +
+                    "155a92600069194146592ed89cab8601ba62074db75814cba0ef3c55db1079b4" +
+                    "a4402d477ac6d46c8ce3224e9249ec76c9971bab8124a08e2c1c4bda43dc3aaf" +
+                    "f5a60b028c6ee0fba44f959051751712b09e8577207373c34f7cce084689c61a" +
+                    "7f146cbcb697c400804f38d5b752a75f07451d737727c67acd67324f72173514" +
+                    "620b0901829424cbe1a47525b69a9d56c579a884de54c6361253f134c503a09e" +
+                    "cffca99e997d57388f9accae771820ff86b7fb52cd7dacb5e3527a0837841e5b" +
+                    "58d2d1132bbc8c8d1359957c751ec7ca223b97ff214aad4a26cedaaf6fd6102b" +
+                    "f68d65dc5d0db84befdc8929b01fa1d50d5087a2d19583340809e95861c5ecc6" +
+                    "e76aa2b2f454c6283e6000cbc2209b86790316996fbb41ca96b0a84b877d10b8" +
+                    "4bdc7b79afb945c909c869652a4174725b437b1042b40637a96c04a20549626e" +
+                    "fba2dbe46d5f53c31bf4be525b990e3331d1662d8ab323d4555c253b79c3342b" +
+                    "f81dd102c2d027661bda892300b317238d39b97eab4725270fe810eb3d89c13e" +
+                    "045707ad11a164a1be68161c1c2a1b61498b85c35a755de03d6dbd567219d893" +
+                    "37de6215e782776d25fc72561a739444e2829da8be092600506d008313752a3f" +
+                    "32",
+                encHex = "3b451618d1a4a1dd3f52e6b2780cc3b35b61138143e8dfce4967be861c63f404" +
+                    "e14756fcd7c4696259de3f2359b6855d09538c7f9456c2fc15ab1288a5d42c74" +
+                    "c73ebf6ef0aabc33093f19cd78972fa0161188eb2a3bd0d888e04ee2a0fbab2c" +
+                    "f2d48d515b7ca243a00d9d23f01f6febb87ec42dbdd2a8c9953051e7526e0b4e" +
+                    "d42146ce4e8bc9ae2b6f50bbbc22b5e7bbc5aac9ba06b5724f87b35b03adc381" +
+                    "44b202b2e899b9df940ebe7ca43a044ea68b99037908fd200468f8aa8572b63d" +
+                    "63d81d71599b80843feedb8600aeb0049f78acc58befe361694cd3efdab34e97" +
+                    "f97d104eb0e2d8a6358635b7b24130ed287aca8af4a4da143218fb4a25a0c054" +
+                    "8003c57baa197f77693a143db14773654f943edad81c5e1c754cba3b6573e330" +
+                    "586915df2c93e0f9cca31f9b9797e52b8c2f9330fa880006c5a1b3090b215618" +
+                    "48ee1ce8a575cdf06e6bf018b9a877d968de5728eb8bb75c6364aa9a865a35f3" +
+                    "adb5ffc65032c9ad301f2994db70ac5ba5003e43500bc73389b467ca3492c48b" +
+                    "cf8cee538828331bcde810e8a28efdee045f96cd20ccbcd8ff0c0280b7c8e572" +
+                    "6deb2b0bfa8c91dec20c52d47536ceb5fbe460d65da338a35e9c733447970196" +
+                    "cadc3fb7021edb5e5202a6ddcc940e83cce3174a32415fae21ca78a8ad87aaa9" +
+                    "6a45fd0d0fa0d0b6c2a9fcea5939cc2634136f534985ca944ee2c7a8c14ff550" +
+                    "2bca8829b721c7503bf50839899c35b0656c3d3965b98f27fef3c8efa1b19bc1" +
+                    "5e1d6dd512ab9f5e21a5efc76ea24559387eb225a16bc7714ba958f81c38f33c" +
+                    "4a33e16a997d575d20aa9bac25cbf7ae0c269f5e3c53d0189c518ca16b283659" +
+                    "c9d29936e84e1f6c823b9ce54114e1cdfd236b535a437b8e079cd8c628b0421e" +
+                    "7eae8abae36087538f53d4bef9a02e3648e9aaaa443eaafd8a5fde69b113c159" +
+                    "29af5f4643cc59f0b7d01d86003ee63e369eba12cf18eeefe64b215fa0bba8cb" +
+                    "1196c29559aa2d897fd0f364ebee655b0e2591e0ecae521eab51a92e5adbbfa0" +
+                    "9868c0cff1c5db8e10c8d8b1dad6b443f7014317654608a34610ced2575b96a9" +
+                    "49cb7e5b52826f9b74240be5b43ce44a9f452eae036855e01c928efdc4d61803" +
+                    "9a38831b750e8244a718f69722b3cce3b93a7d9aae67fcbbe4ee63ddf8604dca" +
+                    "8d3868ffe163ac242603d750e18390f8eee12567466296bc1655ce7a1d9a92bd" +
+                    "872f49b7d0ea04002bb9ef1c7132e204041ba1479d4474823ec7bdfa371d7ef5" +
+                    "c908e2a5b08c01c28c547cbf899f0f1094508e7f08cf5309d434c8a443ca255c" +
+                    "ef7f5fab7c2dfdc7bdbac947d6feb3b2bc3d4bbfc4bfc844e7e32a049cb0f0aa" +
+                    "128eaabcb741b9c4fa9e3186a1b0e45962e6d796b98fda7c0ecf7bcaaefe02b5" +
+                    "293c3415551790e93f2d4ad9a83b00e4adcc6819c4d41d9670e112e0e67181e3" +
+                    "26f18bf0e9718b8354e3d6062c76b30488b598cf7af2f4a96dcd0e2e2ac17084" +
+                    "092a80312adaab4b1ebd5cc325c0ce5f96f1ae50717d3b1b6ce8b3f620679ac9" +
+                    "04fd97d47237d7b362698c647380a7e2ce91a3782d96930d893df4447039f895" +
+                    "102e7b2305ea3506c9d68b90a26d4fba1dc03415d6cdf396ecefd7a94b27724c" +
+                    "61",
+                encryptions = listOf(
+                    VectorEncryption(
+                        seq = 0L,
+                        aadHex = "436f756e742d30",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "94b83d53eea6d673f998c65f4810c8401818bd5e9e86d24b77294ebed80e3c2a" +
+                            "31451c6ce6b09bb316f04dcc6d24d099812917f5f9f57b70f0f5adb7577088e4" +
+                            "db256f5bb78d887a4d14",
+                    ),
+                    VectorEncryption(
+                        seq = 1L,
+                        aadHex = "436f756e742d31",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "ef1538d8819bc60387f2de35c375a8470846802bccdf17fb53114c26b01d4ea7" +
+                            "eab73132f0d9a621d85644bc3030c2b963b0b11a804662de51873c65edb06f9e" +
+                            "343862b70d2cc85121b3",
+                    ),
+                    VectorEncryption(
+                        seq = 2L,
+                        aadHex = "436f756e742d32",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "d97f92a34f96c0fb9fb351f212994f7aa4f21e73601f1eea9d97ed46acbbe41f" +
+                            "a6ab4be8b4e5f2a3f60870dcb2c3dd8b28ddc472fbb64697ffe9bc6d3774da38" +
+                            "73cd51f1fd4189a91d63",
+                    ),
+                    VectorEncryption(
+                        seq = 4L,
+                        aadHex = "436f756e742d34",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "e2824e00775603373708772e204f5433666d639939d00b7efe4a6a7e0fc8506c" +
+                            "fe9edcff343fbf48d54fbf95189f180ca1dd415c53606f2953044230ca84c7a2" +
+                            "802777a4e2deae25049b",
+                    ),
+                    VectorEncryption(
+                        seq = 9L,
+                        aadHex = "436f756e742d39",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "55f7440e586d22c73c61cc9f9c8a723c9d6aef2b90f8feea359cb066eba9ad70" +
+                            "7225857d84963cbdd573d2087f64fe29defc91ad389168f06e1e6430cf58cd46" +
+                            "9d7928c85943def0f1d6",
+                    ),
+                ),
+                exports = listOf(
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d30",
+                        length = 32,
+                        exportedHex = "69273dbcb0c70786d49f4a568737f67724cacaa1f80e1bef50bb369b017dfd8c",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d31",
+                        length = 32,
+                        exportedHex = "ac1b843f385b6c2a7a6d26edb38032c5091706c5bc855570b9bfcafddb9bb1e1",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d32",
+                        length = 32,
+                        exportedHex = "82f85d1631d357890d0fe518b35ad845db771c031822d2a1d0fe6611441428ad",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d33",
+                        length = 32,
+                        exportedHex = "90678e326de30078e260ae3802b17321322e423895db1dff99a2bb89360cd673",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d34",
+                        length = 32,
+                        exportedHex = "9074725fcb99ba04bbf861f4b42be52babef266ab66278ae95862b1a86f0ec1d",
+                    ),
+                ),
+            ),
+// A.12
+            HpkePqVector(
+                kem = Hpke.Kem.MLKEM768_X25519,
+                kdf = Hpke.Kdf.SHAKE256,
+                aead = Hpke.Aead.CHACHA20_POLY1305,
+                infoHex = "3466363436353230366636653230363132303437373236353633363936313665" +
+                    "3230353537323665",
+                ikmEHex = "ac9639cf4581ac270569ed0fd1f4ab0feb59db2956c91c38fd1744768102f69d" +
+                    "29ad8d4e9fda6043676fa808d148fd448397fce724141dd9b8e9827d274a9fa5",
+                ikmRHex = "cc6ca9078b703031842f60acb018a310030a04cd8046751c671ad247b79d35bb",
+                skRmHex = "ade62d76461f5fb35b5de3419f10b4ab4cfd81512da8e8a094d51ad9746d9868",
+                pkRmHex = "4b9531fb494a29413d0ab36a92c7749d5b409a137f1a05c1385a6818308bd3d3" +
+                    "2f1065b73cb9a2fe9b77e74b9bb71a4a1f0aa01568687cf413893951d5e983e3" +
+                    "9904d0f3ac2cf457297741cb2658123ac5b0116863356b4b55551c5bb56faa9c" +
+                    "80a62417ea90dcd683601c5d2a977d0d74010f975c15622d01451d97234761c3" +
+                    "c8ff185c37a11acfc0c5fb311b2660c7ec28438498475d2c2dea12ac0387ce3e" +
+                    "c4669450302fca9a0ab93bd7cba2879c730bc17d6b5417c383c1f90b98073433" +
+                    "22f85d89abb16686bdf82176b7b36284678f017990ba4a724e36013bb38e5cc7" +
+                    "62c6e8c4127536b44659e9890608d2bd355148d5e3024842011c800c5ff72e20" +
+                    "da517aa669c1c78ec5a727129692ddec53d4d5aaa35016d63482d0a835977ca0" +
+                    "bff350ebf7b4317259d25a03511abcc5d631c979cb1c18bb829c257dcb038c50" +
+                    "85105aa88e5744e9507a247877796693f1631469f29dfab7a5d1ccb818c03ff6" +
+                    "52c4a896b9aa9264192b2f316973eca345c1f29ad6d9004e6a76afec630208ad" +
+                    "6bc058eeb81a1380ce567b57ec24a1f4c725611591e85a8bd0d8a306e32fa700" +
+                    "2fdb4c9ac9d02c73f557bb9c0a5f55295c33b9adbc4469a6a321eb39dbdb13fd" +
+                    "44a556200e33184fa44346741c12fe097b22c778fa25681d954da3843a609a1c" +
+                    "cf38478658883bfa6b314b6b93e11105884a59968a3cf89beff4717db7ac938b" +
+                    "89683bc588c6553389b53ca744099741f1d96e84ab93aeabb10e4b5d1269244f" +
+                    "a93b5ff27298872346733e38c48e92f817e1e98c61c220a1069a370581064646" +
+                    "3de7076c207d5d40b7dd812f58d8acf171900d7b8d9fc56f1c2929dbecb76580" +
+                    "554ba6b0b0447a8f6a6028f4cbb1933a58a26186cc4671c8caa6286d9124cb53" +
+                    "b82e12d90beb792cec4c556dac44c49a37dd49c2d42a917578ac08a51699331c" +
+                    "79babb43ec2a3647cc37db9316920693e194990baa7443a507104d3b62b015a1" +
+                    "99432aa606b4613f8cc63bd0565d66ce41d59b273bb6cdb95ebdd255029cbf6f" +
+                    "6221aba898f2a8868239975dd00c9a520b394849df134b318cb4e2b25fad4b0b" +
+                    "92d0c742bb3bd0c8c98ca2739048277d4b2056f3063895613d0a06a3d9a3bb86" +
+                    "cf47d8158d10cc6537008a7469f3fa0609604d896918e4676598232b30d9ca52" +
+                    "0ab308610f92d7b4cfbc3dcbe14cf90c925000501737a5b0f61f98006ecc7c21" +
+                    "e934c547e4800d54b2b578c9b4f435eac666094720fd45862a07a0121c0971b5" +
+                    "7b3fb69dc2c4b47dfbb47504295cd58adca7c0da5244dd7550576545b214c937" +
+                    "96a9c0458b3d887947f8bfa88959e7f1c72821548eba7ea9f74a787c2b40b962" +
+                    "ab58835a52524a94079a61284d7acb4943a54a117fc71b94776b732a644f66c4" +
+                    "51fbe34593a44d57fb21348799608959fad5c84e990951aca92c8bc68e084d2d" +
+                    "596307f586be8cb3e043507be17e70312156eb6e464cc530377d23f32a48fb69" +
+                    "21ab320a324fefa807c3cb262c460d9c1c8a23c9314cc3847fccc66c9519ba27" +
+                    "56f9956cedb8b42a38cd25f7237cc7ba5d50c8c2ac446fb7a4a76762c5f151d0" +
+                    "4682122057e793851a3496d5177782c4afe2688a7ae2a198156d0cdcb4c64c8d" +
+                    "282661abe19ffc2ca793ee9a2c190c5c6852d1d743384730c92c1bd82d433364" +
+                    "2a14f7e3cdd98b1791c98c1a09d3a0dd71b1e253cfc077801a0c2729f53a3023",
+                encHex = "b0e05d539064754e11737ec32a268888b7fd7ccc11cdb3465860b26e75a5976b" +
+                    "1e586c83503332c395cc312278d3bd6a8118db9718397dec4bf7a7f0ddc1d9ed" +
+                    "c0d0072b5bd8fe4861d6a01022cb3f30bac913753c60ce38fe3c322d60ad4bdc" +
+                    "41682b292bae49226e1b01736877d232034170046b4058111d12285c47b0a3ef" +
+                    "ae9e59654d3a7ee637d4b2fb00f17bd9337bf98cb59acf2ae53db40ca11910bf" +
+                    "b639b82b15d9fd4be09df8d5e7b3acafa9cd24df808ea8557e86c325d49387ac" +
+                    "8b2b9616d1f76efb6fd026345077641d7fde4ad3a83ff10f67de3eb4ec48f304" +
+                    "5ed2032c3a9ec9642cb70bb7bc27d0b56f0a6b323506b8d25c412bfd25897f22" +
+                    "8122bafe2e5f8e55112c9f8e7c29d6d2498ace41742b7fd0e31a12afb2bf1bee" +
+                    "bcf63e387b0826e5a69594293dc2f241cf7dfa8cf27391680f3d72e8c90fded4" +
+                    "605058168ce313a9de059d1a7e34f8016e62f9c824f440245498f463420b7736" +
+                    "446b8fba0f8848b00094cae0749d2f2fc6506511c7a43774eef264fb3f8b20c4" +
+                    "6f50e394a325dd2de4b92aeab2db9d8f29e7e547766ebcf78000a1d33a74d073" +
+                    "8f693e6d2389f6b6ec90a608b50f07608c417e10f6f7ba0f0e489faa6bb93b78" +
+                    "a189ce8a02035857628c44f3edbdcb5b1a61c0864209b5bafb7ee99006053215" +
+                    "05bcd6e1579f62ae97ada8c030ec7fb3591142348739b3aa3ceea934b0f48619" +
+                    "011301a2997f070de0a064cff27beb55543ba9447e6ac0e94dd171ac471ed3f7" +
+                    "73c4e34e9442c91da655db39895a2c4f290e900b0c3b37691363a1ac5c78db70" +
+                    "750ee0ef54f80ef631cfd920d78ee1686f67536cbf1a74fe19f90c20eef96b02" +
+                    "e4e34030a0ea833179d4ae5a6c17c423271b4ad59f9045453a876561275d93d8" +
+                    "2a87af02c15a5513d8537d954fb42db00edaabf8853840f00bc618432c6a9cd9" +
+                    "4b990549a35bdab4b1be7a101862a3e7aa36f24513314751b2a6648f7552a167" +
+                    "2decbca45717098c6808f12f341139ab75b5af14f895359b1152f638a3cbaacd" +
+                    "b355ecd1af2daa5ae121d2dc68c13713dd99f738e6c6d9c7409365dab6027ac1" +
+                    "a7a71e0e6d2075a1593cae0a664ab04cb0ab0711b15a5836e1eb40323fb60477" +
+                    "215fd40f9b6b52ac7b2e73dde487d729dbc3c7f976adbb28edcca8948b1a22f1" +
+                    "1943d367452e817f20ed27d4feb5341e4078164bb0010643d91fad31aee0c446" +
+                    "274cc511501ecd929f83e8489dc385cd1d2173a7e63791d5a7eb7d0115389e9a" +
+                    "604a999a2a9b443655876187cb060ea8bf5272fd06b85a33545ffd7ec6e76e86" +
+                    "6f6f58c9f3214f16125bd541cf0dd22a40042e19abc47462f7bee257958d330a" +
+                    "74f6abc17c3dc1f23fd7da0b274eab80dd6691c94ed5694cfbbce7d25e3a37b9" +
+                    "4358b87b57777ebf82d9a852301e3353bf6356f26eb3d293ac97477b34734d7c" +
+                    "1efaebfd2c22d7820ecff59b7da55ccd0f2a54e645064612b716736543948bfb" +
+                    "20234ef9d5a61e0697d8abc940711632f56a14177de163c7d0b1788a0cb17272" +
+                    "175ab893370766d75d28680cc2593902aafcc6ce2f25e3b71a9c1ff5f0871a0c",
+                encryptions = listOf(
+                    VectorEncryption(
+                        seq = 0L,
+                        aadHex = "436f756e742d30",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "b6fc2a492f5c22a6ce272b8cec7bb643f3ce657fbd58eff2d689666bd7c67fd1" +
+                            "fc9d8626b56be90dba0277a794220f8cbce54dfcfa07572c7c88266a9608ea25" +
+                            "7a8fbbebacd960d7804e",
+                    ),
+                    VectorEncryption(
+                        seq = 1L,
+                        aadHex = "436f756e742d31",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "b63342e59afd93e0de52d81474f3a6d58f828e065235608172c6e766debfe0b9" +
+                            "43d3549dd920b55cab0cb6b3e4fe9d4dd543636255f7434463cfeca6a55cb1b3" +
+                            "36db1a4ff89659bcc62a",
+                    ),
+                    VectorEncryption(
+                        seq = 2L,
+                        aadHex = "436f756e742d32",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "4d8804e072fefaade1b3a50a6bc7f68168c914044cc42a59b71599e5d3d11314" +
+                            "bde545bef1094f97bf35ff95753d8ebddebaf3a372bdfe1604dc00b790526368" +
+                            "3c81c3adab0b181271b3",
+                    ),
+                    VectorEncryption(
+                        seq = 4L,
+                        aadHex = "436f756e742d34",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "62becabae52c623b55a3d2c36b3095ec9f2c8288a4bc1c65501bb2b538c0cf9c" +
+                            "b2381ba491d84f98114e77d2896049be153fcb22b4d1f1630f78b40e9c7aeb8f" +
+                            "082e4e28564ed22da5ca",
+                    ),
+                    VectorEncryption(
+                        seq = 9L,
+                        aadHex = "436f756e742d39",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "29c85e9faf72c45f9bfae777917fcb92e51e1c4dd416e97521680396e3592690" +
+                            "58e9a0f48d2cf2f7a924674e0c3afed4716badd6c9506d3f8bd52eae56b15580" +
+                            "edfc4bf814228ec5ad89",
+                    ),
+                ),
+                exports = listOf(
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d30",
+                        length = 32,
+                        exportedHex = "941099dcecdd679acb7ff4e090cbd9b6626c9a510d93779cb812249e4d9060ec",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d31",
+                        length = 32,
+                        exportedHex = "3e66c753c7772c1cd27cbb1c84ff40e00d32bb0895a9b5dd78e59e8a83489478",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d32",
+                        length = 32,
+                        exportedHex = "7e3435f9d912542a08938b8d3e22f6caa1d3c0ffa892ace8238d4b816f39ebee",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d33",
+                        length = 32,
+                        exportedHex = "a648999e752e0c633c3bc1efdcd3ce1bf39f62f8232cd1d669bb1b96dfe1652c",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d34",
+                        length = 32,
+                        exportedHex = "3cb5f55ddf3b0eeb568853b7b90b3fa39c6eff86f3d7017466df45e900e421fe",
+                    ),
+                ),
+            ),
         )
 
         for (v in vectors) {
@@ -1288,6 +1613,293 @@ class HpkePqTests {
             }
             assertFailsWith<IllegalArgumentException> {
                 Hpke.deriveKeyPair(Hpke.Kem.ML_KEM_768, ByteArray(32))
+            }
+        } finally {
+            ecKey.close()
+        }
+    }
+
+    @Test
+    fun testOneStageKdfDhkemVectors() = runTest {
+        val vectors = listOf(
+// A.7
+            HpkePqVector(
+                kem = Hpke.Kem.DHKEM_P256_HKDF_SHA256,
+                kdf = Hpke.Kdf.SHAKE128,
+                aead = Hpke.Aead.AES_128_GCM,
+                infoHex = "3466363436353230366636653230363132303437373236353633363936313665" +
+                    "3230353537323665",
+                ikmEHex = "6695fdcffdc5e0198bb336410fd8a0449c1754bbcdf90c03397996f61477df31",
+                ikmRHex = "baea9ef03113b6b3eae42055d1153824e0d6ce292c7a7776c46164b3d7ff472d",
+                skRmHex = "940a1692f2c9bdcc71c563304d019359c08d9cf031c97ff731accace45298abb",
+                pkRmHex = "0499c51fe81dd142193be7ebfb9bbead8da7c5014364f07d70b6947003b037a7" +
+                    "7d1d2ab7664e4456baf9ae18617731c5217ab5ba724df2c6ee06e167d6f8ad34" +
+                    "30",
+                encHex = "040d6b7d55773a677961fcd20a94a428cce3887a0eadccff4177afae894d1345" +
+                    "7b9a6c6ace3afbcb3a8a7b6dcf341fad4f8c4a46594994765a493123ef00564e" +
+                    "b3",
+                encryptions = listOf(
+                    VectorEncryption(
+                        seq = 0L,
+                        aadHex = "436f756e742d30",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "b6bbe209cf13d2e491651b4e01a70421cb63f509c4f54b468338ebdc9cbe09e5" +
+                            "342145c1c367b1ead479b804823ba1ea640df5f9f7bebfeae4cf596f786dc4c8" +
+                            "0acc4ce56e4ef72e53a2",
+                    ),
+                    VectorEncryption(
+                        seq = 1L,
+                        aadHex = "436f756e742d31",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "fd31b952b731aad4f43597b0cc6ba2c3a3e56f78abc201b86bed80798c5cb874" +
+                            "d14dbac6f33c8700d0a629e1267c76ed6f101b1326c3acdb125c7eb6ead45a31" +
+                            "48b86766d2ced80e2da0",
+                    ),
+                    VectorEncryption(
+                        seq = 2L,
+                        aadHex = "436f756e742d32",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "d0c5f0d1fc43c8644600dcfd667d7cbd899c6c68f1862efab6e8fd6f2559b2e4" +
+                            "86a4993a3f83edc83c17c795709ec0192d58593983ba2c47999cee42c78e61c0" +
+                            "7baf68824e9cd83b51a7",
+                    ),
+                    VectorEncryption(
+                        seq = 4L,
+                        aadHex = "436f756e742d34",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "2b65e00a42302b5de535b58860e3c84b71ee45ec21136a0c016d2308b2191a88" +
+                            "6c3d988fe07a00e7d155a18728816c2acb561c898b13797cb3a484b76a8e9bbc" +
+                            "b3bd189d6e1029427c8c",
+                    ),
+                    VectorEncryption(
+                        seq = 9L,
+                        aadHex = "436f756e742d39",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "5d407120f1530c82be8bae92db4b1974726f73709570d7067efc1a9e6a34d9fa" +
+                            "c871edf34f78130b87d92e87e3df592e147dce627d00b489236f3b3adf7dc9c6" +
+                            "7fd3b8a489ea5f926914",
+                    ),
+                ),
+                exports = listOf(
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d30",
+                        length = 32,
+                        exportedHex = "33367f44b8561d2be9a67535926bc2f52949267b70f4a76d9294c69056196ee5",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d31",
+                        length = 32,
+                        exportedHex = "2c07c3d1d68ef711c380700bf019bab6d88616b39060ced822c666ad0dd679e9",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d32",
+                        length = 32,
+                        exportedHex = "2fadebf4f18368f7d5d270562daa449e31c6c843e87a21451667bdfcd016255e",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d33",
+                        length = 32,
+                        exportedHex = "a0569fb14b7487e35630d680c1dd8db0be672f86d9e77dbff86217fddb601a6f",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d34",
+                        length = 32,
+                        exportedHex = "45d7f2b32afc6d8f5e1214bbeea6c43c275e0b82edda762171aef9f055a42fdd",
+                    ),
+                ),
+            ),
+// A.8
+            HpkePqVector(
+                kem = Hpke.Kem.DHKEM_P384_HKDF_SHA384,
+                kdf = Hpke.Kdf.SHAKE256,
+                aead = Hpke.Aead.AES_256_GCM,
+                infoHex = "3466363436353230366636653230363132303437373236353633363936313665" +
+                    "3230353537323665",
+                ikmEHex = "253bec4623463f09f36b496c419fd8830fa68cc2981e720becde042c865ae9b6" +
+                    "348d1d2795be4e23d65c19523fb99f21",
+                ikmRHex = "65fca3ea3b6db29a62bff28ec53c08710fab10b3798e59b678d3224296d5883f" +
+                    "039123471784ce57b0d85a17cd521196",
+                skRmHex = "679172205e04663f40fda1018cd46c18ebaa876ede6998ba86b051614ca4d5e4" +
+                    "bfbea34b720617a4b958cc80f6305244",
+                pkRmHex = "04a5f53da8564364255bc36850df793672782a5c9e4a7fb5fb2e2146eb12e4d8" +
+                    "477ab1f326a361dfd1e41212109510e813380547c68c0964c1908f16f67b902a" +
+                    "061be27b2f8b43f1fab1bf0dbf89f5167ce80aca2c210b8fc0f040699db9ee12" +
+                    "29",
+                encHex = "049f1da943827d165268869c842962c1feba1fb46402fd3fac50c002cf44bb10" +
+                    "3c1aa8fb15a848f9908554624b0eac4573ec258788335421dcbfa625bfc9136c" +
+                    "fa0e335f0de018e4f9517ae0a8863f1b3631343c49c67fd240213f86af1b235b" +
+                    "a4",
+                encryptions = listOf(
+                    VectorEncryption(
+                        seq = 0L,
+                        aadHex = "436f756e742d30",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "3c7922016241555d76d87b725f17058f9c309cb3b793b3d8b503cd99a6174130" +
+                            "aa6fc6792f94345bfd5e8ec4cfc3641bf6a672b5285598e49dab91ebd71c38d7" +
+                            "03d4e41c0c6cd23b8cf7",
+                    ),
+                    VectorEncryption(
+                        seq = 1L,
+                        aadHex = "436f756e742d31",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "a1745c52e73ed7c7c05cd4d712094dc5c3ec84d316a82ec0e338b64dd11742f4" +
+                            "2f7b2b391cd0d3397d451ed48c32b5d1b5392db62c6a2c9f829ed9f937ed6445" +
+                            "2fc5e5c108c09899910c",
+                    ),
+                    VectorEncryption(
+                        seq = 2L,
+                        aadHex = "436f756e742d32",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "a70388a907779a2b59fd6f041541925127745559e2da6b2ab7ac9a49132bb027" +
+                            "f1918a3ba93c7b01b0028cab840213f8d1c023c57665770db8ea535c8a58b603" +
+                            "5f07acb658b3b8ae611e",
+                    ),
+                    VectorEncryption(
+                        seq = 4L,
+                        aadHex = "436f756e742d34",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "a62b76c581b7b760013333e13403503fe2676ffdc280505aa43bf224a7a4e35b" +
+                            "86ddcf2d18fabc58aa41c25f2bd3ff0da69ee0064338a220237506d595084a8a" +
+                            "700a4317d34947f145e1",
+                    ),
+                    VectorEncryption(
+                        seq = 9L,
+                        aadHex = "436f756e742d39",
+                        ptHex = "3432363536313735373437393230363937333230373437323735373436383263" +
+                            "3230373437323735373436383230363236353631373537343739",
+                        ctHex = "c1742c2583409f1a219d733caa07b85009f27c0c195af19679c4f92793570c98" +
+                            "cc60009e65d5b8c98e2a4d2bf6948c578e7788221b1f9d5a04b3b8b22df01366" +
+                            "141db6beb14e2f134d24",
+                    ),
+                ),
+                exports = listOf(
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d30",
+                        length = 32,
+                        exportedHex = "a28eac67f1c7d8e0a7d10da1c3e65c7e7e7b6e788fdcd33aa3eed6f6037631a0",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d31",
+                        length = 32,
+                        exportedHex = "3929d2c79d0993cce923b502ff03811dc8328360b0dece71485a7994603dd3be",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d32",
+                        length = 32,
+                        exportedHex = "999f41ef5b39e0faf7b2fee973b18e2018c8d4da259949d4bea9a595da070269",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d33",
+                        length = 32,
+                        exportedHex = "b07d6319b68e5aa7cdade4fb7766ede1bc7d13d1cfac3affd706b0a424e8a48c",
+                    ),
+                    VectorExport(
+                        contextHex = "70736575646f72616e646f6d34",
+                        length = 32,
+                        exportedHex = "4fb7887f90bd5292d4c98acd92792ad4c7a838f83387b8ad138f02c5af92a090",
+                    ),
+                ),
+            ),
+        )
+        for (v in vectors) {
+            val curve = v.kem.curve!!
+            if (curve !in Crypto.supportedCurves || v.aead.alg !in Crypto.supportedEncryptionAlgorithms) {
+                continue
+            }
+            val pub = EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(
+                curve = curve,
+                encoded = v.pkRmHex.fromHex(),
+            )
+            val receiverPriv = EcPrivateKeyDoubleCoordinate(
+                curve = curve,
+                d = v.skRmHex.fromHex(),
+                x = pub.x,
+                y = pub.y,
+            )
+            val cipherSuite = Hpke.CipherSuite(v.kem, v.kdf, v.aead)
+            val decrypter = Hpke.getDecrypter(
+                cipherSuite = cipherSuite,
+                receiverPrivateKey = AsymmetricKey.AnonymousExplicit(receiverPriv),
+                encapsulatedKey = v.encHex.fromHex(),
+                info = v.infoHex.fromHex(),
+            )
+            try {
+                for (item in v.encryptions) {
+                    decrypter.seq = item.seq
+                    val pt = decrypter.decrypt(item.ctHex.fromHex(), item.aadHex.fromHex())
+                    assertEquals(item.ptHex.lowercase(), pt.toHex())
+                }
+                for (exp in v.exports) {
+                    assertEquals(
+                        exp.exportedHex.lowercase(),
+                        decrypter.exportSecret(exp.contextHex.fromHex(), exp.length).toHex()
+                    )
+                }
+            } finally {
+                decrypter.close()
+                receiverPriv.close()
+            }
+        }
+    }
+
+    @Test
+    fun testOneStageKdfRoundTripsAndBounds() = runTest {
+        val info = "one-stage-kdf-info".encodeToByteArray()
+        val psk = ByteArray(32) { (it + 3).toByte() }
+        val pskId = "psk-one-stage".encodeToByteArray()
+        val msg = "hello one-stage HPKE".encodeToByteArray()
+        val aad = "aad-one-stage".encodeToByteArray()
+        val kdfs = listOf(Hpke.Kdf.SHAKE128, Hpke.Kdf.SHAKE256)
+
+        val ecKey = AsymmetricKey.ephemeral(Algorithm.ESP256)
+        try {
+            for (kdf in kdfs) {
+                val suite = Hpke.CipherSuite(Hpke.Kem.DHKEM_P256_HKDF_SHA256, kdf, Hpke.Aead.AES_256_GCM)
+                val enc = Hpke.getEncrypter(suite, ecKey.publicKey, info)
+                val dec = Hpke.getDecrypter(suite, ecKey, enc.encapsulatedKey.toByteArray(), info)
+                assertContentEquals(msg, dec.decrypt(enc.encrypt(msg, aad), aad))
+                assertContentEquals(enc.exportSecret(aad, 48), dec.exportSecret(aad, 48))
+                assertFailsWith<IllegalArgumentException> { enc.exportSecret(aad, 65536) }
+                assertFailsWith<IllegalArgumentException> { dec.exportSecret(aad, 65536) }
+                enc.close()
+                dec.close()
+
+                val encPsk = Hpke.getEncrypter(suite, ecKey.publicKey, info, psk = psk, pskId = pskId)
+                val decPsk = Hpke.getDecrypter(
+                    suite, ecKey, encPsk.encapsulatedKey.toByteArray(), info, psk = psk, pskId = pskId
+                )
+                assertContentEquals(msg, decPsk.decrypt(encPsk.encrypt(msg, aad), aad))
+                assertContentEquals(encPsk.exportSecret(aad, 32), decPsk.exportSecret(aad, 32))
+                encPsk.close()
+                decPsk.close()
+
+                val expSuite = Hpke.CipherSuite(Hpke.Kem.DHKEM_P256_HKDF_SHA256, kdf, Hpke.Aead.EXPORT_ONLY)
+                val encExp = Hpke.getEncrypter(expSuite, ecKey.publicKey, info)
+                val decExp = Hpke.getDecrypter(expSuite, ecKey, encExp.encapsulatedKey.toByteArray(), info)
+                assertContentEquals(encExp.exportSecret(aad, 64), decExp.exportSecret(aad, 64))
+                assertFailsWith<IllegalArgumentException> { encExp.encrypt(msg, aad) }
+                encExp.close()
+                decExp.close()
+
+                // One-stage KDF enforces 16-bit length prefixes (<= 65535 bytes) per draft-ietf-hpke-hpke-05
+                assertFailsWith<IllegalArgumentException> {
+                    Hpke.getEncrypter(suite, ecKey.publicKey, ByteArray(65536))
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    Hpke.getEncrypter(suite, ecKey.publicKey, info, psk = ByteArray(65536) { 1 }, pskId = pskId)
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    Hpke.getEncrypter(suite, ecKey.publicKey, info, psk = psk, pskId = ByteArray(65536) { 1 })
+                }
             }
         } finally {
             ecKey.close()
