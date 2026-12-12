@@ -42,6 +42,7 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.JsonWebEncryption
 import org.multipaz.crypto.JsonWebSignature
@@ -596,7 +597,7 @@ class OpenID4VPPhase2ComplianceTest {
             documentTypeRepository = harness.documentTypeRepository,
         )
         val encReq = encSession.find<VerificationSession.DcOpenID4VPRequest>()
-        val encPrivKey = encReq.responseEncryptionKey!!
+        val encPrivKey = encReq.responseEncryptionKey!! as EcPrivateKey
         val apv = encNonce.toByteArray().toBase64Url().encodeToByteString()
 
         suspend fun makeEncJwe(includeState: String?): String = JsonWebEncryption.encrypt(
@@ -697,7 +698,7 @@ class OpenID4VPPhase2ComplianceTest {
             documentTypeRepository = harness.documentTypeRepository,
         )
         val encNoStatePubKey = encSessionNoState.find<VerificationSession.DcOpenID4VPRequest>()
-            .responseEncryptionKey!!.publicKey
+            .responseEncryptionKey!!.publicKey as EcPublicKey
         val unexpectedStateJwe = JsonWebEncryption.encrypt(
             claimsSet = buildJsonObject {
                 put("vp_token", vpTokenObj)

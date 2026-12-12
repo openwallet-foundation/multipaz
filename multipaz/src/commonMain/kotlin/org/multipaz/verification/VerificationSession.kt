@@ -26,7 +26,10 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.Hpke
+import org.multipaz.crypto.HybridKemPrivateKey
 import org.multipaz.crypto.JsonWebEncryption
+import org.multipaz.crypto.MlKemPrivateKey
+import org.multipaz.crypto.PrivateKey
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
@@ -172,8 +175,9 @@ class VerificationSession(
      * @param postedData decoded values for parameters posted to response endpoint.
      * @param maxDecompressedSize maximum allowed size in bytes for a compressed JWE response
      *   payload (`zip=DEF`). Defaults to [JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE].
-     * @param requireApv if `true`, requires encrypted JWE responses to include an `apv` header
-     *   matching the request `nonce`.
+     * @param requireApv if `true`, requires `ECDH-ES` encrypted JWE responses to include an `apv`
+     *   header matching the request `nonce` (JOSE-HPKE responses bind `nonce` via OpenID4VP 1.1
+     *   Section 8.3.1 `session_info`).
      * @return self-contained verifiable presentation record
      * @throws OpenID4VPErrorResponseException if the wallet returned an OpenID4VP 1.0 Section 8.5
      *   error response.
@@ -192,12 +196,7 @@ class VerificationSession(
     ): PresentmentRecord {
         val request = find<OpenID4VPUriSchemeRequest>()
         val authRequest = request.parseAuthorizationRequest()
-        val encryptionKey = request.responseEncryptionKey?.let {
-            AsymmetricKey.anonymous(
-                privateKey = it,
-                algorithm = it.curve.defaultKeyAgreementAlgorithm,
-            )
-        }
+        val encryptionKey = request.responseEncryptionKey?.let { encryptionAsymmetricKey(it) }
         val response = AuthorizationResponse.fromDirectPostParams(
             params = postedData,
             authorizationRequest = authRequest,
@@ -248,8 +247,9 @@ class VerificationSession(
      * @param dcResponse W3C DC API response as JSON object
      * @param maxDecompressedSize maximum allowed size in bytes for a compressed JWE response
      *   payload (`zip=DEF`). Defaults to [JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE].
-     * @param requireApv if `true`, requires encrypted OpenID4VP JWE responses to include an
-     *   `apv` header matching the request `nonce`.
+     * @param requireApv if `true`, requires `ECDH-ES` encrypted OpenID4VP JWE responses to include
+     *   an `apv` header matching the request `nonce` (JOSE-HPKE responses bind `origin` and
+     *   `nonce` via OpenID4VP 1.1 Section 8.3.1 `session_info`).
      * @return [PresentmentRecord] object that can be used to verify the presentation and extract
      *   requested claim values
      * @throws OpenID4VPErrorResponseException if the wallet returned an OpenID4VP 1.0 Section 8.5
@@ -357,7 +357,7 @@ class VerificationSession(
         /**
          * Private key to decrypt the response.
          */
-        abstract val responseEncryptionKey: EcPrivateKey?
+        abstract val responseEncryptionKey: PrivateKey?
 
         /**
          * OpenID4VP request as serialized JSON.
@@ -422,7 +422,7 @@ class VerificationSession(
         /**
          * Private key to decrypt the response.
          */
-        abstract val responseEncryptionKey: EcPrivateKey?
+        abstract val responseEncryptionKey: PrivateKey?
 
         /**
          * Request as CBOR data.
@@ -446,11 +446,11 @@ class VerificationSession(
     }
 
     /**
-     * OpenID4VP 1.0 request using W3C DC API.
+     * OpenID4VP request using W3C DC API.
      */
     data class DcOpenID4VPRequest(
         override val requestorId: String,
-        override val responseEncryptionKey: EcPrivateKey?,
+        override val responseEncryptionKey: PrivateKey?,
         override val openID4VPRequest: String,
     ): OpenID4VPRequest() {
         override val requestType: RequestType get() = RequestType.DC_OPENID4VP
@@ -461,7 +461,7 @@ class VerificationSession(
      */
     data class OpenID4VPUriSchemeRequest(
         override val requestorId: String,
-        override val responseEncryptionKey: EcPrivateKey?,
+        override val responseEncryptionKey: PrivateKey?,
         override val openID4VPRequest: String,
     ): OpenID4VPRequest() {
         override val requestType: RequestType get() = RequestType.OPENID4VP_URI_SCHEME
@@ -493,25 +493,39 @@ class VerificationSession(
             )
     }
 
+    private fun encryptionAsymmetricKey(privateKey: PrivateKey): AsymmetricKey = when (privateKey) {
+        is EcPrivateKey -> AsymmetricKey.anonymous(
+            privateKey = privateKey,
+            algorithm = privateKey.curve.defaultKeyAgreementAlgorithm,
+        )
+        is MlKemPrivateKey -> AsymmetricKey.anonymous(
+            privateKey = privateKey,
+            algorithm = privateKey.algorithm,
+        )
+        is HybridKemPrivateKey -> AsymmetricKey.anonymous(
+            privateKey = privateKey,
+            algorithm = privateKey.algorithm,
+        )
+        else -> throw IllegalArgumentException(
+            "Unsupported OpenID4VP response encryption private key type: ${privateKey::class.simpleName}"
+        )
+    }
+
     private suspend fun processDcOpenID4VPResponse(
         dcData: JsonObject,
-        request: OpenID4VPRequest,
+        request: DcOpenID4VPRequest,
         maxDecompressedSize: Int = JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE,
         requireApv: Boolean = false,
     ): PresentmentRecord {
         val authRequest = request.parseAuthorizationRequest()
-        val encryptionKey = request.responseEncryptionKey?.let {
-            AsymmetricKey.anonymous(
-                privateKey = it,
-                algorithm = it.curve.defaultKeyAgreementAlgorithm,
-            )
-        }
+        val encryptionKey = request.responseEncryptionKey?.let { encryptionAsymmetricKey(it) }
         val response = AuthorizationResponse.fromDcApiData(
             data = dcData,
             authorizationRequest = authRequest,
             responseEncryptionKey = encryptionKey,
             maxDecompressedSize = maxDecompressedSize,
             requireApv = requireApv,
+            origin = request.requestorId,
         )
         return when (response) {
             is AuthorizationResponse.Error -> throw response.toException()
