@@ -8,10 +8,12 @@ import react.Props
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.img
 import web.cssom.AlignItems
+import web.cssom.Auto
 import web.cssom.Background
 import web.cssom.Color
 import web.cssom.Display
 import web.cssom.JustifyContent
+import web.cssom.pct
 import web.cssom.px
 import org.multipaz.util.toBase64
 
@@ -37,6 +39,7 @@ val QrCodeSvg: FC<QrCodeSvgProps> = FC { props ->
         div {
             css {
                 width = size.px
+                maxWidth = 100.pct
                 height = size.px
                 display = Display.flex
                 alignItems = AlignItems.center
@@ -52,7 +55,8 @@ val QrCodeSvg: FC<QrCodeSvgProps> = FC { props ->
             alt = "ISO 18013-7 Annex A QR Code"
             css {
                 width = size.px
-                height = size.px
+                maxWidth = 100.pct
+                height = Auto.auto
                 display = Display.block
                 borderRadius = 8.px
             }

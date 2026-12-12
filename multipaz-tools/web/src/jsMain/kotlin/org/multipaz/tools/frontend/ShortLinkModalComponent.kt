@@ -115,10 +115,17 @@ val ShortLinkModalComponent = FC<ShortLinkModalProps> { props ->
                 padding = 32.px
                 maxWidth = 500.px
                 width = 90.pct
+                maxHeightDvh(92)
+                overflowY = Auto.auto
                 boxShadow = BoxShadow(0.px, 20.px, 25.px, Color("rgba(0, 0, 0, 0.5)"))
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 16.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = 16.px
+                    maxWidth = 96.pct
+                    borderRadius = 12.px
+                }
             }
             onClick = { event -> event.stopPropagation() }
 
@@ -161,6 +168,7 @@ val ShortLinkModalComponent = FC<ShortLinkModalProps> { props ->
                         css {
                             display = Display.flex
                             justifyContent = JustifyContent.end
+                            flexWrap = FlexWrap.wrap
                             gap = 12.px
                             marginTop = 12.px
                         }
@@ -244,6 +252,7 @@ val ShortLinkModalComponent = FC<ShortLinkModalProps> { props ->
                     div {
                         css {
                             display = Display.flex
+                            flexWrap = FlexWrap.wrap
                             gap = 8.px
                             alignItems = AlignItems.center
                         }
@@ -251,6 +260,8 @@ val ShortLinkModalComponent = FC<ShortLinkModalProps> { props ->
                         input {
                             css {
                                 flex = number(1.0)
+                                minWidth = 0.px
+                                maxWidth = 100.pct
                                 background = Color("#0f172a")
                                 border = Border(1.px, LineStyle.solid, Color("#334155"))
                                 borderRadius = 8.px
@@ -331,6 +342,7 @@ val ShortLinkModalComponent = FC<ShortLinkModalProps> { props ->
                         css {
                             display = Display.flex
                             justifyContent = JustifyContent.end
+                            flexWrap = FlexWrap.wrap
                             gap = 12.px
                             marginTop = 12.px
                         }

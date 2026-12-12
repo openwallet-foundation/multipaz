@@ -37,8 +37,11 @@ import org.multipaz.mdoc.transport.MdocTransportStats
 import org.multipaz.mdoc.transport.WebMdocTransportFactory
 import org.multipaz.mdoc.transport.isWebBluetoothAvailable
 import org.multipaz.mdoc.zkp.ZkSystemSpec
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
 import org.multipaz.tools.frontend.CborDiagnosticViewer
 import org.multipaz.tools.frontend.mainScope
+import org.multipaz.tools.frontend.maxHeightDvh
+import org.multipaz.tools.frontend.onMaxWidth
 import org.multipaz.util.toHex
 import react.FC
 import react.Props
@@ -82,7 +85,6 @@ import web.cssom.integer
 import web.cssom.number
 import web.cssom.pct
 import web.cssom.px
-import web.cssom.vh
 import web.html.HTMLVideoElement
 import web.html.InputType
 import kotlin.js.Promise
@@ -820,12 +822,17 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                 padding = 24.px
                 width = 600.px
                 maxWidth = 94.pct
-                maxHeight = 92.vh
+                maxHeightDvh(92)
                 overflowY = "auto".unsafeCast<Overflow>()
                 boxShadow = BoxShadow(0.px, 24.px, 48.px, Color("rgba(0, 0, 0, 0.65)"))
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 14.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = 14.px
+                    maxWidth = 96.pct
+                    borderRadius = 12.px
+                }
             }
             onClick = { it.stopPropagation() }
 
@@ -834,6 +841,7 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                     display = Display.flex
                     justifyContent = JustifyContent.spaceBetween
                     alignItems = AlignItems.center
+                    gap = 8.px
                 }
                 h3 {
                     css { fontSize = 18.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }
@@ -841,6 +849,9 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                 }
                 button {
                     css {
+                        flexShrink = number(0.0)
+                        minWidth = 32.px
+                        minHeight = 32.px
                         background = Color("transparent")
                         border = None.none
                         color = Color(VerifierColors.SLATE_400)
@@ -970,7 +981,9 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                                         color = Color(VerifierColors.SLATE_100)
                                         fontSize = 11.px
                                         padding = Padding(5.px, 8.px)
-                                        maxWidth = 220.px
+                                        width = 220.px
+                                        minWidth = 0.px
+                                        maxWidth = 100.pct
                                     }
                                     value = selectedCameraId
                                     onChange = { ev ->
@@ -1132,7 +1145,7 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                     div {
                         css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px }
                         div {
-                            css { display = Display.flex; gap = 6.px }
+                            css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
                             listOf("connect" to "Scanned QR & BLE Connect", "cbor" to "DeviceEngagement CBOR").forEach { (tid, labelText) ->
                                 val active = modalTab == tid
                                 button {

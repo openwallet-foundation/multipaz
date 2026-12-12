@@ -465,6 +465,8 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                                 }
                                 css {
                                     width = 130.px
+                                    minWidth = 0.px
+                                    maxWidth = 100.pct
                                     background = Color(VerifierColors.SLATE_950)
                                     border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                     borderRadius = 6.px
@@ -490,6 +492,8 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                                     props.onChangeDraft(draft.copy(credentials = updated))
                                 }
                                 css {
+                                    minWidth = 0.px
+                                    maxWidth = 100.pct
                                     background = Color(VerifierColors.SLATE_950)
                                     border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                     borderRadius = 6.px
@@ -596,6 +600,8 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                                             }
                                         }
                                         css {
+                                            minWidth = 0.px
+                                            maxWidth = 100.pct
                                             background = Color(VerifierColors.SLATE_950)
                                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                             borderRadius = 6.px
@@ -619,8 +625,9 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                                             props.onChangeDraft(draft.copy(credentials = updated))
                                         }
                                         css {
-                                            flexGrow = web.cssom.number(1.0)
-                                            minWidth = 220.px
+                                            flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 180.px)
+                                            minWidth = 0.px
+                                            maxWidth = 100.pct
                                             background = Color(VerifierColors.SLATE_950)
                                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                             borderRadius = 6.px
@@ -773,6 +780,8 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                                         onChange = { ev -> customNsInputs = customNsInputs + (keyId to ev.target.value) }
                                         css {
                                             width = 200.px
+                                            minWidth = 0.px
+                                            maxWidth = 100.pct
                                             background = Color(VerifierColors.SLATE_950)
                                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                             borderRadius = 6.px
@@ -788,6 +797,8 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                                         onChange = { ev -> customElInputs = customElInputs + (keyId to ev.target.value) }
                                         css {
                                             width = 160.px
+                                            minWidth = 0.px
+                                            maxWidth = 100.pct
                                             background = Color(VerifierColors.SLATE_950)
                                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                             borderRadius = 6.px
@@ -882,6 +893,8 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                                             }
                                         }
                                         css {
+                                            minWidth = 0.px
+                                            maxWidth = 100.pct
                                             background = Color(VerifierColors.SLATE_950)
                                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                             borderRadius = 6.px
@@ -901,6 +914,8 @@ val OpenId4VpWorkbenchStep: FC<OpenId4VpWorkbenchStepProps> = FC { props ->
                                         onChange = { ev -> newVctInputs = newVctInputs + (credSlotKey to ev.target.value) }
                                         css {
                                             width = 180.px
+                                            minWidth = 0.px
+                                            maxWidth = 100.pct
                                             background = Color(VerifierColors.SLATE_950)
                                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                             borderRadius = 6.px
@@ -1268,6 +1283,8 @@ private fun ChildrenBuilder.renderSelectedClaimsList(
                                 }
                                 css {
                                     width = 115.px
+                                    minWidth = 0.px
+                                    maxWidth = 100.pct
                                     background = Color(VerifierColors.SLATE_900)
                                     border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                     borderRadius = 5.px
@@ -1425,6 +1442,8 @@ private fun ChildrenBuilder.renderSelectedClaimsList(
                                         onChange = { ev -> onChangeClaimValueText(valEditorKey, ev.target.value) }
                                         css {
                                             width = 160.px
+                                            minWidth = 0.px
+                                            maxWidth = 100.pct
                                             background = Color(VerifierColors.SLATE_900)
                                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                             borderRadius = 5.px
@@ -1851,8 +1870,9 @@ private fun ChildrenBuilder.renderSigningSection(
                                 onChangeDraft(draft.copy(signers = next))
                             }
                             css {
-                                flexGrow = web.cssom.number(1.0)
-                                minWidth = 200.px
+                                flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 180.px)
+                                minWidth = 0.px
+                                maxWidth = 100.pct
                                 background = Color(VerifierColors.SLATE_900)
                                 border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                 borderRadius = 6.px
@@ -1873,6 +1893,8 @@ private fun ChildrenBuilder.renderSigningSection(
                                 onChangeDraft(draft.copy(signers = next))
                             }
                             css {
+                                minWidth = 0.px
+                                maxWidth = 100.pct
                                 background = Color(VerifierColors.SLATE_900)
                                 border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                                 borderRadius = 6.px
@@ -2565,7 +2587,7 @@ private fun ChildrenBuilder.renderTransactionDataSection(
                         value = payPayee
                         onChange = { onChangePayPayee(it.target.value) }
                         css {
-                            width = 160.px; background = Color(VerifierColors.SLATE_950)
+                            width = 160.px; minWidth = 0.px; maxWidth = 100.pct; background = Color(VerifierColors.SLATE_950)
                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                             borderRadius = 6.px; padding = Padding(4.px, 8.px)
                             color = Color(VerifierColors.SLATE_100); fontSize = 11.px
@@ -2577,7 +2599,7 @@ private fun ChildrenBuilder.renderTransactionDataSection(
                         value = payCurrency
                         onChange = { onChangePayCurrency(it.target.value) }
                         css {
-                            width = 70.px; background = Color(VerifierColors.SLATE_950)
+                            width = 70.px; minWidth = 0.px; maxWidth = 100.pct; background = Color(VerifierColors.SLATE_950)
                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                             borderRadius = 6.px; padding = Padding(4.px, 8.px)
                             color = Color(VerifierColors.SLATE_100); fontSize = 11.px
@@ -2589,7 +2611,7 @@ private fun ChildrenBuilder.renderTransactionDataSection(
                         value = payAmount
                         onChange = { onChangePayAmount(it.target.value) }
                         css {
-                            width = 90.px; background = Color(VerifierColors.SLATE_950)
+                            width = 90.px; minWidth = 0.px; maxWidth = 100.pct; background = Color(VerifierColors.SLATE_950)
                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                             borderRadius = 6.px; padding = Padding(4.px, 8.px)
                             color = Color(VerifierColors.SLATE_100); fontSize = 11.px
@@ -2603,7 +2625,7 @@ private fun ChildrenBuilder.renderTransactionDataSection(
                         value = pingText
                         onChange = { onChangePingText(it.target.value) }
                         css {
-                            width = 190.px; background = Color(VerifierColors.SLATE_950)
+                            width = 190.px; minWidth = 0.px; maxWidth = 100.pct; background = Color(VerifierColors.SLATE_950)
                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                             borderRadius = 6.px; padding = Padding(4.px, 8.px)
                             color = Color(VerifierColors.SLATE_100); fontSize = 11.px
@@ -2615,7 +2637,7 @@ private fun ChildrenBuilder.renderTransactionDataSection(
                         value = pingBlobHex
                         onChange = { onChangePingBlobHex(it.target.value) }
                         css {
-                            width = 130.px; background = Color(VerifierColors.SLATE_950)
+                            width = 130.px; minWidth = 0.px; maxWidth = 100.pct; background = Color(VerifierColors.SLATE_950)
                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                             borderRadius = 6.px; padding = Padding(4.px, 8.px)
                             color = Color(VerifierColors.SLATE_100); fontSize = 11.px
@@ -2718,6 +2740,7 @@ private fun ChildrenBuilder.renderTransactionDataSection(
                     display = Display.flex
                     justifyContent = JustifyContent.spaceBetween
                     alignItems = AlignItems.center
+                    flexWrap = FlexWrap.wrap
                     gap = 8.px
                     background = Color(VerifierColors.SLATE_950)
                     border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))

@@ -22,6 +22,8 @@ import org.multipaz.mdoc.engagement.ReaderEngagement
 import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.transport.isWebBluetoothAvailable
 import org.multipaz.tools.frontend.CborDiagnosticViewer
+import org.multipaz.tools.frontend.STACKED_LAYOUT_BREAKPOINT_PX
+import org.multipaz.tools.frontend.onMaxWidth
 import react.FC
 import react.Props
 import react.dom.html.ReactHTML.button
@@ -50,6 +52,7 @@ import web.cssom.JustifyContent
 import web.cssom.LineStyle
 import web.cssom.Margin
 import web.cssom.None
+import web.cssom.OverflowWrap
 import web.cssom.Padding
 import web.cssom.Position
 import web.cssom.Resize
@@ -125,11 +128,15 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
             gap = 14.px
             position = Position.sticky
             top = 20.px
+            onMaxWidth(STACKED_LAYOUT_BREAKPOINT_PX) {
+                position = Position.static
+                padding = 14.px
+            }
         }
 
         // Header + Transport Switcher
         div {
-            css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center }
+            css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px }
             h3 { css { margin = 0.px; fontSize = 16.px; color = Color(VerifierColors.SLATE_100) }; +"Transport & Live Request Preview" }
             if (copyFeedback.isNotEmpty()) {
                 span { css { fontSize = 11.px; color = Color(VerifierColors.EMERALD_400); fontWeight = FontWeight.bold }; +copyFeedback }
@@ -164,7 +171,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                 div {
                     css { background = Color(VerifierColors.SLATE_800); borderRadius = 8.px; padding = 12.px; display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px }
                     div {
-                        css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center }
+                        css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px }
                         span { css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400) }; +"W3C Digital Credentials API" }
                         span {
                             css {
@@ -179,19 +186,40 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                         }
                     }
                     div {
-                        css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
-                        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 54.px }; +"Origin:" }
+                        css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
+                        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 54.px; flexShrink = number(0.0) }; +"Origin:" }
                         input {
-                            css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontSize = 12.px; padding = Padding(4.px, 8.px) }
+                            css {
+                                flexGrow = number(1.0)
+                                minWidth = 0.px
+                                maxWidth = 100.pct
+                                background = Color(VerifierColors.SLATE_900)
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                borderRadius = 6.px
+                                color = Color(VerifierColors.SLATE_100)
+                                fontSize = 12.px
+                                padding = Padding(4.px, 8.px)
+                            }
                             value = props.origin
                             onChange = { ev -> props.onChangeOrigin(ev.target.value) }
                         }
                     }
                     div {
-                        css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
-                        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 54.px }; +"Nonce:" }
+                        css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
+                        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 54.px; flexShrink = number(0.0) }; +"Nonce:" }
                         input {
-                            css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontFamily = FontFamily.monospace; fontSize = 11.px; padding = Padding(4.px, 8.px) }
+                            css {
+                                flexGrow = number(1.0)
+                                minWidth = 0.px
+                                maxWidth = 100.pct
+                                background = Color(VerifierColors.SLATE_900)
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                borderRadius = 6.px
+                                color = Color(VerifierColors.SLATE_100)
+                                fontFamily = FontFamily.monospace
+                                fontSize = 11.px
+                                padding = Padding(4.px, 8.px)
+                            }
                             value = props.nonceHex
                             onChange = { ev -> props.onChangeNonceHex(ev.target.value) }
                         }
@@ -202,7 +230,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                         }
                     }
                     div {
-                        css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; fontSize = 11.px }
+                        css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px; fontSize = 11.px }
                         span { css { color = Color(VerifierColors.EMERALD_400) }; +"P-256 HPKE Receiver Key: ${if (props.hpkePrivateKey != null) "Ready" else "Generating..."}" }
                         button {
                             css { padding = Padding(3.px, 8.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SLATE_300); fontSize = 11.px; cursor = Cursor.pointer }
@@ -221,10 +249,21 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                         +"ISO 18013-7 Annex A (URI Scheme & HTTP Relay)"
                     }
                     div {
-                        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center }
-                        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 110.px }; +"URI Scheme:" }
+                        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
+                        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 110.px; flexShrink = number(0.0) }; +"URI Scheme:" }
                         input {
-                            css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontFamily = FontFamily.monospace; fontSize = 12.px; padding = Padding(5.px, 8.px) }
+                            css {
+                                flexGrow = number(1.0)
+                                minWidth = 0.px
+                                maxWidth = 100.pct
+                                background = Color(VerifierColors.SLATE_900)
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                borderRadius = 6.px
+                                color = Color(VerifierColors.SLATE_100)
+                                fontFamily = FontFamily.monospace
+                                fontSize = 12.px
+                                padding = Padding(5.px, 8.px)
+                            }
                             value = props.annexAScheme
                             onChange = { ev -> props.onChangeAnnexAScheme(ev.target.value) }
                         }
@@ -311,7 +350,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                         .filter { it.browserSupported }
                         .joinToString(", ") { it.curve.jwkName }
                     div {
-                        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center; fontSize = 11.px }
+                        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; fontSize = 11.px }
                         span { css { color = Color(VerifierColors.SLATE_400); width = 110.px; flexShrink = number(0.0) }; +"Session Encryption:" }
                         span {
                             css { color = Color(VerifierColors.EMERALD_400); fontFamily = FontFamily.monospace }
@@ -361,6 +400,160 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
             }
         }
 
+        if (props.invokeError.isNotEmpty()) {
+            div {
+                css { background = Color("#450a0a"); border = Border(1.px, LineStyle.solid, Color(VerifierColors.RED_400)); borderRadius = 8.px; padding = 10.px; color = Color("#fca5a5"); fontSize = 12.px; fontWeight = FontWeight.bold }
+                +props.invokeError
+            }
+        }
+
+        // Action CTAs (above live wire inspection tabs for immediate access on mobile)
+        div {
+            css { display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px; marginTop = 4.px }
+            when (props.transport) {
+                VerifierTransport.ANNEX_C -> {
+                    button {
+                        css {
+                            width = 100.pct
+                            padding = Padding(12.px, 16.px)
+                            borderRadius = 10.px
+                            border = None.none
+                            background = Color("linear-gradient(to right, #2563eb, #7c3aed)")
+                            color = Color("#ffffff")
+                            fontSize = 15.px
+                            fontWeight = FontWeight.bold
+                            cursor = Cursor.pointer
+                            boxShadow = BoxShadow(0.px, 4.px, 14.px, Color("rgba(37, 99, 235, 0.35)"))
+                            disabled {
+                                background = Color(VerifierColors.SLATE_700)
+                                cursor = Cursor.notAllowed
+                            }
+                        }
+                        disabled = props.buildError.isNotEmpty() || props.isInvoking || props.previewW3cJson.isBlank()
+                        onClick = { props.onInvokeAnnexC() }
+                        +if (props.isInvoking) "⏳ Requesting via DC API..." else "🚀 Request Credentials (Annex C)"
+                    }
+                }
+                VerifierTransport.ANNEX_A -> {
+                    button {
+                        css {
+                            width = 100.pct
+                            padding = Padding(12.px, 16.px)
+                            borderRadius = 10.px
+                            border = None.none
+                            background = Color("linear-gradient(to right, #2563eb, #0284c7)")
+                            color = Color("#ffffff")
+                            fontSize = 15.px
+                            fontWeight = FontWeight.bold
+                            cursor = Cursor.pointer
+                            boxShadow = BoxShadow(0.px, 4.px, 14.px, Color("rgba(2, 132, 199, 0.35)"))
+                            disabled {
+                                background = Color(VerifierColors.SLATE_700)
+                                cursor = Cursor.notAllowed
+                            }
+                        }
+                        disabled = props.buildError.isNotEmpty() || props.isInvoking || props.previewDevReqHex.isEmpty()
+                        onClick = { props.onInvokeAnnexA() }
+                        +"📱 Generate Annex A QR & Launch URI"
+                    }
+                }
+                VerifierTransport.PROXIMITY_BLE_READER_QR -> {
+                    button {
+                        css {
+                            width = 100.pct
+                            padding = Padding(12.px, 16.px)
+                            borderRadius = 10.px
+                            border = None.none
+                            background = Color("linear-gradient(to right, #059669, #0284c7)")
+                            color = Color("#ffffff")
+                            fontSize = 15.px
+                            fontWeight = FontWeight.bold
+                            cursor = Cursor.pointer
+                            boxShadow = BoxShadow(0.px, 4.px, 14.px, Color("rgba(5, 150, 105, 0.35)"))
+                            disabled {
+                                background = Color(VerifierColors.SLATE_700)
+                                cursor = Cursor.notAllowed
+                            }
+                        }
+                        disabled = props.buildError.isNotEmpty() || props.isInvoking || !webBluetoothAvailable || props.previewDevReqHex.isEmpty()
+                        onClick = { props.onInvokeProximityBle() }
+                        +if (webBluetoothAvailable) {
+                            "📡 Show Reader QR & Connect via BLE"
+                        } else {
+                            "Web Bluetooth Unavailable in Browser"
+                        }
+                    }
+                }
+                VerifierTransport.PROXIMITY_BLE_DEVICE_QR -> {
+                    button {
+                        css {
+                            width = 100.pct
+                            padding = Padding(12.px, 16.px)
+                            borderRadius = 10.px
+                            border = None.none
+                            background = Color("linear-gradient(to right, #0284c7, #059669)")
+                            color = Color("#ffffff")
+                            fontSize = 15.px
+                            fontWeight = FontWeight.bold
+                            cursor = Cursor.pointer
+                            boxShadow = BoxShadow(0.px, 4.px, 14.px, Color("rgba(2, 132, 199, 0.35)"))
+                            disabled {
+                                background = Color(VerifierColors.SLATE_700)
+                                cursor = Cursor.notAllowed
+                            }
+                        }
+                        disabled = props.buildError.isNotEmpty() || props.isInvoking || !webBluetoothAvailable || props.previewDevReqHex.isEmpty()
+                        onClick = { props.onInvokeProximityBleDeviceQr() }
+                        +if (webBluetoothAvailable) {
+                            "📷 Scan Device QR & Connect via BLE"
+                        } else {
+                            "Web Bluetooth Unavailable in Browser"
+                        }
+                    }
+                }
+            }
+
+            div {
+                css { display = Display.flex; gap = 8.px; flexWrap = FlexWrap.wrap }
+                button {
+                    css {
+                        flexGrow = number(1.0)
+                        minWidth = 140.px
+                        padding = Padding(8.px, 12.px)
+                        borderRadius = 8.px
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                        background = Color(VerifierColors.SLATE_800)
+                        color = Color(VerifierColors.SLATE_300)
+                        fontSize = 12.px
+                        fontWeight = FontWeight.bold
+                        cursor = Cursor.pointer
+                        hover { background = Color(VerifierColors.SLATE_700) }
+                    }
+                    onClick = { props.onShareTemplate() }
+                    +"🔗 Share Request Template"
+                }
+                props.onOpenTrustedIssuers?.let { openTrusted ->
+                    button {
+                        css {
+                            flexGrow = number(1.0)
+                            minWidth = 120.px
+                            padding = Padding(8.px, 12.px)
+                            borderRadius = 8.px
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                            background = Color(VerifierColors.SLATE_800)
+                            color = Color(VerifierColors.SKY_400)
+                            fontSize = 12.px
+                            fontWeight = FontWeight.bold
+                            cursor = Cursor.pointer
+                            hover { background = Color(VerifierColors.SLATE_700) }
+                        }
+                        onClick = { openTrusted() }
+                        +"🛡 Trusted Issuers"
+                    }
+                }
+            }
+        }
+
         // Live Preview Inspection Sub-tabs
         val effectivePreviewTab = if (
             props.transport == VerifierTransport.PROXIMITY_BLE_DEVICE_QR && previewTab == "json"
@@ -370,7 +563,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
             previewTab
         }
         div {
-            css { display = Display.flex; gap = 4.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); paddingBottom = 8.px }
+            css { display = Display.flex; gap = 4.px; flexWrap = FlexWrap.wrap; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); paddingBottom = 8.px }
             val tabs = buildList {
                 add("summary" to "Summary")
                 add("cdn" to "DeviceRequest (CDN)")
@@ -559,7 +752,7 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                 div {
                     css { display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px }
                     div {
-                        css { display = Display.flex; gap = 8.px; justifyContent = JustifyContent.spaceBetween }
+                        css { display = Display.flex; gap = 8.px; justifyContent = JustifyContent.spaceBetween; flexWrap = FlexWrap.wrap }
                         button {
                             css { padding = Padding(4.px, 10.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SKY_400); fontSize = 11.px; fontWeight = FontWeight.bold; cursor = Cursor.pointer }
                             disabled = props.previewDevReqHex.isEmpty()
@@ -634,160 +827,6 @@ val RequestPreviewPanel: FC<RequestPreviewPanelProps> = FC { props ->
                 }
             }
         }
-
-        if (props.invokeError.isNotEmpty()) {
-            div {
-                css { background = Color("#450a0a"); border = Border(1.px, LineStyle.solid, Color(VerifierColors.RED_400)); borderRadius = 8.px; padding = 10.px; color = Color("#fca5a5"); fontSize = 12.px; fontWeight = FontWeight.bold }
-                +props.invokeError
-            }
-        }
-
-        // Action CTAs
-        div {
-            css { display = Display.flex; flexDirection = FlexDirection.column; gap = 8.px; marginTop = 4.px }
-            when (props.transport) {
-                VerifierTransport.ANNEX_C -> {
-                    button {
-                        css {
-                            width = 100.pct
-                            padding = Padding(12.px, 16.px)
-                            borderRadius = 10.px
-                            border = None.none
-                            background = Color("linear-gradient(to right, #2563eb, #7c3aed)")
-                            color = Color("#ffffff")
-                            fontSize = 15.px
-                            fontWeight = FontWeight.bold
-                            cursor = Cursor.pointer
-                            boxShadow = BoxShadow(0.px, 4.px, 14.px, Color("rgba(37, 99, 235, 0.35)"))
-                            disabled {
-                                background = Color(VerifierColors.SLATE_700)
-                                cursor = Cursor.notAllowed
-                            }
-                        }
-                        disabled = props.buildError.isNotEmpty() || props.isInvoking || props.previewW3cJson.isBlank()
-                        onClick = { props.onInvokeAnnexC() }
-                        +if (props.isInvoking) "⏳ Requesting via DC API..." else "🚀 Request Credentials (Annex C)"
-                    }
-                }
-                VerifierTransport.ANNEX_A -> {
-                    button {
-                        css {
-                            width = 100.pct
-                            padding = Padding(12.px, 16.px)
-                            borderRadius = 10.px
-                            border = None.none
-                            background = Color("linear-gradient(to right, #2563eb, #0284c7)")
-                            color = Color("#ffffff")
-                            fontSize = 15.px
-                            fontWeight = FontWeight.bold
-                            cursor = Cursor.pointer
-                            boxShadow = BoxShadow(0.px, 4.px, 14.px, Color("rgba(2, 132, 199, 0.35)"))
-                            disabled {
-                                background = Color(VerifierColors.SLATE_700)
-                                cursor = Cursor.notAllowed
-                            }
-                        }
-                        disabled = props.buildError.isNotEmpty() || props.isInvoking || props.previewDevReqHex.isEmpty()
-                        onClick = { props.onInvokeAnnexA() }
-                        +"📱 Generate Annex A QR & Launch URI"
-                    }
-                }
-                VerifierTransport.PROXIMITY_BLE_READER_QR -> {
-                    button {
-                        css {
-                            width = 100.pct
-                            padding = Padding(12.px, 16.px)
-                            borderRadius = 10.px
-                            border = None.none
-                            background = Color("linear-gradient(to right, #059669, #0284c7)")
-                            color = Color("#ffffff")
-                            fontSize = 15.px
-                            fontWeight = FontWeight.bold
-                            cursor = Cursor.pointer
-                            boxShadow = BoxShadow(0.px, 4.px, 14.px, Color("rgba(5, 150, 105, 0.35)"))
-                            disabled {
-                                background = Color(VerifierColors.SLATE_700)
-                                cursor = Cursor.notAllowed
-                            }
-                        }
-                        disabled = props.buildError.isNotEmpty() || props.isInvoking || !webBluetoothAvailable || props.previewDevReqHex.isEmpty()
-                        onClick = { props.onInvokeProximityBle() }
-                        +if (webBluetoothAvailable) {
-                            "📡 Show Reader QR & Connect via BLE"
-                        } else {
-                            "Web Bluetooth Unavailable in Browser"
-                        }
-                    }
-                }
-                VerifierTransport.PROXIMITY_BLE_DEVICE_QR -> {
-                    button {
-                        css {
-                            width = 100.pct
-                            padding = Padding(12.px, 16.px)
-                            borderRadius = 10.px
-                            border = None.none
-                            background = Color("linear-gradient(to right, #0284c7, #059669)")
-                            color = Color("#ffffff")
-                            fontSize = 15.px
-                            fontWeight = FontWeight.bold
-                            cursor = Cursor.pointer
-                            boxShadow = BoxShadow(0.px, 4.px, 14.px, Color("rgba(2, 132, 199, 0.35)"))
-                            disabled {
-                                background = Color(VerifierColors.SLATE_700)
-                                cursor = Cursor.notAllowed
-                            }
-                        }
-                        disabled = props.buildError.isNotEmpty() || props.isInvoking || !webBluetoothAvailable || props.previewDevReqHex.isEmpty()
-                        onClick = { props.onInvokeProximityBleDeviceQr() }
-                        +if (webBluetoothAvailable) {
-                            "📷 Scan Device QR & Connect via BLE"
-                        } else {
-                            "Web Bluetooth Unavailable in Browser"
-                        }
-                    }
-                }
-            }
-
-            div {
-                css { display = Display.flex; gap = 8.px; flexWrap = FlexWrap.wrap }
-                button {
-                    css {
-                        flexGrow = number(1.0)
-                        minWidth = 140.px
-                        padding = Padding(8.px, 12.px)
-                        borderRadius = 8.px
-                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                        background = Color(VerifierColors.SLATE_800)
-                        color = Color(VerifierColors.SLATE_300)
-                        fontSize = 12.px
-                        fontWeight = FontWeight.bold
-                        cursor = Cursor.pointer
-                        hover { background = Color(VerifierColors.SLATE_700) }
-                    }
-                    onClick = { props.onShareTemplate() }
-                    +"🔗 Share Request Template"
-                }
-                props.onOpenTrustedIssuers?.let { openTrusted ->
-                    button {
-                        css {
-                            flexGrow = number(1.0)
-                            minWidth = 120.px
-                            padding = Padding(8.px, 12.px)
-                            borderRadius = 8.px
-                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                            background = Color(VerifierColors.SLATE_800)
-                            color = Color(VerifierColors.SKY_400)
-                            fontSize = 12.px
-                            fontWeight = FontWeight.bold
-                            cursor = Cursor.pointer
-                            hover { background = Color(VerifierColors.SLATE_700) }
-                        }
-                        onClick = { openTrusted() }
-                        +"🛡 Trusted Issuers"
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -796,10 +835,20 @@ private fun react.ChildrenBuilder.sessionEncryptionSelector(
     onChangeCurve: (EcCurve) -> Unit,
 ) {
     div {
-        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center }
-        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 110.px }; +"Session Encryption:" }
+        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
+        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 110.px; flexShrink = number(0.0) }; +"Session Encryption:" }
         select {
-            css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontSize = 12.px; padding = Padding(5.px, 8.px) }
+            css {
+                flexGrow = number(1.0)
+                minWidth = 0.px
+                maxWidth = 100.pct
+                background = Color(VerifierColors.SLATE_900)
+                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                borderRadius = 6.px
+                color = Color(VerifierColors.SLATE_100)
+                fontSize = 12.px
+                padding = Padding(5.px, 8.px)
+            }
             value = selectedCurve.name
             onChange = { ev ->
                 EcCurve.entries.find { it.name == ev.target.value }?.let(onChangeCurve)
@@ -820,10 +869,20 @@ private fun react.ChildrenBuilder.bleWriteChunkSelector(
     onChangeBleMaxWriteSize: (Int) -> Unit,
 ) {
     div {
-        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center }
-        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 110.px }; +"GATT Write Chunk:" }
+        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
+        span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); width = 110.px; flexShrink = number(0.0) }; +"GATT Write Chunk:" }
         select {
-            css { flexGrow = number(1.0); background = Color(VerifierColors.SLATE_900); border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600)); borderRadius = 6.px; color = Color(VerifierColors.SLATE_100); fontSize = 12.px; padding = Padding(5.px, 8.px) }
+            css {
+                flexGrow = number(1.0)
+                minWidth = 0.px
+                maxWidth = 100.pct
+                background = Color(VerifierColors.SLATE_900)
+                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                borderRadius = 6.px
+                color = Color(VerifierColors.SLATE_100)
+                fontSize = 12.px
+                padding = Padding(5.px, 8.px)
+            }
             value = bleMaxWriteSize.toString()
             onChange = { ev ->
                 ev.target.value.toIntOrNull()?.let { onChangeBleMaxWriteSize(it) }
@@ -838,8 +897,8 @@ private fun react.ChildrenBuilder.bleWriteChunkSelector(
 
 private fun react.ChildrenBuilder.summaryRow(k: String, v: String) {
     div {
-        css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; gap = 8.px }
+        css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; flexWrap = FlexWrap.wrap; gap = 8.px }
         span { css { color = Color(VerifierColors.SLATE_400); fontWeight = FontWeight.bold }; +k }
-        span { css { color = Color(VerifierColors.SLATE_100); fontFamily = FontFamily.monospace }; +v }
+        span { css { color = Color(VerifierColors.SLATE_100); fontFamily = FontFamily.monospace; overflowWrap = OverflowWrap.anywhere }; +v }
     }
 }

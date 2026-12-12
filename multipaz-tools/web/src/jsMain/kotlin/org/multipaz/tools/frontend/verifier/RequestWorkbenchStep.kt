@@ -25,7 +25,9 @@ import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
 import org.multipaz.documenttype.ISO_23220_5_CHV_1_DATA_ELEMENT
 import org.multipaz.documenttype.ISO_23220_5_CHV_1_NAMESPACE
 import org.multipaz.mdoc.zkp.ZkSystemSpec
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
 import org.multipaz.tools.frontend.mainScope
+import org.multipaz.tools.frontend.onMaxWidth
 import org.multipaz.util.toHex
 import react.FC
 import react.Props
@@ -677,11 +679,13 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
             }
 
             div {
-                css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center }
+                css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
                 span { css { fontSize = 12.px; color = Color(VerifierColors.SLATE_400); fontWeight = FontWeight.bold }; +"Request Name:" }
                 input {
                     css {
                         flexGrow = number(1.0)
+                        minWidth = 0.px
+                        maxWidth = 100.pct
                         background = Color(VerifierColors.SLATE_800)
                         border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                         borderRadius = 6.px
@@ -1025,9 +1029,12 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                         display = Display.grid
                         gridTemplateColumns = "2fr 1fr".unsafeCast<GridTemplateColumns>()
                         gap = 10.px
+                        onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                            gridTemplateColumns = "1fr".unsafeCast<GridTemplateColumns>()
+                        }
                     }
                     div {
-                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
+                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px; minWidth = 0.px }
                         label { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); fontWeight = FontWeight.bold }; +"DocType / VCT" }
                         val selectedDropdownVal = when {
                             docReq.docFormat == "dc+sd-jwt" &&
@@ -1039,6 +1046,8 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                         select {
                             title = "Select known DocumentType or VCT"
                             css {
+                                width = 100.pct
+                                maxWidth = 100.pct
                                 background = Color(VerifierColors.SLATE_800)
                                 border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                 borderRadius = 6.px
@@ -1113,6 +1122,9 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                             title = "DocType or VCT identifier"
                             placeholder = "Select above or enter DocType / VCT..."
                             css {
+                                width = 100.pct
+                                maxWidth = 100.pct
+                                minWidth = 0.px
                                 background = Color(VerifierColors.SLATE_800)
                                 border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                 borderRadius = 6.px
@@ -1127,10 +1139,12 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                     }
 
                     div {
-                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
+                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px; minWidth = 0.px }
                         label { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400); fontWeight = FontWeight.bold }; +"docFormat (Optional)" }
                         select {
                             css {
+                                width = 100.pct
+                                maxWidth = 100.pct
                                 background = Color(VerifierColors.SLATE_800)
                                 border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                 borderRadius = 6.px
@@ -1155,6 +1169,8 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                     select {
                         css {
                             flexGrow = number(1.0)
+                            minWidth = 0.px
+                            maxWidth = 100.pct
                             background = Color(VerifierColors.SLATE_800)
                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                             borderRadius = 6.px
@@ -1365,7 +1381,8 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                 input {
                                     css {
                                         flexGrow = number(1.0)
-                                        minWidth = 180.px
+                                        minWidth = 0.px
+                                        maxWidth = 100.pct
                                         background = Color(VerifierColors.SLATE_900)
                                         border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                         borderRadius = 6.px
@@ -1588,10 +1605,12 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                 }
 
                                 div {
-                                    css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; gap = 8.px }
+                                    css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 8.px }
                                     input {
                                         css {
                                             flexGrow = number(1.0)
+                                            minWidth = 0.px
+                                            maxWidth = 100.pct
                                             background = Color(VerifierColors.SLATE_900)
                                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                             borderRadius = 6.px
@@ -1689,6 +1708,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                     if (remainingSuggestions.isNotEmpty() && mdocDt == null) {
                                         select {
                                             css {
+                                                maxWidth = 100.pct
                                                 background = Color(VerifierColors.SLATE_900)
                                                 border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                                 borderRadius = 6.px
@@ -1718,7 +1738,8 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                     input {
                                         css {
                                             flexGrow = number(1.0)
-                                            minWidth = 140.px
+                                            minWidth = 0.px
+                                            maxWidth = 100.pct
                                             background = Color(VerifierColors.SLATE_900)
                                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                             borderRadius = 6.px
@@ -1766,6 +1787,8 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                             input {
                                 css {
                                     flexGrow = number(1.0)
+                                    minWidth = 0.px
+                                    maxWidth = 100.pct
                                     background = Color(VerifierColors.SLATE_800)
                                     border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                     borderRadius = 6.px
@@ -2191,11 +2214,12 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                     }
 
                                     div {
-                                        css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
+                                        css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
                                         span { css { fontSize = 12.px; color = Color(VerifierColors.SLATE_400) }; +"matchSameDocuments DocRequestId:" }
                                         input {
                                             css {
                                                 width = 140.px
+                                                maxWidth = 100.pct
                                                 background = Color(VerifierColors.SLATE_900)
                                                 border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                                 borderRadius = 6.px
@@ -2213,11 +2237,13 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                     }
 
                                     div {
-                                        css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
+                                        css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
                                         span { css { fontSize = 12.px; color = Color(VerifierColors.SLATE_400) }; +"Encryption Nonce Hex:" }
                                         input {
                                             css {
                                                 flexGrow = number(1.0)
+                                                minWidth = 0.px
+                                                maxWidth = 100.pct
                                                 background = Color(VerifierColors.SLATE_900)
                                                 border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                                                 borderRadius = 6.px

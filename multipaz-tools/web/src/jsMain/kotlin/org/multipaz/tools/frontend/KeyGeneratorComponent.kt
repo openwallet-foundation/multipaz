@@ -419,7 +419,7 @@ val KeyGeneratorComponent = FC {
                     div {
                         css {
                             display = Display.grid
-                            gridTemplateColumns = "repeat(4, 1fr)".unsafeCast<GridTemplateColumns>()
+                            gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 160px), 1fr))".unsafeCast<GridTemplateColumns>()
                             gap = 16.px
                         }
                         div {
@@ -525,7 +525,7 @@ val KeyGeneratorComponent = FC {
                 div {
                     css {
                         display = Display.grid
-                        gridTemplateColumns = "repeat(2, 1fr)".unsafeCast<GridTemplateColumns>()
+                        gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 280px), 1fr))".unsafeCast<GridTemplateColumns>()
                         gap = 24.px
                     }
 

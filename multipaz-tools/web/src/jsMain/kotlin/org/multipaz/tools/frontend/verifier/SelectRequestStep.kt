@@ -14,6 +14,10 @@ import org.multipaz.documenttype.ISO_23220_5_CHV_1_NAMESPACE
 import org.multipaz.documenttype.MultiDocumentCannedRequest
 import org.multipaz.documenttype.SingleDocumentCannedRequest
 import org.multipaz.mdoc.zkp.ZkSystemSpec
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
+import org.multipaz.tools.frontend.STACKED_LAYOUT_BREAKPOINT_PX
+import org.multipaz.tools.frontend.onMaxWidth
+import org.multipaz.tools.frontend.useIsCompactViewport
 import org.multipaz.util.toHex
 import react.FC
 import react.Props
@@ -23,7 +27,9 @@ import react.dom.html.ReactHTML.h3
 import react.dom.html.ReactHTML.h4
 import react.dom.html.ReactHTML.input
 import react.dom.html.ReactHTML.label
+import react.dom.html.ReactHTML.option
 import react.dom.html.ReactHTML.p
+import react.dom.html.ReactHTML.select
 import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.textarea
 import react.useState
@@ -33,6 +39,7 @@ import web.cssom.Border
 import web.cssom.Color
 import web.cssom.Cursor
 import web.cssom.Display
+import web.cssom.Flex
 import web.cssom.FlexDirection
 import web.cssom.FlexWrap
 import web.cssom.FontFamily
@@ -45,11 +52,11 @@ import web.cssom.None
 import web.cssom.Padding
 import web.cssom.Resize
 import web.cssom.TextAlign
+import web.cssom.WordBreak
 import web.cssom.em
 import web.cssom.number
 import web.cssom.pct
 import web.cssom.px
-import web.cssom.rem
 import web.file.File
 import web.file.FileReader
 import web.html.InputType
@@ -138,6 +145,7 @@ val SelectRequestStep: FC<SelectRequestStepProps> = FC { props ->
     var showImportDrawer by useState(false)
     var importText by useState("")
     var importError by useState("")
+    val isPhone = useIsCompactViewport(COMPACT_PHONE_BREAKPOINT_PX)
 
     val entries: List<CatalogEntry> = buildList {
         for (dt in props.docTypeRepo.documentTypes) {
@@ -232,8 +240,9 @@ val SelectRequestStep: FC<SelectRequestStepProps> = FC { props ->
 
                 input {
                     css {
-                        flexGrow = number(1.0)
-                        minWidth = 240.px
+                        flex = Flex(number(1.0), number(1.0), 220.px)
+                        minWidth = 0.px
+                        maxWidth = 100.pct
                         background = Color(VerifierColors.SLATE_800)
                         border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                         borderRadius = 8.px
@@ -440,9 +449,13 @@ val SelectRequestStep: FC<SelectRequestStepProps> = FC { props ->
                 gridTemplateColumns = "minmax(220px, 260px) 1fr".unsafeCast<GridTemplateColumns>()
                 gap = 20.px
                 alignItems = AlignItems.start
+                onMaxWidth(STACKED_LAYOUT_BREAKPOINT_PX) {
+                    gridTemplateColumns = "1fr".unsafeCast<GridTemplateColumns>()
+                    gap = 12.px
+                }
             }
 
-            // Left Document Types Sidebar
+            // Left Document Types Sidebar (compact select dropdown on phone screens)
             div {
                 css {
                     background = Color(VerifierColors.SLATE_900)
@@ -451,42 +464,72 @@ val SelectRequestStep: FC<SelectRequestStepProps> = FC { props ->
                     padding = 12.px
                     display = Display.flex
                     flexDirection = FlexDirection.column
-                    gap = 4.px
+                    gap = if (isPhone) 6.px else 4.px
+                    minWidth = 0.px
                 }
                 div {
                     css {
                         fontSize = 11.px
                         fontWeight = FontWeight.bold
                         color = Color(VerifierColors.SLATE_400)
-                        padding = Padding(4.px, 8.px, 8.px, 8.px)
+                        padding = if (isPhone) Padding(0.px, 2.px) else Padding(4.px, 8.px, 8.px, 8.px)
                     }
                     +"DOCUMENT TYPES"
                 }
-                for ((keyId, label) in sidebarTypes) {
-                    val selected = activeSidebarType == keyId
-                    button {
+                if (isPhone) {
+                    select {
+                        title = "Filter by Document Type"
+                        value = activeSidebarType
+                        onChange = { ev -> activeSidebarType = ev.target.value }
                         css {
-                            textAlign = TextAlign.left
-                            padding = Padding(8.px, 10.px)
+                            width = 100.pct
+                            maxWidth = 100.pct
+                            background = Color(VerifierColors.SLATE_800)
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
                             borderRadius = 8.px
-                            border = None.none
-                            background = Color(if (selected) VerifierColors.BLUE_600 else "transparent")
-                            color = Color(if (selected) "#ffffff" else VerifierColors.SLATE_300)
+                            color = Color(VerifierColors.SLATE_100)
+                            padding = Padding(8.px, 10.px)
                             fontSize = 13.px
-                            fontWeight = if (selected) FontWeight.bold else FontWeight.normal
-                            cursor = Cursor.pointer
-                            hover {
-                                if (!selected) background = Color(VerifierColors.SLATE_800)
+                        }
+                        for ((sidebarIdx, pair) in sidebarTypes.withIndex()) {
+                            val (keyId, label) = pair
+                            option {
+                                key = "doc-opt-$sidebarIdx-$keyId"
+                                value = keyId
+                                +label
                             }
                         }
-                        onClick = { activeSidebarType = keyId }
-                        +label
+                    }
+                } else {
+                    for ((keyId, label) in sidebarTypes) {
+                        val selected = activeSidebarType == keyId
+                        button {
+                            css {
+                                textAlign = TextAlign.left
+                                padding = Padding(8.px, 10.px)
+                                borderRadius = 8.px
+                                border = None.none
+                                background = Color(if (selected) VerifierColors.BLUE_600 else "transparent")
+                                color = Color(if (selected) "#ffffff" else VerifierColors.SLATE_300)
+                                fontSize = 13.px
+                                fontWeight = if (selected) FontWeight.bold else FontWeight.normal
+                                cursor = Cursor.pointer
+                                hover {
+                                    if (!selected) background = Color(VerifierColors.SLATE_800)
+                                }
+                            }
+                            onClick = { activeSidebarType = keyId }
+                            +label
+                        }
                     }
                 }
             }
 
             // Right Request Cards Grid
             div {
+                css {
+                    minWidth = 0.px
+                }
                 if (filteredEntries.isEmpty()) {
                     div {
                         css {
@@ -522,7 +565,7 @@ val SelectRequestStep: FC<SelectRequestStepProps> = FC { props ->
                     div {
                         css {
                             display = Display.grid
-                            gridTemplateColumns = "repeat(auto-fill, minmax(290px, 1fr))".unsafeCast<GridTemplateColumns>()
+                            gridTemplateColumns = "repeat(auto-fill, minmax(min(100%, 280px), 1fr))".unsafeCast<GridTemplateColumns>()
                             gap = 16.px
                         }
                         for (entry in filteredEntries) {
@@ -634,7 +677,12 @@ private fun react.ChildrenBuilder.renderSingleDocCard(
             }
 
             div {
-                css { fontSize = 11.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_400) }
+                css {
+                    fontSize = 11.px
+                    fontFamily = FontFamily.monospace
+                    color = Color(VerifierColors.SLATE_400)
+                    wordBreak = WordBreak.breakAll
+                }
                 +(entry.canned.mdocRequest?.docType ?: entry.canned.jsonRequest?.vct ?: "")
             }
 
@@ -647,7 +695,7 @@ private fun react.ChildrenBuilder.renderSingleDocCard(
         }
 
         div {
-            css { display = Display.flex; gap = 8.px; marginTop = 4.px }
+            css { display = Display.flex; gap = 8.px; marginTop = 4.px; flexWrap = FlexWrap.wrap }
             if (hasMdoc && hasVc) {
                 button {
                     css {

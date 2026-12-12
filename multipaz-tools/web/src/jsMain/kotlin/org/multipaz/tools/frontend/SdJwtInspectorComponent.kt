@@ -696,130 +696,136 @@ fun react.ChildrenBuilder.renderSdJwtDetails(
             +"Disclosures"
         }
 
-        table {
+        div {
             css {
                 width = 100.pct
-                borderCollapse = BorderCollapse.collapse
-                background = Color("#0f172a")
-                border = Border(1.px, LineStyle.solid, Color("#334155"))
-                borderRadius = 8.px
-                fontSize = 14.px
+                overflowX = Auto.auto
                 marginBottom = 24.px
             }
-            thead {
-                tr {
-                    th { css { textAlign = TextAlign.left; padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#334155")); color = Color("#94a3b8") }; +"Index" }
-                    th { css { textAlign = TextAlign.left; padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#334155")); color = Color("#94a3b8") }; +"Salt" }
-                    th { css { textAlign = TextAlign.left; padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#334155")); color = Color("#94a3b8") }; +"Claim Name" }
-                    if (hasMpzMetadata) {
-                        th { css { textAlign = TextAlign.left; padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#334155")); color = Color("#94a3b8"); width = 260.px }; +"Claim Metadata" }
-                    }
-                    th { css { textAlign = TextAlign.left; padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#334155")); color = Color("#94a3b8") }; +"Claim Value" }
+            table {
+                css {
+                    width = 100.pct
+                    borderCollapse = BorderCollapse.collapse
+                    background = Color("#0f172a")
+                    border = Border(1.px, LineStyle.solid, Color("#334155"))
+                    borderRadius = 8.px
+                    fontSize = 14.px
                 }
-            }
-            tbody {
-                sdjwt.disclosures.forEachIndexed { index, discStr ->
-                    val decoded = try {
-                        val jsonArr = Json.decodeFromString<JsonArray>(discStr.fromBase64Url().decodeToString())
-                        if (jsonArr.size == 3) {
-                            // Standard claim: [salt, name, value]
-                            Triple(jsonArr[0].jsonPrimitive.content, jsonArr[1].jsonPrimitive.content, jsonArr[2].toString())
-                        } else if (jsonArr.size == 2) {
-                            // Array element: [salt, value]
-                            Triple(jsonArr[0].jsonPrimitive.content, "(Array Element)", jsonArr[1].toString())
-                        } else {
-                            Triple("Unknown", "Unknown", jsonArr.toString())
-                        }
-                    } catch (e: Exception) {
-                        Triple("Error", "Error", "Failed to decode: " + e.message)
-                    }
-
+                thead {
                     tr {
-                        td { css { padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); color = Color("#64748b") }; +(index + 1).toString() }
-                        td { css { padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontFamily = FontFamily.monospace; fontSize = 12.px; color = Color("#cbd5e1") }; +decoded.first }
-                        td { css { padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontWeight = FontWeight.bold; color = Color("#38bdf8") }; +decoded.second }
+                        th { css { textAlign = TextAlign.left; padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#334155")); color = Color("#94a3b8") }; +"Index" }
+                        th { css { textAlign = TextAlign.left; padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#334155")); color = Color("#94a3b8") }; +"Salt" }
+                        th { css { textAlign = TextAlign.left; padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#334155")); color = Color("#94a3b8") }; +"Claim Name" }
                         if (hasMpzMetadata) {
-                            val claimName = decoded.second
-                            val claimMeta = mpzPassMetadata.getSdJwtVcClaimMetadata(buildJsonArray { add(claimName) })
-                                ?: mpzPassMetadata.sdJwtVcClaimsMetadata.entries
-                                    .firstOrNull { (path, _) -> path.lastOrNull()?.jsonPrimitive?.content == claimName }
-                                    ?.value
-                            td {
-                                css { padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")) }
-                                if (claimMeta == null) {
-                                    span { css { color = Color("#64748b"); fontSize = 12.px }; +"—" }
-                                } else {
-                                    div {
-                                        css {
-                                            display = Display.flex
-                                            flexDirection = FlexDirection.column
-                                            gap = 4.px
-                                        }
-                                        div {
-                                            css { color = Color("#f1f5f9"); fontWeight = FontWeight.bold; fontSize = 13.px }
-                                            +claimMeta.getDisplayName()
-                                        }
-                                        claimMeta.getDescription()?.let { desc ->
-                                            div {
-                                                css { color = Color("#94a3b8"); fontSize = 12.px }
-                                                +desc
-                                            }
-                                        }
+                            th { css { textAlign = TextAlign.left; padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#334155")); color = Color("#94a3b8"); minWidth = 160.px }; +"Claim Metadata" }
+                        }
+                        th { css { textAlign = TextAlign.left; padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#334155")); color = Color("#94a3b8") }; +"Claim Value" }
+                    }
+                }
+                tbody {
+                    sdjwt.disclosures.forEachIndexed { index, discStr ->
+                        val decoded = try {
+                            val jsonArr = Json.decodeFromString<JsonArray>(discStr.fromBase64Url().decodeToString())
+                            if (jsonArr.size == 3) {
+                                // Standard claim: [salt, name, value]
+                                Triple(jsonArr[0].jsonPrimitive.content, jsonArr[1].jsonPrimitive.content, jsonArr[2].toString())
+                            } else if (jsonArr.size == 2) {
+                                // Array element: [salt, value]
+                                Triple(jsonArr[0].jsonPrimitive.content, "(Array Element)", jsonArr[1].toString())
+                            } else {
+                                Triple("Unknown", "Unknown", jsonArr.toString())
+                            }
+                        } catch (e: Exception) {
+                            Triple("Error", "Error", "Failed to decode: " + e.message)
+                        }
+
+                        tr {
+                            td { css { padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); color = Color("#64748b") }; +(index + 1).toString() }
+                            td { css { padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontFamily = FontFamily.monospace; fontSize = 12.px; color = Color("#cbd5e1") }; +decoded.first }
+                            td { css { padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontWeight = FontWeight.bold; color = Color("#38bdf8") }; +decoded.second }
+                            if (hasMpzMetadata) {
+                                val claimName = decoded.second
+                                val claimMeta = mpzPassMetadata.getSdJwtVcClaimMetadata(buildJsonArray { add(claimName) })
+                                    ?: mpzPassMetadata.sdJwtVcClaimsMetadata.entries
+                                        .firstOrNull { (path, _) -> path.lastOrNull()?.jsonPrimitive?.content == claimName }
+                                        ?.value
+                                td {
+                                    css { padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")) }
+                                    if (claimMeta == null) {
+                                        span { css { color = Color("#64748b"); fontSize = 12.px }; +"—" }
+                                    } else {
                                         div {
                                             css {
                                                 display = Display.flex
-                                                flexWrap = FlexWrap.wrap
-                                                gap = 6.px
-                                                alignItems = AlignItems.center
+                                                flexDirection = FlexDirection.column
+                                                gap = 4.px
                                             }
-                                            if (claimMeta.icon != null) {
-                                                renderMaterialIconBadge(claimMeta.icon)
+                                            div {
+                                                css { color = Color("#f1f5f9"); fontWeight = FontWeight.bold; fontSize = 13.px }
+                                                +claimMeta.getDisplayName()
                                             }
-                                            renderClaimTypeBadge(claimMeta.type)
-                                            renderSensitivityBadge(claimMeta.sensitivity)
-                                            if (claimMeta.groupId != null) {
-                                                renderClaimGroupBadge(
-                                                    claimMeta.groupId,
-                                                    mpzPassMetadata.claimGroupsMetadata[claimMeta.groupId]
-                                                )
+                                            claimMeta.getDescription()?.let { desc ->
+                                                div {
+                                                    css { color = Color("#94a3b8"); fontSize = 12.px }
+                                                    +desc
+                                                }
+                                            }
+                                            div {
+                                                css {
+                                                    display = Display.flex
+                                                    flexWrap = FlexWrap.wrap
+                                                    gap = 6.px
+                                                    alignItems = AlignItems.center
+                                                }
+                                                if (claimMeta.icon != null) {
+                                                    renderMaterialIconBadge(claimMeta.icon)
+                                                }
+                                                renderClaimTypeBadge(claimMeta.type)
+                                                renderSensitivityBadge(claimMeta.sensitivity)
+                                                if (claimMeta.groupId != null) {
+                                                    renderClaimGroupBadge(
+                                                        claimMeta.groupId,
+                                                        mpzPassMetadata.claimGroupsMetadata[claimMeta.groupId]
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                        td {
-                            css { padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontFamily = FontFamily.monospace; color = Color("#34d399") }
-                            
-                            val claimName = decoded.second
-                            val claimValRaw = decoded.third
-                            val claimValueStr = claimValRaw.removeSurrounding("\"")
+                            td {
+                                css { padding = 12.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontFamily = FontFamily.monospace; color = Color("#34d399") }
 
-                            val imgUri = if (claimName.equals("picture", ignoreCase = true) && claimValueStr.length > 500) {
-                                sanitizePictureClaimUri(claimValueStr)
-                            } else {
-                                null
-                            }
+                                val claimName = decoded.second
+                                val claimValRaw = decoded.third
+                                val claimValueStr = claimValRaw.removeSurrounding("\"")
 
-                            if (imgUri != null) {
-                                img {
-                                    src = imgUri
-                                    css {
-                                        maxWidth = 180.px
-                                        maxHeight = 220.px
-                                        borderRadius = 8.px
-                                        border = Border(1.px, LineStyle.solid, Color("#334155"))
-                                        boxShadow = BoxShadow(0.px, 2.px, 6.px, Color("rgba(0,0,0,0.3)"))
-                                        display = Display.block
-                                        marginBottom = 8.px
+                                val imgUri = if (claimName.equals("picture", ignoreCase = true) && claimValueStr.length > 500) {
+                                    sanitizePictureClaimUri(claimValueStr)
+                                } else {
+                                    null
+                                }
+
+                                if (imgUri != null) {
+                                    img {
+                                        src = imgUri
+                                        css {
+                                            maxWidth = 180.px
+                                            maxHeight = 220.px
+                                            borderRadius = 8.px
+                                            border = Border(1.px, LineStyle.solid, Color("#334155"))
+                                            boxShadow = BoxShadow(0.px, 2.px, 6.px, Color("rgba(0,0,0,0.3)"))
+                                            display = Display.block
+                                            marginBottom = 8.px
+                                        }
                                     }
+                                    div {
+                                        css { fontSize = 11.px; color = Color("#64748b"); fontFamily = FontFamily.monospace }
+                                        +"${claimValueStr.take(64)}..."
+                                    }
+                                } else {
+                                    +decoded.third
                                 }
-                                div {
-                                    css { fontSize = 11.px; color = Color("#64748b"); fontFamily = FontFamily.monospace }
-                                    +"${claimValueStr.take(64)}..."
-                                }
-                            } else {
-                                +decoded.third
                             }
                         }
                     }

@@ -18,11 +18,14 @@ import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.Pkcs12
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
 import org.multipaz.tools.frontend.Pkcs12ExportModalComponent
 import org.multipaz.tools.frontend.Pkcs12PassphraseModalComponent
 import org.multipaz.tools.frontend.decodeInputToBytes
 import org.multipaz.tools.frontend.loadPkcs12File
 import org.multipaz.tools.frontend.mainScope
+import org.multipaz.tools.frontend.maxHeightDvh
+import org.multipaz.tools.frontend.onMaxWidth
 import org.multipaz.tools.frontend.verifyPrivateKeyMatchesPublicKey
 import react.FC
 import react.Props
@@ -60,9 +63,9 @@ import web.cssom.Resize
 import web.cssom.TextDecoration
 import web.cssom.WordBreak
 import web.cssom.integer
+import web.cssom.number
 import web.cssom.pct
 import web.cssom.px
-import web.cssom.vh
 import web.html.InputType
 import kotlin.time.Instant
 
@@ -231,17 +234,22 @@ val ReaderKeysModal: FC<ReaderKeysModalProps> = FC { props ->
                 padding = 24.px
                 width = 920.px
                 maxWidth = 95.pct
-                maxHeight = 90.vh
+                maxHeightDvh(90)
                 overflowY = "auto".unsafeCast<Overflow>()
                 boxShadow = BoxShadow(0.px, 24.px, 48.px, Color("rgba(0, 0, 0, 0.65)"))
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 16.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = 14.px
+                    maxWidth = 96.pct
+                    borderRadius = 12.px
+                }
             }
             onClick = { it.stopPropagation() }
 
             div {
-                css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center }
+                css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.flexStart; gap = 8.px }
                 div {
                     h3 {
                         css { fontSize = 18.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }
@@ -254,6 +262,9 @@ val ReaderKeysModal: FC<ReaderKeysModalProps> = FC { props ->
                 }
                 button {
                     css {
+                        flexShrink = number(0.0)
+                        minWidth = 32.px
+                        minHeight = 32.px
                         background = Color("transparent")
                         border = None.none
                         color = Color(VerifierColors.SLATE_400)

@@ -1,4 +1,29 @@
 /* Multipaz Developer Tools Style Sheet */
+html, body {
+    overflow-x: clip;
+}
+
 body {
     background-color: #0f172a;
+}
+
+button,
+a,
+select,
+input[type="checkbox"],
+input[type="radio"] {
+    touch-action: manipulation;
+}
+
+@media (max-width: 768px) {
+    /* Prevent iOS Safari auto-zoom on form field focus. */
+    input:not([type="checkbox"]):not([type="radio"]),
+    select,
+    textarea {
+        font-size: 16px !important;
+    }
+
+    select {
+        max-width: 100%;
+    }
 }

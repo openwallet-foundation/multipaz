@@ -642,7 +642,7 @@ val Pkcs12DecoderComponent: FC<Props> = FC {
                                     div {
                                         css {
                                             display = Display.grid
-                                            gridTemplateColumns = "repeat(auto-fit, minmax(300px, 1fr))".unsafeCast<GridTemplateColumns>()
+                                            gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 300px), 1fr))".unsafeCast<GridTemplateColumns>()
                                             gap = 16.px
                                             background = Color("#1e293b")
                                             padding = 16.px

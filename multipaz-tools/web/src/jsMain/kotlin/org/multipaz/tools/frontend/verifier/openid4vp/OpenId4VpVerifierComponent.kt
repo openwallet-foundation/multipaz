@@ -32,8 +32,12 @@ import org.multipaz.documenttype.MultiDocumentCannedRequest
 import org.multipaz.documenttype.SingleDocumentCannedRequest
 import org.multipaz.openid.vp.AuthorizationRequest
 import org.multipaz.certifiedkeys.CertifiedKey
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
+import org.multipaz.tools.frontend.STACKED_LAYOUT_BREAKPOINT_PX
 import org.multipaz.tools.frontend.ShortLinkModalComponent
 import org.multipaz.tools.frontend.mainScope
+import org.multipaz.tools.frontend.onMaxWidth
+import org.multipaz.tools.frontend.useIsCompactViewport
 import org.multipaz.tools.frontend.verifier.BuiltInPoolStatus
 import org.multipaz.tools.frontend.verifier.BuiltInTrustStateCoordinator
 import org.multipaz.tools.frontend.verifier.EphemeralReaderKey
@@ -79,7 +83,10 @@ import web.cssom.FontWeight
 import web.cssom.GridTemplateColumns
 import web.cssom.JustifyContent
 import web.cssom.LineStyle
+import web.cssom.None
 import web.cssom.Padding
+import web.cssom.integer
+import web.cssom.number
 import web.cssom.pct
 import web.cssom.px
 import kotlin.js.Promise
@@ -116,6 +123,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
 
     // Wizard state
     var step by useState(OpenId4VpWizardStep.CATALOG)
+    var mobileStep2Pane by useState("run") // "run" | "configure"
     var draft by useState { OpenId4VpRequestDraft() }
     var previewRequest by useState<AuthorizationRequest?>(null)
     var previewTranscriptHex by useState("")
@@ -909,6 +917,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
             signers = listOf(OpenId4VpSigningEntry("default_signer", kRef, defaultClientIdPrefix(kRef)))
         )
         verificationResult = null
+        mobileStep2Pane = "run"
         step = OpenId4VpWizardStep.WORKBENCH
     }
 
@@ -921,6 +930,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
             signers = listOf(OpenId4VpSigningEntry("default_signer", kRef, defaultClientIdPrefix(kRef)))
         )
         verificationResult = null
+        mobileStep2Pane = "run"
         step = OpenId4VpWizardStep.WORKBENCH
     }
 
@@ -930,6 +940,7 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
             signers = listOf(OpenId4VpSigningEntry("default_signer", kRef, defaultClientIdPrefix(kRef)))
         )
         verificationResult = null
+        mobileStep2Pane = "run"
         step = OpenId4VpWizardStep.WORKBENCH
     }
 
@@ -940,11 +951,13 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
             signers = listOf(OpenId4VpSigningEntry("default_signer", kRef, defaultClientIdPrefix(kRef))),
         )
         verificationResult = null
+        mobileStep2Pane = "configure"
         step = OpenId4VpWizardStep.WORKBENCH
     }
 
     val activeTrustEntriesCount = trustEntries.size + if (builtInTrustEnabled) builtInTrustEntries.size else 0
     val totalKeyCount = poolStatuses.count { it.browserSupported } + importedKeys.size + ephemeralKeys.size
+    val isPhone = useIsCompactViewport(COMPACT_PHONE_BREAKPOINT_PX)
 
     // ---------- UI Layout ----------
     div {
@@ -964,6 +977,10 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 14.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = 14.px
+                    borderRadius = 12.px
+                }
             }
             div {
                 css {
@@ -975,7 +992,14 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
                 }
                 div {
                     h2 {
-                        css { fontSize = 24.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }
+                        css {
+                            fontSize = 24.px
+                            fontWeight = FontWeight.bold
+                            color = Color(VerifierColors.SLATE_100)
+                            onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                                fontSize = 20.px
+                            }
+                        }
                         +"OpenID4VP Verifier"
                     }
                     p {
@@ -1087,46 +1111,104 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
                 }
             }
             OpenId4VpWizardStep.WORKBENCH -> {
+                if (isPhone) {
+                    div {
+                        css {
+                            display = Display.flex
+                            gap = 6.px
+                            width = 100.pct
+                            background = Color(VerifierColors.SLATE_900)
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                            borderRadius = 10.px
+                            padding = 4.px
+                        }
+                        listOf(
+                            "run" to "🚀 Run & Preview",
+                            "configure" to "⚙️ Configure Request",
+                        ).forEach { (paneId, paneLabel) ->
+                            val active = mobileStep2Pane == paneId
+                            button {
+                                key = "oid4vp-mobile-pane-$paneId"
+                                css {
+                                    flexGrow = number(1.0)
+                                    padding = Padding(9.px, 10.px)
+                                    borderRadius = 7.px
+                                    border = None.none
+                                    background = Color(if (active) VerifierColors.BLUE_600 else "transparent")
+                                    color = Color(if (active) "#ffffff" else VerifierColors.SLATE_300)
+                                    fontSize = 13.px
+                                    fontWeight = FontWeight.bold
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = { mobileStep2Pane = paneId }
+                                +paneLabel
+                            }
+                        }
+                    }
+                }
                 div {
                     css {
                         display = Display.grid
                         gridTemplateColumns = "minmax(0, 1.35fr) minmax(360px, 1fr)".unsafeCast<GridTemplateColumns>()
                         gap = 20.px
                         alignItems = AlignItems.start
-                    }
-                    OpenId4VpWorkbenchStep {
-                        this.draft = draft
-                        this.onChangeDraft = { next -> handleChangeDraft(next) }
-                        this.docTypeRepository = docTypeRepository
-                        this.poolStatuses = poolStatuses
-                        this.importedKeys = importedKeys
-                        this.ephemeralKeys = ephemeralKeys
-                        this.signerResolutions = signerResolutions
-                        this.trustedAuthorityOptions = trustedAuthorityOptions
-                        this.onOpenReaderKeys = { showKeysModal = true }
-                        this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
-                        this.onBackToCatalog = { step = OpenId4VpWizardStep.CATALOG }
-                        this.onImportInput = { raw -> pickImported(raw) }
-                    }
-                    OpenId4VpPreviewPanel {
-                        this.draft = draft
-                        this.onChangeDraft = { next -> handleChangeDraft(next) }
-                        this.previewRequest = previewRequest
-                        this.previewTranscriptHex = previewTranscriptHex
-                        this.previewError = previewError
-                        this.dcApiAvailable = dcApiAvailable
-                        this.isInvoking = isInvoking
-                        this.invokeError = invokeError
-                        this.onInvokeDcApi = { handleInvokeDcApi() }
-                        this.onStartUriScheme = { showUriSchemeModal = true }
-                        this.onShareShortLink = {
-                            val encoded = encodeOpenId4VpTemplateToBase64Url(draft)
-                            window.location.hash = "template=$encoded"
-                            shortLinkTargetPath = "/verifier-openid4vp#template=$encoded"
-                            showShortLinkModal = true
+                        onMaxWidth(STACKED_LAYOUT_BREAKPOINT_PX) {
+                            gridTemplateColumns = "1fr".unsafeCast<GridTemplateColumns>()
+                            gap = 14.px
                         }
-                        this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
-                        this.onVerifyManualResponse = { raw -> handleVerifyManualResponse(raw) }
+                    }
+                    div {
+                        css {
+                            minWidth = 0.px
+                            if (isPhone && mobileStep2Pane != "configure") {
+                                display = None.none
+                            }
+                        }
+                        OpenId4VpWorkbenchStep {
+                            this.draft = draft
+                            this.onChangeDraft = { next -> handleChangeDraft(next) }
+                            this.docTypeRepository = docTypeRepository
+                            this.poolStatuses = poolStatuses
+                            this.importedKeys = importedKeys
+                            this.ephemeralKeys = ephemeralKeys
+                            this.signerResolutions = signerResolutions
+                            this.trustedAuthorityOptions = trustedAuthorityOptions
+                            this.onOpenReaderKeys = { showKeysModal = true }
+                            this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
+                            this.onBackToCatalog = { step = OpenId4VpWizardStep.CATALOG }
+                            this.onImportInput = { raw -> pickImported(raw) }
+                        }
+                    }
+                    div {
+                        css {
+                            minWidth = 0.px
+                            onMaxWidth(STACKED_LAYOUT_BREAKPOINT_PX) {
+                                order = integer(-1)
+                            }
+                            if (isPhone && mobileStep2Pane != "run") {
+                                display = None.none
+                            }
+                        }
+                        OpenId4VpPreviewPanel {
+                            this.draft = draft
+                            this.onChangeDraft = { next -> handleChangeDraft(next) }
+                            this.previewRequest = previewRequest
+                            this.previewTranscriptHex = previewTranscriptHex
+                            this.previewError = previewError
+                            this.dcApiAvailable = dcApiAvailable
+                            this.isInvoking = isInvoking
+                            this.invokeError = invokeError
+                            this.onInvokeDcApi = { handleInvokeDcApi() }
+                            this.onStartUriScheme = { showUriSchemeModal = true }
+                            this.onShareShortLink = {
+                                val encoded = encodeOpenId4VpTemplateToBase64Url(draft)
+                                window.location.hash = "template=$encoded"
+                                shortLinkTargetPath = "/verifier-openid4vp#template=$encoded"
+                                showShortLinkModal = true
+                            }
+                            this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
+                            this.onVerifyManualResponse = { raw -> handleVerifyManualResponse(raw) }
+                        }
                     }
                 }
             }
