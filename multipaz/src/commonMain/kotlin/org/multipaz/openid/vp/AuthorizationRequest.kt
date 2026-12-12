@@ -4,6 +4,8 @@ import io.ktor.http.Parameters
 import io.ktor.http.URLProtocol
 import io.ktor.http.formUrlEncode
 import io.ktor.http.parseUrl
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.buildByteString
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -183,14 +185,19 @@ data class AuthorizationRequest private constructor(
     /**
      * Resolved JWE encryption target parameters for an encrypted OpenID4VP request.
      *
-     * @property publicKey recipient ECDH-ES public key selected from `client_metadata.jwks`.
+     * @property publicKey recipient encryption public key selected from `client_metadata.jwks`
+     *   ([EcPublicKey], [MlKemPublicKey], or [HybridKemPublicKey]).
      * @property kid optional JWK key identifier (`kid`) to place in the JWE protected header.
-     * @property encAlgorithm selected JWE content encryption (`enc`) algorithm.
+     * @property encAlgorithm selected JWE content encryption (`enc`) algorithm, or `null` when
+     *   [alg] uses JOSE-HPKE Integrated Encryption (`HPKE-0`..`HPKE-13`).
+     * @property alg selected JWE key management / integrated encryption algorithm (`ECDH-ES` or a
+     *   JOSE-HPKE algorithm).
      */
     data class ResponseEncryptionParameters(
-        val publicKey: EcPublicKey,
+        val publicKey: PublicKey,
         val kid: String?,
-        val encAlgorithm: Algorithm,
+        val encAlgorithm: Algorithm?,
+        val alg: Algorithm = Algorithm.ECDH_ES,
     )
 
     internal sealed class SignatureEnvelope {
@@ -555,9 +562,14 @@ data class AuthorizationRequest private constructor(
     /**
      * Resolves response encryption parameters from [responseMode] and [clientMetadata].
      *
+     * Per OpenID4VP 1.1 Section 5.1, when the selected key uses JOSE-HPKE Integrated Encryption
+     * (`alg.isJoseHpkeIntegrated`), `encrypted_response_enc_values_supported` has no effect and is
+     * ignored (returning `encAlgorithm = null`).
+     *
      * @return [ResponseEncryptionParameters] if [responseMode] is encrypted, or `null` otherwise.
      * @throws IllegalArgumentException if [responseMode] is encrypted and `client_metadata` is
-     *   missing, contains no eligible ECDH-ES key, or advertises no supported `enc` algorithm.
+     *   missing, contains no eligible encryption key, or (when a JWE content encryption algorithm
+     *   is required) advertises no supported `enc` algorithm.
      */
     @Throws(IllegalArgumentException::class)
     fun resolveResponseEncryptionParameters(): ResponseEncryptionParameters? {
@@ -569,11 +581,17 @@ data class AuthorizationRequest private constructor(
                 "invalid_request: 'client_metadata' is required for response_mode '${responseMode.wireValue}'"
             )
         val selectedKey = metadata.selectEncryptionKey()
-        val encAlgorithm = metadata.selectResponseEncAlgorithm()
+        val alg = selectedKey.algorithm
+        val encAlgorithm = if (alg.isJoseHpkeIntegrated) {
+            null
+        } else {
+            metadata.selectResponseEncAlgorithm()
+        }
         return ResponseEncryptionParameters(
             publicKey = selectedKey.publicKey,
             kid = selectedKey.kid,
             encAlgorithm = encAlgorithm,
+            alg = alg,
         )
     }
 
@@ -633,17 +651,22 @@ data class AuthorizationRequest private constructor(
      * @param responseEncryptionKey recipient response encryption public key; must be non-null if
      *   and only if [responseMode] is encrypted (`dc_api.jwt` or `direct_post.jwt`), defaulting to
      *   the key selected from [clientMetadata] when encrypted or `null` otherwise.
+     * @param responseEncryptionAlg optional JWE `alg` associated with [responseEncryptionKey]
+     *   (required for RFC 9964 Section 3.2 `AKP` JWK thumbprints when [clientMetadata] does not
+     *   contain the key; inferred automatically from [clientMetadata] when omitted).
      * @return CBOR `SessionTranscript` [DataItem].
      * @throws IllegalArgumentException if required handover inputs ([origin] for DC API, or
      *   [clientId] for `direct_post`) are missing or blank, if [responseEncryptionKey] presence
-     *   does not match `responseMode.isEncrypted`, or if [clientMetadata] is missing/invalid for
-     *   an encrypted request without an explicit [responseEncryptionKey].
+     *   does not match `responseMode.isEncrypted`, if [responseEncryptionAlg] is incompatible with
+     *   [responseEncryptionKey], or if [clientMetadata] is missing/invalid for an encrypted
+     *   request without an explicit [responseEncryptionKey].
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
     suspend fun computeSessionTranscript(
         origin: String? = null,
         clientId: String? = this.clientId,
-        responseEncryptionKey: EcPublicKey? = resolveResponseEncryptionParameters()?.publicKey,
+        responseEncryptionKey: PublicKey? = resolveResponseEncryptionParameters()?.publicKey,
+        responseEncryptionAlg: Algorithm? = null,
     ): DataItem {
         require((responseEncryptionKey != null) == responseMode.isEncrypted) {
             if (responseMode.isEncrypted) {
@@ -651,6 +674,27 @@ data class AuthorizationRequest private constructor(
             } else {
                 "responseEncryptionKey must be null for unencrypted response_mode '${responseMode.wireValue}'"
             }
+        }
+        val effectiveEncAlg = if (responseEncryptionKey != null) {
+            if (responseEncryptionAlg != null) {
+                OpenID4VPClientMetadata.validateEncryptionKeyForAlg(
+                    responseEncryptionKey,
+                    responseEncryptionAlg,
+                )
+                responseEncryptionAlg
+            } else {
+                val meta = clientMetadata
+                if (meta != null && meta.jwks.isNotEmpty()) {
+                    meta.findEncryptionKey(responseEncryptionKey)?.algorithm
+                } else {
+                    null
+                }
+            }
+        } else {
+            require(responseEncryptionAlg == null) {
+                "responseEncryptionAlg must be null when responseEncryptionKey is null"
+            }
+            null
         }
         val requestorId = if (responseMode.isDcApi) {
             require(!origin.isNullOrBlank()) {
@@ -668,6 +712,7 @@ data class AuthorizationRequest private constructor(
             nonce = nonce,
             responseEncryptionKey = responseEncryptionKey,
             responseUri = responseUri,
+            responseEncryptionAlg = effectiveEncAlg,
         )
     }
 
@@ -945,7 +990,17 @@ data class AuthorizationRequest private constructor(
         var expectedOrigins: List<String>? = null
 
         /** Recipient public key for JWE response encryption; required iff [responseMode] is encrypted. */
-        var responseEncryptionKey: EcPublicKey? = null
+        var responseEncryptionKey: PublicKey? = null
+
+        /**
+         * Optional JWE `alg` for [responseEncryptionKey] (`ECDH-ES` or a JOSE-HPKE algorithm).
+         *
+         * When `null`, inferred from [clientMetadata] if `clientMetadata.jwks` is non-empty, or
+         * defaults to [Algorithm.ECDH_ES] when [responseEncryptionKey] is an [EcPublicKey]. Must
+         * be explicitly set when [responseEncryptionKey] is an [org.multipaz.crypto.MlKemPublicKey]
+         * or [org.multipaz.crypto.HybridKemPublicKey] and `clientMetadata.jwks` is empty.
+         */
+        var responseEncryptionAlg: Algorithm? = null
 
         /** Optional JWK `kid` for [responseEncryptionKey]. */
         var responseEncryptionKeyId: String? = null
@@ -1081,6 +1136,9 @@ data class AuthorizationRequest private constructor(
             require(encKey != null || responseEncryptionKeyId == null) {
                 "responseEncryptionKeyId requires responseEncryptionKey"
             }
+            require(encKey != null || responseEncryptionAlg == null) {
+                "responseEncryptionAlg requires responseEncryptionKey"
+            }
             if (responseMode.isEncrypted) {
                 require(encKey != null) {
                     "responseEncryptionKey is required for encrypted response_mode '${responseMode.wireValue}'"
@@ -1098,28 +1156,37 @@ data class AuthorizationRequest private constructor(
             }
 
             val resolvedJwks = if (encKey != null) {
-                require(encKey.curve.supportsKeyAgreement) {
-                    "responseEncryptionKey curve ${encKey.curve} does not support key agreement"
-                }
                 val meta = clientMetadata
                 if (meta != null && meta.jwks.isNotEmpty()) {
-                    val kidInJwks = meta.findKidForKey(encKey)
-                    require(responseEncryptionKeyId == null || kidInJwks == responseEncryptionKeyId) {
-                        "responseEncryptionKeyId '$responseEncryptionKeyId' does not match kid '$kidInJwks' " +
+                    val matched = meta.findEncryptionKey(
+                        publicKey = encKey,
+                        expectedAlg = responseEncryptionAlg,
+                    )!!
+                    require(responseEncryptionKeyId == null || matched.kid == responseEncryptionKeyId) {
+                        "responseEncryptionKeyId '$responseEncryptionKeyId' does not match kid '${matched.kid}' " +
                             "in clientMetadata.jwks"
                     }
                     val selected = meta.selectEncryptionKey()
-                    require(selected.publicKey == encKey) {
+                    require(OpenID4VPClientMetadata.samePublicKeyMaterial(selected.publicKey, encKey)) {
                         "clientMetadata.jwks primary encryption key does not match responseEncryptionKey"
                     }
                     meta.jwks
                 } else {
+                    val effectiveAlg = responseEncryptionAlg ?: when (encKey) {
+                        is EcPublicKey -> Algorithm.ECDH_ES
+                        else -> throw IllegalArgumentException(
+                            "responseEncryptionAlg is required for ${encKey::class.simpleName} when " +
+                                "clientMetadata.jwks is empty"
+                        )
+                    }
+                    OpenID4VPClientMetadata.validateEncryptionKeyForAlg(encKey, effectiveAlg)
                     val kid = responseEncryptionKeyId
-                        ?: encKey.toJwkThumbprint(Algorithm.SHA256).toByteArray().toBase64Url()
+                        ?: encKey.toJwkThumbprint(Algorithm.SHA256, effectiveAlg).toByteArray().toBase64Url()
                     listOf(
                         OpenID4VPClientMetadata.createEncryptionJwk(
                             publicKey = encKey,
                             kid = kid,
+                            alg = effectiveAlg.joseAlgorithmIdentifier!!,
                         )
                     )
                 }
@@ -1127,19 +1194,24 @@ data class AuthorizationRequest private constructor(
                 emptyList()
             }
 
+            val allHpkeIntegrated = encKey != null &&
+                OpenID4VPClientMetadata(jwks = resolvedJwks).allEncryptionKeysAreHpkeIntegrated()
+
             val dcqlJson = dcqlQuery.toJson()
             val resolvedClientMetadata = OpenID4VPClientMetadata(
                 vpFormatsSupported = clientMetadata?.vpFormatsSupported
                     ?: OpenID4VPVpFormatsSupported.defaultFor(dcqlJson),
                 jwks = resolvedJwks,
-                encryptedResponseEncValuesSupported = if (encKey != null) {
-                    clientMetadata?.encryptedResponseEncValuesSupported
+                encryptedResponseEncValuesSupported = when {
+                    encKey == null -> null
+                    // OpenID4VP 1.1 Section 5.1: omit encrypted_response_enc_values_supported when
+                    // only JOSE-HPKE Integrated Encryption keys are advertised unless caller explicitly supplied it.
+                    allHpkeIntegrated -> clientMetadata?.encryptedResponseEncValuesSupported
+                    else -> clientMetadata?.encryptedResponseEncValuesSupported
                         ?: OpenID4VPClientMetadata.DEFAULT_ENCRYPTED_RESPONSE_ENC_VALUES
-                } else {
-                    null
                 },
             )
-            if (encKey != null) {
+            if (encKey != null && !allHpkeIntegrated) {
                 resolvedClientMetadata.resolvedAllowedEncAlgorithms()
             }
 
@@ -1694,15 +1766,116 @@ suspend inline fun buildAuthorizationRequest(
     return builder.build()
 }
 
+private const val HPKE_SESSION_INFO_SEPARATOR: Byte = 0xFF.toByte()
+private const val HPKE_SESSION_INFO_REDIRECT_PREFIX = "OpenID4VP-si"
+private const val HPKE_SESSION_INFO_DC_API_PREFIX = "OpenID4VPDCAPI-si"
+
+private fun requireAsciiString(value: String, fieldName: String, allowBlank: Boolean = false): ByteArray {
+    if (allowBlank) {
+        require(value.isNotEmpty()) { "$fieldName must not be empty" }
+    } else {
+        require(value.isNotBlank()) { "$fieldName must not be blank" }
+    }
+    return ByteArray(value.length) { i ->
+        val code = value[i].code
+        require(code <= 0x7F) {
+            "$fieldName must contain only ASCII characters for OpenID4VP HPKE session_info"
+        }
+        code.toByte()
+    }
+}
+
+/**
+ * Computes the OpenID4VP 1.1 Section 8.3.1 HPKE `session_info` byte sequence for redirect-based
+ * encrypted responses (`response_mode=direct_post.jwt`):
+ *
+ * `ASCII("OpenID4VP-si") || 0xFF || ASCII(clientId) || 0xFF || ASCII(nonce) || 0xFF || ASCII(responseUri)`
+ *
+ * @param clientId the Authorization Request `client_id` (including Client Identifier Prefix).
+ * @param nonce the Authorization Request `nonce`.
+ * @param responseUri the Authorization Request `response_uri` (or `redirect_uri`).
+ * @return the encoded `session_info` bytes for HPKE `info` (Integrated Encryption) or
+ *   `recipient_extra_info` (Key Encryption).
+ * @throws IllegalArgumentException if any input is empty/blank or contains non-ASCII characters.
+ */
+@Throws(IllegalArgumentException::class)
+fun computeOpenID4VPHpkeSessionInfo(
+    clientId: String,
+    nonce: String,
+    responseUri: String,
+): ByteString {
+    val prefixBytes = HPKE_SESSION_INFO_REDIRECT_PREFIX.encodeToByteArray()
+    val clientIdBytes = requireAsciiString(clientId, "clientId")
+    val nonceBytes = requireAsciiString(nonce, "nonce", allowBlank = true)
+    val responseUriBytes = requireAsciiString(responseUri, "responseUri")
+    return buildByteString(prefixBytes.size + clientIdBytes.size + nonceBytes.size + responseUriBytes.size + 3) {
+        append(prefixBytes)
+        append(HPKE_SESSION_INFO_SEPARATOR)
+        append(clientIdBytes)
+        append(HPKE_SESSION_INFO_SEPARATOR)
+        append(nonceBytes)
+        append(HPKE_SESSION_INFO_SEPARATOR)
+        append(responseUriBytes)
+    }
+}
+
+/**
+ * Computes the OpenID4VP 1.1 Section 8.3.1 HPKE `session_info` byte sequence for W3C Digital
+ * Credentials API encrypted responses (`response_mode=dc_api.jwt`):
+ *
+ * `ASCII("OpenID4VPDCAPI-si") || 0xFF || ASCII(origin) || 0xFF || ASCII(nonce)`
+ *
+ * Per OpenID4VP 1.1 Section 8.3.1, [origin] MUST NOT be prefixed with `"origin:"` (or
+ * `"web-origin:"`).
+ *
+ * @param origin the unprefixed ASCII caller origin (e.g. `"https://example.com"`).
+ * @param nonce the Authorization Request `nonce`.
+ * @return the encoded `session_info` bytes for HPKE `info` (Integrated Encryption) or
+ *   `recipient_extra_info` (Key Encryption).
+ * @throws IllegalArgumentException if [origin] or [nonce] is empty/blank, contains non-ASCII
+ *   characters, or if [origin] starts with `"origin:"` or `"web-origin:"`.
+ */
+@Throws(IllegalArgumentException::class)
+fun computeOpenID4VPDcApiHpkeSessionInfo(
+    origin: String,
+    nonce: String,
+): ByteString {
+    require(!origin.startsWith("origin:") && !origin.startsWith("web-origin:")) {
+        "origin for OpenID4VP DC API HPKE session_info must not be prefixed with 'origin:' or 'web-origin:'"
+    }
+    val prefixBytes = HPKE_SESSION_INFO_DC_API_PREFIX.encodeToByteArray()
+    val originBytes = requireAsciiString(origin, "origin")
+    val nonceBytes = requireAsciiString(nonce, "nonce", allowBlank = true)
+    return buildByteString(prefixBytes.size + originBytes.size + nonceBytes.size + 2) {
+        append(prefixBytes)
+        append(HPKE_SESSION_INFO_SEPARATOR)
+        append(originBytes)
+        append(HPKE_SESSION_INFO_SEPARATOR)
+        append(nonceBytes)
+    }
+}
+
 internal suspend fun computeOpenID4VPSessionTranscript(
     requestorId: String,
     nonce: String,
     responseEncryptionKey: PublicKey?,
     responseUri: String?,
+    responseEncryptionAlg: Algorithm? = null,
 ): DataItem {
-    val jwkThumbPrint = responseEncryptionKey
-        ?.toJwkThumbprint(Algorithm.SHA256)
-        ?.toByteArray()
+    val jwkThumbPrint = if (responseEncryptionKey != null) {
+        if (responseEncryptionAlg != null) {
+            responseEncryptionKey.toJwkThumbprint(Algorithm.SHA256, responseEncryptionAlg).toByteArray()
+        } else if (responseEncryptionKey is EcPublicKey) {
+            responseEncryptionKey.toJwkThumbprint(Algorithm.SHA256).toByteArray()
+        } else {
+            throw IllegalArgumentException(
+                "responseEncryptionAlg is required to compute AKP JWK thumbprint for " +
+                    "${responseEncryptionKey::class.simpleName}"
+            )
+        }
+    } else {
+        null
+    }
     val handoverInfo = Cbor.encode(
         buildCborArray {
             add(requestorId)

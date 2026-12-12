@@ -15,9 +15,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
+import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcPrivateKey
-import org.multipaz.crypto.EcPublicKey
+import org.multipaz.crypto.HybridKemPrivateKey
+import org.multipaz.crypto.MlKemPrivateKey
+import org.multipaz.crypto.PrivateKey
+import org.multipaz.crypto.PublicKey
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.mdoc.zkp.ZkSystemRepository
 import org.multipaz.mdoc.zkp.longfellow.LongfellowZkSystem
@@ -184,38 +188,44 @@ suspend fun verifyOpenId4VpDcApiResponse(
     }
     var decryptedOk = false
     var decryptedJsonText: String? = null
+    var matchedAlg: Algorithm? = null
 
     return try {
         require(protocol == authorizationRequest.dcApiProtocol) {
             "DC API response protocol '$protocol' does not match request protocol '${authorizationRequest.dcApiProtocol}'"
         }
-        val (parsed, matchedEncPubKey) = decryptResponseWithCandidates(
+        val (parsed, matchedEncPubKey, resolvedAlg) = decryptResponseWithCandidates(
             responseWasEncrypted = responseWasEncrypted,
             encryptedResponse = encryptedJwe,
             authorizationRequest = authorizationRequest,
             responseEncryptionKeys = responseEncryptionKeys,
-        ) { selectedKey ->
+        ) { selectedKey, selectedAlg ->
             AuthorizationResponse.fromDcApiData(
                 data = responseData,
                 authorizationRequest = authorizationRequest,
                 responseEncryptionKey = selectedKey,
                 requireApv = requireApv,
+                origin = origin,
+                expectedAlg = selectedAlg,
             )
         }
+        matchedAlg = resolvedAlg
         if (responseWasEncrypted) {
             decryptedOk = true
             decryptedJsonText = prettyJson.encodeToString(JsonObject.serializer(), parsed.toJson())
         }
+        val isHpkeResponse = matchedAlg?.isJoseHpke == true
         finalizeVerification(
             parsed = parsed,
             protocolLabel = "W3C Digital Credentials API ($protocol)",
             authorizationRequest = authorizationRequest,
             origin = origin,
             responseEncryptionPublicKey = matchedEncPubKey,
+            responseEncryptionAlg = matchedAlg,
             wasEncrypted = responseWasEncrypted,
             jweDecrypted = decryptedOk,
             encryptionSummary = encSummary,
-            apvVerified = if (responseWasEncrypted && requireApv) true else null,
+            apvVerified = if (responseWasEncrypted && requireApv && !isHpkeResponse) true else null,
             stateVerified = null,
             rawResponseText = rawText,
             decryptedPayloadText = decryptedJsonText,
@@ -231,13 +241,14 @@ suspend fun verifyOpenId4VpDcApiResponse(
     } catch (e: Error) {
         throw e
     } catch (e: Exception) {
+        val isHpkeResponse = matchedAlg?.isJoseHpke ?: isHpkeCompactJwe(encryptedJwe)
         buildFailureResult(
             protocolLabel = "W3C Digital Credentials API ($protocol)",
             authorizationRequest = authorizationRequest,
             wasEncrypted = responseWasEncrypted,
             jweDecrypted = decryptedOk,
             encryptionSummary = encSummary,
-            apvVerified = if (responseWasEncrypted && requireApv) decryptedOk else null,
+            apvVerified = if (responseWasEncrypted && requireApv && !isHpkeResponse) decryptedOk else null,
             stateVerified = null,
             rawResponseText = rawText,
             decryptedPayloadText = decryptedJsonText,
@@ -257,19 +268,20 @@ suspend fun verifyOpenId4VpDcApiResponse(
     responseData: JsonObject,
     authorizationRequest: AuthorizationRequest,
     origin: String,
-    responseEncryptionKey: EcPrivateKey?,
+    responseEncryptionKey: PrivateKey?,
     requireApv: Boolean,
     trustManager: TrustManagerInterface,
     documentTypeRepository: DocumentTypeRepository,
     zkSystemRepository: ZkSystemRepository = defaultVerifierZkSystemRepository(),
     atTime: Instant = Clock.System.now(),
+    responseEncryptionAlg: Algorithm = Algorithm.ECDH_ES,
 ): OpenId4VpVerificationResult = verifyOpenId4VpDcApiResponse(
     protocol = protocol,
     responseData = responseData,
     authorizationRequest = authorizationRequest,
     origin = origin,
     responseEncryptionKeys = listOfNotNull(
-        responseEncryptionKey?.let { OpenId4VpSessionEncryptionKey("single", null, it) }
+        responseEncryptionKey?.let { OpenId4VpSessionEncryptionKey("single", null, it, responseEncryptionAlg) }
     ),
     requireApv = requireApv,
     trustManager = trustManager,
@@ -305,18 +317,19 @@ suspend fun verifyOpenId4VpDirectPostResponse(
     var decryptedOk = false
     var decryptedJsonText: String? = null
     var computedStateVerified: Boolean? = null
+    var matchedAlg: Algorithm? = null
 
     return try {
         require(authorizationRequest.responseMode.isDirectPost) {
             "verifyOpenId4VpDirectPostResponse requires direct_post or direct_post.jwt request, " +
                 "was '${authorizationRequest.responseMode.wireValue}'"
         }
-        val (parsed, matchedEncPubKey) = decryptResponseWithCandidates(
+        val (parsed, matchedEncPubKey, resolvedAlg) = decryptResponseWithCandidates(
             responseWasEncrypted = responseWasEncrypted,
             encryptedResponse = encryptedJwe,
             authorizationRequest = authorizationRequest,
             responseEncryptionKeys = responseEncryptionKeys,
-        ) { selectedKey ->
+        ) { selectedKey, selectedAlg ->
             require((selectedKey != null) == authorizationRequest.responseMode.isEncrypted) {
                 if (authorizationRequest.responseMode.isEncrypted) {
                     "responseEncryptionKey is required for response_mode '${authorizationRequest.responseMode.wireValue}'"
@@ -332,8 +345,12 @@ suspend fun verifyOpenId4VpDirectPostResponse(
                 expectedState = null,
                 rejectUnexpectedState = false,
                 requireApv = requireApv,
+                expectedClientId = authorizationRequest.clientId,
+                expectedResponseUri = authorizationRequest.responseUri,
+                expectedAlg = selectedAlg,
             )
         }
+        matchedAlg = resolvedAlg
         if (responseWasEncrypted) {
             decryptedOk = true
             decryptedJsonText = prettyJson.encodeToString(JsonObject.serializer(), parsed.toJson())
@@ -356,16 +373,18 @@ suspend fun verifyOpenId4VpDirectPostResponse(
             }
         }
 
+        val isHpkeResponse = matchedAlg?.isJoseHpke == true
         finalizeVerification(
             parsed = parsed,
             protocolLabel = protoLabel,
             authorizationRequest = authorizationRequest,
             origin = null,
             responseEncryptionPublicKey = matchedEncPubKey,
+            responseEncryptionAlg = matchedAlg,
             wasEncrypted = responseWasEncrypted,
             jweDecrypted = decryptedOk,
             encryptionSummary = encSummary,
-            apvVerified = if (responseWasEncrypted && requireApv) true else null,
+            apvVerified = if (responseWasEncrypted && requireApv && !isHpkeResponse) true else null,
             stateVerified = computedStateVerified,
             rawResponseText = rawText,
             decryptedPayloadText = decryptedJsonText,
@@ -381,13 +400,14 @@ suspend fun verifyOpenId4VpDirectPostResponse(
     } catch (e: Error) {
         throw e
     } catch (e: Exception) {
+        val isHpkeResponse = matchedAlg?.isJoseHpke ?: isHpkeCompactJwe(encryptedJwe)
         buildFailureResult(
             protocolLabel = protoLabel,
             authorizationRequest = authorizationRequest,
             wasEncrypted = responseWasEncrypted,
             jweDecrypted = decryptedOk,
             encryptionSummary = encSummary,
-            apvVerified = if (responseWasEncrypted && requireApv) decryptedOk else null,
+            apvVerified = if (responseWasEncrypted && requireApv && !isHpkeResponse) decryptedOk else null,
             stateVerified = computedStateVerified ?: if (authorizationRequest.state != null) false else null,
             rawResponseText = rawText,
             decryptedPayloadText = decryptedJsonText,
@@ -405,18 +425,19 @@ suspend fun verifyOpenId4VpDirectPostResponse(
 suspend fun verifyOpenId4VpDirectPostResponse(
     params: Map<String, String>,
     authorizationRequest: AuthorizationRequest,
-    responseEncryptionKey: EcPrivateKey?,
+    responseEncryptionKey: PrivateKey?,
     requireApv: Boolean,
     trustManager: TrustManagerInterface,
     documentTypeRepository: DocumentTypeRepository,
     zkSystemRepository: ZkSystemRepository = defaultVerifierZkSystemRepository(),
     atTime: Instant = Clock.System.now(),
     negotiationTrace: OpenId4VpNegotiationTrace? = null,
+    responseEncryptionAlg: Algorithm = Algorithm.ECDH_ES,
 ): OpenId4VpVerificationResult = verifyOpenId4VpDirectPostResponse(
     params = params,
     authorizationRequest = authorizationRequest,
     responseEncryptionKeys = listOfNotNull(
-        responseEncryptionKey?.let { OpenId4VpSessionEncryptionKey("single", null, it) }
+        responseEncryptionKey?.let { OpenId4VpSessionEncryptionKey("single", null, it, responseEncryptionAlg) }
     ),
     requireApv = requireApv,
     trustManager = trustManager,
@@ -426,11 +447,35 @@ suspend fun verifyOpenId4VpDirectPostResponse(
     negotiationTrace = negotiationTrace,
 )
 
+private fun encryptionAsymmetricKey(privateKey: PrivateKey): AsymmetricKey = when (privateKey) {
+    is EcPrivateKey -> AsymmetricKey.anonymous(
+        privateKey = privateKey,
+        algorithm = privateKey.curve.defaultKeyAgreementAlgorithm,
+    )
+    is MlKemPrivateKey -> AsymmetricKey.anonymous(
+        privateKey = privateKey,
+        algorithm = privateKey.algorithm,
+    )
+    is HybridKemPrivateKey -> AsymmetricKey.anonymous(
+        privateKey = privateKey,
+        algorithm = privateKey.algorithm,
+    )
+    else -> throw IllegalArgumentException(
+        "Unsupported OpenID4VP response encryption private key type: ${privateKey::class.simpleName}"
+    )
+}
+
+private data class DecryptionCandidateMeta(
+    val key: OpenId4VpSessionEncryptionKey,
+    val advertisedKid: String?,
+    val effectiveAlg: Algorithm,
+)
+
 private suspend fun selectDecryptionCandidatesForJwe(
     jweCompact: String,
     authorizationRequest: AuthorizationRequest,
     candidates: List<OpenId4VpSessionEncryptionKey>,
-): List<OpenId4VpSessionEncryptionKey> {
+): List<DecryptionCandidateMeta> {
     val parts = jweCompact.split('.')
     require(parts.size == 5) {
         "Invalid compact JWE: expected 5 parts, got ${parts.size}"
@@ -443,6 +488,10 @@ private suspend fun selectDecryptionCandidatesForJwe(
     val headerObj = Json.parseToJsonElement(headerJson) as? JsonObject
         ?: throw IllegalArgumentException("JWE protected header must be a JSON object")
 
+    val headerAlg = (headerObj["alg"] as? JsonPrimitive)
+        ?.takeIf { it.isString && it.content.isNotBlank() }
+        ?.content
+        ?.let { runCatching { Algorithm.fromJoseAlgorithmIdentifier(it) }.getOrNull() }
     val headerKid = headerObj["kid"]?.let { kidElem ->
         val prim = kidElem as? JsonPrimitive
         require(prim != null && prim.isString && prim.content.isNotBlank()) {
@@ -454,36 +503,51 @@ private suspend fun selectDecryptionCandidatesForJwe(
         (crvElem as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
     }
 
-    val candidatesWithKids = candidates.map { cand ->
-        val advertisedKid = runCatching {
-            authorizationRequest.clientMetadata?.findKidForKey(cand.privateKey.publicKey)
-        }.getOrNull() ?: cand.kid?.trim()?.takeIf { it.isNotEmpty() }
-        cand to advertisedKid
+    val hasJwks = authorizationRequest.clientMetadata?.jwks?.isNotEmpty() == true
+    val candidatesWithMeta = candidates.mapNotNull { cand ->
+        val advertised = if (hasJwks) {
+            runCatching {
+                authorizationRequest.clientMetadata?.findEncryptionKey(cand.privateKey.publicKey, cand.alg)
+            }.getOrNull() ?: return@mapNotNull null
+        } else {
+            null
+        }
+        DecryptionCandidateMeta(
+            key = cand,
+            advertisedKid = advertised?.kid ?: cand.kid?.trim()?.takeIf { it.isNotEmpty() },
+            effectiveAlg = advertised?.algorithm ?: cand.alg,
+        )
     }
 
     return if (headerKid != null) {
-        val byKid = candidatesWithKids
-            .filter { (_, advKid) -> advKid == headerKid }
-            .map { it.first }
+        val byKid = candidatesWithMeta.filter { it.advertisedKid == headerKid }
         if (byKid.isEmpty()) {
             throw IllegalArgumentException(
                 "Encrypted response references JWE kid '$headerKid' which does not match any session encryption key"
             )
         }
-        if (byKid.size > 1 && epkCrv != null) {
-            byKid.filter { it.privateKey.curve.jwkName == epkCrv }
-                .ifEmpty { byKid }
+        val narrowedByAlg = if (byKid.size > 1 && headerAlg != null) {
+            byKid.filter { it.effectiveAlg == headerAlg }.ifEmpty { byKid }
         } else {
             byKid
         }
+        if (narrowedByAlg.size > 1 && epkCrv != null) {
+            narrowedByAlg.filter { (it.key.privateKey as? EcPrivateKey)?.curve?.jwkName == epkCrv }
+                .ifEmpty { narrowedByAlg }
+        } else {
+            narrowedByAlg
+        }
     } else {
-        val keyless = candidatesWithKids
-            .filter { (_, advKid) -> advKid == null }
-            .map { it.first }
-        val matched = if (epkCrv != null) {
-            keyless.filter { it.privateKey.curve.jwkName == epkCrv }
+        val keyless = candidatesWithMeta.filter { it.advertisedKid == null }
+        val byAlg = if (headerAlg != null) {
+            keyless.filter { it.effectiveAlg == headerAlg }
         } else {
             keyless
+        }
+        val matched = if (epkCrv != null && (headerAlg == null || headerAlg == Algorithm.ECDH_ES)) {
+            byAlg.filter { (it.key.privateKey as? EcPrivateKey)?.curve?.jwkName == epkCrv }
+        } else {
+            byAlg
         }
         if (matched.isEmpty()) {
             throw IllegalArgumentException(
@@ -499,11 +563,12 @@ private suspend fun <T> decryptResponseWithCandidates(
     encryptedResponse: String?,
     authorizationRequest: AuthorizationRequest,
     responseEncryptionKeys: List<OpenId4VpSessionEncryptionKey>,
-    parseWithKey: suspend (AsymmetricKey?) -> T,
-): Pair<T, EcPublicKey?> {
+    parseWithKey: suspend (AsymmetricKey?, Algorithm?) -> T,
+): Triple<T, PublicKey?, Algorithm?> {
     if (!responseWasEncrypted) {
-        val fallbackKey = responseEncryptionKeys.firstOrNull()?.privateKey?.let { AsymmetricKey.anonymous(it) }
-        return parseWithKey(fallbackKey) to null
+        val fallback = responseEncryptionKeys.firstOrNull()
+        val fallbackKey = fallback?.privateKey?.let { encryptionAsymmetricKey(it) }
+        return Triple(parseWithKey(fallbackKey, fallback?.alg), null, null)
     }
     val jweStr = encryptedResponse
         ?: throw IllegalArgumentException("Missing encrypted 'response' parameter")
@@ -514,14 +579,14 @@ private suspend fun <T> decryptResponseWithCandidates(
     )
     if (candidates.size == 1) {
         val cand = candidates.single()
-        val parsed = parseWithKey(AsymmetricKey.anonymous(cand.privateKey))
-        return parsed to cand.privateKey.publicKey
+        val parsed = parseWithKey(encryptionAsymmetricKey(cand.key.privateKey), cand.effectiveAlg)
+        return Triple(parsed, cand.key.privateKey.publicKey, cand.effectiveAlg)
     }
     var lastDecryptFailure: IllegalStateException? = null
     for (cand in candidates) {
         try {
-            val parsed = parseWithKey(AsymmetricKey.anonymous(cand.privateKey))
-            return parsed to cand.privateKey.publicKey
+            val parsed = parseWithKey(encryptionAsymmetricKey(cand.key.privateKey), cand.effectiveAlg)
+            return Triple(parsed, cand.key.privateKey.publicKey, cand.effectiveAlg)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Error) {
@@ -542,7 +607,8 @@ private suspend fun finalizeVerification(
     protocolLabel: String,
     authorizationRequest: AuthorizationRequest,
     origin: String?,
-    responseEncryptionPublicKey: EcPublicKey?,
+    responseEncryptionPublicKey: PublicKey?,
+    responseEncryptionAlg: Algorithm?,
     wasEncrypted: Boolean,
     jweDecrypted: Boolean,
     encryptionSummary: String?,
@@ -597,6 +663,11 @@ private suspend fun finalizeVerification(
                     responseEncryptionKey = if (authorizationRequest.responseMode.isEncrypted) {
                         responseEncryptionPublicKey
                             ?: throw IllegalStateException("Missing matched response encryption public key for SessionTranscript")
+                    } else {
+                        null
+                    },
+                    responseEncryptionAlg = if (authorizationRequest.responseMode.isEncrypted) {
+                        responseEncryptionAlg
                     } else {
                         null
                     },
@@ -794,6 +865,22 @@ private suspend fun <T : Any> verifySdJwtTx(
     return "✓ Verified"
 }
 
+private fun isHpkeCompactJwe(compactJwe: String?): Boolean {
+    val clean = compactJwe?.trim() ?: return false
+    val parts = clean.split('.')
+    if (parts.size != 5) return false
+    return try {
+        val headerJson = parts[0].fromBase64Url().decodeToString()
+        if (headerJson.length > MAX_JWE_PROTECTED_HEADER_JSON_CHARS) return false
+        validateJsonNestingDepth(headerJson, MAX_OPENID4VP_JSON_NESTING_DEPTH)
+        val obj = Json.parseToJsonElement(headerJson) as? JsonObject ?: return false
+        val algStr = (obj["alg"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return false
+        Algorithm.fromJoseAlgorithmIdentifier(algStr).isJoseHpke
+    } catch (_: Exception) {
+        false
+    }
+}
+
 private fun extractJweSummary(compactJwe: String?): String? {
     val clean = compactJwe?.trim() ?: return null
     val parts = clean.split('.')
@@ -806,14 +893,21 @@ private fun extractJweSummary(compactJwe: String?): String? {
         validateJsonNestingDepth(headerJson, MAX_OPENID4VP_JSON_NESTING_DEPTH)
         val obj = Json.parseToJsonElement(headerJson) as? JsonObject ?: return "JWE (5 parts)"
         val alg = (obj["alg"] as? JsonPrimitive)?.content ?: "?"
-        val enc = (obj["enc"] as? JsonPrimitive)?.content ?: "?"
+        val parsedAlg = runCatching { Algorithm.fromJoseAlgorithmIdentifier(alg) }.getOrNull()
+        val enc = (obj["enc"] as? JsonPrimitive)?.content
         val crv = ((obj["epk"] as? JsonObject)?.get("crv") as? JsonPrimitive)?.content
         val kid = (obj["kid"] as? JsonPrimitive)?.content
         val hasApv = obj.containsKey("apv")
+        val hasEk = obj.containsKey("ek")
         buildString {
             append("alg=").append(alg)
-            append(", enc=").append(enc)
+            when {
+                enc != null -> append(", enc=").append(enc)
+                parsedAlg?.isJoseHpkeIntegrated == true -> append(" (HPKE Integrated)")
+                else -> append(", enc=?")
+            }
             if (crv != null) append(", crv=").append(crv)
+            if (hasEk) append(", ek present")
             if (kid != null) append(", kid=").append(kid)
             if (hasApv) append(", apv present")
         }

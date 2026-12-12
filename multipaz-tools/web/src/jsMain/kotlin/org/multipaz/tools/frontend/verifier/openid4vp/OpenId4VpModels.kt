@@ -32,7 +32,14 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
+import org.multipaz.crypto.Hpke
+import org.multipaz.crypto.HybridKemPrivateKey
+import org.multipaz.crypto.HybridKemPublicKey
 import org.multipaz.crypto.JsonWebEncryption
+import org.multipaz.crypto.MlKemPrivateKey
+import org.multipaz.crypto.MlKemPublicKey
+import org.multipaz.crypto.PrivateKey
+import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.documenttype.MultiDocumentCannedRequest
@@ -488,31 +495,38 @@ data class OpenId4VpSigningEntry(
 /**
  * Response encryption key configuration (`client_metadata.jwks[]` entry).
  *
- * Per RFC 7517 Section 5.1 and OpenID4VP 1.0, key order within `jwks.keys` does not imply
- * preference; the wallet selects any compatible key and verification binds `SessionTranscript`
- * to whichever key the wallet selected.
+ * Supports `ECDH-ES` (with selectable [curve]) and OpenID4VP 1.1 JOSE-HPKE algorithms
+ * (`draft-ietf-jose-hpke-encrypt-22` and `draft-ietf-jose-hpke-pq-pqt-02`, whose KEM determines
+ * the key type/curve). Per RFC 7517 Section 5.1 and OpenID4VP 1.0/1.1, key order within
+ * `jwks.keys` does not imply preference; the wallet selects any compatible key and verification
+ * binds `SessionTranscript` to whichever key the wallet selected.
  */
 data class OpenId4VpResponseEncryptionKeyDraft(
     val id: String,
     val curve: EcCurve = EcCurve.P256,
     val kid: String = "",
+    val alg: Algorithm = Algorithm.ECDH_ES,
 )
 
 /**
- * Public encryption key material and optional JWK `kid` embedded into `client_metadata.jwks`.
+ * Public encryption key material, optional JWK `kid`, and JWE `alg` embedded into
+ * `client_metadata.jwks`.
  */
 data class OpenId4VpResponseEncryptionKeyMaterial(
-    val publicKey: EcPublicKey,
+    val publicKey: PublicKey,
     val kid: String? = null,
+    val alg: Algorithm = Algorithm.ECDH_ES,
 )
 
 /**
- * Active session response encryption private key paired with its UI spec identifier and `kid`.
+ * Active session response encryption private key paired with its UI spec identifier, `kid`, and
+ * JWE `alg`.
  */
 data class OpenId4VpSessionEncryptionKey(
     val specId: String,
     val kid: String?,
-    val privateKey: EcPrivateKey,
+    val privateKey: PrivateKey,
+    val alg: Algorithm = Algorithm.ECDH_ES,
 )
 
 /**
@@ -628,13 +642,153 @@ fun supportedOpenId4VpEncryptionCurves(): List<EcCurve> {
 }
 
 /**
- * Returns the default single-key response encryption list (`P-256` with `kid = "enc-1"`).
+ * Returns all OpenID4VP JWE response encryption `alg` algorithms selectable in the UI
+ * (`ECDH-ES` followed by runtime-supported JOSE-HPKE Integrated and Key Encryption algorithms).
+ */
+fun supportedOpenId4VpResponseEncryptionAlgs(): List<Algorithm> =
+    listOf(Algorithm.ECDH_ES) + JsonWebEncryption.supportedHpkeAlgorithms()
+
+internal fun hpkeKemCurve(kem: Hpke.Kem): EcCurve? = when (kem) {
+    Hpke.Kem.DHKEM_P256_HKDF_SHA256 -> EcCurve.P256
+    Hpke.Kem.DHKEM_P384_HKDF_SHA384 -> EcCurve.P384
+    Hpke.Kem.DHKEM_P521_HKDF_SHA512 -> EcCurve.P521
+    Hpke.Kem.DHKEM_X25519_HKDF_SHA256 -> EcCurve.X25519
+    Hpke.Kem.DHKEM_X448_HKDF_SHA512 -> EcCurve.X448
+    Hpke.Kem.ML_KEM_512,
+    Hpke.Kem.ML_KEM_768,
+    Hpke.Kem.ML_KEM_1024,
+    Hpke.Kem.MLKEM768_P256,
+    Hpke.Kem.MLKEM1024_P384,
+    Hpke.Kem.MLKEM768_X25519 -> null
+}
+
+internal fun hpkeKemAlgorithm(kem: Hpke.Kem): Algorithm? = when (kem) {
+    Hpke.Kem.ML_KEM_512 -> Algorithm.ML_KEM_512
+    Hpke.Kem.ML_KEM_768 -> Algorithm.ML_KEM_768
+    Hpke.Kem.ML_KEM_1024 -> Algorithm.ML_KEM_1024
+    Hpke.Kem.MLKEM768_P256 -> Algorithm.MLKEM768_P256
+    Hpke.Kem.MLKEM1024_P384 -> Algorithm.MLKEM1024_P384
+    Hpke.Kem.MLKEM768_X25519 -> Algorithm.MLKEM768_X25519
+    Hpke.Kem.DHKEM_P256_HKDF_SHA256,
+    Hpke.Kem.DHKEM_P384_HKDF_SHA384,
+    Hpke.Kem.DHKEM_P521_HKDF_SHA512,
+    Hpke.Kem.DHKEM_X25519_HKDF_SHA256,
+    Hpke.Kem.DHKEM_X448_HKDF_SHA512 -> null
+}
+
+/**
+ * Formats an OpenID4VP response encryption `alg` (`ECDH-ES` or JOSE-HPKE) into a descriptive UI
+ * label including KEM, KDF, AEAD/mode, and classical/PQ category.
+ */
+fun formatOpenId4VpResponseEncryptionAlgLabel(alg: Algorithm): String {
+    if (alg == Algorithm.ECDH_ES) return "ECDH-ES (Key Agreement + JWE enc)"
+    val joseName = alg.joseAlgorithmIdentifier ?: alg.name
+    val suite = alg.hpkeCipherSuite ?: return joseName
+    val kemCurve = hpkeKemCurve(suite.kem)
+    val kemAlg = hpkeKemAlgorithm(suite.kem)
+    val kemLabel = when {
+        kemCurve != null -> kemCurve.jwkName
+        kemAlg == Algorithm.ML_KEM_768 -> "ML-KEM-768"
+        kemAlg == Algorithm.ML_KEM_1024 -> "ML-KEM-1024"
+        kemAlg == Algorithm.MLKEM768_P256 -> "MLKEM768-P256"
+        kemAlg == Algorithm.MLKEM1024_P384 -> "MLKEM1024-P384"
+        kemAlg == Algorithm.MLKEM768_X25519 -> "MLKEM768-X25519"
+        else -> suite.kem.name
+    }
+    val kdfLabel = when (suite.kdf) {
+        Hpke.Kdf.HKDF_SHA256 -> "HKDF-SHA256"
+        Hpke.Kdf.HKDF_SHA384 -> "HKDF-SHA384"
+        Hpke.Kdf.HKDF_SHA512 -> "HKDF-SHA512"
+        Hpke.Kdf.SHAKE128 -> "SHAKE128"
+        Hpke.Kdf.SHAKE256 -> "SHAKE256"
+    }
+    val aeadLabel = when (suite.aead) {
+        Hpke.Aead.AES_128_GCM -> "A128GCM"
+        Hpke.Aead.AES_256_GCM -> "A256GCM"
+        Hpke.Aead.CHACHA20_POLY1305 -> "ChaCha20-Poly1305"
+        Hpke.Aead.EXPORT_ONLY -> "JWE enc"
+    }
+    val category = when {
+        kemAlg?.isHybridKem == true -> "PQ/T"
+        kemAlg?.isMlKem == true -> "PQ"
+        else -> "HPKE"
+    }
+    val mode = if (alg.isJoseHpkeIntegrated) "Integrated" else "Key Enc"
+    return "$joseName — $kemLabel / $kdfLabel / $aeadLabel ($category $mode)"
+}
+
+/**
+ * Generates an ephemeral response encryption [PrivateKey] compatible with [alg] (and [curve]
+ * when [alg] is [Algorithm.ECDH_ES]).
+ */
+suspend fun createOpenId4VpEncryptionPrivateKey(
+    alg: Algorithm,
+    curve: EcCurve = EcCurve.P256,
+): PrivateKey = when {
+    alg == Algorithm.ECDH_ES -> Crypto.createEcPrivateKey(curve)
+    alg.isJoseHpke -> {
+        val kem = alg.hpkeCipherSuite!!.kem
+        val kemCurve = hpkeKemCurve(kem)
+        val kemAlg = hpkeKemAlgorithm(kem)
+        when {
+            kemCurve != null -> Crypto.createEcPrivateKey(kemCurve)
+            kemAlg?.isMlKem == true -> Crypto.createMlKemPrivateKey(kemAlg)
+            kemAlg?.isHybridKem == true -> Crypto.createHybridKemPrivateKey(kemAlg)
+            else -> throw IllegalArgumentException("Unsupported JOSE-HPKE KEM $kem")
+        }
+    }
+    else -> throw IllegalArgumentException(
+        "Unsupported OpenID4VP response encryption algorithm ${alg.joseAlgorithmIdentifier ?: alg.name}"
+    )
+}
+
+/**
+ * Returns `true` if [privateKey] has the exact key type/curve/KEM required by [spec].
+ */
+fun matchesOpenId4VpEncryptionKeySpec(
+    privateKey: PrivateKey,
+    spec: OpenId4VpResponseEncryptionKeyDraft,
+): Boolean = when {
+    spec.alg == Algorithm.ECDH_ES ->
+        privateKey is EcPrivateKey && privateKey.curve == spec.curve
+    spec.alg.isJoseHpke -> {
+        val kem = spec.alg.hpkeCipherSuite!!.kem
+        val kemCurve = hpkeKemCurve(kem)
+        val kemAlg = hpkeKemAlgorithm(kem)
+        when {
+            kemCurve != null -> privateKey is EcPrivateKey && privateKey.curve == kemCurve
+            kemAlg?.isMlKem == true ->
+                privateKey is MlKemPrivateKey && privateKey.algorithm == kemAlg
+            kemAlg?.isHybridKem == true ->
+                privateKey is HybridKemPrivateKey && privateKey.algorithm == kemAlg
+            else -> false
+        }
+    }
+    else -> false
+}
+
+/**
+ * Returns `true` if [keys] is non-empty and every entry uses JOSE-HPKE Integrated Encryption
+ * (for which OpenID4VP 1.1 Section 5.1 omits `encrypted_response_enc_values_supported`).
+ */
+fun allOpenId4VpKeysAreHpkeIntegrated(keys: List<OpenId4VpResponseEncryptionKeyDraft>): Boolean =
+    keys.isNotEmpty() && keys.all { it.alg.isJoseHpkeIntegrated }
+
+/**
+ * Returns `true` if any entry in [keys] uses a JOSE-HPKE algorithm.
+ */
+fun anyOpenId4VpKeyIsHpke(keys: List<OpenId4VpResponseEncryptionKeyDraft>): Boolean =
+    keys.any { it.alg.isJoseHpke }
+
+/**
+ * Returns the default single-key response encryption list (`ECDH-ES` on `P-256` with `kid = "enc-1"`).
  */
 fun defaultOpenId4VpResponseEncryptionKeys(): List<OpenId4VpResponseEncryptionKeyDraft> = listOf(
     OpenId4VpResponseEncryptionKeyDraft(
         id = "enc_key_1",
         curve = supportedOpenId4VpEncryptionCurves().first(),
         kid = "enc-1",
+        alg = Algorithm.ECDH_ES,
     )
 )
 
@@ -787,7 +941,12 @@ fun buildOpenId4VpClientMetadata(
         )
     }
 
-    val encValues = if (draft.encryptResponse) {
+    val allIntegratedHpke = if (jwks.isNotEmpty()) {
+        OpenID4VPClientMetadata(jwks = jwks).allEncryptionKeysAreHpkeIntegrated()
+    } else {
+        allOpenId4VpKeysAreHpkeIntegrated(draft.responseEncryptionKeys)
+    }
+    val encValues = if (draft.encryptResponse && !allIntegratedHpke) {
         require(cm.encryptedResponseEncValues.isNotEmpty()) {
             "At least one JWE content encryption algorithm (enc) must be enabled in client_metadata"
         }
@@ -1328,9 +1487,12 @@ suspend fun buildOpenId4VpAuthorizationRequest(
                     "Duplicate response encryption key id '$cleanKid'"
                 }
             }
+            val algId = keyMat.alg.joseAlgorithmIdentifier
+                ?: throw IllegalArgumentException("Encryption algorithm ${keyMat.alg} has no JOSE identifier")
             OpenID4VPClientMetadata.createEncryptionJwk(
                 publicKey = keyMat.publicKey,
                 kid = cleanKid,
+                alg = algId,
             )
         }
         primaryEncKey = responseEncryptionKeys.first()
@@ -1365,6 +1527,7 @@ suspend fun buildOpenId4VpAuthorizationRequest(
         if (primaryEncKey != null) {
             this.responseEncryptionKey = primaryEncKey.publicKey
             this.responseEncryptionKeyId = primaryEncKey.kid?.trim()?.takeIf { it.isNotEmpty() }
+            this.responseEncryptionAlg = primaryEncKey.alg
         }
         if (effectiveAuthMode != OpenId4VpRequestAuthMode.UNSIGNED) {
             require(signerIdentities.isNotEmpty()) {
@@ -1420,10 +1583,11 @@ suspend fun buildOpenId4VpAuthorizationRequest(
     state: String?,
     origin: String,
     responseUri: String?,
-    responseEncryptionPublicKey: EcPublicKey?,
+    responseEncryptionPublicKey: PublicKey?,
     responseEncryptionKeyId: String?,
     signerIdentities: List<VerifierIdentity>,
     creationTime: Instant = Clock.System.now(),
+    responseEncryptionAlg: Algorithm = Algorithm.ECDH_ES,
 ): AuthorizationRequest = buildOpenId4VpAuthorizationRequest(
     draft = draft,
     dcqlQuery = dcqlQuery,
@@ -1436,6 +1600,7 @@ suspend fun buildOpenId4VpAuthorizationRequest(
             OpenId4VpResponseEncryptionKeyMaterial(
                 publicKey = pub,
                 kid = responseEncryptionKeyId,
+                alg = responseEncryptionAlg,
             )
         }
     ),
@@ -1585,31 +1750,79 @@ private fun authorizationRequestToDraft(
     }
     val encrypted = request.responseMode.isEncrypted
     val supportedCurves = supportedOpenId4VpEncryptionCurves().toSet()
+    val supportedResponseAlgs = supportedOpenId4VpResponseEncryptionAlgs().toSet()
+    val defaultCurve = supportedOpenId4VpEncryptionCurves().first()
     val importedEncKeys = request.clientMetadata?.jwks
         .orEmpty()
         .mapNotNull { jwk ->
             val useVal = (jwk["use"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             if (jwk.containsKey("use") && useVal != "enc") return@mapNotNull null
+            val algVal = (jwk["alg"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: return@mapNotNull null
+            val alg = runCatching { Algorithm.fromJoseAlgorithmIdentifier(algVal) }.getOrNull()
+                ?: return@mapNotNull null
+            if (alg !in supportedResponseAlgs) return@mapNotNull null
             val keyOps = jwk["key_ops"] as? JsonArray
             if (keyOps != null) {
                 val ops = keyOps.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
-                if (ops.size != keyOps.size || ("deriveKey" !in ops && "deriveBits" !in ops)) {
+                val allowedOps = when {
+                    alg == Algorithm.ECDH_ES -> setOf("deriveKey", "deriveBits")
+                    alg.isJoseHpkeIntegrated -> setOf(
+                        "encrypt",
+                        "deriveKey",
+                        "deriveBits",
+                        "encapsulateBits",
+                        "encapsulateKey",
+                    )
+                    else -> setOf(
+                        "wrapKey",
+                        "encrypt",
+                        "deriveKey",
+                        "deriveBits",
+                        "encapsulateKey",
+                        "encapsulateBits",
+                    )
+                }
+                if (ops.size != keyOps.size || ops.none { it in allowedOps }) {
                     return@mapNotNull null
                 }
             }
-            val algVal = (jwk["alg"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            if (algVal != "ECDH-ES") return@mapNotNull null
-            val ecPub = runCatching { EcPublicKey.fromJwk(jwk) }.getOrNull() ?: return@mapNotNull null
-            if (ecPub.curve !in supportedCurves) return@mapNotNull null
+            val kem = alg.hpkeCipherSuite?.kem
+            val requiredCurve = kem?.let(::hpkeKemCurve)
+            val requiredKemAlg = kem?.let(::hpkeKemAlgorithm)
+            val curve = when {
+                alg == Algorithm.ECDH_ES -> {
+                    val ecPub = runCatching { EcPublicKey.fromJwk(jwk) }.getOrNull() ?: return@mapNotNull null
+                    if (ecPub.curve !in supportedCurves) return@mapNotNull null
+                    ecPub.curve
+                }
+                requiredCurve != null -> {
+                    val ecPub = runCatching { EcPublicKey.fromJwk(jwk) }.getOrNull() ?: return@mapNotNull null
+                    if (ecPub.curve != requiredCurve) return@mapNotNull null
+                    if (ecPub.curve in supportedCurves) ecPub.curve else defaultCurve
+                }
+                requiredKemAlg?.isMlKem == true -> {
+                    val mlPub = runCatching { MlKemPublicKey.fromJwk(jwk) }.getOrNull() ?: return@mapNotNull null
+                    if (mlPub.algorithm != requiredKemAlg) return@mapNotNull null
+                    defaultCurve
+                }
+                requiredKemAlg?.isHybridKem == true -> {
+                    val hybPub = runCatching { HybridKemPublicKey.fromJwk(jwk) }.getOrNull() ?: return@mapNotNull null
+                    if (hybPub.algorithm != requiredKemAlg) return@mapNotNull null
+                    defaultCurve
+                }
+                else -> return@mapNotNull null
+            }
             val kidVal = (jwk["kid"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content.orEmpty()
-            ecPub.curve to kidVal
+            Triple(alg, curve, kidVal)
         }
         .take(MAX_OPENID4VP_ENCRYPTION_KEYS)
-        .mapIndexed { idx, (curve, kid) ->
+        .mapIndexed { idx, (alg, curve, kid) ->
             OpenId4VpResponseEncryptionKeyDraft(
                 id = "enc_key_${idx + 1}",
                 curve = curve,
                 kid = kid,
+                alg = alg,
             )
         }
         .ifEmpty { defaultOpenId4VpResponseEncryptionKeys() }
@@ -1838,6 +2051,7 @@ fun encodeOpenId4VpTemplateToBase64Url(draft: OpenId4VpRequestDraft): String {
         putJsonArray("responseEncryptionKeys") {
             draft.responseEncryptionKeys.forEach { keyDraft ->
                 addJsonObject {
+                    put("alg", keyDraft.alg.joseAlgorithmIdentifier ?: "ECDH-ES")
                     put("curve", keyDraft.curve.name)
                     put("kid", keyDraft.kid)
                 }
@@ -2004,21 +2218,36 @@ fun decodeOpenId4VpTemplateFromBase64Url(raw: String, defaultKeyRef: String? = n
 
     val supportedCurves = supportedOpenId4VpEncryptionCurves()
     val supportedCurvesSet = supportedCurves.toSet()
+    val supportedResponseAlgs = supportedOpenId4VpResponseEncryptionAlgs().toSet()
     val responseEncKeys = obj["responseEncryptionKeys"]?.jsonArray?.let { keyArr ->
         require(keyArr.size <= MAX_OPENID4VP_ENCRYPTION_KEYS) {
             "Template contains too many responseEncryptionKeys (max $MAX_OPENID4VP_ENCRYPTION_KEYS)"
         }
         keyArr.mapIndexedNotNull { idx, elem ->
             val kObj = elem.jsonObject
-            val curve = kObj["curve"]?.jsonPrimitive?.content
-                ?.let { runCatching { EcCurve.valueOf(it) }.getOrNull() }
-                ?.takeIf { it in supportedCurvesSet }
-                ?: return@mapIndexedNotNull null
+            val alg = if (kObj.containsKey("alg")) {
+                (kObj["alg"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+                    ?.let { runCatching { Algorithm.fromJoseAlgorithmIdentifier(it) }.getOrNull() }
+                    ?: return@mapIndexedNotNull null
+            } else {
+                Algorithm.ECDH_ES
+            }
+            if (alg !in supportedResponseAlgs) return@mapIndexedNotNull null
+            val curve = if (alg == Algorithm.ECDH_ES) {
+                kObj["curve"]?.jsonPrimitive?.content
+                    ?.let { runCatching { EcCurve.valueOf(it) }.getOrNull() }
+                    ?.takeIf { it in supportedCurvesSet }
+                    ?: return@mapIndexedNotNull null
+            } else {
+                val kemCurve = alg.hpkeCipherSuite?.kem?.let(::hpkeKemCurve)
+                if (kemCurve != null && kemCurve in supportedCurvesSet) kemCurve else supportedCurves.first()
+            }
             val kid = (kObj["kid"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
             OpenId4VpResponseEncryptionKeyDraft(
                 id = "enc_key_${idx + 1}",
                 curve = curve,
                 kid = kid,
+                alg = alg,
             )
         }.ifEmpty { defaultOpenId4VpResponseEncryptionKeys() }
     } ?: run {
@@ -2026,7 +2255,14 @@ fun decodeOpenId4VpTemplateFromBase64Url(raw: String, defaultKeyRef: String? = n
             ?.let { runCatching { EcCurve.valueOf(it) }.getOrNull() }
             ?.takeIf { it in supportedCurvesSet }
             ?: supportedCurves.first()
-        listOf(OpenId4VpResponseEncryptionKeyDraft(id = "enc_key_1", curve = legacyCurve, kid = "enc-1"))
+        listOf(
+            OpenId4VpResponseEncryptionKeyDraft(
+                id = "enc_key_1",
+                curve = legacyCurve,
+                kid = "enc-1",
+                alg = Algorithm.ECDH_ES,
+            )
+        )
     }
 
     val supportedEncs = supportedOpenId4VpEncryptionAlgorithms()

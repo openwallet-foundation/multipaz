@@ -39,6 +39,7 @@ import org.multipaz.crypto.JsonWebEncryption
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
+import org.multipaz.crypto.PrivateKey
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
@@ -157,6 +158,9 @@ object VerificationUtil {
      * @param responseEncryptionKeyId optional JWK `kid` for [responseEncryptionKey] in OpenID4VP.
      * @param expectedOrigins optional list of caller origins for `expected_origins` in signed
      *   OpenID4VP DC API requests.
+     * @param responseEncryptionAlg optional OpenID4VP JWE `alg` algorithm ([Algorithm.ECDH_ES] or
+     *   a JOSE-HPKE algorithm) when [responseEncryptionKey] is provided; defaults to
+     *   [Algorithm.ECDH_ES] for EC keys.
      * @return a [JsonObject] with the request.
      */
     @Throws(CancellationException::class)
@@ -166,7 +170,7 @@ object VerificationUtil {
         claims: List<MdocRequestedClaim>,
         nonce: ByteString,
         origin: String,
-        responseEncryptionKey: EcPublicKey?,
+        responseEncryptionKey: PublicKey?,
         verifierIdentities: List<VerifierIdentity>,
         zkSystemSpecs: List<ZkSystemSpec>,
         jsonTransactionData: List<String> = emptyList(),
@@ -178,6 +182,7 @@ object VerificationUtil {
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
         expectedOrigins: List<String>? = null,
+        responseEncryptionAlg: Algorithm? = null,
     ): JsonObject {
         val requests = exchangeProtocols.map { exchangeProtocol ->
             generateSingleRequest(
@@ -200,6 +205,7 @@ object VerificationUtil {
                 clientMetadata = clientMetadata,
                 responseEncryptionKeyId = responseEncryptionKeyId,
                 expectedOrigins = expectedOrigins,
+                responseEncryptionAlg = responseEncryptionAlg,
             )
         }
         return buildJsonObject {
@@ -246,6 +252,9 @@ object VerificationUtil {
      * @param responseEncryptionKeyId optional JWK `kid` for [responseEncryptionKey] in OpenID4VP.
      * @param expectedOrigins optional list of caller origins for `expected_origins` in signed
      *   OpenID4VP DC API requests.
+     * @param responseEncryptionAlg optional OpenID4VP JWE `alg` algorithm ([Algorithm.ECDH_ES] or
+     *   a JOSE-HPKE algorithm) when [responseEncryptionKey] is provided; defaults to
+     *   [Algorithm.ECDH_ES] for EC keys.
      * @throws IllegalArgumentException if [dcql] contains features not supported by [DeviceRequest], for
      *   example a request for credentials that aren't ISO mdocs.
      * @return a [JsonObject] with the request.
@@ -256,7 +265,7 @@ object VerificationUtil {
         dcql: JsonObject,
         nonce: ByteString,
         origin: String,
-        responseEncryptionKey: EcPublicKey?,
+        responseEncryptionKey: PublicKey?,
         verifierIdentities: List<VerifierIdentity>,
         jsonTransactionData: List<String> = emptyList(),
         cborTransactionData: Map<String, TransactionsInfo> = emptyMap(),
@@ -265,6 +274,7 @@ object VerificationUtil {
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
         expectedOrigins: List<String>? = null,
+        responseEncryptionAlg: Algorithm? = null,
     ): JsonObject {
         val requests = exchangeProtocols.map { exchangeProtocol ->
             generateSingleRequestDcql(
@@ -281,6 +291,7 @@ object VerificationUtil {
                 clientMetadata = clientMetadata,
                 responseEncryptionKeyId = responseEncryptionKeyId,
                 expectedOrigins = expectedOrigins,
+                responseEncryptionAlg = responseEncryptionAlg,
             )
         }
         return buildJsonObject {
@@ -293,7 +304,7 @@ object VerificationUtil {
         dcql: JsonObject,
         nonce: ByteString,
         origin: String,
-        responseEncryptionKey: EcPublicKey?,
+        responseEncryptionKey: PublicKey?,
         verifierIdentities: List<VerifierIdentity>,
         jsonTransactionData: List<String>,
         cborTransactionData: Map<String, TransactionsInfo>,
@@ -302,6 +313,7 @@ object VerificationUtil {
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
         expectedOrigins: List<String>? = null,
+        responseEncryptionAlg: Algorithm? = null,
     ): JsonObject = buildJsonObject {
         put("protocol", exchangeProtocol)
         when (exchangeProtocol) {
@@ -324,6 +336,7 @@ object VerificationUtil {
                         clientMetadata = clientMetadata,
                         responseEncryptionKeyId = responseEncryptionKeyId,
                         expectedOrigins = expectedOrigins,
+                        responseEncryptionAlg = responseEncryptionAlg,
                     )
                 )
             }
@@ -331,6 +344,9 @@ object VerificationUtil {
             "org-iso-mdoc" -> {
                 if (responseEncryptionKey == null) {
                     throw IllegalArgumentException("Response encryption is mandatory for org-iso-mdoc")
+                }
+                require(responseEncryptionKey is EcPublicKey) {
+                    "org-iso-mdoc requires an EcPublicKey for response encryption"
                 }
                 val encryptionInfo = buildCborArray {
                     add("dcapi")
@@ -394,7 +410,7 @@ object VerificationUtil {
         dataElementIdentifierMapping: Map<String, JsonArray>,
         nonce: ByteString,
         origin: String,
-        responseEncryptionKey: EcPublicKey?,
+        responseEncryptionKey: PublicKey?,
         verifierIdentities: List<VerifierIdentity>,
         zkSystemSpecs: List<ZkSystemSpec>,
         jsonTransactionData: List<String>,
@@ -406,6 +422,7 @@ object VerificationUtil {
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
         expectedOrigins: List<String>? = null,
+        responseEncryptionAlg: Algorithm? = null,
     ): JsonObject = buildJsonObject {
         put("protocol", exchangeProtocol)
         when (exchangeProtocol) {
@@ -433,6 +450,7 @@ object VerificationUtil {
                         clientMetadata = clientMetadata,
                         responseEncryptionKeyId = responseEncryptionKeyId,
                         expectedOrigins = expectedOrigins,
+                        responseEncryptionAlg = responseEncryptionAlg,
                     )
                 )
             }
@@ -440,6 +458,9 @@ object VerificationUtil {
             "org-iso-mdoc" -> {
                 if (responseEncryptionKey == null) {
                     throw IllegalArgumentException("Response encryption is mandatory for org-iso-mdoc")
+                }
+                require(responseEncryptionKey is EcPublicKey) {
+                    "org-iso-mdoc requires an EcPublicKey for response encryption"
                 }
                 val encryptionInfo = buildCborArray {
                     add("dcapi")
@@ -577,6 +598,9 @@ object VerificationUtil {
      * @param responseEncryptionKeyId optional JWK `kid` for [responseEncryptionKey] in OpenID4VP.
      * @param expectedOrigins optional list of caller origins for `expected_origins` in signed
      *   OpenID4VP DC API requests.
+     * @param responseEncryptionAlg optional OpenID4VP JWE `alg` algorithm ([Algorithm.ECDH_ES] or
+     *   a JOSE-HPKE algorithm) when [responseEncryptionKey] is provided; defaults to
+     *   [Algorithm.ECDH_ES] for EC keys.
      * @return a [JsonObject] with the request.
      */
     @Throws(CancellationException::class)
@@ -586,7 +610,7 @@ object VerificationUtil {
         claims: List<JsonRequestedClaim>,
         nonce: ByteString,
         origin: String,
-        responseEncryptionKey: EcPublicKey?,
+        responseEncryptionKey: PublicKey?,
         verifierIdentities: List<VerifierIdentity>,
         jsonTransactionData: List<String> = emptyList(),
         cborTransactionData: TransactionsInfo? = null,
@@ -596,6 +620,7 @@ object VerificationUtil {
         clientMetadata: OpenID4VPClientMetadata? = null,
         responseEncryptionKeyId: String? = null,
         expectedOrigins: List<String>? = null,
+        responseEncryptionAlg: Algorithm? = null,
     ): JsonObject {
         val requests = exchangeProtocols.map { exchangeProtocol ->
             buildJsonObject {
@@ -664,6 +689,7 @@ object VerificationUtil {
                                 clientMetadata = clientMetadata,
                                 responseEncryptionKeyId = responseEncryptionKeyId,
                                 expectedOrigins = expectedOrigins,
+                                responseEncryptionAlg = responseEncryptionAlg,
                             )
                         )
                     }
@@ -889,10 +915,13 @@ object VerificationUtil {
      *   payload (`zip=DEF`). Defaults to [JsonWebEncryption.DEFAULT_MAX_DECOMPRESSED_SIZE].
      * @param clientMetadata optional request [OpenID4VPClientMetadata] used to enforce allowed
      *   JWE `enc` algorithms and expected `kid`.
-     * @param requireApv if `true`, requires encrypted OpenID4VP JWE responses to include an
-     *   `apv` protected header matching [nonce].
+     * @param requireApv if `true`, requires `ECDH-ES` encrypted OpenID4VP JWE responses to include
+     *   an `apv` protected header matching [nonce] (JOSE-HPKE responses authenticate [origin] and
+     *   [nonce] via OpenID4VP 1.1 Section 8.3.1 `session_info` instead).
      * @param expectedState optional expected OpenID4VP `state` parameter; when non-null, requires
      *   the response's `state` to match exactly.
+     * @param expectedAlg optional explicit OpenID4VP JWE `alg` override ([Algorithm.ECDH_ES] or a
+     *   JOSE-HPKE algorithm) when [clientMetadata] omits `jwks` or to pin a specific algorithm.
      * @return a [OpenID4VPDcResponse] or [MdocApiDcResponse] with the cleartext response.
      * @throws OpenID4VPErrorResponseException if the wallet returned an OpenID4VP 1.0 Section 8.5
      *   error response.
@@ -906,6 +935,7 @@ object VerificationUtil {
         clientMetadata: OpenID4VPClientMetadata? = null,
         requireApv: Boolean = false,
         expectedState: String? = null,
+        expectedAlg: Algorithm? = null,
     ): DcResponse {
         when (val exchangeProtocol = response["protocol"]!!.jsonPrimitive.content) {
             "openid4vp-v1-signed",
@@ -927,16 +957,26 @@ object VerificationUtil {
                     mutualExclusionError = { msg -> throw IllegalStateException(msg) },
                     vpTokenTypeError = { msg -> throw IllegalStateException(msg) },
                     unexpectedResponseError = { msg -> throw IllegalStateException(msg) },
+                    origin = origin,
+                    expectedAlg = expectedAlg,
                 )
                 val success = when (parsed) {
                     is AuthorizationResponse.Error -> throw parsed.toException()
                     is AuthorizationResponse.Success -> parsed
                 }
+                val effectiveEncAlg = expectedAlg ?: clientMetadata
+                    ?.takeIf { it.jwks.isNotEmpty() }
+                    ?.let { meta ->
+                        responseEncryptionKey?.publicKey?.let { pk ->
+                            meta.findEncryptionKey(pk)?.algorithm
+                        }
+                    }
                 val sessionTranscript = computeOpenID4VPSessionTranscript(
                     requestorId = origin,
                     nonce = nonceStr,
                     responseEncryptionKey = responseEncryptionKey?.publicKey,
                     responseUri = null,
+                    responseEncryptionAlg = effectiveEncAlg,
                 )
                 Logger.dCbor(TAG, "sessionTranscript", Cbor.encode(sessionTranscript))
                 return OpenID4VPDcResponse(
@@ -2052,9 +2092,14 @@ object VerificationUtil {
      *   since this method generates the response encryption key)
      * @param responseEncryptionKeyId optional JWK `kid` for the generated response encryption key
      * @param responseEncryptionKeyCurve elliptic curve for the generated response encryption key
-     *   (must support key agreement; defaults to [EcCurve.P256])
+     *   when [responseEncryptionAlg] is [Algorithm.ECDH_ES] (must support key agreement; defaults
+     *   to [EcCurve.P256]). Ignored when [responseEncryptionAlg] is a JOSE-HPKE algorithm, whose
+     *   KEM determines the key type and curve.
      * @param expectedOrigins optional list of caller origins for `expected_origins` on signed
      *   `DC_OPENID4VP` requests (defaults to `listOf(origin)` when `null`)
+     * @param responseEncryptionAlg JWE `alg` algorithm for OpenID4VP response encryption
+     *   ([Algorithm.ECDH_ES] or a supported JOSE-HPKE algorithm; defaults to [Algorithm.ECDH_ES]).
+     *   Only applies to OpenID4VP requests; `DC_ISO_18013` always uses P-256 HPKE.
      * @return a pair of the DC request and the session that is needed to process the response
      *  to that request
      */
@@ -2079,15 +2124,30 @@ object VerificationUtil {
         responseEncryptionKeyId: String? = null,
         responseEncryptionKeyCurve: EcCurve = EcCurve.P256,
         expectedOrigins: List<String>? = null,
+        responseEncryptionAlg: Algorithm = Algorithm.ECDH_ES,
     ): VerificationSession {
-        require(responseEncryptionKeyCurve.supportsKeyAgreement) {
-            "responseEncryptionKeyCurve $responseEncryptionKeyCurve does not support key agreement"
+        require(responseEncryptionAlg == Algorithm.ECDH_ES || responseEncryptionAlg.isJoseHpke) {
+            "Unsupported responseEncryptionAlg $responseEncryptionAlg (expected ECDH-ES or JOSE-HPKE)"
         }
-        require(
-            responseEncryptionKeyCurve == EcCurve.P256 ||
-                VerificationSession.RequestType.DC_ISO_18013 !in requestTypes
-        ) {
-            "DC_ISO_18013 requires EcCurve.P256 for response encryption"
+        val hasOpenId4VpRequest = VerificationSession.RequestType.DC_OPENID4VP in requestTypes ||
+            VerificationSession.RequestType.OPENID4VP_URI_SCHEME in requestTypes
+        if (responseEncryptionAlg == Algorithm.ECDH_ES) {
+            require(responseEncryptionKeyCurve.supportsKeyAgreement) {
+                "responseEncryptionKeyCurve $responseEncryptionKeyCurve does not support key agreement"
+            }
+            require(
+                responseEncryptionKeyCurve == EcCurve.P256 ||
+                    VerificationSession.RequestType.DC_ISO_18013 !in requestTypes
+            ) {
+                "DC_ISO_18013 requires EcCurve.P256 for response encryption"
+            }
+        } else if (encryptResponse) {
+            require(hasOpenId4VpRequest) {
+                "responseEncryptionAlg $responseEncryptionAlg is only supported for OpenID4VP requests"
+            }
+            require(responseEncryptionAlg in JsonWebEncryption.supportedHpkeAlgorithms()) {
+                "JOSE-HPKE algorithm ${responseEncryptionAlg.joseAlgorithmIdentifier} is not supported on this platform"
+            }
         }
         require(clientMetadata == null || clientMetadata.jwks.isEmpty()) {
             "clientMetadata.jwks must be empty because generateVerificationSessionForDcql " +
@@ -2106,10 +2166,27 @@ object VerificationUtil {
                 }
             }
         }
-        val encryptionPrivateKey = if (encryptResponse) {
+        val openId4VpEncryptionPrivateKey: PrivateKey? = if (!encryptResponse) {
+            null
+        } else if (responseEncryptionAlg == Algorithm.ECDH_ES) {
             Crypto.createEcPrivateKey(responseEncryptionKeyCurve)
         } else {
+            val kem = responseEncryptionAlg.hpkeCipherSuite!!.kem
+            when {
+                kem.curve != null -> Crypto.createEcPrivateKey(kem.curve)
+                kem.kemAlgorithm?.isMlKem == true -> Crypto.createMlKemPrivateKey(kem.kemAlgorithm)
+                kem.kemAlgorithm?.isHybridKem == true -> Crypto.createHybridKemPrivateKey(kem.kemAlgorithm)
+                else -> throw IllegalArgumentException("Unsupported JOSE-HPKE KEM $kem")
+            }
+        }
+        val iso18013EncryptionPrivateKey: EcPrivateKey? = if (
+            !encryptResponse || VerificationSession.RequestType.DC_ISO_18013 !in requestTypes
+        ) {
             null
+        } else if (responseEncryptionAlg == Algorithm.ECDH_ES) {
+            openId4VpEncryptionPrivateKey as EcPrivateKey
+        } else {
+            Crypto.createEcPrivateKey(EcCurve.P256)
         }
         val dcqlJson = Json.parseToJsonElementBounded(dcql).jsonObject
         val openIDDcqlJson = injectMultipleIntoDcql(dcqlJson, multiple)
@@ -2147,13 +2224,14 @@ object VerificationUtil {
                 OpenID4VP.ResponseMode.DC_API -> origin
                     ?: throw IllegalArgumentException("'origin' is required for OpenID4VP")
             },
-            responseEncryptionKey = encryptionPrivateKey?.publicKey,
+            responseEncryptionKey = openId4VpEncryptionPrivateKey?.publicKey,
             verifierIdentities = verifierIdentities,
             responseMode = responseMode,
             responseUri = responseUri,
             clientMetadata = clientMetadata,
             responseEncryptionKeyId = responseEncryptionKeyId,
             expectedOrigins = requestExpectedOrigins,
+            responseEncryptionAlg = if (openId4VpEncryptionPrivateKey != null) responseEncryptionAlg else null,
         ).toString()
 
         val isVersion10 =
@@ -2179,7 +2257,7 @@ object VerificationUtil {
                     VerificationSession.DcOpenID4VPRequest(
                         requestorId = origin
                             ?: throw IllegalArgumentException("'origin' is required for DC API"),
-                        responseEncryptionKey = encryptionPrivateKey,
+                        responseEncryptionKey = openId4VpEncryptionPrivateKey,
                         openID4VPRequest = createOpenIDRequest(
                             responseMode = OpenID4VP.ResponseMode.DC_API,
                             verifierIdentities = verifierIdentities,
@@ -2194,7 +2272,7 @@ object VerificationUtil {
                     VerificationSession.OpenID4VPUriSchemeRequest(
                         requestorId = verifierIdentities.first().clientId
                             ?: throw IllegalArgumentException("clientId is required for OPENID4VP_URI_SCHEME"),
-                        responseEncryptionKey = encryptionPrivateKey,
+                        responseEncryptionKey = openId4VpEncryptionPrivateKey,
                         openID4VPRequest = createOpenIDRequest(
                             responseMode = OpenID4VP.ResponseMode.DIRECT_POST,
                             responseUri = responseUri
@@ -2205,20 +2283,20 @@ object VerificationUtil {
                 }
 
                 VerificationSession.RequestType.DC_ISO_18013 -> {
-                    if (encryptionPrivateKey == null) {
+                    if (iso18013EncryptionPrivateKey == null) {
                         throw IllegalArgumentException("encryptResponse must be true")
                     }
                     val encryptionInfo = buildCborArray {
                         add("dcapi")
                         addCborMap {
                             put("nonce", nonce.toByteArray())
-                            put("recipientPublicKey", encryptionPrivateKey.publicKey.toCoseKey().toDataItem())
+                            put("recipientPublicKey", iso18013EncryptionPrivateKey.publicKey.toCoseKey().toDataItem())
                         }
                     }
                     VerificationSession.DcIso18013Request(
                         origin = origin
                             ?: throw IllegalArgumentException("'origin' is required for DC API"),
-                        responseEncryptionKey = encryptionPrivateKey,
+                        responseEncryptionKey = iso18013EncryptionPrivateKey,
                         deviceRequest = createIso18013Request(
                             sessionTranscript = dcSessionTranscript(
                                 encryptionInfo,
@@ -2284,14 +2362,16 @@ object VerificationUtil {
     }
 
     internal suspend fun vpSessionTranscript(
-        encryptionPrivateKey: EcPrivateKey?,
+        encryptionPrivateKey: PrivateKey?,
         requestorId: String,
         nonce: String,
-        responseUri: String?
+        responseUri: String?,
+        responseEncryptionAlg: Algorithm? = null,
     ): DataItem = computeOpenID4VPSessionTranscript(
         requestorId = requestorId,
         nonce = nonce,
         responseEncryptionKey = encryptionPrivateKey?.publicKey,
         responseUri = responseUri,
+        responseEncryptionAlg = responseEncryptionAlg,
     )
 }

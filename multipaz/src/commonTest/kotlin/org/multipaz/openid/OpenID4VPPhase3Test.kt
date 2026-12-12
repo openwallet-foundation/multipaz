@@ -36,6 +36,8 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.EcPrivateKey
+import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.JsonWebEncryption
 import org.multipaz.crypto.JsonWebSignature
 import org.multipaz.crypto.X500Name
@@ -967,7 +969,7 @@ class OpenID4VPPhase3Test {
         val encNonce = JsonWebSignature.getInfo(
             Json.parseToJsonElement(encReq.openID4VPRequest).jsonObject["request"]!!.jsonPrimitive.content
         ).claimsSet["nonce"]!!.jsonPrimitive.content
-        val encKeyPub = encReq.responseEncryptionKey!!.publicKey
+        val encKeyPub = encReq.responseEncryptionKey!!.publicKey as EcPublicKey
         val jweErr = JsonWebEncryption.encrypt(
             claimsSet = buildJsonObject {
                 put("error", OpenID4VPErrorCode.VP_FORMATS_NOT_SUPPORTED)
@@ -1061,7 +1063,7 @@ class OpenID4VPPhase3Test {
             responseEncryptionKeyId = "dc-kid",
         )
         val dcReq = dcSession.find<VerificationSession.DcOpenID4VPRequest>()
-        val dcPrivKey = dcReq.responseEncryptionKey!!
+        val dcPrivKey = dcReq.responseEncryptionKey!! as EcPrivateKey
         val dcNonceStr = dcNonce.toByteArray().toBase64Url()
         val dcJweErr = JsonWebEncryption.encrypt(
             claimsSet = buildJsonObject {

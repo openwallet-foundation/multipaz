@@ -13,9 +13,11 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPublicKey
+import org.multipaz.crypto.HybridKemPublicKey
 import org.multipaz.crypto.HybridPublicKey
 import org.multipaz.crypto.JsonWebEncryption
 import org.multipaz.crypto.MlDsaPublicKey
+import org.multipaz.crypto.MlKemPublicKey
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.RsaPublicKey
 import kotlin.coroutines.cancellation.CancellationException
@@ -752,14 +754,16 @@ data class OpenID4VPVpFormatsSupported(
 }
 
 /**
- * OpenID4VP 1.0 `client_metadata` authorization request parameter.
+ * OpenID4VP 1.0 / 1.1 `client_metadata` authorization request parameter.
  *
- * Reference: OpenID4VP 1.0 Section 5.1 and Section 8.3.
+ * Reference: OpenID4VP 1.0/1.1 Section 5.1 and Section 8.3 (including Section 8.3.1 JOSE-HPKE).
  *
  * @property vpFormatsSupported supported presentation formats and signing algorithms.
  * @property jwks verifier JWK entries (typically containing response encryption public keys).
  * @property encryptedResponseEncValuesSupported supported JWE `enc` content encryption
- *   algorithms for encrypted responses, or `null` if omitted (implying `["A128GCM"]`).
+ *   algorithms for encrypted responses when a JWE content encryption algorithm is used (`ECDH-ES`
+ *   or JOSE-HPKE Key Encryption), or `null` if omitted (implying `["A128GCM"]` when applicable;
+ *   ignored when JOSE-HPKE Integrated Encryption is selected per OpenID4VP 1.1 Section 5.1).
  */
 data class OpenID4VPClientMetadata(
     val vpFormatsSupported: OpenID4VPVpFormatsSupported? = null,
@@ -769,15 +773,23 @@ data class OpenID4VPClientMetadata(
     /**
      * A selected response encryption key from [jwks].
      *
-     * @property publicKey the parsed elliptic curve public key.
+     * @property publicKey the parsed recipient public key ([EcPublicKey], [MlKemPublicKey], or
+     *   [HybridKemPublicKey]).
      * @property kid optional JWK key identifier (`kid`) to copy into the JWE protected header.
-     * @property alg the JWE `alg` value declared on the selected JWK (e.g. `"ECDH-ES"`).
+     * @property alg the JWE `alg` value declared on the selected JWK (e.g. `"ECDH-ES"`, `"HPKE-0"`,
+     *   `"HPKE-8"`, `"HPKE-12-KE"`).
      */
     data class SelectedEncryptionKey(
-        val publicKey: EcPublicKey,
+        val publicKey: PublicKey,
         val kid: String?,
         val alg: String,
-    )
+    ) {
+        /**
+         * The parsed [Algorithm] corresponding to [alg].
+         */
+        val algorithm: Algorithm
+            get() = Algorithm.fromJoseAlgorithmIdentifier(alg)
+    }
 
     init {
         require(
@@ -811,42 +823,130 @@ data class OpenID4VPClientMetadata(
         }
     }
 
-    private fun isEncryptionJwkEligible(
+    private fun parseEligibleEncryptionJwk(
         jwk: JsonObject,
         requireExplicitUseEnc: Boolean,
-    ): Boolean {
+        requirePlatformSupport: Boolean,
+    ): SelectedEncryptionKey? {
         val useElem = jwk["use"]
         if (requireExplicitUseEnc) {
-            val usePrim = useElem as? JsonPrimitive ?: return false
-            if (!usePrim.isString || usePrim.content != "enc") return false
+            val usePrim = useElem as? JsonPrimitive ?: return null
+            if (!usePrim.isString || usePrim.content != "enc") return null
         } else {
-            if (useElem != null) return false
+            if (useElem != null) return null
+        }
+
+        val algPrim = jwk["alg"] as? JsonPrimitive ?: return null
+        if (!algPrim.isString) return null
+        val algStr = algPrim.content
+        val alg = try {
+            Algorithm.fromJoseAlgorithmIdentifier(algStr)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (alg != Algorithm.ECDH_ES && !alg.isJoseHpke) {
+            return null
         }
 
         val keyOpsElem = jwk["key_ops"]
         if (keyOpsElem != null) {
-            val opsArr = keyOpsElem as? JsonArray ?: return false
+            val opsArr = keyOpsElem as? JsonArray ?: return null
             val ops = opsArr.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
-            if (ops.size != opsArr.size) return false
-            if ("deriveKey" !in ops && "deriveBits" !in ops) return false
+            if (ops.size != opsArr.size) return null
+            val allowedOps = when {
+                alg == Algorithm.ECDH_ES -> ECDH_KEY_OPS
+                alg.isJoseHpkeIntegrated -> HPKE_INTEGRATED_KEY_OPS
+                else -> HPKE_KEY_ENCRYPTION_KEY_OPS
+            }
+            if (ops.none { it in allowedOps }) return null
         }
 
-        val algPrim = jwk["alg"] as? JsonPrimitive ?: return false
-        if (!algPrim.isString || algPrim.content != "ECDH-ES") return false
+        val ktyPrim = jwk["kty"] as? JsonPrimitive ?: return null
+        if (!ktyPrim.isString) return null
+        val kty = ktyPrim.content
+        val expectedKtyMatches = when {
+            alg == Algorithm.ECDH_ES -> kty == "EC" || kty == "OKP"
+            alg.hpkeCipherSuite?.kem?.curve != null -> kty == "EC" || kty == "OKP"
+            alg.hpkeCipherSuite?.kem?.kemAlgorithm != null -> kty == "AKP"
+            else -> false
+        }
+        if (!expectedKtyMatches) return null
 
-        val ktyPrim = jwk["kty"] as? JsonPrimitive ?: return false
-        return ktyPrim.isString && (ktyPrim.content == "EC" || ktyPrim.content == "OKP")
+        val kid = jwk["kid"]?.let { kidElem ->
+            val kidPrim = kidElem as? JsonPrimitive
+            require(kidPrim != null && kidPrim.isString && kidPrim.content.isNotBlank()) {
+                "invalid_request: JWK 'kid' in client_metadata.jwks must be a non-blank string"
+            }
+            kidPrim.content
+        }
+
+        if (requirePlatformSupport && alg.isJoseHpke && alg !in JsonWebEncryption.supportedHpkeAlgorithms()) {
+            return null
+        }
+
+        val parsedKey: PublicKey = when {
+            alg == Algorithm.ECDH_ES -> {
+                val ecKey = try {
+                    EcPublicKey.fromJwk(jwk)
+                } catch (_: IllegalArgumentException) {
+                    return null
+                }
+                if (!ecKey.curve.supportsKeyAgreement) return null
+                if (requirePlatformSupport && ecKey.curve !in Crypto.supportedCurves) return null
+                ecKey
+            }
+            alg.hpkeCipherSuite?.kem?.curve != null -> {
+                val requiredCurve = alg.hpkeCipherSuite!!.kem.curve!!
+                val ecKey = try {
+                    EcPublicKey.fromJwk(jwk)
+                } catch (_: IllegalArgumentException) {
+                    return null
+                }
+                if (ecKey.curve != requiredCurve || !ecKey.curve.supportsKeyAgreement) return null
+                if (requirePlatformSupport && ecKey.curve !in Crypto.supportedCurves) return null
+                ecKey
+            }
+            alg.hpkeCipherSuite?.kem?.kemAlgorithm?.isMlKem == true -> {
+                val requiredKem = alg.hpkeCipherSuite!!.kem.kemAlgorithm!!
+                val mlKey = try {
+                    MlKemPublicKey.fromJwk(jwk)
+                } catch (_: IllegalArgumentException) {
+                    return null
+                }
+                if (mlKey.algorithm != requiredKem) return null
+                mlKey
+            }
+            alg.hpkeCipherSuite?.kem?.kemAlgorithm?.isHybridKem == true -> {
+                val requiredKem = alg.hpkeCipherSuite!!.kem.kemAlgorithm!!
+                val hybKey = try {
+                    HybridKemPublicKey.fromJwk(jwk)
+                } catch (_: IllegalArgumentException) {
+                    return null
+                }
+                if (hybKey.algorithm != requiredKem) return null
+                hybKey
+            }
+            else -> return null
+        }
+
+        return SelectedEncryptionKey(
+            publicKey = parsedKey,
+            kid = kid,
+            alg = algStr,
+        )
     }
 
     /**
-     * Selects a compatible ECDH-ES response encryption public key from [jwks].
+     * Selects a compatible response encryption public key from [jwks] supporting `ECDH-ES` or
+     * platform-supported JOSE-HPKE algorithms (`draft-ietf-jose-hpke-encrypt-22` and
+     * `draft-ietf-jose-hpke-pq-pqt-02`).
      *
      * Prefers keys with `use == "enc"`, falling back to keys that omit `use`. Rejects keys whose
-     * `alg` is absent or not `"ECDH-ES"` per OpenID4VP 1.0 Section 8.3.
+     * `alg` is absent or unsupported per OpenID4VP 1.0/1.1 Section 8.3.
      *
      * @return the selected [SelectedEncryptionKey].
      * @throws IllegalArgumentException if [jwks] is empty, contains a malformed `kid` on a
-     *   candidate key, or has no supported ECDH-ES encryption key.
+     *   candidate key, or has no supported response encryption key.
      */
     @Throws(IllegalArgumentException::class)
     fun selectEncryptionKey(): SelectedEncryptionKey {
@@ -855,40 +955,45 @@ data class OpenID4VPClientMetadata(
         }
         for (requireExplicitUseEnc in listOf(true, false)) {
             for (jwk in jwks) {
-                if (!isEncryptionJwkEligible(jwk, requireExplicitUseEnc)) continue
-
-                val kid = jwk["kid"]?.let { kidElem ->
-                    val kidPrim = kidElem as? JsonPrimitive
-                    require(kidPrim != null && kidPrim.isString && kidPrim.content.isNotBlank()) {
-                        "invalid_request: JWK 'kid' in client_metadata.jwks must be a non-blank string"
-                    }
-                    kidPrim.content
-                }
-
-                val ecKey = try {
-                    EcPublicKey.fromJwk(jwk)
-                } catch (_: IllegalArgumentException) {
-                    continue
-                }
-                if (!ecKey.curve.supportsKeyAgreement || ecKey.curve !in Crypto.supportedCurves) {
-                    continue
-                }
-                return SelectedEncryptionKey(
-                    publicKey = ecKey,
-                    kid = kid,
-                    alg = "ECDH-ES",
+                val candidate = parseEligibleEncryptionJwk(
+                    jwk = jwk,
+                    requireExplicitUseEnc = requireExplicitUseEnc,
+                    requirePlatformSupport = true,
                 )
+                if (candidate != null) {
+                    return candidate
+                }
             }
         }
         throw IllegalArgumentException(
-            "invalid_request: no supported ECDH-ES response encryption key found in client_metadata.jwks"
+            "invalid_request: no supported ECDH-ES or JOSE-HPKE response encryption key found in " +
+                "client_metadata.jwks"
         )
+    }
+
+    /**
+     * Returns `true` if [jwks] contains at least one eligible encryption key and every eligible
+     * encryption key uses JOSE-HPKE Integrated Encryption (`HPKE-0`..`HPKE-13`).
+     *
+     * Per OpenID4VP 1.1 Section 5.1, `encrypted_response_enc_values_supported` has no effect and
+     * should be omitted when only JOSE-HPKE Integrated Encryption keys are advertised.
+     */
+    fun allEncryptionKeysAreHpkeIntegrated(): Boolean {
+        val eligible = buildList {
+            for (jwk in jwks) {
+                parseEligibleEncryptionJwk(jwk, requireExplicitUseEnc = true, requirePlatformSupport = false)
+                    ?.let { add(it) }
+                    ?: parseEligibleEncryptionJwk(jwk, requireExplicitUseEnc = false, requirePlatformSupport = false)
+                        ?.let { add(it) }
+            }
+        }
+        return eligible.isNotEmpty() && eligible.all { it.algorithm.isJoseHpkeIntegrated }
     }
 
     /**
      * Selects the preferred mutually supported JWE `enc` content encryption algorithm according
      * to [encryptedResponseEncValuesSupported] (defaulting to `["A128GCM"]` when omitted per
-     * OpenID4VP 1.0 Section 8.3).
+     * OpenID4VP 1.0/1.1 Section 8.3).
      *
      * @throws IllegalArgumentException if no advertised `enc` algorithm is supported.
      */
@@ -921,52 +1026,85 @@ data class OpenID4VPClientMetadata(
     }
 
     /**
-     * Finds the `kid` for the eligible ECDH-ES encryption entry in [jwks] matching [publicKey]
-     * by RFC 7638 JWK thumbprint.
+     * Finds the eligible encryption key entry in [jwks] matching [publicKey] (and optional
+     * [expectedAlg]).
      *
      * Matches the same encryption-key eligibility rules and two-pass preference order (`use == "enc"`
-     * before omitted `use`, valid `key_ops`, `alg == "ECDH-ES"`, `"EC"`/`"OKP"` key type) as
-     * [selectEncryptionKey]. Returns `null` if [jwks] is empty or if the matching JWK has no `kid`.
+     * before omitted `use`, valid `key_ops`, supported `alg`, matching `kty`/curve/KEM) as
+     * [selectEncryptionKey]. Returns `null` if [jwks] is empty.
      *
-     * @throws IllegalArgumentException if [jwks] is non-empty and [publicKey] is not a key-agreement
-     *   [EcPublicKey], if no eligible entry matches [publicKey], or if the matching entry has a
-     *   malformed/blank `kid`.
+     * If [expectedAlg] is `null` and multiple eligible entries in the matched preference tier
+     * declare different encryption `alg` values for the same [publicKey], throws
+     * [IllegalArgumentException] to prevent cross-algorithm key reuse.
+     *
+     * @param publicKey the recipient's encryption public key.
+     * @param expectedAlg optional JWE `alg` filter (`ECDH-ES` or a JOSE-HPKE algorithm).
+     * @return the matching [SelectedEncryptionKey], or `null` if [jwks] is empty.
+     * @throws IllegalArgumentException if [jwks] is non-empty and [publicKey] is not a valid
+     *   encryption key, if no eligible entry matches [publicKey] (and [expectedAlg]), if multiple
+     *   conflicting algorithms are declared for the same key when [expectedAlg] is `null`, or if
+     *   the matching entry has a malformed/blank `kid`.
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
-    suspend fun findKidForKey(publicKey: PublicKey): String? {
+    suspend fun findEncryptionKey(
+        publicKey: PublicKey,
+        expectedAlg: Algorithm? = null,
+    ): SelectedEncryptionKey? {
         if (jwks.isEmpty()) {
             return null
         }
-        require(publicKey is EcPublicKey && publicKey.curve.supportsKeyAgreement) {
-            "Encryption publicKey must be a key-agreement EcPublicKey"
+        if (expectedAlg != null) {
+            validateEncryptionKeyForAlg(publicKey, expectedAlg)
+        } else {
+            require(isSupportedEncryptionPublicKey(publicKey)) {
+                "Encryption publicKey must be a key-agreement EcPublicKey, MlKemPublicKey, or HybridKemPublicKey"
+            }
         }
-        val targetThumbprint = publicKey.toJwkThumbprint(Algorithm.SHA256)
         for (requireExplicitUseEnc in listOf(true, false)) {
+            val matches = mutableListOf<SelectedEncryptionKey>()
             for (jwk in jwks) {
-                if (!isEncryptionJwkEligible(jwk, requireExplicitUseEnc)) continue
-                val ecKey = try {
-                    EcPublicKey.fromJwk(jwk)
-                } catch (_: IllegalArgumentException) {
+                val candidate = parseEligibleEncryptionJwk(
+                    jwk = jwk,
+                    requireExplicitUseEnc = requireExplicitUseEnc,
+                    requirePlatformSupport = false,
+                ) ?: continue
+                if (expectedAlg != null && candidate.algorithm != expectedAlg) {
                     continue
                 }
-                if (!ecKey.curve.supportsKeyAgreement) {
-                    continue
+                if (samePublicKeyMaterial(candidate.publicKey, publicKey)) {
+                    matches.add(candidate)
                 }
-                if (ecKey.toJwkThumbprint(Algorithm.SHA256) == targetThumbprint) {
-                    return jwk["kid"]?.let { kidElem ->
-                        val kidPrim = kidElem as? JsonPrimitive
-                        require(kidPrim != null && kidPrim.isString && kidPrim.content.isNotBlank()) {
-                            "JWK 'kid' in client_metadata.jwks must be a non-blank string"
-                        }
-                        kidPrim.content
+            }
+            if (matches.isNotEmpty()) {
+                if (expectedAlg == null) {
+                    val distinctAlgs = matches.map { it.algorithm }.distinct()
+                    require(distinctAlgs.size == 1) {
+                        "Ambiguous client_metadata.jwks: multiple encryption algorithms " +
+                            "$distinctAlgs declared for the same public key"
                     }
                 }
+                return matches.first()
             }
         }
         throw IllegalArgumentException(
-            "Encryption key does not match any eligible ECDH-ES key in client_metadata.jwks"
+            "Encryption key does not match any eligible ECDH-ES or JOSE-HPKE key in client_metadata.jwks"
         )
     }
+
+    /**
+     * Finds the `kid` for the eligible encryption entry in [jwks] matching [publicKey].
+     *
+     * Matches the same encryption-key eligibility rules and two-pass preference order (`use == "enc"`
+     * before omitted `use`) as [selectEncryptionKey] and [findEncryptionKey]. Returns `null` if
+     * [jwks] is empty or if the matching JWK has no `kid`.
+     *
+     * @throws IllegalArgumentException if [jwks] is non-empty and [publicKey] is not an eligible
+     *   encryption key, if no eligible entry matches [publicKey], if conflicting `alg` values are
+     *   declared for the same key, or if the matching entry has a malformed/blank `kid`.
+     */
+    @Throws(IllegalArgumentException::class, CancellationException::class)
+    suspend fun findKidForKey(publicKey: PublicKey): String? =
+        findEncryptionKey(publicKey)?.kid
 
     companion object {
         private const val VP_FORMATS_SUPPORTED = "vp_formats_supported"
@@ -974,6 +1112,23 @@ data class OpenID4VPClientMetadata(
         private const val KEYS = "keys"
         private const val ENCRYPTED_RESPONSE_ENC_VALUES_SUPPORTED = "encrypted_response_enc_values_supported"
         private val DEFAULT_ENC_ALGORITHM = Algorithm.A128GCM.joseAlgorithmIdentifier!!
+
+        private val ECDH_KEY_OPS = setOf("deriveKey", "deriveBits")
+        private val HPKE_INTEGRATED_KEY_OPS = setOf(
+            "encrypt",
+            "deriveKey",
+            "deriveBits",
+            "encapsulateBits",
+            "encapsulateKey",
+        )
+        private val HPKE_KEY_ENCRYPTION_KEY_OPS = setOf(
+            "wrapKey",
+            "encrypt",
+            "deriveKey",
+            "deriveBits",
+            "encapsulateKey",
+            "encapsulateBits",
+        )
 
         /**
          * Default `encrypted_response_enc_values_supported` list advertised by Multipaz verifiers.
@@ -983,26 +1138,81 @@ data class OpenID4VPClientMetadata(
             Algorithm.A128GCM.joseAlgorithmIdentifier!!,
         )
 
+        internal fun isSupportedEncryptionPublicKey(publicKey: PublicKey): Boolean = when (publicKey) {
+            is EcPublicKey -> publicKey.curve.supportsKeyAgreement
+            is MlKemPublicKey -> true
+            is HybridKemPublicKey -> true
+            else -> false
+        }
+
+        internal fun validateEncryptionKeyForAlg(publicKey: PublicKey, alg: Algorithm) {
+            when {
+                alg == Algorithm.ECDH_ES -> {
+                    require(publicKey is EcPublicKey && publicKey.curve.supportsKeyAgreement) {
+                        "Algorithm ECDH-ES requires a key-agreement EcPublicKey"
+                    }
+                }
+                alg.isJoseHpke -> {
+                    val kem = alg.hpkeCipherSuite!!.kem
+                    when {
+                        kem.curve != null -> {
+                            require(publicKey is EcPublicKey && publicKey.curve == kem.curve) {
+                                "Algorithm ${alg.joseAlgorithmIdentifier} requires an EcPublicKey on " +
+                                    "curve ${kem.curve}, got $publicKey"
+                            }
+                        }
+                        kem.kemAlgorithm?.isMlKem == true -> {
+                            require(publicKey is MlKemPublicKey && publicKey.algorithm == kem.kemAlgorithm) {
+                                "Algorithm ${alg.joseAlgorithmIdentifier} requires an MlKemPublicKey for " +
+                                    "${kem.kemAlgorithm}, got $publicKey"
+                            }
+                        }
+                        kem.kemAlgorithm?.isHybridKem == true -> {
+                            require(publicKey is HybridKemPublicKey && publicKey.algorithm == kem.kemAlgorithm) {
+                                "Algorithm ${alg.joseAlgorithmIdentifier} requires a HybridKemPublicKey for " +
+                                    "${kem.kemAlgorithm}, got $publicKey"
+                            }
+                        }
+                        else -> throw IllegalArgumentException("Unsupported JOSE-HPKE KEM $kem")
+                    }
+                }
+                else -> throw IllegalArgumentException(
+                    "Unsupported OpenID4VP response encryption algorithm $alg (expected ECDH-ES or JOSE-HPKE)"
+                )
+            }
+        }
+
+        internal suspend fun samePublicKeyMaterial(a: PublicKey, b: PublicKey): Boolean = when {
+            a is EcPublicKey && b is EcPublicKey ->
+                a.curve == b.curve && a.toJwkThumbprint(Algorithm.SHA256) == b.toJwkThumbprint(Algorithm.SHA256)
+            a is MlKemPublicKey && b is MlKemPublicKey -> a == b
+            a is HybridKemPublicKey && b is HybridKemPublicKey -> a == b
+            else -> false
+        }
+
         /**
          * Creates an OpenID4VP encryption JWK JSON object for [publicKey].
          *
-         * @param publicKey the recipient's key-agreement public key.
+         * Supports `ECDH-ES` (key-agreement [EcPublicKey]) and JOSE-HPKE algorithms
+         * (`draft-ietf-jose-hpke-encrypt-22` with matching [EcPublicKey], and
+         * `draft-ietf-jose-hpke-pq-pqt-02` with matching [MlKemPublicKey] or [HybridKemPublicKey]).
+         *
+         * @param publicKey the recipient's response encryption public key.
          * @param kid optional `kid` parameter; omitted if `null`.
          * @param alg the JWE `alg` parameter, defaulting to `"ECDH-ES"`.
-         * @throws IllegalArgumentException if [publicKey]'s curve does not support key agreement,
-         *   [kid] is blank, or [alg] is blank.
+         * @throws IllegalArgumentException if [publicKey] is incompatible with [alg], [kid] is
+         *   blank, or [alg] is blank or unsupported for OpenID4VP response encryption.
          */
         @Throws(IllegalArgumentException::class, CancellationException::class)
         suspend fun createEncryptionJwk(
-            publicKey: EcPublicKey,
+            publicKey: PublicKey,
             kid: String? = null,
             alg: String = "ECDH-ES",
         ): JsonObject {
-            require(publicKey.curve.supportsKeyAgreement) {
-                "Curve ${publicKey.curve} does not support key agreement"
-            }
             require(kid == null || kid.isNotBlank()) { "kid must not be blank" }
             require(alg.isNotBlank()) { "alg must not be blank" }
+            val parsedAlg = Algorithm.fromJoseAlgorithmIdentifier(alg)
+            validateEncryptionKeyForAlg(publicKey, parsedAlg)
             return publicKey.toJwk(
                 additionalClaims = buildJsonObject {
                     kid?.let { put("kid", it) }

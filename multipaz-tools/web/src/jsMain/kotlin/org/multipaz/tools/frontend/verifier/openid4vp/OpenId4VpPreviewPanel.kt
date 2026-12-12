@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.EcCurve
 import org.multipaz.openid.vp.AuthorizationRequest
 import org.multipaz.tools.frontend.verifier.VerifierColors
@@ -90,6 +91,7 @@ val OpenId4VpPreviewPanel: FC<OpenId4VpPreviewPanelProps> = FC { props ->
     var copiedPreview by useState(false)
 
     val supportedCurves = supportedOpenId4VpEncryptionCurves()
+    val supportedResponseAlgs = supportedOpenId4VpResponseEncryptionAlgs()
     val supportedEncAlgs = supportedOpenId4VpEncryptionAlgorithms()
     val supportedCoseAlgs = supportedOpenId4VpMdocCoseAlgorithms()
     val supportedJoseAlgs = supportedOpenId4VpSdJwtJoseAlgorithms()
@@ -189,22 +191,31 @@ val OpenId4VpPreviewPanel: FC<OpenId4VpPreviewPanelProps> = FC { props ->
                         checked = draft.encryptResponse
                         onChange = { ev -> props.onChangeDraft(draft.copy(encryptResponse = ev.target.checked)) }
                     }
-                    +"Encrypt Response with JWE (ECDH-ES)"
+                    +"Encrypt Response with JWE (ECDH-ES / JOSE-HPKE)"
                 }
                 if (draft.encryptResponse) {
                     renderResponseEncryptionKeysEditor(
                         draft = draft,
                         supportedCurves = supportedCurves,
+                        supportedResponseAlgs = supportedResponseAlgs,
                         onChangeDraft = props.onChangeDraft,
                     )
-                    label {
-                        css { display = Display.flex; alignItems = AlignItems.center; gap = 6.px; fontSize = 11.px; color = Color(VerifierColors.SLATE_300); cursor = Cursor.pointer }
-                        input {
-                            type = "checkbox".unsafeCast<InputType>()
-                            checked = draft.requireApv
-                            onChange = { ev -> props.onChangeDraft(draft.copy(requireApv = ev.target.checked)) }
+                    if (draft.responseEncryptionKeys.any { it.alg == Algorithm.ECDH_ES }) {
+                        label {
+                            css { display = Display.flex; alignItems = AlignItems.center; gap = 6.px; fontSize = 11.px; color = Color(VerifierColors.SLATE_300); cursor = Cursor.pointer }
+                            input {
+                                type = "checkbox".unsafeCast<InputType>()
+                                checked = draft.requireApv
+                                onChange = { ev -> props.onChangeDraft(draft.copy(requireApv = ev.target.checked)) }
+                            }
+                            +"Require JWE 'apv' bound to nonce (ECDH-ES)"
                         }
-                        +"Require JWE 'apv' bound to nonce"
+                    }
+                    if (anyOpenId4VpKeyIsHpke(draft.responseEncryptionKeys)) {
+                        span {
+                            css { fontSize = 10.px; color = Color(VerifierColors.SKY_400) }
+                            +"JOSE-HPKE binds OpenID4VP 1.1 session_info (origin/client_id, nonce, response_uri) into HPKE info / recipient_extra_info."
+                        }
                     }
                 }
             }
@@ -667,6 +678,7 @@ private fun decodeB64UrlJsonPretty(part: String): String = try {
 private fun ChildrenBuilder.renderResponseEncryptionKeysEditor(
     draft: OpenId4VpRequestDraft,
     supportedCurves: List<EcCurve>,
+    supportedResponseAlgs: List<Algorithm>,
     onChangeDraft: (OpenId4VpRequestDraft) -> Unit,
 ) {
     val keys = draft.responseEncryptionKeys
@@ -696,12 +708,14 @@ private fun ChildrenBuilder.renderResponseEncryptionKeysEditor(
                     while ("enc-$n" in usedKids) {
                         n++
                     }
-                    val nextCurve = supportedCurves.firstOrNull { c -> keys.none { it.curve == c } }
-                        ?: supportedCurves.first()
+                    val nextCurve = supportedCurves.firstOrNull { c ->
+                        keys.none { it.alg == Algorithm.ECDH_ES && it.curve == c }
+                    } ?: supportedCurves.first()
                     val added = OpenId4VpResponseEncryptionKeyDraft(
                         id = "enc_key_${n}_${keys.size + 1}",
                         curve = nextCurve,
                         kid = "enc-$n",
+                        alg = Algorithm.ECDH_ES,
                     )
                     onChangeDraft(draft.copy(responseEncryptionKeys = keys + added))
                 }
@@ -711,6 +725,11 @@ private fun ChildrenBuilder.renderResponseEncryptionKeysEditor(
     }
 
     keys.forEachIndexed { idx, keyDraft ->
+        val algOptions = if (keyDraft.alg in supportedResponseAlgs) {
+            supportedResponseAlgs
+        } else {
+            listOf(keyDraft.alg) + supportedResponseAlgs
+        }
         div {
             key = keyDraft.id
             css {
@@ -728,14 +747,24 @@ private fun ChildrenBuilder.renderResponseEncryptionKeysEditor(
                 +"#${idx + 1}"
             }
             select {
-                value = keyDraft.curve.name
+                title = "JWE response encryption algorithm (alg)"
+                value = keyDraft.alg.joseAlgorithmIdentifier ?: keyDraft.alg.name
                 onChange = { ev ->
-                    val curve = EcCurve.valueOf(ev.target.value)
+                    val chosen = algOptions.find { (it.joseAlgorithmIdentifier ?: it.name) == ev.target.value }
+                        ?: Algorithm.ECDH_ES
+                    val nextCurve = if (chosen == Algorithm.ECDH_ES) {
+                        if (keyDraft.curve in supportedCurves) keyDraft.curve else supportedCurves.first()
+                    } else {
+                        val kemCurve = chosen.hpkeCipherSuite?.kem?.let(::hpkeKemCurve)
+                        if (kemCurve != null && kemCurve in supportedCurves) kemCurve else keyDraft.curve
+                    }
                     val next = keys.toMutableList()
-                    next[idx] = keyDraft.copy(curve = curve)
+                    next[idx] = keyDraft.copy(alg = chosen, curve = nextCurve)
                     onChangeDraft(draft.copy(responseEncryptionKeys = next))
                 }
                 css {
+                    flex = web.cssom.Flex(web.cssom.number(1.5), web.cssom.number(1.0), 170.px)
+                    maxWidth = 100.pct
                     background = Color(VerifierColors.SLATE_950)
                     border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                     borderRadius = 5.px
@@ -743,9 +772,50 @@ private fun ChildrenBuilder.renderResponseEncryptionKeysEditor(
                     color = Color(VerifierColors.SLATE_100)
                     fontSize = 11.px
                 }
-                supportedCurves.forEach { c ->
-                    option { value = c.name; +"Curve: ${c.jwkName}" }
+                algOptions.forEach { alg ->
+                    val optValue = alg.joseAlgorithmIdentifier ?: alg.name
+                    option {
+                        key = optValue
+                        value = optValue
+                        +formatOpenId4VpResponseEncryptionAlgLabel(alg)
+                    }
                 }
+            }
+            if (keyDraft.alg == Algorithm.ECDH_ES) {
+                select {
+                    title = "ECDH-ES elliptic curve"
+                    value = keyDraft.curve.name
+                    onChange = { ev ->
+                        val curve = EcCurve.valueOf(ev.target.value)
+                        val next = keys.toMutableList()
+                        next[idx] = keyDraft.copy(curve = curve)
+                        onChangeDraft(draft.copy(responseEncryptionKeys = next))
+                    }
+                    css {
+                        background = Color(VerifierColors.SLATE_950)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                        borderRadius = 5.px
+                        padding = Padding(3.px, 6.px)
+                        color = Color(VerifierColors.SLATE_100)
+                        fontSize = 11.px
+                    }
+                    supportedCurves.forEach { c ->
+                        option { value = c.name; +"Curve: ${c.jwkName}" }
+                    }
+                }
+            } else {
+                val modeBadge = if (keyDraft.alg.isJoseHpkeIntegrated) "Integrated" else "Key Enc"
+                val kemAlg = keyDraft.alg.hpkeCipherSuite?.kem?.let(::hpkeKemAlgorithm)
+                val pqBadge = when {
+                    kemAlg?.isHybridKem == true -> "PQ/T"
+                    kemAlg?.isMlKem == true -> "PQ"
+                    else -> null
+                }
+                badgeChip(
+                    text = if (pqBadge != null) "$pqBadge • $modeBadge" else modeBadge,
+                    bgHex = if (pqBadge != null) "#312e81" else "#0c4a6e",
+                    fgHex = if (pqBadge != null) "#c7d2fe" else "#bae6fd",
+                )
             }
             input {
                 type = "text".unsafeCast<InputType>()
@@ -792,7 +862,7 @@ private fun ChildrenBuilder.renderResponseEncryptionKeysEditor(
     if (keys.size > 1) {
         span {
             css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
-            +"Wallets may choose any compatible key in jwks.keys (key order has no normative preference per RFC 7517 / OpenID4VP 1.0); verification decrypts and binds SessionTranscript to whichever key the wallet selects."
+            +"Wallets may choose any compatible key in jwks.keys (key order has no normative preference per RFC 7517 / OpenID4VP 1.0/1.1); verification decrypts and binds SessionTranscript to whichever key the wallet selects."
         }
     }
 }
@@ -814,10 +884,11 @@ private fun ChildrenBuilder.renderClientMetadataDisclosureSection(
 ) {
     val cm = draft.clientMetadata
     val isDefault = isDefaultOpenId4VpClientMetadata(cm)
-    val encSummary = if (draft.encryptResponse) {
-        "enc: ${cm.encryptedResponseEncValues.size}/${supportedEncAlgs.size}"
-    } else {
-        "enc: off"
+    val allIntegratedHpke = draft.encryptResponse && allOpenId4VpKeysAreHpkeIntegrated(draft.responseEncryptionKeys)
+    val encSummary = when {
+        !draft.encryptResponse -> "enc: off"
+        allIntegratedHpke -> "enc: omitted (HPKE Integrated)"
+        else -> "enc: ${cm.encryptedResponseEncValues.size}/${supportedEncAlgs.size}"
     }
     val vpSummary = if (cm.autoScopeVpFormats) "vp_formats: auto" else "vp_formats: custom"
 
@@ -912,7 +983,7 @@ private fun ChildrenBuilder.renderClientMetadataDisclosureSection(
                         css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_300) }
                         +"JWE Content Encryption (encrypted_response_enc_values_supported)"
                     }
-                    if (draft.encryptResponse) {
+                    if (draft.encryptResponse && !allIntegratedHpke) {
                         button {
                             css {
                                 padding = Padding(2.px, 7.px)
@@ -936,6 +1007,11 @@ private fun ChildrenBuilder.renderClientMetadataDisclosureSection(
                     span {
                         css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
                         +"Enable JWE response encryption above to advertise encrypted_response_enc_values_supported."
+                    }
+                } else if (allIntegratedHpke) {
+                    span {
+                        css { fontSize = 10.px; color = Color(VerifierColors.SKY_400) }
+                        +"Omitted per OpenID4VP 1.1 Section 5.1 because all configured encryption keys use JOSE-HPKE Integrated Encryption (AEAD is fixed by the HPKE cipher suite)."
                     }
                 } else {
                     val allEncOptions = (supportedEncAlgs + cm.encryptedResponseEncValues).distinct()
