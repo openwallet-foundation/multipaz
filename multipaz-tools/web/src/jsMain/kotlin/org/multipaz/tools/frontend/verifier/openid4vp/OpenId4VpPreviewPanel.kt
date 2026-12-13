@@ -16,6 +16,8 @@ import kotlinx.serialization.json.putJsonObject
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.EcCurve
 import org.multipaz.openid.vp.AuthorizationRequest
+import org.multipaz.tools.frontend.STACKED_LAYOUT_BREAKPOINT_PX
+import org.multipaz.tools.frontend.onMaxWidth
 import org.multipaz.tools.frontend.verifier.VerifierColors
 import org.multipaz.tools.frontend.verifier.badgeChip
 import org.multipaz.tools.frontend.verifier.validateOpenId4VpScheme
@@ -115,9 +117,13 @@ val OpenId4VpPreviewPanel: FC<OpenId4VpPreviewPanelProps> = FC { props ->
         css {
             position = Position.sticky
             top = 16.px
+            minWidth = 0.px
             display = Display.flex
             flexDirection = FlexDirection.column
             gap = 12.px
+            onMaxWidth(STACKED_LAYOUT_BREAKPOINT_PX) {
+                position = Position.static
+            }
         }
 
         // Transport & Encryption Controls Card
@@ -151,13 +157,13 @@ val OpenId4VpPreviewPanel: FC<OpenId4VpPreviewPanelProps> = FC { props ->
 
             // Transport selector
             div {
-                css { display = Display.flex; gap = 6.px }
+                css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
                 OpenId4VpTransportMode.entries.forEach { tMode ->
                     val active = draft.transportMode == tMode
                     button {
                         key = tMode.name
                         css {
-                            flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 0.px)
+                            flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 130.px)
                             padding = Padding(7.px, 10.px)
                             borderRadius = 8.px
                             border = Border(1.px, LineStyle.solid, Color(if (active) VerifierColors.SKY_400 else VerifierColors.SLATE_700))
@@ -275,7 +281,7 @@ val OpenId4VpPreviewPanel: FC<OpenId4VpPreviewPanelProps> = FC { props ->
                         gap = 8.px
                     }
                     div {
-                        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center }
+                        css { display = Display.flex; gap = 8.px; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap }
                         span { css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }; +"Scheme:" }
                         input {
                             type = "text".unsafeCast<InputType>()
@@ -283,6 +289,8 @@ val OpenId4VpPreviewPanel: FC<OpenId4VpPreviewPanelProps> = FC { props ->
                             onChange = { ev -> props.onChangeDraft(draft.copy(uriScheme = ev.target.value)) }
                             css {
                                 width = 120.px
+                                minWidth = 0.px
+                                maxWidth = 100.pct
                                 background = Color(VerifierColors.SLATE_900)
                                 border = Border(1.px, LineStyle.solid, Color(if (schemeError != null) "#ef4444" else VerifierColors.SLATE_700))
                                 borderRadius = 6.px
@@ -764,6 +772,7 @@ private fun ChildrenBuilder.renderResponseEncryptionKeysEditor(
                 }
                 css {
                     flex = web.cssom.Flex(web.cssom.number(1.5), web.cssom.number(1.0), 170.px)
+                    minWidth = 0.px
                     maxWidth = 100.pct
                     background = Color(VerifierColors.SLATE_950)
                     border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
@@ -792,6 +801,8 @@ private fun ChildrenBuilder.renderResponseEncryptionKeysEditor(
                         onChangeDraft(draft.copy(responseEncryptionKeys = next))
                     }
                     css {
+                        minWidth = 0.px
+                        maxWidth = 100.pct
                         background = Color(VerifierColors.SLATE_950)
                         border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                         borderRadius = 5.px
@@ -829,7 +840,8 @@ private fun ChildrenBuilder.renderResponseEncryptionKeysEditor(
                 }
                 css {
                     flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 80.px)
-                    minWidth = 75.px
+                    minWidth = 0.px
+                    maxWidth = 100.pct
                     background = Color(VerifierColors.SLATE_950)
                     border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                     borderRadius = 5.px
@@ -1551,8 +1563,9 @@ private fun ChildrenBuilder.renderAdvancedRequestParamsDisclosureSection(
                         value = draft.audience
                         onChange = { ev -> onChangeDraft(draft.copy(audience = ev.target.value)) }
                         css {
-                            flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 160.px)
-                            minWidth = 140.px
+                            flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 140.px)
+                            minWidth = 0.px
+                            maxWidth = 100.pct
                             background = Color(VerifierColors.SLATE_950)
                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                             borderRadius = 5.px
@@ -1635,7 +1648,8 @@ private fun ChildrenBuilder.renderAdvancedRequestParamsDisclosureSection(
                         onChange = { ev -> onChangeNewOriginInput(ev.target.value) }
                         css {
                             flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 140.px)
-                            minWidth = 140.px
+                            minWidth = 0.px
+                            maxWidth = 100.pct
                             background = Color(VerifierColors.SLATE_950)
                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                             borderRadius = 5.px
@@ -1743,6 +1757,8 @@ private fun ChildrenBuilder.renderAdvancedRequestParamsDisclosureSection(
                         onChange = { ev -> onChangeNewClaimKeyInput(ev.target.value) }
                         css {
                             width = 140.px
+                            minWidth = 0.px
+                            maxWidth = 100.pct
                             background = Color(VerifierColors.SLATE_950)
                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                             borderRadius = 5.px
@@ -1760,7 +1776,8 @@ private fun ChildrenBuilder.renderAdvancedRequestParamsDisclosureSection(
                         onChange = { ev -> onChangeNewClaimValueInput(ev.target.value) }
                         css {
                             flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 120.px)
-                            minWidth = 120.px
+                            minWidth = 0.px
+                            maxWidth = 100.pct
                             background = Color(VerifierColors.SLATE_950)
                             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                             borderRadius = 5.px

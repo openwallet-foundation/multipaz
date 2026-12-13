@@ -319,7 +319,7 @@ val CompressionComponent = FC {
             div {
                 css {
                     display = Display.grid
-                    gridTemplateColumns = "repeat(2, 1fr)".unsafeCast<GridTemplateColumns>()
+                    gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 280px), 1fr))".unsafeCast<GridTemplateColumns>()
                     gap = 20.px
                     marginBottom = 32.px
                 }

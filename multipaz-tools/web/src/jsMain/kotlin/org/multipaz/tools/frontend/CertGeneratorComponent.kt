@@ -250,7 +250,7 @@ val CertGeneratorComponent = FC {
         div {
             css {
                 display = Display.grid
-                gridTemplateColumns = "repeat(auto-fit, minmax(280px, 1fr))".unsafeCast<GridTemplateColumns>()
+                gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 280px), 1fr))".unsafeCast<GridTemplateColumns>()
                 gap = 20.px
                 marginBottom = 24.px
             }
@@ -654,7 +654,7 @@ val CertGeneratorComponent = FC {
             div {
                 css {
                     display = Display.grid
-                    gridTemplateColumns = "repeat(auto-fit, minmax(280px, 1fr))".unsafeCast<GridTemplateColumns>()
+                    gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 280px), 1fr))".unsafeCast<GridTemplateColumns>()
                     gap = 20.px
                     marginBottom = 24.px
                 }
@@ -858,7 +858,7 @@ val CertGeneratorComponent = FC {
                 div {
                     css {
                         display = Display.grid
-                        gridTemplateColumns = "repeat(auto-fit, minmax(300px, 1fr))".unsafeCast<GridTemplateColumns>()
+                        gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 300px), 1fr))".unsafeCast<GridTemplateColumns>()
                         gap = 20.px
                     }
 
@@ -1068,7 +1068,7 @@ val CertGeneratorComponent = FC {
                 div {
                     css {
                         display = Display.grid
-                        gridTemplateColumns = "repeat(auto-fit, minmax(280px, 1fr))".unsafeCast<GridTemplateColumns>()
+                        gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 280px), 1fr))".unsafeCast<GridTemplateColumns>()
                         gap = 20.px
                     }
                     div {
@@ -1103,7 +1103,7 @@ val CertGeneratorComponent = FC {
                 div {
                     css {
                         display = Display.grid
-                        gridTemplateColumns = "repeat(auto-fit, minmax(280px, 1fr))".unsafeCast<GridTemplateColumns>()
+                        gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 280px), 1fr))".unsafeCast<GridTemplateColumns>()
                         gap = 20.px
                     }
                     div {
@@ -1315,7 +1315,7 @@ val CertGeneratorComponent = FC {
                         div {
                             css {
                                 display = Display.grid
-                                gridTemplateColumns = "repeat(auto-fit, minmax(300px, 1fr))".unsafeCast<GridTemplateColumns>()
+                                gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 300px), 1fr))".unsafeCast<GridTemplateColumns>()
                                 gap = 20.px
                                 paddingLeft = 24.px
                             }
@@ -1718,7 +1718,7 @@ val CertGeneratorComponent = FC {
                 div {
                     css {
                         display = Display.grid
-                        gridTemplateColumns = "repeat(auto-fit, minmax(320px, 1fr))".unsafeCast<GridTemplateColumns>()
+                        gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 320px), 1fr))".unsafeCast<GridTemplateColumns>()
                         gap = 24.px
                     }
 

@@ -100,10 +100,17 @@ val Pkcs12ExportModalComponent = FC<Pkcs12ExportModalProps> { props ->
                 padding = 24.px
                 maxWidth = 480.px
                 width = 90.pct
+                maxHeightDvh(92)
+                overflowY = Auto.auto
                 boxShadow = BoxShadow(0.px, 20.px, 25.px, (-5).px, Color("rgba(0, 0, 0, 0.5)"))
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 16.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = 16.px
+                    maxWidth = 96.pct
+                    borderRadius = 12.px
+                }
             }
             onClick = { it.stopPropagation() }
 
@@ -226,6 +233,7 @@ val Pkcs12ExportModalComponent = FC<Pkcs12ExportModalProps> { props ->
                 css {
                     display = Display.flex
                     justifyContent = JustifyContent.flexEnd
+                    flexWrap = FlexWrap.wrap
                     gap = 10.px
                     marginTop = 8.px
                 }

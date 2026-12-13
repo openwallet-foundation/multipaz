@@ -270,7 +270,7 @@ val X509ParserComponent = FC {
                             borderRadius = 12.px
                             padding = 24.px
                             display = Display.grid
-                            gridTemplateColumns = "repeat(2, 1fr)".unsafeCast<GridTemplateColumns>()
+                            gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 240px), 1fr))".unsafeCast<GridTemplateColumns>()
                             gap = 20.px
                         }
 
@@ -433,7 +433,7 @@ val X509ParserComponent = FC {
                                 div {
                                     css {
                                         display = Display.grid
-                                        gridTemplateColumns = "repeat(2, 1fr)".unsafeCast<GridTemplateColumns>()
+                                        gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 240px), 1fr))".unsafeCast<GridTemplateColumns>()
                                         gap = 20.px
                                     }
                                     div {
@@ -525,7 +525,7 @@ val X509ParserComponent = FC {
                                 div {
                                     css {
                                         display = Display.grid
-                                        gridTemplateColumns = "repeat(2, 1fr)".unsafeCast<GridTemplateColumns>()
+                                        gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 240px), 1fr))".unsafeCast<GridTemplateColumns>()
                                         gap = 20.px
                                     }
                                     div {
@@ -641,7 +641,7 @@ val X509ParserComponent = FC {
                                 div {
                                     css {
                                         display = Display.grid
-                                        gridTemplateColumns = "repeat(2, 1fr)".unsafeCast<GridTemplateColumns>()
+                                        gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 240px), 1fr))".unsafeCast<GridTemplateColumns>()
                                         gap = 20.px
                                     }
                                     div {
@@ -727,7 +727,7 @@ val X509ParserComponent = FC {
                                 div {
                                     css {
                                         display = Display.grid
-                                        gridTemplateColumns = "repeat(2, 1fr)".unsafeCast<GridTemplateColumns>()
+                                        gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 240px), 1fr))".unsafeCast<GridTemplateColumns>()
                                         gap = 20.px
                                     }
                                     div {
@@ -782,7 +782,7 @@ val X509ParserComponent = FC {
                                 div {
                                     css {
                                         display = Display.grid
-                                        gridTemplateColumns = "repeat(2, 1fr)".unsafeCast<GridTemplateColumns>()
+                                        gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 240px), 1fr))".unsafeCast<GridTemplateColumns>()
                                         gap = 20.px
                                     }
                                     div {
@@ -868,7 +868,7 @@ val X509ParserComponent = FC {
                                 div {
                                     css {
                                         display = Display.grid
-                                        gridTemplateColumns = "repeat(2, 1fr)".unsafeCast<GridTemplateColumns>()
+                                        gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 240px), 1fr))".unsafeCast<GridTemplateColumns>()
                                         gap = 20.px
                                     }
                                     div {
@@ -1080,7 +1080,7 @@ val X509ParserComponent = FC {
                         div {
                             css {
                                 display = Display.grid
-                                gridTemplateColumns = "repeat(auto-fit, minmax(280px, 1fr))".unsafeCast<GridTemplateColumns>()
+                                gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 280px), 1fr))".unsafeCast<GridTemplateColumns>()
                                 gap = 20.px
                             }
 

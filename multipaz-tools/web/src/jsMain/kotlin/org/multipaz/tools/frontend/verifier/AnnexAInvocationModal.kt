@@ -43,8 +43,12 @@ import org.multipaz.mdoc.response.DeviceResponse
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.mdoc.zkp.ZkSystemSpec
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
 import org.multipaz.tools.frontend.CborDiagnosticViewer
 import org.multipaz.tools.frontend.mainScope
+import org.multipaz.tools.frontend.maxHeightDvh
+import org.multipaz.tools.frontend.onMaxWidth
+import org.multipaz.tools.frontend.useIsCompactViewport
 import org.multipaz.util.Constants
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
@@ -60,7 +64,6 @@ import react.dom.html.ReactHTML.h3
 import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.textarea
-import react.useEffect
 import react.useEffectWithCleanup
 import react.useState
 import web.cssom.AlignItems
@@ -85,10 +88,11 @@ import web.cssom.TextAlign
 import web.cssom.TextDecoration
 import web.cssom.WordBreak
 import web.cssom.integer
+import web.cssom.number
 import web.cssom.pct
 import web.cssom.px
-import web.cssom.vh
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -109,7 +113,7 @@ external interface AnnexAInvocationModalProps : Props {
     var onOpenInParser: ((pathWithHash: String) -> Unit)?
 }
 
-private enum class AnnexAPhase(val stepIndex: Int, val label: String) {
+internal enum class AnnexAPhase(val stepIndex: Int, val label: String) {
     INITIALIZING(0, "Creating encrypted relay session..."),
     WAITING_ENGAGEMENT(1, "Waiting for wallet engagement (scan QR or click link)"),
     SENDING_REQUEST(2, "Sending encrypted DeviceRequest to wallet"),
@@ -125,11 +129,14 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
     var expiresAtEpochSeconds by useState(0L)
     var remainingSeconds by useState(0L)
     var errorMessage by useState("")
+    var statusNotice by useState("")
     var copiedUri by useState(false)
     var modalTab by useState("qr") // "qr" | "cbor"
     var liveReaderEngagement by useState<DataItem?>(null)
     var liveReaderEngagementHex by useState("")
     var copiedEngHex by useState(false)
+    var showQrOnPhone by useState(false)
+    val isPhone = useIsCompactViewport(COMPACT_PHONE_BREAKPOINT_PX)
 
     useEffectWithCleanup(expiresAtEpochSeconds, props.isOpen) {
         if (props.isOpen && expiresAtEpochSeconds > 0L) {
@@ -150,331 +157,75 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
 
     useEffectWithCleanup(props.isOpen, props.sessionEncryptionCurve) {
         if (props.isOpen) {
+            var cancelled = false
 
-        var cancelled = false
-        var activeSessionId = ""
-        var activeBrowserToken = ""
-        var completed = false
+            phase = AnnexAPhase.INITIALIZING
+            launchUri = ""
+            sessionIdState = ""
+            expiresAtEpochSeconds = 0L
+            remainingSeconds = 0L
+            errorMessage = ""
+            statusNotice = ""
+            copiedUri = false
+            modalTab = "qr"
+            liveReaderEngagement = null
+            liveReaderEngagementHex = ""
+            copiedEngHex = false
+            showQrOnPhone = false
 
-        phase = AnnexAPhase.INITIALIZING
-        launchUri = ""
-        sessionIdState = ""
-        expiresAtEpochSeconds = 0L
-        remainingSeconds = 0L
-        errorMessage = ""
-        copiedUri = false
-        modalTab = "qr"
-        liveReaderEngagement = null
-        liveReaderEngagementHex = ""
-        copiedEngHex = false
-
-        var eReaderKeyRef: EcPrivateKey? = null
-        var sessionEncryption: SessionEncryption? = null
-        var docEncryptionKeys: Map<Int, EcPrivateKey> = emptyMap()
-        val workerJob: Job = mainScope.launch {
-            try {
-                val cleanScheme = validateAnnexAScheme(props.scheme)
-                    ?: throw IllegalArgumentException(
-                        "Unsupported Annex A URI scheme '${props.scheme}'. Only custom mdoc schemes are allowed."
-                    )
-
-                // 1. Create ephemeral session key on selected curve for ReaderEngagement & SessionEncryption
-                val eReaderKey = Crypto.createEcPrivateKey(props.sessionEncryptionCurve)
-                eReaderKeyRef = eReaderKey
-
-                // 2. Create backend relay session
-                val createInit = js("({})").unsafeCast<RequestInit>()
-                createInit.method = "POST"
-                val createResp = window.fetch("/api/annex-a/sessions", createInit).await()
-                val createText = createResp.text().await()
-                if (!createResp.ok) {
-                    val msg = try {
-                        Json.parseToJsonElement(createText).jsonObject["error"]?.jsonPrimitive?.content
-                    } catch (_: Throwable) {
-                        null
-                    }
-                    throw IllegalStateException(msg ?: "Failed to create Annex A relay session (HTTP ${createResp.status})")
-                }
-                val sessionObj = Json.parseToJsonElement(createText).jsonObject
-                val sessionId = sessionObj["sessionId"]?.jsonPrimitive?.content
-                    ?: throw IllegalStateException("Server did not return sessionId")
-                val browserToken = sessionObj["browserToken"]?.jsonPrimitive?.content
-                    ?: throw IllegalStateException("Server did not return browserToken")
-                val expSec = sessionObj["expiresAtEpochSeconds"]?.jsonPrimitive?.longOrNull ?: 0L
-                if (cancelled) {
-                    withContext(NonCancellable) {
-                        deleteSessionBestEffort(sessionId, browserToken)
-                    }
-                    return@launch
-                }
-
-                activeSessionId = sessionId
-                activeBrowserToken = browserToken
-                sessionIdState = sessionId
-                expiresAtEpochSeconds = expSec
-
-                // 3. Build ReaderEngagement pointing at the public wallet endpoint for this relay session
-                val walletRelayUrl = "${window.location.origin}/api/annex-a/s/$sessionId"
-                val readerEngagement = buildReaderEngagement(eReaderKey = eReaderKey.publicKey) {
-                    addConnectionMethod(MdocConnectionMethod.Http(uri = walletRelayUrl))
-                }
-                val reItem = readerEngagement.toDataItem()
-                val encodedReaderEngagement = Cbor.encode(reItem)
-                val computedUri = "$cleanScheme://${encodedReaderEngagement.toBase64Url()}"
-                liveReaderEngagement = reItem
-                liveReaderEngagementHex = encodedReaderEngagement.toHex()
-                launchUri = computedUri
-                phase = AnnexAPhase.WAITING_ENGAGEMENT
-
-                // 4. Long-poll relay until step 1 and step 2 arrive
-                var activeTranscript: DataItem? = null
-                var builtDeviceRequest: DeviceRequest? = null
-                var rawRequestHex = ""
-                var rawTranscriptHex = ""
-
-                while (!cancelled) {
-                    val pollHeaders = Headers().apply {
-                        append("Authorization", "Bearer $browserToken")
-                    }
-                    val pollInit = js("({})").unsafeCast<RequestInit>()
-                    pollInit.method = "GET"
-                    pollInit.headers = pollHeaders
-
-                    val pollResp = window.fetch("/api/annex-a/sessions/$sessionId/poll", pollInit).await()
-                    if (cancelled) break
-
-                    val statusCode = pollResp.status.toInt()
-                    if (statusCode == 204) {
-                        delay(150.milliseconds)
-                        continue
-                    }
-                    val pollBody = pollResp.text().await()
-                    if (!pollResp.ok) {
-                        val err = try {
-                            Json.parseToJsonElement(pollBody).jsonObject["error"]?.jsonPrimitive?.content
-                        } catch (_: Throwable) {
-                            null
+            val workerJob: Job = mainScope.launch {
+                runAnnexARelaySession(
+                    scheme = props.scheme,
+                    sessionEncryptionCurve = props.sessionEncryptionCurve,
+                    config = props.config,
+                    allZkSpecs = props.allZkSpecs,
+                    docTypeRepo = props.docTypeRepo,
+                    runtime = props.runtime,
+                    trustEntriesCount = props.trustEntriesCount,
+                    origin = window.location.origin,
+                    resolveSigningKey = props.resolveSigningKey,
+                    onConsumeBuiltInKeys = props.onConsumeBuiltInKeys,
+                    isCancelled = { cancelled },
+                    onPhaseChange = { nextPhase ->
+                        if (!cancelled) {
+                            phase = nextPhase
                         }
-                        throw IllegalStateException(err ?: "Relay poll error (HTTP $statusCode)")
-                    }
-
-                    val pollJson = Json.parseToJsonElement(pollBody).jsonObject
-                    val stepNum = pollJson["step"]?.jsonPrimitive?.intOrNull ?: 0
-                    val payloadB64 = pollJson["payloadBase64Url"]?.jsonPrimitive?.content ?: ""
-
-                    if (stepNum == 1) {
-                        if (sessionEncryption != null) {
-                            throw IllegalStateException("Duplicate step 1 message")
+                    },
+                    onSessionCreated = { sid, expSec ->
+                        if (!cancelled) {
+                            sessionIdState = sid
+                            expiresAtEpochSeconds = expSec
                         }
-                        phase = AnnexAPhase.SENDING_REQUEST
-                        val rawWalletStep1 = payloadB64.fromBase64Url()
-                        val devEngagementBytes = SessionEncryption.getDeviceEngagementBytes(rawWalletStep1)
-                        val decodedDevEng = DeviceEngagement.fromDataItem(Cbor.decode(devEngagementBytes))
-                        check(decodedDevEng.eDeviceKey.curve == eReaderKey.curve) {
-                            "Holder EDeviceKey curve ${decodedDevEng.eDeviceKey.curve} does not match " +
-                                "EReaderKey curve ${eReaderKey.curve}"
+                    },
+                    onReaderEngagementReady = { reItem, reHex, uri ->
+                        if (!cancelled) {
+                            liveReaderEngagement = reItem
+                            liveReaderEngagementHex = reHex
+                            launchUri = uri
                         }
-
-                        val transcript = buildCborArray {
-                            add(Tagged(Tagged.ENCODED_CBOR, Bstr(devEngagementBytes)))
-                            add(Cbor.decode(readerEngagement.eReaderKeyBytes!!.toByteArray()))
-                            add(ReaderEngagement.computeHandover(encodedReaderEngagement))
+                    },
+                    onStatusNotice = { notice ->
+                        if (!cancelled) {
+                            statusNotice = notice
                         }
-                        val encodedTranscript = Cbor.encode(transcript)
-                        val se = SessionEncryption(
-                            role = MdocRole.MDOC_READER,
-                            eSelfKey = eReaderKey,
-                            remotePublicKey = decodedDevEng.eDeviceKey,
-                            encodedSessionTranscript = encodedTranscript,
-                        ).apply {
-                            setSendSessionEstablishment(false)
+                    },
+                    onError = { err ->
+                        if (!cancelled) {
+                            errorMessage = err
                         }
-                        sessionEncryption = se
-
-                        val built = buildSignedDeviceRequest(
-                            config = props.config,
-                            sessionTranscript = transcript,
-                            allZkSpecs = props.allZkSpecs,
-                            resolveSigningKey = props.resolveSigningKey,
-                        )
-                        docEncryptionKeys = built.docEncryptionPrivateKeys
-                        val devReqBytes = Cbor.encode(built.deviceRequest.toDataItem())
-                        val encryptedReq = se.encryptMessage(messagePlaintext = devReqBytes, statusCode = null)
-
-                        val replyBody = Json.encodeToString(
-                            JsonObject.serializer(),
-                            buildJsonObject {
-                                put("step", 1)
-                                put("payloadBase64Url", encryptedReq.toBase64Url())
-                            },
-                        )
-                        val replyHeaders = Headers().apply {
-                            append("Authorization", "Bearer $browserToken")
-                            append("Content-Type", "application/json")
+                    },
+                    onResult = { res ->
+                        if (!cancelled) {
+                            props.onResult(res)
                         }
-                        val replyInit = js("({})").unsafeCast<RequestInit>()
-                        replyInit.method = "POST"
-                        replyInit.headers = replyHeaders
-                        replyInit.body = replyBody
-
-                        val replyResp = window.fetch("/api/annex-a/sessions/$sessionId/reply", replyInit).await()
-                        if (!replyResp.ok) {
-                            throw IllegalStateException("Failed to deliver encrypted DeviceRequest (HTTP ${replyResp.status})")
-                        }
-
-                        // Built-in CertifiedKey usage is committed only when a real request leaves the browser.
-                        props.onConsumeBuiltInKeys()
-
-                        activeTranscript = transcript
-                        builtDeviceRequest = built.deviceRequest
-                        rawRequestHex = devReqBytes.toHex()
-                        rawTranscriptHex = encodedTranscript.toHex()
-                        phase = AnnexAPhase.WAITING_RESPONSE
-                    } else if (stepNum == 2) {
-                        phase = AnnexAPhase.VERIFYING
-                        val se = sessionEncryption
-                            ?: throw IllegalStateException("Received step 2 response before step 1 engagement completed")
-                        val transcript = activeTranscript
-                            ?: throw IllegalStateException("Missing SessionTranscript")
-
-                        val (decryptedRespBytes, sessionStatus) = se.decryptMessage(payloadB64.fromBase64Url())
-
-                        // Best-effort session termination reply so the wallet HTTP POST completes cleanly.
-                        try {
-                            val termMsg = se.encryptMessage(
-                                messagePlaintext = null,
-                                statusCode = Constants.SESSION_DATA_STATUS_SESSION_TERMINATION,
-                            )
-                            val termHeaders = Headers().apply {
-                                append("Authorization", "Bearer $browserToken")
-                                append("Content-Type", "application/json")
-                            }
-                            val termInit = js("({})").unsafeCast<RequestInit>()
-                            termInit.method = "POST"
-                            termInit.headers = termHeaders
-                            termInit.body = Json.encodeToString(
-                                JsonObject.serializer(),
-                                buildJsonObject {
-                                    put("step", 2)
-                                    put("payloadBase64Url", termMsg.toBase64Url())
-                                },
-                            )
-                            window.fetch("/api/annex-a/sessions/$sessionId/reply", termInit).await()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Error) {
-                            throw e
-                        } catch (_: Throwable) {
-                        }
-
-                        if (decryptedRespBytes == null) {
-                            if (cancelled) break
-                            completed = true
-                            props.onResult(
-                                VerifierResponseResult(
-                                    transport = VerifierTransport.ANNEX_A,
-                                    timestampEpochMs = Clock.System.now().toEpochMilliseconds(),
-                                    title = props.config.title,
-                                    deviceResponse = null,
-                                    deviceRequest = builtDeviceRequest,
-                                    sessionTranscript = transcript,
-                                    docEncryptionKeys = emptyMap(),
-                                    verificationError = "",
-                                    verificationStatus = "failed",
-                                    zkpUnverified = false,
-                                    decryptedEncryptedBlocks = emptyList(),
-                                    transportError = "Wallet closed session without returning DeviceResponse (status=$sessionStatus)",
-                                    rawRequestHex = rawRequestHex,
-                                    rawResponseHex = "",
-                                    rawSessionTranscriptHex = rawTranscriptHex,
-                                    rawEncryptionInfoHex = "",
-                                    rawW3cJson = "",
-                                    readerEngagementUri = computedUri,
-                                )
-                            )
-                            break
-                        }
-
-                        val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(decryptedRespBytes))
-                        val evaluated = evaluateDeviceResponseVerification(
-                            devResp = decodedDevResp,
-                            sessionTranscript = transcript,
-                            eReaderKey = AsymmetricKey.anonymous(
-                                eReaderKey,
-                                eReaderKey.curve.defaultKeyAgreementAlgorithm,
-                            ),
-                            deviceRequest = builtDeviceRequest,
-                            documentTypeRepository = props.docTypeRepo,
-                            docEncryptionPrivateKeys = docEncryptionKeys,
-                            trustManager = props.runtime?.trustManager,
-                            trustEntriesCount = props.trustEntriesCount,
-                        )
-
-                        if (cancelled) break
-                        completed = true
-                        props.onResult(
-                            VerifierResponseResult(
-                                transport = VerifierTransport.ANNEX_A,
-                                timestampEpochMs = Clock.System.now().toEpochMilliseconds(),
-                                title = props.config.title,
-                                deviceResponse = decodedDevResp,
-                                deviceRequest = builtDeviceRequest,
-                                sessionTranscript = transcript,
-                                docEncryptionKeys = emptyMap(),
-                                verificationError = evaluated.verificationError,
-                                verificationStatus = evaluated.verificationStatus,
-                                zkpUnverified = evaluated.zkpUnverified,
-                                decryptedEncryptedBlocks = evaluated.decryptedBlocks,
-                                coreVerifyError = evaluated.coreVerifyError,
-                                hasZkVerifyFailure = evaluated.hasZkVerifyFailure,
-                                transportError = "",
-                                rawRequestHex = rawRequestHex,
-                                rawResponseHex = decryptedRespBytes.toHex(),
-                                rawSessionTranscriptHex = rawTranscriptHex,
-                                rawEncryptionInfoHex = "",
-                                rawW3cJson = "",
-                                readerEngagementUri = computedUri,
-                            )
-                        )
-                        break
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Error) {
-                throw e
-            } catch (e: Throwable) {
-                if (!cancelled) {
-                    errorMessage = e.message ?: e.toString()
-                    phase = AnnexAPhase.FAILED
-                }
-            } finally {
-                docEncryptionKeys.values.forEach { key ->
-                    try {
-                        key.close()
-                    } catch (_: Throwable) {
-                    }
-                }
-                try {
-                    if (sessionEncryption != null) {
-                        sessionEncryption?.close()
-                    } else {
-                        eReaderKeyRef?.close()
-                    }
-                } catch (_: Throwable) {
-                }
+                    },
+                )
             }
-        }
 
-        onCleanup {
-            cancelled = true
-            workerJob.cancel()
-            if (!completed && activeSessionId.isNotEmpty() && activeBrowserToken.isNotEmpty()) {
-                mainScope.launch {
-                    deleteSessionBestEffort(activeSessionId, activeBrowserToken)
-                }
+            onCleanup {
+                cancelled = true
+                workerJob.cancel()
             }
-        }
         }
     }
 
@@ -492,6 +243,9 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
             alignItems = AlignItems.center
             justifyContent = JustifyContent.center
             zIndex = integer(1100)
+            onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                padding = 8.px
+            }
         }
         onClick = {
             props.onCancelled()
@@ -506,12 +260,18 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
                 padding = 24.px
                 width = 560.px
                 maxWidth = 94.pct
-                maxHeight = 92.vh
+                maxHeightDvh(92)
                 overflowY = "auto".unsafeCast<Overflow>()
                 boxShadow = BoxShadow(0.px, 24.px, 48.px, Color("rgba(0, 0, 0, 0.65)"))
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 16.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    maxWidth = 96.pct
+                    padding = 14.px
+                    borderRadius = 12.px
+                    gap = 12.px
+                }
             }
             onClick = { it.stopPropagation() }
 
@@ -520,6 +280,8 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
                     display = Display.flex
                     justifyContent = JustifyContent.spaceBetween
                     alignItems = AlignItems.center
+                    flexWrap = FlexWrap.wrap
+                    gap = 8.px
                 }
                 h3 {
                     css { fontSize = 18.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }
@@ -527,6 +289,9 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
                 }
                 button {
                     css {
+                        flexShrink = number(0.0)
+                        minWidth = 32.px
+                        minHeight = 32.px
                         background = Color("transparent")
                         border = None.none
                         color = Color(VerifierColors.SLATE_400)
@@ -547,6 +312,20 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
                 +"Session keys and verification stay strictly inside this browser tab."
             }
 
+            if (statusNotice.isNotEmpty() && phase != AnnexAPhase.FAILED) {
+                div {
+                    css {
+                        background = Color("#451a03")
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.AMBER_500))
+                        borderRadius = 8.px
+                        padding = Padding(8.px, 10.px)
+                        fontSize = 11.px
+                        color = Color(VerifierColors.AMBER_400)
+                    }
+                    +statusNotice
+                }
+            }
+
             if (launchUri.isNotEmpty() && phase != AnnexAPhase.FAILED) {
                 div {
                     css {
@@ -557,13 +336,16 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
                         border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                         borderRadius = 12.px
                         padding = 16.px
+                        onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                            padding = 12.px
+                        }
                     }
 
                     // Modal Tabs: QR & Launch URI vs ReaderEngagement CBOR
                     div {
                         css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 6.px }
                         div {
-                            css { display = Display.flex; gap = 6.px }
+                            css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
                             listOf("qr" to "QR & Launch URI", "cbor" to "ReaderEngagement CBOR").forEach { (tid, labelText) ->
                                 val active = modalTab == tid
                                 button {
@@ -598,54 +380,129 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
                     }
 
                     if (modalTab == "qr") {
+                        val schemeValid = validateAnnexAScheme(props.scheme) != null
                         div {
                             css { display = Display.flex; flexDirection = FlexDirection.column; alignItems = AlignItems.center; gap = 12.px }
-                            div {
-                                css {
-                                    background = Color("#ffffff")
-                                    padding = 10.px
-                                    borderRadius = 10.px
-                                }
-                                QrCodeSvg {
-                                    content = launchUri
-                                    sizePx = 230
+
+                            if (isPhone) {
+                                div {
+                                    css {
+                                        width = 100.pct
+                                        display = Display.flex
+                                        flexDirection = FlexDirection.column
+                                        gap = 8.px
+                                    }
+                                    if (schemeValid) {
+                                        a {
+                                            href = launchUri
+                                            rel = "noopener noreferrer"
+                                            css {
+                                                width = 100.pct
+                                                textAlign = TextAlign.center
+                                                padding = Padding(12.px, 16.px)
+                                                borderRadius = 8.px
+                                                background = Color(VerifierColors.BLUE_600)
+                                                color = Color("#ffffff")
+                                                fontSize = 14.px
+                                                fontWeight = FontWeight.bold
+                                                textDecoration = None.none
+                                            }
+                                            +"Open in Wallet App →"
+                                        }
+                                    }
+                                    button {
+                                        css {
+                                            width = 100.pct
+                                            padding = Padding(10.px, 14.px)
+                                            borderRadius = 8.px
+                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                            background = Color(VerifierColors.SLATE_900)
+                                            color = Color(VerifierColors.SLATE_100)
+                                            fontSize = 13.px
+                                            fontWeight = FontWeight.bold
+                                            cursor = Cursor.pointer
+                                        }
+                                        onClick = {
+                                            window.navigator.clipboard.writeText(launchUri)
+                                            copiedUri = true
+                                        }
+                                        +if (copiedUri) "✓ Copied URI" else "Copy URI"
+                                    }
+                                    button {
+                                        css {
+                                            width = 100.pct
+                                            padding = Padding(8.px, 12.px)
+                                            borderRadius = 8.px
+                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                            background = Color(VerifierColors.SLATE_950)
+                                            color = Color(VerifierColors.SLATE_300)
+                                            fontSize = 12.px
+                                            fontWeight = FontWeight.bold
+                                            cursor = Cursor.pointer
+                                        }
+                                        onClick = { showQrOnPhone = !showQrOnPhone }
+                                        +if (showQrOnPhone) "Hide QR Code" else "📱 Show QR Code (for another device)"
+                                    }
                                 }
                             }
 
-                            div {
-                                css { display = Display.flex; gap = 10.px; alignItems = AlignItems.center }
-                                if (launchUri.isNotEmpty() && validateAnnexAScheme(props.scheme) != null) {
-                                    a {
-                                        href = launchUri
-                                        rel = "noopener noreferrer"
-                                        css {
-                                            padding = Padding(8.px, 16.px)
-                                            borderRadius = 8.px
-                                            background = Color(VerifierColors.BLUE_600)
-                                            color = Color("#ffffff")
-                                            fontSize = 13.px
-                                            fontWeight = FontWeight.bold
-                                            textDecoration = None.none
-                                        }
-                                        +"Open in Wallet App"
+                            if (!isPhone || showQrOnPhone) {
+                                div {
+                                    css {
+                                        background = Color("#ffffff")
+                                        padding = 10.px
+                                        borderRadius = 10.px
+                                        maxWidth = 100.pct
+                                    }
+                                    QrCodeSvg {
+                                        content = launchUri
+                                        sizePx = 230
                                     }
                                 }
-                                button {
+                            }
+
+                            if (!isPhone) {
+                                div {
                                     css {
-                                        padding = Padding(8.px, 14.px)
-                                        borderRadius = 8.px
-                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                                        background = Color(VerifierColors.SLATE_900)
-                                        color = Color(VerifierColors.SLATE_100)
-                                        fontSize = 12.px
-                                        fontWeight = FontWeight.bold
-                                        cursor = Cursor.pointer
+                                        display = Display.flex
+                                        gap = 10.px
+                                        alignItems = AlignItems.center
+                                        flexWrap = FlexWrap.wrap
+                                        justifyContent = JustifyContent.center
                                     }
-                                    onClick = {
-                                        window.navigator.clipboard.writeText(launchUri)
-                                        copiedUri = true
+                                    if (schemeValid) {
+                                        a {
+                                            href = launchUri
+                                            rel = "noopener noreferrer"
+                                            css {
+                                                padding = Padding(8.px, 16.px)
+                                                borderRadius = 8.px
+                                                background = Color(VerifierColors.BLUE_600)
+                                                color = Color("#ffffff")
+                                                fontSize = 13.px
+                                                fontWeight = FontWeight.bold
+                                                textDecoration = None.none
+                                            }
+                                            +"Open in Wallet App"
+                                        }
                                     }
-                                    +if (copiedUri) "✓ Copied URI" else "Copy URI"
+                                    button {
+                                        css {
+                                            padding = Padding(8.px, 14.px)
+                                            borderRadius = 8.px
+                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                            background = Color(VerifierColors.SLATE_900)
+                                            color = Color(VerifierColors.SLATE_100)
+                                            fontSize = 12.px
+                                            fontWeight = FontWeight.bold
+                                            cursor = Cursor.pointer
+                                        }
+                                        onClick = {
+                                            window.navigator.clipboard.writeText(launchUri)
+                                            copiedUri = true
+                                        }
+                                        +if (copiedUri) "✓ Copied URI" else "Copy URI"
+                                    }
                                 }
                             }
 
@@ -825,6 +682,339 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
                     }
                     +if (phase == AnnexAPhase.FAILED) "Close" else "Cancel Request"
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Executes an ISO/IEC 18013-7 Annex A zero-knowledge HTTP relay session, retrying transient `GET`
+ * poll interruptions (such as mobile browser tab suspension) without retrying non-idempotent `POST`
+ * calls.
+ */
+internal suspend fun runAnnexARelaySession(
+    scheme: String,
+    sessionEncryptionCurve: EcCurve,
+    config: DeviceRequestConfig,
+    allZkSpecs: List<ZkSystemSpec>,
+    docTypeRepo: DocumentTypeRepository,
+    runtime: VerifierRuntime?,
+    trustEntriesCount: Int,
+    origin: String,
+    resolveSigningKey: suspend (keyRef: String) -> Pair<AsymmetricKey.X509Compatible, Boolean>,
+    onConsumeBuiltInKeys: suspend () -> Unit,
+    isCancelled: () -> Boolean,
+    onPhaseChange: (AnnexAPhase) -> Unit,
+    onSessionCreated: (sessionId: String, expiresAtEpochSeconds: Long) -> Unit,
+    onReaderEngagementReady: (reItem: DataItem, reHex: String, launchUri: String) -> Unit,
+    onStatusNotice: (String) -> Unit,
+    onError: (String) -> Unit,
+    onResult: (VerifierResponseResult) -> Unit,
+    retryDelay: suspend (Duration) -> Unit = ::waitForRetryOrVisibility,
+) {
+    var activeSessionId: String? = null
+    var activeBrowserToken: String? = null
+    var completed = false
+    var eReaderKeyRef: EcPrivateKey? = null
+    var sessionEncryption: SessionEncryption? = null
+    var docEncryptionKeys: Map<Int, EcPrivateKey> = emptyMap()
+
+    try {
+        val cleanScheme = validateAnnexAScheme(scheme)
+            ?: throw IllegalArgumentException(
+                "Unsupported Annex A URI scheme '$scheme'. Only custom mdoc schemes are allowed."
+            )
+
+        val eReaderKey = Crypto.createEcPrivateKey(sessionEncryptionCurve)
+        eReaderKeyRef = eReaderKey
+
+        val createInit = js("({})").unsafeCast<RequestInit>()
+        createInit.method = "POST"
+        val createResp = window.fetch("/api/annex-a/sessions", createInit).await()
+        val createText = createResp.text().await()
+        if (!createResp.ok) {
+            val msg = try {
+                Json.parseToJsonElement(createText).jsonObject["error"]?.jsonPrimitive?.content
+            } catch (_: Throwable) {
+                null
+            }
+            throw IllegalStateException(msg ?: "Failed to create Annex A relay session (HTTP ${createResp.status})")
+        }
+        val sessionObj = Json.parseToJsonElement(createText).jsonObject
+        val sessionId = sessionObj["sessionId"]?.jsonPrimitive?.content
+            ?: throw IllegalStateException("Server did not return sessionId")
+        val browserToken = sessionObj["browserToken"]?.jsonPrimitive?.content
+            ?: throw IllegalStateException("Server did not return browserToken")
+        val expSec = sessionObj["expiresAtEpochSeconds"]?.jsonPrimitive?.longOrNull ?: 0L
+        val expiresAtEpochMs = expSec.takeIf { it > 0L }?.let { it * 1000L }
+        activeSessionId = sessionId
+        activeBrowserToken = browserToken
+        if (isCancelled()) return
+
+        onSessionCreated(sessionId, expSec)
+
+        val walletRelayUrl = "$origin/api/annex-a/s/$sessionId"
+        val readerEngagement = buildReaderEngagement(eReaderKey = eReaderKey.publicKey) {
+            addConnectionMethod(MdocConnectionMethod.Http(uri = walletRelayUrl))
+        }
+        val reItem = readerEngagement.toDataItem()
+        val encodedReaderEngagement = Cbor.encode(reItem)
+        val computedUri = "$cleanScheme://${encodedReaderEngagement.toBase64Url()}"
+        onReaderEngagementReady(reItem, encodedReaderEngagement.toHex(), computedUri)
+        onPhaseChange(AnnexAPhase.WAITING_ENGAGEMENT)
+
+        var activeTranscript: DataItem? = null
+        var builtDeviceRequest: DeviceRequest? = null
+        var rawRequestHex = ""
+        var rawTranscriptHex = ""
+        var waitingAfterPause = false
+
+        while (!isCancelled()) {
+            val pollHeaders = Headers().apply {
+                append("Authorization", "Bearer $browserToken")
+            }
+            val pollResult = fetchRelayPollWithRetry(
+                url = "/api/annex-a/sessions/$sessionId/poll",
+                headers = pollHeaders,
+                expiresAtEpochMs = expiresAtEpochMs,
+                isCancelled = isCancelled,
+                retryDelay = retryDelay,
+                onRetryNotice = {
+                    waitingAfterPause = true
+                    if (!isCancelled()) {
+                        onStatusNotice("Connection paused while switching apps; reconnecting...")
+                    }
+                },
+            ) ?: break
+            if (isCancelled()) break
+
+            if (waitingAfterPause) {
+                waitingAfterPause = false
+                onStatusNotice("")
+            }
+
+            if (pollResult.statusCode == 204) {
+                delay(150.milliseconds)
+                continue
+            }
+            if (!pollResult.ok) {
+                val err = try {
+                    Json.parseToJsonElement(pollResult.body).jsonObject["error"]?.jsonPrimitive?.content
+                } catch (_: Throwable) {
+                    null
+                }
+                throw IllegalStateException(err ?: "Relay poll error (HTTP ${pollResult.statusCode})")
+            }
+
+            val pollJson = Json.parseToJsonElement(pollResult.body).jsonObject
+            val stepNum = pollJson["step"]?.jsonPrimitive?.intOrNull ?: 0
+            val payloadB64 = pollJson["payloadBase64Url"]?.jsonPrimitive?.content ?: ""
+
+            if (stepNum == 1) {
+                if (sessionEncryption != null) {
+                    throw IllegalStateException("Duplicate step 1 message")
+                }
+                onPhaseChange(AnnexAPhase.SENDING_REQUEST)
+                val rawWalletStep1 = payloadB64.fromBase64Url()
+                val devEngagementBytes = SessionEncryption.getDeviceEngagementBytes(rawWalletStep1)
+                val decodedDevEng = DeviceEngagement.fromDataItem(Cbor.decode(devEngagementBytes))
+                check(decodedDevEng.eDeviceKey.curve == eReaderKey.curve) {
+                    "Holder EDeviceKey curve ${decodedDevEng.eDeviceKey.curve} does not match " +
+                        "EReaderKey curve ${eReaderKey.curve}"
+                }
+
+                val transcript = buildCborArray {
+                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(devEngagementBytes)))
+                    add(Cbor.decode(readerEngagement.eReaderKeyBytes!!.toByteArray()))
+                    add(ReaderEngagement.computeHandover(encodedReaderEngagement))
+                }
+                val encodedTranscript = Cbor.encode(transcript)
+                val se = SessionEncryption(
+                    role = MdocRole.MDOC_READER,
+                    eSelfKey = eReaderKey,
+                    remotePublicKey = decodedDevEng.eDeviceKey,
+                    encodedSessionTranscript = encodedTranscript,
+                ).apply {
+                    setSendSessionEstablishment(false)
+                }
+                sessionEncryption = se
+
+                val built = buildSignedDeviceRequest(
+                    config = config,
+                    sessionTranscript = transcript,
+                    allZkSpecs = allZkSpecs,
+                    resolveSigningKey = resolveSigningKey,
+                )
+                docEncryptionKeys = built.docEncryptionPrivateKeys
+                val devReqBytes = Cbor.encode(built.deviceRequest.toDataItem())
+                val encryptedReq = se.encryptMessage(messagePlaintext = devReqBytes, statusCode = null)
+
+                val replyBody = Json.encodeToString(
+                    JsonObject.serializer(),
+                    buildJsonObject {
+                        put("step", 1)
+                        put("payloadBase64Url", encryptedReq.toBase64Url())
+                    },
+                )
+                val replyHeaders = Headers().apply {
+                    append("Authorization", "Bearer $browserToken")
+                    append("Content-Type", "application/json")
+                }
+                val replyInit = js("({})").unsafeCast<RequestInit>()
+                replyInit.method = "POST"
+                replyInit.headers = replyHeaders
+                replyInit.body = replyBody
+
+                val replyResp = window.fetch("/api/annex-a/sessions/$sessionId/reply", replyInit).await()
+                if (!replyResp.ok) {
+                    throw IllegalStateException("Failed to deliver encrypted DeviceRequest (HTTP ${replyResp.status})")
+                }
+
+                onConsumeBuiltInKeys()
+
+                activeTranscript = transcript
+                builtDeviceRequest = built.deviceRequest
+                rawRequestHex = devReqBytes.toHex()
+                rawTranscriptHex = encodedTranscript.toHex()
+                onPhaseChange(AnnexAPhase.WAITING_RESPONSE)
+            } else if (stepNum == 2) {
+                onPhaseChange(AnnexAPhase.VERIFYING)
+                val se = sessionEncryption
+                    ?: throw IllegalStateException("Received step 2 response before step 1 engagement completed")
+                val transcript = activeTranscript
+                    ?: throw IllegalStateException("Missing SessionTranscript")
+
+                val (decryptedRespBytes, sessionStatus) = se.decryptMessage(payloadB64.fromBase64Url())
+
+                // Best-effort session termination reply so the wallet HTTP POST completes cleanly.
+                try {
+                    val termMsg = se.encryptMessage(
+                        messagePlaintext = null,
+                        statusCode = Constants.SESSION_DATA_STATUS_SESSION_TERMINATION,
+                    )
+                    val termHeaders = Headers().apply {
+                        append("Authorization", "Bearer $browserToken")
+                        append("Content-Type", "application/json")
+                    }
+                    val termInit = js("({})").unsafeCast<RequestInit>()
+                    termInit.method = "POST"
+                    termInit.headers = termHeaders
+                    termInit.body = Json.encodeToString(
+                        JsonObject.serializer(),
+                        buildJsonObject {
+                            put("step", 2)
+                            put("payloadBase64Url", termMsg.toBase64Url())
+                        },
+                    )
+                    window.fetch("/api/annex-a/sessions/$sessionId/reply", termInit).await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Error) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+
+                if (decryptedRespBytes == null) {
+                    if (isCancelled()) break
+                    completed = true
+                    onResult(
+                        VerifierResponseResult(
+                            transport = VerifierTransport.ANNEX_A,
+                            timestampEpochMs = Clock.System.now().toEpochMilliseconds(),
+                            title = config.title,
+                            deviceResponse = null,
+                            deviceRequest = builtDeviceRequest,
+                            sessionTranscript = transcript,
+                            docEncryptionKeys = emptyMap(),
+                            verificationError = "",
+                            verificationStatus = "failed",
+                            zkpUnverified = false,
+                            decryptedEncryptedBlocks = emptyList(),
+                            transportError = "Wallet closed session without returning DeviceResponse (status=$sessionStatus)",
+                            rawRequestHex = rawRequestHex,
+                            rawResponseHex = "",
+                            rawSessionTranscriptHex = rawTranscriptHex,
+                            rawEncryptionInfoHex = "",
+                            rawW3cJson = "",
+                            readerEngagementUri = computedUri,
+                        )
+                    )
+                    break
+                }
+
+                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(decryptedRespBytes))
+                val evaluated = evaluateDeviceResponseVerification(
+                    devResp = decodedDevResp,
+                    sessionTranscript = transcript,
+                    eReaderKey = AsymmetricKey.anonymous(
+                        eReaderKey,
+                        eReaderKey.curve.defaultKeyAgreementAlgorithm,
+                    ),
+                    deviceRequest = builtDeviceRequest,
+                    documentTypeRepository = docTypeRepo,
+                    docEncryptionPrivateKeys = docEncryptionKeys,
+                    trustManager = runtime?.trustManager,
+                    trustEntriesCount = trustEntriesCount,
+                )
+
+                if (isCancelled()) break
+                completed = true
+                onResult(
+                    VerifierResponseResult(
+                        transport = VerifierTransport.ANNEX_A,
+                        timestampEpochMs = Clock.System.now().toEpochMilliseconds(),
+                        title = config.title,
+                        deviceResponse = decodedDevResp,
+                        deviceRequest = builtDeviceRequest,
+                        sessionTranscript = transcript,
+                        docEncryptionKeys = emptyMap(),
+                        verificationError = evaluated.verificationError,
+                        verificationStatus = evaluated.verificationStatus,
+                        zkpUnverified = evaluated.zkpUnverified,
+                        decryptedEncryptedBlocks = evaluated.decryptedBlocks,
+                        coreVerifyError = evaluated.coreVerifyError,
+                        hasZkVerifyFailure = evaluated.hasZkVerifyFailure,
+                        transportError = "",
+                        rawRequestHex = rawRequestHex,
+                        rawResponseHex = decryptedRespBytes.toHex(),
+                        rawSessionTranscriptHex = rawTranscriptHex,
+                        rawEncryptionInfoHex = "",
+                        rawW3cJson = "",
+                        readerEngagementUri = computedUri,
+                    )
+                )
+                break
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Error) {
+        throw e
+    } catch (e: Throwable) {
+        if (!isCancelled()) {
+            onError(e.message ?: e.toString())
+            onPhaseChange(AnnexAPhase.FAILED)
+        }
+    } finally {
+        withContext(NonCancellable) {
+            val sid = activeSessionId
+            val tok = activeBrowserToken
+            if (!completed && sid != null && tok != null) {
+                deleteSessionBestEffort(sid, tok)
+            }
+            docEncryptionKeys.values.forEach { key ->
+                try {
+                    key.close()
+                } catch (_: Throwable) {
+                }
+            }
+            try {
+                if (sessionEncryption != null) {
+                    sessionEncryption.close()
+                } else {
+                    eReaderKeyRef?.close()
+                }
+            } catch (_: Throwable) {
             }
         }
     }

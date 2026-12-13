@@ -132,7 +132,7 @@ val NdefParserComponent = FC {
                             borderRadius = 12.px
                             padding = 24.px
                             display = Display.grid
-                            gridTemplateColumns = "repeat(2, 1fr)".unsafeCast<GridTemplateColumns>()
+                            gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 240px), 1fr))".unsafeCast<GridTemplateColumns>()
                             gap = 20.px
                         }
 

@@ -414,7 +414,7 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
             div {
                 css {
                     display = Display.grid
-                    gridTemplateColumns = "repeat(auto-fit, minmax(280px, 1fr))".unsafeCast<GridTemplateColumns>()
+                    gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 280px), 1fr))".unsafeCast<GridTemplateColumns>()
                     gap = 16.px
                 }
                 renderLocalCard(

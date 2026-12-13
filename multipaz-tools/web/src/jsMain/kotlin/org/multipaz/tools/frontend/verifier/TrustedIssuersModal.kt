@@ -20,7 +20,10 @@ import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.mdoc.vical.SignedVical
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
 import org.multipaz.tools.frontend.mainScope
+import org.multipaz.tools.frontend.maxHeightDvh
+import org.multipaz.tools.frontend.onMaxWidth
 import org.multipaz.trustmanagement.TrustEntry
 import org.multipaz.trustmanagement.TrustEntryAlreadyExistsException
 import org.multipaz.trustmanagement.TrustEntryRical
@@ -63,7 +66,6 @@ import web.cssom.integer
 import web.cssom.number
 import web.cssom.pct
 import web.cssom.px
-import web.cssom.vh
 import web.file.File
 import web.file.FileReader
 import web.html.InputType
@@ -370,12 +372,17 @@ val TrustedIssuersModal: FC<TrustedIssuersModalProps> = FC { props ->
                 padding = 24.px
                 width = 860.px
                 maxWidth = 95.pct
-                maxHeight = 90.vh
+                maxHeightDvh(90)
                 overflowY = "auto".unsafeCast<Overflow>()
                 boxShadow = BoxShadow(0.px, 24.px, 48.px, Color("rgba(0, 0, 0, 0.65)"))
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 16.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = 14.px
+                    maxWidth = 96.pct
+                    borderRadius = 12.px
+                }
             }
             onClick = { it.stopPropagation() }
 
@@ -383,7 +390,8 @@ val TrustedIssuersModal: FC<TrustedIssuersModalProps> = FC { props ->
                 css {
                     display = Display.flex
                     justifyContent = JustifyContent.spaceBetween
-                    alignItems = AlignItems.center
+                    alignItems = AlignItems.flexStart
+                    gap = 8.px
                 }
                 div {
                     h3 {
@@ -397,6 +405,9 @@ val TrustedIssuersModal: FC<TrustedIssuersModalProps> = FC { props ->
                 }
                 button {
                     css {
+                        flexShrink = number(0.0)
+                        minWidth = 32.px
+                        minHeight = 32.px
                         background = Color("transparent")
                         border = None.none
                         color = Color(VerifierColors.SLATE_400)

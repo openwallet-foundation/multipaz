@@ -34,8 +34,10 @@ import org.multipaz.revocation.RevocationCheckState
 import org.multipaz.revocation.RevocationStatus
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
 import org.multipaz.tools.frontend.CborDiagnosticViewer
 import org.multipaz.tools.frontend.mainScope
+import org.multipaz.tools.frontend.onMaxWidth
 import org.multipaz.tools.frontend.renderSdJwtDetails
 import org.multipaz.trustmanagement.TrustResult
 import org.multipaz.util.fromBase64Url
@@ -70,6 +72,7 @@ import react.useRef
 import react.useState
 import web.cssom.AlignItems
 import web.cssom.AlignSelf
+import web.cssom.Auto
 import web.cssom.Border
 import web.cssom.BorderCollapse
 import web.cssom.Color
@@ -83,6 +86,7 @@ import web.cssom.JustifyContent
 import web.cssom.LineStyle
 import web.cssom.None
 import web.cssom.Overflow
+import web.cssom.OverflowWrap
 import web.cssom.Padding
 import web.cssom.Resize
 import web.cssom.TextAlign
@@ -884,6 +888,9 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 12.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = 12.px
+                }
             }
 
             if (!claimsVerified) {
@@ -910,7 +917,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         +displayTitle
                     }
                     span {
-                        css { fontFamily = FontFamily.monospace; fontSize = 11.px; color = Color(VerifierColors.SKY_400) }
+                        css { fontFamily = FontFamily.monospace; fontSize = 11.px; color = Color(VerifierColors.SKY_400); overflowWrap = OverflowWrap.anywhere }
                         +doc.docType
                     }
                     doc.docRequestIds?.let { ids ->
@@ -1013,77 +1020,80 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                     key = nsName
                     css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
                     div {
-                        css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400); fontFamily = FontFamily.monospace }
+                        css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SKY_400); fontFamily = FontFamily.monospace; overflowWrap = OverflowWrap.anywhere }
                         +"IssuerSigned • $nsName (${elems.size} elements)"
                     }
-                    table {
-                        css {
-                            width = 100.pct
-                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
-                            borderRadius = 8.px
-                            background = Color(VerifierColors.SLATE_950)
-                        }
-                        thead {
-                            tr {
-                                th {
-                                    css { textAlign = TextAlign.left; padding = Padding(6.px, 10.px); fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
-                                    +"Element"
-                                }
-                                th {
-                                    css { textAlign = TextAlign.left; padding = Padding(6.px, 10.px); fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
-                                    +"Value"
+                    div {
+                        css { width = 100.pct; overflowX = Auto.auto }
+                        table {
+                            css {
+                                width = 100.pct
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                borderRadius = 8.px
+                                background = Color(VerifierColors.SLATE_950)
+                            }
+                            thead {
+                                tr {
+                                    th {
+                                        css { textAlign = TextAlign.left; padding = Padding(6.px, 10.px); fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
+                                        +"Element"
+                                    }
+                                    th {
+                                        css { textAlign = TextAlign.left; padding = Padding(6.px, 10.px); fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
+                                        +"Value"
+                                    }
                                 }
                             }
-                        }
-                        tbody {
-                            elems.forEach { (elemId, signedItem) ->
-                                val elementMeta = mdocNs?.dataElements?.get(elemId)
-                                val displayLabel = elementMeta?.attribute?.displayName
-                                val itemVal = signedItem.dataElementValue
-                                val rendered = elementMeta?.renderValue(itemVal)
-                                    ?: Cdn.encode(itemVal, CdnGeneratorOptions.Pretty)
-                                val imgMime = (itemVal as? Bstr)?.value?.let { detectImageMime(it) }
+                            tbody {
+                                elems.forEach { (elemId, signedItem) ->
+                                    val elementMeta = mdocNs?.dataElements?.get(elemId)
+                                    val displayLabel = elementMeta?.attribute?.displayName
+                                    val itemVal = signedItem.dataElementValue
+                                    val rendered = elementMeta?.renderValue(itemVal)
+                                        ?: Cdn.encode(itemVal, CdnGeneratorOptions.Pretty)
+                                    val imgMime = (itemVal as? Bstr)?.value?.let { detectImageMime(it) }
 
-                                tr {
-                                    key = elemId
-                                    css { borderTop = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800)) }
-                                    td {
-                                        css { padding = Padding(6.px, 10.px); fontSize = 12.px; color = Color(VerifierColors.SLATE_100) }
-                                        div {
-                                            css { fontWeight = FontWeight.bold }
-                                            +(displayLabel ?: elemId)
-                                        }
-                                        if (displayLabel != null) {
+                                    tr {
+                                        key = elemId
+                                        css { borderTop = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800)) }
+                                        td {
+                                            css { padding = Padding(6.px, 10.px); fontSize = 12.px; color = Color(VerifierColors.SLATE_100); overflowWrap = OverflowWrap.anywhere }
                                             div {
-                                                css { fontSize = 10.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_400) }
-                                                +elemId
+                                                css { fontWeight = FontWeight.bold }
+                                                +(displayLabel ?: elemId)
+                                            }
+                                            if (displayLabel != null) {
+                                                div {
+                                                    css { fontSize = 10.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_400); overflowWrap = OverflowWrap.anywhere }
+                                                    +elemId
+                                                }
                                             }
                                         }
-                                    }
-                                    td {
-                                        css { padding = Padding(6.px, 10.px); fontSize = 12.px; color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
-                                        if (imgMime != null && itemVal is Bstr) {
-                                            div {
-                                                css { display = Display.flex; alignItems = AlignItems.center; gap = 10.px }
-                                                img {
-                                                    src = "data:$imgMime;base64,${itemVal.value.toBase64()}"
-                                                    alt = elemId
-                                                    css { maxHeight = 120.px; borderRadius = 8.px; border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)) }
+                                        td {
+                                            css { padding = Padding(6.px, 10.px); fontSize = 12.px; color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
+                                            if (imgMime != null && itemVal is Bstr) {
+                                                div {
+                                                    css { display = Display.flex; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 10.px }
+                                                    img {
+                                                        src = "data:$imgMime;base64,${itemVal.value.toBase64()}"
+                                                        alt = elemId
+                                                        css { maxHeight = 120.px; borderRadius = 8.px; border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)) }
+                                                    }
+                                                    span {
+                                                        css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
+                                                        +"$imgMime (${itemVal.value.size} bytes)"
+                                                    }
                                                 }
-                                                span {
-                                                    css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
-                                                    +"$imgMime (${itemVal.value.size} bytes)"
+                                            } else {
+                                                pre {
+                                                    css {
+                                                        margin = 0.px
+                                                        fontFamily = FontFamily.monospace
+                                                        fontSize = 11.px
+                                                        whiteSpace = web.cssom.WhiteSpace.preWrap
+                                                    }
+                                                    +rendered
                                                 }
-                                            }
-                                        } else {
-                                            pre {
-                                                css {
-                                                    margin = 0.px
-                                                    fontFamily = FontFamily.monospace
-                                                    fontSize = 11.px
-                                                    whiteSpace = web.cssom.WhiteSpace.preWrap
-                                                }
-                                                +rendered
                                             }
                                         }
                                     }
@@ -1101,7 +1111,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         key = "dev-$nsName"
                         css { display = Display.flex; flexDirection = FlexDirection.column; gap = 4.px }
                         div {
-                            css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(if (claimsVerified) VerifierColors.AMBER_400 else "#fca5a5"); fontFamily = FontFamily.monospace }
+                            css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(if (claimsVerified) VerifierColors.AMBER_400 else "#fca5a5"); fontFamily = FontFamily.monospace; overflowWrap = OverflowWrap.anywhere }
                             +if (claimsVerified) "DeviceSigned (Holder-Asserted, Not Issuer-Signed) • $nsName" else "DeviceSigned (UNVERIFIED) • $nsName"
                         }
                         elems.forEach { (k, v) ->
@@ -1114,6 +1124,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                                     padding = Padding(6.px, 10.px)
                                     borderRadius = 6.px
                                     color = Color(VerifierColors.SLATE_100)
+                                    overflowWrap = OverflowWrap.anywhere
                                 }
                                 +"$k = ${Cdn.encode(v, CdnGeneratorOptions.Default)}"
                             }
@@ -1227,6 +1238,9 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 10.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = 12.px
+                }
             }
             if (!effectiveClaimsVerified) {
                 div {
@@ -1406,86 +1420,90 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         props.docTypeRepo.getDocumentTypeForJson(vct)?.jsonDocumentType
                     }
                     if (claimRows.isNotEmpty()) {
-                        table {
-                            css { width = 100.pct; borderCollapse = BorderCollapse.collapse; fontSize = 12.px }
-                            thead {
-                                tr {
-                                    th {
-                                        css {
-                                            textAlign = TextAlign.start
-                                            padding = 6.px
-                                            color = Color(VerifierColors.SLATE_400)
-                                            borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                        div {
+                            css { width = 100.pct; overflowX = Auto.auto }
+                            table {
+                                css { width = 100.pct; borderCollapse = BorderCollapse.collapse; fontSize = 12.px }
+                                thead {
+                                    tr {
+                                        th {
+                                            css {
+                                                textAlign = TextAlign.start
+                                                padding = 6.px
+                                                color = Color(VerifierColors.SLATE_400)
+                                                borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                            }
+                                            +"Claim Path"
                                         }
-                                        +"Claim Path"
-                                    }
-                                    th {
-                                        css {
-                                            textAlign = TextAlign.start
-                                            padding = 6.px
-                                            color = Color(VerifierColors.SLATE_400)
-                                            borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                        th {
+                                            css {
+                                                textAlign = TextAlign.start
+                                                padding = 6.px
+                                                color = Color(VerifierColors.SLATE_400)
+                                                borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                            }
+                                            +"Value"
                                         }
-                                        +"Value"
                                     }
                                 }
-                            }
-                            tbody {
-                                claimRows.forEachIndexed { cIdx, (path, elem) ->
-                                    val rawPrimStr = (elem as? JsonPrimitive)?.takeIf { it.isString }?.content
-                                    val leafPathName = path.lastOrNull()?.lowercase()
-                                    val docAttr = jsonMeta?.let { jdt ->
-                                        if (path.size == 1) {
-                                            jdt.claims[path[0]]
-                                        } else {
-                                            jdt.claims[path[0]]?.embeddedAttributes?.find { it.identifier == path[1] }
-                                        }
-                                    }
-                                    val isPictureCandidate = rawPrimStr != null && (
-                                        docAttr?.type == DocumentAttributeType.Picture ||
-                                            leafPathName in IMAGE_CLAIM_LEAF_NAMES ||
-                                            rawPrimStr.trimStart().startsWith("data:image/", ignoreCase = true)
-                                        )
-                                    val safeImageDataUri = if (isPictureCandidate) {
-                                        decodeSafeRasterImageDataUri(rawPrimStr!!)
-                                    } else {
-                                        null
-                                    }
-                                    tr {
-                                        key = "sdjwt-claim-$cIdx"
-                                        td {
-                                            css {
-                                                padding = 6.px
-                                                borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
-                                                fontFamily = FontFamily.monospace
-                                                color = Color(VerifierColors.SLATE_300)
-                                            }
-                                            +path.joinToString(".")
-                                        }
-                                        td {
-                                            css {
-                                                padding = 6.px
-                                                borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
-                                                color = Color(VerifierColors.SLATE_100)
-                                                wordBreak = WordBreak.breakAll
-                                            }
-                                            if (safeImageDataUri != null) {
-                                                img {
-                                                    src = safeImageDataUri
-                                                    alt = leafPathName ?: "portrait"
-                                                    css {
-                                                        maxWidth = 120.px
-                                                        maxHeight = 140.px
-                                                        borderRadius = 6.px
-                                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
-                                                    }
-                                                }
+                                tbody {
+                                    claimRows.forEachIndexed { cIdx, (path, elem) ->
+                                        val rawPrimStr = (elem as? JsonPrimitive)?.takeIf { it.isString }?.content
+                                        val leafPathName = path.lastOrNull()?.lowercase()
+                                        val docAttr = jsonMeta?.let { jdt ->
+                                            if (path.size == 1) {
+                                                jdt.claims[path[0]]
                                             } else {
-                                                val displayVal = when (elem) {
-                                                    is JsonPrimitive -> if (elem.isString) elem.content else elem.toString()
-                                                    else -> elem.toString()
+                                                jdt.claims[path[0]]?.embeddedAttributes?.find { it.identifier == path[1] }
+                                            }
+                                        }
+                                        val isPictureCandidate = rawPrimStr != null && (
+                                            docAttr?.type == DocumentAttributeType.Picture ||
+                                                leafPathName in IMAGE_CLAIM_LEAF_NAMES ||
+                                                rawPrimStr.trimStart().startsWith("data:image/", ignoreCase = true)
+                                            )
+                                        val safeImageDataUri = if (isPictureCandidate) {
+                                            decodeSafeRasterImageDataUri(rawPrimStr!!)
+                                        } else {
+                                            null
+                                        }
+                                        tr {
+                                            key = "sdjwt-claim-$cIdx"
+                                            td {
+                                                css {
+                                                    padding = 6.px
+                                                    borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                                    fontFamily = FontFamily.monospace
+                                                    color = Color(VerifierColors.SLATE_300)
+                                                    overflowWrap = OverflowWrap.anywhere
                                                 }
-                                                +displayVal
+                                                +path.joinToString(".")
+                                            }
+                                            td {
+                                                css {
+                                                    padding = 6.px
+                                                    borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                                    color = Color(VerifierColors.SLATE_100)
+                                                    wordBreak = WordBreak.breakAll
+                                                }
+                                                if (safeImageDataUri != null) {
+                                                    img {
+                                                        src = safeImageDataUri
+                                                        alt = leafPathName ?: "portrait"
+                                                        css {
+                                                            maxWidth = 120.px
+                                                            maxHeight = 140.px
+                                                            borderRadius = 6.px
+                                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                                        }
+                                                    }
+                                                } else {
+                                                    val displayVal = when (elem) {
+                                                        is JsonPrimitive -> if (elem.isString) elem.content else elem.toString()
+                                                        else -> elem.toString()
+                                                    }
+                                                    +displayVal
+                                                }
                                             }
                                         }
                                     }
@@ -1574,6 +1592,9 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 10.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = 12.px
+                }
             }
             if (!claimsVerified) {
                 div {
@@ -1652,6 +1673,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                         borderRadius = 8.px
                         fontSize = 11.px
                         fontFamily = FontFamily.monospace
+                        overflowWrap = OverflowWrap.anywhere
                     }
                     div { css { color = Color(VerifierColors.SKY_400); fontWeight = FontWeight.bold }; +ns }
                     elems.forEach { (k, v) ->
@@ -1868,6 +1890,9 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             display = Display.flex
             flexDirection = FlexDirection.column
             gap = 14.px
+            onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                padding = 12.px
+            }
         }
 
         // Top Summary Strip
@@ -1967,7 +1992,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
 
         // Sub-tabs
         div {
-            css { display = Display.flex; gap = 8.px }
+            css { display = Display.flex; gap = 8.px; flexWrap = FlexWrap.wrap }
             listOf(
                 ResultViewTab.DECODED to "Decoded Credentials",
                 ResultViewTab.RAW_CDN to "Raw CBOR / CDN",

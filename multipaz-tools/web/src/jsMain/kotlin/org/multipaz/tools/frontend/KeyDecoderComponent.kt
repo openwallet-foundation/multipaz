@@ -771,7 +771,7 @@ val KeyDecoderComponent = FC {
                     div {
                         css {
                             display = Display.grid
-                            gridTemplateColumns = (if (privKey != null) "repeat(2, 1fr)" else "1fr").unsafeCast<GridTemplateColumns>()
+                            gridTemplateColumns = (if (privKey != null) "repeat(auto-fit, minmax(min(100%, 280px), 1fr))" else "1fr").unsafeCast<GridTemplateColumns>()
                             gap = 24.px
                         }
 

@@ -23,12 +23,19 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import org.multipaz.openid.vp.AuthorizationRequest
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
 import org.multipaz.tools.frontend.mainScope
+import org.multipaz.tools.frontend.maxHeightDvh
+import org.multipaz.tools.frontend.onMaxWidth
+import org.multipaz.tools.frontend.useIsCompactViewport
 import org.multipaz.tools.frontend.verifier.QrCodeSvg
 import org.multipaz.tools.frontend.verifier.VerifierColors
+import org.multipaz.tools.frontend.verifier.fetchRelayPollWithRetry
 import org.multipaz.tools.frontend.verifier.validateOpenId4VpScheme
+import org.multipaz.tools.frontend.verifier.waitForRetryOrVisibility
 import org.multipaz.verification.VerifierIdentity
 import org.w3c.fetch.Headers
 import org.w3c.fetch.RequestInit
@@ -58,12 +65,14 @@ import web.cssom.LineStyle
 import web.cssom.None
 import web.cssom.Padding
 import web.cssom.Position
+import web.cssom.TextAlign
 import web.cssom.WhiteSpace
 import web.cssom.WordBreak
 import web.cssom.integer
+import web.cssom.number
 import web.cssom.pct
 import web.cssom.px
-import web.cssom.vh
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 external interface OpenId4VpUriSchemeModalProps : Props {
@@ -98,12 +107,16 @@ private data class RelayWalletEventParsed(
     val responseParams: Map<String, String>,
 )
 
-val OpenId4VpUriSchemeModal: FC<OpenId4VpUriSchemeModalProps> = FC { props ->
+internal fun createOpenId4VpUriSchemeModalComponent(
+    resolveOrigin: () -> String = { window.location.origin },
+): FC<OpenId4VpUriSchemeModalProps> = FC { props ->
     var phaseText by useState("Initializing temporary relay session...")
     var launchUri by useState("")
     var traceLog by useState<List<String>>(emptyList())
     var errorMsg by useState("")
     var copiedUri by useState(false)
+    var showQrOnPhone by useState(false)
+    val isPhone = useIsCompactViewport(COMPACT_PHONE_BREAKPOINT_PX)
 
     fun appendTrace(line: String) {
         traceLog = (traceLog + line).takeLast(12)
@@ -120,13 +133,14 @@ val OpenId4VpUriSchemeModal: FC<OpenId4VpUriSchemeModalProps> = FC { props ->
         traceLog = emptyList()
         errorMsg = ""
         copiedUri = false
+        showQrOnPhone = false
 
         var cancelled = false
 
         val job: Job = mainScope.launch {
             runOpenId4VpRelaySession(
                 draft = props.draft,
-                origin = window.location.origin,
+                origin = resolveOrigin(),
                 isCancelled = { cancelled },
                 onPhaseChange = { phase ->
                     if (!cancelled) {
@@ -174,12 +188,15 @@ val OpenId4VpUriSchemeModal: FC<OpenId4VpUriSchemeModalProps> = FC { props ->
             justifyContent = JustifyContent.center
             padding = 16.px
             zIndex = integer(1000)
+            onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                padding = 8.px
+            }
         }
         div {
             css {
                 width = 100.pct
                 maxWidth = 600.px
-                maxHeight = 90.vh
+                maxHeightDvh(92)
                 overflowY = Auto.auto
                 background = Color(VerifierColors.SLATE_900)
                 border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
@@ -188,16 +205,30 @@ val OpenId4VpUriSchemeModal: FC<OpenId4VpUriSchemeModalProps> = FC { props ->
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 14.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    maxWidth = 96.pct
+                    padding = 14.px
+                    borderRadius = 12.px
+                    gap = 10.px
+                }
             }
 
             div {
-                css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center }
+                css {
+                    display = Display.flex
+                    justifyContent = JustifyContent.spaceBetween
+                    alignItems = AlignItems.center
+                    flexWrap = FlexWrap.wrap
+                    gap = 8.px
+                }
                 h3 {
                     css { margin = 0.px; fontSize = 16.px; color = Color(VerifierColors.SLATE_100) }
                     +"OpenID4VP Verifier — URI Scheme Relay"
                 }
                 button {
                     css {
+                        flexShrink = number(0.0)
+                        minHeight = 32.px
                         padding = Padding(4.px, 10.px)
                         borderRadius = 8.px
                         border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
@@ -231,6 +262,7 @@ val OpenId4VpUriSchemeModal: FC<OpenId4VpUriSchemeModalProps> = FC { props ->
 
             if (launchUri.isNotEmpty()) {
                 val qrTooDense = launchUri.length > 1800
+                val schemeValid = validateOpenId4VpScheme(props.draft.uriScheme) != null
                 div {
                     css {
                         display = Display.flex
@@ -241,60 +273,142 @@ val OpenId4VpUriSchemeModal: FC<OpenId4VpUriSchemeModalProps> = FC { props ->
                         border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
                         borderRadius = 12.px
                         padding = 14.px
-                    }
-                    if (qrTooDense) {
-                        span {
-                            css { fontSize = 11.px; color = Color(VerifierColors.AMBER_400) }
-                            +"Notice: Signed request= by value URI is ${launchUri.length} chars; if scanner struggles, use same-device launch link or copy."
+                        onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                            padding = 12.px
                         }
                     }
-                    if (launchUri.length <= 2900) {
+
+                    if (isPhone) {
                         div {
                             css {
-                                background = Color("#ffffff")
-                                padding = 10.px
-                                borderRadius = 10.px
+                                width = 100.pct
+                                display = Display.flex
+                                flexDirection = FlexDirection.column
+                                gap = 8.px
                             }
-                            QrCodeSvg {
-                                content = launchUri
-                                sizePx = 230
+                            if (schemeValid) {
+                                a {
+                                    href = launchUri
+                                    css {
+                                        width = 100.pct
+                                        textAlign = TextAlign.center
+                                        padding = Padding(12.px, 16.px)
+                                        borderRadius = 8.px
+                                        background = Color(VerifierColors.EMERALD_600)
+                                        color = Color("#ffffff")
+                                        textDecoration = None.none
+                                        fontSize = 14.px
+                                        fontWeight = FontWeight.bold
+                                    }
+                                    +"Open in Wallet App →"
+                                }
+                            }
+                            button {
+                                css {
+                                    width = 100.pct
+                                    padding = Padding(10.px, 14.px)
+                                    borderRadius = 8.px
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                    background = Color(VerifierColors.SLATE_800)
+                                    color = Color(VerifierColors.SKY_400)
+                                    fontSize = 13.px
+                                    fontWeight = FontWeight.bold
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = {
+                                    window.navigator.clipboard.writeText(launchUri)
+                                    copiedUri = true
+                                    window.setTimeout({ copiedUri = false }, 1500)
+                                }
+                                +if (copiedUri) "Copied!" else "Copy URI"
+                            }
+                        }
+
+                        if (props.draft.uriRequestPassingMode == OpenId4VpUriRequestPassingMode.REQUEST_URI_POST) {
+                            span {
+                                css { width = 100.pct; fontSize = 11.px; color = Color(VerifierColors.AMBER_400) }
+                                +"Tip: On mobile browsers, request_uri (GET) is most reliable for same-device flows because mobile tabs can pause while the wallet app is active."
+                            }
+                        }
+
+                        if (launchUri.length <= 2900) {
+                            button {
+                                css {
+                                    width = 100.pct
+                                    padding = Padding(8.px, 12.px)
+                                    borderRadius = 8.px
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                    background = Color(VerifierColors.SLATE_900)
+                                    color = Color(VerifierColors.SLATE_300)
+                                    fontSize = 12.px
+                                    fontWeight = FontWeight.bold
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = { showQrOnPhone = !showQrOnPhone }
+                                +if (showQrOnPhone) "Hide QR Code" else "📱 Show QR Code (for another device)"
                             }
                         }
                     }
-                    div {
-                        css { display = Display.flex; gap = 8.px; flexWrap = FlexWrap.wrap; justifyContent = JustifyContent.center }
-                        if (validateOpenId4VpScheme(props.draft.uriScheme) != null) {
-                            a {
-                                href = launchUri
-                                css {
-                                    padding = Padding(8.px, 16.px)
-                                    borderRadius = 8.px
-                                    background = Color(VerifierColors.EMERALD_600)
-                                    color = Color("#ffffff")
-                                    textDecoration = None.none
-                                    fontSize = 12.px
-                                    fontWeight = FontWeight.bold
-                                }
-                                +"Open in Wallet App →"
+
+                    if (!isPhone || showQrOnPhone) {
+                        if (qrTooDense) {
+                            span {
+                                css { fontSize = 11.px; color = Color(VerifierColors.AMBER_400) }
+                                +"Notice: Signed request= by value URI is ${launchUri.length} chars; if scanner struggles, use same-device launch link or copy."
                             }
                         }
-                        button {
-                            css {
-                                padding = Padding(8.px, 14.px)
-                                borderRadius = 8.px
-                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
-                                background = Color(VerifierColors.SLATE_800)
-                                color = Color(VerifierColors.SKY_400)
-                                fontSize = 12.px
-                                fontWeight = FontWeight.bold
-                                cursor = Cursor.pointer
+                        if (launchUri.length <= 2900) {
+                            div {
+                                css {
+                                    background = Color("#ffffff")
+                                    padding = 10.px
+                                    borderRadius = 10.px
+                                    maxWidth = 100.pct
+                                }
+                                QrCodeSvg {
+                                    content = launchUri
+                                    sizePx = 230
+                                }
                             }
-                            onClick = {
-                                window.navigator.clipboard.writeText(launchUri)
-                                copiedUri = true
-                                window.setTimeout({ copiedUri = false }, 1500)
+                        }
+                    }
+
+                    if (!isPhone) {
+                        div {
+                            css { display = Display.flex; gap = 8.px; flexWrap = FlexWrap.wrap; justifyContent = JustifyContent.center }
+                            if (schemeValid) {
+                                a {
+                                    href = launchUri
+                                    css {
+                                        padding = Padding(8.px, 16.px)
+                                        borderRadius = 8.px
+                                        background = Color(VerifierColors.EMERALD_600)
+                                        color = Color("#ffffff")
+                                        textDecoration = None.none
+                                        fontSize = 12.px
+                                        fontWeight = FontWeight.bold
+                                    }
+                                    +"Open in Wallet App →"
+                                }
                             }
-                            +if (copiedUri) "Copied!" else "Copy URI"
+                            button {
+                                css {
+                                    padding = Padding(8.px, 14.px)
+                                    borderRadius = 8.px
+                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_600))
+                                    background = Color(VerifierColors.SLATE_800)
+                                    color = Color(VerifierColors.SKY_400)
+                                    fontSize = 12.px
+                                    fontWeight = FontWeight.bold
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = {
+                                    window.navigator.clipboard.writeText(launchUri)
+                                    copiedUri = true
+                                    window.setTimeout({ copiedUri = false }, 1500)
+                                }
+                                +if (copiedUri) "Copied!" else "Copy URI"
+                            }
                         }
                     }
                     pre {
@@ -344,6 +458,9 @@ val OpenId4VpUriSchemeModal: FC<OpenId4VpUriSchemeModalProps> = FC { props ->
         }
     }
 }
+
+val OpenId4VpUriSchemeModal: FC<OpenId4VpUriSchemeModalProps> =
+    createOpenId4VpUriSchemeModalComponent()
 
 /**
  * Builds a plain JS [RequestInit] containing only explicitly supplied fields so Kotlin/JS
@@ -401,6 +518,7 @@ internal suspend fun runOpenId4VpRelaySession(
         encPrivateKeys: List<OpenId4VpSessionEncryptionKey>,
         negotiationTrace: OpenId4VpNegotiationTrace,
     ) -> Unit,
+    retryDelay: suspend (Duration) -> Unit = ::waitForRetryOrVisibility,
 ) {
     var activeSessionId: String? = null
     var activeBrowserToken: String? = null
@@ -410,6 +528,8 @@ internal suspend fun runOpenId4VpRelaySession(
     val sessionEvents = mutableListOf<String>()
     var lastWalletNonce: String? = null
     var lastWalletMetadataRaw: String? = null
+    var pollPausedNoticeLogged = false
+    var waitingAfterPause = false
 
     fun recordTrace(line: String) {
         sessionEvents += line
@@ -447,6 +567,7 @@ internal suspend fun runOpenId4VpRelaySession(
             ?: throw IllegalStateException("Missing sessionId in relay response")
         val browserToken = (createObj["browserToken"] as? JsonPrimitive)?.contentOrNull
             ?: throw IllegalStateException("Missing browserToken in relay response")
+        val expiresAtEpochMs = (createObj["expiresAtEpochMs"] as? JsonPrimitive)?.longOrNull
         activeSessionId = sessionId
         activeBrowserToken = browserToken
 
@@ -492,24 +613,39 @@ internal suspend fun runOpenId4VpRelaySession(
                 )
         }
         if (isCancelled()) return
+        var waitingPhaseLabel = "Waiting for wallet scan or app launch..."
         onLaunchUri(builtLaunchUri)
-        onPhaseChange("Waiting for wallet scan or app launch...")
+        onPhaseChange(waitingPhaseLabel)
 
         // Poll relay events until direct_post response arrives or session closes
         while (currentCoroutineContext().isActive && !isCancelled()) {
-            val pollResp = window.fetch(
-                "/api/openid4vp/sessions/$sessionId/poll",
-                buildOpenId4VpRelayRequestInit(
-                    method = "GET",
-                    headers = Headers().apply {
-                        set("Authorization", "Bearer $browserToken")
-                    },
-                ),
-            ).await()
-            if (!pollResp.ok) {
-                throw IllegalStateException("Relay poll terminated (HTTP ${pollResp.status})")
+            val pollResult = fetchRelayPollWithRetry(
+                url = "/api/openid4vp/sessions/$sessionId/poll",
+                headers = Headers().apply {
+                    set("Authorization", "Bearer $browserToken")
+                },
+                expiresAtEpochMs = expiresAtEpochMs,
+                isCancelled = isCancelled,
+                retryDelay = retryDelay,
+                onRetryNotice = {
+                    waitingAfterPause = true
+                    if (!isCancelled()) {
+                        onPhaseChange("Connection paused while switching apps; reconnecting...")
+                        if (!pollPausedNoticeLogged) {
+                            pollPausedNoticeLogged = true
+                            recordTrace("Poll paused (e.g., tab backgrounded); reconnecting...")
+                        }
+                    }
+                },
+            ) ?: break
+            if (!pollResult.ok) {
+                throw IllegalStateException("Relay poll terminated (HTTP ${pollResult.statusCode})")
             }
-            val pollObj = Json.parseToJsonElement(pollResp.text().await()).jsonObject
+            if (waitingAfterPause) {
+                waitingAfterPause = false
+                onPhaseChange(waitingPhaseLabel)
+            }
+            val pollObj = Json.parseToJsonElement(pollResult.body).jsonObject
             val closed = pollObj["closed"]?.jsonPrimitive?.booleanOrNull ?: false
             if (closed) {
                 throw IllegalStateException("Relay session was closed")
@@ -574,7 +710,8 @@ internal suspend fun runOpenId4VpRelaySession(
                         recordTrace("Sent error '$errOut' back to wallet.")
                     } else {
                         recordTrace("Delivered signed Request Object bound to wallet_nonce.")
-                        onPhaseChange("Waiting for wallet response at response_uri...")
+                        waitingPhaseLabel = "Waiting for wallet response at response_uri..."
+                        onPhaseChange(waitingPhaseLabel)
                     }
                 }
                 "direct_post_response" -> {

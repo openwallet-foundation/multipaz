@@ -255,6 +255,9 @@ val CborDiagnosticViewer: FC<CborDiagnosticViewerProps> = FC { props ->
                 overflow = Auto.auto
                 maxHeight = props.maxHeight ?: 400.px
                 margin = 0.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = 10.px
+                }
             }
         code {
             css {
@@ -264,6 +267,9 @@ val CborDiagnosticViewer: FC<CborDiagnosticViewerProps> = FC { props ->
                 width = "max-content".unsafeCast<Width>()
                 minWidth = 100.pct
                 whiteSpace = "pre".unsafeCast<WhiteSpace>()
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    fontSize = 12.px
+                }
             }
             tokens.forEach { token ->
                 if (token.text == "\n") {

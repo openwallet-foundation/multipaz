@@ -41,9 +41,13 @@ import org.multipaz.mdoc.engagement.buildReaderEngagement
 import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.response.DeviceResponse
 import org.multipaz.mdoc.transport.DEFAULT_WEB_BLE_MAX_WRITE_SIZE
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
+import org.multipaz.tools.frontend.STACKED_LAYOUT_BREAKPOINT_PX
 import org.multipaz.tools.frontend.ShortLinkModalComponent
 import org.multipaz.tools.frontend.getUrlHashPayload
 import org.multipaz.tools.frontend.mainScope
+import org.multipaz.tools.frontend.onMaxWidth
+import org.multipaz.tools.frontend.useIsCompactViewport
 import org.multipaz.trustmanagement.TrustEntry
 import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
@@ -76,6 +80,8 @@ import web.cssom.JustifyContent
 import web.cssom.LineStyle
 import web.cssom.None
 import web.cssom.Padding
+import web.cssom.integer
+import web.cssom.number
 import web.cssom.pct
 import web.cssom.px
 import kotlin.js.JSON
@@ -1055,6 +1061,8 @@ val Iso180135VerifierComponent: FC<Props> = FC {
     }
 
     val totalKeyCount = poolStatuses.count { it.browserSupported } + importedKeys.size + ephemeralKeys.size
+    val isPhone = useIsCompactViewport(COMPACT_PHONE_BREAKPOINT_PX)
+    var mobileStep2Pane by useState("run") // "run" | "configure"
 
     div {
         css {
@@ -1073,6 +1081,10 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                 display = Display.flex
                 flexDirection = FlexDirection.column
                 gap = 14.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = 14.px
+                    borderRadius = 12.px
+                }
             }
             div {
                 css {
@@ -1084,7 +1096,14 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                 }
                 div {
                     h2 {
-                        css { fontSize = 24.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_100) }
+                        css {
+                            fontSize = 24.px
+                            fontWeight = FontWeight.bold
+                            color = Color(VerifierColors.SLATE_100)
+                            onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                                fontSize = 20.px
+                            }
+                        }
                         +"ISO 18013-5 Verifier"
                     }
                     p {
@@ -1185,47 +1204,105 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                     this.onSelectConfig = { selectedConfig ->
                         updateConfig(selectedConfig)
                         invokeError = ""
+                        mobileStep2Pane = if (selectedConfig.docRequests.isEmpty()) "configure" else "run"
                         step = VerifierStep.CONFIGURE_REQUEST
                     }
                 }
             }
 
             VerifierStep.CONFIGURE_REQUEST -> {
+                if (isPhone) {
+                    div {
+                        css {
+                            display = Display.flex
+                            gap = 6.px
+                            width = 100.pct
+                            background = Color(VerifierColors.SLATE_900)
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                            borderRadius = 10.px
+                            padding = 4.px
+                        }
+                        listOf(
+                            "run" to "🚀 Run & Preview",
+                            "configure" to "⚙️ Configure Request",
+                        ).forEach { (paneId, paneLabel) ->
+                            val active = mobileStep2Pane == paneId
+                            button {
+                                key = "iso-mobile-pane-$paneId"
+                                css {
+                                    flexGrow = number(1.0)
+                                    padding = Padding(9.px, 10.px)
+                                    borderRadius = 7.px
+                                    border = None.none
+                                    background = Color(if (active) VerifierColors.BLUE_600 else "transparent")
+                                    color = Color(if (active) "#ffffff" else VerifierColors.SLATE_300)
+                                    fontSize = 13.px
+                                    fontWeight = FontWeight.bold
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = { mobileStep2Pane = paneId }
+                                +paneLabel
+                            }
+                        }
+                    }
+                }
                 div {
                     css {
                         display = Display.grid
                         gridTemplateColumns = "minmax(0, 1.35fr) minmax(360px, 1fr)".unsafeCast<GridTemplateColumns>()
                         gap = 20.px
                         alignItems = AlignItems.start
+                        onMaxWidth(STACKED_LAYOUT_BREAKPOINT_PX) {
+                            gridTemplateColumns = "1fr".unsafeCast<GridTemplateColumns>()
+                            gap = 14.px
+                        }
                     }
                     val defaultKey = poolStatuses.firstOrNull { it.browserSupported }?.profileId
                         ?.let { "builtin:$it" } ?: KeyRefs.BUILTIN_P384
-                    RequestWorkbenchStep {
-                        this.config = config
-                        this.docTypeRepo = docTypeRepo
-                        this.longfellowCircuits = longfellowCircuits
-                        this.poolStatuses = poolStatuses
-                        this.importedKeys = importedKeys
-                        this.ephemeralKeys = ephemeralKeys
-                        this.trustedAuthorityOptions = trustedAuthorityOptions
-                        this.previewDeviceRequest = previewDeviceRequest
-                        this.onChangeConfig = { updated -> updateConfig(updated) }
-                        this.onBackToSelect = { step = VerifierStep.SELECT_REQUEST }
-                        this.onOpenKeysModal = { showKeysModal = true }
-                        this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
-                        this.onImportDeviceRequest = { rawText ->
-                            val parsedDevReq = parseEncodedDeviceRequestInput(rawText)
-                            val importedCfg = configFromDeviceRequest(
-                                devReq = parsedDevReq,
-                                titleOverride = null,
-                                docTypeRepo = docTypeRepo,
-                                defaultKeyRef = defaultKey,
-                            )
-                            updateConfig(importedCfg)
-                            invokeError = ""
+                    div {
+                        css {
+                            minWidth = 0.px
+                            if (isPhone && mobileStep2Pane != "configure") {
+                                display = None.none
+                            }
+                        }
+                        RequestWorkbenchStep {
+                            this.config = config
+                            this.docTypeRepo = docTypeRepo
+                            this.longfellowCircuits = longfellowCircuits
+                            this.poolStatuses = poolStatuses
+                            this.importedKeys = importedKeys
+                            this.ephemeralKeys = ephemeralKeys
+                            this.trustedAuthorityOptions = trustedAuthorityOptions
+                            this.previewDeviceRequest = previewDeviceRequest
+                            this.onChangeConfig = { updated -> updateConfig(updated) }
+                            this.onBackToSelect = { step = VerifierStep.SELECT_REQUEST }
+                            this.onOpenKeysModal = { showKeysModal = true }
+                            this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
+                            this.onImportDeviceRequest = { rawText ->
+                                val parsedDevReq = parseEncodedDeviceRequestInput(rawText)
+                                val importedCfg = configFromDeviceRequest(
+                                    devReq = parsedDevReq,
+                                    titleOverride = null,
+                                    docTypeRepo = docTypeRepo,
+                                    defaultKeyRef = defaultKey,
+                                )
+                                updateConfig(importedCfg)
+                                invokeError = ""
+                            }
                         }
                     }
-                    RequestPreviewPanel {
+                    div {
+                        css {
+                            minWidth = 0.px
+                            onMaxWidth(STACKED_LAYOUT_BREAKPOINT_PX) {
+                                order = integer(-1)
+                            }
+                            if (isPhone && mobileStep2Pane != "run") {
+                                display = None.none
+                            }
+                        }
+                        RequestPreviewPanel {
                         this.config = config
                         this.transport = transport
                         this.origin = origin
@@ -1295,8 +1372,9 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                             shortLinkTargetPath = "/verifier#template=$b64"
                             showShortLinkModal = true
                         }
-                        this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
-                        this.onOpenInParser = { path -> openExternalTool(path) }
+                            this.onOpenTrustedIssuers = { showTrustedIssuersModal = true }
+                            this.onOpenInParser = { path -> openExternalTool(path) }
+                        }
                     }
                 }
             }

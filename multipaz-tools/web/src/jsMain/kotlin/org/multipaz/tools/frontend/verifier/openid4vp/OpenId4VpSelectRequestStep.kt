@@ -10,6 +10,10 @@ import org.multipaz.documenttype.DocumentType
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.MultiDocumentCannedRequest
 import org.multipaz.documenttype.SingleDocumentCannedRequest
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
+import org.multipaz.tools.frontend.STACKED_LAYOUT_BREAKPOINT_PX
+import org.multipaz.tools.frontend.onMaxWidth
+import org.multipaz.tools.frontend.useIsCompactViewport
 import org.multipaz.tools.frontend.verifier.VerifierColors
 import org.multipaz.tools.frontend.verifier.badgeChip
 import org.multipaz.tools.frontend.verifier.getAllMultiDocumentCannedRequests
@@ -20,7 +24,9 @@ import react.dom.html.ReactHTML.button
 import react.dom.html.ReactHTML.div
 import react.dom.html.ReactHTML.h3
 import react.dom.html.ReactHTML.input
+import react.dom.html.ReactHTML.option
 import react.dom.html.ReactHTML.p
+import react.dom.html.ReactHTML.select
 import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.textarea
 import react.useMemo
@@ -30,15 +36,20 @@ import web.cssom.Border
 import web.cssom.Color
 import web.cssom.Cursor
 import web.cssom.Display
+import web.cssom.Flex
 import web.cssom.FlexDirection
 import web.cssom.FlexWrap
 import web.cssom.FontFamily
 import web.cssom.FontWeight
+import web.cssom.GridTemplateColumns
 import web.cssom.JustifyContent
 import web.cssom.LineStyle
 import web.cssom.Margin
 import web.cssom.None
 import web.cssom.Padding
+import web.cssom.TextAlign
+import web.cssom.WordBreak
+import web.cssom.number
 import web.cssom.pct
 import web.cssom.px
 import web.html.InputType
@@ -129,6 +140,7 @@ val OpenId4VpSelectRequestStep: FC<OpenId4VpSelectRequestStepProps> = FC { props
     }
 
     val multiEntries = useMemo { getAllMultiDocumentCannedRequests() }
+    val isPhone = useIsCompactViewport(COMPACT_PHONE_BREAKPOINT_PX)
     val query = searchQuery.trim().lowercase()
 
     val filteredSingles = singleEntries.filter { entry ->
@@ -301,98 +313,194 @@ val OpenId4VpSelectRequestStep: FC<OpenId4VpSelectRequestStepProps> = FC { props
                 gap = 16.px
                 flexWrap = FlexWrap.wrap
                 alignItems = AlignItems.flexStart
+                if (isPhone) {
+                    flexDirection = FlexDirection.column
+                }
             }
 
-            // Left filter column
-            div {
-                css {
-                    width = 250.px
-                    minWidth = 220.px
-                    background = Color(VerifierColors.SLATE_900)
-                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
-                    borderRadius = 12.px
-                    padding = 12.px
-                    display = Display.flex
-                    flexDirection = FlexDirection.column
-                    gap = 10.px
-                }
-                input {
-                    type = "text".unsafeCast<InputType>()
-                    placeholder = "Filter templates, docType, VCT..."
-                    value = searchQuery
-                    onChange = { searchQuery = it.target.value }
+            if (isPhone) {
+                // Compact phone filter controls
+                div {
                     css {
                         width = 100.pct
-                        background = Color(VerifierColors.SLATE_950)
-                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
-                        borderRadius = 8.px
-                        padding = Padding(8.px, 10.px)
-                        color = Color(VerifierColors.SLATE_100)
-                        fontSize = 12.px
+                        background = Color(VerifierColors.SLATE_900)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
+                        borderRadius = 12.px
+                        padding = 12.px
+                        display = Display.flex
+                        flexDirection = FlexDirection.column
+                        gap = 10.px
                     }
-                }
-                div {
-                    css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_400) }
-                    +"Category"
-                }
-                div {
-                    css { display = Display.flex; flexDirection = FlexDirection.column; gap = 4.px }
-                    OpenId4VpCatalogFilter.entries.forEach { f ->
-                        val active = selectedFilter == f
-                        button {
-                            key = f.name
-                            css {
-                                textAlign = web.cssom.TextAlign.start
-                                padding = Padding(6.px, 10.px)
-                                borderRadius = 8.px
-                                border = None.none
-                                background = Color(if (active) VerifierColors.BLUE_600 else "transparent")
-                                color = Color(if (active) "#ffffff" else VerifierColors.SLATE_300)
-                                fontSize = 12.px
-                                fontWeight = if (active) FontWeight.bold else FontWeight.normal
-                                cursor = Cursor.pointer
-                            }
-                            onClick = { selectedFilter = f }
-                            +f.label
-                        }
-                    }
-                }
-                div {
-                    css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_400); marginTop = 4.px }
-                    +"Document Type"
-                }
-                div {
-                    css { display = Display.flex; flexDirection = FlexDirection.column; gap = 4.px }
-                    button {
+                    input {
+                        type = "text".unsafeCast<InputType>()
+                        placeholder = "Filter templates, docType, VCT..."
+                        value = searchQuery
+                        onChange = { searchQuery = it.target.value }
                         css {
-                            textAlign = web.cssom.TextAlign.start
-                            padding = Padding(5.px, 10.px)
+                            width = 100.pct
+                            minWidth = 0.px
+                            maxWidth = 100.pct
+                            background = Color(VerifierColors.SLATE_950)
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
                             borderRadius = 8.px
-                            border = None.none
-                            background = Color(if (selectedDocTypeFilter == null) VerifierColors.SLATE_700 else "transparent")
-                            color = Color(VerifierColors.SLATE_300)
+                            padding = Padding(8.px, 10.px)
+                            color = Color(VerifierColors.SLATE_100)
                             fontSize = 12.px
-                            cursor = Cursor.pointer
                         }
-                        onClick = { selectedDocTypeFilter = null }
-                        +"All Document Types"
                     }
-                    docTypes.forEachIndexed { idx, dt ->
-                        val active = selectedDocTypeFilter == dt.displayName
+                    div {
+                        css { display = Display.flex; gap = 6.px; flexWrap = FlexWrap.wrap }
+                        OpenId4VpCatalogFilter.entries.forEach { f ->
+                            val active = selectedFilter == f
+                            button {
+                                key = f.name
+                                css {
+                                    padding = Padding(6.px, 10.px)
+                                    borderRadius = 16.px
+                                    border = Border(
+                                        1.px,
+                                        LineStyle.solid,
+                                        Color(if (active) VerifierColors.BLUE_500 else VerifierColors.SLATE_700),
+                                    )
+                                    background = Color(if (active) VerifierColors.BLUE_600 else VerifierColors.SLATE_950)
+                                    color = Color(if (active) "#ffffff" else VerifierColors.SLATE_300)
+                                    fontSize = 11.px
+                                    fontWeight = if (active) FontWeight.bold else FontWeight.normal
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = { selectedFilter = f }
+                                +f.label
+                            }
+                        }
+                    }
+                    select {
+                        title = "Filter by Document Type"
+                        value = selectedDocTypeFilter ?: ""
+                        onChange = { ev ->
+                            selectedDocTypeFilter = ev.target.value.takeIf { it.isNotEmpty() }
+                        }
+                        css {
+                            width = 100.pct
+                            minWidth = 0.px
+                            maxWidth = 100.pct
+                            background = Color(VerifierColors.SLATE_950)
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                            borderRadius = 8.px
+                            padding = Padding(8.px, 10.px)
+                            color = Color(VerifierColors.SLATE_100)
+                            fontSize = 13.px
+                        }
+                        option {
+                            value = ""
+                            +"All Document Types"
+                        }
+                        docTypes.forEachIndexed { idx, dt ->
+                            option {
+                                key = "${dt.displayName}-${dt.mdocDocumentType?.docType ?: dt.jsonDocumentType?.vct ?: idx}"
+                                value = dt.displayName
+                                +dt.displayName
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Left filter column
+                div {
+                    css {
+                        width = 250.px
+                        minWidth = 220.px
+                        background = Color(VerifierColors.SLATE_900)
+                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
+                        borderRadius = 12.px
+                        padding = 12.px
+                        display = Display.flex
+                        flexDirection = FlexDirection.column
+                        gap = 10.px
+                        onMaxWidth(STACKED_LAYOUT_BREAKPOINT_PX) {
+                            width = 100.pct
+                            minWidth = 0.px
+                        }
+                    }
+                    input {
+                        type = "text".unsafeCast<InputType>()
+                        placeholder = "Filter templates, docType, VCT..."
+                        value = searchQuery
+                        onChange = { searchQuery = it.target.value }
+                        css {
+                            width = 100.pct
+                            minWidth = 0.px
+                            maxWidth = 100.pct
+                            background = Color(VerifierColors.SLATE_950)
+                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                            borderRadius = 8.px
+                            padding = Padding(8.px, 10.px)
+                            color = Color(VerifierColors.SLATE_100)
+                            fontSize = 12.px
+                        }
+                    }
+                    div {
+                        css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_400) }
+                        +"Category"
+                    }
+                    div {
+                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 4.px }
+                        OpenId4VpCatalogFilter.entries.forEach { f ->
+                            val active = selectedFilter == f
+                            button {
+                                key = f.name
+                                css {
+                                    textAlign = TextAlign.start
+                                    padding = Padding(6.px, 10.px)
+                                    borderRadius = 8.px
+                                    border = None.none
+                                    background = Color(if (active) VerifierColors.BLUE_600 else "transparent")
+                                    color = Color(if (active) "#ffffff" else VerifierColors.SLATE_300)
+                                    fontSize = 12.px
+                                    fontWeight = if (active) FontWeight.bold else FontWeight.normal
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = { selectedFilter = f }
+                                +f.label
+                            }
+                        }
+                    }
+                    div {
+                        css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_400); marginTop = 4.px }
+                        +"Document Type"
+                    }
+                    div {
+                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 4.px }
                         button {
-                            key = "${dt.displayName}-${dt.mdocDocumentType?.docType ?: dt.jsonDocumentType?.vct ?: idx}"
                             css {
-                                textAlign = web.cssom.TextAlign.start
+                                textAlign = TextAlign.start
                                 padding = Padding(5.px, 10.px)
                                 borderRadius = 8.px
                                 border = None.none
-                                background = Color(if (active) VerifierColors.SLATE_700 else "transparent")
+                                background = Color(if (selectedDocTypeFilter == null) VerifierColors.SLATE_700 else "transparent")
                                 color = Color(VerifierColors.SLATE_300)
                                 fontSize = 12.px
                                 cursor = Cursor.pointer
                             }
-                            onClick = { selectedDocTypeFilter = dt.displayName }
-                            +dt.displayName
+                            onClick = { selectedDocTypeFilter = null }
+                            +"All Document Types"
+                        }
+                        docTypes.forEachIndexed { idx, dt ->
+                            val active = selectedDocTypeFilter == dt.displayName
+                            button {
+                                key = "${dt.displayName}-${dt.mdocDocumentType?.docType ?: dt.jsonDocumentType?.vct ?: idx}"
+                                css {
+                                    textAlign = TextAlign.start
+                                    padding = Padding(5.px, 10.px)
+                                    borderRadius = 8.px
+                                    border = None.none
+                                    background = Color(if (active) VerifierColors.SLATE_700 else "transparent")
+                                    color = Color(VerifierColors.SLATE_300)
+                                    fontSize = 12.px
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = { selectedDocTypeFilter = dt.displayName }
+                                +dt.displayName
+                            }
                         }
                     }
                 }
@@ -401,9 +509,11 @@ val OpenId4VpSelectRequestStep: FC<OpenId4VpSelectRequestStepProps> = FC { props
             // Right card grid
             div {
                 css {
-                    flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 400.px)
-                    display = Display.flex
-                    flexWrap = FlexWrap.wrap
+                    flex = Flex(number(1.0), number(1.0), 320.px)
+                    minWidth = 0.px
+                    width = 100.pct
+                    display = Display.grid
+                    gridTemplateColumns = "repeat(auto-fill, minmax(min(100%, 270px), 1fr))".unsafeCast<GridTemplateColumns>()
                     gap = 12.px
                 }
                 filteredSingles.forEach { entry ->
@@ -448,9 +558,7 @@ private fun ChildrenBuilder.renderSingleDocCard(
     div {
         key = entry.key
         css {
-            flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 270.px)
-            minWidth = 260.px
-            maxWidth = 380.px
+            minWidth = 0.px
             background = Color(VerifierColors.SLATE_900)
             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
             borderRadius = 12.px
@@ -489,7 +597,7 @@ private fun ChildrenBuilder.renderSingleDocCard(
                     fontSize = 11.px
                     fontFamily = FontFamily.monospace
                     color = Color(VerifierColors.SLATE_400)
-                    wordBreak = web.cssom.WordBreak.breakAll
+                    wordBreak = WordBreak.breakAll
                 }
                 +typeLabel
             }
@@ -520,9 +628,7 @@ private fun ChildrenBuilder.renderMultiDocCard(
     div {
         key = "multi-${multi.id}"
         css {
-            flex = web.cssom.Flex(web.cssom.number(1.0), web.cssom.number(1.0), 270.px)
-            minWidth = 260.px
-            maxWidth = 380.px
+            minWidth = 0.px
             background = Color(VerifierColors.SLATE_900)
             border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800))
             borderRadius = 12.px
@@ -535,13 +641,13 @@ private fun ChildrenBuilder.renderMultiDocCard(
         div {
             css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
             div {
-                css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; gap = 6.px }
+                css { display = Display.flex; justifyContent = JustifyContent.spaceBetween; alignItems = AlignItems.center; gap = 6.px; flexWrap = FlexWrap.wrap }
                 span {
                     css { fontSize = 11.px; color = Color(VerifierColors.VIOLET_400); fontWeight = FontWeight.bold }
                     +"Multi-Credential DCQL"
                 }
                 div {
-                    css { display = Display.flex; gap = 4.px }
+                    css { display = Display.flex; gap = 4.px; flexWrap = FlexWrap.wrap }
                     badgeChip("Multi-Doc", "#4c1d95", "#ddd6fe")
                     if (!multi.transactionData.isNullOrBlank()) {
                         badgeChip("Tx Data", "#064e3b", VerifierColors.EMERALD_400)

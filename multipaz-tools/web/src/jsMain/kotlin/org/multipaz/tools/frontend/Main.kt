@@ -18,7 +18,7 @@ import react.dom.html.ReactHTML.h1
 import react.dom.html.ReactHTML.nav
 import react.dom.html.ReactHTML.p
 import react.useEffect
-import react.useEffectOnce
+import react.useEffectWithCleanup
 import react.useState
 import web.cssom.*
 import web.dom.Element
@@ -118,11 +118,51 @@ fun tabToPath(tab: String): String {
     }
 }
 
+private data class ToolCategory(
+    val id: String,
+    val title: String,
+    val tabs: List<Pair<String, String>>,
+)
+
+private val TOOL_CATEGORIES = listOf(
+    ToolCategory("decoders", "Decoders & Parsers", listOf(
+        "cbor-decode" to "CBOR Decoder",
+        "cdn-decode" to "CDN Decoder",
+        "asn1" to "ASN.1 Decoder",
+        "ndef-parse" to "NDEF Decoder"
+    )),
+    ToolCategory("identity", "ISO mdoc & SD-JWT", listOf(
+        "iso18013-5-verifier" to "ISO 18013-5 Verifier",
+        "openid4vp-verifier" to "OpenID4VP Verifier",
+        "mdoc-view" to "ISO mdoc DeviceResponse Parser",
+        "device-request-parse" to "ISO mdoc DeviceRequest Parser",
+        "annex-c-parse" to "ISO 18013-7 Annex C Parser",
+        "mso-namespaces-view" to "ISO mdoc MSO & IssuerNameSpaces",
+        "sd-jwt-inspect" to "SD-JWT Parser"
+    )),
+    ToolCategory("certs", "Certificates & Keys", listOf(
+        "x509" to "X.509 Certificate Decoder",
+        "cert-generator" to "X.509 Certificate Generator",
+        "key-decoder" to "Key Decoder",
+        "key-generator" to "Key Generator",
+        "pkcs12-decode" to "PKCS#12 Decoder"
+    )),
+    ToolCategory("utilities", "Utilities", listOf(
+        "compress" to "Compression Tool",
+        "converter" to "Format Converter",
+        "event-decode" to "Multipaz Event Decoder",
+        "mpzpass-decode" to "MpzPass Decoder",
+        "mpzpass-create" to "MpzPass Creator"
+    )),
+)
+
 val App = FC {
     var activeTab by useState(pathToTab(window.location.pathname))
     var activeDropdown by useState<String?>(null)
+    var mobileMenuOpen by useState(false)
     var isShortLinkModalOpen by useState(false)
     val (_, setTick) = useState(0)
+    val isPhone = useIsCompactViewport(COMPACT_PHONE_BREAKPOINT_PX)
 
     fun navigateToTab(tabId: String) {
         val targetPath = tabToPath(tabId)
@@ -131,6 +171,7 @@ val App = FC {
         }
         activeTab = tabId
         activeDropdown = null
+        mobileMenuOpen = false
         window.scrollTo(0.0, 0.0)
     }
 
@@ -142,7 +183,7 @@ val App = FC {
         }
     }
 
-    useEffectOnce {
+    useEffectWithCleanup(Unit) {
         val listener = {
             setTick { it + 1 }
         }
@@ -155,15 +196,27 @@ val App = FC {
         onHashChangeListeners.add(listener)
         window.addEventListener("popstate", handler)
         window.addEventListener("hashchange", handler)
-        window.setInterval(listener, 100)
+        val intervalId = window.setInterval(listener, 100)
+
+        onCleanup {
+            window.clearInterval(intervalId)
+            window.removeEventListener("popstate", handler)
+            window.removeEventListener("hashchange", handler)
+            onHashChangeListeners.remove(listener)
+        }
     }
 
     val currentHash = window.location.hash
     val isSensitiveRoute = isSensitiveShortLinkRoute(window.location.pathname) ||
         isSensitiveShortLinkRoute(tabToPath(activeTab))
+    val activeToolTitle = TOOL_CATEGORIES.flatMap { it.tabs }.find { it.first == activeTab }?.second
+        ?: if (activeTab == "about") "How It Works & Server Usage" else "Multipaz Tools"
 
     div {
-        onClick = { activeDropdown = null }
+        onClick = {
+            activeDropdown = null
+            mobileMenuOpen = false
+        }
         css {
             minHeight = 100.vh
             display = Display.flex
@@ -196,6 +249,13 @@ val App = FC {
                         hover {
                             backgroundColor = Color("#1d4ed8")
                         }
+                        onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                            top = Auto.auto
+                            bottom = 16.px
+                            right = 16.px
+                            padding = Padding(10.px, 14.px)
+                            fontSize = 13.px
+                        }
                     }
                     onClick = { event ->
                         event.stopPropagation()
@@ -217,6 +277,9 @@ val App = FC {
                 borderBottom = Border(1.px, LineStyle.solid, Color("#334155"))
                 padding = Padding(32.px, 24.px)
                 textAlign = TextAlign.center
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = Padding(14.px, 12.px)
+                }
             }
 
             h1 {
@@ -228,6 +291,10 @@ val App = FC {
                     asDynamic().backgroundClip = "text"
                     asDynamic().WebkitBackgroundClip = "text"
                     color = Color("transparent")
+                    onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                        fontSize = 1.65.rem
+                        margin = Margin(0.px, 0.px, 4.px, 0.px)
+                    }
                 }
                 +"Multipaz Developer Tools"
             }
@@ -238,6 +305,9 @@ val App = FC {
                     fontSize = 1.1.rem
                     margin = "0px auto".unsafeCast<Margin>()
                     maxWidth = 600.px
+                    onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                        fontSize = 0.85.rem
+                    }
                 }
                 +(
                     "Local-first developer tools powered by the Multipaz SDK — " +
@@ -253,141 +323,259 @@ val App = FC {
         }
 
         // Navigation Bar
-        nav {
-            key = "nav"
-            css {
-                display = Display.flex
-                justifyContent = JustifyContent.center
-                gap = 24.px
-                padding = Padding(16.px, 24.px)
-                background = Color("#1e293b") // slate 800
-                borderBottom = Border(1.px, LineStyle.solid, Color("#334155"))
-            }
-
-            data class Category(
-                val id: String,
-                val title: String,
-                val tabs: List<Pair<String, String>>
-            )
-
-            val categories = listOf(
-                Category("decoders", "Decoders & Parsers", listOf(
-                    "cbor-decode" to "CBOR Decoder",
-                    "cdn-decode" to "CDN Decoder",
-                    "asn1" to "ASN.1 Decoder",
-                    "ndef-parse" to "NDEF Decoder"
-                )),
-                Category("identity", "ISO mdoc & SD-JWT", listOf(
-                    "iso18013-5-verifier" to "ISO 18013-5 Verifier",
-                    "openid4vp-verifier" to "OpenID4VP Verifier",
-                    "mdoc-view" to "ISO mdoc DeviceResponse Parser",
-                    "device-request-parse" to "ISO mdoc DeviceRequest Parser",
-                    "annex-c-parse" to "ISO 18013-7 Annex C Parser",
-                    "mso-namespaces-view" to "ISO mdoc MSO & IssuerNameSpaces",
-                    "sd-jwt-inspect" to "SD-JWT Parser"
-                )),
-                Category("certs", "Certificates & Keys", listOf(
-                    "x509" to "X.509 Certificate Decoder",
-                    "cert-generator" to "X.509 Certificate Generator",
-                    "key-decoder" to "Key Decoder",
-                    "key-generator" to "Key Generator",
-                    "pkcs12-decode" to "PKCS#12 Decoder"
-                )),
-                Category("utilities", "Utilities", listOf(
-                    "compress" to "Compression Tool",
-                    "converter" to "Format Converter",
-                    "event-decode" to "Multipaz Event Decoder",
-                    "mpzpass-decode" to "MpzPass Decoder",
-                    "mpzpass-create" to "MpzPass Creator"
-                ))
-            )
-
-            for (category in categories) {
-                val isCategoryActive = category.tabs.any { it.first == activeTab }
-                val isOpen = activeDropdown == category.id
+        if (isPhone) {
+            nav {
+                key = "nav"
+                onClick = { event -> event.stopPropagation() }
+                css {
+                    display = Display.flex
+                    flexDirection = FlexDirection.column
+                    gap = 10.px
+                    padding = Padding(10.px, 12.px)
+                    background = Color("#1e293b") // slate 800
+                    borderBottom = Border(1.px, LineStyle.solid, Color("#334155"))
+                }
 
                 div {
                     css {
-                        position = Position.relative
+                        display = Display.flex
+                        justifyContent = JustifyContent.spaceBetween
+                        alignItems = AlignItems.center
+                        gap = 8.px
                     }
-
+                    div {
+                        css {
+                            fontSize = 14.px
+                            fontWeight = FontWeight.bold
+                            color = Color("#f1f5f9")
+                            minWidth = 0.px
+                            overflow = Overflow.hidden
+                            textOverflow = TextOverflow.ellipsis
+                            whiteSpace = WhiteSpace.nowrap
+                        }
+                        +activeToolTitle
+                    }
                     button {
                         css {
-                            padding = Padding(10.px, 20.px)
-                            border = None.none
+                            flexShrink = number(0.0)
+                            padding = Padding(8.px, 14.px)
+                            border = Border(1.px, LineStyle.solid, Color("#475569"))
                             borderRadius = 8.px
-                            fontSize = 15.px
+                            fontSize = 13.px
                             fontWeight = FontWeight.bold
                             cursor = Cursor.pointer
-                            transition = "all 0.2s".unsafeCast<Transition>()
-                            if (isCategoryActive) {
-                                background = Color("#3b82f6") // blue 500
-                                color = Color("#ffffff")
-                                boxShadow = BoxShadow(0.px, 4.px, 12.px, Color("rgba(59, 130, 246, 0.3)"))
-                            } else {
-                                background = if (isOpen) Color("#334155") else Color("transparent")
-                                color = if (isOpen) Color("#f1f5f9") else Color("#94a3b8")
-                                hover {
-                                    background = Color("#334155")
-                                    color = Color("#f1f5f9")
-                                }
-                            }
+                            background = Color(if (mobileMenuOpen) "#2563eb" else "#0f172a")
+                            color = Color("#ffffff")
                         }
                         onClick = { event ->
                             event.stopPropagation()
-                            activeDropdown = if (isOpen) null else category.id
+                            mobileMenuOpen = !mobileMenuOpen
                         }
-                        +category.title
-                        +" ▾"
+                        +if (mobileMenuOpen) "✕ Close" else "☰ Tools"
                     }
+                }
 
-                    if (isOpen) {
-                        div {
-                            css {
-                                position = Position.absolute
-                                top = 100.pct
-                                marginTop = 8.px
-                                left = 0.px
-                                zIndex = integer(50)
-                                background = Color("#1e293b")
-                                border = Border(1.px, LineStyle.solid, Color("#334155"))
-                                borderRadius = 8.px
-                                padding = 8.px
-                                display = Display.flex
-                                flexDirection = FlexDirection.column
-                                gap = 4.px
-                                minWidth = 260.px
-                                boxShadow = BoxShadow(0.px, 10.px, 15.px, Color("rgba(0, 0, 0, 0.5)"))
+                if (!mobileMenuOpen) {
+                    div {
+                        css {
+                            display = Display.flex
+                            gap = 6.px
+                            flexWrap = FlexWrap.wrap
+                        }
+                        listOf(
+                            "iso18013-5-verifier" to "ISO 18013-5 Verifier",
+                            "openid4vp-verifier" to "OpenID4VP Verifier",
+                        ).forEach { (tabId, label) ->
+                            val isVerifierActive = activeTab == tabId
+                            button {
+                                key = "mobile-quick-$tabId"
+                                css {
+                                    flexGrow = number(1.0)
+                                    padding = Padding(6.px, 10.px)
+                                    borderRadius = 6.px
+                                    border = Border(
+                                        1.px,
+                                        LineStyle.solid,
+                                        Color(if (isVerifierActive) "#3b82f6" else "#334155"),
+                                    )
+                                    background = Color(if (isVerifierActive) "#1d4ed8" else "#0f172a")
+                                    color = Color(if (isVerifierActive) "#ffffff" else "#cbd5e1")
+                                    fontSize = 12.px
+                                    fontWeight = FontWeight.bold
+                                    cursor = Cursor.pointer
+                                }
+                                onClick = { navigateToTab(tabId) }
+                                +label
                             }
+                        }
+                    }
+                }
 
-                            for ((tabId, tabTitle) in category.tabs) {
-                                val isTabActive = activeTab == tabId
-                                button {
+                if (mobileMenuOpen) {
+                    div {
+                        css {
+                            display = Display.flex
+                            flexDirection = FlexDirection.column
+                            gap = 12.px
+                            paddingTop = 8.px
+                            borderTop = Border(1.px, LineStyle.solid, Color("#334155"))
+                        }
+                        for (category in TOOL_CATEGORIES) {
+                            div {
+                                key = "mobile-cat-${category.id}"
+                                css {
+                                    display = Display.flex
+                                    flexDirection = FlexDirection.column
+                                    gap = 4.px
+                                }
+                                div {
                                     css {
-                                        padding = Padding(8.px, 16.px)
-                                        textAlign = TextAlign.left
-                                        border = None.none
-                                        borderRadius = 6.px
-                                        cursor = Cursor.pointer
-                                        fontSize = 14.px
+                                        fontSize = 11.px
                                         fontWeight = FontWeight.bold
-                                        transition = "all 0.2s".unsafeCast<Transition>()
-                                        if (isTabActive) {
-                                            background = Color("#2563eb") // blue 600
-                                            color = Color("#ffffff")
-                                        } else {
-                                            background = Color("transparent")
-                                            color = Color("#94a3b8")
-                                            hover {
-                                                background = Color("#334155")
-                                                color = Color("#f1f5f9")
+                                        color = Color("#94a3b8")
+                                        padding = Padding(2.px, 4.px)
+                                    }
+                                    +category.title.uppercase()
+                                }
+                                for ((tabId, tabTitle) in category.tabs) {
+                                    val isTabActive = activeTab == tabId
+                                    button {
+                                        key = "mobile-tab-$tabId"
+                                        css {
+                                            width = 100.pct
+                                            padding = Padding(10.px, 12.px)
+                                            textAlign = TextAlign.left
+                                            border = None.none
+                                            borderRadius = 6.px
+                                            cursor = Cursor.pointer
+                                            fontSize = 14.px
+                                            fontWeight = FontWeight.bold
+                                            background = Color(if (isTabActive) "#2563eb" else "#0f172a")
+                                            color = Color(if (isTabActive) "#ffffff" else "#cbd5e1")
+                                        }
+                                        onClick = { navigateToTab(tabId) }
+                                        +tabTitle
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            nav {
+                key = "nav"
+                css {
+                    display = Display.flex
+                    justifyContent = JustifyContent.center
+                    flexWrap = FlexWrap.wrap
+                    gap = 24.px
+                    padding = Padding(16.px, 24.px)
+                    background = Color("#1e293b") // slate 800
+                    borderBottom = Border(1.px, LineStyle.solid, Color("#334155"))
+                    onMaxWidth(STACKED_LAYOUT_BREAKPOINT_PX) {
+                        gap = 10.px
+                        padding = Padding(12.px, 16.px)
+                    }
+                }
+
+                for (category in TOOL_CATEGORIES) {
+                    val isCategoryActive = category.tabs.any { it.first == activeTab }
+                    val isOpen = activeDropdown == category.id
+                    val anchorRight = category.id == "certs" || category.id == "utilities"
+
+                    div {
+                        css {
+                            position = Position.relative
+                        }
+
+                        button {
+                            css {
+                                padding = Padding(10.px, 20.px)
+                                border = None.none
+                                borderRadius = 8.px
+                                fontSize = 15.px
+                                fontWeight = FontWeight.bold
+                                cursor = Cursor.pointer
+                                transition = "all 0.2s".unsafeCast<Transition>()
+                                if (isCategoryActive) {
+                                    background = Color("#3b82f6") // blue 500
+                                    color = Color("#ffffff")
+                                    boxShadow = BoxShadow(0.px, 4.px, 12.px, Color("rgba(59, 130, 246, 0.3)"))
+                                } else {
+                                    background = if (isOpen) Color("#334155") else Color("transparent")
+                                    color = if (isOpen) Color("#f1f5f9") else Color("#94a3b8")
+                                    hover {
+                                        background = Color("#334155")
+                                        color = Color("#f1f5f9")
+                                    }
+                                }
+                                onMaxWidth(STACKED_LAYOUT_BREAKPOINT_PX) {
+                                    padding = Padding(8.px, 14.px)
+                                    fontSize = 14.px
+                                }
+                            }
+                            onClick = { event ->
+                                event.stopPropagation()
+                                activeDropdown = if (isOpen) null else category.id
+                            }
+                            +category.title
+                            +" ▾"
+                        }
+
+                        if (isOpen) {
+                            div {
+                                css {
+                                    position = Position.absolute
+                                    top = 100.pct
+                                    marginTop = 8.px
+                                    if (anchorRight) {
+                                        right = 0.px
+                                    } else {
+                                        left = 0.px
+                                    }
+                                    zIndex = integer(50)
+                                    background = Color("#1e293b")
+                                    border = Border(1.px, LineStyle.solid, Color("#334155"))
+                                    borderRadius = 8.px
+                                    padding = 8.px
+                                    display = Display.flex
+                                    flexDirection = FlexDirection.column
+                                    gap = 4.px
+                                    minWidth = 260.px
+                                    maxWidth = 90.vw
+                                    boxShadow = BoxShadow(0.px, 10.px, 15.px, Color("rgba(0, 0, 0, 0.5)"))
+                                }
+
+                                for ((tabId, tabTitle) in category.tabs) {
+                                    val isTabActive = activeTab == tabId
+                                    button {
+                                        css {
+                                            padding = Padding(8.px, 16.px)
+                                            textAlign = TextAlign.left
+                                            border = None.none
+                                            borderRadius = 6.px
+                                            cursor = Cursor.pointer
+                                            fontSize = 14.px
+                                            fontWeight = FontWeight.bold
+                                            transition = "all 0.2s".unsafeCast<Transition>()
+                                            if (isTabActive) {
+                                                background = Color("#2563eb") // blue 600
+                                                color = Color("#ffffff")
+                                            } else {
+                                                background = Color("transparent")
+                                                color = Color("#94a3b8")
+                                                hover {
+                                                    background = Color("#334155")
+                                                    color = Color("#f1f5f9")
+                                                }
                                             }
                                         }
+                                        onClick = {
+                                            navigateToTab(tabId)
+                                        }
+                                        +tabTitle
                                     }
-                                    onClick = {
-                                        navigateToTab(tabId)
-                                    }
-                                    +tabTitle
                                 }
                             }
                         }
@@ -404,7 +592,11 @@ val App = FC {
                 padding = Padding(40.px, 24.px)
                 maxWidth = if (activeTab == "iso18013-5-verifier" || activeTab == "openid4vp-verifier") 1360.px else 1200.px
                 width = 100.pct
+                minWidth = 0.px
                 margin = "0px auto".unsafeCast<Margin>()
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = Padding(16.px, 12.px)
+                }
             }
 
             when (activeTab) {
@@ -445,6 +637,10 @@ val App = FC {
                 textAlign = TextAlign.center
                 color = Color("#64748b")
                 fontSize = 14.px
+                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                    padding = Padding(16.px, 12.px)
+                    fontSize = 12.px
+                }
             }
             div {
                 +(

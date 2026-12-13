@@ -554,7 +554,7 @@ val MpzPassCreatorComponent = FC {
             }
 
             div {
-                css { display = Display.grid; gridTemplateColumns = "1fr 1fr".unsafeCast<GridTemplateColumns>(); gap = 16.px }
+                css { display = Display.grid; gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 260px), 1fr))".unsafeCast<GridTemplateColumns>(); gap = 16.px }
 
                 div {
                     label { css { display = Display.block; color = Color("#cbd5e1"); marginBottom = 6.px; fontSize = 13.px }; +"Pass Title (name):" }
@@ -1105,7 +1105,7 @@ val MpzPassCreatorComponent = FC {
                             }
                         }
                         div {
-                            css { display = Display.grid; gridTemplateColumns = "1fr 1fr".unsafeCast<GridTemplateColumns>(); gap = 12.px }
+                            css { display = Display.grid; gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 260px), 1fr))".unsafeCast<GridTemplateColumns>(); gap = 12.px }
                             div {
                                 label { css { display = Display.block; color = Color("#cbd5e1"); marginBottom = 4.px; fontSize = 12.px }; +"IACA Certificate (PEM):" }
                                 textarea {
@@ -1193,7 +1193,7 @@ val MpzPassCreatorComponent = FC {
                             }
                         }
                         div {
-                            css { display = Display.grid; gridTemplateColumns = "1fr 1fr".unsafeCast<GridTemplateColumns>(); gap = 12.px }
+                            css { display = Display.grid; gridTemplateColumns = "repeat(auto-fit, minmax(min(100%, 260px), 1fr))".unsafeCast<GridTemplateColumns>(); gap = 12.px }
                             div {
                                 label { css { display = Display.block; color = Color("#cbd5e1"); marginBottom = 4.px; fontSize = 12.px }; +"DS Certificate (PEM):" }
                                 textarea {

@@ -18,7 +18,9 @@ import org.multipaz.revocation.RevocationCheckState
 import org.multipaz.revocation.RevocationStatus
 import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.SdJwtKb
+import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
 import org.multipaz.tools.frontend.mainScope
+import org.multipaz.tools.frontend.onMaxWidth
 import org.multipaz.tools.frontend.renderSdJwtDetails
 import org.multipaz.tools.frontend.verifier.LiveRevocationCheckState
 import org.multipaz.tools.frontend.verifier.RevocationArtifactReference
@@ -78,6 +80,7 @@ import web.cssom.FontWeight
 import web.cssom.JustifyContent
 import web.cssom.LineStyle
 import web.cssom.None
+import web.cssom.OverflowWrap
 import web.cssom.Padding
 import web.cssom.TextAlign
 import web.cssom.WhiteSpace
@@ -437,6 +440,9 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
             display = Display.flex
             flexDirection = FlexDirection.column
             gap = 14.px
+            onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                padding = 12.px
+            }
         }
 
         // Top Summary Strip
@@ -594,6 +600,9 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                                 display = Display.flex
                                 flexDirection = FlexDirection.column
                                 gap = 12.px
+                                onMaxWidth(COMPACT_PHONE_BREAKPOINT_PX) {
+                                    padding = 12.px
+                                }
                             }
 
                             div {
@@ -656,7 +665,7 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                             when (vp) {
                                 is MdocVerifiedPresentation -> {
                                     div {
-                                        css { fontSize = 12.px; color = Color(VerifierColors.SLATE_300); fontFamily = FontFamily.monospace }
+                                        css { fontSize = 12.px; color = Color(VerifierColors.SLATE_300); fontFamily = FontFamily.monospace; overflowWrap = OverflowWrap.anywhere }
                                         +"docType=${vp.docType} • signed=${formatInstant(vp.signedAt)} • valid=${formatInstant(vp.validFrom)} → ${formatInstant(vp.validUntil)}$expectedUpdateSuffix"
                                     }
                                     if (vp.issuerSignedClaims.isNotEmpty()) {
@@ -668,56 +677,59 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                                 }
                                 is JsonVerifiedPresentation -> {
                                     div {
-                                        css { fontSize = 12.px; color = Color(VerifierColors.SLATE_300); fontFamily = FontFamily.monospace }
+                                        css { fontSize = 12.px; color = Color(VerifierColors.SLATE_300); fontFamily = FontFamily.monospace; overflowWrap = OverflowWrap.anywhere }
                                         +"vct=${vp.vct} • signed=${formatInstant(vp.signedAt)} • valid=${formatInstant(vp.validFrom)} → ${formatInstant(vp.validUntil)}$expectedUpdateSuffix"
                                     }
                                     if (vp.issuerSignedClaims.isNotEmpty()) {
-                                        table {
-                                            css { width = 100.pct; borderCollapse = BorderCollapse.collapse; fontSize = 12.px }
-                                            thead {
-                                                tr {
-                                                    th { css { textAlign = TextAlign.start; padding = 6.px; color = Color(VerifierColors.SLATE_400); borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)) }; +"Claim Path" }
-                                                    th { css { textAlign = TextAlign.start; padding = 6.px; color = Color(VerifierColors.SLATE_400); borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)) }; +"Value" }
-                                                }
-                                            }
-                                            tbody {
-                                                vp.issuerSignedClaims.forEachIndexed { cIdx, claim ->
-                                                    val rawPrimStr = (claim.value as? JsonPrimitive)?.takeIf { it.isString }?.content
-                                                    val leafPathName = (claim.claimPath.lastOrNull() as? JsonPrimitive)
-                                                        ?.takeIf { it.isString }
-                                                        ?.content
-                                                        ?.lowercase()
-                                                    val isPictureCandidate = rawPrimStr != null && (
-                                                        claim.attribute?.type == DocumentAttributeType.Picture ||
-                                                            leafPathName in IMAGE_CLAIM_LEAF_NAMES ||
-                                                            rawPrimStr.trimStart().startsWith("data:image/", ignoreCase = true)
-                                                        )
-                                                    val safeImageDataUri = if (isPictureCandidate) {
-                                                        decodeSafeRasterImageDataUri(rawPrimStr!!)
-                                                    } else {
-                                                        null
-                                                    }
+                                        div {
+                                            css { width = 100.pct; overflowX = Auto.auto }
+                                            table {
+                                                css { width = 100.pct; borderCollapse = BorderCollapse.collapse; fontSize = 12.px }
+                                                thead {
                                                     tr {
-                                                        key = "jc-$cIdx"
-                                                        td {
-                                                            css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_300) }
-                                                            +claim.claimPath.joinToString(".") { it.toString().trim('"') }
+                                                        th { css { textAlign = TextAlign.start; padding = 6.px; color = Color(VerifierColors.SLATE_400); borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)) }; +"Claim Path" }
+                                                        th { css { textAlign = TextAlign.start; padding = 6.px; color = Color(VerifierColors.SLATE_400); borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)) }; +"Value" }
+                                                    }
+                                                }
+                                                tbody {
+                                                    vp.issuerSignedClaims.forEachIndexed { cIdx, claim ->
+                                                        val rawPrimStr = (claim.value as? JsonPrimitive)?.takeIf { it.isString }?.content
+                                                        val leafPathName = (claim.claimPath.lastOrNull() as? JsonPrimitive)
+                                                            ?.takeIf { it.isString }
+                                                            ?.content
+                                                            ?.lowercase()
+                                                        val isPictureCandidate = rawPrimStr != null && (
+                                                            claim.attribute?.type == DocumentAttributeType.Picture ||
+                                                                leafPathName in IMAGE_CLAIM_LEAF_NAMES ||
+                                                                rawPrimStr.trimStart().startsWith("data:image/", ignoreCase = true)
+                                                            )
+                                                        val safeImageDataUri = if (isPictureCandidate) {
+                                                            decodeSafeRasterImageDataUri(rawPrimStr!!)
+                                                        } else {
+                                                            null
                                                         }
-                                                        td {
-                                                            css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
-                                                            if (safeImageDataUri != null) {
-                                                                img {
-                                                                    src = safeImageDataUri
-                                                                    alt = leafPathName ?: "portrait"
-                                                                    css {
-                                                                        maxWidth = 120.px
-                                                                        maxHeight = 140.px
-                                                                        borderRadius = 6.px
-                                                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                                        tr {
+                                                            key = "jc-$cIdx"
+                                                            td {
+                                                                css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_300); overflowWrap = OverflowWrap.anywhere }
+                                                                +claim.claimPath.joinToString(".") { it.toString().trim('"') }
+                                                            }
+                                                            td {
+                                                                css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)); color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
+                                                                if (safeImageDataUri != null) {
+                                                                    img {
+                                                                        src = safeImageDataUri
+                                                                        alt = leafPathName ?: "portrait"
+                                                                        css {
+                                                                            maxWidth = 120.px
+                                                                            maxHeight = 140.px
+                                                                            borderRadius = 6.px
+                                                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                                                        }
                                                                     }
+                                                                } else {
+                                                                    +claim.render(TimeZone.UTC)
                                                                 }
-                                                            } else {
-                                                                +claim.render(TimeZone.UTC)
                                                             }
                                                         }
                                                     }
@@ -1045,39 +1057,42 @@ private fun ChildrenBuilder.renderMdocClaimsTable(
     div {
         css { display = Display.flex; flexDirection = FlexDirection.column; gap = 4.px }
         span { css { fontSize = 11.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_400) }; +heading }
-        table {
-            css { width = 100.pct; borderCollapse = BorderCollapse.collapse; fontSize = 12.px }
-            thead {
-                tr {
-                    th { css { textAlign = TextAlign.start; padding = 6.px; color = Color(VerifierColors.SLATE_400); borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800)) }; +"Namespace / Element" }
-                    th { css { textAlign = TextAlign.start; padding = 6.px; color = Color(VerifierColors.SLATE_400); borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800)) }; +"Value" }
-                }
-            }
-            tbody {
-                claims.forEachIndexed { cIdx, claim ->
-                    val bstr = claim.value as? Bstr
-                    val imgMime = bstr?.let { detectImageMime(it.value) }
+        div {
+            css { width = 100.pct; overflowX = Auto.auto }
+            table {
+                css { width = 100.pct; borderCollapse = BorderCollapse.collapse; fontSize = 12.px }
+                thead {
                     tr {
-                        key = "$heading-$cIdx"
-                        td {
-                            css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800)); fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_300) }
-                            +"${claim.namespaceName} / ${claim.dataElementName}"
-                        }
-                        td {
-                            css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800)); color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
-                            if (imgMime != null) {
-                                img {
-                                    src = "data:$imgMime;base64,${bstr.value.toBase64()}"
-                                    alt = claim.dataElementName
-                                    css {
-                                        maxWidth = 120.px
-                                        maxHeight = 140.px
-                                        borderRadius = 6.px
-                                        border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                        th { css { textAlign = TextAlign.start; padding = 6.px; color = Color(VerifierColors.SLATE_400); borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800)) }; +"Namespace / Element" }
+                        th { css { textAlign = TextAlign.start; padding = 6.px; color = Color(VerifierColors.SLATE_400); borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800)) }; +"Value" }
+                    }
+                }
+                tbody {
+                    claims.forEachIndexed { cIdx, claim ->
+                        val bstr = claim.value as? Bstr
+                        val imgMime = bstr?.let { detectImageMime(it.value) }
+                        tr {
+                            key = "$heading-$cIdx"
+                            td {
+                                css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800)); fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_300); overflowWrap = OverflowWrap.anywhere }
+                                +"${claim.namespaceName} / ${claim.dataElementName}"
+                            }
+                            td {
+                                css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800)); color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
+                                if (imgMime != null) {
+                                    img {
+                                        src = "data:$imgMime;base64,${bstr.value.toBase64()}"
+                                        alt = claim.dataElementName
+                                        css {
+                                            maxWidth = 120.px
+                                            maxHeight = 140.px
+                                            borderRadius = 6.px
+                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                        }
                                     }
+                                } else {
+                                    +claim.render(TimeZone.UTC)
                                 }
-                            } else {
-                                +claim.render(TimeZone.UTC)
                             }
                         }
                     }
