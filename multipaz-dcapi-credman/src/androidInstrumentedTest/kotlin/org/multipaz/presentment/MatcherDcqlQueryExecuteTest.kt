@@ -27,7 +27,9 @@ import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
-import org.multipaz.crypto.EcPrivateKey
+import org.multipaz.crypto.MlKemPublicKey
+import org.multipaz.crypto.PrivateKey
+import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509CertChain
@@ -71,10 +73,13 @@ class MatcherDcqlQueryExecuteTest {
 
     suspend fun testExecuteDcqlQuery(
         signRequest: Boolean,
-        encryptionKey: EcPrivateKey?,
+        encryptionKey: PrivateKey?,
         harnessInitializer: suspend (harness: DocumentStoreTestHarness) -> Unit,
         dcql: String,
         clientMetadata: OpenID4VPClientMetadata? = null,
+        responseEncryptionKey: PublicKey? = encryptionKey?.publicKey,
+        responseEncryptionAlg: Algorithm? = null,
+        transformRequestData: (requestData: JsonObject) -> JsonObject = { it },
     ): String {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
@@ -105,7 +110,7 @@ class MatcherDcqlQueryExecuteTest {
         val requestData = OpenID4VP.generateRequest(
             origin = ORIGIN,
             nonce = nonce,
-            responseEncryptionKey = encryptionKey?.publicKey,
+            responseEncryptionKey = responseEncryptionKey,
             verifierIdentities = buildList {
                 readerAuthKey?.let { add(VerifierIdentity(it, CLIENT_ID)) }
             },
@@ -113,6 +118,7 @@ class MatcherDcqlQueryExecuteTest {
             responseUri = null,
             dcqlQuery = Json.decodeFromString(JsonObject.serializer(), dcql),
             clientMetadata = clientMetadata,
+            responseEncryptionAlg = responseEncryptionAlg,
         )
         val protocolName = if (signRequest) "openid4vp-v1-signed" else "openid4vp-v1-unsigned"
 
@@ -128,7 +134,7 @@ class MatcherDcqlQueryExecuteTest {
                 putJsonArray("requests") {
                     addJsonObject {
                         put("protocol", protocolName)
-                        put("data", requestData)
+                        put("data", transformRequestData(requestData))
                     }
                 }
             }.toString().encodeToByteArray(),
@@ -1293,5 +1299,66 @@ class MatcherDcqlQueryExecuteTest {
             ),
         )
         Assert.assertEquals("", noneDump)
+    }
+
+    @Test
+    fun test_OpenID4VP_joseHpke_encryption() = runTest {
+        val mdlDcql =
+            """
+                {
+                  "credentials": [{
+                    "id": "mDL",
+                    "format": "mso_mdoc",
+                    "meta": { "doctype_value": "org.iso.18013.5.1.mDL" },
+                    "claims": [
+                      { "path": ["org.iso.18013.5.1", "age_over_21"] }
+                    ]
+                  }]
+                }
+            """.trimIndent().trim()
+
+        val p384Key = Crypto.createEcPrivateKey(EcCurve.P384)
+        val hpke1Dump = testExecuteDcqlQuery(
+            signRequest = true,
+            encryptionKey = p384Key,
+            responseEncryptionAlg = Algorithm.HPKE_1,
+            harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+            dcql = mdlDcql,
+        )
+        Assert.assertTrue(
+            "Expected mDL match for HPKE-1 dc_api.jwt, got:\n$hpke1Dump",
+            hpke1Dump.contains("credential mDL")
+        )
+
+        // Unsupported enc values in OpenID4VPClientMetadata for HPKE-1 Integrated should still match
+        val hpke1UnsupportedEncDump = testExecuteDcqlQuery(
+            signRequest = true,
+            encryptionKey = p384Key,
+            responseEncryptionAlg = Algorithm.HPKE_1,
+            harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+            dcql = mdlDcql,
+            clientMetadata = OpenID4VPClientMetadata(
+                encryptedResponseEncValuesSupported = listOf("XC20P"),
+            ),
+        )
+        Assert.assertTrue(
+            "Expected HPKE-1 Integrated to ignore encrypted_response_enc_values_supported, got:\n$hpke1UnsupportedEncDump",
+            hpke1UnsupportedEncDump.contains("credential mDL")
+        )
+
+        // HPKE-12 (ML-KEM-768 AKP) also matches and executes DCQL cleanly
+        val mlKemPub = MlKemPublicKey(Algorithm.ML_KEM_768, ByteString(ByteArray(1184) { 3 }))
+        val hpke12Dump = testExecuteDcqlQuery(
+            signRequest = true,
+            encryptionKey = null,
+            responseEncryptionKey = mlKemPub,
+            responseEncryptionAlg = Algorithm.HPKE_12,
+            harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+            dcql = mdlDcql,
+        )
+        Assert.assertTrue(
+            "Expected mDL match for HPKE-12 dc_api.jwt, got:\n$hpke12Dump",
+            hpke12Dump.contains("credential mDL")
+        )
     }
 }

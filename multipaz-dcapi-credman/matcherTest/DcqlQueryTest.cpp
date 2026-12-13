@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <format>
 
@@ -17,14 +18,21 @@ Java_org_multipaz_presentment_MatcherDcqlQueryExecuteTest_executeDcqlQuery(
         jbyteArray requestBytes,
         jbyteArray credentialDatabase) {
     jboolean isCopy;
-    const char* requestBuf = (const char*) env->GetByteArrayElements(requestBytes, &isCopy);
+    jbyte* rawRequestBuf = env->GetByteArrayElements(requestBytes, &isCopy);
+    const char* requestBuf = reinterpret_cast<const char*>(rawRequestBuf);
     size_t requestSize = env->GetArrayLength(requestBytes);
-    const uint8_t* credentialDatabaseBuf = (uint8_t*) env->GetByteArrayElements(credentialDatabase, &isCopy);
+    jbyte* rawDbBuf = env->GetByteArrayElements(credentialDatabase, &isCopy);
+    const uint8_t* credentialDatabaseBuf = reinterpret_cast<const uint8_t*>(rawDbBuf);
     size_t credentialDatabaseSize = env->GetArrayLength(credentialDatabase);
 
-    CredentialDatabase* db = new CredentialDatabase(credentialDatabaseBuf, credentialDatabaseSize);
+    auto db = std::make_unique<CredentialDatabase>(credentialDatabaseBuf, credentialDatabaseSize);
+    env->ReleaseByteArrayElements(credentialDatabase, rawDbBuf, JNI_ABORT);
 
-    cJSON* requestJson = cJSON_Parse(requestBuf);
+    cJSON* requestJson = cJSON_ParseWithLength(requestBuf, requestSize);
+    env->ReleaseByteArrayElements(requestBytes, rawRequestBuf, JNI_ABORT);
+    if (requestJson == nullptr) {
+        return env->NewStringUTF("");
+    }
     cJSON *requests = cJSON_GetObjectItemCaseSensitive(requestJson, "requests");
     cJSON *request = cJSON_GetArrayItem(requests, 0);
     cJSON *protocol = cJSON_GetObjectItemCaseSensitive(request, "protocol");
@@ -37,7 +45,7 @@ Java_org_multipaz_presentment_MatcherDcqlQueryExecuteTest_executeDcqlQuery(
     cJSON *protocolData = cJSON_GetObjectItemCaseSensitive(request, "data");
     auto openid4vpRequest = OpenID4VPRequest::parseOpenID4VP(protocolData, protocolValue);
     std::optional<DcqlResponse> dcqlResponse = openid4vpRequest != nullptr
-        ? openid4vpRequest->dclqQuery.execute(db, protocolValue)
+        ? openid4vpRequest->dclqQuery.execute(db.get(), protocolValue)
         : std::nullopt;
     cJSON_Delete(requestJson);
 
