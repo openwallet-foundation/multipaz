@@ -21,6 +21,7 @@ KEEP_RELEASES=5
 
 RELEASES_DIR="${BASE_DIR}/releases"
 STATE_DIR="${BASE_DIR}/state"
+UPDATER_HOME="${STATE_DIR}/home"
 CURRENT_LINK="${BASE_DIR}/current"
 PREV_LINK="${BASE_DIR}/previous"
 LOCK_FILE="${STATE_DIR}/updater.lock"
@@ -161,7 +162,7 @@ read_env_var() {
   local line="" val=""
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
-    [[ "$line" =~ ^[[:space:]]*($|[#\;]) ]] && continue
+    [[ "$line" =~ ^[[:space:]]*($|[#;]) ]] && continue
     if [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
       if [[ "${BASH_REMATCH[1]}" == "$key" ]]; then
         val="${BASH_REMATCH[2]}"
@@ -376,7 +377,8 @@ prune_releases() {
 }
 
 install -d -m 0755 -o root -g root "$BASE_DIR" "$RELEASES_DIR"
-install -d -m 0700 -o root -g root "$STATE_DIR"
+install -d -m 0700 -o root -g root "$STATE_DIR" "$UPDATER_HOME"
+export HOME="${HOME:-$UPDATER_HOME}"
 
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
@@ -401,7 +403,7 @@ case "$RAW_HOST" in
     LIVE_HOST="$RAW_HOST"
     ;;
 esac
-if ! [[ "$LIVE_HOST" =~ ^[A-Za-z0-9._:\[\]-]+$ ]]; then
+if ! [[ "$LIVE_HOST" =~ ^[]A-Za-z0-9._:[-]+$ ]]; then
   err "Invalid HOST value '$RAW_HOST' in $ENV_FILE"
   exit 1
 fi

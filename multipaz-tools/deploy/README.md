@@ -32,14 +32,35 @@ Once public, `oras resolve` and `oras pull` work without authentication.
 
 Run the following commands as `root` on the Debian/Ubuntu host.
 
-### 1. Install Prerequisites (`openjdk-21-jre-headless`, `jq`, `curl`, `gh` >= 2.66, `oras` 1.4.0)
+### 1. Install Prerequisites (Java 21+, `jq`, `curl`, `gh` >= 2.66, `oras` 1.4.0)
+
+First check whether Java 21+ is already installed at `/usr/bin/java`:
+
+```bash
+which java && java -version
+```
+
+- If `/usr/bin/java` is already Java 21+, skip installing OpenJDK below.
+- Otherwise, on Debian 13+ / Ubuntu 24.04+ install `openjdk-21-jre-headless`; on **Debian 12 (Bookworm) / Ubuntu 22.04** (which lack `openjdk-21-jre-headless` in default apt repos), install Eclipse Temurin 21 from Adoptium:
+
+```bash
+apt-get update
+apt-get install -y jq curl ca-certificates gnupg
+
+# Only needed if `java -version` is missing or < 21 (Debian 12 / Ubuntu 22.04 example):
+install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://packages.adoptium.net/artifactory/api/gpg/key/public \
+  | gpg --dearmor -o /etc/apt/keyrings/adoptium.gpg
+chmod go+r /etc/apt/keyrings/adoptium.gpg
+echo "deb [signed-by=/etc/apt/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
+  > /etc/apt/sources.list.d/adoptium.list
+apt-get update
+apt-get install -y temurin-21-jre
+```
 
 > **Note:** Debian's built-in `gh` package is older and lacks `gh attestation verify`. Install `gh` from GitHub's official apt repository.
 
 ```bash
-apt-get update
-apt-get install -y openjdk-21-jre-headless jq curl ca-certificates gnupg
-
 # Official GitHub CLI (needed for `gh attestation verify`)
 install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
@@ -51,16 +72,16 @@ apt-get update
 apt-get install -y gh
 gh attestation verify --help >/dev/null
 
-# Install ORAS CLI v1.4.0 (verify checksum; adjust amd64 -> arm64 if on ARM)
+# Install ORAS CLI v1.4.0 (verify exact tarball checksum, skipping .sbom.json lines)
 ORAS_VER="1.4.0"
-ORAS_ARCH="amd64"
+ORAS_ARCH="$(dpkg --print-architecture)"
 ORAS_TARBALL="oras_${ORAS_VER}_linux_${ORAS_ARCH}.tar.gz"
 TMP_ORAS="$(mktemp -d)"
 curl -fsSL -o "${TMP_ORAS}/${ORAS_TARBALL}" \
   "https://github.com/oras-project/oras/releases/download/v${ORAS_VER}/${ORAS_TARBALL}"
 curl -fsSL -o "${TMP_ORAS}/oras_checksums.txt" \
   "https://github.com/oras-project/oras/releases/download/v${ORAS_VER}/oras_${ORAS_VER}_checksums.txt"
-(cd "$TMP_ORAS" && grep -F "${ORAS_TARBALL}" oras_checksums.txt | sha256sum -c -)
+(cd "$TMP_ORAS" && awk -v f="$ORAS_TARBALL" '$2 == f' oras_checksums.txt | sha256sum -c -)
 tar -xzf "${TMP_ORAS}/${ORAS_TARBALL}" -C "$TMP_ORAS" oras
 install -m 0755 -o root -g root "${TMP_ORAS}/oras" /usr/local/bin/oras
 rm -rf "$TMP_ORAS"
@@ -73,7 +94,7 @@ id -u multipaz-tools >/dev/null 2>&1 || \
   useradd --system --no-create-home --home-dir /var/lib/multipaz-tools --shell /usr/sbin/nologin multipaz-tools
 
 install -d -m 0755 -o root -g root /opt/multipaz-tools /opt/multipaz-tools/bin /opt/multipaz-tools/releases
-install -d -m 0700 -o root -g root /opt/multipaz-tools/state
+install -d -m 0700 -o root -g root /opt/multipaz-tools/state /opt/multipaz-tools/state/home
 install -d -m 0750 -o multipaz-tools -g multipaz-tools /var/lib/multipaz-tools
 install -d -m 0700 -o multipaz-tools -g multipaz-tools /var/lib/multipaz-tools/data
 install -d -m 0750 -o root -g multipaz-tools /etc/multipaz-tools
@@ -124,9 +145,11 @@ systemctl daemon-reload
 /opt/multipaz-tools/bin/update-multipaz-tools.sh
 systemctl enable multipaz-tools.service
 
-# 3. Verify health endpoint and preserved Reader Root CA fingerprints:
+# 3. Verify health endpoint, preserved Reader Root CA fingerprints, and systemd updater:
 curl -s http://127.0.0.1:8012/healthz | jq .
 curl -s http://127.0.0.1:8012/api/verifier/reader-roots | jq '.[].sha256Fingerprint'
+systemctl start multipaz-tools-updater.service
+journalctl -u multipaz-tools-updater.service -n 10 --no-pager
 
 # 4. Enable automatic polling every 3 minutes:
 systemctl enable --now multipaz-tools-updater.timer
