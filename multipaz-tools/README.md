@@ -8,6 +8,7 @@ This directory uses a split-project layout to support both modern frontend devel
 
 - **[`web/`](web/)**: A Kotlin Multiplatform (Kotlin/JS) project that compiles the React Single Page Application (SPA).
 - **[`server/`](server/)**: A Kotlin JVM Ktor server project that serves the compiled React assets statically. It outputs a production-ready FatJar embedding the entire application.
+- **[`deploy/`](deploy/)**: Systemd units, environment template, and pull-based updater script for automated deployments to `tools.multipaz.org`.
 
 ---
 
@@ -53,11 +54,15 @@ java -jar multipaz-tools/server/build/libs/server-all.jar
 ```
 
 ### Configuration
-By default, the server runs on port `8012`. You can override the port by setting the `PORT` environment variable:
+By default, the server binds to `0.0.0.0` on port `8012`. You can override these using the `HOST` and `PORT` environment variables:
 
 ```bash
-PORT=8080 java -jar multipaz-tools/server/build/libs/server-all.jar
+HOST=127.0.0.1 PORT=8080 java -jar multipaz-tools/server/build/libs/server-all.jar
 ```
+
+`GET /healthz` returns `200 OK` JSON (`status`, `version`, `gitSha`, `builtAt`) with `Cache-Control: no-store` for readiness probing and deployment verification.
+
+For automated CI verification, GHCR publishing, and `systemd` deployment on `tools.multipaz.org`, see [`deploy/README.md`](deploy/README.md).
 
 #### Built-in Verifier Trusted Issuers
 

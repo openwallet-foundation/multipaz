@@ -1,0 +1,36 @@
+[Unit]
+Description=Multipaz Developer Tools (tools.multipaz.org)
+Documentation=https://github.com/openwallet-foundation/multipaz/tree/main/multipaz-tools
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=multipaz-tools
+Group=multipaz-tools
+WorkingDirectory=/var/lib/multipaz-tools
+EnvironmentFile=-/etc/multipaz-tools/env
+ExecStart=/usr/bin/java -Xmx512m -XX:+ExitOnOutOfMemoryError -jar /opt/multipaz-tools/current/server-all.jar
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+UMask=0077
+
+# Process & filesystem hardening (JVM JIT requires executable mappings, so MemoryDenyWriteExecute stays unset)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/multipaz-tools/data
+ReadOnlyPaths=/opt/multipaz-tools /etc/multipaz-tools
+
+[Install]
+WantedBy=multi-user.target

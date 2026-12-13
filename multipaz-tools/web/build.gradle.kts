@@ -25,6 +25,15 @@ kotlin {
                         )
                     )
                 }
+                testTask {
+                    useKarma {
+                        if (System.getenv("CI") == "true") {
+                            useChromeHeadlessNoSandbox()
+                        } else {
+                            useChromeHeadless()
+                        }
+                    }
+                }
             }
             binaries.executable()
         }

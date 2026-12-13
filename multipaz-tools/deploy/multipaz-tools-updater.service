@@ -1,0 +1,22 @@
+[Unit]
+Description=Update and verify multipaz-tools Fat-JAR from GHCR
+Documentation=https://github.com/openwallet-foundation/multipaz/tree/main/multipaz-tools/deploy
+Wants=network-online.target
+After=network-online.target
+# Optional failure alerting: create a notify@.service template and uncomment:
+# OnFailure=notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/multipaz-tools/bin/update-multipaz-tools.sh
+TimeoutStartSec=180
+Nice=10
+IOSchedulingClass=idle
+
+# Compatible systemd hardening
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true

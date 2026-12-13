@@ -71,7 +71,8 @@ private val SecurityHeaders = createApplicationPlugin("SecurityHeaders") {
         call.response.headers.append("Referrer-Policy", "no-referrer")
         call.response.headers.append("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         val requestPath = call.request.path()
-        if (requestPath.startsWith("/api/annex-a/") ||
+        if (requestPath == "/healthz" ||
+            requestPath.startsWith("/api/annex-a/") ||
             requestPath.startsWith("/api/openid4vp/") ||
             requestPath == "/api/verifier/certify-keys" ||
             requestPath == "/api/verifier/revocation-fetch"
@@ -81,7 +82,8 @@ private val SecurityHeaders = createApplicationPlugin("SecurityHeaders") {
         } else if (
             requestPath == "/api/verifier/trusted-issuers" ||
             requestPath == "/api/verifier/reader-roots" ||
-            requestPath.startsWith("/verifier/reader-root/")
+            requestPath.startsWith("/verifier/reader-root/") ||
+            (!requestPath.startsWith("/api/") && !requestPath.startsWith("/s/"))
         ) {
             call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
         }
@@ -600,6 +602,7 @@ internal fun Application.configureToolsRouting(
     enableSpaStatic: Boolean = true,
     trustedIssuersService: TrustedIssuersService? = null,
     revocationProxyService: RevocationProxyService = RevocationProxyService(),
+    buildInfo: BuildInfo = BuildInfo.load(),
 ) {
     if (pluginOrNull(CallLogging) == null) {
         install(CallLogging)
@@ -608,6 +611,21 @@ internal fun Application.configureToolsRouting(
         install(SecurityHeaders)
     }
     routing {
+        get("/healthz") {
+            call.respondText(
+                Json.encodeToString(
+                    HealthResponse.serializer(),
+                    HealthResponse(
+                        status = "ok",
+                        version = buildInfo.version,
+                        gitSha = buildInfo.gitSha,
+                        builtAt = buildInfo.builtAt,
+                    ),
+                ),
+                ContentType.Application.Json,
+                HttpStatusCode.OK,
+            )
+        }
         configureShortLinkEndpoints(store = store, trustedProxies = trustedProxies)
         configureReaderCaEndpoints(readerCaService = readerCaService, trustedProxies = trustedProxies)
         configureAnnexARelayEndpoints(annexARelayService = annexARelayService, trustedProxies = trustedProxies)
@@ -629,11 +647,26 @@ internal fun Application.configureToolsRouting(
     }
 }
 
+internal fun parseBindHost(rawHost: String?): String =
+    rawHost?.trim()?.takeIf { it.isNotEmpty() } ?: "0.0.0.0"
+
+internal fun parseBindPort(rawPort: String?): Int {
+    val trimmed = rawPort?.trim()?.takeIf { it.isNotEmpty() } ?: return 8012
+    val parsed = trimmed.toIntOrNull()
+        ?: throw IllegalArgumentException("Invalid PORT value '$trimmed': expected integer in 1..65535")
+    require(parsed in 1..65535) {
+        "Invalid PORT value '$trimmed': must be in 1..65535"
+    }
+    return parsed
+}
+
 object Main {
     @JvmStatic
     fun main(args: Array<String>) {
-        val port = System.getenv("PORT")?.toInt() ?: 8012
-        println("Starting multipaz-tools server on port $port...")
+        val host = parseBindHost(System.getenv("HOST"))
+        val port = parseBindPort(System.getenv("PORT"))
+        val buildInfo = BuildInfo.load()
+        println("Starting multipaz-tools server (${buildInfo.version}, sha=${buildInfo.gitSha}) on $host:$port...")
         val (store, readerCaService, trustedIssuersService) = runBlocking {
             Triple(
                 ShortLinkStore.createDefault(),
@@ -645,7 +678,7 @@ object Main {
         val openId4VpRelayService = OpenId4VpRelayService()
         val revocationProxyService = RevocationProxyService()
 
-        val server = embeddedServer(Netty, port = port, host = "0.0.0.0") {
+        val server = embeddedServer(Netty, port = port, host = host) {
             configureToolsRouting(
                 store = store,
                 readerCaService = readerCaService,
@@ -653,6 +686,7 @@ object Main {
                 openId4VpRelayService = openId4VpRelayService,
                 trustedIssuersService = trustedIssuersService,
                 revocationProxyService = revocationProxyService,
+                buildInfo = buildInfo,
             )
         }
         server.start(wait = true)

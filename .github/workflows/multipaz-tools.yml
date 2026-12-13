@@ -1,0 +1,331 @@
+name: Multipaz Tools CI & Publish
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: multipaz-tools-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify_and_build:
+    name: Verify, Build, and Smoke-Test multipaz-tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run JVM unit tests
+        run: ./gradlew :multipaz-tools:server:test :multipaz:jvmTest
+
+      - name: Run Kotlin/JS browser unit tests
+        run: ./gradlew :multipaz-tools:web:jsBrowserTest -Pdisable.web.targets=false
+
+      - name: Build production Fat-JAR
+        run: |
+          set -euo pipefail
+          BUILD_TIMESTAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "BUILD_TIMESTAMP=$BUILD_TIMESTAMP" >> "$GITHUB_ENV"
+          ./gradlew :multipaz-tools:server:buildFatJar -Pdisable.web.targets=false
+
+      - name: Smoke-test production Fat-JAR
+        env:
+          HOST: 127.0.0.1
+          PORT: "18012"
+        run: |
+          set -euo pipefail
+          JAR_PATH="${GITHUB_WORKSPACE}/multipaz-tools/server/build/libs/server-all.jar"
+          test -f "$JAR_PATH"
+
+          JAR_CONTENTS="$(jar tf "$JAR_PATH")"
+          for required in "static/index.html" "static/multipaz-tools.js" "build-info.properties"; do
+            if ! grep -Fxq "$required" <<<"$JAR_CONTENTS"; then
+              echo "::error::Missing $required inside $JAR_PATH"
+              exit 1
+            fi
+          done
+
+          SMOKE_DIR="$(mktemp -d)"
+          SERVER_PID=""
+          cleanup() {
+            if [ -n "$SERVER_PID" ]; then
+              kill "$SERVER_PID" 2>/dev/null || true
+              wait "$SERVER_PID" 2>/dev/null || true
+            fi
+            rm -rf "$SMOKE_DIR"
+          }
+          trap cleanup EXIT
+
+          (
+            cd "$SMOKE_DIR"
+            exec java -Xmx512m -jar "$JAR_PATH"
+          ) >"$SMOKE_DIR/server.log" 2>&1 &
+          SERVER_PID=$!
+
+          READY=0
+          for _ in $(seq 1 40); do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "::error::multipaz-tools server exited prematurely during smoke test"
+              cat "$SMOKE_DIR/server.log"
+              exit 1
+            fi
+            if curl -fsS "http://${HOST}:${PORT}/healthz" >"$SMOKE_DIR/health.body" 2>/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 0.5
+          done
+
+          if [ "$READY" -ne 1 ]; then
+            echo "::error::Timed out waiting for /healthz"
+            cat "$SMOKE_DIR/server.log"
+            exit 1
+          fi
+
+          check_endpoint() {
+            local method="$1"
+            local path="$2"
+            local expected_code="$3"
+            local body="${4:-}"
+            local code
+            if [ -n "$body" ]; then
+              code="$(curl -sS -X "$method" \
+                -H "Content-Type: application/json" \
+                -d "$body" \
+                -D "$SMOKE_DIR/resp.headers" \
+                -o "$SMOKE_DIR/resp.body" \
+                -w '%{http_code}' \
+                "http://${HOST}:${PORT}${path}")"
+            else
+              code="$(curl -sS -X "$method" \
+                -D "$SMOKE_DIR/resp.headers" \
+                -o "$SMOKE_DIR/resp.body" \
+                -w '%{http_code}' \
+                "http://${HOST}:${PORT}${path}")"
+            fi
+            if [ "$code" != "$expected_code" ]; then
+              echo "::error::$method $path returned HTTP $code (expected $expected_code)"
+              cat "$SMOKE_DIR/resp.headers"
+              cat "$SMOKE_DIR/resp.body"
+              exit 1
+            fi
+            tr -d '\r' < "$SMOKE_DIR/resp.headers" > "$SMOKE_DIR/resp.headers.norm"
+          }
+
+          check_endpoint GET /healthz 200
+          jq -e --arg sha "$GITHUB_SHA" \
+            '.status == "ok" and .gitSha == $sha and (.version | length > 0) and (.builtAt | length > 0)' \
+            "$SMOKE_DIR/resp.body" >/dev/null
+          grep -qi '^cache-control:.*no-store' "$SMOKE_DIR/resp.headers.norm"
+
+          check_endpoint GET / 200
+          grep -Fq '<title>Multipaz Developer Tools</title>' "$SMOKE_DIR/resp.body"
+          grep -qi '^content-security-policy:' "$SMOKE_DIR/resp.headers.norm"
+          grep -qi '^x-content-type-options:[[:space:]]*nosniff' "$SMOKE_DIR/resp.headers.norm"
+          grep -qi '^x-frame-options:[[:space:]]*DENY' "$SMOKE_DIR/resp.headers.norm"
+          grep -qi '^cache-control:.*no-cache' "$SMOKE_DIR/resp.headers.norm"
+
+          check_endpoint GET /multipaz-tools.js 200
+          JS_SIZE="$(wc -c < "$SMOKE_DIR/resp.body")"
+          test "$JS_SIZE" -gt 1000
+          grep -qi '^cache-control:.*no-cache' "$SMOKE_DIR/resp.headers.norm"
+
+          check_endpoint GET /api/verifier/reader-roots 200
+          jq -e '(map(.id) | sort) == ["mldsa65", "p384", "pqt"]' "$SMOKE_DIR/resp.body" >/dev/null
+
+          check_endpoint GET /api/verifier/trusted-issuers 200
+          jq -e '(.trusted_issuers | type) == "array" and (.trusted_issuers | length) >= 1' \
+            "$SMOKE_DIR/resp.body" >/dev/null
+
+          check_endpoint POST /api/shorten 200 '{"path":"/cbor"}'
+          SHORT_CODE="$(jq -er '.shortCode' "$SMOKE_DIR/resp.body")"
+
+          check_endpoint GET "/s/${SHORT_CODE}" 302
+          grep -qi '^location:[[:space:]]*/cbor$' "$SMOKE_DIR/resp.headers.norm"
+
+          kill "$SERVER_PID"
+          wait "$SERVER_PID" 2>/dev/null || true
+          SERVER_PID=""
+          echo "Fat-JAR smoke test passed."
+
+      - name: Stage Fat-JAR and metadata for publish
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp multipaz-tools/server/build/libs/server-all.jar dist/server-all.jar
+          (
+            cd dist
+            sha256sum server-all.jar > server-all.jar.sha256
+          )
+          JAR_SHA256="$(awk '{print $1}' dist/server-all.jar.sha256)"
+          BUILD_INFO="$(unzip -p dist/server-all.jar build-info.properties)"
+          APP_VERSION="$(printf '%s\n' "$BUILD_INFO" | awk -F= '$1 == "version" { print substr($0, index($0, "=") + 1) }')"
+          BUILT_AT="$(printf '%s\n' "$BUILD_INFO" | awk -F= '$1 == "builtAt" { print substr($0, index($0, "=") + 1) }')"
+          test -n "$APP_VERSION"
+          test -n "$BUILT_AT"
+          SHORT_SHA="${GITHUB_SHA:0:8}"
+
+          jq -n \
+            --arg gitSha "$GITHUB_SHA" \
+            --arg shortSha "$SHORT_SHA" \
+            --arg version "$APP_VERSION" \
+            --arg builtAt "$BUILT_AT" \
+            --arg jarSha256 "$JAR_SHA256" \
+            --arg workflowRunId "$GITHUB_RUN_ID" \
+            --arg workflowRunUrl "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            '{
+              gitSha: $gitSha,
+              shortSha: $shortSha,
+              version: $version,
+              builtAt: $builtAt,
+              jarSha256: $jarSha256,
+              workflowRunId: $workflowRunId,
+              workflowRunUrl: $workflowRunUrl
+            }' > dist/metadata.json
+
+      - name: Upload staged artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: multipaz-tools-dist
+          path: dist
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Attest and Publish multipaz-tools to GHCR
+    needs: verify_and_build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out repository history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Download staged artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: multipaz-tools-dist
+          path: dist
+
+      - name: Verify staged artifact checksum and commit metadata
+        run: |
+          set -euo pipefail
+          (
+            cd dist
+            sha256sum -c server-all.jar.sha256
+          )
+          META_SHA="$(jq -r '.gitSha' dist/metadata.json)"
+          test "$META_SHA" = "$GITHUB_SHA"
+
+      - name: Attest Fat-JAR build provenance
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/server-all.jar
+
+      - name: Self-verify provenance bundle offline/unauthenticated
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          test -f "$BUNDLE_PATH"
+          cp "$BUNDLE_PATH" dist/server-all.jar.sigstore.json
+          VERIFY_JSON="$(GH_TOKEN="" GITHUB_TOKEN="" gh attestation verify dist/server-all.jar \
+            --bundle dist/server-all.jar.sigstore.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/multipaz-tools.yml" \
+            --source-ref "refs/heads/main" \
+            --source-digest "$GITHUB_SHA" \
+            --deny-self-hosted-runners \
+            --format json)"
+          VERIFIED_TS="$(jq -er '.[0].verificationResult.verifiedTimestamps[0].timestamp' <<<"$VERIFY_JSON")"
+          VERIFIED_EPOCH="$(date -u -d "$VERIFIED_TS" +%s)"
+          [[ "$VERIFIED_EPOCH" =~ ^[0-9]+$ ]]
+          echo "Verified provenance timestamp: ${VERIFIED_TS} (epoch ${VERIFIED_EPOCH})"
+
+      - name: Set up ORAS CLI
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: "1.4.0"
+
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Push OCI artifact to GHCR
+        run: |
+          set -euo pipefail
+          REPO_LOWER="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          OCI_REPO="ghcr.io/${REPO_LOWER}/multipaz-tools"
+          SHORT_SHA="${GITHUB_SHA:0:8}"
+          APP_VERSION="$(jq -r '.version' dist/metadata.json)"
+          BUILT_AT="$(jq -r '.builtAt' dist/metadata.json)"
+
+          CURRENT_MAIN_REV="$(oras manifest fetch "${OCI_REPO}:main" 2>/dev/null | jq -r '.annotations["org.opencontainers.image.revision"] // empty' || true)"
+          TAGS="sha-${SHORT_SHA}"
+          if [ -n "$CURRENT_MAIN_REV" ] && [[ "$CURRENT_MAIN_REV" =~ ^[0-9a-f]{40}$ ]] && [ "$CURRENT_MAIN_REV" != "$GITHUB_SHA" ] \
+            && git cat-file -e "${CURRENT_MAIN_REV}^{commit}" 2>/dev/null \
+            && git merge-base --is-ancestor "$GITHUB_SHA" "$CURRENT_MAIN_REV"; then
+            echo "::notice::GHCR :main already points to newer commit ${CURRENT_MAIN_REV}; pushing immutable tag sha-${SHORT_SHA} only without rolling back :main"
+          else
+            TAGS="${TAGS},main"
+          fi
+
+          (
+            cd dist
+            oras push \
+              --artifact-type "application/vnd.multipaz.tools.fatjar.v1" \
+              --annotation "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+              --annotation "org.opencontainers.image.revision=${GITHUB_SHA}" \
+              --annotation "org.opencontainers.image.version=${APP_VERSION}" \
+              --annotation "org.opencontainers.image.created=${BUILT_AT}" \
+              "${OCI_REPO}:${TAGS}" \
+              "server-all.jar:application/java-archive" \
+              "metadata.json:application/json" \
+              "server-all.jar.sigstore.json:application/vnd.dev.sigstore.bundle.v0.3+json"
+          )
+
+          DIGEST="$(oras resolve "${OCI_REPO}:sha-${SHORT_SHA}")"
+          {
+            echo "### multipaz-tools OCI Publish"
+            echo ""
+            echo "- **Repository:** \`${OCI_REPO}\`"
+            echo "- **Tags:** \`${TAGS}\`"
+            echo "- **Digest:** \`${DIGEST}\`"
+            echo "- **Version:** \`${APP_VERSION}\`"
+            echo "- **Commit:** \`${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
