@@ -1,0 +1,12 @@
+[Unit]
+Description=Poll GHCR for verified multipaz-tools updates every 3 minutes
+Documentation=https://github.com/openwallet-foundation/multipaz/tree/main/multipaz-tools/deploy
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=3min
+RandomizedDelaySec=15s
+Unit=multipaz-tools-updater.service
+
+[Install]
+WantedBy=timers.target
