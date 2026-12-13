@@ -720,6 +720,10 @@ private suspend fun loadMatcher(context: Context): ByteArray {
  * trust store, so credential filtering performed by the matcher (including `readerIdentifiers`
  * AKI matching) is advisory pre-filtering for picker UI selection; full signature, chain, and
  * reader trust verification is enforced when processing the request in the wallet activity.
+ * OpenID4VP request-level parameter and response-encryption validation (such as `response_mode`,
+ * `client_metadata.jwks`, and `encrypted_response_enc_values_supported`) is also intentionally
+ * deferred to the wallet activity (`AuthorizationRequest` / `OpenID4VP`) so verifiers receive
+ * actionable error messages instead of silent non-matches in Credential Manager.
  *
  * TODO: Update the native WASM matcher (`matcher/Request.cpp`) to enforce `EncryptionParameters`
  *   `matchSameDocuments` constraints during picker matching (currently enforced during full request

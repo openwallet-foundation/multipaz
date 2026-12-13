@@ -3,11 +3,15 @@ package org.multipaz.presentment
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -31,6 +35,12 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
+import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
+import org.multipaz.crypto.EcPublicKeyOkp
+import org.multipaz.crypto.HybridKemPublicKey
+import org.multipaz.crypto.MlKemPublicKey
+import org.multipaz.crypto.PrivateKey
+import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509CertChain
@@ -65,7 +75,10 @@ import org.multipaz.document.setAndroidCredmanNoClaimsRequestedText
 import org.multipaz.document.setAndroidCredmanOmitClaims
 import org.multipaz.mdoc.request.buildDeviceRequestFromDcql
 import org.multipaz.openid.OpenID4VP
+import org.multipaz.openid.OpenID4VPClientMetadata
+import org.multipaz.openid.OpenID4VPVpFormatsSupported
 import org.multipaz.util.Logger
+import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
 import org.multipaz.verification.VerifierIdentity
@@ -103,13 +116,16 @@ class MatcherTest {
 
     suspend fun testMatcherDcql(
         signRequest: Boolean,
-        encryptionKey: EcPrivateKey?,
+        encryptionKey: PrivateKey?,
         harnessInitializer: suspend (harness: DocumentStoreTestHarness) -> Unit,
         dcql: String,
         readerAuthKeyProvider: ((harness: DocumentStoreTestHarness) -> AsymmetricKey.X509Certified?)? = null,
         multisign: Boolean = false,
         jsonTransactionData: List<String> = emptyList(),
         transformRequestData: (requestData: JsonObject) -> JsonObject = { it },
+        responseEncryptionKey: PublicKey? = encryptionKey?.publicKey,
+        responseEncryptionAlg: Algorithm? = null,
+        clientMetadata: OpenID4VPClientMetadata? = null,
     ): String {
         return testMatcherDcql(
             signRequest = signRequest,
@@ -119,19 +135,25 @@ class MatcherTest {
             readerAuthKeyProvider = readerAuthKeyProvider,
             multisign = multisign,
             jsonTransactionData = jsonTransactionData,
-            transformRequestData = transformRequestData
+            transformRequestData = transformRequestData,
+            responseEncryptionKey = responseEncryptionKey,
+            responseEncryptionAlg = responseEncryptionAlg,
+            clientMetadata = clientMetadata,
         )
     }
 
     suspend fun testMatcherDcql(
         signRequest: Boolean,
-        encryptionKey: EcPrivateKey?,
+        encryptionKey: PrivateKey?,
         harnessInitializer: suspend (harness: DocumentStoreTestHarness) -> Unit,
         dcqlProvider: (harness: DocumentStoreTestHarness) -> String,
         readerAuthKeyProvider: ((harness: DocumentStoreTestHarness) -> AsymmetricKey.X509Certified?)? = null,
         multisign: Boolean = false,
         jsonTransactionData: List<String> = emptyList(),
         transformRequestData: (requestData: JsonObject) -> JsonObject = { it },
+        responseEncryptionKey: PublicKey? = encryptionKey?.publicKey,
+        responseEncryptionAlg: Algorithm? = null,
+        clientMetadata: OpenID4VPClientMetadata? = null,
     ): String {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
@@ -164,7 +186,7 @@ class MatcherTest {
         val requestData = OpenID4VP.generateRequest(
             origin = ORIGIN,
             nonce = nonce,
-            responseEncryptionKey = encryptionKey?.publicKey,
+            responseEncryptionKey = responseEncryptionKey,
             verifierIdentities = buildList {
                 readerAuthKey?.let { add(VerifierIdentity(it, CLIENT_ID)) }
                 if (multisign) {
@@ -174,7 +196,9 @@ class MatcherTest {
             responseMode = OpenID4VP.ResponseMode.DC_API,
             responseUri = null,
             dcqlQuery = Json.decodeFromString(JsonObject.serializer(), dcql),
-            jsonTransactionData = jsonTransactionData
+            jsonTransactionData = jsonTransactionData,
+            clientMetadata = clientMetadata,
+            responseEncryptionAlg = responseEncryptionAlg,
         )
         val protocolName = if (multisign) {
             "openid4vp-v1-multisigned"
@@ -7019,5 +7043,261 @@ class MatcherTest {
         harness.initialize()
         val matched = runWithIssuerIds(listOf(ByteString(harness.iacaCert.subjectKeyIdentifier!!)))
         Assert.assertTrue(matched.contains("__mDL__"))
+    }
+
+    private fun patchClientMetadata(
+        requestData: JsonObject,
+        transform: (MutableMap<String, JsonElement>) -> Unit,
+    ): JsonObject {
+        val oldMeta = requestData["client_metadata"]?.jsonObject ?: buildJsonObject {}
+        val metaMap = oldMeta.toMutableMap()
+        transform(metaMap)
+        return buildJsonObject {
+            requestData.forEach { (k, v) ->
+                if (k == "client_metadata") {
+                    put("client_metadata", JsonObject(metaMap))
+                } else {
+                    put(k, v)
+                }
+            }
+        }
+    }
+
+    private suspend fun samplePublicKeyForResponseAlg(alg: Algorithm): PublicKey = when (alg) {
+        Algorithm.ECDH_ES, Algorithm.HPKE_0, Algorithm.HPKE_7, Algorithm.HPKE_0_KE, Algorithm.HPKE_7_KE ->
+            Crypto.createEcPrivateKey(EcCurve.P256).publicKey
+        Algorithm.HPKE_1, Algorithm.HPKE_1_KE ->
+            Crypto.createEcPrivateKey(EcCurve.P384).publicKey
+        Algorithm.HPKE_2, Algorithm.HPKE_2_KE ->
+            Crypto.createEcPrivateKey(EcCurve.P521).publicKey
+        Algorithm.HPKE_3, Algorithm.HPKE_4, Algorithm.HPKE_3_KE ->
+            EcPublicKeyOkp(EcCurve.X25519, ByteArray(32) { (it + 1).toByte() })
+        Algorithm.HPKE_5, Algorithm.HPKE_6, Algorithm.HPKE_5_KE ->
+            EcPublicKeyOkp(EcCurve.X448, ByteArray(56) { (it + 1).toByte() })
+        Algorithm.HPKE_8, Algorithm.HPKE_8_KE -> {
+            val trad = (Crypto.createEcPrivateKey(EcCurve.P256).publicKey as EcPublicKeyDoubleCoordinate)
+                .asUncompressedPointEncoding
+            HybridKemPublicKey(Algorithm.MLKEM768_P256, ByteString(ByteArray(1184) { 1 } + trad))
+        }
+        Algorithm.HPKE_9, Algorithm.HPKE_9_KE ->
+            HybridKemPublicKey(
+                Algorithm.MLKEM768_X25519,
+                ByteString(ByteArray(1184) { 1 } + ByteArray(32) { 2 })
+            )
+        Algorithm.HPKE_10, Algorithm.HPKE_10_KE -> {
+            val trad = (Crypto.createEcPrivateKey(EcCurve.P384).publicKey as EcPublicKeyDoubleCoordinate)
+                .asUncompressedPointEncoding
+            HybridKemPublicKey(Algorithm.MLKEM1024_P384, ByteString(ByteArray(1568) { 1 } + trad))
+        }
+        Algorithm.HPKE_12, Algorithm.HPKE_12_KE ->
+            MlKemPublicKey(Algorithm.ML_KEM_768, ByteString(ByteArray(1184) { 3 }))
+        Algorithm.HPKE_13, Algorithm.HPKE_13_KE ->
+            MlKemPublicKey(Algorithm.ML_KEM_1024, ByteString(ByteArray(1568) { 4 }))
+        else -> throw IllegalArgumentException("Unexpected alg $alg")
+    }
+
+    @Test
+    fun testMatcher_OpenID4VP_classicalJoseHpke_allRequestFormats() = runTest {
+        val classicalAlgs = listOf(
+            Algorithm.ECDH_ES,
+            Algorithm.HPKE_0,
+            Algorithm.HPKE_1,
+            Algorithm.HPKE_2,
+            Algorithm.HPKE_3,
+            Algorithm.HPKE_5,
+            Algorithm.HPKE_7,
+            Algorithm.HPKE_1_KE,
+            Algorithm.HPKE_3_KE,
+        )
+        for (alg in classicalAlgs) {
+            val pubKey = samplePublicKeyForResponseAlg(alg)
+            val result = testMatcherDcql(
+                signRequest = true,
+                encryptionKey = null,
+                responseEncryptionKey = pubKey,
+                responseEncryptionAlg = alg,
+                harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+                dcql = mdlDcqlString,
+            )
+            Assert.assertTrue(
+                "Expected __mDL__ match for ${alg.joseAlgorithmIdentifier}, got:\n$result",
+                result.contains("__mDL__")
+            )
+        }
+
+        // Verify HPKE-1 across unsigned, signed, and multisigned protocols
+        val hpke1Pub = samplePublicKeyForResponseAlg(Algorithm.HPKE_1)
+        for ((sign, multi) in listOf(false to false, true to false, true to true)) {
+            val result = testMatcherDcql(
+                signRequest = sign,
+                multisign = multi,
+                encryptionKey = null,
+                responseEncryptionKey = hpke1Pub,
+                responseEncryptionAlg = Algorithm.HPKE_1,
+                harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+                dcql = mdlDcqlString,
+            )
+            Assert.assertTrue(
+                "Expected __mDL__ match for HPKE-1 (sign=$sign, multisign=$multi), got:\n$result",
+                result.contains("__mDL__")
+            )
+        }
+    }
+
+    @Test
+    fun testMatcher_OpenID4VP_pqAndHybridJoseHpke() = runTest {
+        val pqAlgs = listOf(
+            Algorithm.HPKE_8,
+            Algorithm.HPKE_9,
+            Algorithm.HPKE_10,
+            Algorithm.HPKE_12,
+            Algorithm.HPKE_13,
+            Algorithm.HPKE_8_KE,
+            Algorithm.HPKE_12_KE,
+        )
+        for (alg in pqAlgs) {
+            val pubKey = samplePublicKeyForResponseAlg(alg)
+            val result = testMatcherDcql(
+                signRequest = true,
+                encryptionKey = null,
+                responseEncryptionKey = pubKey,
+                responseEncryptionAlg = alg,
+                harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+                dcql = mdlDcqlString,
+            )
+            Assert.assertTrue(
+                "Expected __mDL__ match for ${alg.joseAlgorithmIdentifier}, got:\n$result",
+                result.contains("__mDL__")
+            )
+        }
+    }
+
+    @Test
+    fun testMatcher_OpenID4VP_defersRequestAndEncryptionValidationToWallet() = runTest {
+        val hpke1Pub = samplePublicKeyForResponseAlg(Algorithm.HPKE_1)
+        val baseHpke1Jwk = OpenID4VPClientMetadata.createEncryptionJwk(hpke1Pub, kid = "hpke1", alg = "HPKE-1")
+
+        suspend fun runUnsignedPatch(
+            mutatePayload: (MutableMap<String, JsonElement>) -> Unit = {},
+            mutateMeta: ((MutableMap<String, JsonElement>) -> Unit)? = null,
+        ): String = testMatcherDcql(
+            signRequest = false,
+            encryptionKey = null,
+            responseEncryptionKey = hpke1Pub,
+            responseEncryptionAlg = Algorithm.HPKE_1,
+            harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+            dcql = mdlDcqlString,
+            transformRequestData = { req ->
+                val patched = if (mutateMeta != null) patchClientMetadata(req, mutateMeta) else req
+                val map = patched.toMutableMap()
+                mutatePayload(map)
+                JsonObject(map)
+            },
+        )
+
+        // 1. Unknown/future encryption algorithm, key_ops, blank kid, and unsupported/empty enc still match
+        val futureAlgJwk = buildJsonObject {
+            baseHpke1Jwk.forEach { (k, v) -> put(k, if (k == "alg") JsonPrimitive("HPKE-99") else v) }
+            put("key_ops", buildJsonArray { add("verify") })
+            put("kid", JsonPrimitive("   "))
+        }
+        val futureAlgMatched = runUnsignedPatch(
+            mutateMeta = { meta ->
+                meta["encrypted_response_enc_values_supported"] = buildJsonArray { add("XC20P") }
+                meta["jwks"] = buildJsonObject { putJsonArray("keys") { add(futureAlgJwk) } }
+            }
+        )
+        Assert.assertTrue(futureAlgMatched.contains("__mDL__"))
+
+        val emptyEncMatched = runUnsignedPatch(
+            mutateMeta = { meta ->
+                meta["encrypted_response_enc_values_supported"] = buildJsonArray {}
+            }
+        )
+        Assert.assertTrue(emptyEncMatched.contains("__mDL__"))
+
+        // 2. Missing jwks on dc_api.jwt and missing/unsupported response_mode / response_type defer to wallet
+        val missingJwksMatched = runUnsignedPatch(
+            mutateMeta = { meta -> meta.remove("jwks") }
+        )
+        Assert.assertTrue(missingJwksMatched.contains("__mDL__"))
+
+        val deferredTopLevelParams = runUnsignedPatch(
+            mutatePayload = { payload ->
+                payload["response_type"] = JsonPrimitive("id_token")
+                payload["response_mode"] = JsonPrimitive("direct_post.jwt")
+                payload["redirect_uri"] = JsonPrimitive("https://verifier.multipaz.org/cb")
+                payload["response_uri"] = JsonPrimitive("https://verifier.multipaz.org/post")
+            },
+            mutateMeta = { meta ->
+                meta["jwks_uri"] = JsonPrimitive("https://verifier.multipaz.org/jwks.json")
+                meta["vp_formats_supported"] = buildJsonObject {}
+            }
+        )
+        Assert.assertTrue(deferredTopLevelParams.contains("__mDL__"))
+
+        // 3. client_id inside multisigned payload is deferred to AuthorizationRequest
+        val multisignedWithClientId = testMatcherDcql(
+            signRequest = true,
+            multisign = true,
+            encryptionKey = null,
+            responseEncryptionKey = hpke1Pub,
+            responseEncryptionAlg = Algorithm.HPKE_1,
+            harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+            dcql = mdlDcqlString,
+            transformRequestData = { req ->
+                val payloadJsonStr = req["payload"]!!.jsonPrimitive.content.fromBase64Url().decodeToString()
+                val payloadObj = Json.decodeFromString(JsonObject.serializer(), payloadJsonStr)
+                val patchedPayload = buildJsonObject {
+                    payloadObj.forEach { (k, v) -> put(k, v) }
+                    put("client_id", "x509_san_dns:verifier.multipaz.org")
+                }
+                buildJsonObject {
+                    req.forEach { (k, v) ->
+                        if (k == "payload") {
+                            put("payload", patchedPayload.toString().encodeToByteArray().toBase64Url())
+                        } else {
+                            put(k, v)
+                        }
+                    }
+                }
+            }
+        )
+        Assert.assertTrue(multisignedWithClientId.contains("__mDL__"))
+
+        // 4. Valid vp_formats_supported continues to filter credential profiles
+        val disjointVpFormats = testMatcherDcql(
+            signRequest = true,
+            encryptionKey = null,
+            responseEncryptionKey = hpke1Pub,
+            responseEncryptionAlg = Algorithm.HPKE_1,
+            harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+            dcql = mdlDcqlString,
+            clientMetadata = OpenID4VPClientMetadata(
+                vpFormatsSupported = OpenID4VPVpFormatsSupported(
+                    msoMdoc = OpenID4VPVpFormatsSupported.MsoMdocFormat(
+                        issuerAuthAlgValues = listOf(-36),
+                    ),
+                ),
+            ),
+        )
+        Assert.assertEquals("", disjointVpFormats)
+
+        val matchingVpFormats = testMatcherDcql(
+            signRequest = true,
+            encryptionKey = null,
+            responseEncryptionKey = hpke1Pub,
+            responseEncryptionAlg = Algorithm.HPKE_1,
+            harnessInitializer = { harness -> harness.provisionStandardDocuments() },
+            dcql = mdlDcqlString,
+            clientMetadata = OpenID4VPClientMetadata(
+                vpFormatsSupported = OpenID4VPVpFormatsSupported(
+                    msoMdoc = OpenID4VPVpFormatsSupported.MsoMdocFormat(
+                        issuerAuthAlgValues = listOf(-7),
+                    ),
+                ),
+            ),
+        )
+        Assert.assertTrue(matchingVpFormats.contains("__mDL__"))
     }
 }
