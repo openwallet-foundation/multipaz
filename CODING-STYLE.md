@@ -330,4 +330,9 @@ with the following changes
     -PupdateGoldens=true --rerun-tasks -Pdisable.web.targets=true
   ```
 
+## Multipaz Developer Tools Documentation (`multipaz-tools`)
+
+* **Keep `/about` Architecture & Server Usage Synchronized:** Whenever a change modifies `multipaz-tools/server` HTTP endpoints, security/CSP headers, browser `IndexedDB` or `localStorage` usage, or major client/server capabilities in `multipaz-tools/web`, audit and update [`AboutArchitectureComponent.kt`](multipaz-tools/web/src/jsMain/kotlin/org/multipaz/tools/frontend/AboutArchitectureComponent.kt) in the same PR so users have complete transparency into local vs. server behavior.
+
+
 

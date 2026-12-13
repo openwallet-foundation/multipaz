@@ -36,6 +36,7 @@ import org.multipaz.tools.frontend.verifier.VerifierColors
 import org.multipaz.tools.frontend.verifier.fetchRelayPollWithRetry
 import org.multipaz.tools.frontend.verifier.validateOpenId4VpScheme
 import org.multipaz.tools.frontend.verifier.waitForRetryOrVisibility
+import org.multipaz.tools.frontend.wallet.WebWalletBridge
 import org.multipaz.verification.VerifierIdentity
 import org.w3c.fetch.Headers
 import org.w3c.fetch.RequestInit
@@ -116,7 +117,21 @@ internal fun createOpenId4VpUriSchemeModalComponent(
     var errorMsg by useState("")
     var copiedUri by useState(false)
     var showQrOnPhone by useState(false)
+    var webWalletEnabled by useState { WebWalletBridge.isWebWalletEnabled() }
     val isPhone = useIsCompactViewport(COMPACT_PHONE_BREAKPOINT_PX)
+
+    useEffectWithCleanup(props.isOpen) {
+        if (props.isOpen) {
+            webWalletEnabled = WebWalletBridge.isWebWalletEnabled()
+        }
+        val unsub = WebWalletBridge.subscribe(
+            onEnabledChanged = { enabled -> webWalletEnabled = enabled },
+            onHandoffUri = {},
+        )
+        onCleanup {
+            unsub()
+        }
+    }
 
     fun appendTrace(line: String) {
         traceLog = (traceLog + line).takeLast(12)
@@ -287,6 +302,23 @@ internal fun createOpenId4VpUriSchemeModalComponent(
                                 gap = 8.px
                             }
                             if (schemeValid) {
+                                if (webWalletEnabled) {
+                                    button {
+                                        css {
+                                            width = 100.pct
+                                            padding = Padding(12.px, 16.px)
+                                            borderRadius = 8.px
+                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.BLUE_500))
+                                            background = Color(VerifierColors.BLUE_600)
+                                            color = Color("#ffffff")
+                                            fontSize = 14.px
+                                            fontWeight = FontWeight.bold
+                                            cursor = Cursor.pointer
+                                        }
+                                        onClick = { WebWalletBridge.handoffUriToWebWallet(launchUri) }
+                                        +"Open in Multipaz Web Wallet →"
+                                    }
+                                }
                                 a {
                                     href = launchUri
                                     css {
@@ -377,6 +409,22 @@ internal fun createOpenId4VpUriSchemeModalComponent(
                         div {
                             css { display = Display.flex; gap = 8.px; flexWrap = FlexWrap.wrap; justifyContent = JustifyContent.center }
                             if (schemeValid) {
+                                if (webWalletEnabled) {
+                                    button {
+                                        css {
+                                            padding = Padding(8.px, 16.px)
+                                            borderRadius = 8.px
+                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.BLUE_500))
+                                            background = Color(VerifierColors.BLUE_600)
+                                            color = Color("#ffffff")
+                                            fontSize = 12.px
+                                            fontWeight = FontWeight.bold
+                                            cursor = Cursor.pointer
+                                        }
+                                        onClick = { WebWalletBridge.handoffUriToWebWallet(launchUri) }
+                                        +"Open in Multipaz Web Wallet →"
+                                    }
+                                }
                                 a {
                                     href = launchUri
                                     css {

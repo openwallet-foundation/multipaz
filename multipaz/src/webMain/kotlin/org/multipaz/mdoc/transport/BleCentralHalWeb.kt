@@ -127,8 +127,9 @@ fun isWebBluetoothAvailable(): Boolean = jsGetNavigatorBluetooth() != null
 /**
  * Web Bluetooth (`navigator.bluetooth`) implementation of [BleCentralHal].
  *
- * Only supports BLE GATT Central client operations ([MdocConnectionMethod.Ble.GattPeripheral] as
- * [MdocRole.MDOC_READER]); Web Bluetooth does not provide BLE L2CAP CoC or GATT Server APIs.
+ * Supports BLE GATT Central client operations ([MdocConnectionMethod.Ble.GattPeripheral] as
+ * [MdocRole.MDOC_READER], and [MdocConnectionMethod.Ble.GattCentral] as [MdocRole.MDOC]);
+ * Web Bluetooth does not provide BLE L2CAP CoC or GATT Server APIs.
  */
 internal class BleCentralHalWeb(
     private val maxWriteSize: Int = DEFAULT_WEB_BLE_MAX_WRITE_SIZE,

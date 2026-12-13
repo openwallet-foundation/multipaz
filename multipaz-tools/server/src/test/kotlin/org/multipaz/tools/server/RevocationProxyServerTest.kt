@@ -150,6 +150,17 @@ class RevocationProxyServerTest {
             setBody(oversized)
         }
         assertEquals(HttpStatusCode.PayloadTooLarge, tooLargeResp.status)
+
+        // CORS-simple Content-Type (text/plain) and missing Content-Type must fail with 415
+        val textPlainResp = client.post("/api/verifier/revocation-fetch") {
+            contentType(ContentType.Text.Plain)
+            setBody("""{"url":"https://public.example.com/crl"}""")
+        }
+        assertEquals(HttpStatusCode.UnsupportedMediaType, textPlainResp.status)
+        val noContentTypeResp = client.post("/api/verifier/revocation-fetch") {
+            setBody("""{"url":"https://public.example.com/crl"}""")
+        }
+        assertEquals(HttpStatusCode.UnsupportedMediaType, noContentTypeResp.status)
     }
 
     @Test

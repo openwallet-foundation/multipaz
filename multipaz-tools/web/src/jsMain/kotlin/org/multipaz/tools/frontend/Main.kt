@@ -24,6 +24,7 @@ import web.cssom.*
 import web.dom.Element
 import org.multipaz.tools.frontend.verifier.Iso180135VerifierComponent
 import org.multipaz.tools.frontend.verifier.openid4vp.OpenId4VpVerifierComponent
+import org.multipaz.tools.frontend.wallet.WebWalletComponent
 import org.multipaz.util.Platform
 
 val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -34,6 +35,8 @@ private val SENSITIVE_SHORTLINK_ROUTES = setOf(
     "/p12",
     "/key-decoder",
     "/keydecoder",
+    "/wallet",
+    "/web-wallet",
 )
 
 private fun isSensitiveShortLinkRoute(pathname: String): Boolean {
@@ -62,6 +65,7 @@ fun pathToTab(path: String): String {
         "/annexC" -> "annex-c-parse"
         "/verifier" -> "iso18013-5-verifier"
         "/verifier-openid4vp", "/openid4vp-verifier" -> "openid4vp-verifier"
+        "/wallet", "/web-wallet" -> "web-wallet"
         "/msoNamespaces" -> "mso-namespaces-view"
         "/sdjwt" -> "sd-jwt-inspect"
         "/compress" -> "compress"
@@ -99,6 +103,7 @@ fun tabToPath(tab: String): String {
         "annex-c-parse" -> "/iso18013-7-annex-c"
         "iso18013-5-verifier" -> "/verifier"
         "openid4vp-verifier" -> "/verifier-openid4vp"
+        "web-wallet" -> "/wallet"
         "mso-namespaces-view" -> "/msoNamespaces"
         "sd-jwt-inspect" -> "/sdjwt"
         "compress" -> "/compress"
@@ -134,6 +139,7 @@ private val TOOL_CATEGORIES = listOf(
     ToolCategory("identity", "ISO mdoc & SD-JWT", listOf(
         "iso18013-5-verifier" to "ISO 18013-5 Verifier",
         "openid4vp-verifier" to "OpenID4VP Verifier",
+        "web-wallet" to "Web Wallet",
         "mdoc-view" to "ISO mdoc DeviceResponse Parser",
         "device-request-parse" to "ISO mdoc DeviceRequest Parser",
         "annex-c-parse" to "ISO 18013-7 Annex C Parser",
@@ -602,6 +608,7 @@ val App = FC {
             when (activeTab) {
                 "iso18013-5-verifier" -> Iso180135VerifierComponent { key = "iso18013-5-verifier" }
                 "openid4vp-verifier" -> OpenId4VpVerifierComponent { key = "openid4vp-verifier" }
+                "web-wallet" -> WebWalletComponent { key = "web-wallet" }
                 "cbor-decode" -> CborDecoderComponent { key = "cbor-decode" }
                 "cdn-decode" -> CdnDecoderComponent { key = "cdn-decode" }
                 "mdoc-view" -> MdocViewerComponent { key = "mdoc-view" }

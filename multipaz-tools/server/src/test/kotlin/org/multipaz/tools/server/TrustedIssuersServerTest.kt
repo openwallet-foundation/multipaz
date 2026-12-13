@@ -21,6 +21,7 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.HybridPublicKey
 import org.multipaz.crypto.MlDsaPublicKey
 import org.multipaz.crypto.X500Name
@@ -106,7 +107,7 @@ class TrustedIssuersServerTest {
             defaultFilePath = "/nonexistent/trusted_issuers.json",
         )
         val entries = service.getEntries()
-        assertEquals(5, entries.size)
+        assertEquals(6, entries.size)
 
         val expectedEntries = listOf(
             Triple("issuer.multipaz.org", false, "f7f8607f915d7edfbb55bb88d135a95c055ba30e"),
@@ -114,6 +115,7 @@ class TrustedIssuersServerTest {
             Triple("OWF Multipaz TestApp Issuer", true, "ab651be056c29053f1dd7f6ce487be68de60c9f5"),
             Triple("OWF Multipaz TestApp Issuer (PQ)", true, "d5d4d51ff36aaa00a67a37b712f458b3d6e2f9e7"),
             Triple("OWF Multipaz TestApp Issuer (PQ/T)", true, "3af41c45b30d4b074b629f7489d81ff0a8ede63f"),
+            Triple("Multipaz Tools IACA", true, "de6d33d42a80339c5159983120b5ba0c66a72797"),
         )
         val trustEntries = entries.mapIndexed { idx, entry ->
             val (expectedName, expectedTestOnly, expectedSki) = expectedEntries[idx]
@@ -122,14 +124,22 @@ class TrustedIssuersServerTest {
             assertNotNull(entry.certificate)
             val parsedCert = X509Cert.fromPem(entry.certificate!!)
             assertEquals(expectedSki, parsedCert.subjectKeyIdentifier?.toHex())
-            if (expectedName == "OWF Multipaz TestApp Issuer (PQ)") {
-                val pub = parsedCert.publicKey as? MlDsaPublicKey
-                assertNotNull(pub)
-                assertEquals(Algorithm.ML_DSA_65, pub.algorithm)
-            } else if (expectedName == "OWF Multipaz TestApp Issuer (PQ/T)") {
-                val pub = parsedCert.publicKey as? HybridPublicKey
-                assertNotNull(pub)
-                assertEquals(Algorithm.ML_DSA_65_ES384, pub.algorithm)
+            when (expectedName) {
+                "OWF Multipaz TestApp Issuer (PQ)" -> {
+                    val pub = parsedCert.publicKey as? MlDsaPublicKey
+                    assertNotNull(pub)
+                    assertEquals(Algorithm.ML_DSA_65, pub.algorithm)
+                }
+                "OWF Multipaz TestApp Issuer (PQ/T)" -> {
+                    val pub = parsedCert.publicKey as? HybridPublicKey
+                    assertNotNull(pub)
+                    assertEquals(Algorithm.ML_DSA_65_ES384, pub.algorithm)
+                }
+                "Multipaz Tools IACA" -> {
+                    val pub = parsedCert.publicKey as? EcPublicKey
+                    assertNotNull(pub)
+                    assertEquals(EcCurve.P384, pub.curve)
+                }
             }
             TrustEntryX509Cert(
                 identifier = "builtin-$idx",
@@ -150,7 +160,7 @@ class TrustedIssuersServerTest {
         assertEquals(HttpStatusCode.OK, resp.status)
         assertEquals("no-cache", resp.headers[HttpHeaders.CacheControl])
         val body = Json.decodeFromString(TrustedIssuersResponse.serializer(), resp.bodyAsText())
-        assertEquals(5, body.trustedIssuers.size)
+        assertEquals(6, body.trustedIssuers.size)
         expectedEntries.forEachIndexed { idx, (expectedName, expectedTestOnly, _) ->
             assertEquals(expectedName, body.trustedIssuers[idx].displayName)
             assertEquals(expectedTestOnly, body.trustedIssuers[idx].testOnly)

@@ -19,6 +19,9 @@ class MainRouteTest {
         assertEquals("openid4vp-verifier", pathToTab("/verifier-openid4vp"))
         assertEquals("openid4vp-verifier", pathToTab("/openid4vp-verifier"))
         assertEquals("/verifier-openid4vp", tabToPath("openid4vp-verifier"))
+        assertEquals("web-wallet", pathToTab("/wallet"))
+        assertEquals("web-wallet", pathToTab("/web-wallet"))
+        assertEquals("/wallet", tabToPath("web-wallet"))
         assertEquals("pkcs12-decode", pathToTab("/pkcs12"))
         assertEquals("cbor-decode", pathToTab("/nonexistent-route"))
     }

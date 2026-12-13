@@ -30,6 +30,10 @@ You should also be familiar with the project's [README.md](README.md) and [CODIN
 *   **Tech:** Kotlin JVM.
 *   **Rule:** Command-line tool used for certificate generation, format debugging, and other utilities.
 
+### Developer Tools Web App (`multipaz-tools/`)
+*   **Tech:** Kotlin/JS + React frontend (`multipaz-tools/web/`) and Ktor JVM server (`multipaz-tools/server/`).
+*   **Rule:** Whenever `multipaz-tools` server endpoints, Content-Security-Policy headers, browser storage (`IndexedDB`/`localStorage`), or client/server capabilities change, audit and update `multipaz-tools/web/src/jsMain/kotlin/org/multipaz/tools/frontend/AboutArchitectureComponent.kt` (`/about`) so the Architecture & Server Usage page remains complete and accurate.
+
 ### Reference / Demo Servers
 *   The reference and demo servers (`multipaz-server/`, `multipaz-backend-server/`, `multipaz-csa-server/`, `multipaz-openid4vci/`, `multipaz-openid4vci-server/`, `multipaz-verifier/`, `multipaz-verifier-server/`, `multipaz-records/`, `multipaz-records-server/`, `multipaz-server-frontend/`, `multipaz-server-deployment/`) live in [`openwallet-foundation/multipaz-utopia`](https://github.com/openwallet-foundation/multipaz-utopia) under `legacy/`.
 

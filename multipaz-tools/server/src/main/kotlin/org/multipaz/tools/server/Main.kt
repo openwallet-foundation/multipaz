@@ -17,6 +17,7 @@ import io.ktor.server.http.content.singlePageApplication
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.origin
+import io.ktor.server.request.contentType
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.header
@@ -75,7 +76,8 @@ private val SecurityHeaders = createApplicationPlugin("SecurityHeaders") {
             requestPath.startsWith("/api/annex-a/") ||
             requestPath.startsWith("/api/openid4vp/") ||
             requestPath == "/api/verifier/certify-keys" ||
-            requestPath == "/api/verifier/revocation-fetch"
+            requestPath == "/api/verifier/revocation-fetch" ||
+            requestPath == "/api/wallet/http-relay"
         ) {
             call.response.headers.append(HttpHeaders.CacheControl, "no-store")
             call.response.headers.append(HttpHeaders.Pragma, "no-cache")
@@ -552,11 +554,23 @@ private fun Route.configureTrustedIssuersEndpoints(
     }
 }
 
+private suspend fun requireJsonContentType(call: ApplicationCall): Boolean {
+    if (!call.request.contentType().match(ContentType.Application.Json)) {
+        call.respondJsonError(
+            HttpStatusCode.UnsupportedMediaType,
+            "Content-Type must be application/json",
+        )
+        return false
+    }
+    return true
+}
+
 private fun Route.configureRevocationProxyEndpoints(
     revocationProxyService: RevocationProxyService,
     trustedProxies: Set<String>,
 ) {
     post("/api/verifier/revocation-fetch") {
+        if (!requireJsonContentType(call)) return@post
         try {
             val bodyBytes = when (val res = readBoundedBody(call, RevocationProxyService.MAX_REQUEST_BODY_BYTES)) {
                 is BoundedBodyResult.Ok -> res.bytes
@@ -593,6 +607,48 @@ private fun Route.configureRevocationProxyEndpoints(
     }
 }
 
+private fun Route.configureWalletHttpRelayEndpoints(
+    walletHttpRelayService: WalletHttpRelayService,
+    trustedProxies: Set<String>,
+) {
+    post("/api/wallet/http-relay") {
+        if (!requireJsonContentType(call)) return@post
+        try {
+            val bodyBytes = when (val res = readBoundedBody(call, WalletHttpRelayService.MAX_REQUEST_JSON_BYTES)) {
+                is BoundedBodyResult.Ok -> res.bytes
+                is BoundedBodyResult.Error -> {
+                    call.respondJsonError(res.status, res.message)
+                    return@post
+                }
+            }
+            val req = Json.decodeFromString(WalletHttpRelayRequest.serializer(), bodyBytes.toString(Charsets.UTF_8))
+            val clientIp = resolveClientIp(
+                remoteHost = call.request.origin.remoteHost,
+                xForwardedFor = call.request.headers["X-Forwarded-For"],
+                trustedProxies = trustedProxies,
+            )
+            val result = walletHttpRelayService.relay(req, clientIp)
+            call.respondText(
+                Json.encodeToString(WalletHttpRelayResponse.serializer(), result),
+                ContentType.Application.Json,
+                HttpStatusCode.OK,
+            )
+        } catch (e: RateLimitExceededException) {
+            call.respondJsonError(HttpStatusCode.TooManyRequests, e.message ?: "Rate limit exceeded")
+        } catch (_: SerializationException) {
+            call.respondJsonError(HttpStatusCode.BadRequest, "Invalid JSON request body")
+        } catch (e: IllegalArgumentException) {
+            call.respondJsonError(HttpStatusCode.BadRequest, e.message ?: "Invalid wallet relay request")
+        } catch (e: WalletHttpRelayUpstreamException) {
+            call.respondJsonError(e.statusCode, e.message ?: "Upstream verifier request failed")
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            call.application.log.error("Error handling /api/wallet/http-relay", e)
+            call.respondJsonError(HttpStatusCode.InternalServerError, "Internal server error")
+        }
+    }
+}
+
 internal fun Application.configureToolsRouting(
     store: ShortLinkStore,
     readerCaService: ReaderCaService,
@@ -602,6 +658,7 @@ internal fun Application.configureToolsRouting(
     enableSpaStatic: Boolean = true,
     trustedIssuersService: TrustedIssuersService? = null,
     revocationProxyService: RevocationProxyService = RevocationProxyService(),
+    walletHttpRelayService: WalletHttpRelayService = WalletHttpRelayService(),
     buildInfo: BuildInfo = BuildInfo.load(),
 ) {
     if (pluginOrNull(CallLogging) == null) {
@@ -632,6 +689,10 @@ internal fun Application.configureToolsRouting(
         configureOpenId4VpRelayEndpoints(relayService = openId4VpRelayService, trustedProxies = trustedProxies)
         configureRevocationProxyEndpoints(
             revocationProxyService = revocationProxyService,
+            trustedProxies = trustedProxies,
+        )
+        configureWalletHttpRelayEndpoints(
+            walletHttpRelayService = walletHttpRelayService,
             trustedProxies = trustedProxies,
         )
         trustedIssuersService?.let {
@@ -677,6 +738,7 @@ object Main {
         val annexARelayService = AnnexARelayService()
         val openId4VpRelayService = OpenId4VpRelayService()
         val revocationProxyService = RevocationProxyService()
+        val walletHttpRelayService = WalletHttpRelayService()
 
         val server = embeddedServer(Netty, port = port, host = host) {
             configureToolsRouting(
@@ -686,6 +748,7 @@ object Main {
                 openId4VpRelayService = openId4VpRelayService,
                 trustedIssuersService = trustedIssuersService,
                 revocationProxyService = revocationProxyService,
+                walletHttpRelayService = walletHttpRelayService,
                 buildInfo = buildInfo,
             )
         }
