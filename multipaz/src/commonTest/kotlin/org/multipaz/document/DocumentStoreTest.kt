@@ -1313,7 +1313,15 @@ class DocumentStoreTest {
                     add(DrivingLicense.MDL_NAMESPACE)
                     add("family_name")
                 },
-                display = listOf(OpenID4VCIClaimDisplay("Family Name (OID4VCI)", "en"))
+                display = listOf(OpenID4VCIClaimDisplay("Family Name (OID4VCI)", "en")),
+                mandatory = true
+            ),
+            OpenID4VCIClaimDescription(
+                path = buildJsonArray {
+                    add(DrivingLicense.MDL_NAMESPACE)
+                    add("given_name")
+                },
+                display = listOf(OpenID4VCIClaimDisplay("Given Name (OID4VCI)", "en"))
             ),
             OpenID4VCIClaimDescription(
                 path = buildJsonArray { add("given_name") },
@@ -1363,6 +1371,10 @@ class DocumentStoreTest {
             dt.mdocDocumentType?.namespaces?.get(DrivingLicense.MDL_NAMESPACE)
                 ?.dataElements?.get("family_name")?.attribute?.displayName
         )
+        // Whether a data element is mandatory is taken from the claims descriptions, defaulting to not mandatory.
+        val mdlDataElements = dt.mdocDocumentType?.namespaces?.get(DrivingLicense.MDL_NAMESPACE)?.dataElements
+        assertEquals(true, mdlDataElements?.get("family_name")?.mandatory)
+        assertEquals(false, mdlDataElements?.get("given_name")?.mandatory)
         assertEquals(UtopiaMovieTicket.MOVIE_TICKET_VCT, dt.jsonDocumentType?.vct)
         assertEquals(false, dt.jsonDocumentType?.keyBound)
         assertEquals(
