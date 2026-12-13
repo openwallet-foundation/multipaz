@@ -216,6 +216,8 @@ class ShortLinkStore private constructor(
             "/p12",
             "/key-decoder",
             "/keydecoder",
+            "/wallet",
+            "/web-wallet",
         )
 
         private fun hexDigitValue(c: Char): Int = when (c) {

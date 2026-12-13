@@ -49,6 +49,7 @@ import org.multipaz.tools.frontend.mainScope
 import org.multipaz.tools.frontend.maxHeightDvh
 import org.multipaz.tools.frontend.onMaxWidth
 import org.multipaz.tools.frontend.useIsCompactViewport
+import org.multipaz.tools.frontend.wallet.WebWalletBridge
 import org.multipaz.util.Constants
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
@@ -136,7 +137,21 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
     var liveReaderEngagementHex by useState("")
     var copiedEngHex by useState(false)
     var showQrOnPhone by useState(false)
+    var webWalletEnabled by useState { WebWalletBridge.isWebWalletEnabled() }
     val isPhone = useIsCompactViewport(COMPACT_PHONE_BREAKPOINT_PX)
+
+    useEffectWithCleanup(props.isOpen) {
+        if (props.isOpen) {
+            webWalletEnabled = WebWalletBridge.isWebWalletEnabled()
+        }
+        val unsub = WebWalletBridge.subscribe(
+            onEnabledChanged = { enabled -> webWalletEnabled = enabled },
+            onHandoffUri = {},
+        )
+        onCleanup {
+            unsub()
+        }
+    }
 
     useEffectWithCleanup(expiresAtEpochSeconds, props.isOpen) {
         if (props.isOpen && expiresAtEpochSeconds > 0L) {
@@ -393,6 +408,23 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
                                         gap = 8.px
                                     }
                                     if (schemeValid) {
+                                        if (webWalletEnabled) {
+                                            button {
+                                                css {
+                                                    width = 100.pct
+                                                    padding = Padding(12.px, 16.px)
+                                                    borderRadius = 8.px
+                                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.EMERALD_400))
+                                                    background = Color(VerifierColors.EMERALD_600)
+                                                    color = Color("#ffffff")
+                                                    fontSize = 14.px
+                                                    fontWeight = FontWeight.bold
+                                                    cursor = Cursor.pointer
+                                                }
+                                                onClick = { WebWalletBridge.handoffUriToWebWallet(launchUri) }
+                                                +"Open in Multipaz Web Wallet →"
+                                            }
+                                        }
                                         a {
                                             href = launchUri
                                             rel = "noopener noreferrer"
@@ -471,6 +503,22 @@ val AnnexAInvocationModal: FC<AnnexAInvocationModalProps> = FC { props ->
                                         justifyContent = JustifyContent.center
                                     }
                                     if (schemeValid) {
+                                        if (webWalletEnabled) {
+                                            button {
+                                                css {
+                                                    padding = Padding(8.px, 16.px)
+                                                    borderRadius = 8.px
+                                                    border = Border(1.px, LineStyle.solid, Color(VerifierColors.EMERALD_400))
+                                                    background = Color(VerifierColors.EMERALD_600)
+                                                    color = Color("#ffffff")
+                                                    fontSize = 13.px
+                                                    fontWeight = FontWeight.bold
+                                                    cursor = Cursor.pointer
+                                                }
+                                                onClick = { WebWalletBridge.handoffUriToWebWallet(launchUri) }
+                                                +"Open in Multipaz Web Wallet"
+                                            }
+                                        }
                                         a {
                                             href = launchUri
                                             rel = "noopener noreferrer"

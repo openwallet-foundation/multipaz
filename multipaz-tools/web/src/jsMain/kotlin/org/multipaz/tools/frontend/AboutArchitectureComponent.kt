@@ -334,11 +334,12 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
             p {
                 css { margin = 0.px; fontSize = 14.px; color = Color("#94a3b8"); lineHeight = number(1.55) }
                 +(
-                    "Core parsing, encoding, key generation, X.509 issuance, and credential verification " +
-                        "execute locally on your device. Only four narrow server capabilities touch " +
-                        "multipaz-tools/server (opt-in short links, /verifier & /verifier-openid4vp trust " +
-                        "roots & test-key certification, opt-in Annex A relay, and opt-in OpenID4VP URI " +
-                        "Scheme relay), and each is listed explicitly below."
+                    "Core parsing, encoding, key generation, X.509 issuance, credential verification, and the " +
+                        "opt-in Web Wallet execute locally on your device. Only narrow, explicitly scoped server " +
+                        "capabilities touch multipaz-tools/server (opt-in short links, /verifier & /verifier-openid4vp " +
+                        "trust roots & test-key certification, opt-in revocation proxy, opt-in Annex A relay, " +
+                        "opt-in OpenID4VP URI Scheme relay, opt-in Web Wallet external CORS relay, and static " +
+                        "assets / health checks), and every endpoint is documented below."
                     )
             }
 
@@ -458,6 +459,19 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "Ephemeral SessionEncryption and device engagement keys generated and closed in-browser.",
                     ),
                 )
+                renderLocalCard(
+                    title = "Opt-In Client-Side Web Wallet (/wallet)",
+                    summary = "Disabled by default; initializes zero keys or IndexedDB state until explicitly enabled.",
+                    items = listOf(
+                        "Browser-local SoftwareSecureArea & DocumentStore backed by IndexedDB (MultipazWebWallet).",
+                        "Mints self-signed test ISO mdoc & SD-JWT VC credentials using built-in P-384 Multipaz Tools " +
+                            "IACA, freshly generated browser P-384 IACAs, or imported PEM / PKCS#12 IACAs.",
+                        "Same-origin URI handoff from /verifier & /verifier-openid4vp, QR/paste URI flows, and Web " +
+                            "Bluetooth BLE Central Client proximity (Device QR & Reader QR).",
+                        "Native React consent UI showing disclosed claims (retained vs verify-only), reader trust, " +
+                            "and explicit transaction acceptance; one-click 'Disable & Wipe Wallet' deletes local DB.",
+                    ),
+                )
             }
         }
 
@@ -478,7 +492,8 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                     title = "1. Short Links (Opt-in)",
                     badge = "Only When Created",
                     triggers = "Called only when you click 'Create Short Link' and confirm. Disabled in both the UI " +
-                        "and server on sensitive key/PKCS#12 routes (/pkcs12, /key-decoder, and aliases).",
+                        "and server on sensitive key, PKCS#12, and wallet routes (/pkcs12, /key-decoder, /wallet, " +
+                        "/web-wallet, and aliases).",
                     endpoints = listOf("POST /api/shorten", "GET /s/{code}"),
                     dataAndRetention = "Stores only the relative page path and #hash fragment encoding the tool " +
                         "input (up to 256 KiB) in server SQLite for up to 30 days from last access (LRU cap of " +
@@ -489,10 +504,11 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                 renderServerCard(
                     title = "2. Verifiers — Built-in Trust Roots & Key Certification (/verifier & /verifier-openid4vp)",
                     badge = "Verifier Tools",
-                    triggers = "Opening /verifier or /verifier-openid4vp fetches the server's three public test reader root CAs (p384, " +
-                        "mldsa65, pqt) and server-configured built-in trusted issuer roots (IACA X.509 " +
-                        "certificates and Signed VICALs). Certification is called only for the built-in test " +
-                        "reader key pools; self-signed ephemeral and imported keys never call certify-keys.",
+                    triggers = "Opening /verifier or /verifier-openid4vp (and loading trusted reader roots in /wallet) " +
+                        "fetches the server's three public test reader root CAs (p384, mldsa65, pqt) and " +
+                        "server-configured built-in trusted issuer roots (IACA X.509 certificates, including " +
+                        "Multipaz Tools IACA, and Signed VICALs). Certification is called only for the built-in " +
+                        "test reader key pools; self-signed ephemeral and imported keys never call certify-keys.",
                     endpoints = listOf(
                         "GET /api/verifier/reader-roots",
                         "GET /verifier/reader-root/{profile}.{pem|der}",
@@ -506,7 +522,19 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "Cache-Control: no-store (rate-limited to 60 keys per 10 minutes per IP).",
                 )
                 renderServerCard(
-                    title = "3. Verifier — ISO 18013-7 Annex A Cross-Device Relay (Opt-in)",
+                    title = "3. Verifiers — Credential Revocation Fetch Proxy (Opt-in)",
+                    badge = "Verifier Revocation Check",
+                    triggers = "Used only when a user or automated revocation check in /verifier or /verifier-openid4vp " +
+                        "requests fetching a remote X.509 CRL, OAuth Status List Token, or revocation aggregation " +
+                        "list that browsers cannot fetch directly under connect-src 'self' or external CORS rules.",
+                    endpoints = listOf("POST /api/verifier/revocation-fetch"),
+                    dataAndRetention = "SSRF-hardened HTTPS-only GET proxy (blocks private/loopback/metadata IPs, " +
+                        "pins validated peer IPs, disables redirects, caps response size at 2 MiB, and rate-limits " +
+                        "per IP). Sends only the revocation distribution URI / Accept header and returns the raw " +
+                        "artifact with Cache-Control: no-store for local signature/status verification.",
+                )
+                renderServerCard(
+                    title = "4. Verifier — ISO 18013-7 Annex A Cross-Device Relay (Opt-in)",
                     badge = "Annex A Only",
                     triggers = "Used only when you start an ISO/IEC 18013-7 Annex A cross-device session from " +
                         "/verifier. Never used by W3C Digital Credentials API (Annex C) or Web Bluetooth proximity.",
@@ -524,7 +552,7 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "completion or cancellation, and expired after 5 minutes (Cache-Control: no-store).",
                 )
                 renderServerCard(
-                    title = "4. OpenID4VP Verifier — URI Scheme Relay (/verifier-openid4vp, Opt-in)",
+                    title = "5. OpenID4VP Verifier — URI Scheme Relay (/verifier-openid4vp, Opt-in)",
                     badge = "URI Scheme Only",
                     triggers = "Used only when you start a cross-device or deep-link URI Scheme session from " +
                         "/verifier-openid4vp (request_uri GET/POST or request= by value direct_post relay). " +
@@ -544,16 +572,31 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "completion or cancellation, and expired after 5 minutes (Cache-Control: no-store).",
                 )
                 renderServerCard(
-                    title = "5. Static Assets, Typography & Local Browser Storage",
+                    title = "6. Web Wallet — External Verifier CORS Relay (/wallet, Opt-in)",
+                    badge = "Off by Default",
+                    triggers = "Called only when /wallet is enabled AND you opt in to relaying cross-origin HTTPS " +
+                        "verifier requests ('Use tools.multipaz.org CORS relay'). Same-origin verifiers on this " +
+                        "origin always execute directly via browser fetch() and bypass the relay completely.",
+                    endpoints = listOf("POST /api/wallet/http-relay"),
+                    dataAndRetention = "SSRF-hardened HTTPS-only GET/POST proxy (blocks private/loopback/metadata IPs, " +
+                        "pins resolved IPs, disables redirects, allowlists Accept & Content-Type, bounds requests " +
+                        "to 1 MiB and responses to 2 MiB, stateless Cache-Control: no-store). Encrypted " +
+                        "direct_post.jwt and Annex A mdoc:// payloads remain end-to-end encrypted; unencrypted " +
+                        "direct_post form submissions would be visible in transit to the relay.",
+                )
+                renderServerCard(
+                    title = "7. Static Assets, Health Check, Typography & Local Browser Storage",
                     badge = "Host & Browser",
                     triggers = "Page load serves the compiled static bundle (/multipaz-tools.js) from this origin " +
-                        "with a strict Content-Security-Policy (connect-src 'self').",
-                    endpoints = listOf("GET /multipaz-tools.js"),
-                    dataAndRetention = "Fonts and icons (Outfit, JetBrains Mono, Material Symbols Outlined) load " +
-                        "from fonts.googleapis.com / fonts.gstatic.com. Verifier test keys and custom trusted issuer " +
-                        "CAs/VICALs live locally in IndexedDB; credential responses stay in memory only for the " +
-                        "active result, and localStorage is used only for transient (≤15s) hand-offs to " +
-                        "/mdocDeviceResponse.",
+                        "with a strict Content-Security-Policy (connect-src 'self'), while /healthz supports " +
+                        "deployment liveness probes.",
+                    endpoints = listOf("GET /multipaz-tools.js", "GET /healthz"),
+                    dataAndRetention = "Fonts and icons load from fonts.googleapis.com / fonts.gstatic.com. " +
+                        "Verifier keys and custom trusted issuer CAs/VICALs live in browser IndexedDB; the opt-in " +
+                        "Web Wallet keeps credentials, keys, and issuer settings strictly inside IndexedDB " +
+                        "(MultipazWebWallet) with opt-in flags in localStorage (multipaz_tools_web_wallet_*), and " +
+                        "clears them when clicking 'Disable & Wipe Wallet'. Transient (<=15s) localStorage " +
+                        "entries also hand off payloads between /verifier and /mdocDeviceResponse or /wallet.",
                 )
             }
         }
@@ -576,10 +619,12 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                 listOf(
                     "iso18013-5-verifier" to "Try ISO 18013-5 Verifier",
                     "openid4vp-verifier" to "Try OpenID4VP Verifier",
+                    "web-wallet" to "Open Web Wallet",
                     "cbor-decode" to "Open CBOR Decoder",
                     "key-generator" to "Open Key Generator",
                 ).forEach { (tabId, label) ->
                     button {
+                        key = tabId
                         css {
                             padding = Padding(10.px, 16.px)
                             borderRadius = 8.px

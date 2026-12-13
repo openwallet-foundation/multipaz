@@ -60,6 +60,7 @@ private external interface MockWebBleHarness : JsAny {
     val stopNotificationsCallCount: Int
     val stateNotificationsEnabledBeforeStartWrite: Boolean
     val server2ClientNotificationsEnabledBeforeStartWrite: Boolean
+    val identReadCount: Int
     val stateWriteCount: Int
     val clientWriteCount: Int
     fun getStateWriteAt(index: Int): Uint8Array<*>
@@ -69,12 +70,25 @@ private external interface MockWebBleHarness : JsAny {
     fun simulateRemoteDisconnect()
 }
 
-private fun jsCreateMockWebBleHarness(serviceUuidLower: JsString): MockWebBleHarness = js(
+private fun jsCreateMockWebBleHarness(
+    serviceUuidLower: JsString,
+    centralClientMode: Boolean = false,
+    identBytes: Uint8Array<*>? = null,
+): MockWebBleHarness = js(
     """
     (function() {
-        var stateUuid = '00000001-a123-48ce-896b-4c76973373e6';
-        var c2sUuid = '00000002-a123-48ce-896b-4c76973373e6';
-        var s2cUuid = '00000003-a123-48ce-896b-4c76973373e6';
+        var stateUuid = centralClientMode
+            ? '00000005-a123-48ce-896b-4c76973373e6'
+            : '00000001-a123-48ce-896b-4c76973373e6';
+        var c2sUuid = centralClientMode
+            ? '00000006-a123-48ce-896b-4c76973373e6'
+            : '00000002-a123-48ce-896b-4c76973373e6';
+        var s2cUuid = centralClientMode
+            ? '00000007-a123-48ce-896b-4c76973373e6'
+            : '00000003-a123-48ce-896b-4c76973373e6';
+        var identUuid = centralClientMode
+            ? '00000008-a123-48ce-896b-4c76973373e6'
+            : null;
 
         var harness = {
             requestDeviceCallCount: 0,
@@ -84,6 +98,7 @@ private fun jsCreateMockWebBleHarness(serviceUuidLower: JsString): MockWebBleHar
             stopNotificationsCallCount: 0,
             stateNotificationsEnabledBeforeStartWrite: false,
             server2ClientNotificationsEnabledBeforeStartWrite: false,
+            identReadCount: 0,
             _stateNotifyEnabled: false,
             _s2cNotifyEnabled: false,
             _stateWrites: [],
@@ -124,6 +139,11 @@ private fun jsCreateMockWebBleHarness(serviceUuidLower: JsString): MockWebBleHar
                     et.dispatch('characteristicvaluechanged', { target: ch });
                 },
                 readValue: function() {
+                    if (identUuid && uuid === identUuid && identBytes) {
+                        harness.identReadCount += 1;
+                        var copy = new Uint8Array(identBytes);
+                        return Promise.resolve(new DataView(copy.buffer, copy.byteOffset, copy.byteLength));
+                    }
                     return Promise.resolve(new DataView(new ArrayBuffer(0)));
                 },
                 startNotifications: function() {
@@ -163,6 +183,9 @@ private fun jsCreateMockWebBleHarness(serviceUuidLower: JsString): MockWebBleHar
         charsByUuid[stateUuid] = stateChar;
         charsByUuid[c2sUuid] = c2sChar;
         charsByUuid[s2cUuid] = s2cChar;
+        if (identUuid && identBytes) {
+            charsByUuid[identUuid] = makeChar(identUuid, { read: true, writeWithoutResponse: false, write: false, notify: false, indicate: false });
+        }
 
         var gattServer = {
             connected: false,
@@ -497,6 +520,106 @@ class BleCentralHalWebTest {
     }
 
     @Test
+    fun testMdocHolderGattCentralRoundTripAndIdentVerification() = runTest {
+        val serviceUuid = UUID.fromString("B2C3D4E5-F6A1-4789-ABCD-0123456789EF")
+        val normalizedUuid = serviceUuid.toString().lowercase()
+        val eSenderKeyBytes = ByteString(byteArrayOf(10, 20, 30, 40, 50))
+        val expectedIdent = deriveBleIdent(eSenderKeyBytes)
+        val harness = jsCreateMockWebBleHarness(
+            serviceUuidLower = normalizedUuid.toJsString(),
+            centralClientMode = true,
+            identBytes = expectedIdent.toUint8Array(),
+        )
+
+        val coordinator = DeferredCloseCoordinator(
+            tag = "TestWebBleMdocGattCentral",
+            delayDuration = 2.seconds,
+            scope = backgroundScope,
+        )
+        val factory = WebMdocTransportFactory(
+            maxWriteSize = 20,
+            bluetoothProvider = { harness.bluetooth },
+            deferredCloseCoordinator = coordinator,
+        )
+        val transport = factory.createTransport(
+            connectionMethod = MdocConnectionMethod.Ble.GattCentral(uuid = serviceUuid),
+            role = MdocRole.MDOC,
+            options = MdocTransportOptions(bleUseL2CAP = true),
+        )
+
+        val openFinished = CompletableDeferred<Unit>()
+        // Launch undispatched so requestDevice() runs synchronously inside the user gesture window.
+        val openJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                transport.open(eSenderKeyBytes)
+                openFinished.complete(Unit)
+            } catch (t: Throwable) {
+                openFinished.completeExceptionally(t)
+            }
+        }
+        assertEquals(1, harness.requestDeviceCallCount)
+        assertEquals(normalizedUuid, harness.requestedUuid)
+
+        openFinished.await()
+        openJob.join()
+        assertEquals(MdocTransport.State.CONNECTED, transport.state.value)
+        assertEquals(1, harness.identReadCount)
+        assertTrue(harness.stateNotificationsEnabledBeforeStartWrite)
+        assertTrue(harness.server2ClientNotificationsEnabledBeforeStartWrite)
+        assertEquals(1, harness.stateWriteCount)
+        assertContentEquals(byteArrayOf(0x01), harness.getStateWriteAt(0).toByteArray())
+
+        // Exchange multi-chunk messages between reader GATT server and mdoc Central Client.
+        val requestChunk1 = ByteArray(19) { idx -> (idx + 5).toByte() }
+        val requestChunk2 = byteArrayOf(77, 88, 99)
+        harness.emitServer2ClientNotification((byteArrayOf(0x01) + requestChunk1).toUint8Array())
+        harness.emitServer2ClientNotification((byteArrayOf(0x00) + requestChunk2).toUint8Array())
+        assertContentEquals(requestChunk1 + requestChunk2, transport.waitForMessage())
+
+        val responsePayload = ByteArray(42) { idx -> (idx + 11).toByte() }
+        transport.sendMessage(responsePayload)
+        assertEquals(3, harness.clientWriteCount)
+        val reassembled = mutableListOf<Byte>()
+        for (idx in 0 until harness.clientWriteCount) {
+            val chunk = harness.getClientWriteAt(idx).toByteArray()
+            val expectedHeader = if (idx < harness.clientWriteCount - 1) 0x01.toByte() else 0x00.toByte()
+            assertEquals(expectedHeader, chunk[0])
+            for (bIdx in 1 until chunk.size) {
+                reassembled.add(chunk[bIdx])
+            }
+        }
+        assertContentEquals(responsePayload, reassembled.toByteArray())
+
+        transport.sendMessage(byteArrayOf())
+        assertContentEquals(byteArrayOf(0x02), harness.getStateWriteAt(1).toByteArray())
+        transport.close()
+        assertEquals(MdocTransport.State.CLOSED, transport.state.value)
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals(1, harness.disconnectCallCount)
+
+        // Mismatched ident from reader GATT server must fail closed.
+        val wrongIdent = ByteArray(16) { 0x42.toByte() }
+        val badHarness = jsCreateMockWebBleHarness(
+            serviceUuidLower = normalizedUuid.toJsString(),
+            centralClientMode = true,
+            identBytes = wrongIdent.toUint8Array(),
+        )
+        val badTransport = WebMdocTransportFactory(
+            bluetoothProvider = { badHarness.bluetooth },
+            deferredCloseCoordinator = coordinator,
+        ).createTransport(
+            connectionMethod = MdocConnectionMethod.Ble.GattCentral(uuid = serviceUuid),
+            role = MdocRole.MDOC,
+        )
+        assertFailsWith<MdocTransportException> {
+            badTransport.open(eSenderKeyBytes)
+        }
+        assertEquals(MdocTransport.State.FAILED, badTransport.state.value)
+        badTransport.close()
+    }
+
+    @Test
     fun testFactoryRejectsUnsupportedModesAndWriteSizes() {
         val uuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
         assertFailsWith<IllegalArgumentException> {
@@ -527,13 +650,49 @@ class BleCentralHalWebTest {
         }
         assertFailsWith<IllegalArgumentException> {
             factory.createTransport(
+                connectionMethod = MdocConnectionMethod.Ble.DirectL2capPeripheral(uuid, psm = 128),
+                role = MdocRole.MDOC,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            factory.createTransport(
                 connectionMethod = MdocConnectionMethod.Ble.DirectL2capCentral(uuid, psm = 128),
                 role = MdocRole.MDOC_READER,
             )
         }
         assertFailsWith<IllegalArgumentException> {
             factory.createTransport(
+                connectionMethod = MdocConnectionMethod.Ble.DirectL2capCentral(uuid, psm = 128),
+                role = MdocRole.MDOC,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            factory.createTransport(
                 connectionMethod = MdocConnectionMethod.Http(uri = "https://example.com"),
+                role = MdocRole.MDOC_READER,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            factory.createTransport(
+                connectionMethod = MdocConnectionMethod.Http(uri = "https://example.com"),
+                role = MdocRole.MDOC,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            factory.createTransports(
+                connectionMethods = listOf(
+                    MdocConnectionMethod.Ble.GattCentral(uuid),
+                    MdocConnectionMethod.Ble.GattPeripheral(uuid),
+                ),
+                role = MdocRole.MDOC,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            factory.createTransports(
+                connectionMethods = listOf(
+                    MdocConnectionMethod.Ble.GattPeripheral(uuid),
+                    MdocConnectionMethod.Ble.GattCentral(uuid),
+                ),
                 role = MdocRole.MDOC_READER,
             )
         }
