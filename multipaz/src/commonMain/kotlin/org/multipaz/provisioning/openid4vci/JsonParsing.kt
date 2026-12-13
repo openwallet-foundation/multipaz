@@ -15,6 +15,8 @@ import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
@@ -45,7 +47,16 @@ private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
 private val SCHEME_PREFIX_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
 internal val OPENID4VCI_FETCH_TIMEOUT: Duration = 10.seconds
 
-internal open class JsonParsing(val source: String) {
+/**
+ * Parses OpenID4VCI JSON objects.
+ *
+ * @param source describes what is parsed, used in error messages.
+ * @param imageFetchTimeout the timeout for fetching each display image.
+ */
+internal open class JsonParsing(
+    val source: String,
+    private val imageFetchTimeout: Duration = OPENID4VCI_FETCH_TIMEOUT
+) {
     fun preferredAlgorithm(
         available: JsonArray?,
         clientPreferences: OpenID4VCIClientPreferences
@@ -304,8 +315,12 @@ internal open class JsonParsing(val source: String) {
                 label = "Display image",
                 throwOnNonOk = false,
                 validateRedirectTarget = true,
+                timeout = imageFetchTimeout,
             )
         } catch (e: TimeoutCancellationException) {
+            // Only the timeout of readBoundedBytes() is absorbed. A TimeoutCancellationException from a timeout of
+            // the caller, e.g. an enclosing withTimeout(), means this coroutine is cancelled and must propagate.
+            currentCoroutineContext().ensureActive()
             Logger.w(TAG, "$source: timed out fetching display image $uri", e)
             null
         } catch (e: CancellationException) {
