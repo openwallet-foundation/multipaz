@@ -8,6 +8,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+Environment=HOME=/opt/multipaz-tools/state/home
 ExecStart=/opt/multipaz-tools/bin/update-multipaz-tools.sh
 TimeoutStartSec=180
 Nice=10
