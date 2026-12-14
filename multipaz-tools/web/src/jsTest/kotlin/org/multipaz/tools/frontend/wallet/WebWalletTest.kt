@@ -51,7 +51,11 @@ import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.documenttype.knowntypes.DrivingLicense
 import org.multipaz.documenttype.knowntypes.EUPersonalID
+import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
+import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.credential.KeyBoundMdocCredential
+import org.multipaz.mdoc.engagement.Capability
+import org.multipaz.mdoc.engagement.DeviceEngagement
 import org.multipaz.mdoc.request.buildDeviceRequest
 import org.multipaz.mdoc.response.DeviceResponse
 import org.multipaz.mdoc.util.MdocUtil
@@ -77,7 +81,9 @@ import org.multipaz.tools.frontend.verifyPrivateKeyMatchesPublicKey
 import org.multipaz.trustmanagement.ConfigurableTrustManager
 import org.multipaz.trustmanagement.TrustEntryX509Cert
 import org.multipaz.trustmanagement.TrustMetadata
+import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64
+import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
@@ -889,6 +895,107 @@ class WebWalletTest {
                 runtime.generateLocalP384Iaca("Bad\nName")
             }
         } finally {
+            runtime.close()
+        }
+    }
+
+    @Test
+    fun bleDeviceEngagementSessionUsesVersion11AndRoundTrips() = runTest {
+        val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val serviceUuid = UUID.randomUUID()
+        try {
+            val session = createBleDeviceEngagementSession(
+                eDeviceKey = eDeviceKey,
+                serviceUuid = serviceUuid,
+            )
+            assertEquals("1.1", session.deviceEngagement.version)
+            assertTrue(session.qrUri.startsWith(DeviceEngagement.QR_URI_PREFIX))
+
+            val payload = session.qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url()
+            val decoded = DeviceEngagement.fromDataItem(
+                dataItem = Cbor.decode(payload),
+                engagementType = MdocEngagementType.DEVICE_QR,
+            )
+            assertEquals("1.1", decoded.version)
+            assertEquals(listOf(MdocConnectionMethod.Ble.GattCentral(uuid = serviceUuid)), decoded.connectionMethods)
+            assertEquals(Simple.TRUE, decoded.capabilities[Capability.READER_AUTH_ALL_SUPPORT])
+            assertEquals(Simple.TRUE, decoded.capabilities[Capability.EXTENDED_REQUEST_SUPPORT])
+        } finally {
+            eDeviceKey.close()
+        }
+    }
+
+    @Test
+    fun walletProximityBlePanelRendersDeviceQrWithoutVersionError() = runTest {
+        val runtime = WebWalletRuntime.create(
+            storage = EphemeralStorage(),
+            seedStarterDocuments = false,
+            loadBuiltInReaderRoots = false,
+        )
+        val presentmentSource = SimplePresentmentSource(
+            documentStore = runtime.documentStore,
+            documentTypeRepository = runtime.documentTypeRepository,
+            zkSystemRepository = runtime.zkSystemRepository,
+            transactionDataRendererRepository = TransactionDataRendererRepository(),
+            showConsentPromptFn = { _, _, data, preselected, _ ->
+                data.toPresentmentSelection(data.defaultSelections(preselected))
+            },
+            domainsMdocSignature = listOf(WebWalletCredentialIssuer.DOMAIN_MDOC),
+            domainsKeyBoundSdJwt = listOf(WebWalletCredentialIssuer.DOMAIN_SDJWT),
+        )
+        val container = document.createElement("div")
+        document.body!!.appendChild(container)
+        val root = createRoot(container.unsafeCast<web.dom.Element>())
+        try {
+            root.render(
+                WalletProximityBlePanel.create {
+                    this.runtime = runtime
+                    this.presentmentSource = presentmentSource
+                    this.pendingReaderQrUri = null
+                    this.onConsumePendingReaderQrUri = {}
+                    this.onLogEvent = {}
+                }
+            )
+            var renderedText = ""
+            var qrUri = ""
+            for (attempt in 0 until 30) {
+                awaitBrowserTick(50)
+                renderedText = container.textContent.orEmpty()
+                qrUri = container.querySelector("pre")?.textContent.orEmpty()
+                if (qrUri.startsWith(DeviceEngagement.QR_URI_PREFIX) ||
+                    "DeviceEngagement version must be 1.1" in renderedText ||
+                    "Failed creating DeviceEngagement QR" in renderedText
+                ) {
+                    break
+                }
+            }
+            assertFalse(
+                "DeviceEngagement version must be 1.1" in renderedText,
+                "Unexpected DeviceEngagement version error: $renderedText",
+            )
+            assertFalse(
+                "Failed creating DeviceEngagement QR" in renderedText,
+                "Unexpected QR creation error: $renderedText",
+            )
+            assertTrue(
+                qrUri.startsWith(DeviceEngagement.QR_URI_PREFIX) &&
+                    qrUri.length > DeviceEngagement.QR_URI_PREFIX.length,
+                "Expected rendered DeviceEngagement QR URI in <pre>, got: $renderedText",
+            )
+            val renderedDe = DeviceEngagement.fromDataItem(
+                dataItem = Cbor.decode(qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url()),
+                engagementType = MdocEngagementType.DEVICE_QR,
+            )
+            assertEquals("1.1", renderedDe.version)
+            val qrImg = container.querySelector("img")
+            assertNotNull(qrImg, "Expected rendered QR <img> element")
+            assertTrue(
+                qrImg.getAttribute("src").orEmpty().startsWith("data:image/svg+xml;base64,"),
+                "Expected SVG data URI on rendered QR image",
+            )
+        } finally {
+            root.unmount()
+            container.remove()
             runtime.close()
         }
     }

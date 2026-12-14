@@ -15,7 +15,6 @@ import kotlinx.coroutines.withContext
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Simple
-import org.multipaz.cbor.toDataItem
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
@@ -73,13 +72,41 @@ import web.cssom.px
 import web.html.HTMLInputElement
 import web.html.InputType
 
-private data class BleDeviceEngagementSession(
+internal data class BleDeviceEngagementSession(
     val serviceUuid: UUID,
     val eDeviceKey: EcPrivateKey,
     val deviceEngagement: DeviceEngagement,
     val deviceEngagementItem: DataItem,
     val qrUri: String,
 )
+
+/**
+ * Builds an ISO/IEC 18013-5 BLE Device Engagement QR session for Web Bluetooth GATT Central mode.
+ *
+ * Omits an explicit `version` so [DeviceEngagement.Builder] automatically selects `"1.1"` when
+ * capabilities are present.
+ */
+internal fun createBleDeviceEngagementSession(
+    eDeviceKey: EcPrivateKey,
+    serviceUuid: UUID = UUID.randomUUID(),
+): BleDeviceEngagementSession {
+    val engagement = buildDeviceEngagement(
+        eDeviceKey = eDeviceKey.publicKey,
+    ) {
+        addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = serviceUuid))
+        addCapability(Capability.READER_AUTH_ALL_SUPPORT, Simple.TRUE)
+        addCapability(Capability.EXTENDED_REQUEST_SUPPORT, Simple.TRUE)
+    }
+    val deItem = engagement.toDataItem()
+    val qrUri = "${DeviceEngagement.QR_URI_PREFIX}${Cbor.encode(deItem).toBase64Url()}"
+    return BleDeviceEngagementSession(
+        serviceUuid = serviceUuid,
+        eDeviceKey = eDeviceKey,
+        deviceEngagement = engagement,
+        deviceEngagementItem = deItem,
+        qrUri = qrUri,
+    )
+}
 
 external interface WalletProximityBlePanelProps : Props {
     var runtime: WebWalletRuntime
@@ -129,28 +156,11 @@ val WalletProximityBlePanel = FC<WalletProximityBlePanelProps> { props ->
             try {
                 val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
                 createdKey = eDeviceKey
-                val serviceUuid = UUID.randomUUID()
-                val engagement = buildDeviceEngagement(
-                    eDeviceKey = eDeviceKey.publicKey,
-                    version = "1.0",
-                ) {
-                    addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = serviceUuid))
-                    addCapability(Capability.READER_AUTH_ALL_SUPPORT, true.toDataItem())
-                    addCapability(Capability.EXTENDED_REQUEST_SUPPORT, true.toDataItem())
-                }
-                val deItem = engagement.toDataItem()
-                val qrUri = "mdoc:${Cbor.encode(deItem).toBase64Url()}"
+                val created = createBleDeviceEngagementSession(eDeviceKey = eDeviceKey)
                 if (disposedRef.current == true) {
                     eDeviceKey.close()
                     return@launch
                 }
-                val created = BleDeviceEngagementSession(
-                    serviceUuid = serviceUuid,
-                    eDeviceKey = eDeviceKey,
-                    deviceEngagement = engagement,
-                    deviceEngagementItem = deItem,
-                    qrUri = qrUri,
-                )
                 createdKey = null
                 deviceSessionRef.current = created
                 deviceSession = created
