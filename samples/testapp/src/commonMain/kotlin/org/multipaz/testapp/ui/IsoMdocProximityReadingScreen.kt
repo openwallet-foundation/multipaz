@@ -276,7 +276,7 @@ fun IsoMdocProximityReadingScreen(
             dismissButton = @Composable {
                 TextButton(
                     onClick = {
-                        connectionMethodPickerData.value!!.continuation.resume(null) { _, _, _ -> null }
+                        connectionMethodPickerData.value!!.continuation.resume(null) { _, _, _ -> }
                         connectionMethodPickerData.value = null
                     }
                 ) {
@@ -284,13 +284,13 @@ fun IsoMdocProximityReadingScreen(
                 }
             },
             onDismissRequest = {
-                connectionMethodPickerData.value!!.continuation.resume(null) { _, _, _ -> null }
+                connectionMethodPickerData.value!!.continuation.resume(null) { _, _, _ -> }
                 connectionMethodPickerData.value = null
             },
             confirmButton = @Composable {
                 TextButton(
                     onClick = {
-                        connectionMethodPickerData.value!!.continuation.resume(selectedOption) { _, _, _ -> null }
+                        connectionMethodPickerData.value!!.continuation.resume(selectedOption) { _, _, _ -> }
                         connectionMethodPickerData.value = null
                     }
                 ) {
@@ -643,7 +643,7 @@ fun IsoMdocProximityReadingScreen(
                         ComboBox(
                             headline = "NFC Reader",
                             options = readers,
-                            comboBoxSelected = readerSelected as MutableState<NfcReaderEntry>,
+                            comboBoxSelected = readerSelected,
                             comboBoxExpanded = readerDropdownExpanded,
                             getDisplayName = { it.displayName },
                             onSelected = { index, value -> lastNfcReaderSelected = index }
@@ -1530,7 +1530,7 @@ private fun ShowReaderResults(
         ) {
             ShowResponse(
                 vpToken = null,
-                deviceResponse = Cbor.decode(deviceResponse1!!),
+                deviceResponse = Cbor.decode(deviceResponse1),
                 session = readerSession,
                 eReaderKey = eReaderKey,
                 metadata = null,

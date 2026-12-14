@@ -118,7 +118,7 @@ private fun LegacyTestAppContent(appState: LegacyAppState) {
     val imageLoader = remember {
         ImageLoader.Builder(platformContext)
             .components {
-                add(KtorNetworkFetcherFactory(HttpClient(Android)))
+                add(KtorNetworkFetcherFactory(httpClient = { HttpClient(Android) }))
             }
             .build()
     }

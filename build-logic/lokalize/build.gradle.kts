@@ -2,7 +2,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
-    kotlin("jvm") version "2.2.21"
+    kotlin("jvm") version "2.4.21"
     `java-gradle-plugin`
 }
 
@@ -53,14 +53,15 @@ dependencies {
     // JSON serialization
     implementation(libs.kotlinx.serialization.json)
 
-    // Koog AI Agents and executors - for compilation
-    implementation(libs.koog.agent)
-    implementation(libs.koog.agents.ext)
-    implementation(libs.koog.executor.openai.client)
-    implementation(libs.koog.executor.google.client)
-    implementation(libs.koog.executor.anthropic.client)
-    implementation(libs.koog.executor.llms.all)
-    implementation(libs.koog.prompt.model)
+    // Koog AI Agents and executors - compileOnly for plugin compilation; at runtime
+    // Koog executes inside the isolated forked JVM using the lokalizeWorker classpath.
+    compileOnly(libs.koog.agent)
+    compileOnly(libs.koog.agents.ext)
+    compileOnly(libs.koog.executor.openai.client)
+    compileOnly(libs.koog.executor.google.client)
+    compileOnly(libs.koog.executor.anthropic.client)
+    compileOnly(libs.koog.executor.llms.all)
+    compileOnly(libs.koog.prompt.model)
 
     // Gradle API
     compileOnly(gradleApi())
@@ -80,12 +81,17 @@ dependencies {
     lokalizeWorker(libs.koog.executor.llms.all)
     lokalizeWorker(libs.koog.prompt.model)
 
-    // Explicit Kotlin stdlib for worker (2.2.x as required by Koog)
+    // Explicit Kotlin stdlib for worker
     lokalizeWorker(libs.kotlin.stdlib)
     lokalizeWorker(libs.kotlin.stdlib.jdk7)
     lokalizeWorker(libs.kotlin.stdlib.jdk8)
 
-    // Coroutines for worker (must be compatible with Kotlin 2.2.x)
+    // Coroutines for worker
     lokalizeWorker(libs.kotlinx.coroutines.core)
     lokalizeWorker(libs.kotlinx.coroutines.core.jvm)
+}
+
+configurations.named("runtimeElements") {
+    exclude(group = "org.jetbrains.kotlin")
+    exclude(group = "org.jetbrains", module = "annotations")
 }

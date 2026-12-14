@@ -51,7 +51,7 @@ class TestAppCredentialManagerProvisioningActivity : CredentialManagerProvisioni
         )
 
         val imageLoader = ImageLoader.Builder(applicationContext).components {
-            add(KtorNetworkFetcherFactory(HttpClient(Android.create())))
+            add(KtorNetworkFetcherFactory(httpClient = { HttpClient(Android.create()) }))
         }.build()
 
         val result = CompletableDeferred<Result>()

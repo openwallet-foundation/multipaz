@@ -12,23 +12,42 @@ import java.security.SecureRandom
  */
 internal object BouncyCastlePqc {
 
-    val isAvailable: Boolean = try {
-        Class.forName("org.bouncycastle.pqc.crypto.mldsa.MLDSAKeyPairGenerator")
-        Class.forName("org.bouncycastle.pqc.crypto.mlkem.MLKEMKeyPairGenerator")
+    private val useStandardCryptoPackage: Boolean = try {
+        Class.forName("org.bouncycastle.crypto.generators.MLDSAKeyPairGenerator")
+        Class.forName("org.bouncycastle.crypto.generators.MLKEMKeyPairGenerator")
         true
-    } catch (e: ClassNotFoundException) {
+    } catch (_: ClassNotFoundException) {
         false
     }
 
+    val isAvailable: Boolean = useStandardCryptoPackage || try {
+        Class.forName("org.bouncycastle.pqc.crypto.mldsa.MLDSAKeyPairGenerator")
+        Class.forName("org.bouncycastle.pqc.crypto.mlkem.MLKEMKeyPairGenerator")
+        true
+    } catch (_: ClassNotFoundException) {
+        false
+    }
+
+    private fun loadPqcClass(standardName: String, legacyName: String): Class<*> =
+        Class.forName(if (useStandardCryptoPackage) standardName else legacyName)
+
     private val mldsaParamsClass by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mldsa.MLDSAParameters")
+        loadPqcClass(
+            "org.bouncycastle.crypto.params.MLDSAParameters",
+            "org.bouncycastle.pqc.crypto.mldsa.MLDSAParameters",
+        )
     }
     private val mldsaKeyGenParamsConstructor by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mldsa.MLDSAKeyGenerationParameters")
-            .getConstructor(SecureRandom::class.java, mldsaParamsClass)
+        loadPqcClass(
+            "org.bouncycastle.crypto.params.MLDSAKeyGenerationParameters",
+            "org.bouncycastle.pqc.crypto.mldsa.MLDSAKeyGenerationParameters",
+        ).getConstructor(SecureRandom::class.java, mldsaParamsClass)
     }
     private val mldsaKeyPairGeneratorClass by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mldsa.MLDSAKeyPairGenerator")
+        loadPqcClass(
+            "org.bouncycastle.crypto.generators.MLDSAKeyPairGenerator",
+            "org.bouncycastle.pqc.crypto.mldsa.MLDSAKeyPairGenerator",
+        )
     }
     private val mldsaKeyPairGeneratorInitMethod by lazy {
         mldsaKeyPairGeneratorClass.getMethod(
@@ -49,7 +68,10 @@ internal object BouncyCastlePqc {
         asymmetricCipherKeyPairClass.getMethod("getPrivate")
     }
     private val mldsaPubParamsClass by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mldsa.MLDSAPublicKeyParameters")
+        loadPqcClass(
+            "org.bouncycastle.crypto.params.MLDSAPublicKeyParameters",
+            "org.bouncycastle.pqc.crypto.mldsa.MLDSAPublicKeyParameters",
+        )
     }
     private val mldsaPubParamsConstructor by lazy {
         mldsaPubParamsClass.getConstructor(mldsaParamsClass, ByteArray::class.java)
@@ -58,7 +80,10 @@ internal object BouncyCastlePqc {
         mldsaPubParamsClass.getMethod("getEncoded")
     }
     private val mldsaPrivParamsClass by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mldsa.MLDSAPrivateKeyParameters")
+        loadPqcClass(
+            "org.bouncycastle.crypto.params.MLDSAPrivateKeyParameters",
+            "org.bouncycastle.pqc.crypto.mldsa.MLDSAPrivateKeyParameters",
+        )
     }
     private val mldsaPrivParamsConstructor by lazy {
         mldsaPrivParamsClass.getConstructor(mldsaParamsClass, ByteArray::class.java)
@@ -76,7 +101,10 @@ internal object BouncyCastlePqc {
         )
     }
     private val mldsaSignerClass by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mldsa.MLDSASigner")
+        loadPqcClass(
+            "org.bouncycastle.crypto.signers.MLDSASigner",
+            "org.bouncycastle.pqc.crypto.mldsa.MLDSASigner",
+        )
     }
     private val mldsaSignerInitMethod by lazy {
         mldsaSignerClass.getMethod(
@@ -101,14 +129,22 @@ internal object BouncyCastlePqc {
     }
 
     private val mlkemParamsClass by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mlkem.MLKEMParameters")
+        loadPqcClass(
+            "org.bouncycastle.crypto.params.MLKEMParameters",
+            "org.bouncycastle.pqc.crypto.mlkem.MLKEMParameters",
+        )
     }
     private val mlkemKeyGenParamsConstructor by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mlkem.MLKEMKeyGenerationParameters")
-            .getConstructor(SecureRandom::class.java, mlkemParamsClass)
+        loadPqcClass(
+            "org.bouncycastle.crypto.params.MLKEMKeyGenerationParameters",
+            "org.bouncycastle.pqc.crypto.mlkem.MLKEMKeyGenerationParameters",
+        ).getConstructor(SecureRandom::class.java, mlkemParamsClass)
     }
     private val mlkemKeyPairGeneratorClass by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mlkem.MLKEMKeyPairGenerator")
+        loadPqcClass(
+            "org.bouncycastle.crypto.generators.MLKEMKeyPairGenerator",
+            "org.bouncycastle.pqc.crypto.mlkem.MLKEMKeyPairGenerator",
+        )
     }
     private val mlkemKeyPairGeneratorInitMethod by lazy {
         mlkemKeyPairGeneratorClass.getMethod(
@@ -120,7 +156,10 @@ internal object BouncyCastlePqc {
         mlkemKeyPairGeneratorClass.getMethod("generateKeyPair")
     }
     private val mlkemPubParamsClass by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mlkem.MLKEMPublicKeyParameters")
+        loadPqcClass(
+            "org.bouncycastle.crypto.params.MLKEMPublicKeyParameters",
+            "org.bouncycastle.pqc.crypto.mlkem.MLKEMPublicKeyParameters",
+        )
     }
     private val mlkemPubParamsConstructor by lazy {
         mlkemPubParamsClass.getConstructor(mlkemParamsClass, ByteArray::class.java)
@@ -129,7 +168,10 @@ internal object BouncyCastlePqc {
         mlkemPubParamsClass.getMethod("getEncoded")
     }
     private val mlkemPrivParamsClass by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mlkem.MLKEMPrivateKeyParameters")
+        loadPqcClass(
+            "org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters",
+            "org.bouncycastle.pqc.crypto.mlkem.MLKEMPrivateKeyParameters",
+        )
     }
     private val mlkemPrivParamsConstructor by lazy {
         mlkemPrivParamsClass.getConstructor(mlkemParamsClass, ByteArray::class.java)
@@ -144,7 +186,10 @@ internal object BouncyCastlePqc {
         mlkemPrivParamsClass.getMethod("getPublicKey")
     }
     private val mlkemGeneratorClass by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mlkem.MLKEMGenerator")
+        loadPqcClass(
+            "org.bouncycastle.crypto.kems.MLKEMGenerator",
+            "org.bouncycastle.pqc.crypto.mlkem.MLKEMGenerator",
+        )
     }
     private val mlkemGeneratorConstructor by lazy {
         mlkemGeneratorClass.getConstructor(SecureRandom::class.java)
@@ -217,7 +262,10 @@ internal object BouncyCastlePqc {
         secretWithEncapsulationClass.getMethod("getEncapsulation")
     }
     private val mlkemExtractorClass by lazy {
-        Class.forName("org.bouncycastle.pqc.crypto.mlkem.MLKEMExtractor")
+        loadPqcClass(
+            "org.bouncycastle.crypto.kems.MLKEMExtractor",
+            "org.bouncycastle.pqc.crypto.mlkem.MLKEMExtractor",
+        )
     }
     private val mlkemExtractorConstructor by lazy {
         mlkemExtractorClass.getConstructor(mlkemPrivParamsClass)

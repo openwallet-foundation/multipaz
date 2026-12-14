@@ -1,6 +1,6 @@
 plugins {
-    kotlin("jvm") version "2.2.21"
-    id("org.jetbrains.dokka") version "2.1.0"
+    kotlin("jvm") version "2.4.21"
+    id("org.jetbrains.dokka") version "2.3.1"
     `maven-publish`
     signing
 }
@@ -12,7 +12,7 @@ repositories {
     mavenCentral()
 }
 
-val dokkaVersion = "2.1.0"
+val dokkaVersion = "2.3.1"
 
 kotlin {
     jvmToolchain(21)

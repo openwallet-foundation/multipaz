@@ -64,6 +64,7 @@ class LokalizePlugin : Plugin<Project> {
         val koogVersion = libs.findVersion("koog").get().requiredVersion
         val kotlinVersion = libs.findVersion("kotlin").get().requiredVersion
         val coroutinesVersion = libs.findVersion("kotlinx-coroutines").get().requiredVersion
+        val serializationVersion = libs.findVersion("kotlinx-serialization").get().requiredVersion
 
         // The worker process is launched with a plain, fully-explicit classpath (see
         // LokalizeTranslateTask), so it needs the lokalize plugin's own classes too -
@@ -81,6 +82,7 @@ class LokalizePlugin : Plugin<Project> {
             add("lokalizeWorker", "ai.koog:prompt-model:$koogVersion")
             add("lokalizeWorker", "org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
             add("lokalizeWorker", "org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
+            add("lokalizeWorker", "org.jetbrains.kotlinx:kotlinx-serialization-json:$serializationVersion")
         }
 
         ext.llmProvider.convention(LLMProvider.GOOGLE)

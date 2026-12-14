@@ -1,5 +1,6 @@
 @file:OptIn(ExperimentalWasmDsl::class)
 
+import com.google.devtools.ksp.gradle.KspAATask
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.kotlin.dsl.implementation
 import org.gradle.kotlin.dsl.dependencies
@@ -17,7 +18,7 @@ plugins {
     alias(libs.plugins.skie)
     alias(libs.plugins.kotlinSerialization)
     id("maven-publish")
-    id("org.jetbrains.dokka") version "2.1.0"
+    id("org.jetbrains.dokka") version "2.3.1"
 }
 
 val projectVersionCode: Int by rootProject.extra
@@ -267,6 +268,17 @@ kotlin {
 dependencies {
     add("kspCommonMainMetadata", project(":multipaz-cbor-rpc"))
     add("kspJvmTest", project(":multipaz-cbor-rpc"))
+    constraints {
+        add("jvmMainImplementation", libs.bouncy.castle.bcprov) {
+            because("Upgrade transitive Bouncy Castle from android-keyattestation to address known CVEs")
+        }
+        add("jvmMainImplementation", libs.bouncy.castle.bcpkix) {
+            because("Upgrade transitive Bouncy Castle from android-keyattestation to address known CVEs")
+        }
+        add("jvmMainImplementation", libs.guava) {
+            because("Upgrade transitive Guava from android-keyattestation to address GHSA-xxph-c9ww-hj94")
+        }
+    }
 }
 
 tasks.all {
@@ -274,6 +286,13 @@ tasks.all {
         name == "androidReleaseSourcesJar" || name == "iosArm64SourcesJar" ||
         name == "iosSimulatorArm64SourcesJar" || name == "iosX64SourcesJar" ||
         name == "jsSourcesJar" || name == "wasmJsSourcesJar"  || name == "jvmSourcesJar" || name == "sourcesJar") {
+        dependsOn("kspCommonMainKotlinMetadata")
+    }
+}
+
+tasks.withType<KspAATask>().configureEach {
+    dependsOn("generateBuildConfigClasses")
+    if (name != "kspCommonMainKotlinMetadata") {
         dependsOn("kspCommonMainKotlinMetadata")
     }
 }
@@ -314,7 +333,7 @@ android {
     packaging {
         resources {
             excludes += listOf("/META-INF/{AL2.0,LGPL2.1}")
-            excludes += listOf("/META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+            excludes += listOf("/META-INF/versions/9/OSGI-INF/MANIFEST.MF", "/META-INF/versions/11/OSGI-INF/MANIFEST.MF", "/META-INF/LICENSE.md")
         }
     }
 
