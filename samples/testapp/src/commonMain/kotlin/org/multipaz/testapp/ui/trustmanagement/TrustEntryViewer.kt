@@ -251,7 +251,7 @@ private fun RicalDetails(
         )
         SegmentedItemHeadingAndText(
             heading = "ID",
-            text = signedRical.rical.id?.toString() ?: "-"
+            text = signedRical.rical.id.toString()
         )
         SegmentedItemHeadingAndText(
             heading = "Issued at",
@@ -265,9 +265,7 @@ private fun RicalDetails(
         )
         SegmentedItemHeadingAndText(
             heading = "Valid until",
-            text = signedRical.rical.notAfter?.let {
-                formattedDateTime(it)
-            } ?: AnnotatedString("-")
+            text = formattedDateTime(signedRical.rical.notAfter)
         )
         SegmentedItemHeadingAndText(
             heading = "URL",

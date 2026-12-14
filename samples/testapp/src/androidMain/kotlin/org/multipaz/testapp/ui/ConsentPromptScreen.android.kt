@@ -16,7 +16,6 @@ import org.multipaz.presentment.PresentmentModel
 import org.multipaz.presentment.PresentmentCanceledException
 import org.multipaz.presentment.PresentmentSource
 import org.multipaz.presentment.PresentmentData
-import org.multipaz.prompt.AndroidPromptModel
 import org.multipaz.prompt.PlatformConsentOptions
 import org.multipaz.prompt.showBiometricPrompt
 import org.multipaz.prompt.showFaceMatcherPrompt
@@ -76,7 +75,7 @@ actual suspend fun launchAndroidPresentmentActivity(
                 )
             }
             if (paData.requireAuth) {
-                if (!(PresentmentActivity.promptModel as AndroidPromptModel).showBiometricPrompt(
+                if (!PresentmentActivity.promptModel.showBiometricPrompt(
                     cryptoObject = null,
                     reason = Reason.HumanReadable(
                         title = "Verify it's you",
@@ -97,7 +96,7 @@ actual suspend fun launchAndroidPresentmentActivity(
                     ?: ByteString(SampleData.PORTRAIT_BASE64URL.fromBase64Url())
                 val faceMatcher = paData.faceMatcher
                     ?: throw IllegalStateException("No face matcher configured")
-                if (!(PresentmentActivity.promptModel as AndroidPromptModel).showFaceMatcherPrompt(
+                if (!PresentmentActivity.promptModel.showFaceMatcherPrompt(
                     matcher = faceMatcher,
                     referencePortrait = portrait,
                     requireConfirmation = paData.faceMatchRequireConfirmation

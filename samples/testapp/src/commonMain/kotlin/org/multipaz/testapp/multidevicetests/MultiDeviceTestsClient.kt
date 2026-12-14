@@ -14,7 +14,7 @@ import org.multipaz.util.toBase64Url
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
-import io.ktor.utils.io.readUTF8Line
+import io.ktor.utils.io.readLineStrict
 import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -33,7 +33,7 @@ class MultiDeviceTestsClient(
 ) {
     companion object {
         private const val TAG = "MultiDeviceTestsClient"
-        private val LINE_LIMIT = 4096
+        private const val LINE_LIMIT = 4096L
     }
 
     val receiveChannel = socket.openReadChannel()
@@ -42,7 +42,7 @@ class MultiDeviceTestsClient(
     suspend fun run() {
         // Client listens for commands from server.
         while (true) {
-            val cmd = receiveChannel.readUTF8Line(LINE_LIMIT)
+            val cmd = receiveChannel.readLineStrict(LINE_LIMIT)
             Logger.i(TAG, "Received command '$cmd'")
             if (cmd == null) {
                 throw IllegalStateException("Receive channel was closed")
@@ -87,7 +87,7 @@ class MultiDeviceTestsClient(
                     val cm = transport.connectionMethod as MdocConnectionMethod.Ble
                     sendChannel.writeStringUtf8("${cm.directL2capPsm!!}\n")
                 }
-                val nextCmd = receiveChannel.readUTF8Line(LINE_LIMIT)
+                val nextCmd = receiveChannel.readLineStrict(LINE_LIMIT)
                 if (nextCmd != "TestPresentationStart") {
                     throw IllegalStateException("Expected 'TestPresentationStart' got $nextCmd")
                 }

@@ -1,6 +1,19 @@
 import org.apache.commons.io.output.ByteArrayOutputStream
 import org.jetbrains.dokka.gradle.DokkaExtension
 import org.jetbrains.dokka.gradle.engine.parameters.VisibilityModifier
+import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsRootExtension
+import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsRootPlugin
+import org.jetbrains.kotlin.gradle.targets.js.yarn.YarnPlugin
+import org.jetbrains.kotlin.gradle.targets.js.yarn.YarnRootExtension
+import org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnPlugin
+import org.jetbrains.kotlin.gradle.targets.wasm.yarn.WasmYarnRootExtension
+
+buildscript {
+    dependencies {
+        // Override AGP 8.13.x's bundled R8 (8.13.x) so R8 can parse Kotlin 2.4 metadata.
+        classpath(libs.r8)
+    }
+}
 
 plugins {
     // this is necessary to avoid the plugins to be loaded multiple times
@@ -17,7 +30,7 @@ plugins {
     alias(libs.plugins.skie) apply false
     alias(libs.plugins.detekt) apply false
 
-    id("org.jetbrains.dokka") version "2.1.0"
+    id("org.jetbrains.dokka") version "2.3.1"
 }
 
 // For `versionCode` we just use the number of commits.
@@ -182,6 +195,10 @@ subprojects {
             config.setFrom(files("$rootDir/config/detekt/detekt.yml"))
             baseline = file("$projectDir/config/detekt/baseline.xml")
         }
+
+        tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
+            dependsOn(tasks.matching { it.name == "kspCommonMainKotlinMetadata" })
+        }
     }
 }
 
@@ -224,5 +241,21 @@ if (!iosSimulatorDevice.isNullOrBlank()) {
             standalone.set(false)
             device.set(iosSimulatorDevice)
         }
+    }
+}
+
+plugins.withType<NodeJsRootPlugin> {
+    the<NodeJsRootExtension>().versions.mocha.version = "12.0.3"
+}
+
+plugins.withType<YarnPlugin> {
+    the<YarnRootExtension>().apply {
+        resolution("ws", "8.23.2")
+    }
+}
+
+plugins.withType<WasmYarnPlugin> {
+    the<WasmYarnRootExtension>().apply {
+        resolution("ws", "8.23.2")
     }
 }

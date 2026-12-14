@@ -1190,7 +1190,7 @@ class App private constructor (val promptModel: PromptModel) {
             }
             ImageLoader.Builder(context)
                 .components {
-                    add(KtorNetworkFetcherFactory(httpClient))
+                    add(KtorNetworkFetcherFactory(httpClient = { httpClient }))
                 }
                 .build()
         }

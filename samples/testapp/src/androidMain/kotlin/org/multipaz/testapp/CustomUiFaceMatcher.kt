@@ -1,5 +1,6 @@
 package org.multipaz.testapp
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -285,6 +286,8 @@ class CustomUiFaceMatcherActivity : FragmentActivity() {
                                     }
                                 }
                             }
+                            // AGP 8.13 Lint's Kotlin 2.2 analyzer mis-infers Kotlin 2.4 metadata for remember { ... } here.
+                            @SuppressLint("RememberReturnType")
                             val posesDescription = remember(session.poses) {
                                 session.poses.joinToString(", ") { it.name }
                             }

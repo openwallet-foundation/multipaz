@@ -395,7 +395,7 @@ fun CsaConnectDialog(
                             onClick = null
                         )
                         Text(
-                            text = entry.description.toString(),
+                            text = entry.description,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }

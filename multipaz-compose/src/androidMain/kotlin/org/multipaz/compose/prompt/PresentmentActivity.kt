@@ -1,5 +1,6 @@
 package org.multipaz.compose.prompt
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
@@ -692,6 +693,8 @@ private fun ShowCard(
     val currentBranding = Branding.Current.collectAsState().value
 
     val chooserDocInfos = documentModel?.documentInfos?.collectAsState()?.value
+    // AGP 8.13 Lint's Kotlin 2.2 analyzer mis-infers Kotlin 2.4 metadata for remember { ... } here.
+    @SuppressLint("RememberReturnType")
     val cardArtCache = remember { mutableMapOf<String, ImageBitmap>() }
     var directCardInfos by remember { mutableStateOf<List<CardInfo>>(emptyList()) }
 

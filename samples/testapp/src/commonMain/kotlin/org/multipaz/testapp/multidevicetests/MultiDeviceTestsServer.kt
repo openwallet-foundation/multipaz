@@ -18,7 +18,7 @@ import org.multipaz.util.toBase64Url
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
-import io.ktor.utils.io.readUTF8Line
+import io.ktor.utils.io.readLineStrict
 import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -43,7 +43,7 @@ class MultiDeviceTestsServer(
 ) {
     companion object {
         private const val TAG = "MultiDeviceTestsServer"
-        private val LINE_LIMIT = 4096
+        private const val LINE_LIMIT = 4096L
     }
 
     val receiveChannel = socket.openReadChannel()
@@ -178,7 +178,7 @@ class MultiDeviceTestsServer(
             val prewarmDuration = 6.seconds
             Logger.i(TAG, "Waiting $prewarmDuration for pre-warming connection")
             if (getPsmFromReader) {
-                val psmFromReader = receiveChannel.readUTF8Line(LINE_LIMIT)!!.toInt()
+                val psmFromReader = receiveChannel.readLineStrict(LINE_LIMIT)!!.toInt()
                 Logger.i(TAG, "psmFromReader: $psmFromReader")
                 transport.close()
                 val connectionMethodWithPsm = MdocConnectionMethod.Ble.DirectL2capCentral(
@@ -303,15 +303,13 @@ class MultiDeviceTestsServer(
             holderStats = transport.stats
             transport.close()
         }
-        holderStats?.let {
-            holderAggregator.addTransportStats(
-                stats = it,
-                transactionTime = holderDuration,
-                outcome = holderOutcome
-            )
-        }
+        holderAggregator.addTransportStats(
+            stats = holderStats,
+            transactionTime = holderDuration,
+            outcome = holderOutcome
+        )
 
-        val response = receiveChannel.readUTF8Line(LINE_LIMIT)
+        val response = receiveChannel.readLineStrict(LINE_LIMIT)
         Logger.i(TAG, "Response from client: $response")
         if (response?.startsWith("TestPresentationSuccess ") == true) {
             readerSuccess = true
