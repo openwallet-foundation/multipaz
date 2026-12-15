@@ -190,20 +190,20 @@ class LegacyTestAppBundledCertsTest {
         val pqRoot = LegacyTestAppBundledCerts.toolsVerifierPqCert
         val pqtRoot = LegacyTestAppBundledCerts.toolsVerifierPqtCert
 
-        assertEquals("79e938cd655b1694331a9886439f347d42ce74b9", ecRoot.subjectKeyIdentifier?.toHex())
-        assertEquals("eb441c1d4d67122269a3dc6a79b530ae712b94d1", pqRoot.subjectKeyIdentifier?.toHex())
-        assertEquals("41a0532afbb2f88a377a0481e8e850e624590960", pqtRoot.subjectKeyIdentifier?.toHex())
+        assertEquals("fa9c31f3414ab7a3129de667e924f116d897f3fc", ecRoot.subjectKeyIdentifier?.toHex())
+        assertEquals("409002f84ada7d53e1242b0a0540757d82517b47", pqRoot.subjectKeyIdentifier?.toHex())
+        assertEquals("14a60b2a692f9290004ae4ebaf27820a86412100", pqtRoot.subjectKeyIdentifier?.toHex())
 
         assertEquals(
-            "dad30cec9cf468bfeff97b33362891f759f59154fc9518879bf2d85e14f5b379",
+            "29753d5fff48dbcb1f4ad8d4fb88dbe40e9f063146c47b84563c58b77ade6df5",
             Crypto.digest(Algorithm.SHA256, ecRoot.encoded.toByteArray()).toHex(),
         )
         assertEquals(
-            "483ba27789c938bf6f777b138245abcb846abafad8a3e715f4fbfe77883ffc19",
+            "76ab3883b6cda8f1e4cbb71d715d5065de943003a49a8a97f0332ca89d4f8407",
             Crypto.digest(Algorithm.SHA256, pqRoot.encoded.toByteArray()).toHex(),
         )
         assertEquals(
-            "f8c28ab18350907933cc3ad9aff4a41fa232b8969f4371f0441e1ba3d22f7388",
+            "58af61a309e4e10cd1c608d829adbab9bbcb3f72aa26073ea26e68b30c8880ce",
             Crypto.digest(Algorithm.SHA256, pqtRoot.encoded.toByteArray()).toHex(),
         )
 

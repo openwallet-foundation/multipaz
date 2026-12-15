@@ -63,9 +63,9 @@ private data class KnownReader(
 
 private val KNOWN_READERS = listOf(
     KnownReader("verifier.multipaz.org", "b18439852f4a6eeabfea62adbc51d081f7488729"),
-    KnownReader("tools.multipaz.org", "79e938cd655b1694331a9886439f347d42ce74b9"),
-    KnownReader("tools.multipaz.org (PQ)", "eb441c1d4d67122269a3dc6a79b530ae712b94d1"),
-    KnownReader("tools.multipaz.org (PQ/T)", "41a0532afbb2f88a377a0481e8e850e624590960"),
+    KnownReader("tools.multipaz.org", "fa9c31f3414ab7a3129de667e924f116d897f3fc"),
+    KnownReader("tools.multipaz.org (PQ)", "409002f84ada7d53e1242b0a0540757d82517b47"),
+    KnownReader("tools.multipaz.org (PQ/T)", "14a60b2a692f9290004ae4ebaf27820a86412100"),
     KnownReader("ws.davidz25.net", "d53943bafe90446382c7256c895e0a7d44f4caf3"),
     KnownReader("Multipaz Wallet", "cfa4af87907312962e4d7a17646acc1c45719b21"),
     KnownReader("Multipaz Wallet Dev", "9bcfdafd2059978e21869c7dd28aaf7481ebabc5"),
