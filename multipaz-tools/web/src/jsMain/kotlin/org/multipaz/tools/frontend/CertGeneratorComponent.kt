@@ -17,6 +17,8 @@ import react.dom.html.ReactHTML.label
 import react.dom.html.ReactHTML.select
 import react.dom.html.ReactHTML.option
 import react.dom.html.ReactHTML.input
+import react.useEffectWithCleanup
+import react.useRef
 import react.useState
 import web.cssom.*
 import web.file.File
@@ -26,24 +28,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Clock
-import kotlinx.datetime.Instant
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
-import org.multipaz.crypto.EcPublicKey
-import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
-import org.multipaz.crypto.EcPublicKeyOkp
 import org.multipaz.crypto.HybridKemPrivateKey
 import org.multipaz.crypto.HybridPrivateKey
 import org.multipaz.crypto.PrivateKey
-import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.RsaPrivateKey
-import org.multipaz.crypto.RsaPublicKey
 import org.multipaz.crypto.MlDsaPrivateKey
-import org.multipaz.crypto.MlDsaPublicKey
 import org.multipaz.crypto.MlKemPrivateKey
-import org.multipaz.crypto.MlKemPublicKey
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Pkcs12
 import org.multipaz.crypto.X509Cert
@@ -51,24 +45,28 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.crypto.AsymmetricKey
-import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Object
-import org.multipaz.asn1.ASN1Boolean
 import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.ASN1TagClass
 import org.multipaz.asn1.ASN1Encoding
-import org.multipaz.asn1.ASN1BitString
-import org.multipaz.asn1.ASN1OctetString
 import org.multipaz.asn1.ASN1ObjectIdentifier
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.OID
-import kotlin.io.encoding.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import org.multipaz.util.toHex
+
+private val certGenPrettyJson = Json { prettyPrint = true }
+
+private fun serializeP12PrivateKey(privateKey: PrivateKey): String {
+    return try {
+        certGenPrettyJson.encodeToString(JsonObject.serializer(), privateKey.toJwk())
+    } catch (_: UnsupportedOperationException) {
+        privateKey.toPem()
+    }
+}
 
 val CertGeneratorComponent = FC {
     var activeSubTab by useState("iaca") // "iaca", "ds", "reader-root", "reader"
@@ -80,10 +78,14 @@ val CertGeneratorComponent = FC {
     var subjectDn by useState("CN=Test Identity,O=Multipaz,C=ZZ")
     var serialNumber by useState("1")
     var validityDays by useState("1200")
+    val hybridSigningOptions = availableHybridSigningOptions()
     var keyFamily by useState(KeyFamily.EC)
     var curve by useState(EcCurve.P256)
     var rsaKeySize by useState(2048)
     var mlDsaAlgorithm by useState(Algorithm.ML_DSA_65)
+    var hybridSigningAlgorithm by useState(
+        hybridSigningOptions.firstOrNull()?.algorithm ?: Algorithm.ML_DSA_65_ES256
+    )
     var mlKemAlgorithm by useState(Algorithm.ML_KEM_768)
     var useCustomKey by useState(false)
     var customPrivateKeyPem by useState("")
@@ -120,6 +122,7 @@ val CertGeneratorComponent = FC {
     var generatedCertPem by useState("")
     var generatedPrivateKeyPem by useState("")
     var generatedKeyObj by useState<PrivateKey?>(null)
+    val generatedKeyRef = useRef<PrivateKey>(null)
     var generatedCertChainObj by useState<X509CertChain?>(null)
     var copyCertSuccess by useState(false)
     var copyKeySuccess by useState(false)
@@ -131,16 +134,78 @@ val CertGeneratorComponent = FC {
     var isPassphraseModalOpen by useState(false)
     var onP12DecodedCallback by useState<Pkcs12Callback?>(null)
 
+    useEffectWithCleanup(Unit) {
+        onCleanup {
+            generatedKeyRef.current?.close()
+            generatedKeyRef.current = null
+        }
+    }
+
     // Helpers to reset outputs
     fun resetOutputs() {
         generatedCertPem = ""
         generatedPrivateKeyPem = ""
+        generatedKeyRef.current?.close()
+        generatedKeyRef.current = null
         generatedKeyObj = null
         generatedCertChainObj = null
         isExportModalOpen = false
         copyCertSuccess = false
         copyKeySuccess = false
         errorMsg = ""
+    }
+
+    fun applyLoadedCustomP12(p12: Pkcs12) {
+        try {
+            customPrivateKeyPem = serializeP12PrivateKey(p12.privateKey)
+            when (val pk = p12.privateKey) {
+                is EcPrivateKey -> {
+                    keyFamily = KeyFamily.EC
+                    curve = pk.curve
+                }
+                is RsaPrivateKey -> {
+                    keyFamily = KeyFamily.RSA
+                    rsaKeySize = pk.publicKey.modulus.size * 8
+                }
+                is MlDsaPrivateKey -> {
+                    keyFamily = KeyFamily.ML_DSA
+                    mlDsaAlgorithm = pk.algorithm
+                }
+                is HybridPrivateKey -> {
+                    keyFamily = KeyFamily.HYBRID_SIGNING
+                    hybridSigningAlgorithm = pk.algorithm
+                }
+                is MlKemPrivateKey -> {
+                    keyFamily = KeyFamily.ML_KEM
+                    mlKemAlgorithm = pk.algorithm
+                }
+                is HybridKemPrivateKey -> {
+                    throw IllegalArgumentException(
+                        "PQ/T Hybrid KEM keys do not define X.509 OIDs and cannot be used in certificates."
+                    )
+                }
+            }
+            errorMsg = ""
+            resetOutputs()
+        } catch (e: Exception) {
+            errorMsg = e.message ?: "Failed to import PKCS#12 private key"
+        } finally {
+            p12.privateKey.close()
+        }
+    }
+
+    fun applyLoadedCaP12(p12: Pkcs12, onKeyAndCert: (String, String) -> Unit) {
+        try {
+            val serializedKey = serializeP12PrivateKey(p12.privateKey)
+            val serializedCerts = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+            onKeyAndCert(serializedKey, serializedCerts)
+            errorMsg = ""
+            resetOutputs()
+        } catch (e: Exception) {
+            errorMsg = e.message ?: "Failed to import CA PKCS#12 bundle"
+        } finally {
+            p12.privateKey.close()
+        }
     }
 
     div {
@@ -211,6 +276,11 @@ val CertGeneratorComponent = FC {
                     }
                     onClick = {
                         activeSubTab = subTabId
+                        if (subTabId != "generic" &&
+                            (keyFamily == KeyFamily.ML_KEM || keyFamily == KeyFamily.HYBRID_KEM)
+                        ) {
+                            keyFamily = KeyFamily.EC
+                        }
                         resetOutputs()
                         // Set sensible defaults for each tab
                         when (subTabId) {
@@ -388,10 +458,16 @@ val CertGeneratorComponent = FC {
                     }
                     value = keyFamily.name
                     onChange = { keyFamily = KeyFamily.valueOf(it.target.value) }
-                    val families = if (activeSubTab == "generic") {
-                        listOf(KeyFamily.EC, KeyFamily.RSA, KeyFamily.ML_DSA, KeyFamily.ML_KEM)
-                    } else {
-                        listOf(KeyFamily.EC, KeyFamily.RSA, KeyFamily.ML_DSA)
+                    val families = buildList {
+                        add(KeyFamily.EC)
+                        add(KeyFamily.RSA)
+                        add(KeyFamily.ML_DSA)
+                        if (hybridSigningOptions.isNotEmpty()) {
+                            add(KeyFamily.HYBRID_SIGNING)
+                        }
+                        if (activeSubTab == "generic") {
+                            add(KeyFamily.ML_KEM)
+                        }
                     }
                     families.forEach { f ->
                         option {
@@ -506,6 +582,31 @@ val CertGeneratorComponent = FC {
                             }
                         }
                     }
+                    KeyFamily.HYBRID_SIGNING -> {
+                        label {
+                            css { display = Display.block; fontWeight = FontWeight.bold; marginBottom = 6.px; color = Color("#cbd5e1") }
+                            +"PQ/T Hybrid Signature Algorithm:"
+                        }
+                        select {
+                            css {
+                                width = 100.pct
+                                padding = 10.px
+                                background = Color("#0f172a")
+                                border = Border(1.px, LineStyle.solid, Color("#475569"))
+                                borderRadius = 6.px
+                                color = Color("#f1f5f9")
+                            }
+                            value = hybridSigningAlgorithm.name
+                            onChange = { hybridSigningAlgorithm = Algorithm.valueOf(it.target.value) }
+                            hybridSigningOptions.forEach { optionItem ->
+                                option {
+                                    value = optionItem.algorithm.name
+                                    +optionItem.displayName
+                                }
+                            }
+                        }
+                    }
+                    KeyFamily.HYBRID_KEM -> Unit
                 }
             }
 
@@ -572,55 +673,11 @@ val CertGeneratorComponent = FC {
                                         val file = fileList[0].unsafeCast<File>()
                                         loadPkcs12File(
                                             file = file,
-                                            onLoaded = { p12 ->
-                                                customPrivateKeyPem = p12.privateKey.toPem()
-                                                when (val pk = p12.privateKey) {
-                                                    is EcPrivateKey -> {
-                                                        keyFamily = KeyFamily.EC
-                                                        curve = pk.curve
-                                                    }
-                                                    is RsaPrivateKey -> {
-                                                        keyFamily = KeyFamily.RSA
-                                                        rsaKeySize = pk.publicKey.modulus.size * 8
-                                                    }
-                                                    is MlDsaPrivateKey -> {
-                                                        keyFamily = KeyFamily.ML_DSA
-                                                        mlDsaAlgorithm = pk.algorithm
-                                                    }
-                                                    is MlKemPrivateKey -> {
-                                                        keyFamily = KeyFamily.ML_KEM
-                                                        mlKemAlgorithm = pk.algorithm
-                                                    }
-                                                    is HybridPrivateKey, is HybridKemPrivateKey -> Unit
-                                                }
-                                                errorMsg = ""
-                                                resetOutputs()
-                                            },
+                                            onLoaded = { p12 -> applyLoadedCustomP12(p12) },
                                             onNeedPassphrase = { bytes ->
                                                 pendingP12Bytes = bytes
                                                 onP12DecodedCallback = Pkcs12Callback { p12 ->
-                                                    customPrivateKeyPem = p12.privateKey.toPem()
-                                                    when (val pk = p12.privateKey) {
-                                                        is EcPrivateKey -> {
-                                                            keyFamily = KeyFamily.EC
-                                                            curve = pk.curve
-                                                        }
-                                                        is RsaPrivateKey -> {
-                                                            keyFamily = KeyFamily.RSA
-                                                            rsaKeySize = pk.publicKey.modulus.size * 8
-                                                        }
-                                                        is MlDsaPrivateKey -> {
-                                                            keyFamily = KeyFamily.ML_DSA
-                                                            mlDsaAlgorithm = pk.algorithm
-                                                        }
-                                                        is MlKemPrivateKey -> {
-                                                            keyFamily = KeyFamily.ML_KEM
-                                                            mlKemAlgorithm = pk.algorithm
-                                                        }
-                                                        is HybridPrivateKey, is HybridKemPrivateKey -> Unit
-                                                    }
-                                                    errorMsg = ""
-                                                    resetOutputs()
+                                                    applyLoadedCustomP12(p12)
                                                 }
                                                 isPassphraseModalOpen = true
                                             },
@@ -773,11 +830,18 @@ val CertGeneratorComponent = FC {
                         }
                         onClick = {
                             mainScope.launch {
+                                var demoKey: PrivateKey? = null
                                 try {
-                                    val key = Crypto.createEcPrivateKey(EcCurve.P256)
+                                    demoKey = when (keyFamily) {
+                                        KeyFamily.EC -> Crypto.createEcPrivateKey(curve)
+                                        KeyFamily.RSA -> Crypto.createRsaPrivateKey(rsaKeySize)
+                                        KeyFamily.ML_DSA -> Crypto.createMlDsaPrivateKey(mlDsaAlgorithm)
+                                        KeyFamily.HYBRID_SIGNING -> Crypto.createHybridPrivateKey(hybridSigningAlgorithm)
+                                        KeyFamily.ML_KEM, KeyFamily.HYBRID_KEM -> Crypto.createEcPrivateKey(EcCurve.P256)
+                                    }
                                     val cert = if (activeSubTab == "ds") {
                                         MdocUtil.generateIacaCertificate(
-                                            iacaKey = AsymmetricKey.AnonymousExplicit(key),
+                                            iacaKey = AsymmetricKey.AnonymousExplicit(demoKey),
                                             subject = X500Name.fromName("CN=Demo IACA Root,O=Multipaz,C=US"),
                                             serial = ASN1Integer(999L),
                                             validFrom = Clock.System.now(),
@@ -787,7 +851,7 @@ val CertGeneratorComponent = FC {
                                         )
                                     } else {
                                         MdocUtil.generateReaderRootCertificate(
-                                            readerRootKey = AsymmetricKey.AnonymousExplicit(key),
+                                            readerRootKey = AsymmetricKey.AnonymousExplicit(demoKey),
                                             subject = X500Name.fromName("CN=Demo Reader Root,O=Multipaz,C=US"),
                                             serial = ASN1Integer(999L),
                                             validFrom = Clock.System.now(),
@@ -795,11 +859,15 @@ val CertGeneratorComponent = FC {
                                             crlUrl = "http://reader.example.com/crl"
                                         )
                                     }
-                                    signingKeyPem = key.toPem()
+                                    signingKeyPem = demoKey.toPem()
                                     signingCertPem = cert.toPem()
                                     errorMsg = ""
-                                } catch (e: Throwable) {
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
                                     errorMsg = "Failed to generate demo authority: " + e.message
+                                } finally {
+                                    demoKey?.close()
                                 }
                             }
                         }
@@ -832,18 +900,18 @@ val CertGeneratorComponent = FC {
                                     loadPkcs12File(
                                         file = file,
                                         onLoaded = { p12 ->
-                                            signingKeyPem = p12.privateKey.toPem()
-                                            signingCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
-                                            errorMsg = ""
-                                            resetOutputs()
+                                            applyLoadedCaP12(p12) { key, certs ->
+                                                signingKeyPem = key
+                                                signingCertPem = certs
+                                            }
                                         },
                                         onNeedPassphrase = { bytes ->
                                             pendingP12Bytes = bytes
                                             onP12DecodedCallback = Pkcs12Callback { p12 ->
-                                                signingKeyPem = p12.privateKey.toPem()
-                                                signingCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
-                                                errorMsg = ""
-                                                resetOutputs()
+                                                applyLoadedCaP12(p12) { key, certs ->
+                                                    signingKeyPem = key
+                                                    signingCertPem = certs
+                                                }
                                             }
                                             isPassphraseModalOpen = true
                                         },
@@ -865,7 +933,7 @@ val CertGeneratorComponent = FC {
                     div {
                         label {
                             css { display = Display.block; fontWeight = FontWeight.bold; marginBottom = 6.px; color = Color("#cbd5e1"); fontSize = 13.px }
-                            +"CA Private Key PEM:"
+                            +"CA Private Key (PEM or JWK):"
                         }
                         textarea {
                             css {
@@ -875,7 +943,7 @@ val CertGeneratorComponent = FC {
                                 resize = "none".unsafeCast<Resize>()
                             }
                             value = signingKeyPem
-                            placeholder = "-----BEGIN PRIVATE KEY-----"
+                            placeholder = "-----BEGIN PRIVATE KEY-----\n... or JWK"
                             onChange = { signingKeyPem = it.target.value }
                         }
                     }
@@ -1289,18 +1357,18 @@ val CertGeneratorComponent = FC {
                                             loadPkcs12File(
                                                 file = file,
                                                 onLoaded = { p12 ->
-                                                    genericSigningKeyPem = p12.privateKey.toPem()
-                                                    genericSigningCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
-                                                    errorMsg = ""
-                                                    resetOutputs()
+                                                    applyLoadedCaP12(p12) { key, certs ->
+                                                        genericSigningKeyPem = key
+                                                        genericSigningCertPem = certs
+                                                    }
                                                 },
                                                 onNeedPassphrase = { bytes ->
                                                     pendingP12Bytes = bytes
                                                     onP12DecodedCallback = Pkcs12Callback { p12 ->
-                                                        genericSigningKeyPem = p12.privateKey.toPem()
-                                                        genericSigningCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
-                                                        errorMsg = ""
-                                                        resetOutputs()
+                                                        applyLoadedCaP12(p12) { key, certs ->
+                                                            genericSigningKeyPem = key
+                                                            genericSigningCertPem = certs
+                                                        }
                                                     }
                                                     isPassphraseModalOpen = true
                                                 },
@@ -1385,7 +1453,10 @@ val CertGeneratorComponent = FC {
             onClick = {
                 mainScope.launch {
                     isGenerating = true
-                    errorMsg = ""
+                    resetOutputs()
+                    var certKey: PrivateKey? = null
+                    var ownershipTransferred = false
+                    val signingKeysToClose = mutableListOf<PrivateKey>()
                     try {
                         val parsedSubject = X500Name.fromName(subjectDn.trim())
                         val parsedSerial = stringToAsn1Integer(serialNumber.trim())
@@ -1393,28 +1464,32 @@ val CertGeneratorComponent = FC {
                         val expiration = now + validityDays.trim().toInt().days
 
                         // Generate or parse certificate's public/private key pair
-                        val certKey: PrivateKey = if (useCustomKey) {
+                        val resolvedCertKey: PrivateKey = if (useCustomKey) {
                             if (customPrivateKeyPem.trim().isEmpty()) {
-                                throw IllegalArgumentException("Custom Private Key PEM is empty.")
+                                throw IllegalArgumentException("Custom Private Key (PEM or JWK) is empty.")
                             }
-                            val parsedPair = parsePrivateKeyAndPublicKey(customPrivateKeyPem.trim())
                             generatedPrivateKeyPem = ""
-                            parsedPair.first
+                            parsePrivateKeyWithPublicKey(customPrivateKeyPem.trim())
                         } else {
                             val generatedKey: PrivateKey = when (keyFamily) {
                                 KeyFamily.EC -> Crypto.createEcPrivateKey(curve)
                                 KeyFamily.RSA -> Crypto.createRsaPrivateKey(rsaKeySize)
                                 KeyFamily.ML_DSA -> Crypto.createMlDsaPrivateKey(mlDsaAlgorithm)
+                                KeyFamily.HYBRID_SIGNING -> Crypto.createHybridPrivateKey(hybridSigningAlgorithm)
                                 KeyFamily.ML_KEM -> Crypto.createMlKemPrivateKey(mlKemAlgorithm)
+                                KeyFamily.HYBRID_KEM -> throw IllegalArgumentException(
+                                    "PQ/T Hybrid KEM keys do not define X.509 OIDs and cannot be used in certificates."
+                                )
                             }
                             generatedPrivateKeyPem = generatedKey.toPem()
                             generatedKey
                         }
+                        certKey = resolvedCertKey
 
                         val cert = when (activeSubTab) {
                             "iaca" -> {
                                 MdocUtil.generateIacaCertificate(
-                                    iacaKey = AsymmetricKey.AnonymousExplicit(certKey),
+                                    iacaKey = AsymmetricKey.AnonymousExplicit(resolvedCertKey),
                                     subject = parsedSubject,
                                     serial = parsedSerial,
                                     validFrom = now,
@@ -1425,7 +1500,7 @@ val CertGeneratorComponent = FC {
                             }
                             "reader-root" -> {
                                 MdocUtil.generateReaderRootCertificate(
-                                    readerRootKey = AsymmetricKey.AnonymousExplicit(certKey),
+                                    readerRootKey = AsymmetricKey.AnonymousExplicit(resolvedCertKey),
                                     subject = parsedSubject,
                                     serial = parsedSerial,
                                     validFrom = now,
@@ -1438,20 +1513,13 @@ val CertGeneratorComponent = FC {
                                     throw IllegalArgumentException("Signing IACA Private Key and Certificate are required.")
                                 }
                                 val iacaCert = X509Cert.fromPem(signingCertPem.trim())
-                                val iacaPriv = PrivateKey.fromPem(signingKeyPem.trim(), iacaCert.publicKey)
-                                try {
-                                    verifyPrivateKeyMatchesPublicKey(iacaPriv, iacaCert.publicKey, requireSigning = true)
-                                } catch (e: CancellationException) {
-                                    iacaPriv.close()
-                                    throw e
-                                } catch (e: Throwable) {
-                                    iacaPriv.close()
-                                    throw e
-                                }
+                                val iacaPriv = parsePrivateKeyWithPublicKey(signingKeyPem.trim(), iacaCert.publicKey)
+                                signingKeysToClose.add(iacaPriv)
+                                verifyPrivateKeyMatchesPublicKey(iacaPriv, iacaCert.publicKey, requireSigning = true)
                                 val certifiedKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(iacaCert)), iacaPriv)
                                 MdocUtil.generateDsCertificate(
                                     iacaKey = certifiedKey,
-                                    dsKey = certKey.publicKey,
+                                    dsKey = resolvedCertKey.publicKey,
                                     subject = parsedSubject,
                                     serial = parsedSerial,
                                     validFrom = now,
@@ -1463,20 +1531,13 @@ val CertGeneratorComponent = FC {
                                     throw IllegalArgumentException("Signing Reader Root Private Key and Certificate are required.")
                                 }
                                 val rootCert = X509Cert.fromPem(signingCertPem.trim())
-                                val rootPriv = PrivateKey.fromPem(signingKeyPem.trim(), rootCert.publicKey)
-                                try {
-                                    verifyPrivateKeyMatchesPublicKey(rootPriv, rootCert.publicKey, requireSigning = true)
-                                } catch (e: CancellationException) {
-                                    rootPriv.close()
-                                    throw e
-                                } catch (e: Throwable) {
-                                    rootPriv.close()
-                                    throw e
-                                }
+                                val rootPriv = parsePrivateKeyWithPublicKey(signingKeyPem.trim(), rootCert.publicKey)
+                                signingKeysToClose.add(rootPriv)
+                                verifyPrivateKeyMatchesPublicKey(rootPriv, rootCert.publicKey, requireSigning = true)
                                 val certifiedKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(rootCert)), rootPriv)
                                 MdocUtil.generateReaderCertificate(
                                     readerRootKey = certifiedKey,
-                                    readerKey = certKey.publicKey,
+                                    readerKey = resolvedCertKey.publicKey,
                                     subject = parsedSubject,
                                     dnsName = if (dnsName.trim().isNotEmpty()) dnsName.trim() else null,
                                     serial = parsedSerial,
@@ -1490,19 +1551,12 @@ val CertGeneratorComponent = FC {
                                         throw IllegalArgumentException("Signing CA Private Key and Certificate are required.")
                                     }
                                     val parentCert = X509Cert.fromPem(genericSigningCertPem.trim())
-                                    val parentPrivKey = parsePrivateKeyAndPublicKey(genericSigningKeyPem.trim(), parentCert.publicKey).first
-                                    try {
-                                        verifyPrivateKeyMatchesPublicKey(parentPrivKey, parentCert.publicKey, requireSigning = true)
-                                    } catch (e: CancellationException) {
-                                        parentPrivKey.close()
-                                        throw e
-                                    } catch (e: Throwable) {
-                                        parentPrivKey.close()
-                                        throw e
-                                    }
+                                    val parentPrivKey = parsePrivateKeyWithPublicKey(genericSigningKeyPem.trim(), parentCert.publicKey)
+                                    signingKeysToClose.add(parentPrivKey)
+                                    verifyPrivateKeyMatchesPublicKey(parentPrivKey, parentCert.publicKey, requireSigning = true)
                                     AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(parentCert)), parentPrivKey)
                                 } else {
-                                    AsymmetricKey.AnonymousExplicit(certKey)
+                                    AsymmetricKey.AnonymousExplicit(resolvedCertKey)
                                 }
 
                                 val issuerName = if (genericUseSigningCert) {
@@ -1512,7 +1566,7 @@ val CertGeneratorComponent = FC {
                                 }
 
                                 val b = X509Cert.Builder(
-                                    publicKey = certKey.publicKey,
+                                    publicKey = resolvedCertKey.publicKey,
                                     signingKey = sKey,
                                     serialNumber = parsedSerial,
                                     subject = parsedSubject,
@@ -1639,7 +1693,9 @@ val CertGeneratorComponent = FC {
                         }
 
                         generatedCertPem = cert.toPem()
-                        generatedKeyObj = certKey
+                        generatedKeyRef.current = resolvedCertKey
+                        generatedKeyObj = resolvedCertKey
+                        ownershipTransferred = true
                         val parentChainList: List<X509Cert> = when (activeSubTab) {
                             "ds", "reader" -> {
                                 if (signingCertPem.trim().isNotEmpty()) {
@@ -1679,9 +1735,15 @@ val CertGeneratorComponent = FC {
                         }
                         copyCertSuccess = false
                         copyKeySuccess = false
-                    } catch (e: Throwable) {
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
                         errorMsg = "Generation Error: " + (e.message ?: "Failed to generate certificate")
                     } finally {
+                        signingKeysToClose.forEach { it.close() }
+                        if (!ownershipTransferred) {
+                            certKey?.close()
+                        }
                         isGenerating = false
                     }
                 }
@@ -1928,155 +1990,6 @@ private fun decodeHex(hex: String): ByteArray {
         result[i] = octet.toByte()
     }
     return result
-}
-
-private fun parsePrivateKeyAndPublicKey(input: String, expectedPublicKey: PublicKey? = null): Pair<PrivateKey, PublicKey> {
-    val trimmed = input.trim()
-    if (trimmed.startsWith("{")) {
-        try {
-            val json = Json.parseToJsonElement(trimmed).jsonObject
-            val privKey = PrivateKey.fromJwk(json)
-            val pubKey = privKey.publicKey
-            return Pair(privKey, pubKey)
-        } catch (e: Throwable) {
-            throw IllegalArgumentException("Failed to parse private key as JWK: ${e.message}", e)
-        }
-    }
-
-    if (expectedPublicKey != null) {
-        val privKey = PrivateKey.fromPem(trimmed, expectedPublicKey)
-        return Pair(privKey, expectedPublicKey)
-    }
-
-    // Try RSA if it has RSA header or OID
-    if (trimmed.contains("-----BEGIN RSA PRIVATE KEY-----")) {
-        val privKey = RsaPrivateKey.fromPem(trimmed)
-        return Pair(privKey, privKey.publicKey)
-    }
-
-    val encoded = Base64.Mime.decode(
-        trimmed
-            .replace("-----BEGIN PRIVATE KEY-----", "")
-            .replace("-----END PRIVATE KEY-----", "")
-            .replace("-----BEGIN EC PRIVATE KEY-----", "")
-            .replace("-----END EC PRIVATE KEY-----", "")
-            .trim()
-    )
-
-    val rootObj = ASN1.decode(encoded) as ASN1Sequence
-    val privateKeyAlgorithm = (if (rootObj.elements.size > 1 && rootObj.elements[1] is ASN1Sequence) rootObj.elements[1] else null) as? ASN1Sequence
-    val algorithmOid = (privateKeyAlgorithm?.elements?.getOrNull(0) as? ASN1ObjectIdentifier)?.oid
-
-    if (algorithmOid == OID.RSA_ENCRYPTION.oid) {
-        val privKey = RsaPrivateKey.fromPem(trimmed)
-        return Pair(privKey, privKey.publicKey)
-    }
-
-    val privateKeySeq = if (rootObj.elements.size > 2 && rootObj.elements[2] is ASN1OctetString) {
-        val octetString = rootObj.elements[2] as ASN1OctetString
-        try {
-            ASN1.decode(octetString.value) as? ASN1Sequence ?: rootObj
-        } catch (e: Throwable) {
-            rootObj
-        }
-    } else {
-        rootObj
-    }
-
-    var publicKeyBitString: ByteArray? = null
-    for (element in (rootObj.elements + privateKeySeq.elements)) {
-        if (element is ASN1TaggedObject && element.tag == 1) {
-            val decodedBitString = try { ASN1.decode(element.content) } catch (e: Throwable) { null }
-            if (decodedBitString is ASN1BitString) {
-                publicKeyBitString = decodedBitString.value
-            } else if (decodedBitString is ASN1OctetString) {
-                publicKeyBitString = decodedBitString.value
-            } else {
-                publicKeyBitString = element.content
-            }
-            break
-        }
-    }
-
-    if (algorithmOid == OID.EC_PUBLIC_KEY.oid || algorithmOid?.startsWith("1.3.101.") == true || trimmed.contains("EC PRIVATE KEY")) {
-        val curve = when (algorithmOid) {
-            OID.EC_PUBLIC_KEY.oid -> {
-                val ecCurveString = privateKeyAlgorithm?.elements?.getOrNull(1) as? ASN1ObjectIdentifier
-                when (ecCurveString?.oid) {
-                    "1.2.840.10045.3.1.7" -> EcCurve.P256
-                    "1.3.132.0.34" -> EcCurve.P384
-                    "1.3.132.0.35" -> EcCurve.P521
-                    "1.3.36.3.3.2.8.1.1.7" -> EcCurve.BRAINPOOLP256R1
-                    "1.3.36.3.3.2.8.1.1.9" -> EcCurve.BRAINPOOLP320R1
-                    "1.3.36.3.3.2.8.1.1.11" -> EcCurve.BRAINPOOLP384R1
-                    "1.3.36.3.3.2.8.1.1.13" -> EcCurve.BRAINPOOLP512R1
-                    else -> throw IllegalStateException("Unexpected curve OID ${ecCurveString?.oid}")
-                }
-            }
-            "1.3.101.110" -> EcCurve.X25519
-            "1.3.101.111" -> EcCurve.X448
-            "1.3.101.112" -> EcCurve.ED25519
-            "1.3.101.113" -> EcCurve.ED448
-            else -> throw IllegalStateException("Unexpected OID $algorithmOid")
-        }
-
-        if (publicKeyBitString == null) {
-            throw IllegalArgumentException("The EC private key PEM does not contain the optional public key structure. Please use JWK format or a PEM containing the public key.")
-        }
-
-        val pubKey = when (curve) {
-            EcCurve.P256,
-            EcCurve.P384,
-            EcCurve.P521,
-            EcCurve.BRAINPOOLP256R1,
-            EcCurve.BRAINPOOLP320R1,
-            EcCurve.BRAINPOOLP384R1,
-            EcCurve.BRAINPOOLP512R1 -> {
-                EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, publicKeyBitString)
-            }
-            EcCurve.ED25519,
-            EcCurve.X25519,
-            EcCurve.ED448,
-            EcCurve.X448 -> {
-                EcPublicKeyOkp(curve, publicKeyBitString)
-            }
-        }
-
-        val privKey = EcPrivateKey.fromPem(trimmed, pubKey)
-        return Pair(privKey, pubKey)
-    }
-
-    if (algorithmOid in listOf(OID.ML_DSA_44.oid, OID.ML_DSA_65.oid, OID.ML_DSA_87.oid)) {
-        val alg = when (algorithmOid) {
-            OID.ML_DSA_44.oid -> Algorithm.ML_DSA_44
-            OID.ML_DSA_65.oid -> Algorithm.ML_DSA_65
-            OID.ML_DSA_87.oid -> Algorithm.ML_DSA_87
-            else -> throw IllegalStateException()
-        }
-        if (publicKeyBitString == null) {
-            throw IllegalArgumentException("The ML-DSA private key PEM does not contain the public key. Please use JWK format.")
-        }
-        val pubKey = MlDsaPublicKey(alg, ByteString(publicKeyBitString))
-        val privKey = MlDsaPrivateKey.fromPem(trimmed, pubKey)
-        return Pair(privKey, pubKey)
-    }
-
-    if (algorithmOid in listOf(OID.ML_KEM_512.oid, OID.ML_KEM_768.oid, OID.ML_KEM_1024.oid)) {
-        val alg = when (algorithmOid) {
-            OID.ML_KEM_512.oid -> Algorithm.ML_KEM_512
-            OID.ML_KEM_768.oid -> Algorithm.ML_KEM_768
-            OID.ML_KEM_1024.oid -> Algorithm.ML_KEM_1024
-            else -> throw IllegalStateException()
-        }
-        if (publicKeyBitString == null) {
-            throw IllegalArgumentException("The ML-KEM private key PEM does not contain the public key. Please use JWK format.")
-        }
-        val pubKey = MlKemPublicKey(alg, ByteString(publicKeyBitString))
-        val privKey = MlKemPrivateKey.fromPem(trimmed, pubKey)
-        return Pair(privKey, pubKey)
-    }
-
-    throw IllegalArgumentException("Unsupported private key format or algorithm: $algorithmOid")
 }
 
 data class CustomExtItem(val oid: String, val isCritical: Boolean, val hexData: String)

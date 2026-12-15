@@ -425,7 +425,8 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "CBOR and CBOR Diagnostic Notation (CDN) encoding, decoding, and pretty-printing.",
                         "ASN.1 DER/BER/PEM structure decoding and NDEF record parsing.",
                         "Deflate / Zlib compression, binary/hex/base64url conversion, and Multipaz Event decoding.",
-                        "Multipaz Pass (.mpzpass) archive creation and inspection.",
+                        "Multipaz Pass (.mpzpass) archive creation and inspection across classical, PQ, " +
+                            "and Hybrid PQ/T algorithms.",
                     ),
                 )
                 renderLocalCard(
@@ -435,7 +436,7 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "Key generation and decoding across COSE, JWK, PEM, PKCS#8, and SPKI formats.",
                         "X.509 certificate parsing, chain validation, and local certificate generation.",
                         "PKCS#12 (.p12 / .pfx) passphrase decryption, inspection, and archival export.",
-                        "Supports classical EC, RSA, Post-Quantum ML-DSA, and Hybrid PQ/T keys.",
+                        "Supports classical EC, RSA, Post-Quantum (ML-DSA, ML-KEM), and Hybrid PQ/T keys.",
                     ),
                 )
                 renderLocalCard(
@@ -465,7 +466,8 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                     items = listOf(
                         "Browser-local SoftwareSecureArea & DocumentStore backed by IndexedDB (MultipazWebWallet).",
                         "Mints self-signed test ISO mdoc & SD-JWT VC credentials using built-in P-384 Multipaz Tools " +
-                            "IACA, freshly generated browser P-384 IACAs, or imported PEM / PKCS#12 IACAs.",
+                            "IACA, freshly generated local EC / ML-DSA / Hybrid PQ/T IACAs (with configurable " +
+                            "device key algorithms), or imported PEM / JWK / PKCS#12 IACAs.",
                         "Same-origin URI handoff from /verifier & /verifier-openid4vp, QR/paste URI flows, and Web " +
                             "Bluetooth BLE Central Client proximity (Device QR & Reader QR).",
                         "Native React consent UI showing disclosed claims (retained vs verify-only), reader trust, " +

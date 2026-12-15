@@ -12,11 +12,13 @@ import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.label
 import react.dom.html.ReactHTML.select
 import react.dom.html.ReactHTML.option
+import react.useEffectWithCleanup
+import react.useRef
 import react.useState
 import web.cssom.*
 import kotlinx.browser.window
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.*
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
@@ -27,25 +29,41 @@ import org.multipaz.crypto.PrivateKey
 import org.multipaz.crypto.RsaPrivateKey
 import org.multipaz.crypto.MlDsaPrivateKey
 import org.multipaz.crypto.MlKemPrivateKey
-import org.multipaz.cbor.Cbor
-import org.multipaz.cbor.Cdn
-import org.multipaz.cbor.CdnGeneratorOptions
-import org.multipaz.util.toHex
 
 enum class KeyFamily(val displayName: String) {
     EC("Elliptic Curve (EC)"),
     RSA("RSA"),
     ML_DSA("ML-DSA (Post-Quantum Signature)"),
-    ML_KEM("ML-KEM (Post-Quantum Key Encapsulation)")
+    HYBRID_SIGNING("PQ/T Hybrid Signature (ML-DSA + EC)"),
+    ML_KEM("ML-KEM (Post-Quantum Key Encapsulation)"),
+    HYBRID_KEM("PQ/T Hybrid KEM (ML-KEM + EC)")
 }
 
 val KeyGeneratorComponent = FC {
+    val hybridSigningOptions = availableHybridSigningOptions()
+    val hybridKemOptions = availableHybridKemOptions()
+    val selectableFamilies = KeyFamily.entries.filter { family ->
+        when (family) {
+            KeyFamily.HYBRID_SIGNING -> hybridSigningOptions.isNotEmpty()
+            KeyFamily.HYBRID_KEM -> hybridKemOptions.isNotEmpty()
+            else -> true
+        }
+    }
+
     var selectedFamily by useState(KeyFamily.EC)
     var selectedCurve by useState(EcCurve.P256)
     var selectedRsaKeySize by useState(2048)
     var selectedMlDsaAlgorithm by useState(Algorithm.ML_DSA_65)
+    var selectedHybridSigningAlgorithm by useState(
+        hybridSigningOptions.firstOrNull()?.algorithm ?: Algorithm.ML_DSA_65_ES256
+    )
     var selectedMlKemAlgorithm by useState(Algorithm.ML_KEM_768)
+    var selectedHybridKemAlgorithm by useState(
+        hybridKemOptions.firstOrNull()?.algorithm ?: Algorithm.MLKEM768_P256
+    )
     var generatedPrivateKey by useState<PrivateKey?>(null)
+    val generatedKeyRef = useRef<PrivateKey>(null)
+    val isMountedRef = useRef(true)
     var isGenerating by useState(false)
     var privateKeyTab by useState("jwk")
     var publicKeyTab by useState("jwk")
@@ -54,14 +72,17 @@ val KeyGeneratorComponent = FC {
     var generateError by useState("")
 
     // Precomputed formats
-    var jwkPrivateText by useState("")
-    var jwkPublicText by useState("")
-    var cosePrivateText by useState("")
-    var cosePublicText by useState("")
-    var diagPrivateText by useState("")
-    var diagPublicText by useState("")
-    var pemPrivateText by useState("")
-    var pemPublicText by useState("")
+    var privateReps by useState<FormattedKeyRepresentations?>(null)
+    var publicReps by useState<FormattedKeyRepresentations?>(null)
+
+    useEffectWithCleanup(Unit) {
+        isMountedRef.current = true
+        onCleanup {
+            isMountedRef.current = false
+            generatedKeyRef.current?.close()
+            generatedKeyRef.current = null
+        }
+    }
 
     div {
         css {
@@ -86,7 +107,7 @@ val KeyGeneratorComponent = FC {
                 color = Color("#94a3b8")
                 marginBottom = 24.px
             }
-            +"Generate secure Elliptic Curve, RSA, and Post-Quantum (ML-DSA / ML-KEM) key pairs directly in your browser."
+            +"Generate secure Elliptic Curve, RSA, Post-Quantum (ML-DSA / ML-KEM), and PQ/T Hybrid (ML-DSA + EC / ML-KEM + EC) key pairs directly in your browser."
         }
 
         div {
@@ -127,7 +148,7 @@ val KeyGeneratorComponent = FC {
                         val familyVal = KeyFamily.valueOf(it.target.value)
                         selectedFamily = familyVal
                     }
-                    KeyFamily.entries.forEach { family ->
+                    selectableFamilies.forEach { family ->
                         option {
                             value = family.name
                             +family.displayName
@@ -308,6 +329,82 @@ val KeyGeneratorComponent = FC {
                         }
                     }
                 }
+                KeyFamily.HYBRID_SIGNING -> {
+                    div {
+                        css {
+                            display = Display.flex
+                            flexDirection = FlexDirection.column
+                            gap = 8.px
+                        }
+
+                        label {
+                            css {
+                                fontWeight = FontWeight.bold
+                                color = Color("#cbd5e1")
+                            }
+                            +"Select PQ/T Hybrid Signature Algorithm:"
+                        }
+
+                        select {
+                            css {
+                                padding = 12.px
+                                background = Color("#0f172a")
+                                border = Border(1.px, LineStyle.solid, Color("#475569"))
+                                borderRadius = 8.px
+                                color = Color("#f1f5f9")
+                                fontSize = 15.px
+                            }
+                            value = selectedHybridSigningAlgorithm.name
+                            onChange = {
+                                selectedHybridSigningAlgorithm = Algorithm.valueOf(it.target.value)
+                            }
+                            hybridSigningOptions.forEach { optionItem ->
+                                option {
+                                    value = optionItem.algorithm.name
+                                    +optionItem.displayName
+                                }
+                            }
+                        }
+                    }
+                }
+                KeyFamily.HYBRID_KEM -> {
+                    div {
+                        css {
+                            display = Display.flex
+                            flexDirection = FlexDirection.column
+                            gap = 8.px
+                        }
+
+                        label {
+                            css {
+                                fontWeight = FontWeight.bold
+                                color = Color("#cbd5e1")
+                            }
+                            +"Select PQ/T Hybrid KEM Algorithm:"
+                        }
+
+                        select {
+                            css {
+                                padding = 12.px
+                                background = Color("#0f172a")
+                                border = Border(1.px, LineStyle.solid, Color("#475569"))
+                                borderRadius = 8.px
+                                color = Color("#f1f5f9")
+                                fontSize = 15.px
+                            }
+                            value = selectedHybridKemAlgorithm.name
+                            onChange = {
+                                selectedHybridKemAlgorithm = Algorithm.valueOf(it.target.value)
+                            }
+                            hybridKemOptions.forEach { optionItem ->
+                                option {
+                                    value = optionItem.algorithm.name
+                                    +optionItem.displayName
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -334,35 +431,51 @@ val KeyGeneratorComponent = FC {
             onClick = {
                 mainScope.launch {
                     isGenerating = true
+                    var createdKey: PrivateKey? = null
                     try {
                         generateError = ""
+                        generatedKeyRef.current?.close()
+                        generatedKeyRef.current = null
                         generatedPrivateKey = null
+                        privateReps = null
+                        publicReps = null
+
                         val key: PrivateKey = when (selectedFamily) {
                             KeyFamily.EC -> Crypto.createEcPrivateKey(selectedCurve)
                             KeyFamily.RSA -> Crypto.createRsaPrivateKey(selectedRsaKeySize)
                             KeyFamily.ML_DSA -> Crypto.createMlDsaPrivateKey(selectedMlDsaAlgorithm)
+                            KeyFamily.HYBRID_SIGNING -> Crypto.createHybridPrivateKey(selectedHybridSigningAlgorithm)
                             KeyFamily.ML_KEM -> Crypto.createMlKemPrivateKey(selectedMlKemAlgorithm)
+                            KeyFamily.HYBRID_KEM -> Crypto.createHybridKemPrivateKey(selectedHybridKemAlgorithm)
                         }
+                        createdKey = key
+                        if (isMountedRef.current != true) {
+                            key.close()
+                            createdKey = null
+                            return@launch
+                        }
+
+                        val formattedPriv = formatPrivateKeyForDisplay(key)
+                        val formattedPub = formatPublicKeyForDisplay(key.publicKey)
+                        if (isMountedRef.current != true) {
+                            key.close()
+                            createdKey = null
+                            return@launch
+                        }
+
+                        generatedKeyRef.current = key
                         generatedPrivateKey = key
-                        
-                        val jwkPrivate = key.toJwk()
-                        jwkPrivateText = Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), jwkPrivate)
-
-                        val jwkPublic = key.publicKey.toJwk()
-                        jwkPublicText = Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), jwkPublic)
-
-                        cosePrivateText = Cbor.encode(key.toCoseKey().toDataItem()).toHex()
-                        cosePublicText = Cbor.encode(key.publicKey.toCoseKey().toDataItem()).toHex()
-
-                        diagPrivateText = Cdn.encode(key.toCoseKey().toDataItem(), CdnGeneratorOptions.Pretty)
-                        diagPublicText = Cdn.encode(key.publicKey.toCoseKey().toDataItem(), CdnGeneratorOptions.Pretty)
-
-                        pemPrivateText = key.toPem()
-                        pemPublicText = key.publicKey.toPem()
+                        privateReps = formattedPriv
+                        publicReps = formattedPub
+                        createdKey = null
 
                         copyPrivateKeySuccess = false
                         copyPublicKeySuccess = false
-                    } catch (e: Throwable) {
+                    } catch (e: CancellationException) {
+                        createdKey?.close()
+                        throw e
+                    } catch (e: Exception) {
+                        createdKey?.close()
                         generateError = "Error generating key: " + (e.message ?: "Unsupported by current environment")
                     } finally {
                         isGenerating = false
@@ -424,7 +537,7 @@ val KeyGeneratorComponent = FC {
                         }
                         div {
                             span { css { display = Display.block; color = Color("#64748b"); fontSize = 11.px; fontWeight = FontWeight.bold } ; +"KEY FAMILY" }
-                            span { css { color = Color("#38bdf8"); fontWeight = FontWeight.bold } ; +selectedFamily.displayName }
+                            span { css { color = Color("#38bdf8"); fontWeight = FontWeight.bold } ; +keyFamilyDisplayName(privateKey) }
                         }
                         when (privateKey) {
                             is EcPrivateKey -> {
@@ -588,28 +701,54 @@ val KeyGeneratorComponent = FC {
                         }
 
                         val privateKeyContent = when (privateKeyTab) {
-                            "jwk" -> jwkPrivateText
-                            "cose" -> cosePrivateText
-                            "diagnostic" -> diagPrivateText
-                            else -> pemPrivateText
+                            "jwk" -> privateReps?.jwkPretty
+                            "cose" -> privateReps?.coseHex
+                            "diagnostic" -> privateReps?.cdn
+                            else -> privateReps?.pem
+                        }
+                        val privateKeyUnavailableReason = when (privateKeyTab) {
+                            "jwk" -> privateReps?.jwkUnavailableReason
+                            "cose", "diagnostic" -> privateReps?.coseUnavailableReason
+                            else -> privateReps?.pemUnavailableReason
                         }
 
-                        textarea {
-                            css {
-                                width = 100.pct
-                                height = 240.px
-                                background = Color("#1e293b")
-                                border = Border(1.px, LineStyle.solid, Color("#334155"))
-                                borderRadius = 8.px
-                                color = Color("#34d399")
-                                fontFamily = FontFamily.monospace
-                                fontSize = 12.px
-                                padding = 12.px
-                                resize = "none".unsafeCast<Resize>()
-                                focus { outline = None.none }
+                        if (privateKeyContent != null) {
+                            textarea {
+                                css {
+                                    width = 100.pct
+                                    height = 240.px
+                                    background = Color("#1e293b")
+                                    border = Border(1.px, LineStyle.solid, Color("#334155"))
+                                    borderRadius = 8.px
+                                    color = Color("#34d399")
+                                    fontFamily = FontFamily.monospace
+                                    fontSize = 12.px
+                                    padding = 12.px
+                                    resize = "none".unsafeCast<Resize>()
+                                    focus { outline = None.none }
+                                }
+                                readOnly = true
+                                value = privateKeyContent
                             }
-                            readOnly = true
-                            value = privateKeyContent
+                        } else {
+                            div {
+                                css {
+                                    width = 100.pct
+                                    height = 240.px
+                                    background = Color("#1e293b")
+                                    border = Border(1.px, LineStyle.dashed, Color("#475569"))
+                                    borderRadius = 8.px
+                                    color = Color("#94a3b8")
+                                    fontSize = 13.px
+                                    padding = 16.px
+                                    boxSizing = BoxSizing.borderBox
+                                    display = Display.flex
+                                    alignItems = AlignItems.center
+                                    justifyContent = JustifyContent.center
+                                    textAlign = TextAlign.center
+                                }
+                                +(privateKeyUnavailableReason ?: "This format is unavailable for the generated key.")
+                            }
                         }
 
                         button {
@@ -625,10 +764,18 @@ val KeyGeneratorComponent = FC {
                                 hover {
                                     backgroundColor = Color(if (copyPrivateKeySuccess) "#10b981" else "#475569")
                                 }
+                                disabled {
+                                    backgroundColor = Color("#1e293b")
+                                    color = Color("#64748b")
+                                    cursor = Cursor.notAllowed
+                                }
                             }
+                            disabled = privateKeyContent == null
                             onClick = {
-                                window.navigator.asDynamic().clipboard.writeText(privateKeyContent)
-                                copyPrivateKeySuccess = true
+                                if (privateKeyContent != null) {
+                                    window.navigator.asDynamic().clipboard.writeText(privateKeyContent)
+                                    copyPrivateKeySuccess = true
+                                }
                             }
                             +(if (copyPrivateKeySuccess) "Copied!" else "Copy Private Key")
                         }
@@ -693,28 +840,54 @@ val KeyGeneratorComponent = FC {
                         }
 
                         val publicKeyContent = when (publicKeyTab) {
-                            "jwk" -> jwkPublicText
-                            "cose" -> cosePublicText
-                            "diagnostic" -> diagPublicText
-                            else -> pemPublicText
+                            "jwk" -> publicReps?.jwkPretty
+                            "cose" -> publicReps?.coseHex
+                            "diagnostic" -> publicReps?.cdn
+                            else -> publicReps?.pem
+                        }
+                        val publicKeyUnavailableReason = when (publicKeyTab) {
+                            "jwk" -> publicReps?.jwkUnavailableReason
+                            "cose", "diagnostic" -> publicReps?.coseUnavailableReason
+                            else -> publicReps?.pemUnavailableReason
                         }
 
-                        textarea {
-                            css {
-                                width = 100.pct
-                                height = 240.px
-                                background = Color("#1e293b")
-                                border = Border(1.px, LineStyle.solid, Color("#334155"))
-                                borderRadius = 8.px
-                                color = Color("#38bdf8")
-                                fontFamily = FontFamily.monospace
-                                fontSize = 12.px
-                                padding = 12.px
-                                resize = "none".unsafeCast<Resize>()
-                                focus { outline = None.none }
+                        if (publicKeyContent != null) {
+                            textarea {
+                                css {
+                                    width = 100.pct
+                                    height = 240.px
+                                    background = Color("#1e293b")
+                                    border = Border(1.px, LineStyle.solid, Color("#334155"))
+                                    borderRadius = 8.px
+                                    color = Color("#38bdf8")
+                                    fontFamily = FontFamily.monospace
+                                    fontSize = 12.px
+                                    padding = 12.px
+                                    resize = "none".unsafeCast<Resize>()
+                                    focus { outline = None.none }
+                                }
+                                readOnly = true
+                                value = publicKeyContent
                             }
-                            readOnly = true
-                            value = publicKeyContent
+                        } else {
+                            div {
+                                css {
+                                    width = 100.pct
+                                    height = 240.px
+                                    background = Color("#1e293b")
+                                    border = Border(1.px, LineStyle.dashed, Color("#475569"))
+                                    borderRadius = 8.px
+                                    color = Color("#94a3b8")
+                                    fontSize = 13.px
+                                    padding = 16.px
+                                    boxSizing = BoxSizing.borderBox
+                                    display = Display.flex
+                                    alignItems = AlignItems.center
+                                    justifyContent = JustifyContent.center
+                                    textAlign = TextAlign.center
+                                }
+                                +(publicKeyUnavailableReason ?: "This format is unavailable for the generated key.")
+                            }
                         }
 
                         button {
@@ -730,10 +903,18 @@ val KeyGeneratorComponent = FC {
                                 hover {
                                     backgroundColor = Color(if (copyPublicKeySuccess) "#10b981" else "#475569")
                                 }
+                                disabled {
+                                    backgroundColor = Color("#1e293b")
+                                    color = Color("#64748b")
+                                    cursor = Cursor.notAllowed
+                                }
                             }
+                            disabled = publicKeyContent == null
                             onClick = {
-                                window.navigator.asDynamic().clipboard.writeText(publicKeyContent)
-                                copyPublicKeySuccess = true
+                                if (publicKeyContent != null) {
+                                    window.navigator.asDynamic().clipboard.writeText(publicKeyContent)
+                                    copyPublicKeySuccess = true
+                                }
                             }
                             +(if (copyPublicKeySuccess) "Copied!" else "Copy Public Key")
                         }

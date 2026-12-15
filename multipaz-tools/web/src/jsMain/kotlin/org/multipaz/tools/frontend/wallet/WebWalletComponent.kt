@@ -18,6 +18,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.claim.Claim
 import org.multipaz.credential.Credential
+import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Pkcs12
 import org.multipaz.crypto.Pkcs12WrongPassphraseException
 import org.multipaz.document.Document
@@ -25,6 +26,7 @@ import org.multipaz.presentment.PresentmentRequest
 import org.multipaz.presentment.PresentmentSelection
 import org.multipaz.presentment.SimplePresentmentSource
 import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
+import org.multipaz.tools.frontend.availableSigningAlgorithmOptions
 import org.multipaz.tools.frontend.loadPkcs12File
 import org.multipaz.tools.frontend.mainScope
 import org.multipaz.tools.frontend.onMaxWidth
@@ -39,8 +41,10 @@ import react.dom.html.ReactHTML.h3
 import react.dom.html.ReactHTML.img
 import react.dom.html.ReactHTML.input
 import react.dom.html.ReactHTML.label
+import react.dom.html.ReactHTML.option
 import react.dom.html.ReactHTML.p
 import react.dom.html.ReactHTML.pre
+import react.dom.html.ReactHTML.select
 import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.textarea
 import react.useEffect
@@ -72,6 +76,7 @@ import web.cssom.pct
 import web.cssom.px
 import web.html.HTMLAnchorElement
 import web.html.HTMLInputElement
+import web.html.HTMLSelectElement
 import web.html.HTMLTextAreaElement
 import web.html.InputType
 import web.url.URL
@@ -124,7 +129,13 @@ val WebWalletComponent = FC<Props> {
     var readerRoots by useState<List<WalletReaderRootEntry>>(emptyList())
     var iacaBanner by useState<String?>(null)
     var iacaError by useState<String?>(null)
+    val iacaAlgOptions = availableSigningAlgorithmOptions()
     var generatedIacaName by useState("Browser Generated Test IACA")
+    var selectedIacaAlgorithm by useState(
+        iacaAlgOptions.firstOrNull { it.algorithm == Algorithm.ESP384 }?.algorithm
+            ?: iacaAlgOptions.firstOrNull()?.algorithm
+            ?: Algorithm.ESP384
+    )
     var importCertPem by useState("")
     var importKeyPem by useState("")
     var importDisplayName by useState("")
@@ -929,13 +940,13 @@ val WebWalletComponent = FC<Props> {
                                     }
                                 }
 
-                                // Generate local P-384 IACA
+                                // Generate local IACA
                                 div {
                                     css { display = Display.flex; gap = 8.px; flexWrap = FlexWrap.wrap; alignItems = AlignItems.center }
                                     input {
                                         type = "text".unsafeCast<InputType>()
                                         value = generatedIacaName
-                                        placeholder = "Custom local P-384 IACA name"
+                                        placeholder = "Custom local IACA name"
                                         css {
                                             flexGrow = number(1.0)
                                             minWidth = 200.px
@@ -947,6 +958,29 @@ val WebWalletComponent = FC<Props> {
                                             fontSize = 12.px
                                         }
                                         onChange = { e -> generatedIacaName = e.target.unsafeCast<HTMLInputElement>().value }
+                                    }
+                                    select {
+                                        value = selectedIacaAlgorithm.name
+                                        css {
+                                            padding = 7.px
+                                            borderRadius = 6.px
+                                            background = Color(VerifierColors.SLATE_950)
+                                            border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                            color = Color(VerifierColors.SLATE_100)
+                                            fontSize = 12.px
+                                        }
+                                        onChange = { e ->
+                                            selectedIacaAlgorithm = Algorithm.valueOf(
+                                                e.target.unsafeCast<HTMLSelectElement>().value
+                                            )
+                                        }
+                                        iacaAlgOptions.forEach { opt ->
+                                            option {
+                                                key = opt.algorithm.name
+                                                value = opt.algorithm.name
+                                                +opt.displayName
+                                            }
+                                        }
                                     }
                                     button {
                                         css {
@@ -962,9 +996,13 @@ val WebWalletComponent = FC<Props> {
                                         onClick = {
                                             mainScope.launch {
                                                 try {
-                                                    iacaSummary = activeRuntime.generateLocalP384Iaca(generatedIacaName)
+                                                    val created = activeRuntime.generateLocalIaca(
+                                                        displayName = generatedIacaName,
+                                                        algorithm = selectedIacaAlgorithm,
+                                                    )
+                                                    iacaSummary = created
                                                     iacaError = null
-                                                    iacaBanner = "Generated and persisted new local P-384 IACA."
+                                                    iacaBanner = "Generated and persisted new local ${created.algorithmLabel} IACA."
                                                 } catch (e: CancellationException) {
                                                     throw e
                                                 } catch (e: Exception) {
@@ -972,7 +1010,7 @@ val WebWalletComponent = FC<Props> {
                                                 }
                                             }
                                         }
-                                        +"Generate Local P-384 IACA"
+                                        +"Generate Local IACA"
                                     }
                                 }
 
@@ -1024,7 +1062,7 @@ val WebWalletComponent = FC<Props> {
                                     }
                                     textarea {
                                         rows = 3
-                                        placeholder = "Paste matching PKCS#8 private key PEM (-----BEGIN PRIVATE KEY-----...)"
+                                        placeholder = "Paste matching PKCS#8 private key PEM (-----BEGIN PRIVATE KEY-----...) or JWK"
                                         value = importKeyPem
                                         css {
                                             width = 100.pct

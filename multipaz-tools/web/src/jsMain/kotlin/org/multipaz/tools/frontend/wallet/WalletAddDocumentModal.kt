@@ -24,10 +24,12 @@ import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.Uint
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cbor.toDataItemFullDate
+import org.multipaz.crypto.Algorithm
 import org.multipaz.document.Document
 import org.multipaz.documenttype.DocumentAttributeType
 import org.multipaz.documenttype.DocumentType
 import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
+import org.multipaz.tools.frontend.availableSigningAlgorithmOptions
 import org.multipaz.tools.frontend.mainScope
 import org.multipaz.tools.frontend.maxHeightDvh
 import org.multipaz.tools.frontend.onMaxWidth
@@ -97,9 +99,18 @@ val WalletAddDocumentModal = FC<WalletAddDocumentModalProps> { props ->
     }
 
     val docTypes = runtime.documentTypeRepository.documentTypes
+    val supportedDeviceAlgs = runtime.supportedDeviceKeyAlgorithms
+    val deviceKeyOptions = availableSigningAlgorithmOptions().filter {
+        it.algorithm in supportedDeviceAlgs
+    }
+    val defaultDeviceAlg = deviceKeyOptions.firstOrNull { it.algorithm == Algorithm.ESP256 }?.algorithm
+        ?: deviceKeyOptions.firstOrNull()?.algorithm
+        ?: Algorithm.ESP256
+
     var selectedTypeName by useState(docTypes.firstOrNull()?.displayName ?: "")
     var issueMdoc by useState(true)
     var issueSdJwt by useState(false)
+    var deviceKeyAlgorithm by useState(defaultDeviceAlg)
     var displayNameOverride by useState("")
     var fields by useState<List<EditableClaimField>>(emptyList())
     var portraitBytes by useState<ByteArray?>(WebWalletCredentialIssuer.defaultPortraitBytes())
@@ -117,6 +128,7 @@ val WalletAddDocumentModal = FC<WalletAddDocumentModalProps> { props ->
         }
         issueMdoc = docType.mdocDocumentType != null
         issueSdJwt = docType.jsonDocumentType != null
+        deviceKeyAlgorithm = defaultDeviceAlg
         displayNameOverride = ""
         portraitBytes = WebWalletCredentialIssuer.defaultPortraitBytes()
         portraitMime = "image/jpeg"
@@ -238,6 +250,7 @@ val WalletAddDocumentModal = FC<WalletAddDocumentModalProps> { props ->
                     mdocDataElements = mdocMap,
                     jsonClaims = jsonObj,
                     displayNameOverride = displayNameOverride.trim().takeIf { it.isNotEmpty() },
+                    deviceKeyAlgorithm = deviceKeyAlgorithm,
                 )
                 props.onDocumentCreated(doc)
                 props.onClose()
@@ -385,6 +398,43 @@ val WalletAddDocumentModal = FC<WalletAddDocumentModalProps> { props ->
                             onChange = { event -> issueSdJwt = event.target.checked }
                         }
                         +"SD-JWT VC (${activeDocType.jsonDocumentType?.vct ?: "unsupported"})"
+                    }
+                }
+
+                val needsKeyBoundDeviceKey =
+                    (issueMdoc && activeDocType.mdocDocumentType?.keyBound == true) ||
+                        (issueSdJwt && activeDocType.jsonDocumentType?.keyBound == true)
+                if (needsKeyBoundDeviceKey && deviceKeyOptions.isNotEmpty()) {
+                    div {
+                        css { display = Display.flex; flexDirection = FlexDirection.column; gap = 6.px }
+                        label {
+                            css { fontSize = 12.px; fontWeight = FontWeight.bold; color = Color(VerifierColors.SLATE_300) }
+                            +"Credential Device Key Algorithm"
+                        }
+                        select {
+                            value = deviceKeyAlgorithm.name
+                            css {
+                                width = 100.pct
+                                padding = 8.px
+                                borderRadius = 8.px
+                                background = Color(VerifierColors.SLATE_950)
+                                border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700))
+                                color = Color(VerifierColors.SLATE_100)
+                                fontSize = 13.px
+                            }
+                            onChange = { event ->
+                                deviceKeyAlgorithm = Algorithm.valueOf(
+                                    event.target.unsafeCast<HTMLSelectElement>().value
+                                )
+                            }
+                            deviceKeyOptions.forEach { opt ->
+                                option {
+                                    key = opt.algorithm.name
+                                    value = opt.algorithm.name
+                                    +opt.displayName
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -416,12 +416,16 @@ object WebWalletCredentialIssuer {
             },
         displayNameOverride: String? = null,
         sdJwtIssuer: String = DEFAULT_SD_JWT_ISSUER,
+        deviceKeyAlgorithm: Algorithm = Algorithm.ESP256,
         now: Instant = Clock.System.now(),
     ): Document {
         val mdocDocType = if (issueMdoc) documentType.mdocDocumentType else null
         val jsonDocType = if (issueSdJwt) documentType.jsonDocumentType else null
         require(mdocDocType != null || jsonDocType != null) {
             "DocumentType '${documentType.displayName}' cannot be issued for the requested credential format(s)"
+        }
+        require(deviceKeyAlgorithm.isSigning && deviceKeyAlgorithm in secureArea.supportedAlgorithms) {
+            "Unsupported device key signing algorithm: ${deviceKeyAlgorithm.name}"
         }
 
         val conflict = authorizedNamespaces.toSet().intersect(authorizedDataElements.keys)
@@ -475,7 +479,7 @@ object WebWalletCredentialIssuer {
         )
 
         val keySettings = SoftwareCreateKeySettings.Builder()
-            .setAlgorithm(Algorithm.ESP256)
+            .setAlgorithm(deviceKeyAlgorithm)
             .build()
 
         var success = false

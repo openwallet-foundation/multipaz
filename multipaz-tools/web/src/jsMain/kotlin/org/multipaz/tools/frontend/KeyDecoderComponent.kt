@@ -14,6 +14,8 @@ import react.dom.html.ReactHTML.pre
 import react.dom.html.ReactHTML.span
 import react.dom.html.ReactHTML.textarea
 import react.useEffectOnce
+import react.useEffectWithCleanup
+import react.useRef
 import react.useState
 import web.cssom.*
 import web.file.File
@@ -22,9 +24,9 @@ import web.html.InputType
 import js.typedarrays.Int8Array
 import js.typedarrays.toByteArray
 import kotlinx.browser.window
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPublicKey
@@ -35,8 +37,7 @@ import org.multipaz.crypto.HybridPrivateKey
 import org.multipaz.crypto.HybridPublicKey
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
 import org.multipaz.crypto.EcPublicKeyOkp
-import org.multipaz.crypto.EcPrivateKeyDoubleCoordinate
-import org.multipaz.crypto.EcPrivateKeyOkp
+import org.multipaz.crypto.Pkcs12
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.PrivateKey
 import org.multipaz.crypto.RsaPublicKey
@@ -46,40 +47,23 @@ import org.multipaz.crypto.MlDsaPrivateKey
 import org.multipaz.crypto.MlKemPublicKey
 import org.multipaz.crypto.MlKemPrivateKey
 import org.multipaz.crypto.Algorithm
-import kotlinx.io.bytestring.ByteString
-import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
-import org.multipaz.cose.toCoseLabel
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
-import org.multipaz.cbor.CdnGeneratorOptions
-import org.multipaz.asn1.ASN1
-import org.multipaz.asn1.ASN1Sequence
-import org.multipaz.asn1.ASN1OctetString
-import org.multipaz.asn1.ASN1BitString
-import org.multipaz.asn1.ASN1ObjectIdentifier
-import org.multipaz.asn1.ASN1TaggedObject
-import org.multipaz.asn1.OID
 import org.multipaz.util.toHex
-import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
 
-data class ParsedKeyData(
+internal data class ParsedKeyData(
     val privateKey: PrivateKey?,
     val publicKey: PublicKey,
-    val jwkPub: String,
-    val cosePub: String,
-    val cdnPub: String,
-    val pemPub: String,
-    val jwkPriv: String,
-    val cosePriv: String,
-    val cdnPriv: String,
-    val pemPriv: String
+    val publicReps: FormattedKeyRepresentations,
+    val privateReps: FormattedKeyRepresentations?
 )
 
 val KeyDecoderComponent = FC {
     var rawInput by useState("")
     var parsedKey by useState<ParsedKeyData?>(null)
+    val parsedKeyRef = useRef<PrivateKey>(null)
+    val isMountedRef = useRef(true)
     var parseError by useState("")
     var privateKeyTab by useState("jwk")
     var publicKeyTab by useState("jwk")
@@ -90,89 +74,135 @@ val KeyDecoderComponent = FC {
     var pendingP12Bytes by useState<ByteArray?>(null)
     var isPassphraseModalOpen by useState(false)
 
+    useEffectWithCleanup(Unit) {
+        isMountedRef.current = true
+        onCleanup {
+            isMountedRef.current = false
+            parsedKeyRef.current?.close()
+            parsedKeyRef.current = null
+        }
+    }
+
+    fun replaceParsedKey(newData: ParsedKeyData?) {
+        val prev = parsedKeyRef.current
+        if (prev != null && prev !== newData?.privateKey) {
+            prev.close()
+        }
+        parsedKeyRef.current = newData?.privateKey
+        parsedKey = newData
+    }
+
+    fun displayPkcs12Key(p12: Pkcs12) {
+        mainScope.launch {
+            try {
+                val priv = p12.privateKey
+                val pub = priv.publicKey
+                val pubReps = formatPublicKeyForDisplay(pub)
+                val privReps = formatPrivateKeyForDisplay(priv)
+                if (isMountedRef.current != true) {
+                    priv.close()
+                    return@launch
+                }
+                rawInput = privReps.jwkPretty ?: privReps.pem ?: pubReps.jwkPretty ?: ""
+                replaceParsedKey(
+                    ParsedKeyData(
+                        privateKey = priv,
+                        publicKey = pub,
+                        publicReps = pubReps,
+                        privateReps = privReps
+                    )
+                )
+                parseError = ""
+            } catch (e: CancellationException) {
+                p12.privateKey.close()
+                throw e
+            } catch (e: Exception) {
+                p12.privateKey.close()
+                parseError = "Error decoding PKCS#12 key: " + (e.message ?: "Unknown error")
+                replaceParsedKey(null)
+            }
+        }
+    }
+
     fun decodeKey(inputStr: String) {
         mainScope.launch {
+            var decodedPriv: PrivateKey? = null
             try {
                 val cleanInput = inputStr.trim()
                 if (cleanInput.isEmpty()) {
-                    parsedKey = null
+                    replaceParsedKey(null)
                     parseError = ""
                     return@launch
                 }
 
-                var privKey: PrivateKey? = null
                 var pubKey: PublicKey? = null
 
                 // 1. JWK JSON
                 if (cleanInput.startsWith("{")) {
                     val jsonObj = Json.parseToJsonElement(cleanInput).jsonObject
                     if (jsonObj.containsKey("d") || jsonObj.containsKey("priv")) {
-                        privKey = PrivateKey.fromJwk(jsonObj)
-                        pubKey = privKey.publicKey
+                        decodedPriv = PrivateKey.fromJwk(jsonObj)
+                        pubKey = decodedPriv.publicKey
                     } else {
                         pubKey = PublicKey.fromJwk(jsonObj)
                     }
                 }
                 // 2. PEM Format
                 else if (cleanInput.contains("-----BEGIN")) {
-                    if (cleanInput.contains("PUBLIC KEY")) {
-                        pubKey = PublicKey.fromPem(cleanInput)
-                    } else {
+                    if (cleanInput.contains("PRIVATE KEY")) {
                         try {
-                            val parsedPair = parsePrivateKeyFromPem(cleanInput)
-                            privKey = parsedPair.first
-                            pubKey = parsedPair.second
-                        } catch (e: Throwable) {
-                            throw IllegalArgumentException("Failed to decode Private Key PEM: " + (e.message ?: "Invalid PEM"))
+                            decodedPriv = parsePrivateKeyFromPemWithPublicKey(cleanInput)
+                            pubKey = decodedPriv.publicKey
+                        } catch (e: Exception) {
+                            throw IllegalArgumentException("Failed to decode Private Key PEM: " + (e.message ?: "Invalid PEM"), e)
                         }
+                    } else {
+                        pubKey = PublicKey.fromPem(cleanInput)
                     }
                 }
                 // 3. COSE Key / CBOR / CDN / Hex / Base64
                 else {
                     val dataItem = try {
                         Cdn.parse(cleanInput)
-                    } catch (e: Throwable) {
+                    } catch (_: Exception) {
                         val bytes = decodeInputToBytes(cleanInput)
                         Cbor.decode(bytes)
                     }
                     val coseKey = CoseKey.fromDataItem(dataItem)
-                    privKey = try {
+                    decodedPriv = try {
                         coseKey.privateKey
-                    } catch (e: Throwable) {
+                    } catch (_: Exception) {
                         null
                     }
-                    pubKey = privKey?.publicKey ?: coseKey.publicKey
+                    pubKey = decodedPriv?.publicKey ?: coseKey.publicKey
                 }
 
                 val targetPubKey = pubKey ?: error("Failed to parse Public Key")
+                val pubReps = formatPublicKeyForDisplay(targetPubKey)
+                val privReps = decodedPriv?.let { formatPrivateKeyForDisplay(it) }
+                if (isMountedRef.current != true) {
+                    decodedPriv?.close()
+                    return@launch
+                }
 
-                val jwkPub = Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), targetPubKey.toJwk())
-                val cosePub = Cbor.encode(targetPubKey.toCoseKey().toDataItem()).toHex()
-                val cdnPub = Cdn.encode(targetPubKey.toCoseKey().toDataItem(), CdnGeneratorOptions.Pretty)
-                val pemPub = targetPubKey.toPem()
-
-                val jwkPriv = privKey?.let { Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), it.toJwk()) } ?: ""
-                val cosePriv = privKey?.let { Cbor.encode(it.toCoseKey().toDataItem()).toHex() } ?: ""
-                val cdnPriv = privKey?.let { Cdn.encode(it.toCoseKey().toDataItem(), CdnGeneratorOptions.Pretty) } ?: ""
-                val pemPriv = privKey?.let { it.toPem() } ?: ""
-
-                parsedKey = ParsedKeyData(
-                    privateKey = privKey,
-                    publicKey = targetPubKey,
-                    jwkPub = jwkPub,
-                    cosePub = cosePub,
-                    cdnPub = cdnPub,
-                    pemPub = pemPub,
-                    jwkPriv = jwkPriv,
-                    cosePriv = cosePriv,
-                    cdnPriv = cdnPriv,
-                    pemPriv = pemPriv
+                replaceParsedKey(
+                    ParsedKeyData(
+                        privateKey = decodedPriv,
+                        publicKey = targetPubKey,
+                        publicReps = pubReps,
+                        privateReps = privReps
+                    )
                 )
+                decodedPriv = null
                 parseError = ""
                 updateUrlHashPayload(cleanInput)
-            } catch (e: Throwable) {
+            } catch (e: CancellationException) {
+                decodedPriv?.close()
+                throw e
+            } catch (e: Exception) {
+                decodedPriv?.close()
                 parseError = "Error decoding key: " + (e.message ?: "Unknown error")
-                parsedKey = null
+                replaceParsedKey(null)
             }
         }
     }
@@ -380,45 +410,21 @@ val KeyDecoderComponent = FC {
                                         span { css { display = Display.block; color = Color("#64748b"); fontSize = 11.px; fontWeight = FontWeight.bold }; +"SIGNING" }
                                         span { css { color = Color("#10b981"); fontSize = 15.px; fontWeight = FontWeight.bold }; +"Supported (Composite PQ/T)" }
                                     }
-                                }
-                                is HybridPublicKey -> {
-                                div {
-                                    span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Composite Public Key (${pubKey.encoded.size} bytes)" }
-                                    pre {
-                                        css {
-                                            background = Color("#1e293b")
-                                            padding = 16.px
-                                            borderRadius = 8.px
-                                            fontFamily = FontFamily.monospace
-                                            fontSize = 12.px
-                                            color = Color("#38bdf8")
-                                            marginTop = 8.px
-                                            overflowX = "auto".unsafeCast<Overflow>()
-                                            border = Border(1.px, LineStyle.solid, Color("#334155"))
-                                        }
-                                        +pubKey.encoded.toHex()
-                                    }
-                                }
-                                if (privKey is HybridPrivateKey) {
                                     div {
-                                        span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Composite Private Key (${privKey.encoded.size} bytes)" }
-                                        pre {
-                                            css {
-                                                background = Color("#1e293b")
-                                                padding = 16.px
-                                                borderRadius = 8.px
-                                                fontFamily = FontFamily.monospace
-                                                fontSize = 12.px
-                                                color = Color("#34d399")
-                                                marginTop = 8.px
-                                                overflowX = "auto".unsafeCast<Overflow>()
-                                                border = Border(1.px, LineStyle.solid, Color("#334155"))
+                                        span { css { display = Display.block; color = Color("#64748b"); fontSize = 11.px; fontWeight = FontWeight.bold }; +"CATEGORY" }
+                                        span {
+                                            css { color = Color("#38bdf8"); fontSize = 15.px; fontWeight = FontWeight.bold }
+                                            +when (pubKey.algorithm) {
+                                                Algorithm.ML_DSA_44_ES256,
+                                                Algorithm.ML_DSA_44_ED25519 -> "NIST Level 2 (PQ/T Hybrid)"
+                                                Algorithm.ML_DSA_65_ES256,
+                                                Algorithm.ML_DSA_65_ES384 -> "NIST Level 3 (PQ/T Hybrid)"
+                                                Algorithm.ML_DSA_87_ES384 -> "NIST Level 5 (PQ/T Hybrid)"
+                                                else -> "PQ/T Hybrid"
                                             }
-                                            +privKey.encoded.toHex()
                                         }
                                     }
                                 }
-                            }
                             is MlKemPublicKey -> {
                                     div {
                                         span { css { display = Display.block; color = Color("#64748b"); fontSize = 11.px; fontWeight = FontWeight.bold }; +"KEY TYPE / ALGORITHM" }
@@ -457,6 +463,18 @@ val KeyDecoderComponent = FC {
                                 div {
                                     span { css { display = Display.block; color = Color("#64748b"); fontSize = 11.px; fontWeight = FontWeight.bold }; +"KEY ENCAPSULATION" }
                                     span { css { color = Color("#10b981"); fontSize = 15.px; fontWeight = FontWeight.bold }; +"Supported (PQ/T Hybrid KEM)" }
+                                }
+                                div {
+                                    span { css { display = Display.block; color = Color("#64748b"); fontSize = 11.px; fontWeight = FontWeight.bold }; +"CATEGORY" }
+                                    span {
+                                        css { color = Color("#38bdf8"); fontSize = 15.px; fontWeight = FontWeight.bold }
+                                        +when (pubKey.algorithm) {
+                                            Algorithm.MLKEM768_P256,
+                                            Algorithm.MLKEM768_X25519 -> "NIST Level 3 (PQ/T Hybrid KEM)"
+                                            Algorithm.MLKEM1024_P384 -> "NIST Level 5 (PQ/T Hybrid KEM)"
+                                            else -> "PQ/T Hybrid KEM"
+                                        }
+                                    }
                                 }
                             }
                             }
@@ -744,7 +762,7 @@ val KeyDecoderComponent = FC {
                                         +pubKey.encoded.toHex()
                                     }
                                 }
-                                if (privKey is HybridKemPrivateKey) {
+                                if (privKey is HybridKemPrivateKey && privKey.hasSeed) {
                                     div {
                                         span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Private Key / Seed (${privKey.encoded.size} bytes)" }
                                         pre {
@@ -829,28 +847,54 @@ val KeyDecoderComponent = FC {
                             }
 
                             val pubContent = when (publicKeyTab) {
-                                "jwk" -> keyData.jwkPub
-                                "cose" -> keyData.cosePub
-                                "diagnostic" -> keyData.cdnPub
-                                else -> keyData.pemPub
+                                "jwk" -> keyData.publicReps.jwkPretty
+                                "cose" -> keyData.publicReps.coseHex
+                                "diagnostic" -> keyData.publicReps.cdn
+                                else -> keyData.publicReps.pem
+                            }
+                            val pubUnavailableReason = when (publicKeyTab) {
+                                "jwk" -> keyData.publicReps.jwkUnavailableReason
+                                "cose", "diagnostic" -> keyData.publicReps.coseUnavailableReason
+                                else -> keyData.publicReps.pemUnavailableReason
                             }
 
-                            textarea {
-                                css {
-                                    width = 100.pct
-                                    height = 240.px
-                                    background = Color("#1e293b")
-                                    border = Border(1.px, LineStyle.solid, Color("#334155"))
-                                    borderRadius = 8.px
-                                    color = Color("#38bdf8")
-                                    fontFamily = FontFamily.monospace
-                                    fontSize = 12.px
-                                    padding = 12.px
-                                    resize = "none".unsafeCast<Resize>()
-                                    focus { outline = None.none }
+                            if (pubContent != null) {
+                                textarea {
+                                    css {
+                                        width = 100.pct
+                                        height = 240.px
+                                        background = Color("#1e293b")
+                                        border = Border(1.px, LineStyle.solid, Color("#334155"))
+                                        borderRadius = 8.px
+                                        color = Color("#38bdf8")
+                                        fontFamily = FontFamily.monospace
+                                        fontSize = 12.px
+                                        padding = 12.px
+                                        resize = "none".unsafeCast<Resize>()
+                                        focus { outline = None.none }
+                                    }
+                                    readOnly = true
+                                    value = pubContent
                                 }
-                                readOnly = true
-                                value = pubContent
+                            } else {
+                                div {
+                                    css {
+                                        width = 100.pct
+                                        height = 240.px
+                                        background = Color("#1e293b")
+                                        border = Border(1.px, LineStyle.dashed, Color("#475569"))
+                                        borderRadius = 8.px
+                                        color = Color("#94a3b8")
+                                        fontSize = 13.px
+                                        padding = 16.px
+                                        boxSizing = BoxSizing.borderBox
+                                        display = Display.flex
+                                        alignItems = AlignItems.center
+                                        justifyContent = JustifyContent.center
+                                        textAlign = TextAlign.center
+                                    }
+                                    +(pubUnavailableReason ?: "This format is unavailable for the decoded key.")
+                                }
                             }
 
                             button {
@@ -866,10 +910,18 @@ val KeyDecoderComponent = FC {
                                     hover {
                                         backgroundColor = Color(if (copyPublicKeySuccess) "#10b981" else "#475569")
                                     }
+                                    disabled {
+                                        backgroundColor = Color("#1e293b")
+                                        color = Color("#64748b")
+                                        cursor = Cursor.notAllowed
+                                    }
                                 }
+                                disabled = pubContent == null
                                 onClick = {
-                                    window.navigator.asDynamic().clipboard.writeText(pubContent)
-                                    copyPublicKeySuccess = true
+                                    if (pubContent != null) {
+                                        window.navigator.asDynamic().clipboard.writeText(pubContent)
+                                        copyPublicKeySuccess = true
+                                    }
                                 }
                                 +(if (copyPublicKeySuccess) "Copied!" else "Copy Public Key")
                             }
@@ -930,28 +982,54 @@ val KeyDecoderComponent = FC {
                                 }
 
                                 val privContent = when (privateKeyTab) {
-                                    "jwk" -> keyData.jwkPriv
-                                    "cose" -> keyData.cosePriv
-                                    "diagnostic" -> keyData.cdnPriv
-                                    else -> keyData.pemPriv
+                                    "jwk" -> keyData.privateReps?.jwkPretty
+                                    "cose" -> keyData.privateReps?.coseHex
+                                    "diagnostic" -> keyData.privateReps?.cdn
+                                    else -> keyData.privateReps?.pem
+                                }
+                                val privUnavailableReason = when (privateKeyTab) {
+                                    "jwk" -> keyData.privateReps?.jwkUnavailableReason
+                                    "cose", "diagnostic" -> keyData.privateReps?.coseUnavailableReason
+                                    else -> keyData.privateReps?.pemUnavailableReason
                                 }
 
-                                textarea {
-                                    css {
-                                        width = 100.pct
-                                        height = 240.px
-                                        background = Color("#1e293b")
-                                        border = Border(1.px, LineStyle.solid, Color("#334155"))
-                                        borderRadius = 8.px
-                                        color = Color("#34d399")
-                                        fontFamily = FontFamily.monospace
-                                        fontSize = 12.px
-                                        padding = 12.px
-                                        resize = "none".unsafeCast<Resize>()
-                                        focus { outline = None.none }
+                                if (privContent != null) {
+                                    textarea {
+                                        css {
+                                            width = 100.pct
+                                            height = 240.px
+                                            background = Color("#1e293b")
+                                            border = Border(1.px, LineStyle.solid, Color("#334155"))
+                                            borderRadius = 8.px
+                                            color = Color("#34d399")
+                                            fontFamily = FontFamily.monospace
+                                            fontSize = 12.px
+                                            padding = 12.px
+                                            resize = "none".unsafeCast<Resize>()
+                                            focus { outline = None.none }
+                                        }
+                                        readOnly = true
+                                        value = privContent
                                     }
-                                    readOnly = true
-                                    value = privContent
+                                } else {
+                                    div {
+                                        css {
+                                            width = 100.pct
+                                            height = 240.px
+                                            background = Color("#1e293b")
+                                            border = Border(1.px, LineStyle.dashed, Color("#475569"))
+                                            borderRadius = 8.px
+                                            color = Color("#94a3b8")
+                                            fontSize = 13.px
+                                            padding = 16.px
+                                            boxSizing = BoxSizing.borderBox
+                                            display = Display.flex
+                                            alignItems = AlignItems.center
+                                            justifyContent = JustifyContent.center
+                                            textAlign = TextAlign.center
+                                        }
+                                        +(privUnavailableReason ?: "This format is unavailable for the decoded key.")
+                                    }
                                 }
 
                                 button {
@@ -967,10 +1045,18 @@ val KeyDecoderComponent = FC {
                                         hover {
                                             backgroundColor = Color(if (copyPrivateKeySuccess) "#10b981" else "#475569")
                                         }
+                                        disabled {
+                                            backgroundColor = Color("#1e293b")
+                                            color = Color("#64748b")
+                                            cursor = Cursor.notAllowed
+                                        }
                                     }
+                                    disabled = privContent == null
                                     onClick = {
-                                        window.navigator.asDynamic().clipboard.writeText(privContent)
-                                        copyPrivateKeySuccess = true
+                                        if (privContent != null) {
+                                            window.navigator.asDynamic().clipboard.writeText(privContent)
+                                            copyPrivateKeySuccess = true
+                                        }
                                     }
                                     +(if (copyPrivateKeySuccess) "Copied!" else "Copy Private Key")
                                 }
@@ -985,7 +1071,7 @@ val KeyDecoderComponent = FC {
                     color = Color("#94a3b8")
                     marginBottom = 24.px
                 }
-                +"Decode and inspect EC, RSA, ML-DSA, and ML-KEM public and private keys. Supports JWK (JSON), COSE Key (CBOR Hex/Base64/CDN), and PEM formats."
+                +"Decode and inspect EC, RSA, ML-DSA, ML-KEM, and PQ/T Hybrid public and private keys. Supports JWK (JSON), COSE Key (CBOR Hex/Base64/CDN), and PEM formats."
             }
 
             div {
@@ -1025,7 +1111,7 @@ val KeyDecoderComponent = FC {
                             }
                             onClick = {
                                 rawInput = ""
-                                parsedKey = null
+                                replaceParsedKey(null)
                                 parseError = ""
                                 updateUrlHashPayload("")
                             }
@@ -1056,11 +1142,7 @@ val KeyDecoderComponent = FC {
                                     if (file.name.endsWith(".p12", ignoreCase = true) || file.name.endsWith(".pfx", ignoreCase = true)) {
                                         loadPkcs12File(
                                             file = file,
-                                            onLoaded = { p12 ->
-                                                val pem = p12.privateKey.toPem()
-                                                rawInput = pem
-                                                decodeKey(pem)
-                                            },
+                                            onLoaded = { p12 -> displayPkcs12Key(p12) },
                                             onNeedPassphrase = { bytes ->
                                                 pendingP12Bytes = bytes
                                                 isPassphraseModalOpen = true
@@ -1141,142 +1223,7 @@ val KeyDecoderComponent = FC {
             isOpen = isPassphraseModalOpen
             onClose = { isPassphraseModalOpen = false }
             rawBytes = pendingP12Bytes
-            onDecoded = { p12 ->
-                val pem = p12.privateKey.toPem()
-                rawInput = pem
-                decodeKey(pem)
-            }
+            onDecoded = { p12 -> displayPkcs12Key(p12) }
         }
     }
-}
-
-@OptIn(ExperimentalEncodingApi::class)
-private fun parsePrivateKeyFromPem(pemStr: String): Pair<PrivateKey, PublicKey> {
-    val trimmed = pemStr.trim()
-    if (trimmed.contains("-----BEGIN RSA PRIVATE KEY-----")) {
-        val privKey = RsaPrivateKey.fromPem(trimmed)
-        return Pair(privKey, privKey.publicKey)
-    }
-
-    val b64 = trimmed
-        .lines()
-        .filterNot { it.startsWith("-----") || it.startsWith("#") }
-        .joinToString("")
-        .replace(Regex("[\\s\\r\\n\\t]"), "")
-    val bytes = Base64.Mime.decode(b64)
-    val rootObj = ASN1.decode(bytes) as ASN1Sequence
-
-    val privateKeyAlgorithm = (if (rootObj.elements.size > 1 && rootObj.elements[1] is ASN1Sequence) rootObj.elements[1] else null) as? ASN1Sequence
-    val algorithmOid = (privateKeyAlgorithm?.elements?.getOrNull(0) as? ASN1ObjectIdentifier)?.oid
-
-    if (algorithmOid == OID.RSA_ENCRYPTION.oid) {
-        val privKey = RsaPrivateKey.fromPem(trimmed)
-        return Pair(privKey, privKey.publicKey)
-    }
-
-    val privateKeySeq = if (rootObj.elements.size > 2 && rootObj.elements[2] is ASN1OctetString) {
-        val octetString = rootObj.elements[2] as ASN1OctetString
-        try {
-            ASN1.decode(octetString.value) as? ASN1Sequence ?: rootObj
-        } catch (e: Throwable) {
-            rootObj
-        }
-    } else {
-        rootObj
-    }
-
-    var publicKeyBitString: ByteArray? = null
-    for (element in (rootObj.elements + privateKeySeq.elements)) {
-        if (element is ASN1TaggedObject && element.tag == 1) {
-            val decodedBitString = try { ASN1.decode(element.content) } catch (e: Throwable) { null }
-            if (decodedBitString is ASN1BitString) {
-                publicKeyBitString = decodedBitString.value
-            } else if (decodedBitString is ASN1OctetString) {
-                publicKeyBitString = decodedBitString.value
-            } else {
-                publicKeyBitString = element.content
-            }
-            break
-        }
-    }
-
-    if (algorithmOid == OID.EC_PUBLIC_KEY.oid || algorithmOid?.startsWith("1.3.101.") == true || trimmed.contains("EC PRIVATE KEY")) {
-        val curve = when (algorithmOid) {
-            OID.EC_PUBLIC_KEY.oid -> {
-                val ecCurveString = privateKeyAlgorithm?.elements?.getOrNull(1) as? ASN1ObjectIdentifier
-                when (ecCurveString?.oid) {
-                    "1.2.840.10045.3.1.7" -> EcCurve.P256
-                    "1.3.132.0.34" -> EcCurve.P384
-                    "1.3.132.0.35" -> EcCurve.P521
-                    "1.3.36.3.3.2.8.1.1.7" -> EcCurve.BRAINPOOLP256R1
-                    "1.3.36.3.3.2.8.1.1.9" -> EcCurve.BRAINPOOLP320R1
-                    "1.3.36.3.3.2.8.1.1.11" -> EcCurve.BRAINPOOLP384R1
-                    "1.3.36.3.3.2.8.1.1.13" -> EcCurve.BRAINPOOLP512R1
-                    else -> throw IllegalStateException("Unexpected curve OID ${ecCurveString?.oid}")
-                }
-            }
-            "1.3.101.110" -> EcCurve.X25519
-            "1.3.101.111" -> EcCurve.X448
-            "1.3.101.112" -> EcCurve.ED25519
-            "1.3.101.113" -> EcCurve.ED448
-            else -> throw IllegalStateException("Unexpected OID $algorithmOid")
-        }
-
-        if (publicKeyBitString == null) {
-            throw IllegalArgumentException("The EC private key PEM does not contain the optional public key structure. Please use JWK format or a PEM containing the public key.")
-        }
-
-        val pubKey = when (curve) {
-            EcCurve.P256,
-            EcCurve.P384,
-            EcCurve.P521,
-            EcCurve.BRAINPOOLP256R1,
-            EcCurve.BRAINPOOLP320R1,
-            EcCurve.BRAINPOOLP384R1,
-            EcCurve.BRAINPOOLP512R1 -> {
-                EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, publicKeyBitString)
-            }
-            EcCurve.ED25519,
-            EcCurve.X25519,
-            EcCurve.ED448,
-            EcCurve.X448 -> {
-                EcPublicKeyOkp(curve, publicKeyBitString)
-            }
-        }
-
-        val privKey = EcPrivateKey.fromPem(trimmed, pubKey)
-        return Pair(privKey, pubKey)
-    }
-
-    if (algorithmOid in listOf(OID.ML_DSA_44.oid, OID.ML_DSA_65.oid, OID.ML_DSA_87.oid)) {
-        val alg = when (algorithmOid) {
-            OID.ML_DSA_44.oid -> Algorithm.ML_DSA_44
-            OID.ML_DSA_65.oid -> Algorithm.ML_DSA_65
-            OID.ML_DSA_87.oid -> Algorithm.ML_DSA_87
-            else -> throw IllegalStateException()
-        }
-        if (publicKeyBitString == null) {
-            throw IllegalArgumentException("The ML-DSA private key PEM does not contain the public key. Please use JWK format.")
-        }
-        val pubKey = MlDsaPublicKey(alg, ByteString(publicKeyBitString))
-        val privKey = MlDsaPrivateKey.fromPem(trimmed, pubKey)
-        return Pair(privKey, pubKey)
-    }
-
-    if (algorithmOid in listOf(OID.ML_KEM_512.oid, OID.ML_KEM_768.oid, OID.ML_KEM_1024.oid)) {
-        val alg = when (algorithmOid) {
-            OID.ML_KEM_512.oid -> Algorithm.ML_KEM_512
-            OID.ML_KEM_768.oid -> Algorithm.ML_KEM_768
-            OID.ML_KEM_1024.oid -> Algorithm.ML_KEM_1024
-            else -> throw IllegalStateException()
-        }
-        if (publicKeyBitString == null) {
-            throw IllegalArgumentException("The ML-KEM private key PEM does not contain the public key. Please use JWK format.")
-        }
-        val pubKey = MlKemPublicKey(alg, ByteString(publicKeyBitString))
-        val privKey = MlKemPrivateKey.fromPem(trimmed, pubKey)
-        return Pair(privKey, pubKey)
-    }
-
-    throw IllegalArgumentException("Unsupported private key format or algorithm: $algorithmOid")
 }
