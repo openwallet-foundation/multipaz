@@ -266,7 +266,6 @@ class NfcCceTransportMdoc(
     }
 
     private val mutex = Mutex()
-    private val writingQueue = Channel<ByteString>(MAX_NFC_INCOMING_MESSAGES)
     private val incomingMessages = Channel<ByteString>(MAX_NFC_INCOMING_MESSAGES)
     private val receivedMessagesBySeq = mutableMapOf<Int, ByteString>()
     private var maxEvictedSeq: Int = -1
@@ -486,7 +485,6 @@ class NfcCceTransportMdoc(
             numSent += 1
             bytesSent += message.size
         }
-        writingQueue.send(messageBs)
         if (canSendViaNfc) {
             if (sendMessageViaNfc(messageBs)) {
                 Logger.i(TAG, "Sending message over NFC of length ${messageBs.size}")
@@ -565,7 +563,6 @@ class NfcCceTransportMdoc(
                 }
             }
             incomingMessages.close()
-            writingQueue.close()
             transportListenMessageJob?.cancel()
             transportListenMessageJob = null
             transport?.let {

@@ -828,13 +828,10 @@ internal class OpenID4VCIProvisioningClient(
             val tokenResponseString = response.readRawBytes().decodeToString()
             val tokenResponse = Json.parseToJsonElementBounded(tokenResponseString) as JsonObject
             Logger.dJson(TAG, "Received token response", tokenResponse)
-            token = tokenResponse.string("access_token")
+            val newAccessToken = tokenResponse.string("access_token")
             val duration = tokenResponse.integer("expires_in")
-            tokenExpiration = Clock.System.now() + duration.seconds
-            val refreshToken = tokenResponse.stringOrNull("refresh_token")
-            if (refreshToken != null) {
-                authorizationData.refreshToken = refreshToken
-            }
+            val newTokenExpiration = Clock.System.now() + duration.seconds
+            val newRefreshToken = tokenResponse.stringOrNull("refresh_token")
             val authorizationDetails = tokenResponse.arrayOrNull("authorization_details")
             val openIdCredentialDetails = authorizationDetails
                 ?.filterIsInstance<JsonObject>()
@@ -843,6 +840,8 @@ internal class OpenID4VCIProvisioningClient(
             val matchedDetail = openIdCredentialDetails.firstOrNull {
                 it.stringOrNull("credential_configuration_id") == configurationId
             } ?: openIdCredentialDetails.firstOrNull()
+            var updatedConfigId: String? = null
+            var newCredentialIdentifier: String? = null
             if (matchedDetail != null) {
                 val locations = matchedDetail.arrayOrNull("locations")
                 if (locations != null) {
@@ -879,8 +878,7 @@ internal class OpenID4VCIProvisioningClient(
                         "Token response authorization_details credential_configuration_id '$respConfigId' " +
                             "differs from offer configurationId '$configurationId'; using '$respConfigId'"
                     )
-                    configurationId = respConfigId
-                    authorizationData.configurationId = respConfigId
+                    updatedConfigId = respConfigId
                 }
                 val identifiers = matchedDetail.array("credential_identifiers")
                 if (identifiers.isEmpty()) {
@@ -894,10 +892,18 @@ internal class OpenID4VCIProvisioningClient(
                         "Token response authorization_details: credential_identifiers elements must be non-empty strings"
                     )
                 }
-                credentialIdentifier = firstIdentifier.content
-            } else {
-                credentialIdentifier = null
+                newCredentialIdentifier = firstIdentifier.content
             }
+            token = newAccessToken
+            tokenExpiration = newTokenExpiration
+            if (newRefreshToken != null) {
+                authorizationData.refreshToken = newRefreshToken
+            }
+            if (updatedConfigId != null) {
+                configurationId = updatedConfigId
+                authorizationData.configurationId = updatedConfigId
+            }
+            credentialIdentifier = newCredentialIdentifier
             return
         }
     }

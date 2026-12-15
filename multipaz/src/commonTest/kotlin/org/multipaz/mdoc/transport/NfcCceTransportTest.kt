@@ -762,4 +762,41 @@ class NfcCceTransportTest {
             reader.close()
         }
     }
+
+    /**
+     * Regression test verifying that [NfcCceTransportMdoc.sendMessage] does not suspend
+     * after [MAX_NFC_INCOMING_MESSAGES] (64) messages are sent.
+     */
+    @Test
+    fun mdocSendsMoreThanMaxIncomingMessagesWithoutSuspending() = runTest {
+        withContext(Dispatchers.Default) {
+            val nfcSentMessages = mutableListOf<ByteString>()
+            val mdoc = NfcCceTransportMdoc(
+                sendMessageViaNfc = { msg ->
+                    nfcSentMessages.add(msg)
+                    true
+                }
+            )
+            mdoc.setExpectTransport(true)
+            mdoc.open(senderKey)
+
+            val secondary = FakeSecondaryTransport(role = MdocRole.MDOC)
+            secondary.open(senderKey)
+            mdoc.setTransport(secondary)
+
+            val totalMessages = MAX_NFC_INCOMING_MESSAGES + 36
+            withTimeout(5.seconds) {
+                for (i in 0 until totalMessages) {
+                    mdoc.sendMessage(byteArrayOf((i and 0xff).toByte(), ((i shr 8) and 0xff).toByte()))
+                }
+            }
+            assertEquals(totalMessages, nfcSentMessages.size)
+            assertEquals(totalMessages, secondary.sentMessages.size)
+            assertEquals(totalMessages, mdoc.stats.numMessagesSent)
+            assertEquals(totalMessages, mdoc.stats.nfcHybridNumSentViaNfc)
+            assertEquals(totalMessages, mdoc.stats.nfcHybridNumSentViaTransport)
+
+            mdoc.close()
+        }
+    }
 }

@@ -1858,6 +1858,176 @@ class OpenID4VCIProvisioningClientTest {
     }
 
     @Test
+    fun tokenRefreshRejectsConfigSwitchWithoutRefreshTokenInResponseAndPreservesState() = runTest {
+        var nextRefreshTokenInResponse: String? = "rt-initial"
+        var nextConfigIdInResponse = "mDL_alt"
+        var nextLocationsUrl = "https://issuer.example"
+        var tokenCounter = 0
+
+        val mockEngine = MockEngine { request ->
+            when (request.url.toString()) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> {
+                    val base = buildIssuerMetadataJson(nonceEndpoint = "https://issuer.example/nonce")
+                    val configs = buildJsonObject {
+                        base["credential_configurations_supported"]!!.jsonObject.forEach { (k, v) -> put(k, v) }
+                        put("mDL_alt", base["credential_configurations_supported"]!!.jsonObject["mDL"]!!)
+                    }
+                    respond(
+                        content = buildJsonObject {
+                            base.forEach { (k, v) -> put(k, v) }
+                            put("credential_configurations_supported", configs)
+                        }.toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/.well-known/oauth-authorization-server" -> respond(
+                    content = buildAuthorizationMetadataJson(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://issuer.example/par" -> respond(
+                    content = """{"request_uri":"urn:example:par1","expires_in":60}""",
+                    status = HttpStatusCode.Created,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://issuer.example/token" -> {
+                    tokenCounter += 1
+                    val responseJson = buildJsonObject {
+                        put("access_token", "at-$tokenCounter")
+                        put("expires_in", 1)
+                        nextRefreshTokenInResponse?.let { put("refresh_token", it) }
+                        putJsonArray("authorization_details") {
+                            addJsonObject {
+                                put("type", "openid_credential")
+                                put("credential_configuration_id", nextConfigIdInResponse)
+                                putJsonArray("credential_identifiers") {
+                                    add(JsonPrimitive("id-$tokenCounter"))
+                                }
+                                putJsonArray("locations") {
+                                    add(JsonPrimitive(nextLocationsUrl))
+                                }
+                            }
+                        }
+                    }
+                    respond(
+                        content = responseJson.toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/nonce" -> respond(
+                    content = """{"c_nonce":"nonce-1"}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://issuer.example/credential" -> respond(
+                    content = """{"credentials":[{"credential":"bWRsLWNib3I"}]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                else -> error("Unexpected HTTP request to ${request.url}")
+            }
+        }
+
+        val authCodeOfferJson = """
+            {
+              "credential_issuer": "https://issuer.example",
+              "credential_configuration_ids": ["mDL"],
+              "grants": { "authorization_code": {} }
+            }
+        """.trimIndent()
+        val authCodeOfferUri =
+            "openid-credential-offer://?credential_offer=${authCodeOfferJson.encodeURLParameter()}"
+
+        val preAuthOfferJson = """
+            {
+              "credential_issuer": "https://issuer.example",
+              "credential_configuration_ids": ["mDL"],
+              "grants": {
+                "urn:ietf:params:oauth:grant-type:pre-authorized_code": {
+                  "pre-authorized_code": "preauth-code-1"
+                }
+              }
+            }
+        """.trimIndent()
+        val preAuthOfferUri =
+            "openid-credential-offer://?credential_offer=${preAuthOfferJson.encodeURLParameter()}"
+
+        val httpClient = HttpClient(mockEngine)
+        withContext(testEnvironment(httpClient)) {
+            // 1. Initial authorization_code exchange returning both refresh_token and a valid
+            //    alternate credential_configuration_id must succeed (must not be mistaken for refresh).
+            val client = OpenID4VCIProvisioningClient.createFromOffer(authCodeOfferUri, clientPreferences)
+            val oauth = client.getAuthorizationChallenges().single()
+                as AuthorizationChallenge.OAuth
+            client.authorize(
+                org.multipaz.provisioning.AuthorizationResponse.OAuth(
+                    id = oauth.id,
+                    parameterizedRedirectUrl = "https://example.com/redirect?code=c1&state=${oauth.state}"
+                )
+            )
+            assertEquals("at-1", client.token)
+            assertEquals("rt-initial", client.authorizationData.refreshToken)
+            assertEquals("mDL_alt", client.authorizationData.configurationId)
+            assertTrue(client.getMetadata().credentials.containsKey("mDL_alt"))
+
+            client.getKeyBindingChallenge()
+            val key = secureArea.createKey(alias = null, createKeySettings = CreateKeySettings())
+            val keyBinding = KeyBindingInfo.Attestation(
+                listOf(CredentialKeyAttestation("c1", key.attestation))
+            )
+
+            // 2. Refresh response that omits refresh_token AND switches credential_configuration_id
+            //    must be rejected and must not mutate token or authorizationData.
+            nextRefreshTokenInResponse = null
+            nextConfigIdInResponse = "mDL"
+            val switchWithoutRtErr = assertFailsWith<IllegalStateException> {
+                client.obtainCredentials(keyBinding)
+            }
+            assertTrue(switchWithoutRtErr.message!!.contains("switched credential_configuration_id"))
+            assertEquals("at-1", client.token)
+            assertEquals("rt-initial", client.authorizationData.refreshToken)
+            assertEquals("mDL_alt", client.authorizationData.configurationId)
+
+            // 3. Refresh response returning a rotated refresh_token but failing locations validation
+            //    must not overwrite the stored access_token or refresh_token.
+            nextRefreshTokenInResponse = "rt-poisoned"
+            nextConfigIdInResponse = "mDL_alt"
+            nextLocationsUrl = "https://other.example"
+            val locErr = assertFailsWith<IllegalStateException> {
+                client.obtainCredentials(keyBinding)
+            }
+            assertTrue(locErr.message!!.contains("does not include issuer"))
+            assertEquals("at-1", client.token)
+            assertEquals("rt-initial", client.authorizationData.refreshToken)
+            assertEquals("mDL_alt", client.authorizationData.configurationId)
+
+            // 4. Positive control: valid refresh keeping mDL_alt (and omitting refresh_token) succeeds
+            //    while preserving the existing refresh_token.
+            nextRefreshTokenInResponse = null
+            nextConfigIdInResponse = "mDL_alt"
+            nextLocationsUrl = "https://issuer.example"
+            val credentials = client.obtainCredentials(keyBinding)
+            assertEquals(1, credentials.certifications.size)
+            assertEquals("at-4", client.token)
+            assertEquals("rt-initial", client.authorizationData.refreshToken)
+            assertEquals("mDL_alt", client.authorizationData.configurationId)
+
+            // 5. Initial pre-authorized_code exchange returning both refresh_token and a valid
+            //    alternate credential_configuration_id also succeeds.
+            nextRefreshTokenInResponse = "rt-preauth"
+            nextConfigIdInResponse = "mDL_alt"
+            nextLocationsUrl = "https://issuer.example"
+            val preAuthClient = OpenID4VCIProvisioningClient.createFromOffer(preAuthOfferUri, clientPreferences)
+            assertTrue(preAuthClient.getAuthorizationChallenges().isEmpty())
+            assertEquals("rt-preauth", preAuthClient.authorizationData.refreshToken)
+            assertEquals("mDL_alt", preAuthClient.authorizationData.configurationId)
+        }
+        httpClient.close()
+    }
+
+    @Test
     fun offerAndImageFetchEnforceUrlsRedirectsSizesAndLazyLoading() = runTest {
         val fetchedUrls = mutableListOf<String>()
         val pngStub = ByteArray(16) { it.toByte() }
