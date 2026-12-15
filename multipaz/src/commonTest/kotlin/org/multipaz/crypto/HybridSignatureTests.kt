@@ -6,7 +6,14 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.multipaz.asn1.ASN1
+import org.multipaz.asn1.ASN1Encoding
 import org.multipaz.asn1.ASN1Integer
+import org.multipaz.asn1.ASN1ObjectIdentifier
+import org.multipaz.asn1.ASN1OctetString
+import org.multipaz.asn1.ASN1Sequence
+import org.multipaz.asn1.ASN1TagClass
+import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
@@ -34,6 +41,8 @@ import org.multipaz.webtoken.buildCwt
 import org.multipaz.webtoken.buildJwt
 import org.multipaz.webtoken.validateCwt
 import org.multipaz.webtoken.validateJwt
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -292,6 +301,87 @@ class HybridSignatureTests {
                 PrivateKey.fromDataItem(privKey.toDataItem()).use { fromGenDi ->
                     assertEquals(privKey, fromGenDi)
                 }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    @Test
+    fun testPkcs8V1OneAsymmetricKeyPemRoundtrip() = runTest {
+        val supported = Crypto.supportedHybridSigningAlgorithms
+        if (Algorithm.ML_DSA_65_ES384 !in supported) {
+            return@runTest
+        }
+        Crypto.createHybridPrivateKey(Algorithm.ML_DSA_65_ES384).use { privKey ->
+            val spec = HybridSigning.specFor(Algorithm.ML_DSA_65_ES384)
+            val bitStringPayload = byteArrayOf(0x00) + privKey.publicKey.encoded.toByteArray()
+            val v1Der = ASN1.encode(
+                ASN1Sequence(
+                    listOf(
+                        ASN1Integer(1L),
+                        ASN1Sequence(listOf(ASN1ObjectIdentifier(spec.oid))),
+                        ASN1OctetString(privKey.encoded.toByteArray()),
+                        ASN1TaggedObject(
+                            ASN1TagClass.CONTEXT_SPECIFIC,
+                            ASN1Encoding.PRIMITIVE,
+                            1,
+                            bitStringPayload
+                        )
+                    )
+                )
+            )
+            val v1Pem = buildString {
+                append("-----BEGIN PRIVATE KEY-----\n")
+                append(Base64.Mime.encode(v1Der))
+                append("\n-----END PRIVATE KEY-----\n")
+            }
+
+            PrivateKey.fromPem(v1Pem, publicKey = null).use { parsed ->
+                assertTrue(parsed is HybridPrivateKey)
+                assertEquals(privKey, parsed)
+                assertEquals(privKey.publicKey, parsed.publicKey)
+            }
+
+            // Mismatched public key type must be rejected
+            Crypto.createEcPrivateKey(EcCurve.P256).use { ecPriv ->
+                assertFailsWith<IllegalArgumentException> {
+                    PrivateKey.fromPem(v1Pem, publicKey = ecPriv.publicKey)
+                }
+            }
+
+            // Mismatched hybrid algorithm public key must be rejected
+            val otherHybridAlg = Algorithm.ML_DSA_44_ES256
+            if (otherHybridAlg in supported) {
+                Crypto.createHybridPrivateKey(otherHybridAlg).use { otherHybrid ->
+                    assertFailsWith<IllegalArgumentException> {
+                        PrivateKey.fromPem(v1Pem, publicKey = otherHybrid.publicKey)
+                    }
+                }
+            }
+
+            // Unsupported PKCS#8 version 2 must be rejected
+            val v2Der = ASN1.encode(
+                ASN1Sequence(
+                    listOf(
+                        ASN1Integer(2L),
+                        ASN1Sequence(listOf(ASN1ObjectIdentifier(spec.oid))),
+                        ASN1OctetString(privKey.encoded.toByteArray()),
+                        ASN1TaggedObject(
+                            ASN1TagClass.CONTEXT_SPECIFIC,
+                            ASN1Encoding.PRIMITIVE,
+                            1,
+                            bitStringPayload
+                        )
+                    )
+                )
+            )
+            val v2Pem = buildString {
+                append("-----BEGIN PRIVATE KEY-----\n")
+                append(Base64.Mime.encode(v2Der))
+                append("\n-----END PRIVATE KEY-----\n")
+            }
+            assertFailsWith<IllegalArgumentException> {
+                PrivateKey.fromPem(v2Pem, publicKey = null)
             }
         }
     }

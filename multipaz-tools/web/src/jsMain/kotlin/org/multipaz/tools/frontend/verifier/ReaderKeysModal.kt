@@ -19,6 +19,7 @@ import org.multipaz.crypto.Pkcs12
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.tools.frontend.COMPACT_PHONE_BREAKPOINT_PX
+import org.multipaz.tools.frontend.HYBRID_SIGNING_ALGORITHM_OPTIONS
 import org.multipaz.tools.frontend.Pkcs12ExportModalComponent
 import org.multipaz.tools.frontend.Pkcs12PassphraseModalComponent
 import org.multipaz.tools.frontend.decodeInputToBytes
@@ -188,27 +189,15 @@ val ReaderKeysModal: FC<ReaderKeysModalProps> = FC { props ->
         add(Triple(Algorithm.ML_DSA_44, "PQ ML-DSA-44", Algorithm.ML_DSA_44 in Crypto.supportedMlDsaAlgorithms))
         add(Triple(Algorithm.ML_DSA_65, "PQ ML-DSA-65", Algorithm.ML_DSA_65 in Crypto.supportedMlDsaAlgorithms))
         add(Triple(Algorithm.ML_DSA_87, "PQ ML-DSA-87", Algorithm.ML_DSA_87 in Crypto.supportedMlDsaAlgorithms))
-        add(
-            Triple(
-                Algorithm.ML_DSA_65_ES384,
-                "Hybrid ML-DSA-65 + ES384",
-                Algorithm.ML_DSA_65_ES384 in Crypto.supportedHybridSigningAlgorithms,
+        HYBRID_SIGNING_ALGORITHM_OPTIONS.forEach { optionItem ->
+            add(
+                Triple(
+                    optionItem.algorithm,
+                    "Hybrid ${optionItem.displayName}",
+                    optionItem.algorithm in Crypto.supportedHybridSigningAlgorithms
+                )
             )
-        )
-        add(
-            Triple(
-                Algorithm.ML_DSA_44_ES256,
-                "Hybrid ML-DSA-44 + ES256",
-                Algorithm.ML_DSA_44_ES256 in Crypto.supportedHybridSigningAlgorithms,
-            )
-        )
-        add(
-            Triple(
-                Algorithm.ML_DSA_87_ES384,
-                "Hybrid ML-DSA-87 + ES384",
-                Algorithm.ML_DSA_87_ES384 in Crypto.supportedHybridSigningAlgorithms,
-            )
-        )
+        }
     }
 
     div {

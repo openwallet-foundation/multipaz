@@ -768,16 +768,48 @@ val X509ParserComponent = FC {
                                             }
                                             +"Key Size"
                                         }
-                                        span {
-                                            css {
-                                                color = Color("#f1f5f9")
-                                                fontSize = 14.px
-                                            }
-                                            +"${parsedPublicKey.encoded.size} bytes"
+                                    span {
+                                        css {
+                                            color = Color("#38bdf8")
+                                            fontSize = 14.px
+                                            fontWeight = FontWeight.bold
                                         }
+                                        +"${parsedPublicKey.encoded.size} bytes"
                                     }
                                 }
                             }
+                            div {
+                                css {
+                                    display = Display.flex
+                                    flexDirection = FlexDirection.column
+                                    gap = 4.px
+                                    marginTop = 16.px
+                                }
+                                span {
+                                    css {
+                                        color = Color("#64748b")
+                                        fontWeight = FontWeight.bold
+                                        fontSize = 12.px
+                                        textTransform = TextTransform.uppercase
+                                    }
+                                    +"Composite Public Key Bytes"
+                                }
+                                pre {
+                                    css {
+                                        background = Color("#1e293b")
+                                        padding = 16.px
+                                        borderRadius = 8.px
+                                        fontFamily = FontFamily.monospace
+                                        fontSize = 12.px
+                                        color = Color("#94a3b8")
+                                        marginTop = 8.px
+                                        overflowX = "auto".unsafeCast<Overflow>()
+                                        border = Border(1.px, LineStyle.solid, Color("#334155"))
+                                    }
+                                    +parsedPublicKey.encoded.toHex()
+                                }
+                            }
+                        }
                             is MlKemPublicKey -> {
                                 div {
                                     css {
@@ -917,6 +949,37 @@ val X509ParserComponent = FC {
                                             }
                                             +"${parsedPublicKey.encoded.size} bytes"
                                         }
+                                    }
+                                }
+                                div {
+                                    css {
+                                        display = Display.flex
+                                        flexDirection = FlexDirection.column
+                                        gap = 4.px
+                                        marginTop = 16.px
+                                    }
+                                    span {
+                                        css {
+                                            color = Color("#64748b")
+                                            fontWeight = FontWeight.bold
+                                            fontSize = 12.px
+                                            textTransform = TextTransform.uppercase
+                                        }
+                                        +"Encapsulation Key Bytes"
+                                    }
+                                    pre {
+                                        css {
+                                            background = Color("#1e293b")
+                                            padding = 16.px
+                                            borderRadius = 8.px
+                                            fontFamily = FontFamily.monospace
+                                            fontSize = 12.px
+                                            color = Color("#94a3b8")
+                                            marginTop = 8.px
+                                            overflowX = "auto".unsafeCast<Overflow>()
+                                            border = Border(1.px, LineStyle.solid, Color("#334155"))
+                                        }
+                                        +parsedPublicKey.encoded.toHex()
                                     }
                                 }
                             }

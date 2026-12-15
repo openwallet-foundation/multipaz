@@ -9,7 +9,6 @@ import js.typedarrays.Int8Array
 import js.typedarrays.toByteArray
 import kotlinx.browser.window
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.multipaz.cbor.Bstr
@@ -81,20 +80,9 @@ val KeyViewComponent = FC<KeyViewProps> { props ->
     var keyFormat by useState("pem") // "pem" or "jwk"
     var copyStatus by useState("")
 
-    val pemText = try {
-        props.privateKey.toPem()
-    } catch (e: Throwable) {
-        props.privateKey.toDataItem().toString()
-    }
-
-    val jwkText = try {
-        val json = Json { prettyPrint = true }
-        json.encodeToString(JsonObject.serializer(), props.privateKey.toJwk())
-    } catch (e: Throwable) {
-        "Could not convert key to JWK: ${e.message}"
-    }
-
-    val currentText = if (keyFormat == "pem") pemText else jwkText
+    val reps = formatPrivateKeyForDisplay(props.privateKey)
+    val currentText = if (keyFormat == "pem") reps.pem else reps.jwkPretty
+    val currentUnavailableReason = if (keyFormat == "pem") reps.pemUnavailableReason else reps.jwkUnavailableReason
 
     div {
         css {
@@ -172,11 +160,19 @@ val KeyViewComponent = FC<KeyViewProps> { props ->
                         borderRadius = 6.px
                         cursor = Cursor.pointer
                         hover { background = Color("#2563eb") }
+                        disabled {
+                            background = Color("#334155")
+                            color = Color("#64748b")
+                            cursor = Cursor.notAllowed
+                        }
                     }
+                    disabled = currentText == null
                     onClick = {
-                        window.navigator.clipboard.writeText(currentText)
-                        copyStatus = "Copied!"
-                        window.setTimeout({ copyStatus = "" }, 2000)
+                        if (currentText != null) {
+                            window.navigator.clipboard.writeText(currentText)
+                            copyStatus = "Copied!"
+                            window.setTimeout({ copyStatus = "" }, 2000)
+                        }
                     }
                     +(copyStatus.ifEmpty { "📋 Copy ${keyFormat.uppercase()}" })
                 }
@@ -185,11 +181,42 @@ val KeyViewComponent = FC<KeyViewProps> { props ->
 
         div {
             css { display = Display.flex; gap = 16.px; fontSize = 13.px; flexWrap = FlexWrap.wrap; marginBottom = 8.px }
-            val curve = (props.privateKey as? EcPrivateKey)?.curve
-            if (curve != null) {
-                div {
-                    span { css { color = Color("#64748b") }; +"Curve: " }
-                    span { css { color = Color("#38bdf8"); fontWeight = FontWeight.bold }; +curve.name }
+            when (val pk = props.privateKey) {
+                is EcPrivateKey -> {
+                    div {
+                        span { css { color = Color("#64748b") }; +"Curve: " }
+                        span { css { color = Color("#38bdf8"); fontWeight = FontWeight.bold }; +pk.curve.name }
+                    }
+                }
+                is RsaPrivateKey -> {
+                    div {
+                        span { css { color = Color("#64748b") }; +"Key Size: " }
+                        span { css { color = Color("#38bdf8"); fontWeight = FontWeight.bold }; +"${pk.publicKey.modulus.size * 8} bits" }
+                    }
+                }
+                is MlDsaPrivateKey -> {
+                    div {
+                        span { css { color = Color("#64748b") }; +"Algorithm: " }
+                        span { css { color = Color("#38bdf8"); fontWeight = FontWeight.bold }; +pk.algorithm.name }
+                    }
+                }
+                is HybridPrivateKey -> {
+                    div {
+                        span { css { color = Color("#64748b") }; +"Algorithm: " }
+                        span { css { color = Color("#38bdf8"); fontWeight = FontWeight.bold }; +pk.algorithm.name }
+                    }
+                }
+                is MlKemPrivateKey -> {
+                    div {
+                        span { css { color = Color("#64748b") }; +"Algorithm: " }
+                        span { css { color = Color("#38bdf8"); fontWeight = FontWeight.bold }; +pk.algorithm.name }
+                    }
+                }
+                is HybridKemPrivateKey -> {
+                    div {
+                        span { css { color = Color("#64748b") }; +"Algorithm: " }
+                        span { css { color = Color("#38bdf8"); fontWeight = FontWeight.bold }; +pk.algorithm.name }
+                    }
                 }
             }
             div {
@@ -200,7 +227,7 @@ val KeyViewComponent = FC<KeyViewProps> { props ->
                         is EcPrivateKey -> "EC Private Key"
                         is RsaPrivateKey -> "RSA Private Key"
                         is MlDsaPrivateKey -> "ML-DSA Private Key"
-                        is HybridPrivateKey -> "Hybrid Private Key"
+                        is HybridPrivateKey -> "Hybrid PQ/T Private Key"
                         is MlKemPrivateKey -> "ML-KEM Private Key"
                         is HybridKemPrivateKey -> "Hybrid KEM Private Key"
                     }
@@ -209,20 +236,35 @@ val KeyViewComponent = FC<KeyViewProps> { props ->
             }
         }
 
-        pre {
-            css {
-                marginTop = 4.px
-                background = Color("#0f172a")
-                padding = 10.px
-                borderRadius = 6.px
-                fontSize = 11.px
-                color = Color("#a78bfa")
-                whiteSpace = WhiteSpace.preWrap
-                wordBreak = WordBreak.breakAll
-                maxHeight = 160.px
-                asDynamic().overflow = "auto"
+        if (currentText != null) {
+            pre {
+                css {
+                    marginTop = 4.px
+                    background = Color("#0f172a")
+                    padding = 10.px
+                    borderRadius = 6.px
+                    fontSize = 11.px
+                    color = Color("#a78bfa")
+                    whiteSpace = WhiteSpace.preWrap
+                    wordBreak = WordBreak.breakAll
+                    maxHeight = 160.px
+                    asDynamic().overflow = "auto"
+                }
+                +currentText
             }
-            +currentText
+        } else {
+            div {
+                css {
+                    marginTop = 4.px
+                    background = Color("#0f172a")
+                    padding = 12.px
+                    borderRadius = 6.px
+                    fontSize = 12.px
+                    color = Color("#94a3b8")
+                    border = Border(1.px, LineStyle.dashed, Color("#475569"))
+                }
+                +(currentUnavailableReason ?: "This representation is unavailable for the decoded key.")
+            }
         }
     }
 }

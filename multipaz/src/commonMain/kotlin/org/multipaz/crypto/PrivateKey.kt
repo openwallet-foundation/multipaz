@@ -113,7 +113,7 @@ sealed class PrivateKey : AutoCloseable {
             )
             val privateKeyInfo = ASN1.decode(encoded) as ASN1Sequence
             val version = (privateKeyInfo.elements[0] as ASN1Integer).toLong()
-            if (version != 0L) {
+            if (version != 0L && version != 1L) {
                 throw IllegalArgumentException("Unexpected version $version")
             }
             val privateKeyAlgorithm = privateKeyInfo.elements[1] as ASN1Sequence

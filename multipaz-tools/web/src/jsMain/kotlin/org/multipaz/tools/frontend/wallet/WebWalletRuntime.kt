@@ -49,6 +49,8 @@ import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.storage.WebStorage
+import org.multipaz.tools.frontend.createSigningPrivateKey
+import org.multipaz.tools.frontend.parsePrivateKeyWithPublicKey
 import org.multipaz.tools.frontend.verifier.ReaderRootSummaryDto
 import org.multipaz.tools.frontend.verifier.VerifierRuntime
 import org.multipaz.tools.frontend.verifier.createVerifierDocTypeRepository
@@ -223,12 +225,35 @@ class WebWalletRuntime private constructor(
     }
 
     /**
+     * Signing algorithms supported by the Web Wallet's [SoftwareSecureArea] for credential device keys.
+     */
+    val supportedDeviceKeyAlgorithms: Set<Algorithm>
+        get() = secureArea.supportedAlgorithms.toSet()
+
+    /**
      * Generates a fresh local P-384 test IACA keypair inside the browser and persists it in storage.
      */
     suspend fun generateLocalP384Iaca(
         displayName: String = "Browser Generated Test IACA",
         now: Instant = Clock.System.now(),
+    ): WalletIacaSummary = generateLocalIaca(
+        displayName = displayName,
+        algorithm = Algorithm.ESP384,
+        now = now,
+    )
+
+    /**
+     * Generates a fresh local test IACA keypair using [algorithm] (EC, ML-DSA, or PQ/T hybrid
+     * signing) inside the browser and persists it in storage.
+     */
+    suspend fun generateLocalIaca(
+        displayName: String = "Browser Generated Test IACA",
+        algorithm: Algorithm = Algorithm.ESP384,
+        now: Instant = Clock.System.now(),
     ): WalletIacaSummary {
+        require(algorithm.isSigning) {
+            "IACA algorithm must be a signing algorithm, got ${algorithm.name}"
+        }
         val cleanName = displayName.trim().ifEmpty { "Browser Generated Test IACA" }
         require(cleanName.none { it.code < 0x20 || it.code == 0x7F }) {
             "IACA display name must not contain control characters"
@@ -240,13 +265,13 @@ class WebWalletRuntime private constructor(
                 OID.COUNTRY_NAME.oid to ASN1String("US", ASN1StringTag.PRINTABLE_STRING.tag),
             )
         )
-        val privateKey = Crypto.createEcPrivateKey(EcCurve.P384)
+        val privateKey = createSigningPrivateKey(algorithm)
         var transferredOwnership = false
         try {
             val validFrom = now - 1.days
             val validUntil = now + 3650.days
             val cert = MdocUtil.generateIacaCertificate(
-                iacaKey = AsymmetricKey.anonymous(privateKey, Algorithm.ESP384),
+                iacaKey = AsymmetricKey.anonymous(privateKey, algorithm),
                 subject = subjectName,
                 serial = ASN1Integer.fromRandom(128),
                 validFrom = validFrom,
@@ -270,7 +295,7 @@ class WebWalletRuntime private constructor(
     }
 
     /**
-     * Validates and persists a user-supplied custom IACA certificate chain + PEM private key.
+     * Validates and persists a user-supplied custom IACA certificate chain + PEM or JWK private key.
      *
      * Verifies cryptographically that [privateKeyPem] matches the leaf certificate's public key
      * before persisting.
@@ -286,9 +311,9 @@ class WebWalletRuntime private constructor(
         val leafCert = certChain.certificates.firstOrNull()
             ?: throw IllegalArgumentException("Certificate chain must contain at least one X.509 certificate")
         val trimmedKeyPem = privateKeyPem.trim()
-        require(trimmedKeyPem.isNotEmpty()) { "Private key PEM must not be empty" }
+        require(trimmedKeyPem.isNotEmpty()) { "Private key PEM or JWK must not be empty" }
 
-        val privateKey = PrivateKey.fromPem(trimmedKeyPem, leafCert.publicKey)
+        val privateKey = parsePrivateKeyWithPublicKey(trimmedKeyPem, leafCert.publicKey)
         var transferredOwnership = false
         try {
             verifyPrivateKeyMatchesPublicKey(
@@ -425,6 +450,7 @@ class WebWalletRuntime private constructor(
         jsonClaims: kotlinx.serialization.json.JsonObject =
             WebWalletCredentialIssuer.buildDefaultJsonClaims(documentType),
         displayNameOverride: String? = null,
+        deviceKeyAlgorithm: Algorithm = Algorithm.ESP256,
         now: Instant = Clock.System.now(),
     ): Document = WebWalletCredentialIssuer.issueDocument(
         documentStore = documentStore,
@@ -437,6 +463,7 @@ class WebWalletRuntime private constructor(
         mdocDataElements = mdocDataElements,
         jsonClaims = jsonClaims,
         displayNameOverride = displayNameOverride,
+        deviceKeyAlgorithm = deviceKeyAlgorithm,
         now = now,
     )
 
@@ -565,7 +592,7 @@ class WebWalletRuntime private constructor(
             val privateKeyPem = obj["privateKeyPem"]?.jsonPrimitive?.contentOrNull ?: return
             val certChain = parseX509CertChainFromInput(certChainPem)
             val leaf = certChain.certificates.firstOrNull() ?: return
-            val privKey = PrivateKey.fromPem(privateKeyPem, leaf.publicKey)
+            val privKey = parsePrivateKeyWithPublicKey(privateKeyPem, leaf.publicKey)
             var transferred = false
             try {
                 verifyPrivateKeyMatchesPublicKey(privKey, leaf.publicKey, requireSigning = true)

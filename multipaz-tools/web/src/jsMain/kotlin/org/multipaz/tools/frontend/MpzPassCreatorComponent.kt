@@ -10,7 +10,10 @@ import js.typedarrays.Int8Array
 import js.typedarrays.toByteArray
 import kotlinx.browser.document
 import kotlinx.browser.window
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
@@ -35,9 +38,6 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
-import org.multipaz.crypto.Crypto
-import org.multipaz.crypto.EcCurve
-import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.PrivateKey
 import org.multipaz.crypto.Pkcs12
 import org.multipaz.crypto.X500Name
@@ -88,7 +88,324 @@ import web.html.HTMLAnchorElement
 import web.html.HTMLCanvasElement
 import web.html.InputType
 import web.url.URL
-import kotlin.time.Duration.Companion.days
+
+private val mpzPassPrettyJson = Json { prettyPrint = true }
+
+private fun serializeMpzPassP12Key(privateKey: PrivateKey): String {
+    return try {
+        mpzPassPrettyJson.encodeToString(JsonObject.serializer(), privateKey.toJwk())
+    } catch (_: UnsupportedOperationException) {
+        privateKey.toPem()
+    }
+}
+
+internal data class MpzPassCreationConfig(
+    val passName: String,
+    val passTypeName: String,
+    val uniqueId: String,
+    val version: Long,
+    val updateUrl: String?,
+    val userAuthenticationRequired: Boolean,
+    val readerIdentifiersHex: List<String>,
+    val shareable: Boolean,
+    val credentialCount: Int,
+    val certMode: String,
+    val autoIssuerAlgorithm: Algorithm = Algorithm.ESP256,
+    val customIacaCertPem: String = "",
+    val customIacaPrivateKeyInput: String = "",
+    val customDsCertPem: String = "",
+    val customDsPrivateKeyInput: String = "",
+    val passSignatureMode: String,
+    val autoPassSigAlgorithm: Algorithm = Algorithm.ESP256,
+    val customPassCertPem: String = "",
+    val customPassPrivateKeyInput: String = "",
+    val docType: String,
+    val mdocKeyBound: Boolean,
+    val deviceKeyAlgorithm: Algorithm = Algorithm.ESP256,
+    val namespaces: List<EditableNamespace>,
+    val cardArtBytes: ByteArray?
+)
+
+private fun buildCborDataItemFromElement(elem: EditableDataElement): DataItem {
+    val cleanVal = elem.value.trim()
+    return when (elem.type) {
+        "string" -> Tstr(cleanVal)
+        "int" -> {
+            val l = cleanVal.toLongOrNull() ?: 0L
+            l.toDataItem()
+        }
+        "bool" -> if (cleanVal.equals("true", ignoreCase = true)) Simple.TRUE else Simple.FALSE
+        "full_date" -> {
+            val ld = LocalDate.parse(cleanVal)
+            ld.toDataItemFullDate()
+        }
+        "cbor_hex" -> {
+            val bytes = cleanVal.replace(" ", "").fromHex()
+            Cbor.decode(bytes)
+        }
+        "raw_file" -> {
+            val bytes = elem.fileBytes ?: byteArrayOf()
+            Bstr(bytes)
+        }
+        else -> Tstr(cleanVal)
+    }
+}
+
+/**
+ * Builds and CBOR-encodes an `.mpzpass` bundle using the supplied [config].
+ * Fails closed on mismatched custom signing keys/certificates or non-signing algorithms.
+ */
+internal suspend fun createMpzPassBytes(config: MpzPassCreationConfig): ByteArray {
+    var dsCertifiedKey: AsymmetricKey.X509CertifiedExplicit? = null
+    var passSigningKey: AsymmetricKey? = null
+    val isoMdocList = mutableListOf<MpzPassIsoMdoc>()
+    try {
+        // 1. Issuer Signing Keys & Certificates (IACA + DS)
+        dsCertifiedKey = if (config.certMode == "auto") {
+            val now = Clock.System.now().truncateToWholeSeconds()
+            val iacaKey = createSigningPrivateKey(config.autoIssuerAlgorithm)
+            var tempDsPrivateKey: PrivateKey? = null
+            var dsWrapped = false
+            try {
+                val iacaCert = MdocUtil.generateIacaCertificate(
+                    iacaKey = AsymmetricKey.anonymous(iacaKey),
+                    subject = X500Name.fromName("CN=Multipaz Test IACA,C=ZZ"),
+                    serial = ASN1Integer(1L),
+                    validFrom = now,
+                    validUntil = now + 3650.days,
+                    issuerAltNameUrl = "http://iaca.example.com",
+                    crlUrl = "http://iaca.example.com/crl"
+                )
+                val iacaCertifiedKey = AsymmetricKey.X509CertifiedExplicit(
+                    certChain = X509CertChain(listOf(iacaCert)),
+                    privateKey = iacaKey
+                )
+
+                val dsPrivateKey = createSigningPrivateKey(config.autoIssuerAlgorithm)
+                tempDsPrivateKey = dsPrivateKey
+                val dsCert = MdocUtil.generateDsCertificate(
+                    iacaKey = iacaCertifiedKey,
+                    dsKey = dsPrivateKey.publicKey,
+                    subject = X500Name.fromName("CN=Multipaz Test DS,C=ZZ"),
+                    serial = ASN1Integer(2L),
+                    validFrom = now,
+                    validUntil = now + 365.days
+                )
+                val certified = AsymmetricKey.X509CertifiedExplicit(
+                    certChain = X509CertChain(listOf(dsCert, iacaCert)),
+                    privateKey = dsPrivateKey
+                )
+                dsWrapped = true
+                certified
+            } finally {
+                iacaKey.close()
+                if (!dsWrapped) {
+                    tempDsPrivateKey?.close()
+                }
+            }
+        } else {
+            require(config.customDsCertPem.trim().isNotEmpty()) {
+                "Document Signer certificate PEM is required."
+            }
+            require(config.customDsPrivateKeyInput.trim().isNotEmpty()) {
+                "Document Signer private key (PEM or JWK) is required."
+            }
+            val dsCert = X509Cert.fromPem(config.customDsCertPem.trim())
+            val certChainList = if (config.customIacaCertPem.trim().isNotEmpty()) {
+                listOf(dsCert, X509Cert.fromPem(config.customIacaCertPem.trim()))
+            } else {
+                listOf(dsCert)
+            }
+            val dsPrivateKey = parsePrivateKeyWithPublicKey(
+                config.customDsPrivateKeyInput.trim(),
+                dsCert.publicKey
+            )
+            try {
+                verifyPrivateKeyMatchesPublicKey(
+                    dsPrivateKey,
+                    dsCert.publicKey,
+                    requireSigning = true
+                )
+            } catch (e: CancellationException) {
+                dsPrivateKey.close()
+                throw e
+            } catch (e: Exception) {
+                dsPrivateKey.close()
+                throw e
+            }
+            AsymmetricKey.X509CertifiedExplicit(
+                certChain = X509CertChain(certChainList),
+                privateKey = dsPrivateKey
+            )
+        }
+
+        // 2. Build IssuerNamespaces
+        val issuerNamespaces = buildIssuerNamespaces {
+            for (ns in config.namespaces) {
+                if (ns.name.trim().isNotEmpty()) {
+                    addNamespace(ns.name.trim()) {
+                        for (elem in ns.elements) {
+                            if (elem.identifier.trim().isNotEmpty()) {
+                                val dataItemVal = buildCborDataItemFromElement(elem)
+                                addDataElement(elem.identifier.trim(), dataItemVal)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Generate ISO mDoc Credentials
+        val count = config.credentialCount.coerceAtLeast(1)
+        val dsAlgCoseId = dsCertifiedKey.algorithm.coseAlgorithmIdentifier
+            ?: throw IllegalArgumentException(
+                "DS signing algorithm ${dsCertifiedKey.algorithm.name} has no COSE algorithm identifier."
+            )
+        val protectedHeaders = mapOf<CoseLabel, DataItem>(
+            Cose.COSE_LABEL_ALG.toCoseLabel to dsAlgCoseId.toDataItem()
+        )
+        val unprotectedHeaders = mapOf<CoseLabel, DataItem>(
+            Cose.COSE_LABEL_X5CHAIN.toCoseLabel to dsCertifiedKey.certChain.toCoseX5Chain()
+        )
+        val now = Clock.System.now().truncateToWholeSeconds()
+
+        val effectiveKeyBound = config.mdocKeyBound || config.docType.trim() == DrivingLicense.MDL_DOCTYPE
+        for (i in 0 until count) {
+            val deviceKeyPrivate = if (effectiveKeyBound) {
+                createSigningPrivateKey(config.deviceKeyAlgorithm)
+            } else {
+                null
+            }
+            val issuerAuth = try {
+                val mso = MobileSecurityObject(
+                    version = "1.0",
+                    docType = config.docType.trim(),
+                    signedAt = now,
+                    validFrom = now,
+                    validUntil = now + 365.days,
+                    expectedUpdate = null,
+                    digestAlgorithm = Algorithm.SHA256,
+                    valueDigests = issuerNamespaces.getValueDigests(Algorithm.SHA256),
+                    deviceKey = deviceKeyPrivate?.publicKey
+                )
+                val msoBytes = Cbor.encode(mso.toDataItem())
+                val taggedEncodedMso = Cbor.encode(
+                    Tagged(Tagged.ENCODED_CBOR, Bstr(msoBytes))
+                )
+                Cose.coseSign1Sign(
+                    signingKey = dsCertifiedKey,
+                    message = taggedEncodedMso,
+                    includeMessageInPayload = true,
+                    protectedHeaders = protectedHeaders,
+                    unprotectedHeaders = unprotectedHeaders
+                )
+            } catch (e: CancellationException) {
+                deviceKeyPrivate?.close()
+                throw e
+            } catch (e: Exception) {
+                deviceKeyPrivate?.close()
+                throw e
+            }
+
+            isoMdocList.add(
+                MpzPassIsoMdoc(
+                    docType = config.docType.trim(),
+                    deviceKeyPrivate = deviceKeyPrivate,
+                    issuerNamespaces = issuerNamespaces,
+                    issuerAuth = issuerAuth
+                )
+            )
+        }
+
+        // 4. Pass Envelope Signature
+        var passIssuerCertChain: X509CertChain? = null
+        if (config.passSignatureMode != "none") {
+            if (config.passSignatureMode == "auto") {
+                val passIssuerKey = createSigningPrivateKey(config.autoPassSigAlgorithm)
+                var wrapped = false
+                try {
+                    val certNow = Clock.System.now().truncateToWholeSeconds()
+                    val cert = X509Cert.Builder(
+                        publicKey = passIssuerKey.publicKey,
+                        signingKey = AsymmetricKey.anonymous(passIssuerKey),
+                        serialNumber = ASN1Integer.fromRandom(128),
+                        subject = X500Name.fromName("CN=${config.passName} Issuer,O=Multipaz,C=US"),
+                        issuer = X500Name.fromName("CN=${config.passName} Issuer,O=Multipaz,C=US"),
+                        validFrom = certNow,
+                        validUntil = certNow + 365.days
+                    ).build()
+                    passSigningKey = AsymmetricKey.anonymous(passIssuerKey)
+                    passIssuerCertChain = X509CertChain(listOf(cert))
+                    wrapped = true
+                } finally {
+                    if (!wrapped) {
+                        passIssuerKey.close()
+                    }
+                }
+            } else {
+                require(config.customPassCertPem.trim().isNotEmpty()) {
+                    "Pass issuer certificate PEM is required."
+                }
+                require(config.customPassPrivateKeyInput.trim().isNotEmpty()) {
+                    "Pass issuer private key (PEM or JWK) is required."
+                }
+                val passCert = X509Cert.fromPem(config.customPassCertPem.trim())
+                val passPrivKey = parsePrivateKeyWithPublicKey(
+                    config.customPassPrivateKeyInput.trim(),
+                    passCert.publicKey
+                )
+                try {
+                    verifyPrivateKeyMatchesPublicKey(
+                        passPrivKey,
+                        passCert.publicKey,
+                        requireSigning = true
+                    )
+                } catch (e: CancellationException) {
+                    passPrivKey.close()
+                    throw e
+                } catch (e: Exception) {
+                    passPrivKey.close()
+                    throw e
+                }
+                passSigningKey = AsymmetricKey.anonymous(passPrivKey)
+                passIssuerCertChain = X509CertChain(listOf(passCert))
+            }
+        }
+
+        // 5. Assemble and encode MpzPass
+        val readerIdByteStrings = config.readerIdentifiersHex.mapNotNull { hex ->
+            try {
+                ByteString(hex.fromHex())
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        val mpzPass = MpzPass(
+            uniqueId = config.uniqueId.ifEmpty { UUID.randomUUID().toString() },
+            version = config.version,
+            updateUrl = config.updateUrl?.trim()?.ifEmpty { null },
+            userAuthenticationRequired = config.userAuthenticationRequired,
+            readerIdentifiers = readerIdByteStrings,
+            shareable = config.shareable,
+            name = config.passName.ifEmpty { "Untitled Pass" },
+            typeName = config.passTypeName.ifEmpty { "ISO mDoc Pass" },
+            cardArt = config.cardArtBytes?.let { ByteString(*it) },
+            isoMdoc = isoMdocList,
+            sdJwtVc = emptyList()
+        )
+
+        val passDataItem = mpzPass.toDataItem(
+            signingKey = passSigningKey,
+            issuerCertificateChain = passIssuerCertChain
+        )
+        return Cbor.encode(passDataItem)
+    } finally {
+        dsCertifiedKey?.close()
+        passSigningKey?.close()
+        isoMdocList.forEach { it.deviceKeyPrivate?.close() }
+    }
+}
 
 private data class Tuple4<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
@@ -127,7 +444,13 @@ val MpzPassCreatorComponent = FC {
     var customCardArtFileName by useState("")
 
     // Key & Certificate options: "auto" or "custom"
+    val signingAlgOptions = availableSigningAlgorithmOptions()
     var certMode by useState("auto")
+    var autoIssuerAlgorithm by useState(
+        signingAlgOptions.firstOrNull { it.algorithm == Algorithm.ESP256 }?.algorithm
+            ?: signingAlgOptions.firstOrNull()?.algorithm
+            ?: Algorithm.ESP256
+    )
     var customIacaCertPem by useState("")
     var customIacaPrivateKeyPem by useState("")
     var customDsCertPem by useState("")
@@ -135,6 +458,11 @@ val MpzPassCreatorComponent = FC {
 
     // Pass Signature options: "auto", "custom", or "none"
     var passSignatureMode by useState("auto")
+    var autoPassSigAlgorithm by useState(
+        signingAlgOptions.firstOrNull { it.algorithm == Algorithm.ESP256 }?.algorithm
+            ?: signingAlgOptions.firstOrNull()?.algorithm
+            ?: Algorithm.ESP256
+    )
     var customPassCertPem by useState("")
     var customPassPrivateKeyPem by useState("")
 
@@ -146,6 +474,11 @@ val MpzPassCreatorComponent = FC {
     // ISO mDoc options
     var docType by useState("org.iso.18013.5.1.mDL")
     var mdocKeyBound by useState(true)
+    var deviceKeyAlgorithm by useState(
+        signingAlgOptions.firstOrNull { it.algorithm == Algorithm.ESP256 }?.algorithm
+            ?: signingAlgOptions.firstOrNull()?.algorithm
+            ?: Algorithm.ESP256
+    )
     var namespaces by useState<List<EditableNamespace>>(emptyList())
 
     // Generation State
@@ -302,184 +635,44 @@ val MpzPassCreatorComponent = FC {
         isGenerating = true
         statusMessage = "Generating pass keys, MSO, and certificates..."
         mainScope.launch {
-            var dsCertifiedKey: AsymmetricKey.X509Certified? = null
-            var passSigningKey: AsymmetricKey? = null
-            val isoMdocList = mutableListOf<MpzPassIsoMdoc>()
             try {
-                // 1. Issuer Signing Keys & Certificates (IACA + DS)
-                dsCertifiedKey = if (certMode == "auto") {
-                    val now = Clock.System.now().truncateToWholeSeconds()
-                    val iacaKey = Crypto.createEcPrivateKey(EcCurve.P256)
-                    val iacaCert = MdocUtil.generateIacaCertificate(
-                        iacaKey = AsymmetricKey.anonymous(iacaKey),
-                        subject = X500Name.fromName("CN=Multipaz Test IACA,C=ZZ"),
-                        serial = ASN1Integer(1L),
-                        validFrom = now,
-                        validUntil = now + 3650.days,
-                        issuerAltNameUrl = "http://iaca.example.com",
-                        crlUrl = "http://iaca.example.com/crl"
-                    )
-                    val iacaCertifiedKey = AsymmetricKey.X509CertifiedExplicit(
-                        certChain = X509CertChain(listOf(iacaCert)),
-                        privateKey = iacaKey
-                    )
-
-                    val dsPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
-                    val dsCert = MdocUtil.generateDsCertificate(
-                        iacaKey = iacaCertifiedKey,
-                        dsKey = dsPrivateKey.publicKey,
-                        subject = X500Name.fromName("CN=Multipaz Test DS,C=ZZ"),
-                        serial = ASN1Integer(2L),
-                        validFrom = now,
-                        validUntil = now + 365.days
-                    )
-                    iacaKey.close()
-                    AsymmetricKey.X509CertifiedExplicit(
-                        certChain = X509CertChain(listOf(dsCert, iacaCert)),
-                        privateKey = dsPrivateKey
-                    )
-                } else {
-                    val iacaCert = X509Cert.fromPem(customIacaCertPem.trim())
-                    val dsCert = X509Cert.fromPem(customDsCertPem.trim())
-                    val dsPrivateKey = PrivateKey.fromPem(customDsPrivateKeyPem.trim(), dsCert.publicKey)
-                    AsymmetricKey.X509CertifiedExplicit(
-                        certChain = X509CertChain(listOf(dsCert, iacaCert)),
-                        privateKey = dsPrivateKey
-                    )
-                }
-
-                // 3. Build IssuerNamespaces
-                val issuerNamespaces = buildIssuerNamespaces {
-                    for (ns in namespaces) {
-                        if (ns.name.trim().isNotEmpty()) {
-                            addNamespace(ns.name.trim()) {
-                                for (elem in ns.elements) {
-                                    if (elem.identifier.trim().isNotEmpty()) {
-                                        val dataItemVal = buildCborDataItemForValue(elem)
-                                        addDataElement(elem.identifier.trim(), dataItemVal)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 4. Generate ISO mDoc Credentials (based on credentialCount)
-                val count = (credentialCountStr.toIntOrNull() ?: 1).coerceAtLeast(1)
-
-                val protectedHeaders = mapOf<CoseLabel, DataItem>(
-                    Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
-                )
-                val unprotectedHeaders = mapOf<CoseLabel, DataItem>(
-                    Cose.COSE_LABEL_X5CHAIN.toCoseLabel to dsCertifiedKey.certChain.toCoseX5Chain()
-                )
-                val now = Clock.System.now().truncateToWholeSeconds()
-
-                val effectiveKeyBound = mdocKeyBound || docType.trim() == DrivingLicense.MDL_DOCTYPE
-                for (i in 0 until count) {
-                    val deviceKeyPrivate = if (effectiveKeyBound) {
-                        Crypto.createEcPrivateKey(EcCurve.P256)
-                    } else {
-                        null
-                    }
-                    val mso = MobileSecurityObject(
-                        version = "1.0",
-                        docType = docType.trim(),
-                        signedAt = now,
-                        validFrom = now,
-                        validUntil = now + 365.days,
-                        expectedUpdate = null,
-                        digestAlgorithm = Algorithm.SHA256,
-                        valueDigests = issuerNamespaces.getValueDigests(Algorithm.SHA256),
-                        deviceKey = deviceKeyPrivate?.publicKey
-                    )
-                    val msoBytes = Cbor.encode(mso.toDataItem())
-
-                    val taggedEncodedMso = Cbor.encode(
-                        Tagged(Tagged.ENCODED_CBOR, Bstr(msoBytes))
-                    )
-
-                    val issuerAuth = Cose.coseSign1Sign(
-                        signingKey = dsCertifiedKey,
-                        message = taggedEncodedMso,
-                        includeMessageInPayload = true,
-                        protectedHeaders = protectedHeaders,
-                        unprotectedHeaders = unprotectedHeaders
-                    )
-
-                    isoMdocList.add(
-                        MpzPassIsoMdoc(
-                            docType = docType.trim(),
-                            deviceKeyPrivate = deviceKeyPrivate,
-                            issuerNamespaces = issuerNamespaces,
-                            issuerAuth = issuerAuth
-                        )
-                    )
-                }
-
-                // 5. Card Art
                 val cardArtBytes = if (cardArtMode == "custom" && customCardArtBytes != null) {
                     customCardArtBytes
                 } else {
                     generateCanvasCardArt(passName, passTypeName)
                 }
 
-                // 6. Pass Envelope Signature
-                var passIssuerCertChain: X509CertChain? = null
-                if (passSignatureMode != "none") {
-                    if (passSignatureMode == "auto") {
-                        val passIssuerKey = Crypto.createEcPrivateKey(EcCurve.P256)
-                        val now = Clock.System.now().truncateToWholeSeconds()
-                        val cert = X509Cert.Builder(
-                            publicKey = passIssuerKey.publicKey,
-                            signingKey = AsymmetricKey.anonymous(passIssuerKey),
-                            serialNumber = ASN1Integer.fromRandom(128),
-                            subject = X500Name.fromName("CN=$passName Issuer,O=Multipaz,C=US"),
-                            issuer = X500Name.fromName("CN=$passName Issuer,O=Multipaz,C=US"),
-                            validFrom = now,
-                            validUntil = now + 365.days
-                        ).build()
-                        passSigningKey = AsymmetricKey.anonymous(passIssuerKey)
-                        passIssuerCertChain = X509CertChain(listOf(cert))
-                    } else {
-                        val passCert = X509Cert.fromPem(customPassCertPem.trim())
-                        val passPrivKey = PrivateKey.fromPem(customPassPrivateKeyPem.trim(), passCert.publicKey)
-                        passSigningKey = AsymmetricKey.anonymous(passPrivKey)
-                        passIssuerCertChain = X509CertChain(listOf(passCert))
-                    }
-                }
-
-                // 7. Assemble MpzPass
-                val readerIdByteStrings = readerIdentifiers.mapNotNull { hex ->
-                    try {
-                        ByteString(hex.fromHex())
-                    } catch (e: Throwable) {
-                        null
-                    }
-                }
-
-                val mpzPass = MpzPass(
-                    uniqueId = uniqueId.ifEmpty { UUID.randomUUID().toString() },
-                    version = versionStr.toLongOrNull() ?: 0L,
-                    updateUrl = updateUrl.trim().ifEmpty { null },
-                    userAuthenticationRequired = userAuthenticationRequired,
-                    readerIdentifiers = readerIdByteStrings,
-                    shareable = shareable,
-                    name = passName.ifEmpty { "Untitled Pass" },
-                    typeName = passTypeName.ifEmpty { "ISO mDoc Pass" },
-                    cardArt = cardArtBytes?.let { ByteString(*it) },
-                    isoMdoc = isoMdocList,
-                    sdJwtVc = emptyList()
+                val passBytes = createMpzPassBytes(
+                    MpzPassCreationConfig(
+                        passName = passName,
+                        passTypeName = passTypeName,
+                        uniqueId = uniqueId,
+                        version = versionStr.toLongOrNull() ?: 0L,
+                        updateUrl = updateUrl.trim().ifEmpty { null },
+                        userAuthenticationRequired = userAuthenticationRequired,
+                        readerIdentifiersHex = readerIdentifiers,
+                        shareable = shareable,
+                        credentialCount = credentialCountStr.toIntOrNull() ?: 1,
+                        certMode = certMode,
+                        autoIssuerAlgorithm = autoIssuerAlgorithm,
+                        customIacaCertPem = customIacaCertPem,
+                        customIacaPrivateKeyInput = customIacaPrivateKeyPem,
+                        customDsCertPem = customDsCertPem,
+                        customDsPrivateKeyInput = customDsPrivateKeyPem,
+                        passSignatureMode = passSignatureMode,
+                        autoPassSigAlgorithm = autoPassSigAlgorithm,
+                        customPassCertPem = customPassCertPem,
+                        customPassPrivateKeyInput = customPassPrivateKeyPem,
+                        docType = docType,
+                        mdocKeyBound = mdocKeyBound,
+                        deviceKeyAlgorithm = deviceKeyAlgorithm,
+                        namespaces = namespaces,
+                        cardArtBytes = cardArtBytes
+                    )
                 )
-
-                val passDataItem = mpzPass.toDataItem(
-                    signingKey = passSigningKey,
-                    issuerCertificateChain = passIssuerCertChain
-                )
-                val passBytes = Cbor.encode(passDataItem)
                 createdPassBytes = passBytes
 
-                // 9. Download with MIME type application/vnd.multipaz.mpzpass
+                // Download with MIME type application/vnd.multipaz.mpzpass
                 val blob = Blob(
                     arrayOf(passBytes.unsafeCast<js.buffer.ArrayBuffer>()),
                     BlobPropertyBag(type = "application/vnd.multipaz.mpzpass")
@@ -501,12 +694,11 @@ val MpzPassCreatorComponent = FC {
                 URL.revokeObjectURL(blobUrl)
 
                 statusMessage = "Successfully created and downloaded $fullFileName (${passBytes.size} bytes)!"
-            } catch (e: Throwable) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 statusMessage = "Error generating pass: ${e.message ?: e.toString()}"
             } finally {
-                dsCertifiedKey?.close()
-                passSigningKey?.close()
-                isoMdocList.forEach { it.deviceKeyPrivate?.close() }
                 isGenerating = false
             }
         }
@@ -1045,6 +1237,39 @@ val MpzPassCreatorComponent = FC {
                 }
             }
 
+            if (certMode == "auto") {
+                div {
+                    css {
+                        display = Display.flex
+                        flexDirection = FlexDirection.column
+                        gap = 6.px
+                        maxWidth = 420.px
+                    }
+                    label {
+                        css { color = Color("#cbd5e1"); fontSize = 13.px; fontWeight = FontWeight.bold }
+                        +"Issuer Signing Algorithm (IACA & DS):"
+                    }
+                    select {
+                        css {
+                            padding = 10.px
+                            background = Color("#1e293b")
+                            border = Border(1.px, LineStyle.solid, Color("#475569"))
+                            borderRadius = 6.px
+                            color = Color("#f1f5f9")
+                            fontSize = 13.px
+                        }
+                        value = autoIssuerAlgorithm.name
+                        onChange = { autoIssuerAlgorithm = Algorithm.valueOf(it.target.value) }
+                        signingAlgOptions.forEach { optionItem ->
+                            option {
+                                value = optionItem.algorithm.name
+                                +optionItem.displayName
+                            }
+                        }
+                    }
+                }
+            }
+
             if (certMode == "custom") {
                 div {
                     css { display = Display.flex; flexDirection = FlexDirection.column; gap = 16.px; marginTop = 16.px }
@@ -1086,14 +1311,22 @@ val MpzPassCreatorComponent = FC {
                                             loadPkcs12File(
                                                 file = file,
                                                 onLoaded = { p12 ->
-                                                    customIacaPrivateKeyPem = p12.privateKey.toPem()
-                                                    customIacaCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                    try {
+                                                        customIacaPrivateKeyPem = serializeMpzPassP12Key(p12.privateKey)
+                                                        customIacaCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                    } finally {
+                                                        p12.privateKey.close()
+                                                    }
                                                 },
                                                 onNeedPassphrase = { bytes ->
                                                     pendingP12Bytes = bytes
                                                     onP12DecodedCallback = Pkcs12Callback { p12 ->
-                                                        customIacaPrivateKeyPem = p12.privateKey.toPem()
-                                                        customIacaCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                        try {
+                                                            customIacaPrivateKeyPem = serializeMpzPassP12Key(p12.privateKey)
+                                                            customIacaCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                        } finally {
+                                                            p12.privateKey.close()
+                                                        }
                                                     }
                                                     isPassphraseModalOpen = true
                                                 },
@@ -1121,7 +1354,7 @@ val MpzPassCreatorComponent = FC {
                                 }
                             }
                             div {
-                                label { css { display = Display.block; color = Color("#cbd5e1"); marginBottom = 4.px; fontSize = 12.px }; +"IACA Private Key (PEM):" }
+                                label { css { display = Display.block; color = Color("#cbd5e1"); marginBottom = 4.px; fontSize = 12.px }; +"IACA Private Key (PEM or JWK):" }
                                 textarea {
                                     css {
                                         width = 100.pct; height = 90.px; background = Color("#0f172a")
@@ -1174,14 +1407,22 @@ val MpzPassCreatorComponent = FC {
                                             loadPkcs12File(
                                                 file = file,
                                                 onLoaded = { p12 ->
-                                                    customDsPrivateKeyPem = p12.privateKey.toPem()
-                                                    customDsCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                    try {
+                                                        customDsPrivateKeyPem = serializeMpzPassP12Key(p12.privateKey)
+                                                        customDsCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                    } finally {
+                                                        p12.privateKey.close()
+                                                    }
                                                 },
                                                 onNeedPassphrase = { bytes ->
                                                     pendingP12Bytes = bytes
                                                     onP12DecodedCallback = Pkcs12Callback { p12 ->
-                                                        customDsPrivateKeyPem = p12.privateKey.toPem()
-                                                        customDsCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                        try {
+                                                            customDsPrivateKeyPem = serializeMpzPassP12Key(p12.privateKey)
+                                                            customDsCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                        } finally {
+                                                            p12.privateKey.close()
+                                                        }
                                                     }
                                                     isPassphraseModalOpen = true
                                                 },
@@ -1209,7 +1450,7 @@ val MpzPassCreatorComponent = FC {
                                 }
                             }
                             div {
-                                label { css { display = Display.block; color = Color("#cbd5e1"); marginBottom = 4.px; fontSize = 12.px }; +"DS Private Key (PEM):" }
+                                label { css { display = Display.block; color = Color("#cbd5e1"); marginBottom = 4.px; fontSize = 12.px }; +"DS Private Key (PEM or JWK):" }
                                 textarea {
                                     css {
                                         width = 100.pct; height = 90.px; background = Color("#0f172a")
@@ -1272,7 +1513,7 @@ val MpzPassCreatorComponent = FC {
                         onChange = { passSignatureMode = "custom" }
                         css { marginRight = 8.px }
                     }
-                    +"Custom Signing Key & Certificate (PEM)"
+                    +"Custom Signing Key & Certificate (PEM / JWK)"
                 }
 
                 label {
@@ -1285,6 +1526,39 @@ val MpzPassCreatorComponent = FC {
                         css { marginRight = 8.px }
                     }
                     +"Unsigned Pass"
+                }
+            }
+
+            if (passSignatureMode == "auto") {
+                div {
+                    css {
+                        display = Display.flex
+                        flexDirection = FlexDirection.column
+                        gap = 6.px
+                        maxWidth = 420.px
+                    }
+                    label {
+                        css { color = Color("#cbd5e1"); fontSize = 13.px; fontWeight = FontWeight.bold }
+                        +"Pass Signature Algorithm:"
+                    }
+                    select {
+                        css {
+                            padding = 10.px
+                            background = Color("#1e293b")
+                            border = Border(1.px, LineStyle.solid, Color("#475569"))
+                            borderRadius = 6.px
+                            color = Color("#f1f5f9")
+                            fontSize = 13.px
+                        }
+                        value = autoPassSigAlgorithm.name
+                        onChange = { autoPassSigAlgorithm = Algorithm.valueOf(it.target.value) }
+                        signingAlgOptions.forEach { optionItem ->
+                            option {
+                                value = optionItem.algorithm.name
+                                +optionItem.displayName
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1320,14 +1594,22 @@ val MpzPassCreatorComponent = FC {
                                         loadPkcs12File(
                                             file = file,
                                             onLoaded = { p12 ->
-                                                customPassPrivateKeyPem = p12.privateKey.toPem()
-                                                customPassCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                try {
+                                                    customPassPrivateKeyPem = serializeMpzPassP12Key(p12.privateKey)
+                                                    customPassCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                } finally {
+                                                    p12.privateKey.close()
+                                                }
                                             },
                                             onNeedPassphrase = { bytes ->
                                                 pendingP12Bytes = bytes
                                                 onP12DecodedCallback = Pkcs12Callback { p12 ->
-                                                    customPassPrivateKeyPem = p12.privateKey.toPem()
-                                                    customPassCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                    try {
+                                                        customPassPrivateKeyPem = serializeMpzPassP12Key(p12.privateKey)
+                                                        customPassCertPem = p12.certChain.certificates.joinToString("\n") { it.toPem() }
+                                                    } finally {
+                                                        p12.privateKey.close()
+                                                    }
                                                 }
                                                 isPassphraseModalOpen = true
                                             },
@@ -1361,7 +1643,7 @@ val MpzPassCreatorComponent = FC {
                     }
 
                     div {
-                        label { css { display = Display.block; color = Color("#cbd5e1"); marginBottom = 6.px; fontSize = 13.px }; +"Pass Issuer Private Key (PEM):" }
+                        label { css { display = Display.block; color = Color("#cbd5e1"); marginBottom = 6.px; fontSize = 13.px }; +"Pass Issuer Private Key (PEM or JWK):" }
                         textarea {
                             css {
                                 width = 100.pct
@@ -1476,6 +1758,39 @@ val MpzPassCreatorComponent = FC {
                         "Key-Bound Credential (mandatory for org.iso.18013.5.1.mDL)"
                     } else {
                         "Key-Bound Credential (uncheck for keyless ISO mDoc)"
+                    }
+                }
+                if (mdocKeyBound || isMdlDocType) {
+                    div {
+                        css {
+                            display = Display.flex
+                            flexDirection = FlexDirection.column
+                            gap = 6.px
+                            marginTop = 12.px
+                            maxWidth = 420.px
+                        }
+                        label {
+                            css { color = Color("#cbd5e1"); fontSize = 13.px; fontWeight = FontWeight.bold }
+                            +"Credential Device Key Algorithm:"
+                        }
+                        select {
+                            css {
+                                padding = 10.px
+                                background = Color("#1e293b")
+                                border = Border(1.px, LineStyle.solid, Color("#475569"))
+                                borderRadius = 6.px
+                                color = Color("#f1f5f9")
+                                fontSize = 13.px
+                            }
+                            value = deviceKeyAlgorithm.name
+                            onChange = { deviceKeyAlgorithm = Algorithm.valueOf(it.target.value) }
+                            signingAlgOptions.forEach { optionItem ->
+                                option {
+                                    value = optionItem.algorithm.name
+                                    +optionItem.displayName
+                                }
+                            }
+                        }
                     }
                 }
             }

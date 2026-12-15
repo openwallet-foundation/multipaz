@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -38,13 +39,17 @@ import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.claim.MdocClaim
+import org.multipaz.cose.Cose
+import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPublicKey
+import org.multipaz.crypto.HybridPublicKey
 import org.multipaz.crypto.Pkcs12
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
@@ -77,6 +82,7 @@ import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.tools.frontend.AboutArchitectureComponent
+import org.multipaz.tools.frontend.createSigningPrivateKey
 import org.multipaz.tools.frontend.verifyPrivateKeyMatchesPublicKey
 import org.multipaz.trustmanagement.ConfigurableTrustManager
 import org.multipaz.trustmanagement.TrustEntryX509Cert
@@ -997,6 +1003,174 @@ class WebWalletTest {
             root.unmount()
             container.remove()
             runtime.close()
+        }
+    }
+
+    @Test
+    fun pqtLocalIacaPersistenceCredentialIssuanceAndNegativeValidation() = runTest {
+        if (Algorithm.ML_DSA_65_ES256 !in Crypto.supportedHybridSigningAlgorithms) {
+            return@runTest
+        }
+        val now = Clock.System.now()
+        val storage = EphemeralStorage()
+        val runtime = WebWalletRuntime.create(
+            storage = storage,
+            seedStarterDocuments = false,
+            loadBuiltInReaderRoots = false,
+        )
+        val generatedSummary = try {
+            val summary = runtime.generateLocalIaca(
+                displayName = "PQ/T Test IACA",
+                algorithm = Algorithm.ML_DSA_65_ES256,
+                now = now,
+            )
+            assertEquals(WalletIacaMode.LOCAL_GENERATED, summary.mode)
+            assertEquals("PQ/T Test IACA", summary.displayName)
+            val parsedCert = X509Cert.fromPem(summary.certPem)
+            val pub = parsedCert.publicKey as? HybridPublicKey
+            assertNotNull(pub)
+            assertEquals(Algorithm.ML_DSA_65_ES256, pub.algorithm)
+
+            // Reject non-signing / KEM algorithms fail-closed for local IACA generation.
+            assertFailsWith<IllegalArgumentException> {
+                runtime.generateLocalIaca(
+                    displayName = "Invalid KEM IACA",
+                    algorithm = Algorithm.MLKEM768_P256,
+                    now = now,
+                )
+            }
+            assertFailsWith<IllegalArgumentException> {
+                runtime.generateLocalIaca(
+                    displayName = "Invalid ML-KEM IACA",
+                    algorithm = Algorithm.ML_KEM_768,
+                    now = now,
+                )
+            }
+            summary
+        } finally {
+            runtime.close()
+        }
+
+        // Reload from persistent storage and verify PQ/T local IACA survives reload.
+        val reloaded = WebWalletRuntime.create(
+            storage = storage,
+            seedStarterDocuments = false,
+            loadBuiltInReaderRoots = false,
+        )
+        try {
+            val active = reloaded.getActiveIacaSummary()
+            assertEquals(WalletIacaMode.LOCAL_GENERATED, active.mode)
+            assertEquals("PQ/T Test IACA", active.displayName)
+            assertEquals(generatedSummary.sha256FingerprintHex, active.sha256FingerprintHex)
+
+            val iacaCert = X509Cert.fromPem(active.certPem)
+            val iacaTrust = ConfigurableTrustManager(
+                identifier = "pqtLocalIacaTrust",
+                entries = listOf(
+                    TrustEntryX509Cert(
+                        identifier = "pqt-local-iaca",
+                        metadata = TrustMetadata(displayName = "PQ/T Test IACA", testOnly = true),
+                        certificate = iacaCert,
+                    )
+                ),
+            )
+
+            // Issue key-bound ISO mdoc with PQ/T IACA + PQ/T device key algorithm.
+            val mdocDoc = reloaded.issueDocument(
+                documentType = DrivingLicense.getDocumentType(),
+                issueMdoc = true,
+                issueSdJwt = false,
+                deviceKeyAlgorithm = Algorithm.ML_DSA_65_ES256,
+                now = now,
+            )
+            val mdocCred = mdocDoc.getCredentials().single() as KeyBoundMdocCredential
+            val devicePub = mdocCred.getAttestation().publicKey as? HybridPublicKey
+            assertNotNull(devicePub)
+            assertEquals(Algorithm.ML_DSA_65_ES256, devicePub.algorithm)
+            assertTrue(
+                iacaTrust.verify(mdocCred.issuerCertChain.certificates, atTime = now).isTrusted,
+                "Expected PQ/T DS cert to chain to PQ/T local IACA",
+            )
+            val issuerProvided = Cbor.decode(mdocCred.issuerProvidedData.toByteArray()).asMap
+            val issuerAuthCose = issuerProvided[Tstr("issuerAuth")]?.asCoseSign1
+            assertNotNull(issuerAuthCose)
+            assertEquals(
+                Algorithm.ML_DSA_65_ES256.coseAlgorithmIdentifier,
+                issuerAuthCose.protectedHeaders[Cose.COSE_LABEL_ALG.toCoseLabel]?.asNumber?.toInt(),
+            )
+            val dsCert = mdocCred.issuerCertChain.certificates.first()
+            Cose.coseSign1Check(dsCert.publicKey, null, issuerAuthCose, Algorithm.ML_DSA_65_ES256)
+
+            // Issue key-bound SD-JWT VC with PQ/T IACA + PQ/T device key algorithm.
+            val sdJwtDeviceAlg = if (Algorithm.ML_DSA_44_ED25519 in reloaded.supportedDeviceKeyAlgorithms) {
+                Algorithm.ML_DSA_44_ED25519
+            } else {
+                Algorithm.ML_DSA_65_ES256
+            }
+            val sdJwtDoc = reloaded.issueDocument(
+                documentType = EUPersonalID.getDocumentType(),
+                issueMdoc = false,
+                issueSdJwt = true,
+                deviceKeyAlgorithm = sdJwtDeviceAlg,
+                now = now,
+            )
+            val sdJwtCred = sdJwtDoc.getCredentials().single() as KeyBoundSdJwtVcCredential
+            val sdJwtDevicePub = sdJwtCred.getAttestation().publicKey as? HybridPublicKey
+            assertNotNull(sdJwtDevicePub)
+            assertEquals(sdJwtDeviceAlg, sdJwtDevicePub.algorithm)
+            val sdJwt = SdJwt.fromCompactSerialization(sdJwtCred.issuerProvidedData.decodeToString())
+            assertTrue(
+                iacaTrust.verify(sdJwt.x5c!!.certificates, atTime = now).isTrusted,
+                "Expected PQ/T SD-JWT DS cert to chain to PQ/T local IACA",
+            )
+            val sdJwtDsCert = sdJwt.x5c!!.certificates.first()
+            val payload = sdJwt.verify(sdJwtDsCert.publicKey)
+            assertEquals(EUPersonalID.EUPID_VCT, payload["vct"]!!.jsonPrimitive.content)
+
+            // Custom PQ/T JWK IACA import path
+            val customPqtPriv = createSigningPrivateKey(Algorithm.ML_DSA_65_ES256)
+            try {
+                val customPqtCert = MdocUtil.generateIacaCertificate(
+                    iacaKey = AsymmetricKey.anonymous(customPqtPriv, Algorithm.ML_DSA_65_ES256),
+                    subject = X500Name.fromName("C=US,CN=Custom PQ/T JWK IACA"),
+                    serial = ASN1Integer.fromRandom(128),
+                    validFrom = now - 1.days,
+                    validUntil = now + 365.days,
+                )
+                val customPqtJwk = Json.encodeToString(JsonObject.serializer(), customPqtPriv.toJwk())
+                val importedSummary = reloaded.importCustomIacaPem(
+                    certChainInput = customPqtCert.toPem(),
+                    privateKeyPem = customPqtJwk,
+                    displayName = "Imported PQ/T JWK IACA",
+                )
+                assertEquals(WalletIacaMode.CUSTOM_IMPORTED, importedSummary.mode)
+                assertEquals("Imported PQ/T JWK IACA", importedSummary.displayName)
+            } finally {
+                customPqtPriv.close()
+            }
+
+            // Reject non-signing / KEM algorithms fail-closed during credential issuance.
+            assertFailsWith<IllegalArgumentException> {
+                reloaded.issueDocument(
+                    documentType = DrivingLicense.getDocumentType(),
+                    issueMdoc = true,
+                    issueSdJwt = false,
+                    deviceKeyAlgorithm = Algorithm.MLKEM768_P256,
+                    now = now,
+                )
+            }
+            assertFailsWith<IllegalArgumentException> {
+                reloaded.issueDocument(
+                    documentType = EUPersonalID.getDocumentType(),
+                    issueMdoc = false,
+                    issueSdJwt = true,
+                    deviceKeyAlgorithm = Algorithm.ML_KEM_768,
+                    now = now,
+                )
+            }
+        } finally {
+            reloaded.wipeWallet()
+            reloaded.close()
         }
     }
 }

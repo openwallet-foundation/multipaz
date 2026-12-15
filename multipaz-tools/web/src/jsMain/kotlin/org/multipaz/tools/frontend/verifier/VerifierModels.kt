@@ -63,6 +63,7 @@ import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.tools.frontend.createSigningPrivateKey
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.documenttype.DocumentAttribute
 import org.multipaz.documenttype.DocumentTypeRepository
@@ -2244,19 +2245,7 @@ suspend fun generateSelfSignedReaderKey(
     autoRotate: Boolean = true,
     dnsName: String? = null,
 ): EphemeralReaderKey {
-    val privateKey: PrivateKey = when (algorithm) {
-        Algorithm.ESP256 -> Crypto.createEcPrivateKey(EcCurve.P256)
-        Algorithm.ESP384 -> Crypto.createEcPrivateKey(EcCurve.P384)
-        Algorithm.ESP512 -> Crypto.createEcPrivateKey(EcCurve.P521)
-        Algorithm.ED25519 -> Crypto.createEcPrivateKey(EcCurve.ED25519)
-        Algorithm.ML_DSA_44,
-        Algorithm.ML_DSA_65,
-        Algorithm.ML_DSA_87 -> Crypto.createMlDsaPrivateKey(algorithm)
-        Algorithm.ML_DSA_44_ES256,
-        Algorithm.ML_DSA_65_ES384,
-        Algorithm.ML_DSA_87_ES384 -> Crypto.createHybridPrivateKey(algorithm)
-        else -> throw IllegalArgumentException("Unsupported algorithm for self-signed reader key: ${algorithm.name}")
-    }
+    val privateKey: PrivateKey = createSigningPrivateKey(algorithm)
     val signingKey = AsymmetricKey.anonymous(privateKey, algorithm)
     val now = Clock.System.now()
     val cleanCn = subjectCn.trim().ifEmpty { "Multipaz Single-Use Reader" }.replace(",", " ")
