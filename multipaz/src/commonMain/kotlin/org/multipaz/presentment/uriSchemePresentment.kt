@@ -28,6 +28,7 @@ import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
+import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.document.Document
 import org.multipaz.eventlogger.EventPresentmentData
 import org.multipaz.eventlogger.EventPresentmentIso18013AnnexA
@@ -244,6 +245,7 @@ suspend fun uriSchemePresentment(
     var responseObject: OpenID4VP.OpenID4VPResponse? = null
     var redirectUri: String? = null
     var telemetry: PresentmentTelemetry? = null
+    var createdHttpClient: HttpClient? = null
 
     try {
         val parameters = parseQueryParameters(uri)
@@ -257,6 +259,7 @@ suspend fun uriSchemePresentment(
             followRedirects = false
             install(HttpTimeout)
         }
+        createdHttpClient = httpClient
         val requestObjectMediaType = ContentType("application", "oauth-authz-req+jwt")
         var sentWalletNonce: String? = null
         val tBeforeFetch = Clock.System.now()
@@ -366,6 +369,13 @@ suspend fun uriSchemePresentment(
         outcome = classifyPresentmentException(e)
         throw e
     } finally {
+        try {
+            createdHttpClient?.close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Failed closing HttpClient", e)
+        }
         telemetry = PresentmentTelemetry(
             protocol = PresentmentProtocol.URI_SCHEME_OPENID4VP,
             outcome = outcome,
@@ -432,6 +442,9 @@ private suspend fun mdocUriSchemePresentment(
     var readerEngagementDataItemLogged: DataItem? = null
     val completedExchanges = mutableListOf<CompletedAnnexAExchange>()
     var telemetry: PresentmentTelemetry? = null
+    var createdHttpClient: HttpClient? = null
+    var createdEDeviceKey: EcPrivateKey? = null
+    var createdSessionEncryption: SessionEncryption? = null
 
     try {
         val url = Url(uri)
@@ -452,6 +465,7 @@ private suspend fun mdocUriSchemePresentment(
 
         // TODO: handle this curve not being supported...
         val eDeviceKey = Crypto.createEcPrivateKey(eReaderKey.curve)
+        createdEDeviceKey = eDeviceKey
         val deviceEngagement = buildDeviceEngagement(
             eDeviceKey = eDeviceKey.publicKey,
         ) {
@@ -473,6 +487,7 @@ private suspend fun mdocUriSchemePresentment(
             followRedirects = false
             install(HttpTimeout)
         }
+        createdHttpClient = httpClient
         val deviceEngagementBytesDataItem = Tagged(
             tagNumber = Tagged.ENCODED_CBOR,
             taggedItem = Bstr(Cbor.encode(deviceEngagement.toDataItem()))
@@ -504,6 +519,7 @@ private suspend fun mdocUriSchemePresentment(
             remotePublicKey = eReaderKey,
             encodedSessionTranscript = Cbor.encode(sessionTranscript)
         )
+        createdSessionEncryption = sessionEncryption
 
         val tBeforeInitialPost = Clock.System.now()
         val initialResponse = httpClient.post(readerUrl) {
@@ -596,6 +612,27 @@ private suspend fun mdocUriSchemePresentment(
         outcome = classifyPresentmentException(e)
         throw e
     } finally {
+        try {
+            createdSessionEncryption?.close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Failed closing SessionEncryption", e)
+        }
+        try {
+            createdEDeviceKey?.close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Failed closing ephemeral device key", e)
+        }
+        try {
+            createdHttpClient?.close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Failed closing HttpClient", e)
+        }
         telemetry = PresentmentTelemetry(
             protocol = PresentmentProtocol.ISO_18013_7_ANNEX_A,
             outcome = outcome,

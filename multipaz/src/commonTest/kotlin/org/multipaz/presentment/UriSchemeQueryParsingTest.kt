@@ -8,10 +8,12 @@ import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -32,6 +34,10 @@ import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.ASN1TagClass
 import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.OID
+import org.multipaz.cbor.Bstr
+import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.buildCborArray
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.Crypto
@@ -45,7 +51,12 @@ import org.multipaz.documenttype.knowntypes.EUPersonalID
 import org.multipaz.eventlogger.Event
 import org.multipaz.eventlogger.EventLogger
 import org.multipaz.eventlogger.EventPresentmentUriSchemeOpenID4VP
+import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
+import org.multipaz.mdoc.engagement.DeviceEngagement
 import org.multipaz.mdoc.engagement.ReaderEngagement
+import org.multipaz.mdoc.engagement.buildDeviceEngagement
+import org.multipaz.mdoc.role.MdocRole
+import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.prompt.promptModelSilentConsent
@@ -53,13 +64,16 @@ import org.multipaz.request.OpenID4VPRequesterIdentity
 import org.multipaz.request.TrustedRequesterIdentity
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.trustmanagement.TrustMetadata
+import org.multipaz.util.Constants
 import org.multipaz.util.toBase64Url
 import org.multipaz.verification.VerifierIdentity
 import org.multipaz.webtoken.buildJwt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -1184,5 +1198,190 @@ class UriSchemeQueryParsingTest {
             assertTrue(error.message.orEmpty().contains("Iso18013ReaderQrPresentment"))
         }
         assertEquals(0, httpRequests)
+    }
+
+    @Test
+    fun httpClientIsClosedAfterOpenId4VpAndMdocPresentmentSuccessAndFailure() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.provisionStandardDocuments()
+        val source = SimplePresentmentSource(
+            documentStore = harness.documentStore,
+            documentTypeRepository = harness.documentTypeRepository,
+            showConsentPromptFn = ::promptModelSilentConsent,
+            domainsMdocSignature = listOf("mdoc"),
+        )
+
+        fun trackingEngineFactory(
+            engines: MutableList<HttpClientEngine>,
+            handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
+        ): HttpClientEngineFactory<MockEngineConfig> = object : HttpClientEngineFactory<MockEngineConfig> {
+            override fun create(block: MockEngineConfig.() -> Unit): HttpClientEngine =
+                MockEngine(handler).also { engines.add(it) }
+        }
+
+        // 1. OpenID4VP success closes HttpClient
+        val requestUri = "https://verifier.example/oid4vp/request/abc"
+        val responseUri = "https://verifier.example/oid4vp/response/abc"
+        val requestJwt = createSignedRequestJwt(harness, responseUri)
+        val oid4vpSuccessEngines = mutableListOf<HttpClientEngine>()
+        var oid4vpSuccessTelemetry: PresentmentTelemetry? = null
+        val redirectUri = uriSchemePresentment(
+            source = source,
+            uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
+            appId = null,
+            origin = null,
+            httpClientEngineFactory = trackingEngineFactory(oid4vpSuccessEngines) { request ->
+                when (request.url.toString()) {
+                    requestUri -> respond(
+                        content = requestJwt,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt"),
+                    )
+                    responseUri -> respond(
+                        content = """{"redirect_uri":"https://verifier.example/done"}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                    else -> error("Unexpected URL: ${request.url}")
+                }
+            },
+            onTelemetry = { oid4vpSuccessTelemetry = it },
+        )
+        assertEquals("https://verifier.example/done", redirectUri)
+        assertNotNull(oid4vpSuccessTelemetry)
+        assertEquals(1, oid4vpSuccessEngines.size)
+        assertFalse(oid4vpSuccessEngines.single().isActive, "OpenID4VP HttpClient must be closed on success")
+
+        // 2. OpenID4VP failure closes HttpClient
+        val oid4vpFailureEngines = mutableListOf<HttpClientEngine>()
+        var oid4vpFailureTelemetry: PresentmentTelemetry? = null
+        assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = source,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = trackingEngineFactory(oid4vpFailureEngines) {
+                    respond(
+                        content = "bad gateway",
+                        status = HttpStatusCode.BadGateway,
+                        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                    )
+                },
+                onTelemetry = { oid4vpFailureTelemetry = it },
+            )
+        }
+        assertNotNull(oid4vpFailureTelemetry)
+        assertEquals(1, oid4vpFailureEngines.size)
+        assertFalse(oid4vpFailureEngines.single().isActive, "OpenID4VP HttpClient must be closed on failure")
+
+        // Build valid mdoc:// URI for Annex A tests
+        val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val readerUrl = "https://reader.example/session"
+        val readerEngagement = buildDeviceEngagement(eDeviceKey = eReaderKey.publicKey) {
+            addConnectionMethod(MdocConnectionMethod.Http(uri = readerUrl))
+        }
+        val readerEngagementEncoded = Cbor.encode(readerEngagement.toDataItem())
+        val mdocUri = "mdoc://${readerEngagementEncoded.toBase64Url()}"
+
+        // 3. mdoc:// failure closes HttpClient
+        val mdocFailureEngines = mutableListOf<HttpClientEngine>()
+        var mdocFailureTelemetry: PresentmentTelemetry? = null
+        assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = source,
+                uri = mdocUri,
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = trackingEngineFactory(mdocFailureEngines) {
+                    respond(
+                        content = ByteArray(0),
+                        status = HttpStatusCode.InternalServerError,
+                    )
+                },
+                onTelemetry = { mdocFailureTelemetry = it },
+            )
+        }
+        assertNotNull(mdocFailureTelemetry)
+        assertEquals(1, mdocFailureEngines.size)
+        assertFalse(mdocFailureEngines.single().isActive, "mdoc:// HttpClient must be closed on failure")
+
+        // 4. mdoc:// success (session termination) closes HttpClient
+        val mdocSuccessEngines = mutableListOf<HttpClientEngine>()
+        var mdocSuccessTelemetry: PresentmentTelemetry? = null
+        val mdocResult = uriSchemePresentment(
+            source = source,
+            uri = mdocUri,
+            appId = null,
+            origin = null,
+            httpClientEngineFactory = trackingEngineFactory(mdocSuccessEngines) { request ->
+                assertEquals(readerUrl, request.url.toString())
+                val requestMap = Cbor.decode(request.body.toByteArray())
+                val deviceEngagementBytesDataItem = requestMap["deviceEngagementBytes"]
+                val deviceEngagement = DeviceEngagement.fromDataItem(
+                    deviceEngagementBytesDataItem.asTaggedEncodedCbor
+                )
+                val engagementToApp = Bstr(
+                    Crypto.digest(
+                        Algorithm.SHA256,
+                        Cbor.encode(
+                            Tagged(
+                                tagNumber = Tagged.ENCODED_CBOR,
+                                taggedItem = Bstr(readerEngagementEncoded),
+                            )
+                        )
+                    )
+                )
+                val sessionTranscript = buildCborArray {
+                    add(deviceEngagementBytesDataItem)
+                    add(Cbor.decode(readerEngagement.eDeviceKeyBytes.toByteArray()))
+                    add(engagementToApp)
+                }
+                val readerSessionEncryption = SessionEncryption(
+                    role = MdocRole.MDOC_READER,
+                    eSelfKey = eReaderKey,
+                    remotePublicKey = deviceEngagement.eDeviceKey,
+                    encodedSessionTranscript = Cbor.encode(sessionTranscript),
+                ).apply {
+                    setSendSessionEstablishment(false)
+                }
+                val terminationMsg = readerSessionEncryption.use {
+                    it.encryptMessage(
+                        messagePlaintext = null,
+                        statusCode = Constants.SESSION_DATA_STATUS_SESSION_TERMINATION,
+                    )
+                }
+                respond(
+                    content = terminationMsg,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Cbor.toString()),
+                )
+            },
+            onTelemetry = { mdocSuccessTelemetry = it },
+        )
+        assertNull(mdocResult)
+        assertNotNull(mdocSuccessTelemetry)
+        assertEquals(PresentmentOutcome.SUCCESS, mdocSuccessTelemetry.outcome)
+        assertEquals(1, mdocSuccessEngines.size)
+        assertFalse(mdocSuccessEngines.single().isActive, "mdoc:// HttpClient must be closed on success")
+
+        // 5. mdoc:// early failure before SessionEncryption creation still cleans up and emits telemetry
+        var mdocEarlyFailureTelemetry: PresentmentTelemetry? = null
+        val failingFactory = object : HttpClientEngineFactory<MockEngineConfig> {
+            override fun create(block: MockEngineConfig.() -> Unit): HttpClientEngine {
+                throw IllegalStateException("Simulated HttpClient engine creation failure")
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = source,
+                uri = mdocUri,
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = failingFactory,
+                onTelemetry = { mdocEarlyFailureTelemetry = it },
+            )
+        }
+        assertNotNull(mdocEarlyFailureTelemetry)
     }
 }

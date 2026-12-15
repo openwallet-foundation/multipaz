@@ -51,6 +51,9 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!-- Used by TestAppCredentialManagerProvisioningActivity to return to the calling application. -->
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
+
     <application
         tools:targetApi="31"
         android:allowBackup="true"
