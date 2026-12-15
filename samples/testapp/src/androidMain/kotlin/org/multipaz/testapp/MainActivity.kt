@@ -10,24 +10,19 @@ import android.nfc.NfcAdapter
 import android.nfc.cardemulation.CardEmulation
 import android.os.Bundle
 import android.provider.OpenableColumns
-import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.IntentCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.coroutineScope
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.android.Android
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.io.bytestring.ByteString
-import org.multipaz.applinks.AppLinksCheck
 import org.multipaz.bthci.AndroidUsbHciPacketIo
 import org.multipaz.context.initializeApplication
 import org.multipaz.nfc.handleUsbDeviceAttached
 import org.multipaz.testapp.TestAppConfiguration.ACTION_VIEW_DOCUMENT
-import org.multipaz.testapp.provisioning.ProvisioningSupport
 import org.multipaz.util.Logger
 
 class MainActivity : FragmentActivity() {
@@ -66,18 +61,6 @@ class MainActivity : FragmentActivity() {
                 app.Content()
             }
             handleIntent(intent)
-            val appLinksSetupIsValid = AppLinksCheck.checkAppLinksServerSetup(
-                applicationContext,
-                ProvisioningSupport.APP_LINK_SERVER,
-                HttpClient(Android)
-            )
-            if (!appLinksSetupIsValid) {
-                Toast.makeText(
-                    this@MainActivity,
-                    "App links setup is wrong, see logs: 'adb logcat -s AppLinksCheck'",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
         }
     }
 

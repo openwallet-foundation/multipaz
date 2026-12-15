@@ -1185,8 +1185,8 @@ import AuthenticationServices
     //
     // Parameters:
     //   urlString: the OAuth authorization page URL
-    //   callbackHost: the host component of the redirect URL (e.g. "apps.multipaz.org")
-    //   callbackPath: the path prefix of the redirect URL (e.g. "/landing/")
+    //   callbackHost: the host component of the redirect URL (e.g. "tools.multipaz.org")
+    //   callbackPath: the path prefix of the redirect URL (e.g. "/redirect/")
     //   ephemeral: if false, shares cookies with Safari (needed for OpenID flows)
     //   completionHandler: called with (redirectURL, error) when the session completes
     @objc(launchOAuthSession:::::) public class func launchOAuthSession(

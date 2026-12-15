@@ -64,8 +64,7 @@ actual object TestAppConfiguration {
     )
 
     // No flavors for iOS, just use generic name.
-    // TODO: replace with "/redirect/" for consistency with Android once we configure it on the server.
-    actual val redirectPath: String = "/landing/"
+    actual val redirectPath: String = "/redirect/"
 
     actual suspend fun init() {
         // Nothing to do.

@@ -7,10 +7,8 @@ set -euo pipefail
 # in an isolated staging directory as an unprivileged user, atomically flips the
 # current symlink, restarts systemd, and automatically rolls back on failure.
 
-OCI_REPO="ghcr.io/openwallet-foundation/multipaz/multipaz-tools"
+DEFAULT_GITHUB_REPO="openwallet-foundation/multipaz"
 OCI_TAG="main"
-GITHUB_REPO="openwallet-foundation/multipaz"
-SIGNER_WORKFLOW="openwallet-foundation/multipaz/.github/workflows/multipaz-tools.yml"
 SOURCE_REF="refs/heads/main"
 
 APP_USER="multipaz-tools"
@@ -137,7 +135,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exit 1
 fi
 
-for cmd in oras gh jq curl sha256sum java flock runuser systemctl setsid mktemp readlink find sort cut date; do
+for cmd in oras gh jq curl sha256sum java flock runuser systemctl setsid mktemp readlink find sort cut date tr; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     err "Required command '$cmd' not found in PATH."
     exit 1
@@ -349,6 +347,24 @@ verify_staging_endpoints() {
     err "Staging GET /s/${short_code} redirect check failed (HTTP $code)."
     return 1
   fi
+
+  code="$(curl -sS --max-time 5 -o "$body_file" -w '%{http_code}' "${base_url}/.well-known/assetlinks.json")"
+  if [[ "$code" != "200" ]] || ! jq -e 'type == "array" and any(.[]; .target.package_name == "org.multipaz.testapp") and any(.[]; .target.package_name == "org.multipaz.testapp.red")' "$body_file" >/dev/null 2>&1; then
+    err "Staging GET /.well-known/assetlinks.json failed (HTTP $code)."
+    return 1
+  fi
+
+  code="$(curl -sS --max-time 5 -o "$body_file" -w '%{http_code}' "${base_url}/.well-known/apple-app-site-association")"
+  if [[ "$code" != "200" ]] || ! jq -e '(.applinks.details[0].appIDs | length) >= 1 and (.webcredentials.apps | length) >= 1' "$body_file" >/dev/null 2>&1; then
+    err "Staging GET /.well-known/apple-app-site-association failed (HTTP $code)."
+    return 1
+  fi
+
+  code="$(curl -sS --max-time 5 -D "$hdr_file" -o "$body_file" -w '%{http_code}' "${base_url}/redirect/org.multipaz.testapp/?code=smoke_secret&state=smoke_state")"
+  if [[ "$code" != "200" ]] || ! tr -d '\r' < "$hdr_file" | grep -qi '^cache-control:.*no-store' || grep -Fq "smoke_secret" "$body_file"; then
+    err "Staging GET /redirect/org.multipaz.testapp/ check failed (HTTP $code)."
+    return 1
+  fi
 }
 
 prune_releases() {
@@ -389,6 +405,16 @@ fi
 RAW_HOST="$(read_env_var HOST "$ENV_FILE")"
 RAW_PORT="$(read_env_var PORT "$ENV_FILE")"
 RAW_STAGE_PORT="$(read_env_var STAGE_PORT "$ENV_FILE")"
+RAW_GITHUB_REPO="$(read_env_var GITHUB_REPO "$ENV_FILE")"
+
+GITHUB_REPO="${RAW_GITHUB_REPO:-$DEFAULT_GITHUB_REPO}"
+if ! [[ "$GITHUB_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || [[ "$GITHUB_REPO" == *".."* ]]; then
+  err "Invalid GITHUB_REPO value '$GITHUB_REPO' in $ENV_FILE (expected <owner>/<repo>)"
+  exit 1
+fi
+GITHUB_REPO_LOWER="$(printf '%s' "$GITHUB_REPO" | tr '[:upper:]' '[:lower:]')"
+OCI_REPO="ghcr.io/${GITHUB_REPO_LOWER}/multipaz-tools"
+SIGNER_WORKFLOW="${GITHUB_REPO}/.github/workflows/multipaz-tools.yml"
 
 LIVE_PORT="${RAW_PORT:-8012}"
 STAGE_PORT="${RAW_STAGE_PORT:-18012}"

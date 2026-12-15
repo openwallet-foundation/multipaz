@@ -9,9 +9,9 @@ import Multipaz
 /// easily impersonated and therefore can never be trusted by a real-life provisioning server.
 class ProvisioningSupport {
     
-    static let APP_LINK_HOST = "apps.multipaz.org"
+    static let APP_LINK_HOST = "tools.multipaz.org"
     static let APP_LINK_SERVER = "https://\(APP_LINK_HOST)"
-    static let APP_LINK_BASE_URL = "\(APP_LINK_SERVER)/landing/"
+    static let APP_LINK_BASE_URL = "\(APP_LINK_SERVER)/redirect/"
 
     private static let TAG = "ProvisioningSupport"
 

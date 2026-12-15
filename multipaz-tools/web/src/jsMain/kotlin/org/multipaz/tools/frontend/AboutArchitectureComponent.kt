@@ -338,8 +338,9 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "opt-in Web Wallet execute locally on your device. Only narrow, explicitly scoped server " +
                         "capabilities touch multipaz-tools/server (opt-in short links, /verifier & /verifier-openid4vp " +
                         "trust roots & test-key certification, opt-in revocation proxy, opt-in Annex A relay, " +
-                        "opt-in OpenID4VP URI Scheme relay, opt-in Web Wallet external CORS relay, and static " +
-                        "assets / health checks), and every endpoint is documented below."
+                        "opt-in OpenID4VP URI Scheme relay, opt-in Web Wallet external CORS relay, App Links " +
+                        "verification metadata, and static assets / health checks), and every endpoint is " +
+                        "documented below."
                     )
             }
 
@@ -587,7 +588,25 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "direct_post form submissions would be visible in transit to the relay.",
                 )
                 renderServerCard(
-                    title = "7. Static Assets, Health Check, Typography & Local Browser Storage",
+                    title = "7. App Links & Universal Links Verification",
+                    badge = "Public Metadata",
+                    triggers = "Android and iOS operating systems fetch these static configuration documents from " +
+                        "/.well-known/ when verifying HTTPS App Links / Associated Domains for TestApp and " +
+                        "companion sample apps. Browsers that directly open a /redirect/* or /landing/* OAuth " +
+                        "callback URL receive a static informational fallback page.",
+                    endpoints = listOf(
+                        "GET /.well-known/assetlinks.json",
+                        "GET /.well-known/apple-app-site-association",
+                        "GET /redirect/*",
+                        "GET /landing/*",
+                    ),
+                    dataAndRetention = "Well-known files serve public package names, public signing certificate " +
+                        "SHA-256 digests, and iOS app identifiers only. /redirect/* and /landing/* return a " +
+                        "constant static HTML page with Cache-Control: no-store, strip query parameters from " +
+                        "access logs, and never store, inspect, or echo query parameters such as OAuth codes.",
+                )
+                renderServerCard(
+                    title = "8. Static Assets, Health Check, Typography & Local Browser Storage",
                     badge = "Host & Browser",
                     triggers = "Page load serves the compiled static bundle (/multipaz-tools.js) from this origin " +
                         "with a strict Content-Security-Policy (connect-src 'self'), while /healthz supports " +

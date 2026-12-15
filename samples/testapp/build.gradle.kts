@@ -24,12 +24,18 @@ val disableWebTargets = project.properties["disable.web.targets"]?.toString()?.t
 
 // If changing it here, it must also be changed in XCode "Signing and Capabilities", under
 // "Associated Domains"
-val applinkHost = "apps.multipaz.org"
+val applinkHost = providers.gradleProperty("applinkHost").orElse("tools.multipaz.org").get()
 
 buildConfig {
     packageName("org.multipaz.testapp")
-    buildConfigField("TEST_APP_UPDATE_URL", System.getenv("TEST_APP_UPDATE_URL") ?: "")
-    buildConfigField("TEST_APP_UPDATE_WEBSITE_URL", System.getenv("TEST_APP_UPDATE_WEBSITE_URL") ?: "")
+    buildConfigField(
+        "TEST_APP_UPDATE_URL",
+        providers.environmentVariable("TEST_APP_UPDATE_URL").orElse("").get()
+    )
+    buildConfigField(
+        "TEST_APP_UPDATE_WEBSITE_URL",
+        providers.environmentVariable("TEST_APP_UPDATE_WEBSITE_URL").orElse("").get()
+    )
     buildConfigField("APPLINK_HOST", applinkHost)
     useKotlinOutput { internalVisibility = false }
 }
@@ -245,7 +251,21 @@ android {
             excludes += listOf("/META-INF/versions/9/OSGI-INF/MANIFEST.MF", "/META-INF/versions/11/OSGI-INF/MANIFEST.MF", "/META-INF/LICENSE.md")
         }
     }
+    signingConfigs {
+        // Public, non-secret development signing key checked in so locally built APKs and
+        // CI-published TestApp APKs share a single certificate registered in
+        // https://tools.multipaz.org/.well-known/assetlinks.json.
+        create("devkey") {
+            storeFile = file("devkey.keystore")
+            storePassword = "devkey"
+            keyAlias = "devkey-alias"
+            keyPassword = "devkey"
+        }
+    }
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("devkey")
+        }
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -255,7 +275,7 @@ android {
                     "proguard-rules.pro"
                 )
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("devkey")
         }
     }
     flavorDimensions.addAll(listOf("standard"))

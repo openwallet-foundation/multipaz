@@ -60,7 +60,7 @@ jobs:
           test -f "$JAR_PATH"
 
           JAR_CONTENTS="$(jar tf "$JAR_PATH")"
-          for required in "static/index.html" "static/multipaz-tools.js" "build-info.properties"; do
+          for required in "static/index.html" "static/multipaz-tools.js" "build-info.properties" "default_applinks.json"; do
             if ! grep -Fxq "$required" <<<"$JAR_CONTENTS"; then
               echo "::error::Missing $required inside $JAR_PATH"
               exit 1
@@ -164,6 +164,21 @@ jobs:
 
           check_endpoint GET "/s/${SHORT_CODE}" 302
           grep -qi '^location:[[:space:]]*/cbor$' "$SMOKE_DIR/resp.headers.norm"
+
+          check_endpoint GET /.well-known/assetlinks.json 200
+          jq -e 'type == "array" and any(.[]; .target.package_name == "org.multipaz.testapp") and any(.[]; .target.package_name == "org.multipaz.testapp.red")' \
+            "$SMOKE_DIR/resp.body" >/dev/null
+
+          check_endpoint GET /.well-known/apple-app-site-association 200
+          jq -e '(.applinks.details[0].appIDs | length) >= 1 and (.webcredentials.apps | length) >= 1' \
+            "$SMOKE_DIR/resp.body" >/dev/null
+
+          check_endpoint GET "/redirect/org.multipaz.testapp/?code=smoke_secret&state=smoke_state" 200
+          grep -qi '^cache-control:.*no-store' "$SMOKE_DIR/resp.headers.norm"
+          if grep -Fq "smoke_secret" "$SMOKE_DIR/resp.body" || grep -Fq "smoke_state" "$SMOKE_DIR/resp.body"; then
+            echo "::error::Redirect fallback page reflected query parameter!"
+            exit 1
+          fi
 
           kill "$SERVER_PID"
           wait "$SERVER_PID" 2>/dev/null || true

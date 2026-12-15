@@ -181,3 +181,6 @@ systemctl enable --now multipaz-tools-updater.timer
   rm -f /opt/multipaz-tools/state/pause-auto-deploy
   ```
 - **Test rollback path:** Run `--rollback` once after at least two deployments, confirm `/healthz` reports the previous commit SHA, then run `--force` (or wait for the next timer run after removing the digest from `/opt/multipaz-tools/state/failed-digests.txt`) to restore `main`.
+- **Migrating after a GitHub organization transfer (e.g. OpenWallet Foundation → Linux Foundation Decentralized Trust):**
+  1. Ensure the `multipaz-tools` package under the new GitHub organization remains **Public**.
+  2. Set `GITHUB_REPO=<new-org>/multipaz` in `/etc/multipaz-tools/env` (before updating `update-multipaz-tools.sh` if the script default still names the old org) and run `systemctl start multipaz-tools-updater.service` to verify the next pull + Sigstore attestation verification succeeds against `<new-org>/multipaz`.

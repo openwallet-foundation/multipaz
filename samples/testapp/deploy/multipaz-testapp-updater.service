@@ -1,0 +1,23 @@
+[Unit]
+Description=Update and verify Multipaz TestApp APKs from GHCR
+Documentation=https://github.com/openwallet-foundation/multipaz/tree/main/samples/testapp/deploy
+Wants=network-online.target
+After=network-online.target
+# Optional failure alerting: create a notify@.service template and uncomment:
+# OnFailure=notify@%n.service
+
+[Service]
+Type=oneshot
+Environment=HOME=/opt/multipaz-testapp/state/home
+ExecStart=/opt/multipaz-testapp/bin/update-testapp-apks.sh
+TimeoutStartSec=300
+Nice=10
+IOSchedulingClass=idle
+
+# Compatible systemd hardening
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true
