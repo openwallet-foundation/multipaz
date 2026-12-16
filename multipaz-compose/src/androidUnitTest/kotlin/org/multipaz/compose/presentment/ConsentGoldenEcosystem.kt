@@ -779,7 +779,7 @@ internal class ConsentGoldenEcosystem private constructor(
             val q = spec.g.multiply(BigInteger(1, d)).normalize()
             val x = BigIntegers.asUnsignedByteArray(32, q.affineXCoord.toBigInteger())
             val y = BigIntegers.asUnsignedByteArray(32, q.affineYCoord.toBigInteger())
-            return EcPrivateKeyDoubleCoordinate(curve, d, x, y)
+            return EcPrivateKeyDoubleCoordinate(curve, d, ByteString(x), ByteString(y))
         }
 
         private fun readResourceBytes(path: String): ByteString {

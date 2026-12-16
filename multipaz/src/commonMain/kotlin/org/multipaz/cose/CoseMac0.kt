@@ -1,5 +1,6 @@
 package org.multipaz.cose
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -21,30 +22,9 @@ import org.multipaz.cbor.buildCborMap
 data class CoseMac0(
     val protectedHeaders: Map<CoseLabel, DataItem>,
     val unprotectedHeaders: Map<CoseLabel, DataItem>,
-    val tag: ByteArray,
-    val payload: ByteArray?
+    val tag: ByteString,
+    val payload: ByteString?
 ) {
-    override fun hashCode(): Int {
-        var result = 31
-        result = 31*result + protectedHeaders.hashCode()
-        result = 31*result + unprotectedHeaders.hashCode()
-        result = 31*result + tag.contentHashCode()
-        payload?.let {
-            result = 31*result + it.contentHashCode()
-        }
-        return result
-    }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is CoseMac0) return false
-        if (protectedHeaders != other.protectedHeaders) return false
-        if (unprotectedHeaders != other.unprotectedHeaders) return false
-        if (!(tag contentEquals other.tag)) return false
-        if (!(payload contentEquals other.payload)) return false
-        return true
-    }
-
     /**
      * Encodes the COSE_Mac0 as a CBOR data item.
      */
@@ -61,7 +41,7 @@ data class CoseMac0(
             }
         val payloadOrNil =
             if (payload != null) {
-                Bstr(payload)
+                Bstr(payload.toByteArray())
             } else {
                 Simple.NULL
             }
@@ -71,7 +51,7 @@ data class CoseMac0(
                 unprotectedHeaders.forEach { (label, dataItem) -> put(label.toDataItem(), dataItem) }
             }
             add(payloadOrNil)
-            add(tag)
+            add(tag.toByteArray())
         }
     }
 
@@ -97,12 +77,12 @@ data class CoseMac0(
                 ph.items.forEach { (key, value) -> protectedHeaders.put(key.asCoseLabel, value) }
             }
 
-            var payloadOrNil: ByteArray? = null
+            var payloadOrNil: ByteString? = null
             if (dataItem.items[2] is Bstr) {
-                payloadOrNil = dataItem.items[2].asBstr
+                payloadOrNil = ByteString(dataItem.items[2].asBstr)
             }
 
-            val tag = dataItem.items[3].asBstr
+            val tag = ByteString(dataItem.items[3].asBstr)
             return CoseMac0(protectedHeaders, unprotectedHeaders, tag, payloadOrNil)
         }
     }

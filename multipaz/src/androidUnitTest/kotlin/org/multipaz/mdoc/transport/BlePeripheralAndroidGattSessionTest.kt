@@ -23,7 +23,7 @@ class BlePeripheralAndroidGattSessionTest {
         val peer: FakePeer,
         val requestId: Int,
         val status: Int,
-        val value: ByteArray?,
+        val value: ByteString?,
     )
 
     private class Harness(
@@ -45,7 +45,7 @@ class BlePeripheralAndroidGattSessionTest {
         val session = AndroidBlePeripheralGattSession<FakePeer>(
             addressOf = { it.address },
             sendResponse = { peer, requestId, status, value ->
-                responses.add(ResponseRecord(peer, requestId, status, value))
+                responses.add(ResponseRecord(peer, requestId, status, value?.let { ByteString(it) }))
             },
             onMtuChangedCallback = { mtu -> mtuEvents.add(mtu) },
             onCharacteristicReadRequestCallback = { requestId, uuid ->
@@ -207,7 +207,7 @@ class BlePeripheralAndroidGattSessionTest {
         assertNull(harnessNoMtu.session.connectedPeer)
         assertEquals(peerA, harnessNoMtu.responses[0].peer)
         assertEquals(BluetoothGatt.GATT_SUCCESS, harnessNoMtu.responses[0].status)
-        assertContentEquals(byteArrayOf(0xAA.toByte()), harnessNoMtu.responses[0].value)
+        assertEquals(ByteString(0xAA.toByte()), harnessNoMtu.responses[0].value)
 
         harnessNoMtu.session.onCharacteristicReadRequest(
             peer = peerB,
@@ -228,7 +228,7 @@ class BlePeripheralAndroidGattSessionTest {
         // Peer A's MTU (247) must never leak into Peer B's session.
         assertTrue(harnessNoMtu.mtuEvents.isEmpty())
         assertEquals(peerB, harnessNoMtu.responses[2].peer)
-        assertContentEquals(byteArrayOf(0xBB.toByte()), harnessNoMtu.responses[2].value)
+        assertEquals(ByteString(0xBB.toByte()), harnessNoMtu.responses[2].value)
 
         // Case 2: Peer A negotiates MTU 247 and reads Ident; Peer B negotiates MTU 517 and binds.
         val harnessWithMtu = Harness()

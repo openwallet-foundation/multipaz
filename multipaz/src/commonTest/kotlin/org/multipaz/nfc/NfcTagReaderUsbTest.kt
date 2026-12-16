@@ -585,7 +585,7 @@ class NfcTagReaderUsbTest {
                 UsbInterfaceInfo(id = 0, interfaceClass = CcidUsbTransport.USB_CLASS_CSCID, name = "WalletMate II PICC"),
                 UsbInterfaceInfo(id = 1, interfaceClass = CcidUsbTransport.USB_CLASS_CSCID, name = "WalletMate II SAM")
             ),
-            rawDescriptors = rawDesc
+            rawDescriptors = ByteString(rawDesc)
         )
         val added = store.handleUsbDeviceAttached(deviceInfo)
         assertEquals("ACS WalletMate II", added.displayName)
@@ -1074,18 +1074,18 @@ class NfcTagReaderUsbTest {
         val rawDesc = buildWalletMateDescriptors(dwMechanical = 0, dwFeatures = 0x000204BA, maxMsgLen = 271)
         data class FirmwareCase(
             val label: String,
-            val replyPayload: ByteArray?,
+            val replyPayload: ByteString?,
             val returnCcidError: Boolean,
             val expectedVersion: String?,
         )
         val cases = listOf(
             FirmwareCase("timeout", replyPayload = null, returnCcidError = false, expectedVersion = null),
-            FirmwareCase("ccidError", replyPayload = ByteArray(0), returnCcidError = true, expectedVersion = null),
-            FirmwareCase("empty", replyPayload = ByteArray(0), returnCcidError = false, expectedVersion = null),
-            FirmwareCase("nonAscii", replyPayload = "e100000100".fromHex(), returnCcidError = false, expectedVersion = null),
+            FirmwareCase("ccidError", replyPayload = ByteString(), returnCcidError = true, expectedVersion = null),
+            FirmwareCase("empty", replyPayload = ByteString(), returnCcidError = false, expectedVersion = null),
+            FirmwareCase("nonAscii", replyPayload = ByteString("e100000100".fromHex()), returnCcidError = false, expectedVersion = null),
             FirmwareCase(
                 "asciiWithSw",
-                replyPayload = "ACR122U207".encodeToByteArray() + byteArrayOf(0x90.toByte(), 0x00),
+                replyPayload = ByteString("ACR122U207".encodeToByteArray() + byteArrayOf(0x90.toByte(), 0x00)),
                 returnCcidError = false,
                 expectedVersion = "ACR122U207"
             ),
@@ -1112,18 +1112,16 @@ class NfcTagReaderUsbTest {
 
                 override fun bulkTransferIn(buffer: ByteArray, timeout: Duration): Int {
                     if (lastCmd[0] == 0x6B.toByte()) {
-                        if (case.replyPayload == null) {
-                            return -1
-                        }
-                        val pkt = ByteArray(10 + case.replyPayload.size)
+                        val payloadBytes = case.replyPayload?.toByteArray() ?: return -1
+                        val pkt = ByteArray(10 + payloadBytes.size)
                         pkt[0] = 0x83.toByte()
                         pkt[6] = lastCmd[6]
                         if (case.returnCcidError) {
                             pkt[7] = 0x41
                             pkt[8] = 0x00
                         } else {
-                            CcidDriver.writeInt32Le(pkt, 1, case.replyPayload.size)
-                            case.replyPayload.copyInto(pkt, destinationOffset = 10)
+                            CcidDriver.writeInt32Le(pkt, 1, payloadBytes.size)
+                            payloadBytes.copyInto(pkt, destinationOffset = 10)
                         }
                         pkt.copyInto(buffer)
                         return pkt.size

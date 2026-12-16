@@ -7,7 +7,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1BitString
-import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.ASN1Null
 import org.multipaz.asn1.ASN1ObjectIdentifier
 import org.multipaz.asn1.ASN1Sequence
@@ -21,45 +20,47 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * An RSA Public Key.
  *
- * @param modulus the modulus (n) as an unsigned big-endian byte array.
- * @param publicExponent the public exponent (e) as an unsigned big-endian byte array.
+ * @param modulus the modulus (n) as an unsigned big-endian byte string.
+ * @param publicExponent the public exponent (e) as an unsigned big-endian byte string.
  */
 @CborSerializationImplemented(schemaId = "")
 data class RsaPublicKey(
-    val modulus: ByteArray,
-    val publicExponent: ByteArray
+    val modulus: ByteString,
+    val publicExponent: ByteString
 ) : PublicKey() {
 
     /**
-     * The modulus (n) as an unsigned big-endian byte array.
+     * The modulus (n) as an unsigned big-endian byte string.
      */
-    val n: ByteArray get() = modulus
+    val n: ByteString get() = modulus
 
     /**
-     * The public exponent (e) as an unsigned big-endian byte array.
+     * The public exponent (e) as an unsigned big-endian byte string.
      */
-    val e: ByteArray get() = publicExponent
+    val e: ByteString get() = publicExponent
 
     override fun toCoseKey(additionalLabels: Map<CoseLabel, DataItem>): CoseKey =
         CoseKey(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_RSA.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_N.toCoseLabel, modulus.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_E.toCoseLabel, publicExponent.toDataItem())
+                Pair(Cose.COSE_KEY_PARAM_N.toCoseLabel, modulus.toByteArray().toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_E.toCoseLabel, publicExponent.toByteArray().toDataItem())
             ) + additionalLabels
         )
 
     override suspend fun toJwk(additionalClaims: JsonObject?): JsonObject =
         buildJsonObject {
-            put("e", publicExponent.toBase64Url())
+            put("e", publicExponent.withUnsafeByteArray { it.toBase64Url() })
             put("kty", "RSA")
-            put("n", modulus.toBase64Url())
+            put("n", modulus.withUnsafeByteArray { it.toBase64Url() })
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -70,9 +71,9 @@ data class RsaPublicKey(
     override suspend fun toJwkThumbprint(digestAlgorithm: Algorithm): ByteString {
         // According to RFC 7638 Section 3.2, RSA keys use "e", "kty", "n" in lexicographic order.
         val jsonStr = buildJsonObject {
-            put("e", publicExponent.toBase64Url())
+            put("e", publicExponent.withUnsafeByteArray { it.toBase64Url() })
             put("kty", "RSA")
-            put("n", modulus.toBase64Url())
+            put("n", modulus.withUnsafeByteArray { it.toBase64Url() })
         }.toString()
         return ByteString(
             Crypto.digest(
@@ -120,24 +121,6 @@ data class RsaPublicKey(
         return sb.toString()
     }
 
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other == null || this::class != other::class) return false
-
-        other as RsaPublicKey
-
-        if (!modulus.contentEquals(other.modulus)) return false
-        if (!publicExponent.contentEquals(other.publicExponent)) return false
-
-        return true
-    }
-
-    override fun hashCode(): Int {
-        var result = modulus.contentHashCode()
-        result = 31 * result + publicExponent.contentHashCode()
-        return result
-    }
-
     companion object {
         /**
          * Parses an RSA public key from a DER-encoded PKCS#1 `RSAPublicKey` sequence.
@@ -147,9 +130,12 @@ data class RsaPublicKey(
          */
         fun fromPkcs1(derEncoding: ByteArray): RsaPublicKey {
             val seq = ASN1.decode(derEncoding) as ASN1Sequence
-            val nInt = seq.elements[0] as ASN1Integer
-            val eInt = seq.elements[1] as ASN1Integer
-            return RsaPublicKey(stripLeadingZero(nInt.value), stripLeadingZero(eInt.value))
+            val nInt = seq.elements[0] as org.multipaz.asn1.ASN1Integer
+            val eInt = seq.elements[1] as org.multipaz.asn1.ASN1Integer
+            return RsaPublicKey(
+                ByteString(stripLeadingZero(nInt.value)),
+                ByteString(stripLeadingZero(eInt.value))
+            )
         }
 
         /**
@@ -196,8 +182,8 @@ data class RsaPublicKey(
             require(coseKey.keyType == Cose.COSE_KEY_TYPE_RSA.toDataItem()) {
                 "Expected RSA key type in COSE Key"
             }
-            val n = coseKey.labels[Cose.COSE_KEY_PARAM_N.toCoseLabel]!!.asBstr
-            val e = coseKey.labels[Cose.COSE_KEY_PARAM_E.toCoseLabel]!!.asBstr
+            val n = ByteString(coseKey.labels[Cose.COSE_KEY_PARAM_N.toCoseLabel]!!.asBstr)
+            val e = ByteString(coseKey.labels[Cose.COSE_KEY_PARAM_E.toCoseLabel]!!.asBstr)
             return RsaPublicKey(n, e)
         }
 
@@ -209,8 +195,8 @@ data class RsaPublicKey(
          */
         fun fromJwk(jwk: JsonObject): RsaPublicKey {
             require(jwk["kty"]?.jsonPrimitive?.content == "RSA") { "Expected kty=RSA" }
-            val n = jwk["n"]!!.jsonPrimitive.content.fromBase64Url()
-            val e = jwk["e"]!!.jsonPrimitive.content.fromBase64Url()
+            val n = jwk["n"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe()
+            val e = jwk["e"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe()
             return RsaPublicKey(n, e)
         }
 

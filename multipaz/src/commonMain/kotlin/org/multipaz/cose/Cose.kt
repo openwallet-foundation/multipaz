@@ -1,6 +1,9 @@
 package org.multipaz.cose
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.DataItem
@@ -389,7 +392,7 @@ object Cose {
         val encodedProtectedHeaders = encodeProtectedHeaders(signature.protectedHeaders)
         val toBeSigned = coseBuildToBeSigned(
             encodedProtectedHeaders = encodedProtectedHeaders,
-            dataToBeSigned = detachedData ?: signature.payload!!
+            dataToBeSigned = detachedData ?: signature.payload!!.toByteArray()
         )
         when (publicKey) {
             is EcPublicKey -> {
@@ -486,7 +489,7 @@ object Cose {
             protectedHeaders = sortedProtectedHeaders,
             unprotectedHeaders = unprotectedHeaders,
             signature = signature.toCoseEncoded(),
-            payload = if (includeMessageInPayload) message else null
+            payload = if (includeMessageInPayload) ByteString(message) else null
         )
     }
 
@@ -556,7 +559,7 @@ object Cose {
             protectedHeaders = sortedProtectedHeaders,
             unprotectedHeaders = unprotectedHeaders,
             signature = signature.toCoseEncoded(),
-            payload = if (includeMessageInPayload) message else null
+            payload = if (includeMessageInPayload) ByteString(message) else null
         )
     }
 
@@ -607,7 +610,7 @@ object Cose {
             protectedHeaders = sortedProtectedHeaders,
             unprotectedHeaders = unprotectedHeaders,
             signature = signature.toCoseEncoded(),
-            payload = if (includeDataInPayload) dataToSign else null
+            payload = if (includeDataInPayload) ByteString(dataToSign) else null
         )
     }
 
@@ -638,8 +641,8 @@ object Cose {
         return CoseMac0(
             protectedHeaders = protectedHeaders,
             unprotectedHeaders = unprotectedHeaders,
-            tag = mac,
-            payload = if (includeMessageInPayload) message else null
+            tag = mac.wrapAsByteStringUnsafe(),
+            payload = if (includeMessageInPayload) ByteString(message) else null
         )
     }
 
@@ -678,10 +681,13 @@ object Cose {
         val encodedProtectedHeaders = encodeProtectedHeaders(mac.protectedHeaders)
         val toBeMACed = coseBuildToBeMACed(
             encodedProtectedHeaders = encodedProtectedHeaders,
-            data = detachedData ?: mac.payload!!,
+            data = detachedData ?: mac.payload!!.toByteArray(),
         )
         val expectedTag = Crypto.mac(algorithm, key, toBeMACed)
-        if (!constantTimeEquals(expectedTag, mac.tag)) {
+        val tagMatches = mac.tag.withUnsafeByteArray { tagArr ->
+            constantTimeEquals(expectedTag, tagArr)
+        }
+        if (!tagMatches) {
             throw SignatureVerificationException("COSE_Mac0 tag verification failed")
         }
     }

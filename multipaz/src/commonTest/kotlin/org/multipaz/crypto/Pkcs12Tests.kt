@@ -717,7 +717,7 @@ class Pkcs12Tests {
         assertEquals(kem1.publicKey, decodedKey.publicKey)
 
         Crypto.kemEncapsulate(leafCert.publicKey as MlKemPublicKey).use { encap ->
-            Crypto.kemDecapsulate(decodedKey, encap.ciphertext).use { decap ->
+            Crypto.kemDecapsulate(decodedKey, encap.ciphertext.toByteArray()).use { decap ->
                 assertEquals(encap.sharedSecret, decap)
             }
         }

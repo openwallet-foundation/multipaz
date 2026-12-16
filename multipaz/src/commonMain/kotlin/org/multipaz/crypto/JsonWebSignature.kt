@@ -14,6 +14,8 @@ import org.multipaz.securearea.SecureArea
 import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -63,7 +65,7 @@ object JsonWebSignature {
             signatureAlgorithm = signatureAlgorithm,
             message = toBeSigned
         )
-        val signatureStr = (signature.r + signature.s).toBase64Url()
+        val signatureStr = signature.toCoseEncoded().withUnsafeByteArray { it.toBase64Url() }
         return "$headerStr.$bodyStr.$signatureStr"
     }
 
@@ -111,7 +113,7 @@ object JsonWebSignature {
             dataToSign = toBeSigned,
             unlockReason = unlockReason
         )
-        val signatureStr = signature.toCoseEncoded().toBase64Url()
+        val signatureStr = signature.toCoseEncoded().withUnsafeByteArray { it.toBase64Url() }
         return "$headerStr.$bodyStr.$signatureStr"
     }
 
@@ -150,7 +152,9 @@ object JsonWebSignature {
             val algorithm = Algorithm.fromJoseAlgorithmIdentifier(algElement.content)
             when (publicKey) {
                 is EcPublicKey -> {
-                    val signature = EcSignature.fromCoseEncoded(signatureStr.fromBase64Url())
+                    val signature = EcSignature.fromCoseEncoded(
+                        signatureStr.fromBase64Url().wrapAsByteStringUnsafe()
+                    )
                     Crypto.checkSignature(
                         publicKey = publicKey,
                         message = toBeVerified,
@@ -159,7 +163,7 @@ object JsonWebSignature {
                     )
                 }
                 is RsaPublicKey -> {
-                    val signature = RsaSignature(signatureStr.fromBase64Url())
+                    val signature = RsaSignature(signatureStr.fromBase64Url().wrapAsByteStringUnsafe())
                     Crypto.checkSignature(
                         publicKey = publicKey,
                         message = toBeVerified,
@@ -168,7 +172,7 @@ object JsonWebSignature {
                     )
                 }
                 is MlDsaPublicKey -> {
-                    val signature = MlDsaSignature(signatureStr.fromBase64Url())
+                    val signature = MlDsaSignature(signatureStr.fromBase64Url().wrapAsByteStringUnsafe())
                     Crypto.checkSignature(
                         publicKey = publicKey,
                         message = toBeVerified,
@@ -177,7 +181,7 @@ object JsonWebSignature {
                     )
                 }
                 is HybridPublicKey -> {
-                    val signature = HybridSignature(signatureStr.fromBase64Url())
+                    val signature = HybridSignature(signatureStr.fromBase64Url().wrapAsByteStringUnsafe())
                     Crypto.checkSignature(
                         publicKey = publicKey,
                         message = toBeVerified,

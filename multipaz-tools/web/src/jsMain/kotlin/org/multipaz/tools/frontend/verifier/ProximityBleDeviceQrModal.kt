@@ -566,7 +566,7 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                 eReaderKey = createdEReaderKey
                 val encodedEReaderKey = Cbor.encode(createdEReaderKey.publicKey.toCoseKey().toDataItem())
                 val sessionTranscript = buildCborArray {
-                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(parsed.encodedDeviceEngagement)))
+                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(parsed.encodedDeviceEngagement.toByteArray())))
                     add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedEReaderKey)))
                     add(Simple.NULL)
                 }

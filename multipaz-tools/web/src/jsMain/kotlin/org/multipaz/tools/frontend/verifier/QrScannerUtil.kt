@@ -7,6 +7,7 @@ import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.await
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.io.bytestring.ByteString
 import org.khronos.webgl.Uint8ClampedArray
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
@@ -243,7 +244,7 @@ suspend fun decodeQrFromImageFile(file: File): String? {
  */
 data class ParsedDeviceQrEngagement(
     val qrUri: String,
-    val encodedDeviceEngagement: ByteArray,
+    val encodedDeviceEngagement: ByteString,
     val deviceEngagementHex: String,
     val deviceEngagementItem: DataItem,
     val deviceEngagement: DeviceEngagement,
@@ -254,14 +255,14 @@ data class ParsedDeviceQrEngagement(
         if (this === other) return true
         if (other !is ParsedDeviceQrEngagement) return false
         return qrUri == other.qrUri &&
-            encodedDeviceEngagement.contentEquals(other.encodedDeviceEngagement) &&
+            encodedDeviceEngagement == other.encodedDeviceEngagement &&
             gattPeripheral == other.gattPeripheral &&
             unsupportedReason == other.unsupportedReason
     }
 
     override fun hashCode(): Int {
         var result = qrUri.hashCode()
-        result = 31 * result + encodedDeviceEngagement.contentHashCode()
+        result = 31 * result + encodedDeviceEngagement.hashCode()
         result = 31 * result + (gattPeripheral?.hashCode() ?: 0)
         result = 31 * result + (unsupportedReason?.hashCode() ?: 0)
         return result
@@ -365,7 +366,7 @@ fun parseDeviceEngagementQrInput(rawInput: String): ParsedDeviceQrEngagement {
 
     return ParsedDeviceQrEngagement(
         qrUri = "${DeviceEngagement.QR_URI_PREFIX}${encodedBytes.toBase64Url()}",
-        encodedDeviceEngagement = encodedBytes,
+        encodedDeviceEngagement = ByteString(encodedBytes),
         deviceEngagementHex = encodedBytes.toHex(),
         deviceEngagementItem = deviceEngagementItem,
         deviceEngagement = deviceEngagement,

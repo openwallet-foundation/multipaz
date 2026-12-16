@@ -37,6 +37,7 @@ import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.fromBase64
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.webtoken.WebTokenClaim.Companion.get
 import kotlin.collections.iterator
 import kotlin.time.Clock
@@ -211,7 +212,7 @@ suspend fun validateJwt(
 
     try {
         val message = jwt.take(jwt.length - parts[2].length - 1)
-        val signatureBytes = parts[2].fromBase64Url()
+        val signatureBytes = parts[2].fromBase64Url().wrapAsByteStringUnsafe()
         when (key) {
             is EcPublicKey -> {
                 val signature = EcSignature.fromCoseEncoded(signatureBytes)

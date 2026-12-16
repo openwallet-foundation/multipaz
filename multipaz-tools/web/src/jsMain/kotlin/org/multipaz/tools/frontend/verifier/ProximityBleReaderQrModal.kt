@@ -118,7 +118,7 @@ private data class BleReaderSessionData(
     val eReaderKey: EcPrivateKey,
     val eReaderKeyBytes: ByteString,
     val readerEngagementItem: DataItem,
-    val encodedReaderEngagement: ByteArray,
+    val encodedReaderEngagement: ByteString,
     val readerEngagementHex: String,
     val qrUri: String,
 )
@@ -179,7 +179,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
             eReaderKey = eReaderKey,
             eReaderKeyBytes = eReaderKeyBytes,
             readerEngagementItem = reItem,
-            encodedReaderEngagement = encodedRe,
+            encodedReaderEngagement = ByteString(encodedRe),
             readerEngagementHex = encodedRe.toHex(),
             qrUri = "${ReaderEngagement.QR_URI_PREFIX}${encodedRe.toBase64Url()}",
         )
@@ -339,7 +339,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                 }
 
                 phase = ProximityBlePhase.SENDING_REQUEST
-                val handover = ReaderEngagement.computeHandover(session.encodedReaderEngagement)
+                val handover = ReaderEngagement.computeHandover(session.encodedReaderEngagement.toByteArray())
                 val encodedEReaderKey = Cbor.encode(session.eReaderKey.publicKey.toCoseKey().toDataItem())
                 val sessionTranscript = buildCborArray {
                     add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedDeBytes)))

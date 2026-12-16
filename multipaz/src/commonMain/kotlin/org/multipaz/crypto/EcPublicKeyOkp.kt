@@ -4,7 +4,6 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.multipaz.cbor.DataItem
@@ -14,10 +13,7 @@ import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.toBase64Url
-import kotlin.collections.component1
-import kotlin.collections.component2
-import kotlin.collections.iterator
-import kotlin.io.encoding.Base64
+import org.multipaz.util.withUnsafeByteArray
 
 /**
  * EC Public Key with Octet Key Pairs.
@@ -26,7 +22,7 @@ import kotlin.io.encoding.Base64
  */
 data class EcPublicKeyOkp(
     override val curve: EcCurve,
-    val x: ByteArray
+    val x: ByteString
 ) : EcPublicKey(curve) {
 
     override fun toCoseKey(additionalLabels: Map<CoseLabel, DataItem>): CoseKey =
@@ -34,7 +30,7 @@ data class EcPublicKeyOkp(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_OKP.toDataItem()),
                 Pair(Cose.COSE_KEY_PARAM_CRV.toCoseLabel, curve.coseCurveIdentifier.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toDataItem())
+                Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toByteArray().toDataItem())
             ) + additionalLabels
         )
 
@@ -45,7 +41,7 @@ data class EcPublicKeyOkp(
             // Keep in lexicographic order for toJwkThumbprint()
             put("crv", curve.jwkName)
             put("kty", "OKP")
-            put("x", x.toBase64Url())
+            put("x", x.withUnsafeByteArray { it.toBase64Url() })
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -77,23 +73,5 @@ data class EcPublicKeyOkp(
 
             else -> throw IllegalArgumentException("Unsupported curve $curve")
         }
-    }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other == null || this::class != other::class) return false
-
-        other as EcPublicKeyOkp
-
-        if (curve != other.curve) return false
-        if (!x.contentEquals(other.x)) return false
-
-        return true
-    }
-
-    override fun hashCode(): Int {
-        var result = curve.hashCode()
-        result = 31 * result + x.contentHashCode()
-        return result
     }
 }

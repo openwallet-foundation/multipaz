@@ -58,7 +58,7 @@ class RevocationStatusTest {
                fe8a1c4cafe
         """.replace(Regex("\\s+"), "").fromHex())
         val signed = CoseSign1.fromDataItem(mdocCredential)
-        val body = (Cbor.decode(signed.payload!!) as Tagged).taggedItem.asBstr
+        val body = (Cbor.decode(signed.payload!!.toByteArray()) as Tagged).taggedItem.asBstr
         val mso = MobileSecurityObject.fromDataItem(Cbor.decode(body))
         val revocationStatus = mso.revocationStatus as RevocationStatus.StatusList
         assertEquals("https://example.com/statuslists/1", revocationStatus.uri)

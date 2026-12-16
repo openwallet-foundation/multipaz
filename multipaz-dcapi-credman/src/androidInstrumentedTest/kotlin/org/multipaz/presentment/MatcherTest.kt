@@ -7071,12 +7071,12 @@ class MatcherTest {
         Algorithm.HPKE_2, Algorithm.HPKE_2_KE ->
             Crypto.createEcPrivateKey(EcCurve.P521).publicKey
         Algorithm.HPKE_3, Algorithm.HPKE_4, Algorithm.HPKE_3_KE ->
-            EcPublicKeyOkp(EcCurve.X25519, ByteArray(32) { (it + 1).toByte() })
+            EcPublicKeyOkp(EcCurve.X25519, ByteString(ByteArray(32) { (it + 1).toByte() }))
         Algorithm.HPKE_5, Algorithm.HPKE_6, Algorithm.HPKE_5_KE ->
-            EcPublicKeyOkp(EcCurve.X448, ByteArray(56) { (it + 1).toByte() })
+            EcPublicKeyOkp(EcCurve.X448, ByteString(ByteArray(56) { (it + 1).toByte() }))
         Algorithm.HPKE_8, Algorithm.HPKE_8_KE -> {
             val trad = (Crypto.createEcPrivateKey(EcCurve.P256).publicKey as EcPublicKeyDoubleCoordinate)
-                .asUncompressedPointEncoding
+                .asUncompressedPointEncoding.toByteArray()
             HybridKemPublicKey(Algorithm.MLKEM768_P256, ByteString(ByteArray(1184) { 1 } + trad))
         }
         Algorithm.HPKE_9, Algorithm.HPKE_9_KE ->
@@ -7086,7 +7086,7 @@ class MatcherTest {
             )
         Algorithm.HPKE_10, Algorithm.HPKE_10_KE -> {
             val trad = (Crypto.createEcPrivateKey(EcCurve.P384).publicKey as EcPublicKeyDoubleCoordinate)
-                .asUncompressedPointEncoding
+                .asUncompressedPointEncoding.toByteArray()
             HybridKemPublicKey(Algorithm.MLKEM1024_P384, ByteString(ByteArray(1568) { 1 } + trad))
         }
         Algorithm.HPKE_12, Algorithm.HPKE_12_KE ->

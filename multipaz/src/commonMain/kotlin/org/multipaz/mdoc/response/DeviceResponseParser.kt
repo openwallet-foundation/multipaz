@@ -32,7 +32,9 @@ import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.PublicKey
 import org.multipaz.mdoc.mso.MobileSecurityObjectParser
 import org.multipaz.util.Constants
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.Logger
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.crypto.AsymmetricKey
@@ -171,7 +173,7 @@ class DeviceResponseParser(
             } else {
                 false
             }
-            val encodedMobileSecurityObject = Cbor.decode(payload).asTagged.asBstr
+            val encodedMobileSecurityObject = Cbor.decode(payload.toByteArray()).asTagged.asBstr
             val parsedMso = MobileSecurityObjectParser(encodedMobileSecurityObject).parse()
 
             builder.apply {
@@ -483,7 +485,7 @@ class DeviceResponseParser(
          */
         lateinit var issuerCertificateChain: X509CertChain
 
-        private data class EntryData(var value: ByteArray, var digestMatch: Boolean)
+        private data class EntryData(var value: ByteString, var digestMatch: Boolean)
 
         private var deviceData = mutableMapOf<String, MutableMap<String, EntryData>>()
         private var issuerData = mutableMapOf<String, MutableMap<String, EntryData>>()
@@ -608,7 +610,7 @@ class DeviceResponseParser(
                 ?: throw IllegalArgumentException("Namespace not in data")
             val entryData = innerMap[name]
             require(entryData != null) { "Entry not in data" }
-            return entryData.value
+            return entryData.value.toByteArray()
         }
 
         /**
@@ -719,7 +721,7 @@ class DeviceResponseParser(
         ): ByteArray {
             val innerMap = deviceData[namespaceName]
                 ?: throw IllegalArgumentException("Namespace not in data")
-            return innerMap[name]?.value
+            return innerMap[name]?.value?.toByteArray()
                 ?: throw IllegalArgumentException("Entry not in data")
         }
 
@@ -812,7 +814,7 @@ class DeviceResponseParser(
                     result.issuerData[namespaceName] = innerMap
                 }
                 innerMap[name] = EntryData(
-                    value,
+                    value.wrapAsByteStringUnsafe(),
                     digestMatch
                 )
                 if (!digestMatch) {
@@ -830,7 +832,7 @@ class DeviceResponseParser(
                     innerMap = LinkedHashMap()
                     result.deviceData[namespaceName] = innerMap
                 }
-                innerMap[name] = EntryData(value, true)
+                innerMap[name] = EntryData(value.wrapAsByteStringUnsafe(), true)
             }
 
             fun setDeviceSignedAuthenticated(deviceSignedAuthenticated: Boolean) = apply {

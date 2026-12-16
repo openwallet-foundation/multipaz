@@ -4,6 +4,28 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.unsafe.UnsafeByteStringApi
+import kotlinx.io.bytestring.unsafe.UnsafeByteStringOperations
+
+/**
+ * Provides zero-copy read-only access to the backing [ByteArray] of this [ByteString] within [block].
+ *
+ * Callers must never mutate or retain the passed [ByteArray].
+ */
+@OptIn(UnsafeByteStringApi::class)
+internal inline fun <R> ByteString.withUnsafeByteArray(block: (ByteArray) -> R): R {
+    UnsafeByteStringOperations.withByteArrayUnsafe(this) { return block(it) }
+    error("Unreachable")
+}
+
+/**
+ * Wraps a freshly allocated, unshared [ByteArray] in a [ByteString] without copying.
+ *
+ * Callers must never mutate the passed [ByteArray] after calling this function.
+ */
+@OptIn(UnsafeByteStringApi::class)
+internal fun ByteArray.wrapAsByteStringUnsafe(): ByteString =
+    UnsafeByteStringOperations.wrapUnsafe(this)
 
 /** ByteStringBuilder and ByteString extension functions to append commonly used types and to read them. */
 

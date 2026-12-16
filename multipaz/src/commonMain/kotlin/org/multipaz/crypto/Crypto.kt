@@ -2,6 +2,8 @@
 
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 
@@ -531,7 +533,11 @@ internal fun requireDoubleCoordinateCurve(curve: EcCurve) {
 internal fun validateEcPublicKey(publicKey: EcPublicKey) {
     when (publicKey) {
         is EcPublicKeyDoubleCoordinate ->
-            EcPointDecompression.checkPointOnCurve(publicKey.curve, publicKey.x, publicKey.y)
+            publicKey.x.withUnsafeByteArray { xArr ->
+                publicKey.y.withUnsafeByteArray { yArr ->
+                    EcPointDecompression.checkPointOnCurve(publicKey.curve, xArr, yArr)
+                }
+            }
         is EcPublicKeyOkp -> {
             val expectedSize = ecOkpPublicKeySize(publicKey.curve)
             require(publicKey.x.size == expectedSize) {

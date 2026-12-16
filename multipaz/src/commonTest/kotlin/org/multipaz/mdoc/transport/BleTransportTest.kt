@@ -970,11 +970,11 @@ class BleTransportTest {
     fun bleIdentUsesRawESenderKeyBytesWhenProvided() = runTest {
         val dcKey = rawSenderKey as EcPublicKeyDoubleCoordinate
         // Build a non-canonical EDeviceKeyBytes (e.g., compressed EC2 COSE_Key with -3 as bool)
-        val yParity = (dcKey.y.last().toInt() and 1) == 1
+        val yParity = (dcKey.y[dcKey.y.size - 1].toInt() and 1) == 1
         val compressedCoseKey = buildCborMap {
             put(1, 2)
             put(-1, 1)
-            put(-2, dcKey.x)
+            put(-2, dcKey.x.toByteArray())
             put(-3, yParity)
         }
         val rawESenderKeyBytes = ByteString(

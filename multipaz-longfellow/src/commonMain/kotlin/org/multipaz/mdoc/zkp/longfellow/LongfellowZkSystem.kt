@@ -5,6 +5,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.format
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborInt
 import org.multipaz.cbor.DataItem
@@ -91,7 +92,7 @@ class LongfellowZkSystem(): ZkSystem {
     override val name: String
         get() = "longfellow-libzk-v1"
 
-    private fun getFormattedCoordinate(value: ByteArray): String {
+    private fun getFormattedCoordinate(value: ByteString): String {
         return "0x" + value.toHex()
     }
 
@@ -348,7 +349,7 @@ class LongfellowZkSystem(): ZkSystem {
                 attributes.add(NativeAttribute(
                     key = dataElementName,
                     namespace = namespaceName,
-                    value = Cbor.encode(issuerSignedItem.dataElementValue)
+                    value = ByteString(Cbor.encode(issuerSignedItem.dataElementValue))
                 ))
             }
             issuerSigned.put(namespaceName, values)
@@ -454,7 +455,7 @@ class LongfellowZkSystem(): ZkSystem {
                 attributes.add(NativeAttribute(
                     key = dataElementName,
                     namespace = nameSpaceName,
-                    value = Cbor.encode(dataElementValue)
+                    value = ByteString(Cbor.encode(dataElementValue))
                 ))
             }
         }

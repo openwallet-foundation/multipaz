@@ -33,6 +33,10 @@ import io.ktor.server.routing.routing
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.unsafe.UnsafeByteStringApi
+import kotlinx.io.bytestring.unsafe.UnsafeByteStringOperations
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
@@ -97,7 +101,7 @@ private val ContentTypePem = ContentType("application", "x-pem-file")
 private val ContentTypePkixCert = ContentType("application", "pkix-cert")
 
 internal sealed interface BoundedBodyResult {
-    data class Ok(val bytes: ByteArray) : BoundedBodyResult
+    data class Ok(val bytes: ByteString) : BoundedBodyResult
     data class Error(val status: HttpStatusCode, val message: String) : BoundedBodyResult
 }
 
@@ -127,7 +131,8 @@ internal suspend fun readBoundedBody(call: ApplicationCall, maxBytes: Int): Boun
             bodyOut.write(buffer, 0, read)
         }
     }
-    return BoundedBodyResult.Ok(bodyOut.toByteArray())
+    @OptIn(UnsafeByteStringApi::class)
+    return BoundedBodyResult.Ok(UnsafeByteStringOperations.wrapUnsafe(bodyOut.toByteArray()))
 }
 
 private suspend fun ApplicationCall.respondJsonError(status: HttpStatusCode, message: String) {
@@ -192,7 +197,7 @@ private fun Route.configureShortLinkEndpoints(
                 }
             }
 
-            val bodyText = bodyBytes.toString(Charsets.UTF_8)
+            val bodyText = bodyBytes.decodeToString()
             val jsonElement = Json.parseToJsonElement(bodyText)
             val jsonObject = jsonElement as? JsonObject
                 ?: throw IllegalArgumentException("Expected JSON object")
@@ -294,7 +299,7 @@ private fun Route.configureReaderCaEndpoints(
                     return@post
                 }
             }
-            val req = Json.decodeFromString(CertifyKeysRequest.serializer(), bodyBytes.toString(Charsets.UTF_8))
+            val req = Json.decodeFromString(CertifyKeysRequest.serializer(), bodyBytes.decodeToString())
             val profile = ReaderRootProfile.fromId(req.profile)
                 ?: throw IllegalArgumentException("Unknown reader root profile '${req.profile}'")
             if (req.publicKeys.isEmpty()) {
@@ -412,7 +417,7 @@ private fun Route.configureAnnexARelayEndpoints(
                     return@post
                 }
             }
-            val req = Json.decodeFromString(AnnexAReplyRequest.serializer(), bodyBytes.toString(Charsets.UTF_8))
+            val req = Json.decodeFromString(AnnexAReplyRequest.serializer(), bodyBytes.decodeToString())
             val payloadBytes = annexARelayService.decodeReplyPayload(req.payloadBase64Url)
             annexARelayService.submitBrowserReply(sessionId, token, req.step, payloadBytes)
             call.respond(HttpStatusCode.NoContent)
@@ -458,7 +463,7 @@ private fun Route.configureAnnexARelayEndpoints(
                         return@post
                     }
                 }
-                annexARelayService.completeWalletPost(reservation, bodyBytes)
+                annexARelayService.completeWalletPost(reservation, bodyBytes.toByteArray())
             } finally {
                 annexARelayService.releaseWalletPostReservation(reservation)
             }
@@ -579,7 +584,7 @@ private fun Route.configureRevocationProxyEndpoints(
                     return@post
                 }
             }
-            val req = Json.decodeFromString(RevocationFetchRequest.serializer(), bodyBytes.toString(Charsets.UTF_8))
+            val req = Json.decodeFromString(RevocationFetchRequest.serializer(), bodyBytes.decodeToString())
             val clientIp = resolveClientIp(
                 remoteHost = call.request.origin.remoteHost,
                 xForwardedFor = call.request.headers["X-Forwarded-For"],
@@ -621,7 +626,7 @@ private fun Route.configureWalletHttpRelayEndpoints(
                     return@post
                 }
             }
-            val req = Json.decodeFromString(WalletHttpRelayRequest.serializer(), bodyBytes.toString(Charsets.UTF_8))
+            val req = Json.decodeFromString(WalletHttpRelayRequest.serializer(), bodyBytes.decodeToString())
             val clientIp = resolveClientIp(
                 remoteHost = call.request.origin.remoteHost,
                 xForwardedFor = call.request.headers["X-Forwarded-For"],

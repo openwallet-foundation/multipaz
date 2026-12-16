@@ -176,7 +176,7 @@ class DelegatedSdJwtTest {
 
     private fun jwkCoords(key: EcPrivateKey): Pair<String, String> {
         val ecPub = key.publicKey as EcPublicKeyDoubleCoordinate
-        return ecPub.x.toBase64Url() to ecPub.y.toBase64Url()
+        return ecPub.x.toByteArray().toBase64Url() to ecPub.y.toByteArray().toBase64Url()
     }
 
     private suspend fun createCertifiedIssuerKey(now: Instant = FIXED_TIME): KeyPairWithCert {

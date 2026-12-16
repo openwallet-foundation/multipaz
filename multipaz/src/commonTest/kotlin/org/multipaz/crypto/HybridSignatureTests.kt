@@ -123,7 +123,7 @@ class HybridSignatureTests {
                     pubKey,
                     vec.rawToBeSignedHex.fromHex(),
                     vec.algorithm,
-                    HybridSignature(vec.rawCompositeSigHex.fromHex())
+                    HybridSignature(ByteString(vec.rawCompositeSigHex.fromHex()))
                 )
 
                 // Verify the JWS string from the vector
@@ -167,8 +167,8 @@ class HybridSignatureTests {
                         CoseNumberLabel(Cose.COSE_LABEL_KID) to vec.kidHex.fromHex().toDataItem(),
                     ),
                     unprotectedHeaders = emptyMap(),
-                    signature = vec.signatureHex.fromHex(),
-                    payload = vec.payloadHex.fromHex(),
+                    signature = ByteString(vec.signatureHex.fromHex()),
+                    payload = ByteString(vec.payloadHex.fromHex()),
                 )
                 Cose.coseSign1Check(pubKey, null, sign1, vec.algorithm)
 
@@ -212,18 +212,18 @@ class HybridSignatureTests {
                 }
 
                 // Tamper ML-DSA signature half (byte 0)
-                val tamperedPq = sig.signature.copyOf()
+                val tamperedPq = sig.signature.toByteArray().copyOf()
                 tamperedPq[0] = (tamperedPq[0].toInt() xor 0xFF).toByte()
                 assertFailsWith<SignatureVerificationException> {
-                    Crypto.checkSignature(pubKey, message, alg, HybridSignature(tamperedPq))
+                    Crypto.checkSignature(pubKey, message, alg, HybridSignature(ByteString(tamperedPq)))
                 }
 
                 // Tamper traditional signature half (last byte)
-                val tamperedTrad = sig.signature.copyOf()
+                val tamperedTrad = sig.signature.toByteArray().copyOf()
                 tamperedTrad[tamperedTrad.size - 1] =
                     (tamperedTrad[tamperedTrad.size - 1].toInt() xor 0xFF).toByte()
                 assertFailsWith<SignatureVerificationException> {
-                    Crypto.checkSignature(pubKey, message, alg, HybridSignature(tamperedTrad))
+                    Crypto.checkSignature(pubKey, message, alg, HybridSignature(ByteString(tamperedTrad)))
                 }
 
                 // Wrong algorithm
@@ -426,13 +426,23 @@ class HybridSignatureTests {
             0x02, 0x02, 0x00, 0x01
         )
         assertFailsWith<IllegalArgumentException> {
-            Crypto.checkSignature(pubKey, msg, Algorithm.ML_DSA_44_ES256, HybridSignature(pqHalf + nonMinimalDer))
+            Crypto.checkSignature(
+                pubKey,
+                msg,
+                Algorithm.ML_DSA_44_ES256,
+                HybridSignature(ByteString(pqHalf + nonMinimalDer))
+            )
         }
 
         // Trailing garbage after DER SEQUENCE must fail
         val trailingDerSig = sigBytes + byteArrayOf(0x00)
         assertFailsWith<IllegalArgumentException> {
-            Crypto.checkSignature(pubKey, msg, Algorithm.ML_DSA_44_ES256, HybridSignature(trailingDerSig))
+            Crypto.checkSignature(
+                pubKey,
+                msg,
+                Algorithm.ML_DSA_44_ES256,
+                HybridSignature(ByteString(trailingDerSig))
+            )
         }
     }
 
@@ -652,7 +662,7 @@ class HybridSignatureTests {
                 HybridSigning.combineSign(
                     algorithm = Algorithm.ML_DSA_65_ES256,
                     message = message,
-                    signPq = { _, _, _ -> MlDsaSignature(byteArrayOf(1, 2, 3)) },
+                    signPq = { _, _, _ -> MlDsaSignature(ByteString(1, 2, 3)) },
                     signTraditional = { tradAlg, mPrime -> Crypto.sign(ecPriv, tradAlg, mPrime) }
                 )
             }

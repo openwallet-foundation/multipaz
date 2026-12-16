@@ -189,7 +189,7 @@ class IdentifierListTest {
             aggregationUri = builderList.aggregationUri,
         ).serializeAsCwt(dsKey, "https://example.com/identifierlists/agg")
         val payloadMap = org.multipaz.cbor.Cbor.decode(
-            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(cwtWithUri).asTagged).payload!!
+            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(cwtWithUri).asTagged).payload!!.toByteArray()
         )
         assertEquals(aggregationUri, payloadMap[65530L]["aggregation_uri"].asTstr)
 
@@ -210,7 +210,7 @@ class IdentifierListTest {
         assertNull(noUriList.aggregationUri)
         val cwtNoUri = noUriList.serializeAsCwt(dsKey, "https://example.com/identifierlists/noagg")
         val payloadNoUri = org.multipaz.cbor.Cbor.decode(
-            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(cwtNoUri).asTagged).payload!!
+            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(cwtNoUri).asTagged).payload!!.toByteArray()
         )
         assertFalse(payloadNoUri[65530L].hasKey("aggregation_uri"))
         assertNull(IdentifierList.fromCwt(cwtNoUri, iacaCert, atTime = creationTime + 100.seconds).aggregationUri)

@@ -1,5 +1,6 @@
 package org.multipaz.cose
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -21,30 +22,9 @@ import org.multipaz.cbor.buildCborMap
 data class CoseSign1(
     val protectedHeaders: Map<CoseLabel, DataItem>,
     val unprotectedHeaders: Map<CoseLabel, DataItem>,
-    val signature: ByteArray,
-    val payload: ByteArray?
+    val signature: ByteString,
+    val payload: ByteString?
 ) {
-    override fun hashCode(): Int {
-        var result = 31
-        result = 31*result + protectedHeaders.hashCode()
-        result = 31*result + unprotectedHeaders.hashCode()
-        result = 31*result + signature.contentHashCode()
-        payload?.let {
-            result = 31*result + it.contentHashCode()
-        }
-        return result
-    }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is CoseSign1) return false
-        if (protectedHeaders != other.protectedHeaders) return false
-        if (unprotectedHeaders != other.unprotectedHeaders) return false
-        if (!(signature contentEquals other.signature)) return false
-        if (!(payload contentEquals other.payload)) return false
-        return true
-    }
-
     /**
      * Encodes the COSE_Sign1 as a CBOR data item.
      */
@@ -66,11 +46,11 @@ data class CoseSign1(
                 unprotectedHeaders.forEach { (label, dataItem) -> put(label.toDataItem(), dataItem) }
             }
             if (payload != null) {
-                add(Bstr(payload))
+                add(Bstr(payload.toByteArray()))
             } else {
                 add(Simple.NULL)
             }
-            add(signature)
+            add(signature.toByteArray())
         }
     }
 
@@ -96,12 +76,12 @@ data class CoseSign1(
                 ph.items.forEach { (key, value) -> protectedHeaders[key.asCoseLabel] = value }
             }
 
-            var payloadOrNil: ByteArray? = null
+            var payloadOrNil: ByteString? = null
             if (dataItem.items[2] is Bstr) {
-                payloadOrNil = dataItem.items[2].asBstr
+                payloadOrNil = ByteString(dataItem.items[2].asBstr)
             }
 
-            val signature = dataItem.items[3].asBstr
+            val signature = ByteString(dataItem.items[3].asBstr)
             return CoseSign1(protectedHeaders, unprotectedHeaders, signature, payloadOrNil)
         }
     }

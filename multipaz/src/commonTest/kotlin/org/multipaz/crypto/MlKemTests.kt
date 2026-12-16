@@ -47,16 +47,16 @@ class MlKemTests {
             assertEquals(expectedCiphertextSize, kemResult.ciphertext.size)
 
             // Decapsulate
-            val decapsulatedSecret = Crypto.kemDecapsulate(privKey, kemResult.ciphertext)
+            val decapsulatedSecret = Crypto.kemDecapsulate(privKey, kemResult.ciphertext.toByteArray())
             assertEquals(kemResult.sharedSecret, decapsulatedSecret)
 
             // Negative test 1: decapsulate with another private key (implicit rejection in ML-KEM)
             val otherPrivKey = Crypto.createMlKemPrivateKey(alg)
-            val otherDecapsulatedSecret = Crypto.kemDecapsulate(otherPrivKey, kemResult.ciphertext)
+            val otherDecapsulatedSecret = Crypto.kemDecapsulate(otherPrivKey, kemResult.ciphertext.toByteArray())
             assertNotEquals(kemResult.sharedSecret, otherDecapsulatedSecret)
 
             // Negative test 2: decapsulate tampered ciphertext (implicit rejection in ML-KEM)
-            val tamperedCiphertext = kemResult.ciphertext.copyOf()
+            val tamperedCiphertext = kemResult.ciphertext.toByteArray().copyOf()
             tamperedCiphertext[tamperedCiphertext.size - 1] =
                 (tamperedCiphertext[tamperedCiphertext.size - 1].toInt() xor 0x01).toByte()
             val tamperedDecapsulatedSecret = Crypto.kemDecapsulate(privKey, tamperedCiphertext)
@@ -212,7 +212,7 @@ class MlKemTests {
             val kemResult = Crypto.kemEncapsulate(keyInfo.publicKey as MlKemPublicKey)
             assertEquals(32, kemResult.sharedSecret.size)
 
-            val decapsulatedSecret = ks.kemDecapsulate(alias, kemResult.ciphertext)
+            val decapsulatedSecret = ks.kemDecapsulate(alias, kemResult.ciphertext.toByteArray())
             assertContentEquals(kemResult.sharedSecret.encoded, decapsulatedSecret.encoded)
             decapsulatedSecret.close()
             kemResult.close()

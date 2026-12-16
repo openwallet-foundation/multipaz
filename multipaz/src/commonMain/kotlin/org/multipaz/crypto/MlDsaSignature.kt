@@ -1,5 +1,6 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.annotation.CborSerializationImplemented
@@ -12,27 +13,14 @@ import org.multipaz.cbor.buildCborMap
  */
 @CborSerializationImplemented(schemaId = "")
 data class MlDsaSignature(
-    val signature: ByteArray
+    val signature: ByteString
 ) : Signature {
-    override fun toCoseEncoded(): ByteArray = signature
+    override fun toCoseEncoded(): ByteString = signature
 
-    override fun toDerEncoded(): ByteArray = signature
+    override fun toDerEncoded(): ByteString = signature
 
     override fun toDataItem(): DataItem = buildCborMap {
-        put("mldsa", signature)
-    }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other == null || this::class != other::class) return false
-
-        other as MlDsaSignature
-
-        return signature.contentEquals(other.signature)
-    }
-
-    override fun hashCode(): Int {
-        return signature.contentHashCode()
+        put("mldsa", signature.toByteArray())
     }
 
     companion object {
@@ -44,7 +32,7 @@ data class MlDsaSignature(
          */
         fun fromDataItem(dataItem: DataItem): MlDsaSignature {
             require(dataItem is CborMap)
-            return MlDsaSignature(dataItem["mldsa"].asBstr)
+            return MlDsaSignature(ByteString(dataItem["mldsa"].asBstr))
         }
     }
 }

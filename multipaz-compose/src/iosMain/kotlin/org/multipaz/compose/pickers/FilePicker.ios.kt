@@ -10,8 +10,8 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.toByteString
 import org.multipaz.util.Logger
-import org.multipaz.util.toByteArray
 import platform.Foundation.NSData
 import platform.Foundation.NSError
 import platform.Foundation.NSURL
@@ -53,7 +53,7 @@ actual fun rememberFilePicker(
                     val error: ObjCObjectVar<NSError?> = alloc()
                     val data = NSData.dataWithContentsOfURL(url, 0UL, error.ptr)
                     if (data != null) {
-                        result.add(ByteString(data.toByteArray()))
+                        result.add(data.toByteString())
                     } else {
                         Logger.e(TAG, "Error opening file at $url: ${error.value}")
                     }

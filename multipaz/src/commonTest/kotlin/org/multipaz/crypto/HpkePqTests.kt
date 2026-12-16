@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
@@ -1817,7 +1818,7 @@ class HpkePqTests {
             }
             val pub = EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(
                 curve = curve,
-                encoded = v.pkRmHex.fromHex(),
+                encoded = ByteString(v.pkRmHex.fromHex()),
             )
             val receiverPriv = EcPrivateKeyDoubleCoordinate(
                 curve = curve,

@@ -175,10 +175,10 @@ private suspend fun swTestUnguarded(
             )
             val t1 = Clock.System.now()
             val sigInfo = when (signature) {
-                is EcSignature -> "r=${signature.r.toHex()} s=${signature.s.toHex()}"
-                is RsaSignature -> "sig=${signature.signature.toHex()}"
-                is MlDsaSignature -> "sig=${signature.signature.toHex()}"
-                is HybridSignature -> "sig=${signature.signature.toHex()}"
+                is EcSignature -> "r=${signature.r.toByteArray().toHex()} s=${signature.s.toByteArray().toHex()}"
+                is RsaSignature -> "sig=${signature.signature.toByteArray().toHex()}"
+                is MlDsaSignature -> "sig=${signature.signature.toByteArray().toHex()}"
+                is HybridSignature -> "sig=${signature.signature.toByteArray().toHex()}"
             }
             Logger.d(
                 TAG,
@@ -196,7 +196,7 @@ private suspend fun swTestUnguarded(
             val t0 = Clock.System.now()
             val sharedSecret = softwareSecureArea.kemDecapsulate(
                 "testKey",
-                kemResult.ciphertext,
+                kemResult.ciphertext.toByteArray(),
                 unlockReason,
             )
             val t1 = Clock.System.now()

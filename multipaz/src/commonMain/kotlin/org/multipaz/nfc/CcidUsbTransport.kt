@@ -1,6 +1,7 @@
 package org.multipaz.nfc
 
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
 import kotlin.time.Duration
 
 /**
@@ -51,29 +52,8 @@ internal data class UsbDeviceInfo(
     val manufacturerName: String? = null,
     val productName: String? = null,
     val interfaces: List<UsbInterfaceInfo> = emptyList(),
-    val rawDescriptors: ByteArray? = null,
-) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is UsbDeviceInfo) return false
-        return vendorId == other.vendorId &&
-            productId == other.productId &&
-            manufacturerName == other.manufacturerName &&
-            productName == other.productName &&
-            interfaces == other.interfaces &&
-            rawDescriptors.contentEquals(other.rawDescriptors)
-    }
-
-    override fun hashCode(): Int {
-        var result = vendorId
-        result = 31 * result + productId
-        result = 31 * result + (manufacturerName?.hashCode() ?: 0)
-        result = 31 * result + (productName?.hashCode() ?: 0)
-        result = 31 * result + interfaces.hashCode()
-        result = 31 * result + (rawDescriptors?.contentHashCode() ?: 0)
-        return result
-    }
-}
+    val rawDescriptors: ByteString? = null,
+)
 
 /**
  * Low-level USB transport abstraction for a USB CCID (Chip Card Interface Device) smart card reader.

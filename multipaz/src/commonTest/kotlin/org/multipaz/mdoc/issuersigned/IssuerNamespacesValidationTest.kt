@@ -233,8 +233,8 @@ class IssuerNamespacesValidationTest {
         val d = LocalDate.parse("2026-01-01").atStartOfDayIn(TimeZone.UTC)
         val deviceKey = EcPublicKeyDoubleCoordinate(
             curve = EcCurve.P256,
-            x = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
-            y = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()
+            x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
+            y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex())
         )
         val validMso = MobileSecurityObject(
             version = "1.0",

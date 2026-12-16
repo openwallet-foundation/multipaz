@@ -4,6 +4,7 @@ import io.ktor.http.HttpStatusCode
 import io.netty.handler.codec.http.HttpHeaderNames
 import io.netty.handler.codec.http.HttpMethod
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.serialization.Serializable
 import org.multipaz.util.toBase64
 import java.net.InetAddress
@@ -154,7 +155,7 @@ class WalletHttpRelayService(
                         it.all(SsrfSafeHttpFetcher::isSingleLineAscii)
                 }
             val responseBodyBase64 = if (rawResponse.status !in 300..399 && rawResponse.body.isNotEmpty()) {
-                rawResponse.body.toBase64()
+                rawResponse.body.toByteArray().toBase64()
             } else {
                 null
             }

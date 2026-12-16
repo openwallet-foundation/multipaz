@@ -791,7 +791,7 @@ class EncryptedStorageTest {
                 ) {}
                 val doc = documentStore.lookupDocument(documentId)!!
                 assertEquals(sensitiveName, doc.displayName)
-                assertTrue(signature.toCoseEncoded().isNotEmpty())
+                assertTrue(signature.toCoseEncoded().size > 0)
             }
         }
 

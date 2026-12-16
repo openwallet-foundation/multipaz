@@ -44,7 +44,7 @@ object MdocTestDataProvider {
                 attributes.add(NativeAttribute(
                     key=attr["elementIdentifier"].asTstr,
                     namespace = "org.iso.18013.5.1",
-                    value=Cbor.encode(attr["elementValue"])
+                    value=ByteString(Cbor.encode(attr["elementValue"]))
                 ))
         }
         return attributes

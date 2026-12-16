@@ -118,7 +118,7 @@ class OpenID4VPClientMetadataTest {
         if (EcCurve.ED25519 in Crypto.supportedCurves) {
             Crypto.createEcPrivateKey(EcCurve.ED25519).publicKey
         } else {
-            EcPublicKeyOkp(EcCurve.ED25519, ByteArray(32) { 1 })
+            EcPublicKeyOkp(EcCurve.ED25519, ByteString(ByteArray(32) { 1 }))
         }
 
     private suspend fun createVerifierIdentity(harness: DocumentStoreTestHarness): VerifierIdentity {

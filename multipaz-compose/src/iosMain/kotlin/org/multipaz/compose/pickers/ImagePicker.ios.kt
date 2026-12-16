@@ -9,8 +9,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.toByteString
 import org.multipaz.util.Logger
-import org.multipaz.util.toByteArray
 import platform.PhotosUI.PHPickerConfiguration
 import platform.PhotosUI.PHPickerFilter
 import platform.PhotosUI.PHPickerResult
@@ -43,7 +43,7 @@ actual fun rememberImagePicker(
                             "public.image",
                             completionHandler = { data, error ->
                                 if (error == null && data != null) {
-                                    ret.add(ByteString(data.toByteArray()))
+                                    ret.add(data.toByteString())
                                     println("Adding file of size ${data.length}")
                                     continuation.resume(Unit)
                                 } else {

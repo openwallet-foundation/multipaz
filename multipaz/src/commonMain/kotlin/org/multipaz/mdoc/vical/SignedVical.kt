@@ -200,7 +200,7 @@ data class SignedVical(
                 )
             }
 
-            val vicalMap = Cbor.decode(vicalPayload)
+            val vicalMap = Cbor.decode(vicalPayload.toByteArray())
             val version = vicalMap["version"].asTstr
             val vicalProvider = vicalMap["vicalProvider"].asTstr
             val date = vicalMap["date"].asDateTimeString

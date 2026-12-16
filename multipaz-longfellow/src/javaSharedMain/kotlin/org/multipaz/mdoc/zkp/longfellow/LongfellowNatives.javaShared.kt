@@ -187,7 +187,7 @@ internal actual object LongfellowNatives {
             val s = statements[i]
             val nsBytes = s.namespace.encodeToByteArray()
             val idBytes = s.key.encodeToByteArray()
-            val valBytes = s.value
+            val valBytes = s.value.toByteArray()
 
             require(nsBytes.size <= 64) {
                 "Attribute namespace length ${nsBytes.size} exceeds 64 bytes"

@@ -1,5 +1,6 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -20,6 +21,8 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -101,8 +104,8 @@ class RsaPrivateKey(
         }
 
     constructor(
-        modulus: ByteArray,
-        publicExponent: ByteArray,
+        modulus: ByteString,
+        publicExponent: ByteString,
         privateExponent: ByteArray,
         p: ByteArray? = null,
         q: ByteArray? = null,
@@ -133,14 +136,14 @@ class RsaPrivateKey(
     }
 
     /**
-     * The modulus (n) of the public key as an unsigned big-endian byte array.
+     * The modulus (n) of the public key as an unsigned big-endian byte string.
      */
-    val modulus: ByteArray get() = publicKey.modulus
+    val modulus: ByteString get() = publicKey.modulus
 
     /**
-     * The public exponent (e) of the public key as an unsigned big-endian byte array.
+     * The public exponent (e) of the public key as an unsigned big-endian byte string.
      */
-    val publicExponent: ByteArray get() = publicKey.publicExponent
+    val publicExponent: ByteString get() = publicKey.publicExponent
 
     /**
      * The private exponent (d) as an unsigned big-endian byte array.
@@ -156,8 +159,8 @@ class RsaPrivateKey(
         checkNotDestroyed()
         val labels = mutableMapOf<CoseLabel, DataItem>(
             Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_RSA.toDataItem(),
-            Cose.COSE_KEY_PARAM_N.toCoseLabel to modulus.toDataItem(),
-            Cose.COSE_KEY_PARAM_E.toCoseLabel to publicExponent.toDataItem(),
+            Cose.COSE_KEY_PARAM_N.toCoseLabel to modulus.toByteArray().toDataItem(),
+            Cose.COSE_KEY_PARAM_E.toCoseLabel to publicExponent.toByteArray().toDataItem(),
             Cose.COSE_KEY_PARAM_D_RSA.toCoseLabel to privateExponent.toDataItem()
         )
         p?.let { labels[Cose.COSE_KEY_PARAM_P.toCoseLabel] = it.toDataItem() }
@@ -175,8 +178,8 @@ class RsaPrivateKey(
         checkNotDestroyed()
         return buildJsonObject {
             put("kty", "RSA")
-            put("n", modulus.toBase64Url())
-            put("e", publicExponent.toBase64Url())
+            put("n", modulus.withUnsafeByteArray { it.toBase64Url() })
+            put("e", publicExponent.withUnsafeByteArray { it.toBase64Url() })
             put("d", privateExponent.toBase64Url())
             p?.let { put("p", it.toBase64Url()) }
             q?.let { put("q", it.toBase64Url()) }
@@ -298,8 +301,8 @@ class RsaPrivateKey(
             val seq = ASN1.decode(derEncoding) as ASN1Sequence
             val version = (seq.elements[0] as ASN1Integer).toLong()
             require(version == 0L) { "Unsupported RSAPrivateKey version $version" }
-            val n = stripLeadingZero((seq.elements[1] as ASN1Integer).value)
-            val e = stripLeadingZero((seq.elements[2] as ASN1Integer).value)
+            val n = ByteString(stripLeadingZero((seq.elements[1] as ASN1Integer).value))
+            val e = ByteString(stripLeadingZero((seq.elements[2] as ASN1Integer).value))
             val d = stripLeadingZero((seq.elements[3] as ASN1Integer).value)
             val p = if (seq.elements.size > 4) stripLeadingZero((seq.elements[4] as ASN1Integer).value) else null
             val q = if (seq.elements.size > 5) stripLeadingZero((seq.elements[5] as ASN1Integer).value) else null
@@ -368,8 +371,8 @@ class RsaPrivateKey(
             require(coseKey.keyType == Cose.COSE_KEY_TYPE_RSA.toDataItem()) {
                 "Expected RSA key type in COSE Key"
             }
-            val n = coseKey.labels[Cose.COSE_KEY_PARAM_N.toCoseLabel]!!.asBstr
-            val e = coseKey.labels[Cose.COSE_KEY_PARAM_E.toCoseLabel]!!.asBstr
+            val n = ByteString(coseKey.labels[Cose.COSE_KEY_PARAM_N.toCoseLabel]!!.asBstr)
+            val e = ByteString(coseKey.labels[Cose.COSE_KEY_PARAM_E.toCoseLabel]!!.asBstr)
             val d = coseKey.labels[Cose.COSE_KEY_PARAM_D_RSA.toCoseLabel]!!.asBstr
             val p = coseKey.labels[Cose.COSE_KEY_PARAM_P.toCoseLabel]?.asBstr
             val q = coseKey.labels[Cose.COSE_KEY_PARAM_Q.toCoseLabel]?.asBstr
@@ -387,8 +390,8 @@ class RsaPrivateKey(
          */
         fun fromJwk(jwk: JsonObject): RsaPrivateKey {
             require(jwk["kty"]?.jsonPrimitive?.content == "RSA") { "Expected kty=RSA" }
-            val n = jwk["n"]!!.jsonPrimitive.content.fromBase64Url()
-            val e = jwk["e"]!!.jsonPrimitive.content.fromBase64Url()
+            val n = jwk["n"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe()
+            val e = jwk["e"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe()
             val d = jwk["d"]!!.jsonPrimitive.content.fromBase64Url()
             val p = jwk["p"]?.jsonPrimitive?.content?.fromBase64Url()
             val q = jwk["q"]?.jsonPrimitive?.content?.fromBase64Url()

@@ -134,7 +134,7 @@ class X509CertTests {
                     val publicKey = cert.ecPublicKey as EcPublicKeyDoubleCoordinate
                     assertEquals(
                         androidKeyCertChainKeysRaw[n],
-                        (publicKey.x + publicKey.y).toHex()
+                        (publicKey.x.toByteArray() + publicKey.y.toByteArray()).toHex()
                     )
                 }
                 else -> {
@@ -160,14 +160,14 @@ class X509CertTests {
                     val ecKey = publicKey as EcPublicKeyDoubleCoordinate
                     assertEquals(
                         androidKeyCertChainKeysRaw[n],
-                        (ecKey.x + ecKey.y).toHex()
+                        (ecKey.x.toByteArray() + ecKey.y.toByteArray()).toHex()
                     )
                 }
                 4 -> {
                     assertTrue(publicKey is RsaPublicKey)
                     val rsaKey = publicKey as RsaPublicKey
                     assertEquals(4096 / 8, rsaKey.modulus.size)
-                    assertEquals(listOf<Byte>(1, 0, 1), rsaKey.publicExponent.toList())
+                    assertEquals(listOf<Byte>(1, 0, 1), rsaKey.publicExponent.toByteArray().toList())
                     assertFailsWith<IllegalStateException> {
                         cert.ecPublicKey
                     }
@@ -224,10 +224,10 @@ class X509CertTests {
 
         val subjectPublicKey = when (key.publicKey) {
             is EcPublicKeyDoubleCoordinate -> {
-                (key.publicKey as EcPublicKeyDoubleCoordinate).asUncompressedPointEncoding
+                (key.publicKey as EcPublicKeyDoubleCoordinate).asUncompressedPointEncoding.toByteArray()
             }
             is EcPublicKeyOkp -> {
-                (key.publicKey as EcPublicKeyOkp).x
+                (key.publicKey as EcPublicKeyOkp).x.toByteArray()
             }
         }
 
@@ -506,7 +506,7 @@ class X509CertTests {
         val keyMintTbs = tbsBytes.copyOf().also { it[idx + 2] = 0x01 }
         val keyMintSig = Crypto.sign(caKey, Algorithm.ES256, keyMintTbs).toDerEncoded()
         val algBytes = ASN1.encode(validSeq.elements[1])
-        val sigBytes = ASN1.encode(ASN1BitString(0, keyMintSig))
+        val sigBytes = ASN1.encode(ASN1BitString(0, keyMintSig.toByteArray()))
         val keyMintOuter = wrapDerSequence(keyMintTbs + algBytes + sigBytes)
         val keyMintCert = X509Cert(ByteString(keyMintOuter))
         keyMintCert.verify(caKey.publicKey)

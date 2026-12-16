@@ -66,8 +66,8 @@ class CoseTests {
         // Also check we can get an EcPublicKey from this
         val key = coseKey.ecPublicKey as EcPublicKeyDoubleCoordinate
         assertEquals(EcCurve.P256, key.curve)
-        assertContentEquals(x, key.x)
-        assertContentEquals(y, key.y)
+        assertEquals(ByteString(x), key.x)
+        assertEquals(ByteString(y), key.y)
     }
 
     @Test
@@ -116,10 +116,10 @@ class CoseTests {
             mutableMapOf(
                 Pair(11L.toCoseLabel, byteArrayOf(1, 1).toDataItem())
             ),
-            ("8eb33e4ca31d1c465ab05aac34cc6b23d58fef5c083106c4" +
+            ByteString(("8eb33e4ca31d1c465ab05aac34cc6b23d58fef5c083106c4" +
                     "d25a91aef0b0117e2af9a291aa32e14ab834dc56ed2a223444547e01f11d3b0916e5" +
-                    "a4c345cacb36").fromHex(),
-            "This is the content.".encodeToByteArray()
+                    "a4c345cacb36").fromHex()),
+            ByteString("This is the content.".encodeToByteArray())
         )
 
         Cose.coseSign1Check(
@@ -504,7 +504,7 @@ class CoseTests {
 
         val x = "ace7ab7340e5d9648c5a72a9a6f56745c7aad436a03a43efea77b5fa7b88f019".fromHex()
         val y = "7d57d8983e1b37d3a539f4d588365e38cbbf5b94d68c547b5bc8731dcd2f146b".fromHex()
-        val publicKey = EcPublicKeyDoubleCoordinate(EcCurve.P256, x, y)
+        val publicKey = EcPublicKeyDoubleCoordinate(EcCurve.P256, ByteString(x), ByteString(y))
         assertEquals(publicKey, cert.ecPublicKey)
     }
 
@@ -626,10 +626,10 @@ class CoseTests {
         Cose.coseSign1Check(key.publicKey, null, signed, Algorithm.ES256)
 
         for (badSig in listOf(
-            byteArrayOf(),
-            byteArrayOf(1),
-            signed.signature.copyOf(63),
-            signed.signature + byteArrayOf(0),
+            ByteString(),
+            ByteString(1),
+            signed.signature.substring(0, 63),
+            ByteString(signed.signature.toByteArray() + byteArrayOf(0)),
         )) {
             val tampered = signed.copy(signature = badSig)
             assertFailsWith<IllegalArgumentException> {
@@ -841,9 +841,9 @@ class CoseTests {
         Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, message, detachedMac)
 
         // Tampered tag fails with SignatureVerificationException
-        val tamperedTag = attachedMac.tag.copyOf().also { it[0] = (it[0].toInt() xor 0xff).toByte() }
+        val tamperedTag = attachedMac.tag.toByteArray().also { it[0] = (it[0].toInt() xor 0xff).toByte() }
         assertFailsWith<SignatureVerificationException> {
-            Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, null, attachedMac.copy(tag = tamperedTag))
+            Cose.coseMac0Check(Algorithm.HMAC_SHA256, macKey, null, attachedMac.copy(tag = ByteString(tamperedTag)))
         }
 
         // Tampered protected headers fails with SignatureVerificationException

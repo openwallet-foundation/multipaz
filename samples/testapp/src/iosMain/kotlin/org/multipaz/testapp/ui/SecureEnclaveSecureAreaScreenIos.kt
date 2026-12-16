@@ -231,9 +231,9 @@ private suspend fun seTestUnguarded(
             else -> throw IllegalStateException("Unexpected public key $pubKey")
         }
         val signatureDesc = when (signature) {
-            is EcSignature -> "r=${signature.r.toHex()} s=${signature.s.toHex()}"
-            is MlDsaSignature -> "signature=${signature.signature.toHex()}"
-            is HybridSignature -> "signature=${signature.signature.toHex()}"
+            is EcSignature -> "r=${signature.r.toByteArray().toHex()} s=${signature.s.toByteArray().toHex()}"
+            is MlDsaSignature -> "signature=${signature.signature.toByteArray().toHex()}"
+            is HybridSignature -> "signature=${signature.signature.toByteArray().toHex()}"
             else -> "signature=$signature"
         }
         Logger.d(TAG, "Made signature with key $signatureDesc")
@@ -244,7 +244,7 @@ private suspend fun seTestUnguarded(
         val t0 = Clock.System.now()
         val sharedSecret = secureEnclaveSecureArea.kemDecapsulate(
             alias = "testKey",
-            ciphertext = kemResult.ciphertext,
+            ciphertext = kemResult.ciphertext.toByteArray(),
             unlockReason = unlockReason
         )
         val t1 = Clock.System.now()

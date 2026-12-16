@@ -11,6 +11,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -185,7 +186,7 @@ private class Iso18013PresentmentSession(
         val encodedCoseKey = params.eReaderKeyBytes?.let {
             Cbor.decode(it.toByteArray()).asTagged.asBstr
         } ?: Cbor.encode(matchingKey.toCoseKey().toDataItem())
-        return EReaderKey(matchingKey, encodedCoseKey)
+        return EReaderKey(matchingKey, ByteString(encodedCoseKey))
     }
 
     private suspend fun updateSessionForLatestEngagement(
@@ -210,7 +211,7 @@ private class Iso18013PresentmentSession(
 
         sessionTranscript = buildCborArray {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(latestDeviceEngagement))))
-            add(Tagged(Tagged.ENCODED_CBOR, Bstr(resolvedEReaderKey.encodedCoseKey)))
+            add(Tagged(Tagged.ENCODED_CBOR, Bstr(resolvedEReaderKey.encodedCoseKey.toByteArray())))
             add(latestHandover)
         }
         lastSessionTranscript = sessionTranscript
@@ -374,7 +375,7 @@ private class Iso18013PresentmentSession(
                     }
                     sessionTranscript = buildCborArray {
                         add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedDeviceEngagement)))
-                        add(Tagged(Tagged.ENCODED_CBOR, Bstr(currentEReaderKey.encodedCoseKey)))
+                        add(Tagged(Tagged.ENCODED_CBOR, Bstr(currentEReaderKey.encodedCoseKey.toByteArray())))
                         add(handoverToUse)
                     }
                     lastSessionTranscript = sessionTranscript

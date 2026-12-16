@@ -287,7 +287,7 @@ class MdocCredentialValidationTest {
             unprotectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to harness.dsKey.certChain.toDataItem())
         )
         // Corrupt signature bytes
-        val badSignatureBytes = coseSign1.signature.copyOf().apply { this[0] = (this[0] + 1).toByte() }
+        val badSignatureBytes = coseSign1.signature.toByteArray().copyOf().apply { this[0] = (this[0] + 1).toByte() }
         val badCoseSign1 = Cose.coseSign1Sign(
             signingKey = harness.dsKey,
             message = taggedMso,

@@ -1627,7 +1627,7 @@ private suspend fun readBoundedUtf8Text(
     maxBytes: Int,
 ): String? {
     val allBytes = when (val res = readBoundedBody(call, maxBytes)) {
-        is BoundedBodyResult.Ok -> res.bytes
+        is BoundedBodyResult.Ok -> res.bytes.toByteArray()
         is BoundedBodyResult.Error -> {
             val errCode = if (res.status == HttpStatusCode.PayloadTooLarge) {
                 "payload_too_large"

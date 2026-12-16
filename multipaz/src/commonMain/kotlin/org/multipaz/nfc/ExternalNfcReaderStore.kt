@@ -10,6 +10,7 @@ import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.Logger
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.time.Clock
 
 private const val TAG = "ExternalNfcReaderStore"
@@ -200,9 +201,9 @@ internal suspend fun ExternalNfcReaderStore.handleUsbDeviceAttached(
     val ccidInterfaces = deviceInfo.interfaces.filter {
         it.interfaceClass == CcidUsbTransport.USB_CLASS_CSCID
     }
-    val candidateNfcInterfaces = ccidInterfaces.filter {
-        !isDefinitelyNotNfc(it, deviceInfo.rawDescriptors)
-    }
+    val candidateNfcInterfaces = deviceInfo.rawDescriptors?.withUnsafeByteArray { rawDesc ->
+        ccidInterfaces.filter { !isDefinitelyNotNfc(it, rawDesc) }
+    } ?: ccidInterfaces.filter { !isDefinitelyNotNfc(it, null) }
     val targetInterfaces = when {
         candidateNfcInterfaces.isNotEmpty() -> candidateNfcInterfaces
         ccidInterfaces.isNotEmpty() -> ccidInterfaces

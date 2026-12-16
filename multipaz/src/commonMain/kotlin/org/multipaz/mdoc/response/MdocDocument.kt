@@ -88,7 +88,7 @@ class MdocDocument(
      * Convenience property for accessing the [MobileSecurityObject] from [issuerAuth].
      */
     val mso: MobileSecurityObject by lazy {
-        val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!).asTagged.asBstr
+        val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!.toByteArray()).asTagged.asBstr
         MobileSecurityObject.fromDataItem(Cbor.decode(encodedMobileSecurityObject))
     }
 
@@ -525,7 +525,7 @@ class MdocDocument(
             //
             val issuerNamespaceDigests = mutableMapOf<String, Map<String, ByteString>>()
             val issuerNamespaces = issuerSigned.getOrNull("nameSpaces")?.let {
-                val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!).asTagged.asBstr
+                val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!.toByteArray()).asTagged.asBstr
                 val mso = MobileSecurityObject.fromDataItem(Cbor.decode(encodedMobileSecurityObject))
                 for ((namespaceDataItemKey, namespaceDataItemValue) in it.asMap) {
                     val namespaceName = namespaceDataItemKey.asTstr

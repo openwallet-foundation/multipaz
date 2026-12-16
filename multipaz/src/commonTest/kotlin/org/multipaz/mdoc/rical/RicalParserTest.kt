@@ -204,7 +204,7 @@ DK+pCMrWxNz63+qbAFu4ant+3Vvr2A0CjUSj2wjgnOg=
         val origSign1 = CoseSign1.fromDataItem(Cbor.decode(encodedNonCrit))
         val critSign1 = Cose.coseSign1Sign(
             signingKey = providerSigner,
-            message = origSign1.payload!!,
+            message = origSign1.payload!!.toByteArray(),
             includeMessageInPayload = true,
             protectedHeaders = origSign1.protectedHeaders + mapOf(
                 CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },

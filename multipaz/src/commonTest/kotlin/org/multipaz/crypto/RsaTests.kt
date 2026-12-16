@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -47,7 +48,7 @@ class RsaTests {
         val eB64Url = "AQAB"
         val expectedThumbprintB64Url = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"
 
-        val pubKey = RsaPublicKey(nB64Url.fromBase64Url(), eB64Url.fromBase64Url())
+        val pubKey = RsaPublicKey(ByteString(nB64Url.fromBase64Url()), ByteString(eB64Url.fromBase64Url()))
         val thumbprint = pubKey.toJwkThumbprint(Algorithm.SHA256)
         assertEquals(expectedThumbprintB64Url, thumbprint.toByteArray().toBase64Url())
     }
@@ -89,11 +90,11 @@ class RsaTests {
             }
 
             // Negative test 2: tampered signature
-            val tamperedSignature = signature.signature.copyOf()
+            val tamperedSignature = signature.signature.toByteArray().copyOf()
             tamperedSignature[tamperedSignature.size - 1] =
                 (tamperedSignature[tamperedSignature.size - 1].toInt() xor 0x01).toByte()
             assertFailsWith<SignatureVerificationException> {
-                Crypto.checkSignature(pubKey, message, alg, RsaSignature(tamperedSignature))
+                Crypto.checkSignature(pubKey, message, alg, RsaSignature(ByteString(tamperedSignature)))
             }
 
             // Negative test 3: signature from another key

@@ -14,6 +14,8 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.buildByteString
 import kotlinx.io.bytestring.toNSData
 import platform.Foundation.NSData
 import platform.Foundation.NSUUID
@@ -208,7 +210,10 @@ actual object Crypto {
             else -> throw IllegalArgumentException("Unsupported digest algorithm $digestAlgorithm")
         }
         val raw = when (publicKey) {
-            is EcPublicKeyDoubleCoordinate -> publicKey.x + publicKey.y
+            is EcPublicKeyDoubleCoordinate -> buildByteString(publicKey.x.size + publicKey.y.size) {
+                append(publicKey.x)
+                append(publicKey.y)
+            }
             is EcPublicKeyOkp -> publicKey.x
         }
         if (!SwiftBridge.ecVerifySignature(
@@ -216,7 +221,7 @@ actual object Crypto {
             raw.toNSData(),
             digestName,
             message.toNSData(),
-            (signature.r + signature.s).toNSData()
+            signature.toCoseEncoded().toNSData()
         )) {
             throw SignatureVerificationException("Signature verification failed")
         }
@@ -313,11 +318,11 @@ actual object Crypto {
         val privKeyBytes = (ret[0] as NSData).toByteArray()
         val pubKeyBytes = (ret[1] as NSData).toByteArray()
         return if (curve == EcCurve.X25519) {
-            EcPrivateKeyOkp(curve, privKeyBytes, pubKeyBytes)
+            EcPrivateKeyOkp(curve, privKeyBytes, ByteString(pubKeyBytes))
         } else {
             val x = pubKeyBytes.sliceArray(IntRange(0, pubKeyBytes.size / 2 - 1))
             val y = pubKeyBytes.sliceArray(IntRange(pubKeyBytes.size / 2, pubKeyBytes.size - 1))
-            EcPrivateKeyDoubleCoordinate(curve, privKeyBytes, x, y)
+            EcPrivateKeyDoubleCoordinate(curve, privKeyBytes, ByteString(x), ByteString(y))
         }
     }
 
@@ -415,7 +420,7 @@ actual object Crypto {
 
         val r = rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1))
         val s = rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
-        return EcSignature(r, s)
+        return EcSignature(ByteString(r), ByteString(s))
     }
 
     actual suspend fun sign(
@@ -437,7 +442,7 @@ actual object Crypto {
             algName,
             message.toNSData()
         )?.toByteArray() ?: throw IllegalStateException("RSA signing failed")
-        return RsaSignature(signature)
+        return RsaSignature(ByteString(signature))
     }
 
     actual suspend fun sign(
@@ -481,7 +486,7 @@ actual object Crypto {
                 context.toNSData()
             )
         }?.toByteArray() ?: throw IllegalStateException("ML-DSA signing failed (requires iOS 26+)")
-        return MlDsaSignature(sig)
+        return MlDsaSignature(ByteString(sig))
     }
 
     actual suspend fun sign(
@@ -508,7 +513,7 @@ actual object Crypto {
         val ciphertext = (ret[1] as NSData).toByteArray()
         val sharedSecret = SecureByteString(secret)
         secret.secureZero()
-        return KemResult(sharedSecret = sharedSecret, ciphertext = ciphertext)
+        return KemResult(sharedSecret = sharedSecret, ciphertext = ByteString(ciphertext))
     }
 
     actual suspend fun kemDecapsulate(
@@ -580,11 +585,11 @@ actual object Crypto {
         )?.toByteArray()
             ?: throw IllegalArgumentException("Invalid scalar for ${curve.name}")
         return when (curve) {
-            EcCurve.X25519 -> EcPrivateKeyOkp(curve, scalar.copyOf(), pubKeyBytes)
+            EcCurve.X25519 -> EcPrivateKeyOkp(curve, scalar.copyOf(), ByteString(pubKeyBytes))
             else -> {
                 val x = pubKeyBytes.sliceArray(IntRange(0, pubKeyBytes.size / 2 - 1))
                 val y = pubKeyBytes.sliceArray(IntRange(pubKeyBytes.size / 2, pubKeyBytes.size - 1))
-                EcPrivateKeyDoubleCoordinate(curve, scalar.copyOf(), x, y)
+                EcPrivateKeyDoubleCoordinate(curve, scalar.copyOf(), ByteString(x), ByteString(y))
             }
         }
     }
@@ -606,7 +611,10 @@ actual object Crypto {
         }
         validateEcPublicKey(otherKey)
         val otherKeyRaw = when (otherKey) {
-            is EcPublicKeyDoubleCoordinate -> otherKey.x + otherKey.y
+            is EcPublicKeyDoubleCoordinate -> buildByteString(otherKey.x.size + otherKey.y.size) {
+                append(otherKey.x)
+                append(otherKey.y)
+            }
             is EcPublicKeyOkp -> otherKey.x
         }
         val secret = SwiftBridge.ecKeyAgreement(
@@ -635,7 +643,7 @@ actual object Crypto {
         val pubKeyBytes = (ret[1] as NSData).toByteArray()
         val x = pubKeyBytes.sliceArray(IntRange(0, pubKeyBytes.size/2 - 1))
         val y = pubKeyBytes.sliceArray(IntRange(pubKeyBytes.size/2, pubKeyBytes.size - 1))
-        val pubKey = EcPublicKeyDoubleCoordinate(EcCurve.P256, x, y)
+        val pubKey = EcPublicKeyDoubleCoordinate(EcCurve.P256, ByteString(x), ByteString(y))
         return Pair(keyBlob, pubKey)
     }
 
@@ -651,7 +659,7 @@ actual object Crypto {
         )?.toByteArray() ?: throw KeyLockedException("Unable to unlock key")
         val r = rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1))
         val s = rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
-        return EcSignature(r, s)
+        return EcSignature(ByteString(r), ByteString(s))
     }
 
     internal fun secureEnclaveEcKeyAgreement(
@@ -664,7 +672,10 @@ actual object Crypto {
         }
         validateEcPublicKey(otherKey)
         val otherKeyRaw = when (otherKey) {
-            is EcPublicKeyDoubleCoordinate -> otherKey.x + otherKey.y
+            is EcPublicKeyDoubleCoordinate -> buildByteString(otherKey.x.size + otherKey.y.size) {
+                append(otherKey.x)
+                append(otherKey.y)
+            }
             is EcPublicKeyOkp -> otherKey.x
         }
         val raw = SwiftBridge.secureEnclaveEcKeyAgreement(
@@ -749,7 +760,7 @@ actual object Crypto {
                 authContext
             )
         }?.toByteArray() ?: throw KeyLockedException("Unable to unlock key")
-        return MlDsaSignature(signature)
+        return MlDsaSignature(ByteString(signature))
     }
 
     internal fun secureEnclaveCreateMlKemPrivateKey(

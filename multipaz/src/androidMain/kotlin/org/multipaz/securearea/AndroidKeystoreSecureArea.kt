@@ -16,6 +16,7 @@
 package org.multipaz.securearea
 
 import kotlinx.coroutines.CancellationException
+import org.multipaz.util.wrapAsByteStringUnsafe
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.pm.FeatureInfo
@@ -596,9 +597,9 @@ class AndroidKeystoreSecureArea private constructor(
                     if (algorithm.curve != null) {
                         signatureFromDer(algorithm.curve!!, signatureBytes)
                     } else if (algorithm.isMlDsa) {
-                        MlDsaSignature(signatureBytes)
+                        MlDsaSignature(signatureBytes.wrapAsByteStringUnsafe())
                     } else {
-                        RsaSignature(signatureBytes)
+                        RsaSignature(signatureBytes.wrapAsByteStringUnsafe())
                     }
                 } catch (e: SignatureException) {
                     throw IllegalStateException(e.message, e)
@@ -614,9 +615,9 @@ class AndroidKeystoreSecureArea private constructor(
             if (algorithm.curve != null) {
                 signatureFromDer(algorithm.curve!!, signatureBytes)
             } else if (algorithm.isMlDsa) {
-                MlDsaSignature(signatureBytes)
+                MlDsaSignature(signatureBytes.wrapAsByteStringUnsafe())
             } else {
-                RsaSignature(signatureBytes)
+                RsaSignature(signatureBytes.wrapAsByteStringUnsafe())
             }
         } catch (e: UserNotAuthenticatedException) {
             throw KeyLockedException("User not authenticated", e)
@@ -1413,8 +1414,8 @@ class AndroidKeystoreSecureArea private constructor(
                     "Expected raw ${keySize * 2}-byte Ed25519 signature, got ${derEncodedSignature.size}"
                 }
                 return EcSignature(
-                    r = derEncodedSignature.copyOfRange(0, keySize),
-                    s = derEncodedSignature.copyOfRange(keySize, keySize * 2)
+                    r = ByteString(derEncodedSignature, 0, keySize),
+                    s = ByteString(derEncodedSignature, keySize, keySize * 2)
                 )
             }
 
@@ -1433,7 +1434,7 @@ class AndroidKeystoreSecureArea private constructor(
             check(rPadded.size == keySize)
             check(sPadded.size == keySize)
 
-            return EcSignature(rPadded, sPadded)
+            return EcSignature(rPadded.wrapAsByteStringUnsafe(), sPadded.wrapAsByteStringUnsafe())
         }
 
         private fun getFeatureVersionKeystore(appContext: Context, useStrongbox: Boolean): Int {

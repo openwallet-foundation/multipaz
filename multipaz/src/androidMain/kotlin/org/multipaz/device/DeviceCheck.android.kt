@@ -44,7 +44,7 @@ actual object DeviceCheck {
         )
         return DeviceAssertion(
             assertionData = ByteString(assertionData),
-            platformAssertion = ByteString(signature.toCoseEncoded())
+            platformAssertion = signature.toCoseEncoded()
         )
     }
 }

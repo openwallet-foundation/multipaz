@@ -143,7 +143,7 @@ data class DeviceAttestationIos(
         }
 
         val publicKeyBytes =
-            (x5c.first().ecPublicKey as EcPublicKeyDoubleCoordinate).asUncompressedPointEncoding
+            (x5c.first().ecPublicKey as EcPublicKeyDoubleCoordinate).asUncompressedPointEncoding.toByteArray()
         val expectedKeyIdentifier = ByteString(Crypto.digest(Algorithm.SHA256, publicKeyBytes))
         if (auth.keyIdentifier != expectedKeyIdentifier) {
             throw DeviceAttestationException("Key identifier mismatch")
@@ -159,7 +159,7 @@ data class DeviceAttestationIos(
         }
         val authData = authenticatorDataItem.value
 
-        val signature = EcSignature.fromDerEncoded(EcCurve.P256.bitSize, signatureItem.value)
+        val signature = EcSignature.fromDerEncoded(EcCurve.P256.bitSize, ByteString(signatureItem.value))
 
         val attestationDict = Cbor.decode(blob.toByteArray())
         val attestationData = attestationDict["authData"].asBstr

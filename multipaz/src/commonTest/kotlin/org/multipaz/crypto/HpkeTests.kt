@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Hpke.serialize
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.fromHex
@@ -25,13 +26,13 @@ class HpkeTests {
                 return EcPrivateKeyOkp(
                     curve = curve,
                     d = encodedPriv,
-                    x = encodedPub,
+                    x = ByteString(encodedPub),
                 )
             }
             else -> {
                 val pub = EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(
                     curve = curve,
-                    encoded = encodedPub
+                    encoded = ByteString(encodedPub)
                 )
                 return EcPrivateKeyDoubleCoordinate(
                     curve = curve,

@@ -138,8 +138,8 @@ class JsonWebEncryptionTests {
         val bobEphemeralKey = EcPrivateKeyDoubleCoordinate(
             curve = EcCurve.P256,
             d = "VEmDZpDXXK8p8N0Cndsxs924q6nS1RXFASRl6BfUqdw".fromBase64Url(),
-            x = "weNJy2HscCSM6AEDTDg04biOvhFhyyWvOHQfeF_PxMQ".fromBase64Url(),
-            y = "e8lnCO-AlStT-NJVX-crhB7QRYhiix03illJOVAOyck".fromBase64Url()
+            x = ByteString("weNJy2HscCSM6AEDTDg04biOvhFhyyWvOHQfeF_PxMQ".fromBase64Url()),
+            y = ByteString("e8lnCO-AlStT-NJVX-crhB7QRYhiix03illJOVAOyck".fromBase64Url())
         )
         val protectedHeader = Json.decodeFromString(JsonObject.serializer(),
             """
@@ -778,7 +778,7 @@ class JsonWebEncryptionTests {
         val ed25519PublicKey: EcPublicKey = if (EcCurve.ED25519 in Crypto.supportedCurves) {
             Crypto.createEcPrivateKey(EcCurve.ED25519).publicKey
         } else {
-            EcPublicKeyOkp(EcCurve.ED25519, ByteArray(32) { 1 })
+            EcPublicKeyOkp(EcCurve.ED25519, ByteString(ByteArray(32) { 1 }))
         }
         assertFailsWith<IllegalArgumentException> {
             JsonWebEncryption.encrypt(

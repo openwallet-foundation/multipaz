@@ -1,5 +1,7 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
+
 /**
  * Result of a Key Encapsulation Mechanism (KEM) encapsulation operation.
  *
@@ -8,7 +10,7 @@ package org.multipaz.crypto
  */
 class KemResult(
     val sharedSecret: SecureByteString,
-    val ciphertext: ByteArray
+    val ciphertext: ByteString
 ) : AutoCloseable {
 
     override fun close() {
@@ -29,12 +31,12 @@ class KemResult(
         other as KemResult
 
         return sharedSecret == other.sharedSecret &&
-                ciphertext.contentEquals(other.ciphertext)
+            ciphertext == other.ciphertext
     }
 
     override fun hashCode(): Int {
         var result = sharedSecret.hashCode()
-        result = 31 * result + ciphertext.contentHashCode()
+        result = 31 * result + ciphertext.hashCode()
         return result
     }
 

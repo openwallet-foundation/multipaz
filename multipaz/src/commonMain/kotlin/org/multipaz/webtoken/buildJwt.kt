@@ -8,6 +8,7 @@ import kotlinx.serialization.json.put
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -40,7 +41,9 @@ suspend fun buildJwt(
     val payload = buildPayload(creationTime, expiresIn, builderAction)
 
     val message = "$head.$payload"
-    val signature = key.sign(message.encodeToByteArray()).toCoseEncoded().toBase64Url()
+    val signature = key.sign(message.encodeToByteArray()).toCoseEncoded().withUnsafeByteArray {
+        it.toBase64Url()
+    }
 
     return "$message.$signature"
 }
@@ -78,7 +81,7 @@ suspend fun buildMultisignedJwt(
         val signature = key.sign(message.encodeToByteArray())
         buildJsonObject {
             put("protected", head)
-            put("signature", signature.toCoseEncoded().toBase64Url())
+            put("signature", signature.toCoseEncoded().withUnsafeByteArray { it.toBase64Url() })
         }
     }
 

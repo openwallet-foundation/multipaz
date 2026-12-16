@@ -216,7 +216,7 @@ data class X509Cert(
                 EcCurve.BRAINPOOLP320R1,
                 EcCurve.BRAINPOOLP384R1,
                 EcCurve.BRAINPOOLP512R1 -> {
-                    EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, keyMaterial)
+                    EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, ByteString(keyMaterial))
                 }
                 EcCurve.ED25519,
                 EcCurve.X25519,
@@ -226,7 +226,7 @@ data class X509Cert(
                     require(keyMaterial.size == expectedSize) {
                         "Expected $expectedSize-byte public key for $curve, got ${keyMaterial.size}"
                     }
-                    EcPublicKeyOkp(curve, keyMaterial)
+                    EcPublicKeyOkp(curve, ByteString(keyMaterial))
                 }
             }
         }
@@ -549,10 +549,10 @@ data class X509Cert(
 
             val (algorithmSeq, subjectPublicKey) = when (publicKey) {
                 is EcPublicKeyDoubleCoordinate -> {
-                    Pair(publicKey.curve.getCurveAlgorithmSeq(), publicKey.asUncompressedPointEncoding)
+                    Pair(publicKey.curve.getCurveAlgorithmSeq(), publicKey.asUncompressedPointEncoding.toByteArray())
                 }
                 is EcPublicKeyOkp -> {
-                    Pair(publicKey.curve.getCurveAlgorithmSeq(), publicKey.x)
+                    Pair(publicKey.curve.getCurveAlgorithmSeq(), publicKey.x.toByteArray())
                 }
                 is RsaPublicKey -> {
                     Pair(

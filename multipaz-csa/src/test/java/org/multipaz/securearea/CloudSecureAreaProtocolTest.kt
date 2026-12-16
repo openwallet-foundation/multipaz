@@ -372,7 +372,7 @@ class CloudSecureAreaProtocolTest {
             assertTrue(leafCert.publicKey is MlKemPublicKey)
 
             val kemResult = Crypto.kemEncapsulate(leafCert.publicKey as MlKemPublicKey)
-            val sharedSecret = client.kemDecapsulate(keyHandle, kemResult.ciphertext)
+            val sharedSecret = client.kemDecapsulate(keyHandle, kemResult.ciphertext.toByteArray())
             assertArrayEquals(kemResult.sharedSecret.encoded, sharedSecret.toByteArray())
             kemResult.close()
         }
@@ -394,40 +394,40 @@ class CloudSecureAreaProtocolTest {
 
             // Wrong passphrase
             try {
-                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "wrongPassphrase")
+                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "wrongPassphrase")
                 fail("Expected CloudWrongPassphraseException")
             } catch (_: CloudWrongPassphraseException) {
                 // Expected
             }
 
             // Correct passphrase
-            val sharedSecret = client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "correctPassphrase")
+            val sharedSecret = client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "correctPassphrase")
             assertArrayEquals(kemResult.sharedSecret.encoded, sharedSecret.toByteArray())
             kemResult.close()
 
             // Test lockout: 3 failed attempts (advance past previous 1-minute window first)
             serverTime = Instant.fromEpochMilliseconds(100_000)
             try {
-                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "wrong1")
+                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "wrong1")
                 fail("Expected CloudWrongPassphraseException")
             } catch (_: CloudWrongPassphraseException) {}
 
             serverTime = Instant.fromEpochMilliseconds(101_000)
             try {
-                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "wrong2")
+                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "wrong2")
                 fail("Expected CloudWrongPassphraseException")
             } catch (_: CloudWrongPassphraseException) {}
 
             serverTime = Instant.fromEpochMilliseconds(102_000)
             try {
-                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "wrong3")
+                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "wrong3")
                 fail("Expected CloudWrongPassphraseException")
             } catch (_: CloudWrongPassphraseException) {}
 
             // 4th attempt should be locked out even with correct passphrase
             serverTime = Instant.fromEpochMilliseconds(103_000)
             try {
-                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "correctPassphrase")
+                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "correctPassphrase")
                 fail("Expected CloudTooManyPassphraseAttemptsException")
             } catch (e: CloudTooManyPassphraseAttemptsException) {
                 assertTrue(e.waitDuration > Duration.ZERO)

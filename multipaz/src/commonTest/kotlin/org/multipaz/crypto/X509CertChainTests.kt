@@ -885,7 +885,7 @@ class X509CertChainTests {
                         listOf(
                             modifiedTbsSeq,
                             outerSeq.elements[1],
-                            ASN1BitString(0, validEs256Sig),
+                            ASN1BitString(0, validEs256Sig.toByteArray()),
                         )
                     )
                 )
@@ -1175,7 +1175,7 @@ private suspend fun resignCertWithDuplicateExtension(
     val newTbsSeq = ASN1Sequence(newTbsElements)
     val sigBytes = signingKey.sign(ASN1.encode(newTbsSeq)).toDerEncoded()
     return X509Cert(
-        ByteString(ASN1.encode(ASN1Sequence(listOf(newTbsSeq, sigAlgSeq, ASN1BitString(0, sigBytes)))))
+        ByteString(ASN1.encode(ASN1Sequence(listOf(newTbsSeq, sigAlgSeq, ASN1BitString(0, sigBytes.toByteArray())))))
     )
 }
 

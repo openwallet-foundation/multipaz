@@ -20,6 +20,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.X509SignedBuilder.Companion.getCurveAlgorithmSeq
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -60,7 +61,7 @@ sealed class EcPublicKey(
         }
         val subjectPublicKeyInfoSeq = ASN1Sequence(listOf(
             curve.getCurveAlgorithmSeq(),
-            ASN1BitString(0, subjectPublicKey)
+            ASN1BitString(0, subjectPublicKey.toByteArray())
         ))
         val sb = StringBuilder()
         sb.append("-----BEGIN PUBLIC KEY-----\n")
@@ -139,7 +140,7 @@ sealed class EcPublicKey(
                 EcCurve.BRAINPOOLP320R1,
                 EcCurve.BRAINPOOLP384R1,
                 EcCurve.BRAINPOOLP512R1 -> {
-                    EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, keyMaterial)
+                    EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, ByteString(keyMaterial))
                 }
                 EcCurve.ED25519,
                 EcCurve.X25519,
@@ -149,7 +150,7 @@ sealed class EcPublicKey(
                     require(keyMaterial.size == expectedSize) {
                         "Expected $expectedSize-byte public key for $curve, got ${keyMaterial.size}"
                     }
-                    EcPublicKeyOkp(curve, keyMaterial)
+                    EcPublicKeyOkp(curve, ByteString(keyMaterial))
                 }
             }
         }
@@ -197,7 +198,7 @@ sealed class EcPublicKey(
                             "Expected bstr or bool for EC2 COSE_Key y (-3), got $yItem"
                         )
                     }
-                    EcPublicKeyDoubleCoordinate(curve, x, y)
+                    EcPublicKeyDoubleCoordinate(curve, ByteString(x), ByteString(y))
                 }
 
                 Cose.COSE_KEY_TYPE_OKP.toDataItem() -> {
@@ -214,7 +215,7 @@ sealed class EcPublicKey(
                     require(x.size == expectedSize) {
                         "Expected $expectedSize-byte x coordinate for $curve, got ${x.size}"
                     }
-                    EcPublicKeyOkp(curve, x)
+                    EcPublicKeyOkp(curve, ByteString(x))
                 }
 
                 else -> {
@@ -253,7 +254,7 @@ sealed class EcPublicKey(
                     require(x.size == expectedSize) {
                         "Expected $expectedSize-byte x coordinate for $curve, got ${x.size}"
                     }
-                    EcPublicKeyOkp(curve, x)
+                    EcPublicKeyOkp(curve, x.wrapAsByteStringUnsafe())
                 }
                 "EC" -> {
                     requireDoubleCoordinateCurve(curve)
@@ -263,7 +264,7 @@ sealed class EcPublicKey(
                     }
                     val y = yElement.content.fromBase64Url()
                     EcPointDecompression.checkPointOnCurve(curve, x, y)
-                    EcPublicKeyDoubleCoordinate(curve, x, y)
+                    EcPublicKeyDoubleCoordinate(curve, x.wrapAsByteStringUnsafe(), y.wrapAsByteStringUnsafe())
                 }
                 else -> throw IllegalArgumentException("Unsupported key type $kty")
             }

@@ -13,6 +13,8 @@ import kotlinx.io.bytestring.ByteString
 import org.multipaz.storage.base.BaseStorage
 import org.multipaz.storage.base.BaseStorageTable
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.js.ExperimentalWasmJsInterop
@@ -178,7 +180,7 @@ private class WebStorageTable(
         if (result.e != 0.0 && result.e < storage.clock.now().epochSeconds) {
             return null
         }
-        return ByteString(result.d.toByteArray())
+        return result.d.toByteArray().wrapAsByteStringUnsafe()
     }
 
     override suspend fun insert(
@@ -215,14 +217,16 @@ private class WebStorageTable(
                     }
                 }
 
-                val record = createRecord(
-                    spec.name.toJsString(),
-                    p.toJsString(),
-                    newKey.toJsString(),
-                    data.toByteArray().toUint8Array(),
-                    if (spec.supportExpiration && expiration != Instant.DISTANT_FUTURE) expiration.epochSeconds.toDouble() else 0.0
-                )
-                storage.awaitRequest<JsAny>(store.add(record))
+                data.withUnsafeByteArray { dataBytes ->
+                    val record = createRecord(
+                        spec.name.toJsString(),
+                        p.toJsString(),
+                        newKey.toJsString(),
+                        dataBytes.toUint8Array(),
+                        if (spec.supportExpiration && expiration != Instant.DISTANT_FUTURE) expiration.epochSeconds.toDouble() else 0.0
+                    )
+                    storage.awaitRequest<JsAny>(store.add(record))
+                }
                 done = true
             } catch (e: Throwable) {
                 if (key != null) throw e
@@ -253,18 +257,20 @@ private class WebStorageTable(
             throw NoRecordStorageException("Record expired")
         }
 
-        val record = createRecord(
-            spec.name.toJsString(),
-            p.toJsString(),
-            key.toJsString(),
-            data.toByteArray().toUint8Array(),
-            if (expiration != null) {
-                if (expiration != Instant.DISTANT_FUTURE) expiration.epochSeconds.toDouble() else 0.0
-            } else {
-                existing.e
-            }
-        )
-        storage.awaitRequest<JsAny>(store.put(record))
+        data.withUnsafeByteArray { dataBytes ->
+            val record = createRecord(
+                spec.name.toJsString(),
+                p.toJsString(),
+                key.toJsString(),
+                dataBytes.toUint8Array(),
+                if (expiration != null) {
+                    if (expiration != Instant.DISTANT_FUTURE) expiration.epochSeconds.toDouble() else 0.0
+                } else {
+                    existing.e
+                }
+            )
+            storage.awaitRequest<JsAny>(store.put(record))
+        }
     }
 
     override suspend fun delete(key: String, partitionId: String?): Boolean {
@@ -410,7 +416,7 @@ private class WebStorageTable(
                     val cursor = res.unsafeCast<IDBCursor>()
                     val record = getCursorValue(cursor)
                     if (record.e == 0.0 || record.e >= now) {
-                        list.add(Pair(record.i, ByteString(record.d.toByteArray())))
+                        list.add(Pair(record.i, record.d.toByteArray().wrapAsByteStringUnsafe()))
                     }
                     callCursorContinue(cursor)
                 } else {

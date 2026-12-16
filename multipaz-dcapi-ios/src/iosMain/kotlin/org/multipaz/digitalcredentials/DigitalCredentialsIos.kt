@@ -22,9 +22,7 @@ import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
 import org.multipaz.util.Logger
-import org.multipaz.util.toByteArray
 import org.multipaz.util.toKotlinError
-import org.multipaz.util.toNSData
 import platform.Foundation.NSData
 import platform.Foundation.NSError
 import kotlin.coroutines.resume
@@ -272,14 +270,14 @@ private suspend fun updateOsCredentialManagerUnlocked(
             continue
         }
         val registeredReaderAkis = (reg.supportedAuthorityKeyIdentifiers() as List<NSData>)
-            .map { ByteString(it.toByteArray()) }
+            .map { it.toByteString() }
             .toSet()
         if (registeredReaderAkis != wanted.readerAkis.toSet()) {
             registrationsToAdd.add(wanted)
             continue
         }
         val registeredIssuerAkis = (reg.supportedIssuerAuthorityKeyIdentifiers() as List<NSData>)
-            .map { ByteString(it.toByteArray()) }
+            .map { it.toByteString() }
             .toSet()
         if (registeredIssuerAkis != wanted.issuerAkis.toSet()) {
             registrationsToAdd.add(wanted)
