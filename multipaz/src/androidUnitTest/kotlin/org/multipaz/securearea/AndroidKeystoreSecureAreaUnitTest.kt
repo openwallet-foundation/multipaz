@@ -422,8 +422,8 @@ class AndroidKeystoreSecureAreaUnitTest {
             )
         )
         val parsedP384 = AndroidKeystoreSecureArea.signatureFromDer(EcCurve.P384, derP384)
-        assertContentEquals(rUnsigned48, parsedP384.r)
-        assertContentEquals(byteArrayOf(0x00) + sShort47, parsedP384.s)
+        assertContentEquals(rUnsigned48, parsedP384.r.toByteArray())
+        assertContentEquals(byteArrayOf(0x00) + sShort47, parsedP384.s.toByteArray())
 
         // P-521 (66 bytes): 66-byte INTEGER starting with 0x01, and 64-byte short INTEGER
         val rP521 = ByteArray(66) { idx -> (idx + 1).toByte() }
@@ -439,8 +439,8 @@ class AndroidKeystoreSecureAreaUnitTest {
             )
         )
         val parsedP521 = AndroidKeystoreSecureArea.signatureFromDer(EcCurve.P521, derP521)
-        assertContentEquals(rP521, parsedP521.r)
-        assertContentEquals(byteArrayOf(0x00, 0x00) + sP521Short64, parsedP521.s)
+        assertContentEquals(rP521, parsedP521.r.toByteArray())
+        assertContentEquals(byteArrayOf(0x00, 0x00) + sP521Short64, parsedP521.s.toByteArray())
 
         // P-521 (66 bytes): 66-byte DER INTEGER with leading 0x00 sign byte for a 65-byte unsigned value
         val sUnsigned65 = ByteArray(65) { idx -> (idx + 3).toByte() }
@@ -455,8 +455,8 @@ class AndroidKeystoreSecureAreaUnitTest {
         )
         val parsedP521WithSignZero =
             AndroidKeystoreSecureArea.signatureFromDer(EcCurve.P521, derP521WithSignZero)
-        assertContentEquals(rP521, parsedP521WithSignZero.r)
-        assertContentEquals(byteArrayOf(0x00) + sUnsigned65, parsedP521WithSignZero.s)
+        assertContentEquals(rP521, parsedP521WithSignZero.r.toByteArray())
+        assertContentEquals(byteArrayOf(0x00) + sUnsigned65, parsedP521WithSignZero.s.toByteArray())
     }
 
     @Test

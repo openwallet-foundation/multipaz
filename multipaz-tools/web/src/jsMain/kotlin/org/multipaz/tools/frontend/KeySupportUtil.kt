@@ -407,12 +407,12 @@ internal suspend fun parsePrivateKeyFromPemWithPublicKey(
             EcCurve.BRAINPOOLP320R1,
             EcCurve.BRAINPOOLP384R1,
             EcCurve.BRAINPOOLP512R1 ->
-                EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, pubKeyBytes)
+                EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, ByteString(pubKeyBytes))
             EcCurve.ED25519,
             EcCurve.X25519,
             EcCurve.ED448,
             EcCurve.X448 ->
-                EcPublicKeyOkp(curve, pubKeyBytes)
+                EcPublicKeyOkp(curve, ByteString(pubKeyBytes))
         }
         return verifyParsedPrivateKey(EcPrivateKey.fromPem(privateBlock, pubKey), null, requireSigning)
     }

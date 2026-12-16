@@ -670,7 +670,7 @@ object Hpke {
         }
     }
 
-    internal data class HpkeContext(
+    internal class HpkeContext(
         val cipherSuite: CipherSuite,
         val key: SecretKey,
         val baseNonce: ByteArray,
@@ -1145,7 +1145,7 @@ object Hpke {
             sharedSecretBytes.secureZero()
         }
         return Encrypter(
-            encapsulatedKey = ByteString(kemResult.ciphertext),
+            encapsulatedKey = kemResult.ciphertext,
             hpkeContext = context
         )
     }
@@ -1155,11 +1155,11 @@ object Hpke {
             EcCurve.X448,
             EcCurve.X25519 -> {
                 this as EcPublicKeyOkp
-                x
+                x.toByteArray()
             }
             else -> {
                 this as EcPublicKeyDoubleCoordinate
-                asUncompressedPointEncoding
+                asUncompressedPointEncoding.toByteArray()
             }
         }
     }
@@ -1171,10 +1171,10 @@ object Hpke {
         return when (curve) {
             EcCurve.X448,
             EcCurve.X25519 -> {
-                EcPublicKeyOkp(curve = curve, x = encoded)
+                EcPublicKeyOkp(curve = curve, x = ByteString(encoded))
             }
             else -> {
-                EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, encoded)
+                EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, ByteString(encoded))
             }
         }
     }

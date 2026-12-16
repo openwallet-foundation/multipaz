@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.Logger
+import org.multipaz.util.wrapAsByteStringUnsafe
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -169,7 +171,7 @@ internal object JvmUsbEnumerator {
         val manufacturerName: String?,
         val productName: String?,
         val interfaces: List<UsbInterfaceInfo>,
-        val rawDescriptors: ByteArray?,
+        val rawDescriptors: ByteString?,
     )
 
     private val cacheLock = Any()
@@ -261,7 +263,7 @@ internal object JvmUsbEnumerator {
                         manufacturerName = manufacturer,
                         productName = product,
                         interfaces = interfaces,
-                        rawDescriptors = activeRawDescriptors
+                        rawDescriptors = activeRawDescriptors?.wrapAsByteStringUnsafe()
                     )
                 )
             )
@@ -338,7 +340,7 @@ internal object JvmUsbEnumerator {
                         val manufacturer = readUsbString(libusb, handle, iManufacturer)
                         val product = readUsbString(libusb, handle, iProduct)
                         val configBytes = readActiveConfigurationDescriptor(libusb, handle)
-                        val rawDescriptors = if (configBytes != null) devDesc + configBytes else null
+                        val rawDescriptors = if (configBytes != null) (devDesc + configBytes).wrapAsByteStringUnsafe() else null
                         val interfaces = if (configBytes != null) {
                             CcidUsbTransport.parseUsbInterfaces(configBytes) { _, iIface ->
                                 readUsbString(libusb, handle, iIface.toByte())
@@ -769,7 +771,7 @@ internal class JvmCcidUsbTransport(
                 } else {
                     null
                 }
-                val rawDesc = sysfsSnapshot?.deviceInfo?.rawDescriptors ?: run {
+                val rawDesc = sysfsSnapshot?.deviceInfo?.rawDescriptors?.toByteArray() ?: run {
                     val cfg = JvmUsbEnumerator.readActiveConfigurationDescriptor(libusb, handle)
                     if (cfg != null && devDescBytes != null) devDescBytes + cfg else cfg
                 }

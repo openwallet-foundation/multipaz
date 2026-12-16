@@ -752,9 +752,9 @@ class MpzPassTest {
         // Modify the payload bytes inside the COSE_Sign1 structure
         val tagged = signedDataItem.asArray[1] as Tagged
         val cose = CoseSign1.fromDataItem(tagged.taggedItem)
-        val tamperedPayload = cose.payload!!.copyOf()
+        val tamperedPayload = cose.payload!!.toByteArray()
         tamperedPayload[tamperedPayload.size - 1] = (tamperedPayload[tamperedPayload.size - 1] xor 0xFF.toByte())
-        val tamperedCose = cose.copy(payload = tamperedPayload)
+        val tamperedCose = cose.copy(payload = ByteString(tamperedPayload))
         val tamperedDataItem = buildCborArray {
             add("MpzPass")
             add(Tagged(Tagged.COSE_SIGN1, tamperedCose.toDataItem()))
@@ -1652,14 +1652,14 @@ class MpzPassTest {
 
         // Invalid credential inside a validly signed v3 update preserves v2 document and credentials
         val origMdoc = basePass.isoMdoc.single()
-        val badSig = origMdoc.issuerAuth.signature.copyOf().also {
+        val badSig = origMdoc.issuerAuth.signature.toByteArray().also {
             it[0] = (it[0].toInt() xor 0xff).toByte()
         }
         val badV3 = MpzPass.fromDataItem(
             basePass.copy(
                 version = 3,
                 name = "Broken Update",
-                isoMdoc = listOf(origMdoc.copy(issuerAuth = origMdoc.issuerAuth.copy(signature = badSig)))
+                isoMdoc = listOf(origMdoc.copy(issuerAuth = origMdoc.issuerAuth.copy(signature = ByteString(badSig))))
             ).toDataItem(
                 signingKey = AsymmetricKey.anonymous(leafKey2),
                 issuerCertificateChain = chain2
@@ -1687,7 +1687,7 @@ class MpzPassTest {
         val origCose = CoseSign1.fromDataItem(signedDataItem[1].asTagged)
         val critCose = Cose.coseSign1Sign(
             signingKey = AsymmetricKey.anonymous(leafKey1),
-            message = origCose.payload!!,
+            message = origCose.payload!!.toByteArray(),
             includeMessageInPayload = true,
             protectedHeaders = origCose.protectedHeaders + mapOf(
                 CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },

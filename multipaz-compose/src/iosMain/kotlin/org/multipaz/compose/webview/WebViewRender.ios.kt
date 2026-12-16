@@ -16,12 +16,10 @@ import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
 import org.multipaz.util.Logger
+import org.multipaz.util.toNSData
 import org.multipaz.multipaz_compose.generated.resources.Res
-import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCSignatureOverride
-import kotlinx.cinterop.allocArrayOf
-import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.readValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,13 +27,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.toNSData
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import platform.CoreGraphics.CGRectZero
-import platform.Foundation.NSData
 import platform.Foundation.NSError
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLResponse
-import platform.Foundation.create
 import platform.UIKit.UIApplication
 import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
@@ -303,11 +300,4 @@ class ScriptHandler(
     ) {
         contentHeight.intValue = (didReceiveScriptMessage.body as Double).toInt()
     }
-}
-
-private fun ByteString.toNSData(): NSData = toByteArray().toNSData()
-
-@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-private fun ByteArray.toNSData(): NSData = memScoped {
-    NSData.create(bytes = allocArrayOf(this@toNSData), length = size.toULong())
 }

@@ -1,22 +1,21 @@
 package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
-import kotlinx.io.bytestring.ByteStringBuilder
-import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.multipaz.util.toBase64Url
-import kotlin.io.encoding.Base64
+import org.multipaz.util.withUnsafeByteArray
 
 /**
  * EC Public Key with two coordinates.
@@ -26,8 +25,8 @@ import kotlin.io.encoding.Base64
  */
 data class EcPublicKeyDoubleCoordinate(
     override val curve: EcCurve,
-    val x: ByteArray,
-    val y: ByteArray
+    val x: ByteString,
+    val y: ByteString
 ) : EcPublicKey(curve) {
 
     override fun toCoseKey(additionalLabels: Map<CoseLabel, DataItem>): CoseKey =
@@ -35,8 +34,8 @@ data class EcPublicKeyDoubleCoordinate(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_EC2.toDataItem()),
                 Pair(Cose.COSE_KEY_PARAM_CRV.toCoseLabel, curve.coseCurveIdentifier.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_Y.toCoseLabel, y.toDataItem())
+                Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toByteArray().toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_Y.toCoseLabel, y.toByteArray().toDataItem())
             ) + additionalLabels
         )
 
@@ -47,8 +46,8 @@ data class EcPublicKeyDoubleCoordinate(
             // Keep in lexicographic order for toJwkThumbprint()
             put("crv", curve.jwkName)
             put("kty", "EC")
-            put("x", x.toBase64Url())
-            put("y", y.toBase64Url())
+            put("x", x.withUnsafeByteArray { it.toBase64Url() })
+            put("y", y.withUnsafeByteArray { it.toBase64Url() })
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -89,13 +88,13 @@ data class EcPublicKeyDoubleCoordinate(
      *
      * This is the reverse operation of [fromUncompressedPointEncoding].
      */
-    val asUncompressedPointEncoding: ByteArray
+    val asUncompressedPointEncoding: ByteString
         get() {
-            val builder = ByteStringBuilder()
+            val builder = ByteStringBuilder(1 + x.size + y.size)
             builder.append(0x04)
             builder.append(x)
             builder.append(y)
-            return builder.toByteString().toByteArray()
+            return builder.toByteString()
         }
 
     companion object {
@@ -114,7 +113,7 @@ data class EcPublicKeyDoubleCoordinate(
          */
         fun fromUncompressedPointEncoding(
             curve: EcCurve,
-            encoded: ByteArray
+            encoded: ByteString
         ): EcPublicKeyDoubleCoordinate {
             val coordinateSize = (curve.bitSize + 7) / 8
             require(encoded.size == 1 + 2 * coordinateSize) {
@@ -123,30 +122,14 @@ data class EcPublicKeyDoubleCoordinate(
             require(encoded[0].toInt() == 0x04) {
                 "Expected uncompressed point prefix 0x04, got ${encoded[0]}"
             }
-            val x = encoded.sliceArray(IntRange(1, 1 + coordinateSize - 1))
-            val y = encoded.sliceArray(IntRange(1 + coordinateSize, encoded.size - 1))
-            EcPointDecompression.checkPointOnCurve(curve, x, y)
+            val x = encoded.substring(1, 1 + coordinateSize)
+            val y = encoded.substring(1 + coordinateSize, encoded.size)
+            x.withUnsafeByteArray { xArr ->
+                y.withUnsafeByteArray { yArr ->
+                    EcPointDecompression.checkPointOnCurve(curve, xArr, yArr)
+                }
+            }
             return EcPublicKeyDoubleCoordinate(curve, x, y)
         }
-    }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other == null || this::class != other::class) return false
-
-        other as EcPublicKeyDoubleCoordinate
-
-        if (curve != other.curve) return false
-        if (!x.contentEquals(other.x)) return false
-        if (!y.contentEquals(other.y)) return false
-
-        return true
-    }
-
-    override fun hashCode(): Int {
-        var result = curve.hashCode()
-        result = 31 * result + x.contentHashCode()
-        result = 31 * result + y.contentHashCode()
-        return result
     }
 }

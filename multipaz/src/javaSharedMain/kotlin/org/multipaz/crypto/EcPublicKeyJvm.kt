@@ -1,7 +1,11 @@
 package org.multipaz.crypto
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import java.math.BigInteger
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
@@ -21,7 +25,7 @@ fun PublicKey.toEcPublicKey(curve: EcCurve): EcPublicKey =
             val enc = this.encoded
             EcPublicKeyOkp(
                 curve,
-                enc.sliceArray(IntRange(X25519_X509_ENCODED_PREFIX.size, enc.size - 1))
+                ByteString(enc, X25519_X509_ENCODED_PREFIX.size, enc.size)
             )
         }
 
@@ -29,7 +33,7 @@ fun PublicKey.toEcPublicKey(curve: EcCurve): EcPublicKey =
             val enc = this.encoded
             EcPublicKeyOkp(
                 curve,
-                enc.sliceArray(IntRange(X448_X509_ENCODED_PREFIX.size, enc.size - 1))
+                ByteString(enc, X448_X509_ENCODED_PREFIX.size, enc.size)
             )
         }
 
@@ -37,7 +41,7 @@ fun PublicKey.toEcPublicKey(curve: EcCurve): EcPublicKey =
             val enc = this.encoded
             EcPublicKeyOkp(
                 curve,
-                enc.sliceArray(IntRange(ED25519_X509_ENCODED_PREFIX.size, enc.size - 1))
+                ByteString(enc, ED25519_X509_ENCODED_PREFIX.size, enc.size)
             )
         }
 
@@ -45,7 +49,7 @@ fun PublicKey.toEcPublicKey(curve: EcCurve): EcPublicKey =
             val enc = this.encoded
             EcPublicKeyOkp(
                 curve,
-                enc.sliceArray(IntRange(ED448_X509_ENCODED_PREFIX.size, enc.size - 1))
+                ByteString(enc, ED448_X509_ENCODED_PREFIX.size, enc.size)
             )
         }
 
@@ -54,8 +58,8 @@ fun PublicKey.toEcPublicKey(curve: EcCurve): EcPublicKey =
             val keySizeOctets = (curve.bitSize + 7) / 8
             EcPublicKeyDoubleCoordinate(
                 curve,
-                BigIntegersAsUnsignedByteArray(keySizeOctets, this.w.affineX),
-                BigIntegersAsUnsignedByteArray(keySizeOctets, this.w.affineY)
+                BigIntegersAsUnsignedByteArray(keySizeOctets, this.w.affineX).wrapAsByteStringUnsafe(),
+                BigIntegersAsUnsignedByteArray(keySizeOctets, this.w.affineY).wrapAsByteStringUnsafe()
             )
         }
     }
@@ -101,8 +105,8 @@ val EcPublicKey.javaPublicKey: PublicKey
             val keySizeOctets = (curve.bitSize + 7)/8
             check(x.size == keySizeOctets)
             check(y.size == keySizeOctets)
-            val bx = BigInteger(1, x)
-            val by = BigInteger(1, y)
+            val bx = x.withUnsafeByteArray { BigInteger(1, it) }
+            val by = y.withUnsafeByteArray { BigInteger(1, it) }
             try {
                 val params = AlgorithmParameters.getInstance("EC")
                 params.init(ECGenParameterSpec(curve.SECGName))

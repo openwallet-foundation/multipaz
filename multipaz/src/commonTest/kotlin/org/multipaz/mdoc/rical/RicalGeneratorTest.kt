@@ -228,7 +228,7 @@ class RicalGeneratorTest {
         )
         // Verify wire CBOR omits "isTrustAnchor" and omits empty "extensions"
         val coseSign1 = CoseSign1.fromDataItem(Cbor.decode(encoded))
-        val payloadMap = Cbor.decode(coseSign1.payload!!)
+        val payloadMap = Cbor.decode(coseSign1.payload!!.toByteArray())
         assertTrue(!payloadMap.hasKey("extensions"))
         val certInfo0Map = payloadMap["certificateInfos"].asArray[0]
         assertTrue(!certInfo0Map.hasKey("isTrustAnchor"))
@@ -300,7 +300,7 @@ class RicalGeneratorTest {
         val signingKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(signerCert)), signerKey)
         val encoded = validSigned.generate(signingKey = signingKey)
         val coseSign1 = CoseSign1.fromDataItem(Cbor.decode(encoded))
-        val payloadMap = Cbor.decode(coseSign1.payload!!).asMap
+        val payloadMap = Cbor.decode(coseSign1.payload!!.toByteArray()).asMap
 
         suspend fun signPayload(modifiedMap: org.multipaz.cbor.DataItem): ByteArray {
             val signed = Cose.coseSign1Sign(

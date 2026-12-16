@@ -98,7 +98,7 @@ suspend fun validateCwt(
     }
 
     val body = Cbor.decode(
-        sign1.payload ?: throw InvalidRequestException("$cwtName: missing payload")
+        (sign1.payload ?: throw InvalidRequestException("$cwtName: missing payload")).toByteArray()
     ) as? CborMap
         ?: throw IllegalArgumentException("$cwtName: not a valid CWT")
 

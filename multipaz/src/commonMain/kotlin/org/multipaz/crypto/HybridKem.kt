@@ -2,7 +2,10 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.util.fromHex
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Combiner, wire-format codec, and cryptographic helpers for PQ/T hybrid KEMs
@@ -29,7 +32,7 @@ internal object HybridKem {
         val traditionalElementSize: Int,
         val traditionalScalarSize: Int,
         val traditionalSeedSize: Int,
-        val labelBytes: ByteArray,
+        val labelBytes: ByteString,
         val hpkeKemId: Int,
     ) {
         val totalPublicKeySize: Int = pqPublicKeySize + traditionalElementSize
@@ -46,7 +49,7 @@ internal object HybridKem {
             traditionalElementSize = 65,
             traditionalScalarSize = 32,
             traditionalSeedSize = 128,
-            labelBytes = "MLKEM768-P256".encodeToByteArray(),
+            labelBytes = "MLKEM768-P256".encodeToByteString(),
             hpkeKemId = 0x0050,
         ),
         HybridKemSpec(
@@ -58,7 +61,7 @@ internal object HybridKem {
             traditionalElementSize = 97,
             traditionalScalarSize = 48,
             traditionalSeedSize = 48,
-            labelBytes = "MLKEM1024-P384".encodeToByteArray(),
+            labelBytes = "MLKEM1024-P384".encodeToByteString(),
             hpkeKemId = 0x0051,
         ),
         HybridKemSpec(
@@ -71,7 +74,7 @@ internal object HybridKem {
             traditionalScalarSize = 32,
             traditionalSeedSize = 32,
             // "\.//^\" (hex: 5c2e2f2f5e5c)
-            labelBytes = byteArrayOf(0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c),
+            labelBytes = ByteString(0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c),
             hpkeKemId = 0x647A,
         ),
     )
@@ -95,8 +98,8 @@ internal object HybridKem {
 
     fun serializeTraditionalPublicKey(publicKey: EcPublicKey): ByteArray =
         when (publicKey) {
-            is EcPublicKeyOkp -> publicKey.x
-            is EcPublicKeyDoubleCoordinate -> publicKey.asUncompressedPointEncoding
+            is EcPublicKeyOkp -> publicKey.x.toByteArray()
+            is EcPublicKeyDoubleCoordinate -> publicKey.asUncompressedPointEncoding.toByteArray()
         }
 
     fun deserializeTraditionalPublicKey(curve: EcCurve, encoded: ByteArray): EcPublicKey {
@@ -105,7 +108,7 @@ internal object HybridKem {
                 require(encoded.size == 32) {
                     "Expected 32 bytes for X25519 public key, got ${encoded.size}"
                 }
-                EcPublicKeyOkp(EcCurve.X25519, encoded)
+                EcPublicKeyOkp(EcCurve.X25519, ByteString(encoded))
             }
             EcCurve.P256, EcCurve.P384 -> {
                 val coordSize = (curve.bitSize + 7) / 8
@@ -116,7 +119,7 @@ internal object HybridKem {
                 val x = encoded.copyOfRange(1, 1 + coordSize)
                 val y = encoded.copyOfRange(1 + coordSize, encoded.size)
                 EcPointDecompression.checkPointOnCurve(curve, x, y)
-                EcPublicKeyDoubleCoordinate(curve, x, y)
+                EcPublicKeyDoubleCoordinate(curve, x.wrapAsByteStringUnsafe(), y.wrapAsByteStringUnsafe())
             }
             else -> throw IllegalArgumentException("Unsupported traditional curve $curve")
         }
@@ -380,16 +383,18 @@ internal object HybridKem {
             val ssTBytes = ssT.encoded
             var ssH: ByteArray? = null
             try {
-                ssH = c2priCombiner(
-                    ssPq = ssPqBytes,
-                    ssT = ssTBytes,
-                    ctT = ctT,
-                    ekT = ekT,
-                    labelBytes = spec.labelBytes
-                )
+                ssH = spec.labelBytes.withUnsafeByteArray { labelBytes ->
+                    c2priCombiner(
+                        ssPq = ssPqBytes,
+                        ssT = ssTBytes,
+                        ctT = ctT,
+                        ekT = ekT,
+                        labelBytes = labelBytes
+                    )
+                }
                 KemResult(
                     sharedSecret = SecureByteString(ssH),
-                    ciphertext = pqRes.ciphertext + ctT
+                    ciphertext = pqRes.ciphertext.withUnsafeByteArray { (it + ctT).wrapAsByteStringUnsafe() }
                 )
             } finally {
                 ssPqBytes.secureZero()
@@ -440,13 +445,15 @@ internal object HybridKem {
                     val ssTBytes = ssT.encoded
                     var ssH: ByteArray? = null
                     try {
-                        ssH = c2priCombiner(
-                            ssPq = ssPqBytes,
-                            ssT = ssTBytes,
-                            ctT = ctTBytes,
-                            ekT = ekT,
-                            labelBytes = spec.labelBytes
-                        )
+                        ssH = spec.labelBytes.withUnsafeByteArray { labelBytes ->
+                            c2priCombiner(
+                                ssPq = ssPqBytes,
+                                ssT = ssTBytes,
+                                ctT = ctTBytes,
+                                ekT = ekT,
+                                labelBytes = labelBytes
+                            )
+                        }
                         SecureByteString(ssH)
                     } finally {
                         ssPqBytes.secureZero()

@@ -17,6 +17,7 @@
 
 package com.android.identity.android.mdoc.util
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.CborMap
@@ -52,7 +53,7 @@ object CredmanUtil {
             CborMap.builder()
                 .put("version", ANDROID_CREDENTIAL_DOCUMENT_VERSION)
                 .putMap("encryptionParameters")
-                .put("pkEm", encapsulatedPublicKey.asUncompressedPointEncoding)
+                .put("pkEm", encapsulatedPublicKey.asUncompressedPointEncoding.toByteArray())
                 .end()
                 .put("cipherText", cipherText)
                 .end()
@@ -70,7 +71,7 @@ object CredmanUtil {
         val encryptionParameters = map["encryptionParameters"]
         val pkEm = encryptionParameters["pkEm"].asBstr
         val encapsulatedPublicKey =
-            EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(EcCurve.P256, pkEm)
+            EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(EcCurve.P256, ByteString(pkEm))
         val cipherText = map["cipherText"].asBstr
         return Pair(cipherText, encapsulatedPublicKey)
     }

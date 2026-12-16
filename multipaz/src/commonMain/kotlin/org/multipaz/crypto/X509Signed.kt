@@ -73,10 +73,10 @@ sealed class X509Signed() {
                     Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256,
                     Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB384, Algorithm.ESB320,
                     Algorithm.ES512, Algorithm.ESP512, Algorithm.ESB512 -> {
-                        EcSignature.fromDerEncoded(publicKey.curve.bitSize, signature)
+                        EcSignature.fromDerEncoded(publicKey.curve.bitSize, ByteString(signature))
                     }
                     Algorithm.EDDSA, Algorithm.ED25519, Algorithm.ED448 -> {
-                        EcSignature.fromCoseEncoded(signature)
+                        EcSignature.fromCoseEncoded(ByteString(signature))
                     }
                     else -> throw IllegalArgumentException("Unsupported algorithm $signatureAlgorithm")
                 }
@@ -92,7 +92,7 @@ sealed class X509Signed() {
                     publicKey,
                     rawTbsCertificate,
                     signatureAlgorithm,
-                    RsaSignature(signature)
+                    RsaSignature(ByteString(signature))
                 )
             }
             is MlDsaPublicKey -> {
@@ -100,7 +100,7 @@ sealed class X509Signed() {
                     publicKey,
                     rawTbsCertificate,
                     signatureAlgorithm,
-                    MlDsaSignature(signature)
+                    MlDsaSignature(ByteString(signature))
                 )
             }
             is HybridPublicKey -> {
@@ -108,7 +108,7 @@ sealed class X509Signed() {
                     publicKey,
                     rawTbsCertificate,
                     signatureAlgorithm,
-                    HybridSignature(signature)
+                    HybridSignature(ByteString(signature))
                 )
             }
             is MlKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with ML-KEM key")
@@ -533,7 +533,7 @@ sealed class X509SignedBuilder<BuilderT: X509SignedBuilder<BuilderT>>(
         return ASN1Sequence(listOf(
             tbsCert,
             signatureAlgorithmSeq,
-            ASN1BitString(0, encodedSignature),
+            ASN1BitString(0, encodedSignature.toByteArray()),
         ))
     }
 

@@ -804,7 +804,8 @@ class OpenID4VPOriginBindingTest {
         }.toString().encodeToByteArray().toBase64Url()
         val claimsB64 = buildRequestClaims(responseMode = "dc_api", expectedOriginsElement = expectedOrigins)
             .toString().encodeToByteArray().toBase64Url()
-        val sig = fixture.bankKey.sign("$noTypHeader.$claimsB64".encodeToByteArray()).toCoseEncoded().toBase64Url()
+        val sig = fixture.bankKey.sign("$noTypHeader.$claimsB64".encodeToByteArray())
+            .toCoseEncoded().toByteArray().toBase64Url()
         val noTypSigned = buildJsonObject { put("request", "$noTypHeader.$claimsB64.$sig") }
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-signed", noTypSigned, BANK_ORIGIN)
 
@@ -819,7 +820,7 @@ class OpenID4VPOriginBindingTest {
             expectedOriginsElement = expectedOrigins,
         ).toString().encodeToByteArray().toBase64Url()
         val multiSig = fixture.bankKey.sign("$noTypMultiHeader.$multiPayloadB64".encodeToByteArray())
-            .toCoseEncoded().toBase64Url()
+            .toCoseEncoded().toByteArray().toBase64Url()
         val noTypMultisigned = buildJsonObject {
             put("payload", multiPayloadB64)
             putJsonArray("signatures") {

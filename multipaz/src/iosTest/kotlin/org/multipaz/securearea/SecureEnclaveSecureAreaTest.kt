@@ -331,7 +331,7 @@ class SecureEnclaveSecureAreaTest {
                 val key = ecKeys.getValue(keyBlob.decodeToString())
                 Crypto.sign(key, Algorithm.ESP256, message)
             } else {
-                EcSignature(ByteArray(32) { 0x33 }, ByteArray(32) { 0x44 })
+                EcSignature(ByteString(ByteArray(32) { 0x33 }), ByteString(ByteArray(32) { 0x44 }))
             }
         }
 
@@ -374,7 +374,7 @@ class SecureEnclaveSecureAreaTest {
                 val key = mlDsaKeys.getValue(keyBlob.decodeToString())
                 Crypto.sign(key, algorithm, message, context)
             } else {
-                MlDsaSignature(ByteArray(3309) { 0x22 })
+                MlDsaSignature(ByteString(ByteArray(3309) { 0x22 }))
             }
         }
 

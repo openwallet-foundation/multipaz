@@ -26,8 +26,8 @@ class MobileSecurityObjectValidationTest {
 
     private val deviceKey = EcPublicKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        x = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
-        y = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()
+        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
+        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex())
     )
 
     private val validDate = LocalDate.parse("2026-01-01").atStartOfDayIn(TimeZone.UTC)
@@ -65,7 +65,7 @@ class MobileSecurityObjectValidationTest {
         val documentDataItem = deviceResponse["documents"][0]
         val issuerSigned = documentDataItem["issuerSigned"]
         val issuerAuthDataItem = issuerSigned["issuerAuth"]
-        val mobileSecurityObjectBytes = Cbor.decode(issuerAuthDataItem.asCoseSign1.payload!!)
+        val mobileSecurityObjectBytes = Cbor.decode(issuerAuthDataItem.asCoseSign1.payload!!.toByteArray())
         val mso = MobileSecurityObject.fromDataItem(mobileSecurityObjectBytes.asTaggedEncodedCbor)
 
         // Validate at the time it was valid (e.g. 2020-11-01)

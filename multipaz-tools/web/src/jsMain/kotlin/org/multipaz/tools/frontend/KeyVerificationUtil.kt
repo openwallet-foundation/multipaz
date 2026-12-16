@@ -41,7 +41,7 @@ internal suspend fun verifyPrivateKeyMatchesPublicKey(
                 val pub = expectedPublicKey as? MlKemPublicKey
                     ?: throw IllegalArgumentException("Expected an ML-KEM public key.")
                 val matched = Crypto.kemEncapsulate(pub).use { encap ->
-                    Crypto.kemDecapsulate(privateKey, encap.ciphertext).use { decap ->
+                    Crypto.kemDecapsulate(privateKey, encap.ciphertext.toByteArray()).use { decap ->
                         decap == encap.sharedSecret
                     }
                 }
@@ -53,7 +53,7 @@ internal suspend fun verifyPrivateKeyMatchesPublicKey(
                 val pub = expectedPublicKey as? HybridKemPublicKey
                     ?: throw IllegalArgumentException("Expected a hybrid KEM public key.")
                 val matched = Crypto.kemEncapsulate(pub).use { encap ->
-                    Crypto.kemDecapsulate(privateKey, encap.ciphertext).use { decap ->
+                    Crypto.kemDecapsulate(privateKey, encap.ciphertext.toByteArray()).use { decap ->
                         decap == encap.sharedSecret
                     }
                 }

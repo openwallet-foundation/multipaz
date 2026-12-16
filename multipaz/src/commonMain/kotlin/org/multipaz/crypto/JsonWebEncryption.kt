@@ -3,6 +3,8 @@ package org.multipaz.crypto
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.isEmpty
+import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -20,6 +22,8 @@ import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.deflate
 import org.multipaz.util.inflate
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -364,8 +368,8 @@ object JsonWebEncryption {
             unprotectedHeader = null,
             recipientUnprotectedHeader = null,
         )
-        return "${parts.protectedHeaderB64}..${parts.iv!!.toBase64Url()}." +
-            "${parts.ciphertext.toBase64Url()}.${parts.tag!!.toBase64Url()}"
+        return "${parts.protectedHeaderB64}..${parts.iv!!.withUnsafeByteArray { it.toBase64Url() }}." +
+            "${parts.ciphertext.withUnsafeByteArray { it.toBase64Url() }}.${parts.tag!!.withUnsafeByteArray { it.toBase64Url() }}"
     }
 
     /**
@@ -434,10 +438,10 @@ object JsonWebEncryption {
             recipientUnprotectedHeader = null,
             random = random,
         )
-        val ivB64 = parts.iv?.toBase64Url() ?: ""
-        val tagB64 = parts.tag?.toBase64Url() ?: ""
-        return "${parts.protectedHeaderB64}.${parts.encryptedKey.toBase64Url()}." +
-            "$ivB64.${parts.ciphertext.toBase64Url()}.$tagB64"
+        val ivB64 = parts.iv?.withUnsafeByteArray { it.toBase64Url() } ?: ""
+        val tagB64 = parts.tag?.withUnsafeByteArray { it.toBase64Url() } ?: ""
+        return "${parts.protectedHeaderB64}.${parts.encryptedKey.withUnsafeByteArray { it.toBase64Url() }}." +
+            "$ivB64.${parts.ciphertext.withUnsafeByteArray { it.toBase64Url() }}.$tagB64"
     }
 
     /**
@@ -607,14 +611,14 @@ object JsonWebEncryption {
                 put("aad", parts.aadB64)
             }
             if (parts.encryptedKey.isNotEmpty()) {
-                put("encrypted_key", parts.encryptedKey.toBase64Url())
+                put("encrypted_key", parts.encryptedKey.withUnsafeByteArray { it.toBase64Url() })
             }
             if (parts.iv != null) {
-                put("iv", parts.iv.toBase64Url())
+                put("iv", parts.iv.withUnsafeByteArray { it.toBase64Url() })
             }
-            put("ciphertext", parts.ciphertext.toBase64Url())
+            put("ciphertext", parts.ciphertext.withUnsafeByteArray { it.toBase64Url() })
             if (parts.tag != null) {
-                put("tag", parts.tag.toBase64Url())
+                put("tag", parts.tag.withUnsafeByteArray { it.toBase64Url() })
             }
         }
     }
@@ -1065,13 +1069,13 @@ object JsonWebEncryption {
             unprotectedHeader = null,
             aadB64 = null,
             aad = null,
-            iv = iv,
-            cipherText = cipherText,
-            authTag = authTag,
+            iv = iv.wrapAsByteStringUnsafe(),
+            cipherText = cipherText.wrapAsByteStringUnsafe(),
+            authTag = authTag.wrapAsByteStringUnsafe(),
             recipients = listOf(
                 ParsedRecipient(
                     unprotectedHeader = null,
-                    encryptedKey = encryptedKey,
+                    encryptedKey = encryptedKey.wrapAsByteStringUnsafe(),
                 )
             ),
             isCompact = true,
@@ -1409,15 +1413,15 @@ object JsonWebEncryption {
     private data class SingleRecipientEncryptionParts(
         val protectedHeaderB64: String,
         val aadB64: String?,
-        val encryptedKey: ByteArray,
-        val iv: ByteArray?,
-        val ciphertext: ByteArray,
-        val tag: ByteArray?,
+        val encryptedKey: ByteString,
+        val iv: ByteString?,
+        val ciphertext: ByteString,
+        val tag: ByteString?,
     )
 
     private data class ParsedRecipient(
         val unprotectedHeader: JsonObject?,
-        val encryptedKey: ByteArray,
+        val encryptedKey: ByteString,
     )
 
     private data class ParsedJwe(
@@ -1426,9 +1430,9 @@ object JsonWebEncryption {
         val unprotectedHeader: JsonObject?,
         val aadB64: String?,
         val aad: ByteString?,
-        val iv: ByteArray,
-        val cipherText: ByteArray,
-        val authTag: ByteArray,
+        val iv: ByteString,
+        val cipherText: ByteString,
+        val authTag: ByteString,
         val recipients: List<ParsedRecipient>,
         val isCompact: Boolean,
     )
@@ -1522,10 +1526,10 @@ object JsonWebEncryption {
             SingleRecipientEncryptionParts(
                 protectedHeaderB64 = protectedHeaderB64,
                 aadB64 = aadB64,
-                encryptedKey = byteArrayOf(),
-                iv = iv,
-                ciphertext = cipherText,
-                tag = authTag,
+                encryptedKey = ByteString(),
+                iv = iv.wrapAsByteStringUnsafe(),
+                ciphertext = cipherText.wrapAsByteStringUnsafe(),
+                tag = authTag.wrapAsByteStringUnsafe(),
             )
         }
     }
@@ -1593,9 +1597,9 @@ object JsonWebEncryption {
             return SingleRecipientEncryptionParts(
                 protectedHeaderB64 = protectedHeaderB64,
                 aadB64 = aadB64,
-                encryptedKey = encapsulatedKey.toByteArray(),
+                encryptedKey = encapsulatedKey,
                 iv = null,
-                ciphertext = hpkeCiphertext,
+                ciphertext = hpkeCiphertext.wrapAsByteStringUnsafe(),
                 tag = null,
             )
         } else {
@@ -1663,10 +1667,10 @@ object JsonWebEncryption {
                 return SingleRecipientEncryptionParts(
                     protectedHeaderB64 = protectedHeaderB64,
                     aadB64 = aadB64,
-                    encryptedKey = encryptedCek,
-                    iv = iv,
-                    ciphertext = cipherText,
-                    tag = authTag,
+                    encryptedKey = encryptedCek.wrapAsByteStringUnsafe(),
+                    iv = iv.wrapAsByteStringUnsafe(),
+                    ciphertext = cipherText.wrapAsByteStringUnsafe(),
+                    tag = authTag.wrapAsByteStringUnsafe(),
                 )
             } finally {
                 cekBytes.secureZero()
@@ -1805,24 +1809,28 @@ object JsonWebEncryption {
     private suspend fun hpkeOpen(
         alg: Algorithm,
         recipientKey: AsymmetricKey,
-        encapsulatedKey: ByteArray,
+        encapsulatedKey: ByteString,
         info: ByteArray,
         aad: ByteArray,
-        ciphertext: ByteArray,
+        ciphertext: ByteString,
         pskBytes: ByteArray?,
         pskIdBytes: ByteArray?,
     ): ByteArray {
         val suite = alg.hpkeCipherSuite!!
         return try {
-            Hpke.getDecrypter(
-                cipherSuite = suite,
-                receiverPrivateKey = recipientKey,
-                encapsulatedKey = encapsulatedKey,
-                info = info,
-                psk = pskBytes,
-                pskId = pskIdBytes,
-            ).use { decrypter ->
-                decrypter.decrypt(ciphertext = ciphertext, aad = aad)
+            encapsulatedKey.withUnsafeByteArray { encapsulatedKeyArr ->
+                ciphertext.withUnsafeByteArray { ciphertextArr ->
+                    Hpke.getDecrypter(
+                        cipherSuite = suite,
+                        receiverPrivateKey = recipientKey,
+                        encapsulatedKey = encapsulatedKeyArr,
+                        info = info,
+                        psk = pskBytes,
+                        pskId = pskIdBytes,
+                    ).use { decrypter ->
+                        decrypter.decrypt(ciphertext = ciphertextArr, aad = aad)
+                    }
+                }
             }
         } finally {
             pskBytes?.secureZero()
@@ -1894,57 +1902,64 @@ object JsonWebEncryption {
         encAlg: Algorithm,
         spec: EncAlgSpec,
         cek: SecretKey,
-        iv: ByteArray,
-        cipherText: ByteArray,
-        authTag: ByteArray,
+        iv: ByteString,
+        cipherText: ByteString,
+        authTag: ByteString,
         aad: ByteArray,
     ): ByteArray {
-        if (spec.isGcm) {
-            return Crypto.decrypt(
-                algorithm = encAlg,
-                key = cek,
-                nonce = iv,
-                aad = aad,
-                messageCiphertext = cipherText + authTag,
-            )
-        }
-        val cekBytes = cek.encoded
-        var macKeyBytes: ByteArray? = null
-        var encKeyBytes: ByteArray? = null
-        return try {
-            val keyHalfBytes = cekBytes.size / 2
-            macKeyBytes = cekBytes.copyOfRange(0, keyHalfBytes)
-            encKeyBytes = cekBytes.copyOfRange(keyHalfBytes, cekBytes.size)
-            val macInput = buildByteString {
-                append(aad)
-                append(iv)
-                append(cipherText)
-                appendInt64(aad.size.toLong() * 8L)
-            }.toByteArray()
-            val fullMac = SecretKey(macKeyBytes).use { macKey ->
-                Crypto.mac(
-                    algorithm = spec.hmacAlg!!,
-                    key = macKey,
-                    message = macInput,
-                )
+        return iv.withUnsafeByteArray { ivArr ->
+            cipherText.withUnsafeByteArray { cipherTextArr ->
+                authTag.withUnsafeByteArray { authTagArr ->
+                    if (spec.isGcm) {
+                        Crypto.decrypt(
+                            algorithm = encAlg,
+                            key = cek,
+                            nonce = ivArr,
+                            aad = aad,
+                            messageCiphertext = cipherTextArr + authTagArr,
+                        )
+                    } else {
+                        val cekBytes = cek.encoded
+                        var macKeyBytes: ByteArray? = null
+                        var encKeyBytes: ByteArray? = null
+                        try {
+                            val keyHalfBytes = cekBytes.size / 2
+                            macKeyBytes = cekBytes.copyOfRange(0, keyHalfBytes)
+                            encKeyBytes = cekBytes.copyOfRange(keyHalfBytes, cekBytes.size)
+                            val macInput = buildByteString {
+                                append(aad)
+                                append(ivArr)
+                                append(cipherTextArr)
+                                appendInt64(aad.size.toLong() * 8L)
+                            }.toByteArray()
+                            val fullMac = SecretKey(macKeyBytes).use { macKey ->
+                                Crypto.mac(
+                                    algorithm = spec.hmacAlg!!,
+                                    key = macKey,
+                                    message = macInput,
+                                )
+                            }
+                            val expectedTag = fullMac.copyOfRange(0, spec.tagLenBytes)
+                            if (!constantTimeEquals(expectedTag, authTagArr)) {
+                                throw IllegalStateException("JWE authentication tag verification failed")
+                            }
+                            SecretKey(encKeyBytes).use { encKey ->
+                                Crypto.decrypt(
+                                    algorithm = spec.cipherAlg,
+                                    key = encKey,
+                                    nonce = ivArr,
+                                    messageCiphertext = cipherTextArr,
+                                    aad = null,
+                                )
+                            }
+                        } finally {
+                            cekBytes.secureZero()
+                            macKeyBytes?.secureZero()
+                            encKeyBytes?.secureZero()
+                        }
+                    }
+                }
             }
-            val expectedTag = fullMac.copyOfRange(0, spec.tagLenBytes)
-            if (!constantTimeEquals(expectedTag, authTag)) {
-                throw IllegalStateException("JWE authentication tag verification failed")
-            }
-            SecretKey(encKeyBytes).use { encKey ->
-                Crypto.decrypt(
-                    algorithm = spec.cipherAlg,
-                    key = encKey,
-                    nonce = iv,
-                    messageCiphertext = cipherText,
-                    aad = null,
-                )
-            }
-        } finally {
-            cekBytes.secureZero()
-            macKeyBytes?.secureZero()
-            encKeyBytes?.secureZero()
         }
     }
 
@@ -2101,7 +2116,7 @@ object JsonWebEncryption {
                 } else {
                     byteArrayOf()
                 }
-                ParsedRecipient(unprotectedHeader = header, encryptedKey = encKey)
+                ParsedRecipient(unprotectedHeader = header, encryptedKey = encKey.wrapAsByteStringUnsafe())
             }
         } else {
             val header = if (jwe.containsKey("header")) {
@@ -2119,7 +2134,7 @@ object JsonWebEncryption {
             } else {
                 byteArrayOf()
             }
-            listOf(ParsedRecipient(unprotectedHeader = header, encryptedKey = encKey))
+            listOf(ParsedRecipient(unprotectedHeader = header, encryptedKey = encKey.wrapAsByteStringUnsafe()))
         }
 
         val parsed = ParsedJwe(
@@ -2128,9 +2143,9 @@ object JsonWebEncryption {
             unprotectedHeader = unprotectedHeader,
             aadB64 = aadB64,
             aad = aad,
-            iv = iv,
-            cipherText = cipherText,
-            authTag = authTag,
+            iv = iv.wrapAsByteStringUnsafe(),
+            cipherText = cipherText.wrapAsByteStringUnsafe(),
+            authTag = authTag.wrapAsByteStringUnsafe(),
             recipients = recipients,
             isCompact = false,
         )
@@ -2791,7 +2806,7 @@ object JsonWebEncryption {
                     cekBytes = hpkeOpen(
                         alg = alg,
                         recipientKey = key,
-                        encapsulatedKey = encapsulatedKey,
+                        encapsulatedKey = ByteString(encapsulatedKey),
                         info = recipientInfo,
                         aad = byteArrayOf(),
                         ciphertext = recipient.encryptedKey,

@@ -24,6 +24,10 @@ import io.ktor.utils.io.ByteReadChannel
 import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.await
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.isEmpty
+import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -94,49 +98,14 @@ internal data class RevocationFetchedArtifact(
     val responseContentType: String? = null,
     val etag: String? = null,
     val lastModified: String? = null,
-    val bodyBytes: ByteArray,
+    val bodyBytes: ByteString,
     val totalByteCount: Int = bodyBytes.size,
     val bodyTruncated: Boolean = false,
     val fetchedAt: Instant,
     val wasNotModified: Boolean = false,
     val kind: RevocationArtifactKind = RevocationArtifactKind.UNKNOWN,
     val embeddedCert: X509Cert? = null,
-) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is RevocationFetchedArtifact) return false
-        return uri == other.uri &&
-            acceptHeader == other.acceptHeader &&
-            statusCode == other.statusCode &&
-            responseContentType == other.responseContentType &&
-            etag == other.etag &&
-            lastModified == other.lastModified &&
-            bodyBytes.contentEquals(other.bodyBytes) &&
-            totalByteCount == other.totalByteCount &&
-            bodyTruncated == other.bodyTruncated &&
-            fetchedAt == other.fetchedAt &&
-            wasNotModified == other.wasNotModified &&
-            kind == other.kind &&
-            embeddedCert == other.embeddedCert
-    }
-
-    override fun hashCode(): Int {
-        var result = uri.hashCode()
-        result = 31 * result + (acceptHeader?.hashCode() ?: 0)
-        result = 31 * result + statusCode
-        result = 31 * result + (responseContentType?.hashCode() ?: 0)
-        result = 31 * result + (etag?.hashCode() ?: 0)
-        result = 31 * result + (lastModified?.hashCode() ?: 0)
-        result = 31 * result + bodyBytes.contentHashCode()
-        result = 31 * result + totalByteCount
-        result = 31 * result + bodyTruncated.hashCode()
-        result = 31 * result + fetchedAt.hashCode()
-        result = 31 * result + wasNotModified.hashCode()
-        result = 31 * result + kind.hashCode()
-        result = 31 * result + (embeddedCert?.hashCode() ?: 0)
-        return result
-    }
-}
+)
 
 internal data class RevocationArtifactReference(
     val sourceLabel: String,
@@ -247,7 +216,7 @@ internal class RevocationArtifactStore(
                     responseContentType = response.contentType?.takeIf { it.isNotBlank() },
                     etag = response.etag?.takeIf { it.isNotBlank() },
                     lastModified = response.lastModified?.takeIf { it.isNotBlank() },
-                    bodyBytes = ByteArray(0),
+                    bodyBytes = ByteString(),
                     totalByteCount = 0,
                     bodyTruncated = false,
                     fetchedAt = now,
@@ -255,14 +224,18 @@ internal class RevocationArtifactStore(
                     kind = classifyRevocationArtifact(
                         responseContentType = response.contentType,
                         acceptHeader = acceptHeader,
-                        bodyBytes = ByteArray(0),
+                        bodyBytes = ByteString(),
                         statusCode = 304,
                     ),
                 )
             }
         } else {
             val truncated = decodedBody.size > MAX_REVOCATION_ARTIFACT_BYTES
-            val storedBytes = if (truncated) decodedBody.copyOf(MAX_REVOCATION_ARTIFACT_BYTES) else decodedBody
+            val storedBytes = if (truncated) {
+                ByteString(decodedBody, 0, MAX_REVOCATION_ARTIFACT_BYTES)
+            } else {
+                ByteString(decodedBody)
+            }
             val contentType = response.contentType?.takeIf { it.isNotBlank() }
             RevocationFetchedArtifact(
                 uri = uri,
@@ -461,7 +434,7 @@ internal fun isCompactJwsToken(text: String): Boolean =
 internal fun classifyRevocationArtifact(
     responseContentType: String?,
     acceptHeader: String?,
-    bodyBytes: ByteArray,
+    bodyBytes: ByteString,
     statusCode: Int = 200,
 ): RevocationArtifactKind {
     if (statusCode != 200 && statusCode != 304) {
@@ -526,14 +499,14 @@ internal fun classifyRevocationArtifact(
     }
 }
 
-private fun classifyCwtPayloadKind(bytes: ByteArray): RevocationArtifactKind? {
+private fun classifyCwtPayloadKind(bytes: ByteString): RevocationArtifactKind? {
     val sign1 = decodeCoseSign1OrNull(bytes) ?: return null
     val typ = (sign1.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_TYP)] as? Tstr)?.value?.lowercase()
     if (typ == "application/identifierlist+cwt") return RevocationArtifactKind.IDENTIFIER_LIST_CWT
     if (typ == "application/statuslist+cwt") return RevocationArtifactKind.STATUS_LIST_CWT
     val payload = sign1.payload ?: return null
     val body = try {
-        Cbor.decode(payload) as? CborMap
+        Cbor.decode(payload.toByteArray()) as? CborMap
     } catch (e: CancellationException) {
         throw e
     } catch (e: Error) {
@@ -548,8 +521,8 @@ private fun classifyCwtPayloadKind(bytes: ByteArray): RevocationArtifactKind? {
     }
 }
 
-private fun decodeCoseSign1OrNull(bytes: ByteArray): CoseSign1? = try {
-    val item = Cbor.decode(bytes)
+private fun decodeCoseSign1OrNull(bytes: ByteString): CoseSign1? = try {
+    val item = Cbor.decode(bytes.toByteArray())
     val unwrapped = if (item is Tagged && item.tagNumber == Tagged.COSE_SIGN1) {
         item.taggedItem
     } else {
@@ -576,13 +549,13 @@ internal fun extractRawArtifactText(artifact: RevocationFetchedArtifact): String
         RevocationArtifactKind.AGGREGATION_MANIFEST -> artifact.bodyBytes.decodeToString().trim()
         RevocationArtifactKind.STATUS_LIST_CWT,
         RevocationArtifactKind.IDENTIFIER_LIST_CWT,
-        RevocationArtifactKind.EMBEDDED_CERTIFICATE -> artifact.bodyBytes.toHex()
+        RevocationArtifactKind.EMBEDDED_CERTIFICATE -> artifact.bodyBytes.toByteArray().toHex()
         RevocationArtifactKind.UNKNOWN -> {
             val mediaLower = artifact.responseContentType?.lowercase().orEmpty()
             if ("json" in mediaLower || "jwt" in mediaLower || "text/" in mediaLower) {
                 artifact.bodyBytes.decodeToString().trim()
             } else {
-                artifact.bodyBytes.toHex()
+                artifact.bodyBytes.toByteArray().toHex()
             }
         }
     }
@@ -676,7 +649,7 @@ private fun decodeCwtRevocationDiagnostic(artifact: RevocationFetchedArtifact): 
         )
     }
     return try {
-        val cbor = Cbor.decode(artifact.bodyBytes)
+        val cbor = Cbor.decode(artifact.bodyBytes.toByteArray())
         val outerDiag = Cdn.encode(cbor, CdnGeneratorOptions.Pretty)
         val sign1 = decodeCoseSign1OrNull(artifact.bodyBytes)
         if (sign1 == null) {
@@ -708,7 +681,7 @@ private fun decodeCwtRevocationDiagnostic(artifact: RevocationFetchedArtifact): 
         val payloadBytes = sign1.payload
         val payloadItem = if (payloadBytes != null && payloadBytes.size <= MAX_REVOCATION_DIAGNOSTIC_CBOR_BYTES) {
             try {
-                Cbor.decode(payloadBytes)
+                Cbor.decode(payloadBytes.toByteArray())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Error) {
@@ -1063,7 +1036,7 @@ internal fun collectRevocationArtifactsForDisplay(
                     uri = ref.statusUri ?: "Embedded Credential Certificate",
                     statusCode = 200,
                     responseContentType = "application/x-pem-file",
-                    bodyBytes = pemBytes,
+                    bodyBytes = ByteString(pemBytes),
                     totalByteCount = pemBytes.size,
                     fetchedAt = ref.liveState?.checkedAt ?: Clock.System.now(),
                     kind = RevocationArtifactKind.EMBEDDED_CERTIFICATE,

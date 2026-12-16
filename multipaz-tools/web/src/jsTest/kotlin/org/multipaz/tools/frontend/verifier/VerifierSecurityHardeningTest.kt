@@ -301,13 +301,13 @@ class VerifierSecurityHardeningTest {
         assertEquals("partial", validPartialEval.verificationStatus, validPartialEval.verificationError)
 
         val origDoc = validResp.documents.single()
-        val forgedSig = origDoc.issuerAuth.signature.copyOf().also { it[0] = (it[0].toInt() xor 0xFF).toByte() }
+        val forgedSig = origDoc.issuerAuth.signature.toByteArray().also { it[0] = (it[0].toInt() xor 0xFF).toByte() }
         val forgedDoc = MdocDocument(
             docType = origDoc.docType,
             issuerAuth = CoseSign1(
                 protectedHeaders = origDoc.issuerAuth.protectedHeaders,
                 unprotectedHeaders = origDoc.issuerAuth.unprotectedHeaders,
-                signature = forgedSig,
+                signature = ByteString(forgedSig),
                 payload = origDoc.issuerAuth.payload,
             ),
             issuerNamespaces = origDoc.issuerNamespaces,

@@ -1,5 +1,6 @@
 package org.multipaz.cose
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DiagnosticOption
 import org.multipaz.cbor.toDataItem
@@ -30,8 +31,8 @@ class CoseTestsJvm {
             Cbor.toDiagnostics(
                 EcPublicKeyDoubleCoordinate(
                     EcCurve.P256,
-                    BigInteger.valueOf(1).sec1EncodeFieldElementAsOctetString(32),
-                    BigInteger.valueOf(1).sec1EncodeFieldElementAsOctetString(32)
+                    ByteString(BigInteger.valueOf(1).sec1EncodeFieldElementAsOctetString(32)),
+                    ByteString(BigInteger.valueOf(1).sec1EncodeFieldElementAsOctetString(32))
                 ).toCoseKey().toDataItem(),
                 setOf(DiagnosticOption.PRETTY_PRINT)
             )
@@ -43,8 +44,8 @@ class CoseTestsJvm {
         // Check we can add additional labels to a CoseKey
         val key = EcPublicKeyDoubleCoordinate(
             EcCurve.P256,
-            BigInteger.valueOf(1).sec1EncodeFieldElementAsOctetString(32),
-            BigInteger.valueOf(1).sec1EncodeFieldElementAsOctetString(32)
+            ByteString(BigInteger.valueOf(1).sec1EncodeFieldElementAsOctetString(32)),
+            ByteString(BigInteger.valueOf(1).sec1EncodeFieldElementAsOctetString(32))
         )
         val coseKey = key.toCoseKey(
             mapOf(Pair(Cose.COSE_KEY_KID.toCoseLabel, "name@example.com".toByteArray().toDataItem()))

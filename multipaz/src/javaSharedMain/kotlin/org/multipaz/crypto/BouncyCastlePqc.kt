@@ -2,6 +2,8 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import java.lang.reflect.InvocationTargetException
 import java.math.BigInteger
 import java.security.SecureRandom
@@ -353,7 +355,7 @@ internal object BouncyCastlePqc {
         mldsaSignerInitMethod.invoke(signer, true, initParams)
         mldsaSignerUpdateMethod.invoke(signer, message, 0, message.size)
         val signature = mldsaSignerGenerateSignatureMethod.invoke(signer) as ByteArray
-        MlDsaSignature(signature)
+        MlDsaSignature(signature.wrapAsByteStringUnsafe())
     }
 
     fun checkSignature(
@@ -379,7 +381,9 @@ internal object BouncyCastlePqc {
         val verifier = mldsaSignerClass.getDeclaredConstructor().newInstance()
         mldsaSignerInitMethod.invoke(verifier, false, initParams)
         mldsaSignerUpdateMethod.invoke(verifier, message, 0, message.size)
-        val verified = mldsaSignerVerifySignatureMethod.invoke(verifier, signature.signature) as Boolean
+        val verified = signature.signature.withUnsafeByteArray { sigBytes ->
+            mldsaSignerVerifySignatureMethod.invoke(verifier, sigBytes) as Boolean
+        }
         if (!verified) {
             throw SignatureVerificationException("ML-DSA signature verification failed")
         }
@@ -429,7 +433,7 @@ internal object BouncyCastlePqc {
         secret.secureZero()
         KemResult(
             sharedSecret = sharedSecret,
-            ciphertext = encapsulation
+            ciphertext = encapsulation.wrapAsByteStringUnsafe()
         )
     }
 
@@ -450,7 +454,7 @@ internal object BouncyCastlePqc {
         secret.secureZero()
         KemResult(
             sharedSecret = sharedSecret,
-            ciphertext = encapsulation
+            ciphertext = encapsulation.wrapAsByteStringUnsafe()
         )
     }
 
@@ -482,7 +486,7 @@ internal object BouncyCastlePqc {
                 val privParams = x25519PrivParamsConstructor.newInstance(scalar, 0)
                 val pubParams = x25519PrivParamsGeneratePublicKeyMethod.invoke(privParams)
                 val pubBytes = x25519PubParamsGetEncodedMethod.invoke(pubParams) as ByteArray
-                EcPrivateKeyOkp(curve = curve, d = scalar.copyOf(), x = pubBytes)
+                EcPrivateKeyOkp(curve = curve, d = scalar.copyOf(), x = pubBytes.wrapAsByteStringUnsafe())
             }
             EcCurve.P256,
             EcCurve.P384,
@@ -502,7 +506,12 @@ internal object BouncyCastlePqc {
                 val point = ecPointNormalizeMethod.invoke(ecPointMultiplyMethod.invoke(g, s))
                 val x = ecFieldElementGetEncodedMethod.invoke(ecPointGetAffineXCoordMethod.invoke(point)) as ByteArray
                 val y = ecFieldElementGetEncodedMethod.invoke(ecPointGetAffineYCoordMethod.invoke(point)) as ByteArray
-                EcPrivateKeyDoubleCoordinate(curve = curve, d = scalar.copyOf(), x = x, y = y)
+                EcPrivateKeyDoubleCoordinate(
+                    curve = curve,
+                    d = scalar.copyOf(),
+                    x = x.wrapAsByteStringUnsafe(),
+                    y = y.wrapAsByteStringUnsafe(),
+                )
             }
             else -> throw IllegalArgumentException("Unsupported curve for scalar derivation: ${curve.name}")
         }

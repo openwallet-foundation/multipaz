@@ -84,6 +84,55 @@ with the following changes
   expected to handle. Also use the `@Throws` annotation on the function or method since this
   is required for error handling when consuming the API on e.g. iOS.
 
+## Binary Data: `ByteString` vs. `ByteArray`
+
+Multipaz uses three distinct types for binary data depending on sensitivity and mutability:
+
+* **`SecureByteString` / `SecretKey` / `PrivateKey` for sensitive material:** Never store cryptographic keys, shared
+  secrets, seeds, or PINs/passwords in `kotlinx.io.bytestring.ByteString`—it is immutable and cannot be wiped from
+  memory. Use `SecureByteString` (or `ByteArray` wiped with `secureZero()` in a `finally` block); see
+  *Cryptography and Sensitive Information* below.
+
+* **Prefer `kotlinx.io.bytestring.ByteString` in public APIs:** Use `ByteString` by default for all non-secret binary
+  data in public APIs:
+  * **Data classes and immutable models (required):** Never use `ByteArray` as a property of a `data class`,
+    `@CborSerializable` type, or immutable domain object (public keys, signatures, certificates, COSE/ASN.1/CBOR
+    structures, UI state). `ByteString` guarantees deep immutability (preventing TOCTOU mutation after verification),
+    provides structural `equals()`/`hashCode()`/`toString()` without boilerplate overrides, is safe for `Map`/`Set`
+    keys, works cleanly with Compose stability, and is genuinely `Sendable` in Swift.
+  * **Public properties and return values:** Return `ByteString` rather than `ByteArray` whenever callers should not
+    mutate the underlying buffer (e.g., `Cbor.encode()`, `ASN1.encode()`, digests, signatures, encoded wire payloads).
+  * **Parameters:** Always accept `ByteString` when the receiver stores or retains the bytes (constructors, builders,
+    storage, message types). Prefer `ByteString` for stateless public operations (`Crypto.digest`, `Crypto.encrypt`,
+    `Cbor.decode`, `MdocTransport.sendMessage`, etc.) to avoid conversion churn across layers. Do not add parallel
+    `ByteArray`/`ByteString` overloads on constructors or multi-argument functions—they bloat the API and hurt Swift
+    interop.
+
+* **When `ByteArray` is appropriate:**
+  * **Private/internal mutable scratchpads and in-place algorithms:** Use `ByteArray` inside implementations for
+    in-place byte manipulation (e.g., `ByteArray.putInt32()`), or `ByteStringBuilder` / `buildByteString {}` when
+    constructing a `ByteString` sequentially (avoid repeated `a + b` array concatenation).
+  * **Temporary sensitive buffers:** Raw key/secret buffers prior to wrapping in `SecureByteString`/`SecretKey`, always
+    cleared with `ByteArray.secureZero()` in `finally`.
+  * **Platform and FFI boundaries:** Interfacing directly with JVM/Android (`javax.crypto`, `IsoDep`, NIO), iOS
+    (`NSData`), Web (`Uint8Array`), or native/JNI/JNA buffers. Convert at the adapter boundary rather than leaking
+    `ByteArray` up into common APIs.
+  * **Streaming / large chunked I/O:** Prefer `kotlinx.io.Source`/`Sink`/`Buffer` or reused internal `ByteArray` chunk
+    buffers rather than copying large streams into `ByteString`.
+
+* **Zero-copy internal conversions (`UnsafeByteStringOperations`):** Inside internal helpers and platform adapters,
+  prefer `@OptIn(UnsafeByteStringApi::class)` with `UnsafeByteStringOperations.withByteArrayUnsafe` (via internal
+  `withUnsafeByteArray`, for read-only passes into platform APIs) and `UnsafeByteStringOperations.wrapUnsafe` (via
+  internal `wrapAsByteStringUnsafe()`, when wrapping a freshly allocated local `ByteArray` that never escapes) to
+  avoid unnecessary copies. Never call `ByteString.substring()` in tight parser loops (it allocates and copies);
+  instead borrow the backing `ByteArray` once at entry via `withUnsafeByteArray` and advance integer offsets, slicing
+  only for leaf values. When building a `ByteString` of known length, pass `initialCapacity` to `buildByteString`.
+  Never mutate or retain a borrowed array, and never expose `@UnsafeByteStringApi` in public signatures.
+
+* **Keyed hashing still required for untrusted map keys:** `ByteString.hashCode()` is unkeyed. Types usable as keys
+  in maps parsed from untrusted wire input (such as `Bstr` in `CborMap`) must still override `hashCode()` with keyed
+  `CborHash` even when backed by `ByteString`.
+
 ## Cryptography and Sensitive Information
 
 * **Never use raw `ByteArray` for keys in public APIs:** Cryptographic keys must never be represented as raw

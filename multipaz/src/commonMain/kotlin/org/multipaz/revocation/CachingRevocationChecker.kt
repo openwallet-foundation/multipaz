@@ -654,7 +654,7 @@ class CachingRevocationChecker(
             val sign1 = unwrapped.asCoseSign1
             val typ = (sign1.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_TYP)] as? Tstr)?.value
             val payload = sign1.payload ?: return null
-            val body = Cbor.decode(payload) as? CborMap ?: return null
+            val body = Cbor.decode(payload.toByteArray()) as? CborMap ?: return null
             typ to body
         } catch (_: IllegalArgumentException) {
             null

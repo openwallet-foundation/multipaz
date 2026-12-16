@@ -2,6 +2,7 @@ package org.multipaz.tools.frontend.verifier
 
 import kotlinx.browser.document
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Simple
@@ -50,7 +51,7 @@ class QrScannerUtilTest {
         val parsedUri = parseDeviceEngagementQrInput("  mdoc:${encodedV10.toBase64Url()} \n ")
         assertEquals("1.0", parsedUri.deviceEngagement.version)
         assertEquals(EcCurve.P256, parsedUri.deviceEngagement.eDeviceKey.curve)
-        assertContentEquals(encodedV10, parsedUri.encodedDeviceEngagement)
+        assertEquals(ByteString(encodedV10), parsedUri.encodedDeviceEngagement)
         assertEquals(uuid1, parsedUri.gattPeripheral?.uuid)
         assertNull(parsedUri.unsupportedReason)
 
@@ -72,7 +73,7 @@ class QrScannerUtilTest {
         val parsedHex = parseDeviceEngagementQrInput(encodedV11.toHex())
         assertEquals("1.1", parsedHex.deviceEngagement.version)
         assertEquals(EcCurve.P384, parsedHex.deviceEngagement.eDeviceKey.curve)
-        assertContentEquals(encodedV11, parsedHex.encodedDeviceEngagement)
+        assertEquals(ByteString(encodedV11), parsedHex.encodedDeviceEngagement)
         assertEquals(uuid2, parsedHex.gattPeripheral?.uuid)
         assertEquals(addr, parsedHex.gattPeripheral?.peripheralAddress)
         assertNull(parsedHex.unsupportedReason)
@@ -167,7 +168,7 @@ class QrScannerUtilTest {
         assertEquals(uri, decodedUri)
 
         val parsed = parseDeviceEngagementQrInput(decodedUri)
-        assertContentEquals(encodedDe, parsed.encodedDeviceEngagement)
+        assertEquals(ByteString(encodedDe), parsed.encodedDeviceEngagement)
         assertEquals(serviceUuid, parsed.gattPeripheral?.uuid)
         assertNull(parsed.unsupportedReason)
     }
@@ -308,8 +309,8 @@ class QrScannerUtilTest {
 
         val brainpoolPub = EcPublicKeyDoubleCoordinate(
             curve = EcCurve.BRAINPOOLP256R1,
-            x = "8bd2aeb9cb7e57cb2c4b482ffc81b7afb9de27e1e3bd23c23a4453bd9ace3262".fromHex(),
-            y = "547ef835c3dac4fd97f8461a14611dc9c27745132ded8e545c1d54c72f046997".fromHex(),
+            x = ByteString("8bd2aeb9cb7e57cb2c4b482ffc81b7afb9de27e1e3bd23c23a4453bd9ace3262".fromHex()),
+            y = ByteString("547ef835c3dac4fd97f8461a14611dc9c27745132ded8e545c1d54c72f046997".fromHex()),
         )
         val brainpoolDe = buildDeviceEngagement(eDeviceKey = brainpoolPub) {
             addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = serviceUuid))

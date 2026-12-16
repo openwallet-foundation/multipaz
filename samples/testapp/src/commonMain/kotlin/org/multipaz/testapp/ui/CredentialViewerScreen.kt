@@ -113,7 +113,7 @@ fun CredentialViewerScreen(
                             modifier = Modifier.clickable {
                                 val hexString = msoBytes.toHex()
                                 clipboardManager.setText(AnnotatedString(hexString))
-                                Logger.iHex(TAG, "MSO", msoBytes)
+                                Logger.iHex(TAG, "MSO", msoBytes.toByteArray())
                                 showToast("Copied MSO to clipboard")
                             }
                         )

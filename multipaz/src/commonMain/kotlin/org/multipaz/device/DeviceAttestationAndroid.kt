@@ -41,7 +41,7 @@ data class DeviceAttestationAndroid(
 
     override suspend fun validateAssertion(assertion: DeviceAssertion) {
         val signature =
-            EcSignature.fromCoseEncoded(assertion.platformAssertion.toByteArray())
+            EcSignature.fromCoseEncoded(assertion.platformAssertion)
         try {
             Crypto.checkSignature(
                 publicKey = certificateChain.certificates.first().ecPublicKey,

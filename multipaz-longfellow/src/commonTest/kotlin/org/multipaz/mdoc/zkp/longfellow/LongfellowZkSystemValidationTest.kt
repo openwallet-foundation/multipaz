@@ -265,7 +265,7 @@ class LongfellowZkSystemValidationTest {
         // Sign test certificates with P-256 so this runs on platforms (such as iOS) whose Crypto provider
         // does not support Ed25519 key generation or signing.
         val nonP256Keys: List<PublicKey> = listOf(
-            EcPublicKeyOkp(EcCurve.ED25519, ByteArray(32) { 1 }),
+            EcPublicKeyOkp(EcCurve.ED25519, ByteString(ByteArray(32) { 1 })),
             Crypto.createEcPrivateKey(EcCurve.P384).publicKey
         )
         for (publicKey in nonP256Keys) {
@@ -303,7 +303,7 @@ class LongfellowZkSystemValidationTest {
             blockEncSig = 2945
         )
         val nonEmpty = ByteString(byteArrayOf(1, 2, 3))
-        val validAttr = NativeAttribute(key = "k", namespace = "ns", value = byteArrayOf(0x01))
+        val validAttr = NativeAttribute(key = "k", namespace = "ns", value = ByteString(0x01))
 
         assertFailsWith<IllegalArgumentException> {
             LongfellowNatives.runMdocVerifier(
@@ -343,7 +343,7 @@ class LongfellowZkSystemValidationTest {
         val oversizedKeyAttr = NativeAttribute(
             key = "\u00e4".repeat(20),
             namespace = "org.iso.18013.5.1",
-            value = byteArrayOf(0xF5.toByte())
+            value = ByteString(0xF5.toByte())
         )
         assertFailsWith<IllegalArgumentException> {
             LongfellowNatives.runMdocVerifier(

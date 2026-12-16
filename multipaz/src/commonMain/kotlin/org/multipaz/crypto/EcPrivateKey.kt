@@ -1,5 +1,6 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.asn1.ASN1
@@ -21,6 +22,7 @@ import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.X509SignedBuilder.Companion.getCurveAlgorithmSeq
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toHex
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 
 /**
@@ -244,7 +246,7 @@ sealed class EcPrivateKey(
                     val d = coseKey.labels[Cose.COSE_KEY_PARAM_D.toCoseLabel]!!.asBstr
                     check(x.size == keySizeOctets)
                     check(y.size == keySizeOctets)
-                    EcPrivateKeyDoubleCoordinate(curve, d, x, y)
+                    EcPrivateKeyDoubleCoordinate(curve, d, ByteString(x), ByteString(y))
                 }
 
                 Cose.COSE_KEY_TYPE_OKP.toDataItem() -> {
@@ -253,7 +255,7 @@ sealed class EcPrivateKey(
                     )
                     val x = coseKey.labels[Cose.COSE_KEY_PARAM_X.toCoseLabel]!!.asBstr
                     val d = coseKey.labels[Cose.COSE_KEY_PARAM_D.toCoseLabel]!!.asBstr
-                    EcPrivateKeyOkp(curve, d, x)
+                    EcPrivateKeyOkp(curve, d, ByteString(x))
                 }
 
                 else -> {
@@ -274,15 +276,15 @@ sealed class EcPrivateKey(
                     EcPrivateKeyOkp(
                         EcCurve.fromJwkName(jwk["crv"]!!.jsonPrimitive.content),
                         jwk["d"]!!.jsonPrimitive.content.fromBase64Url(),
-                        jwk["x"]!!.jsonPrimitive.content.fromBase64Url()
+                        jwk["x"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe()
                     )
                 }
                 "EC" -> {
                     EcPrivateKeyDoubleCoordinate(
                         EcCurve.fromJwkName(jwk["crv"]!!.jsonPrimitive.content),
                         jwk["d"]!!.jsonPrimitive.content.fromBase64Url(),
-                        jwk["x"]!!.jsonPrimitive.content.fromBase64Url(),
-                        jwk["y"]!!.jsonPrimitive.content.fromBase64Url()
+                        jwk["x"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe(),
+                        jwk["y"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe()
                     )
                 }
                 else -> throw IllegalArgumentException("Unsupported key type $kty")

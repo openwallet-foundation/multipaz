@@ -743,7 +743,12 @@ class SwiftConsentGoldenEcosystem private constructor(
             val (dHex, xHex, yHex) = checkNotNull(DETERMINISTIC_P256_KEYS[seed]) {
                 "Missing precomputed P-256 key for seed $seed"
             }
-            return EcPrivateKeyDoubleCoordinate(curve, dHex.hexToBytes(), xHex.hexToBytes(), yHex.hexToBytes())
+            return EcPrivateKeyDoubleCoordinate(
+                curve,
+                dHex.hexToBytes(),
+                ByteString(xHex.hexToBytes()),
+                ByteString(yHex.hexToBytes()),
+            )
         }
 
         fun firstTimeHistory(): RequesterHistory = object : RequesterHistory {

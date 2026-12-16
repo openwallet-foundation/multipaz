@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.multipaz.testUtilSetupCryptoProvider
@@ -412,8 +413,8 @@ class CryptoTests {
         val expectedSha256Thumbprint = Crypto.digest(Algorithm.SHA256, expectedJson.encodeToByteArray())
         val key = EcPublicKeyDoubleCoordinate(
             curve = EcCurve.P256,
-            x = x.fromBase64Url(),
-            y = y.fromBase64Url()
+            x = ByteString(x.fromBase64Url()),
+            y = ByteString(y.fromBase64Url())
         )
         assertContentEquals(expectedSha256Thumbprint, key.toJwkThumbprint(Algorithm.SHA256).toByteArray())
     }
@@ -427,7 +428,7 @@ class CryptoTests {
         val expectedSha256Thumbprint = Crypto.digest(Algorithm.SHA256, expectedJson.encodeToByteArray())
         val key = EcPublicKeyOkp(
             curve = EcCurve.ED25519,
-            x = x.fromBase64Url(),
+            x = ByteString(x.fromBase64Url()),
         )
         assertContentEquals(expectedSha256Thumbprint, key.toJwkThumbprint(Algorithm.SHA256).toByteArray())
     }
@@ -573,13 +574,13 @@ class CryptoTests {
                 else -> (curve.bitSize + 7) / 8
             }
             val malformedSignatures = listOf(
-                EcSignature(ByteArray(0), ByteArray(0)),
-                EcSignature(ByteArray(n - 1), ByteArray(n - 1)),
-                EcSignature(ByteArray(n + 1), ByteArray(n + 1)),
-                EcSignature(ByteArray(n - 1), validSig.s),
-                EcSignature(validSig.r, ByteArray(n - 1)),
-                EcSignature(ByteArray(n + 1), validSig.s),
-                EcSignature(validSig.r, ByteArray(n + 1)),
+                EcSignature(ByteString(), ByteString()),
+                EcSignature(ByteString(ByteArray(n - 1)), ByteString(ByteArray(n - 1))),
+                EcSignature(ByteString(ByteArray(n + 1)), ByteString(ByteArray(n + 1))),
+                EcSignature(ByteString(ByteArray(n - 1)), validSig.s),
+                EcSignature(validSig.r, ByteString(ByteArray(n - 1))),
+                EcSignature(ByteString(ByteArray(n + 1)), validSig.s),
+                EcSignature(validSig.r, ByteString(ByteArray(n + 1))),
             )
             for (badSig in malformedSignatures) {
                 assertFailsWith<IllegalArgumentException> {
@@ -653,12 +654,12 @@ class CryptoTests {
 
         // (0, 0) is not on P-256 (0 != b mod p)
         val zeroCoord = ByteArray(32)
-        val offCurveKey = EcPublicKeyDoubleCoordinate(EcCurve.P256, zeroCoord, zeroCoord)
+        val offCurveKey = EcPublicKeyDoubleCoordinate(EcCurve.P256, ByteString(zeroCoord), ByteString(zeroCoord))
 
         assertFailsWith<IllegalArgumentException> {
             EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(
                 EcCurve.P256,
-                byteArrayOf(0x04) + zeroCoord + zeroCoord
+                ByteString(byteArrayOf(0x04) + zeroCoord + zeroCoord)
             )
         }
         assertFailsWith<IllegalArgumentException> {

@@ -151,8 +151,8 @@ class MdocNfcEngagementHelperTest {
         // Use static key to ensure we get the same transcripts every time.
         return EcPublicKeyDoubleCoordinate(
             curve = EcCurve.P256,
-            x = "7104f7e2c2e95ca76482c0c963d454b7e5d053c5b59ce89d00ff7c7d7ab6ff7d".fromHex(),
-            y = "f442821292c2453ec67c75233ea56e1734c211ae26b259fdf232b5b3d82b1ba2".fromHex()
+            x = ByteString("7104f7e2c2e95ca76482c0c963d454b7e5d053c5b59ce89d00ff7c7d7ab6ff7d".fromHex()),
+            y = ByteString("f442821292c2453ec67c75233ea56e1734c211ae26b259fdf232b5b3d82b1ba2".fromHex())
         )
     }
 

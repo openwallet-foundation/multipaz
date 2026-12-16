@@ -3572,13 +3572,13 @@ class DeviceRequestTest {
             }
             val baseDocReqCbor = baseReqForTamper.toDataItem()["docRequests"].asArray.single()
             val origAuth = baseDocReqCbor["readerAuth"].asCoseSign1
-            for (flipIndex in listOf(0, origAuth.signature.lastIndex)) {
-                val tamperedBytes = origAuth.signature.copyOf()
+            for (flipIndex in listOf(0, origAuth.signature.size - 1)) {
+                val tamperedBytes = origAuth.signature.toByteArray().copyOf()
                 tamperedBytes[flipIndex] = tamperedBytes[flipIndex] xor 0x01
                 val tamperedSig = CoseSign1(
                     protectedHeaders = origAuth.protectedHeaders,
                     unprotectedHeaders = origAuth.unprotectedHeaders,
-                    signature = tamperedBytes,
+                    signature = ByteString(tamperedBytes),
                     payload = origAuth.payload
                 )
                 val tamperedReqCbor = buildCborMap {
@@ -3603,13 +3603,13 @@ class DeviceRequestTest {
             // Negative check on v1.1 readerAuthAll (traditional half tampered)
             val reqAllCbor = reqAll.toDataItem()
             val origAllSig = reqAllCbor["readerAuthAll"].asArray.single().asCoseSign1
-            val tamperedAllSigBytes = origAllSig.signature.copyOf()
+            val tamperedAllSigBytes = origAllSig.signature.toByteArray().copyOf()
             tamperedAllSigBytes[tamperedAllSigBytes.lastIndex] =
                 tamperedAllSigBytes[tamperedAllSigBytes.lastIndex] xor 0x01
             val tamperedAllSig = CoseSign1(
                 protectedHeaders = origAllSig.protectedHeaders,
                 unprotectedHeaders = origAllSig.unprotectedHeaders,
-                signature = tamperedAllSigBytes,
+                signature = ByteString(tamperedAllSigBytes),
                 payload = origAllSig.payload
             )
             val tamperedAllReqCbor = buildCborMap {
@@ -4194,8 +4194,8 @@ class DeviceRequestTest {
         // Unsupported curve and compressed EC2 point are rejected
         val unsupportedKey = EcPublicKeyDoubleCoordinate(
             curve = EcCurve.BRAINPOOLP256R1,
-            x = "8bd2aeb9cb7e57cb2c4b482ffc81b7afb9de27e1e3bd23c23a4453bd9ace3262".fromHex(),
-            y = "547ef835c3dac4fd97f8461a14611dc9c27745132ded8e545c1d54c72f046997".fromHex(),
+            x = ByteString("8bd2aeb9cb7e57cb2c4b482ffc81b7afb9de27e1e3bd23c23a4453bd9ace3262".fromHex()),
+            y = ByteString("547ef835c3dac4fd97f8461a14611dc9c27745132ded8e545c1d54c72f046997".fromHex()),
         )
         val unsupportedCurveErr = assertFailsWith<IllegalArgumentException> {
             EncryptionParameters.fromValues(recipientPublicKey = unsupportedKey)

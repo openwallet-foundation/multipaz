@@ -370,8 +370,8 @@ class DeviceResponseTest {
         val eReaderKey = EcPrivateKeyDoubleCoordinate(
             EcCurve.P256,
             TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex(),
-            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex(),
-            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex()
+            ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex()),
+            ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex())
         )
 
         val deviceResponse = DeviceResponse.fromDataItem(
@@ -562,8 +562,16 @@ class DeviceResponseTest {
         )
 
         // Bunch of negative tests to ensure we check signatures and other things correctly.
-        checkPoisonIssueSignature(encodedDeviceResponse, drParsed.documents[0].issuerAuth.signature, sessionTranscript)
-        checkPoisonDeviceSignature(encodedDeviceResponse, deviceSignature.signature.signature, sessionTranscript)
+        checkPoisonIssueSignature(
+            encodedDeviceResponse,
+            drParsed.documents[0].issuerAuth.signature.toByteArray(),
+            sessionTranscript,
+        )
+        checkPoisonDeviceSignature(
+            encodedDeviceResponse,
+            deviceSignature.signature.signature.toByteArray(),
+            sessionTranscript,
+        )
         checkPoisonIssuerSignedItem(
             encodedDeviceResponse,
             drParsed.documents[0].issuerNamespaces.data[DrivingLicense.MDL_NAMESPACE]!!["given_name"]!!.random.toByteArray(),
@@ -753,7 +761,7 @@ class DeviceResponseTest {
         val deviceResponse = Cbor.decode(encodedDeviceResponse)
         val issuerSigned = firstDocument(deviceResponse)["issuerSigned"] as CborMap
         val issuerAuth = issuerSigned["issuerAuth"].asCoseSign1
-        val mso = Cbor.decode(Cbor.decode(issuerAuth.payload!!).asTagged.asBstr) as CborMap
+        val mso = Cbor.decode(Cbor.decode(issuerAuth.payload!!.toByteArray()).asTagged.asBstr) as CborMap
         change(mso)
         issuerSigned.items[Tstr("issuerAuth")] = Cose.coseSign1Sign(
             signingKey = AsymmetricKey.anonymous(mdlDsKey),
@@ -1059,7 +1067,7 @@ class DeviceResponseTest {
 
         checkPoisonDeviceMac(
             encodedDeviceResponse,
-            (drParsed.documents[0].deviceAuth as DeviceAuth.Mac).mac.tag,
+            (drParsed.documents[0].deviceAuth as DeviceAuth.Mac).mac.tag.toByteArray(),
             sessionTranscript,
             eReaderKey
         )
@@ -4595,7 +4603,7 @@ class DeviceResponseTest {
 
         // Re-sign MSO with wrong x5t digest, unsupported x5t hash alg (-43 = SHA-384), and duplicate x5t
         val dsCertifiedKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(mdlDsCert)), mdlDsKey)
-        val msoPayload = validDoc.issuerAuth.payload!!
+        val msoPayload = validDoc.issuerAuth.payload!!.toByteArray()
         for ((badProtectedX5t, badUnprotectedX5t) in listOf(
             buildCborArray { add(-16); add(ByteArray(32) { 0x11 }) } to null,
             buildCborArray { add(-43); add(Crypto.digest(Algorithm.SHA384, mdlDsCert.encoded.toByteArray())) } to null,
@@ -5203,12 +5211,12 @@ class DeviceResponseTest {
             )
 
             // Negative 1: tampered deviceSignature must fail verification
-            val rawSigBytes = deviceSig.signature.signature.copyOf()
+            val rawSigBytes = deviceSig.signature.signature.toByteArray().copyOf()
             rawSigBytes[0] = rawSigBytes[0] xor 0x01
             val tamperedSig = CoseSign1(
                 protectedHeaders = deviceSig.signature.protectedHeaders,
                 unprotectedHeaders = deviceSig.signature.unprotectedHeaders,
-                signature = rawSigBytes,
+                signature = ByteString(rawSigBytes),
                 payload = deviceSig.signature.payload
             )
             val tamperedSigItem = buildCborMap {
@@ -5244,7 +5252,7 @@ class DeviceResponseTest {
             val forgedMac = CoseMac0(
                 protectedHeaders = mapOf(Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()),
                 unprotectedHeaders = emptyMap(),
-                tag = ByteArray(32),
+                tag = ByteString(ByteArray(32)),
                 payload = null
             )
             val forgedMacItem = buildCborMap {
@@ -6008,13 +6016,13 @@ class DeviceResponseTest {
             )
 
             // Negative 1 & 2: tampered deviceSignature in ML-DSA half (byte 0) and traditional half (last byte)
-            for (flipIndex in listOf(0, deviceSig.signature.signature.lastIndex)) {
-                val rawSigBytes = deviceSig.signature.signature.copyOf()
+            for (flipIndex in listOf(0, deviceSig.signature.signature.size - 1)) {
+                val rawSigBytes = deviceSig.signature.signature.toByteArray().copyOf()
                 rawSigBytes[flipIndex] = rawSigBytes[flipIndex] xor 0x01
                 val tamperedSig = CoseSign1(
                     protectedHeaders = deviceSig.signature.protectedHeaders,
                     unprotectedHeaders = deviceSig.signature.unprotectedHeaders,
-                    signature = rawSigBytes,
+                    signature = ByteString(rawSigBytes),
                     payload = deviceSig.signature.payload
                 )
                 val tamperedSigItem = buildCborMap {
@@ -6053,12 +6061,12 @@ class DeviceResponseTest {
             }
 
             // Negative 3: tampered issuerAuth (traditional half / last byte)
-            val rawIssuerSig = verifiedDoc.issuerAuth.signature.copyOf()
+            val rawIssuerSig = verifiedDoc.issuerAuth.signature.toByteArray().copyOf()
             rawIssuerSig[rawIssuerSig.lastIndex] = rawIssuerSig[rawIssuerSig.lastIndex] xor 0x01
             val tamperedIssuerAuth = CoseSign1(
                 protectedHeaders = verifiedDoc.issuerAuth.protectedHeaders,
                 unprotectedHeaders = verifiedDoc.issuerAuth.unprotectedHeaders,
-                signature = rawIssuerSig,
+                signature = ByteString(rawIssuerSig),
                 payload = verifiedDoc.issuerAuth.payload
             )
             val tamperedIssuerItem = buildCborMap {
@@ -6098,7 +6106,7 @@ class DeviceResponseTest {
             val forgedMac = CoseMac0(
                 protectedHeaders = mapOf(Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()),
                 unprotectedHeaders = emptyMap(),
-                tag = ByteArray(32),
+                tag = ByteString(ByteArray(32)),
                 payload = null
             )
             val forgedMacItem = buildCborMap {

@@ -292,13 +292,13 @@ class BouncyCastlePqcConsumerRulesTest {
 
         Crypto.createMlKemPrivateKey(Algorithm.ML_KEM_768).use { mlKemKey ->
             Crypto.kemEncapsulate(mlKemKey.publicKey).use { encaps ->
-                Crypto.kemDecapsulate(mlKemKey, encaps.ciphertext).use { decaps ->
+                Crypto.kemDecapsulate(mlKemKey, encaps.ciphertext.toByteArray()).use { decaps ->
                     assertEquals(encaps.sharedSecret, decaps)
                 }
             }
             val randomness = ByteArray(32) { 0x42 }
             Crypto.kemEncapsulateDerand(mlKemKey.publicKey, randomness).use { encaps ->
-                Crypto.kemDecapsulate(mlKemKey, encaps.ciphertext).use { decaps ->
+                Crypto.kemDecapsulate(mlKemKey, encaps.ciphertext.toByteArray()).use { decaps ->
                     assertEquals(encaps.sharedSecret, decaps)
                 }
             }
@@ -307,7 +307,7 @@ class BouncyCastlePqcConsumerRulesTest {
         for (alg in listOf(Algorithm.MLKEM768_P256, Algorithm.MLKEM768_X25519)) {
             Crypto.createHybridKemPrivateKey(alg).use { hybridKey ->
                 Crypto.kemEncapsulate(hybridKey.publicKey).use { encaps ->
-                    Crypto.kemDecapsulate(hybridKey, encaps.ciphertext).use { decaps ->
+                    Crypto.kemDecapsulate(hybridKey, encaps.ciphertext.toByteArray()).use { decaps ->
                         assertEquals(encaps.sharedSecret, decaps)
                     }
                 }

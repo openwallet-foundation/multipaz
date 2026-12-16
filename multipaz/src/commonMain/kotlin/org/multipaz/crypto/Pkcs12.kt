@@ -67,8 +67,8 @@ data class Pkcs12(
     ): ByteString {
         val effectivePassphrase = passphrase ?: ""
         val subjectPublicKey = when (val pub = privateKey.publicKey) {
-            is EcPublicKeyDoubleCoordinate -> pub.asUncompressedPointEncoding
-            is EcPublicKeyOkp -> pub.x
+            is EcPublicKeyDoubleCoordinate -> pub.asUncompressedPointEncoding.toByteArray()
+            is EcPublicKeyOkp -> pub.x.toByteArray()
             is RsaPublicKey -> pub.toPkcs1()
             is MlDsaPublicKey -> pub.encoded.toByteArray()
             is HybridPublicKey -> pub.encoded.toByteArray()
@@ -727,7 +727,7 @@ data class Pkcs12(
                             cls = ASN1TagClass.CONTEXT_SPECIFIC,
                             enc = ASN1Encoding.CONSTRUCTED,
                             tag = 1,
-                            content = ASN1.encode(ASN1BitString(0, pub.asUncompressedPointEncoding))
+                            content = ASN1.encode(ASN1BitString(0, pub.asUncompressedPointEncoding.toByteArray()))
                         )
                     ))
                     Pair(oid, ASN1.encode(ecPrivSeq))
@@ -785,7 +785,7 @@ data class Pkcs12(
                         if (key.algorithm !in Crypto.supportedMlKemAlgorithms) return !publicKeyFromCert
                         val certPub = cert.publicKey as? MlKemPublicKey ?: return false
                         Crypto.kemEncapsulate(certPub).use { encap ->
-                            Crypto.kemDecapsulate(key, encap.ciphertext).use { decap ->
+                            Crypto.kemDecapsulate(key, encap.ciphertext.toByteArray()).use { decap ->
                                 decap == encap.sharedSecret
                             }
                         }
@@ -794,7 +794,7 @@ data class Pkcs12(
                         if (key.algorithm !in Crypto.supportedHybridKemAlgorithms) return !publicKeyFromCert
                         val certPub = cert.publicKey as? HybridKemPublicKey ?: return false
                         Crypto.kemEncapsulate(certPub).use { encap ->
-                            Crypto.kemDecapsulate(key, encap.ciphertext).use { decap ->
+                            Crypto.kemDecapsulate(key, encap.ciphertext.toByteArray()).use { decap ->
                                 decap == encap.sharedSecret
                             }
                         }
@@ -954,7 +954,7 @@ data class Pkcs12(
                         ?.let { ASN1.decode(it.content) as? ASN1BitString }
 
                     val pubKey = if (pubKeyBitString != null) {
-                        EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, pubKeyBitString.value)
+                        EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, ByteString(pubKeyBitString.value))
                     } else if (matchingCertPublicKey is EcPublicKeyDoubleCoordinate && matchingCertPublicKey.curve == curve) {
                         matchingCertPublicKey
                     } else {

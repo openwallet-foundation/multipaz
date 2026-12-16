@@ -917,7 +917,7 @@ class VerifierRevocationAndEncryptionTest {
         assertEquals("application/statuslist+cwt", notModifiedAfter200.responseContentType)
         assertEquals("\"etag-2\"", notModifiedAfter200.etag)
         assertEquals("Mon, 01 Dec 2026 00:00:00 GMT", notModifiedAfter200.lastModified)
-        assertTrue(cwtStatusBytes.contentEquals(notModifiedAfter200.bodyBytes))
+        assertEquals(ByteString(cwtStatusBytes), notModifiedAfter200.bodyBytes)
         assertEquals(tick, notModifiedAfter200.fetchedAt)
 
         // 2. 304 without prior cached entry records empty body with actionable Bypass Cache warning
@@ -975,19 +975,19 @@ class VerifierRevocationAndEncryptionTest {
         // 5. Generic application/octet-stream classification & > 2 MiB truncation guard
         assertEquals(
             RevocationArtifactKind.IDENTIFIER_LIST_CWT,
-            classifyRevocationArtifact("application/octet-stream", null, idListBytes),
+            classifyRevocationArtifact("application/octet-stream", null, ByteString(idListBytes)),
         )
         assertEquals(
             RevocationArtifactKind.STATUS_LIST_CWT,
-            classifyRevocationArtifact("application/octet-stream", null, cwtStatusBytes),
+            classifyRevocationArtifact("application/octet-stream", null, ByteString(cwtStatusBytes)),
         )
         assertEquals(
             RevocationArtifactKind.STATUS_LIST_JWT,
-            classifyRevocationArtifact("text/plain", null, jwtStatusBytes),
+            classifyRevocationArtifact("text/plain", null, ByteString(jwtStatusBytes)),
         )
         assertEquals(
             RevocationArtifactKind.AGGREGATION_MANIFEST,
-            classifyRevocationArtifact("text/plain", null, manifestBytes),
+            classifyRevocationArtifact("text/plain", null, ByteString(manifestBytes)),
         )
         val hugeBytes = ByteArray(MAX_REVOCATION_ARTIFACT_BYTES + 128) { 0x41 }
         val truncatedArtifact = store.record(
@@ -1065,7 +1065,7 @@ class VerifierRevocationAndEncryptionTest {
             uri = "https://issuer.example/oversized.cwt",
             statusCode = 200,
             responseContentType = "application/statuslist+cwt",
-            bodyBytes = ByteArray(MAX_REVOCATION_DIAGNOSTIC_CBOR_BYTES + 1) { 0x01 },
+            bodyBytes = ByteString(ByteArray(MAX_REVOCATION_DIAGNOSTIC_CBOR_BYTES + 1) { 0x01 }),
             fetchedAt = tick,
             kind = RevocationArtifactKind.STATUS_LIST_CWT,
         )
@@ -1076,7 +1076,7 @@ class VerifierRevocationAndEncryptionTest {
             uri = "https://issuer.example/bad.cwt",
             statusCode = 200,
             responseContentType = "application/statuslist+cwt",
-            bodyBytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte()),
+            bodyBytes = ByteString(0xFF.toByte(), 0xFE.toByte()),
             fetchedAt = tick,
             kind = RevocationArtifactKind.STATUS_LIST_CWT,
         )

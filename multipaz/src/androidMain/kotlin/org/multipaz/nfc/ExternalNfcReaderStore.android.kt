@@ -5,6 +5,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.context.applicationContext
 
 /**
@@ -80,7 +81,7 @@ suspend fun ExternalNfcReaderStore.handleUsbDeviceAttached(device: UsbDevice): E
         manufacturerName = device.manufacturerName,
         productName = device.productName,
         interfaces = interfaces,
-        rawDescriptors = rawDescriptors
+        rawDescriptors = rawDescriptors?.let { ByteString(it) }
     )
 
     return handleUsbDeviceAttached(deviceInfo)

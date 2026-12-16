@@ -1,5 +1,6 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.annotation.CborSerializationImplemented
@@ -15,7 +16,7 @@ sealed interface Signature {
      * For EC signatures, this produces the IEEE P1363 (r || s) encoding.
      * For RSA signatures, this produces the raw RSA signature bytes.
      */
-    fun toCoseEncoded(): ByteArray
+    fun toCoseEncoded(): ByteString
 
     /**
      * Encodes the signature for use in ASN.1 DER structures such as X.509 certificates and CRLs.
@@ -24,7 +25,7 @@ sealed interface Signature {
      * For EdDSA signatures, this produces r || s.
      * For RSA signatures, this produces the raw RSA signature bytes.
      */
-    fun toDerEncoded(): ByteArray
+    fun toDerEncoded(): ByteString
 
     /**
      * Serializes this signature as a CBOR [DataItem].

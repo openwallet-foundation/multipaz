@@ -1,5 +1,6 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -11,9 +12,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
-import kotlin.collections.component1
-import kotlin.collections.component2
-import kotlin.collections.iterator
+import org.multipaz.util.withUnsafeByteArray
 
 /**
  * EC Private Key with two coordinates.
@@ -24,8 +23,8 @@ import kotlin.collections.iterator
 class EcPrivateKeyDoubleCoordinate(
     override val curve: EcCurve,
     d: ByteArray,
-    val x: ByteArray,
-    val y: ByteArray
+    val x: ByteString,
+    val y: ByteString
 ) : EcPrivateKey(curve, d) {
 
     override fun duplicate(): EcPrivateKeyDoubleCoordinate {
@@ -40,8 +39,8 @@ class EcPrivateKeyDoubleCoordinate(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_EC2.toDataItem()),
                 Pair(Cose.COSE_KEY_PARAM_CRV.toCoseLabel, curve.coseCurveIdentifier.toDataItem()),
                 Pair(Cose.COSE_KEY_PARAM_D.toCoseLabel, d.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_Y.toCoseLabel, y.toDataItem())
+                Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toByteArray().toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_Y.toCoseLabel, y.toByteArray().toDataItem())
             ) + additionalLabels
         )
     }
@@ -54,8 +53,8 @@ class EcPrivateKeyDoubleCoordinate(
             put("kty", "EC")
             put("crv", curve.jwkName)
             put("d", d.toBase64Url())
-            put("x", x.toBase64Url())
-            put("y", y.toBase64Url())
+            put("x", x.withUnsafeByteArray { it.toBase64Url() })
+            put("y", y.withUnsafeByteArray { it.toBase64Url() })
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -81,8 +80,8 @@ class EcPrivateKeyDoubleCoordinate(
             return isDestroyed == other.isDestroyed
         }
         if (!d.contentEquals(other.d)) return false
-        if (!x.contentEquals(other.x)) return false
-        if (!y.contentEquals(other.y)) return false
+        if (x != other.x) return false
+        if (y != other.y) return false
 
         return true
     }
@@ -92,8 +91,8 @@ class EcPrivateKeyDoubleCoordinate(
         if (!isDestroyed) {
             result = 31 * result + d.contentHashCode()
         }
-        result = 31 * result + x.contentHashCode()
-        result = 31 * result + y.contentHashCode()
+        result = 31 * result + x.hashCode()
+        result = 31 * result + y.hashCode()
         return result
     }
 }

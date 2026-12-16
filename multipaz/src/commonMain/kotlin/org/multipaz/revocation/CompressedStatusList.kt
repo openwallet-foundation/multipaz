@@ -323,7 +323,7 @@ class CompressedStatusList(
 
             val payload = sign1.payload
                 ?: throw IllegalArgumentException("Status List: missing payload")
-            val body = Cbor.decode(payload) as? CborMap
+            val body = Cbor.decode(payload.toByteArray()) as? CborMap
                 ?: throw IllegalArgumentException("Status List: not a valid CWT")
 
             return fromCborMap(body, fetchedAt)

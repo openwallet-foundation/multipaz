@@ -15,6 +15,7 @@
  */
 package org.multipaz.mdoc.mso
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
@@ -35,7 +36,7 @@ class MobileSecurityObjectParserTest {
         val documentDataItem = deviceResponse["documents"][0]
         val issuerSigned = documentDataItem["issuerSigned"]
         val issuerAuthDataItem = issuerSigned["issuerAuth"]
-        val mobileSecurityObjectBytes = Cbor.decode(issuerAuthDataItem.asCoseSign1.payload!!)
+        val mobileSecurityObjectBytes = Cbor.decode(issuerAuthDataItem.asCoseSign1.payload!!.toByteArray())
         val mobileSecurityObject = mobileSecurityObjectBytes.asTaggedEncodedCbor
         val encodedMobileSecurityObject = Cbor.encode(mobileSecurityObject)
 
@@ -127,8 +128,8 @@ class MobileSecurityObjectParserTest {
         )
         val deviceKeyFromVector = EcPublicKeyDoubleCoordinate(
             EcCurve.P256,
-            TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
-            TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()
+            ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
+            ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex())
         )
         assertEquals(deviceKeyFromVector, mso.deviceKey)
         assertNull(mso.deviceKeyAuthorizedNameSpaces)

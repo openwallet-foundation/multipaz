@@ -199,7 +199,7 @@ class IdentifierList(
 
             val payload = sign1.payload
                 ?: throw IllegalArgumentException("Identifier List: missing payload")
-            val body = Cbor.decode(payload) as? CborMap
+            val body = Cbor.decode(payload.toByteArray()) as? CborMap
                 ?: throw IllegalArgumentException("Identifier List: not a valid CWT")
 
             return fromCwtBody(body, fetchedAt)

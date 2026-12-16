@@ -2947,8 +2947,8 @@ class SdJwtTest {
                     "jwk": {
                       "crv": "P-256",
                       "kty": "EC",
-                      "x": "${(kbKey.publicKey as EcPublicKeyDoubleCoordinate).x.toBase64Url()}",
-                      "y": "${(kbKey.publicKey as EcPublicKeyDoubleCoordinate).y.toBase64Url()}"
+                      "x": "${(kbKey.publicKey as EcPublicKeyDoubleCoordinate).x.toByteArray().toBase64Url()}",
+                      "y": "${(kbKey.publicKey as EcPublicKeyDoubleCoordinate).y.toByteArray().toBase64Url()}"
                     }
                   },
                   "given_name": "Erika",
@@ -3041,9 +3041,9 @@ class SdJwtTest {
                   "iss": "https://pid-issuer.bund.de.example",
                   "cnf": {
                     "jwk": {
-                      "e": "${kbKey.publicKey.publicExponent.toBase64Url()}",
+                      "e": "${kbKey.publicKey.publicExponent.toByteArray().toBase64Url()}",
                       "kty": "RSA",
-                      "n": "${kbKey.publicKey.modulus.toBase64Url()}"
+                      "n": "${kbKey.publicKey.modulus.toByteArray().toBase64Url()}"
                     }
                   },
                   "given_name": "Erika",
@@ -3380,7 +3380,7 @@ class SdJwtTest {
             signatureAlgorithm = Algorithm.ES256,
             message = "$headerB64.$bodyB64".encodeToByteArray(),
         )
-        return "$headerB64.$bodyB64.${sig.toCoseEncoded().toBase64Url()}"
+        return "$headerB64.$bodyB64.${sig.toCoseEncoded().toByteArray().toBase64Url()}"
     }
 
     private fun nestedObjectJsonString(depth: Int, leaf: String = "\"ok\""): String {

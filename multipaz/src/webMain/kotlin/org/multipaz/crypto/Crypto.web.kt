@@ -17,6 +17,8 @@ import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toBufferSource
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import web.crypto.AesCbcParams
 import web.crypto.AesGcmParams
 import web.crypto.CryptoKey
@@ -136,8 +138,8 @@ private fun EcPublicKey.toJsonWebKey(keyOp: String): JsonWebKey {
             return unsafeJso<JsonWebKey> {
                 crv = curve.jwkName
                 kty = "EC"
-                x = this@toJsonWebKey.x.toBase64Url()
-                y = this@toJsonWebKey.y.toBase64Url()
+                x = this@toJsonWebKey.x.withUnsafeByteArray { it.toBase64Url() }
+                y = this@toJsonWebKey.y.withUnsafeByteArray { it.toBase64Url() }
                 ext = true
                 key_ops = jsArrayOf(keyOp.toJsString())
             }
@@ -146,7 +148,7 @@ private fun EcPublicKey.toJsonWebKey(keyOp: String): JsonWebKey {
             return unsafeJso<JsonWebKey> {
                 crv = curve.jwkName
                 kty = "OKP"
-                x = this@toJsonWebKey.x.toBase64Url()
+                x = this@toJsonWebKey.x.withUnsafeByteArray { it.toBase64Url() }
                 ext = true
                 key_ops = jsArrayOf(keyOp.toJsString())
             }
@@ -161,8 +163,8 @@ private fun EcPrivateKey.toJsonWebKey(keyOp: String): JsonWebKey {
                 crv = curve.jwkName
                 d = this@toJsonWebKey.d.toBase64Url()
                 kty = "EC"
-                x = this@toJsonWebKey.x.toBase64Url()
-                y = this@toJsonWebKey.y.toBase64Url()
+                x = this@toJsonWebKey.x.withUnsafeByteArray { it.toBase64Url() }
+                y = this@toJsonWebKey.y.withUnsafeByteArray { it.toBase64Url() }
                 ext = true
                 key_ops = jsArrayOf(keyOp.toJsString())
             }
@@ -172,7 +174,7 @@ private fun EcPrivateKey.toJsonWebKey(keyOp: String): JsonWebKey {
                 crv = curve.jwkName
                 d = this@toJsonWebKey.d.toBase64Url()
                 kty = "OKP"
-                x = this@toJsonWebKey.x.toBase64Url()
+                x = this@toJsonWebKey.x.withUnsafeByteArray { it.toBase64Url() }
                 ext = true
                 key_ops = jsArrayOf(keyOp.toJsString())
             }
@@ -451,26 +453,32 @@ actual object Crypto {
                     Algorithm.SHA512 -> "SHA-512"
                     else -> throw IllegalArgumentException("Unsupported signature algorithm $algorithm")
                 }
-                val importedKey = crypto.subtle.importKey(
-                    format = KeyFormat.Companion.raw,
-                    keyData = (publicKey as EcPublicKeyDoubleCoordinate).asUncompressedPointEncoding.toBufferSource(),
-                    algorithm = unsafeJso<EcKeyImportParams> {
-                        name = "ECDSA"
-                        namedCurve = publicKey.curve.jwkName.toJsString()
-                    },
-                    extractable = false,
-                    keyUsages = jsArrayOf(KeyUsage.verify)
-                )
-                if (!crypto.subtle.verify(
+                val importedKey = (publicKey as EcPublicKeyDoubleCoordinate)
+                    .asUncompressedPointEncoding
+                    .withUnsafeByteArray { keyDataArr ->
+                        crypto.subtle.importKey(
+                            format = KeyFormat.Companion.raw,
+                            keyData = keyDataArr.toBufferSource(),
+                            algorithm = unsafeJso<EcKeyImportParams> {
+                                name = "ECDSA"
+                                namedCurve = publicKey.curve.jwkName.toJsString()
+                            },
+                            extractable = false,
+                            keyUsages = jsArrayOf(KeyUsage.verify)
+                        )
+                    }
+                val verified = signature.toCoseEncoded().withUnsafeByteArray { sigArr ->
+                    crypto.subtle.verify(
                         algorithm = unsafeJso<EcdsaParams> {
                             name = "ECDSA"
                             hash = hashAlgorithmName.toJsString()
                         },
                         key = importedKey,
-                        signature = (signature.r + signature.s).toBufferSource(),
+                        signature = sigArr.toBufferSource(),
                         data = message.toBufferSource(),
                     )
-                ) {
+                }
+                if (!verified) {
                     throw SignatureVerificationException("Signature verification failed")
                 }
             }
@@ -484,13 +492,15 @@ actual object Crypto {
                     extractable = false,
                     keyUsages = jsArrayOf(KeyUsage.verify)
                 )
-                if (!crypto.subtle.verify(
+                val verified = signature.toCoseEncoded().withUnsafeByteArray { sigArr ->
+                    crypto.subtle.verify(
                         algorithm = publicKey.curve.jwkName,
                         key = importedKey,
-                        signature = (signature.r + signature.s).toBufferSource(),
+                        signature = sigArr.toBufferSource(),
                         data = message.toBufferSource(),
                     )
-                ) {
+                }
+                if (!verified) {
                     throw SignatureVerificationException("Signature verification failed")
                 }
             }
@@ -536,13 +546,15 @@ actual object Crypto {
                 this.name = name
             }
         }
-        if (!crypto.subtle.verify(
+        val verified = signature.signature.withUnsafeByteArray { sigArr ->
+            crypto.subtle.verify(
                 algorithm = verificationAlgorithm,
                 key = importedKey,
-                signature = signature.signature.toBufferSource(),
+                signature = sigArr.toBufferSource(),
                 data = message.toBufferSource(),
             )
-        ) {
+        }
+        if (!verified) {
             throw SignatureVerificationException("Signature verification failed")
         }
     }
@@ -602,12 +614,14 @@ actual object Crypto {
                 this.context = context.toBufferSource()
             }
         }
-        val verified = crypto.subtle.verify(
-            algorithm = verifyAlgorithm,
-            key = importedKey,
-            signature = signature.signature.toBufferSource(),
-            data = message.toBufferSource()
-        )
+        val verified = signature.signature.withUnsafeByteArray { sigArr ->
+            crypto.subtle.verify(
+                algorithm = verifyAlgorithm,
+                key = importedKey,
+                signature = sigArr.toBufferSource(),
+                data = message.toBufferSource()
+            )
+        }
         if (!verified) {
             throw SignatureVerificationException("ML-DSA signature verification failed")
         }
@@ -650,7 +664,7 @@ actual object Crypto {
                 )
                 val publicKey = EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(
                     curve = curve,
-                    encoded = publicKeyUncompressedPointEncoding
+                    encoded = publicKeyUncompressedPointEncoding.wrapAsByteStringUnsafe()
                 )
                 return EcPrivateKeyDoubleCoordinate(
                     curve = curve,
@@ -677,7 +691,7 @@ actual object Crypto {
                 return EcPrivateKeyOkp(
                     curve = curve,
                     d = privateKeyJwk.d!!.fromBase64Url(),
-                    x = x,
+                    x = x.wrapAsByteStringUnsafe(),
                 )
             }
             EcCurve.X25519,
@@ -698,7 +712,7 @@ actual object Crypto {
                 return EcPrivateKeyOkp(
                     curve = curve,
                     d = privateKeyJwk.d!!.fromBase64Url(),
-                    x = x,
+                    x = x.wrapAsByteStringUnsafe(),
                 )
             }
         }
@@ -917,9 +931,10 @@ actual object Crypto {
             }
         }
         val len = signature.size
-        val r = signature.sliceArray(IntRange(0, len/2 - 1))
-        val s = signature.sliceArray(IntRange(len/2, len - 1))
-        return EcSignature(r, s)
+        return EcSignature(
+            r = ByteString(signature, 0, len / 2),
+            s = ByteString(signature, len / 2, len)
+        )
     }
 
     @OptIn(ExperimentalWasmJsInterop::class)
@@ -962,7 +977,7 @@ actual object Crypto {
                 algorithm = signingAlgorithm,
                 key = importedKey,
                 data = message.toBufferSource()
-            ).toByteArray()
+            ).toByteArray().wrapAsByteStringUnsafe()
         )
     }
 
@@ -1034,7 +1049,7 @@ actual object Crypto {
             key = importedKey,
             data = message.toBufferSource()
         ).toByteArray()
-        return MlDsaSignature(sig)
+        return MlDsaSignature(sig.wrapAsByteStringUnsafe())
     }
 
     actual suspend fun sign(
@@ -1101,7 +1116,7 @@ actual object Crypto {
         sharedSecretBytes.secureZero()
         return KemResult(
             sharedSecret = sharedSecret,
-            ciphertext = encapBits.ciphertext.toByteArray()
+            ciphertext = encapBits.ciphertext.toByteArray().wrapAsByteStringUnsafe()
         )
     }
 
@@ -1228,16 +1243,20 @@ actual object Crypto {
                         extractable = false,
                         keyUsages = jsArrayOf(KeyUsage.deriveBits)
                     )
-                    val importedOtherKey = crypto.subtle.importKey(
-                        format = KeyFormat.Companion.raw,
-                        keyData = (otherKey as EcPublicKeyDoubleCoordinate).asUncompressedPointEncoding.toBufferSource(),
-                        algorithm = unsafeJso<EcKeyImportParams> {
-                            name = "ECDH"
-                            namedCurve = otherKey.curve.jwkName.toJsString()
-                        },
-                        extractable = false,
-                        keyUsages = jsArrayOf()
-                    )
+                    val importedOtherKey = (otherKey as EcPublicKeyDoubleCoordinate)
+                        .asUncompressedPointEncoding
+                        .withUnsafeByteArray { keyDataArr ->
+                            crypto.subtle.importKey(
+                                format = KeyFormat.Companion.raw,
+                                keyData = keyDataArr.toBufferSource(),
+                                algorithm = unsafeJso<EcKeyImportParams> {
+                                    name = "ECDH"
+                                    namedCurve = otherKey.curve.jwkName.toJsString()
+                                },
+                                extractable = false,
+                                keyUsages = jsArrayOf()
+                            )
+                        }
                     crypto.subtle.deriveBits(
                         algorithm = unsafeJso<EcdhKeyDeriveParams> {
                             name = "ECDH"

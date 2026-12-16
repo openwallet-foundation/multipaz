@@ -1,5 +1,7 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
+import org.multipaz.util.withUnsafeByteArray
 import java.math.BigInteger
 import java.security.KeyFactory
 import java.security.interfaces.RSAPrivateCrtKey
@@ -13,22 +15,28 @@ val RsaPrivateKey.javaPrivateKey: RSAPrivateKey
         check(!isDestroyed) { "PrivateKey has already been destroyed" }
         val kf = KeyFactory.getInstance("RSA")
         return if (p != null && q != null && dp != null && dq != null && qInv != null) {
-            val spec = RSAPrivateCrtKeySpec(
-                BigInteger(1, modulus),
-                BigInteger(1, publicExponent),
-                BigInteger(1, privateExponent),
-                BigInteger(1, p),
-                BigInteger(1, q),
-                BigInteger(1, dp),
-                BigInteger(1, dq),
-                BigInteger(1, qInv)
-            )
+            val spec = modulus.withUnsafeByteArray { modArr ->
+                publicExponent.withUnsafeByteArray { expArr ->
+                    RSAPrivateCrtKeySpec(
+                        BigInteger(1, modArr),
+                        BigInteger(1, expArr),
+                        BigInteger(1, privateExponent),
+                        BigInteger(1, p),
+                        BigInteger(1, q),
+                        BigInteger(1, dp),
+                        BigInteger(1, dq),
+                        BigInteger(1, qInv)
+                    )
+                }
+            }
             kf.generatePrivate(spec) as RSAPrivateKey
         } else {
-            val spec = RSAPrivateKeySpec(
-                BigInteger(1, modulus),
-                BigInteger(1, privateExponent)
-            )
+            val spec = modulus.withUnsafeByteArray { modArr ->
+                RSAPrivateKeySpec(
+                    BigInteger(1, modArr),
+                    BigInteger(1, privateExponent)
+                )
+            }
             kf.generatePrivate(spec) as RSAPrivateKey
         }
     }
@@ -36,8 +44,8 @@ val RsaPrivateKey.javaPrivateKey: RSAPrivateKey
 fun JavaPrivateKey.toRsaPrivateKey(publicKey: RsaPublicKey? = null): RsaPrivateKey {
     return if (this is RSAPrivateCrtKey) {
         val pub = publicKey ?: RsaPublicKey(
-            modulus = stripLeadingZero(this.modulus.toByteArray()),
-            publicExponent = stripLeadingZero(this.publicExponent.toByteArray())
+            modulus = ByteString(stripLeadingZero(this.modulus.toByteArray())),
+            publicExponent = ByteString(stripLeadingZero(this.publicExponent.toByteArray()))
         )
         RsaPrivateKey(
             publicKey = pub,

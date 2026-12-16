@@ -783,10 +783,10 @@ private suspend fun aksTestUnguarded(
         )
         val t1 = System.currentTimeMillis()
         val sigDesc = when (signature) {
-            is EcSignature -> "r=${signature.r.toHex()} s=${signature.s.toHex()}"
-            is RsaSignature -> "bytes=${signature.signature.toHex()}"
-            is MlDsaSignature -> "bytes=${signature.signature.toHex()}"
-            is HybridSignature -> "bytes=${signature.signature.toHex()}"
+            is EcSignature -> "r=${signature.r.toByteArray().toHex()} s=${signature.s.toByteArray().toHex()}"
+            is RsaSignature -> "bytes=${signature.signature.toByteArray().toHex()}"
+            is MlDsaSignature -> "bytes=${signature.signature.toByteArray().toHex()}"
+            is HybridSignature -> "bytes=${signature.signature.toByteArray().toHex()}"
         }
         Logger.d(
             TAG,

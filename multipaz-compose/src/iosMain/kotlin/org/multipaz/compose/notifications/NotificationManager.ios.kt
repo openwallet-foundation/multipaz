@@ -2,11 +2,11 @@ package org.multipaz.compose.notifications
 
 import org.multipaz.util.UUID
 import org.multipaz.util.toKotlinError
-import org.multipaz.util.toNSData
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.io.bytestring.toNSData
 import org.multipaz.compose.encodeImageToPng
 import platform.darwin.NSObject
 import platform.UserNotifications.UNAuthorizationOptionAlert
@@ -78,7 +78,7 @@ private object NotificationManagerIos  {
                 )
                 with(Dispatchers.IO) {
                     val pngImage = encodeImageToPng(notification.image)
-                    pngImage.toByteArray().toNSData().writeToURL(url = tmpFileUrl, atomically = true)
+                    pngImage.toNSData().writeToURL(url = tmpFileUrl, atomically = true)
                 }
                 setAttachments(
                     listOf(

@@ -158,7 +158,7 @@ internal class MdocCredentialCache {
         } else {
             null
         }
-        val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!).asTagged.asBstr
+        val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!.toByteArray()).asTagged.asBstr
         val mso = MobileSecurityObject.fromDataItem(Cbor.decode(encodedMobileSecurityObject))
         val issuerCertChain = (issuerAuth.protectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
             ?: issuerAuth.unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel])!!.asX509CertChain
@@ -287,7 +287,7 @@ internal suspend fun MdocCredential.validateMdocImpl(
                 addError("issuerAuth payload is null (detached payload is not permitted in IssuerSigned)")
             } else {
                 val decodedPayload = try {
-                    Cbor.decode(payload)
+                    Cbor.decode(payload.toByteArray())
                 } catch (e: Throwable) {
                     addError("Failed to decode issuerAuth payload CBOR: ${e.message}")
                     null

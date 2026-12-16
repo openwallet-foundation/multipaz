@@ -1,5 +1,6 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -11,9 +12,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
-import kotlin.collections.component1
-import kotlin.collections.component2
-import kotlin.collections.iterator
+import org.multipaz.util.withUnsafeByteArray
 
 /**
  * EC Private Key with Octet Key Pairs.
@@ -23,7 +22,7 @@ import kotlin.collections.iterator
 class EcPrivateKeyOkp(
     override val curve: EcCurve,
     d: ByteArray,
-    val x: ByteArray
+    val x: ByteString
 ): EcPrivateKey(curve, d) {
 
     override fun duplicate(): EcPrivateKeyOkp {
@@ -37,7 +36,7 @@ class EcPrivateKeyOkp(
             Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_OKP.toDataItem()),
             Pair(Cose.COSE_KEY_PARAM_CRV.toCoseLabel, curve.coseCurveIdentifier.toDataItem()),
             Pair(Cose.COSE_KEY_PARAM_D.toCoseLabel, d.toDataItem()),
-            Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toDataItem())) + additionalLabels)
+            Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toByteArray().toDataItem())) + additionalLabels)
     }
 
     override fun toJwk(
@@ -48,7 +47,7 @@ class EcPrivateKeyOkp(
             put("kty", "OKP")
             put("crv", curve.jwkName)
             put("d", d.toBase64Url())
-            put("x", x.toBase64Url())
+            put("x", x.withUnsafeByteArray { it.toBase64Url() })
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -74,7 +73,7 @@ class EcPrivateKeyOkp(
             return isDestroyed == other.isDestroyed
         }
         if (!d.contentEquals(other.d)) return false
-        if (!x.contentEquals(other.x)) return false
+        if (x != other.x) return false
 
         return true
     }
@@ -84,7 +83,7 @@ class EcPrivateKeyOkp(
         if (!isDestroyed) {
             result = 31 * result + d.contentHashCode()
         }
-        result = 31 * result + x.contentHashCode()
+        result = 31 * result + x.hashCode()
         return result
     }
 }

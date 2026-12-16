@@ -58,7 +58,7 @@ class PrivateKeyZeroingTest {
             // If Ed25519 is not supported on this platform, create directly with synthetic data
             val d = ByteArray(32) { (it + 1).toByte() }
             val x = ByteArray(32) { (it + 33).toByte() }
-            val key = EcPrivateKeyOkp(EcCurve.ED25519, d, x)
+            val key = EcPrivateKeyOkp(EcCurve.ED25519, d, ByteString(x))
             val dRef = key.d
             assertFalse(key.isDestroyed)
 
@@ -262,8 +262,8 @@ class PrivateKeyZeroingTest {
         val ecDup = ecKey.duplicate()
         assertFalse(ecDup.isDestroyed)
         assertEquals(ecKey.curve, ecDup.curve)
-        assertContentEquals(ecKey.x, ecDup.x)
-        assertContentEquals(ecKey.y, ecDup.y)
+        assertEquals(ecKey.x, ecDup.x)
+        assertEquals(ecKey.y, ecDup.y)
         assertContentEquals(ecKey.d, ecDup.d)
 
         // Close original key

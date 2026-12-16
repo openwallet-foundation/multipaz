@@ -248,10 +248,10 @@ class AnnexDSecondEditionTest {
     }
 
     private fun p256Key(dHex: String, xHex: String, yHex: String): EcPrivateKey =
-        EcPrivateKeyDoubleCoordinate(EcCurve.P256, dHex.fromHex(), xHex.fromHex(), yHex.fromHex())
+        EcPrivateKeyDoubleCoordinate(EcCurve.P256, dHex.fromHex(), ByteString(xHex.fromHex()), ByteString(yHex.fromHex()))
 
     private fun okpKey(curve: EcCurve, dHex: String, xHex: String): EcPrivateKey =
-        EcPrivateKeyOkp(curve, dHex.fromHex(), xHex.fromHex())
+        EcPrivateKeyOkp(curve, dHex.fromHex(), ByteString(xHex.fromHex()))
 
     private fun keyBySpec(curve: String, dHex: String, xHex: String, yHex: String?): EcPrivateKey =
         when (curve) {
@@ -268,7 +268,7 @@ class AnnexDSecondEditionTest {
         val leafKey = chain.certificates.first().publicKey
         Cose.coseSign1Check(leafKey, null, sign1, Algorithm.ES256)
         val payload = assertNotNull(sign1.payload)
-        val msoDataItem = Cbor.decode(payload).asTaggedEncodedCbor
+        val msoDataItem = Cbor.decode(payload.toByteArray()).asTaggedEncodedCbor
         val rawValidation = MobileSecurityObject.validate(msoDataItem, now = ANNEX_D_TIME)
         assertFalse(rawValidation.hasErrors, "Raw MSO validation errors: ${rawValidation.errors}")
         val mso = MobileSecurityObject.fromDataItem(msoDataItem)
@@ -1748,7 +1748,7 @@ class AnnexDSecondEditionTest {
     @Test
     fun testD7TrustListsVicalAndRical() = runTest {
         val vicalCose = CoseSign1.fromDataItem(Cbor.decode(TV.D7_1_SIGNED_VICAL.fromHex()))
-        assertContentEquals(TV.D7_1_VICAL.fromHex(), vicalCose.payload)
+        assertEquals(ByteString(TV.D7_1_VICAL.fromHex()), vicalCose.payload)
         val signedVical = SignedVical.parse(TV.D7_1_SIGNED_VICAL.fromHex())
         assertEquals("Example VICAL Provider", signedVical.vical.vicalProvider)
         assertEquals(Instant.parse("2027-01-15T00:00:00Z"), signedVical.vical.date)
@@ -1768,7 +1768,7 @@ class AnnexDSecondEditionTest {
             val chain = assertNotNull(
                 sign1.unprotectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)]?.asX509CertChain
             )
-            val mso = MobileSecurityObject.fromDataItem(Cbor.decode(sign1.payload!!).asTaggedEncodedCbor)
+            val mso = MobileSecurityObject.fromDataItem(Cbor.decode(sign1.payload!!.toByteArray()).asTaggedEncodedCbor)
             if (mso.docType == "org.iso.18013.5.1.mDL") {
                 mdlIssuerChain = chain.certificates
             }
@@ -1781,7 +1781,7 @@ class AnnexDSecondEditionTest {
         }
 
         val ricalCose = CoseSign1.fromDataItem(Cbor.decode(TV.D7_2_SIGNED_RICAL.fromHex()))
-        assertContentEquals(TV.D7_2_RICAL.fromHex(), ricalCose.payload)
+        assertEquals(ByteString(TV.D7_2_RICAL.fromHex()), ricalCose.payload)
         val signedRical = SignedRical.parse(TV.D7_2_SIGNED_RICAL.fromHex())
         assertEquals("Example RICAL Provider", signedRical.rical.provider)
         assertEquals(1L, signedRical.rical.id)

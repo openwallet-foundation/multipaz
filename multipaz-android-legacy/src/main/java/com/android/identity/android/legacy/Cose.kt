@@ -1,5 +1,6 @@
 package com.android.identity.android.legacy
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.buildCborArray
@@ -182,7 +183,7 @@ object Cose {
             }
         val toBeSigned = coseBuildToBeSigned(
             encodedProtectedHeaders = encodedProtectedHeaders,
-            dataToBeSigned = detachedData ?: signature.payload!!
+            dataToBeSigned = detachedData ?: signature.payload!!.toByteArray()
         )
         Crypto.checkSignature(
             publicKey,
@@ -243,7 +244,7 @@ object Cose {
             protectedHeaders = adjustedProtectedHeaders.toMap(),
             unprotectedHeaders = unprotectedHeaders,
             signature = signature.toCoseEncoded(),
-            payload = if (includeMessageInPayload) message else null
+            payload = if (includeMessageInPayload) ByteString(message) else null
         )
     }
 
@@ -312,7 +313,7 @@ object Cose {
             protectedHeaders = adjustedProtectedHeaders.toMap(),
             unprotectedHeaders = unprotectedHeaders,
             signature = signature.toCoseEncoded(),
-            payload = if (includeMessageInPayload) message else null
+            payload = if (includeMessageInPayload) ByteString(message) else null
         )
     }
 
@@ -362,7 +363,7 @@ object Cose {
             protectedHeaders = protectedHeaders,
             unprotectedHeaders = unprotectedHeaders,
             signature = signature.toCoseEncoded(),
-            payload = if (includeDataInPayload) dataToSign else null
+            payload = if (includeDataInPayload) ByteString(dataToSign) else null
         )
     }
 
@@ -401,8 +402,8 @@ object Cose {
         return CoseMac0(
             protectedHeaders = protectedHeaders,
             unprotectedHeaders = unprotectedHeaders,
-            tag = mac,
-            payload = if (includeMessageInPayload) message else null
+            tag = ByteString(mac),
+            payload = if (includeMessageInPayload) ByteString(message) else null
         )
     }
 

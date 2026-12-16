@@ -246,7 +246,7 @@ class MdocUtilTest {
         val issuerSigned = documentDataItem["issuerSigned"]
         val issuerAuthDataItem = issuerSigned["issuerAuth"]
         val (_, _, _, payload) = issuerAuthDataItem.asCoseSign1
-        val mobileSecurityObject = Cbor.decode(payload!!).asTaggedEncodedCbor
+        val mobileSecurityObject = Cbor.decode(payload!!.toByteArray()).asTaggedEncodedCbor
         val mso = MobileSecurityObject.fromDataItem(mobileSecurityObject)
         val nameSpaces = issuerSigned["nameSpaces"]
         val arrayOfIssuerSignedItemBytes = nameSpaces["org.iso.18013.5.1"].asArray

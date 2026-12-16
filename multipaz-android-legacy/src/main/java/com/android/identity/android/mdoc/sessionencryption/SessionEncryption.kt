@@ -23,6 +23,7 @@ import org.multipaz.cbor.Tagged
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.mdoc.role.MdocRole
@@ -231,7 +232,7 @@ class SessionEncryption(
             }
             val encodedCoseKey = eReaderKeyItem.taggedItem.asBstr
             val publicKey = Cbor.decode(encodedCoseKey).asCoseKey.ecPublicKey
-            return EReaderKey(publicKey, encodedCoseKey)
+            return EReaderKey(publicKey, ByteString(encodedCoseKey))
         }
     }
 }

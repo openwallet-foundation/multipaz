@@ -12,6 +12,7 @@ import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.revocation.RevocationCheckState
 import org.multipaz.revocation.RevocationStatus
@@ -1404,7 +1405,7 @@ internal fun ChildrenBuilder.renderRevocationArtifactsRawSection(
                                 fontWeight = FontWeight.bold
                                 cursor = Cursor.pointer
                             }
-                            onClick = { onOpenInspector("/cbor#${artifact.bodyBytes.toHex()}") }
+                            onClick = { onOpenInspector("/cbor#${artifact.bodyBytes.toByteArray().toHex()}") }
                             +"Open in CBOR Decoder ↗"
                         }
                     }

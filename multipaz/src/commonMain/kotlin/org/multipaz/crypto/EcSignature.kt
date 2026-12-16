@@ -1,5 +1,9 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.ASN1Sequence
@@ -7,7 +11,8 @@ import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.annotation.CborSerializationImplemented
 import org.multipaz.cbor.buildCborMap
-import org.multipaz.util.toHex
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * An Elliptic Curve Cryptography signature.
@@ -17,71 +22,73 @@ import org.multipaz.util.toHex
  */
 @CborSerializationImplemented(schemaId = "gNUtRYauOgwxNqDcHj-yzJE-3todHsBMhT7MObK1wCs")
 data class EcSignature(
-    val r: ByteArray,
-    val s: ByteArray
+    val r: ByteString,
+    val s: ByteString
 ) : Signature {
-    override fun toCoseEncoded() = r + s
+    override fun toCoseEncoded(): ByteString = buildByteString(r.size + s.size) {
+        append(r)
+        append(s)
+    }
 
     override fun toDataItem(): DataItem {
         return buildCborMap {
-            put("r", r)
-            put("s", s)
+            put("r", r.toByteArray())
+            put("s", s.toByteArray())
         }
     }
 
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other == null || this::class != other::class) return false
-
-        other as EcSignature
-
-        if (!r.contentEquals(other.r)) return false
-        if (!s.contentEquals(other.s)) return false
-
-        return true
-    }
-
-    override fun hashCode(): Int {
-        var result = r.contentHashCode()
-        result = 31 * result + s.contentHashCode()
-        return result
-    }
-
-    override fun toDerEncoded(): ByteArray {
+    override fun toDerEncoded(): ByteString {
         require(r.isNotEmpty() && s.isNotEmpty()) {
             "EC signature components must not be empty"
         }
         // r and s are both encoded without a sign but ASN1Integer uses a sign. So we need
         // to insert zeroes as needed...
-        val rS = stripLeadingZeroes(r)
-        val sS = stripLeadingZeroes(s)
-        val rP = if (rS[0].toInt().and(0x80) != 0) { byteArrayOf(0x00) + rS } else { rS }
-        val sP = if (sS[0].toInt().and(0x80) != 0) { byteArrayOf(0x00) + sS } else { sS }
-        val derEncoded = ASN1.encode(ASN1Sequence(listOf(
-            ASN1Integer(rP),
-            ASN1Integer(sP)
-        )))
-        return derEncoded
+        val derEncoded = r.withUnsafeByteArray { rArr ->
+            s.withUnsafeByteArray { sArr ->
+                val rS = stripLeadingZeroes(rArr)
+                val sS = stripLeadingZeroes(sArr)
+                val rP = if (rS[0].toInt().and(0x80) != 0) { byteArrayOf(0x00) + rS } else { rS }
+                val sP = if (sS[0].toInt().and(0x80) != 0) { byteArrayOf(0x00) + sS } else { sS }
+                ASN1.encode(ASN1Sequence(listOf(
+                    ASN1Integer(rP),
+                    ASN1Integer(sP)
+                )))
+            }
+        }
+        return derEncoded.wrapAsByteStringUnsafe()
     }
 
     companion object {
-        fun fromCoseEncoded(coseSignature: ByteArray): EcSignature {
+        /**
+         * Creates an [EcSignature] from a COSE-encoded signature (`r || s`).
+         *
+         * @param coseSignature the concatenated `r` and `s` signature bytes.
+         * @return the decoded [EcSignature].
+         */
+        fun fromCoseEncoded(coseSignature: ByteString): EcSignature {
             val len = coseSignature.size
-            val r = coseSignature.sliceArray(IntRange(0, len/2 - 1))
-            val s = coseSignature.sliceArray(IntRange(len/2, len - 1))
+            val r = coseSignature.substring(0, len / 2)
+            val s = coseSignature.substring(len / 2, len)
             return EcSignature(r, s)
         }
 
         fun fromDataItem(dataItem: DataItem): EcSignature {
             require(dataItem is CborMap)
-            return EcSignature(dataItem["r"].asBstr, dataItem["s"].asBstr)
+            return EcSignature(ByteString(dataItem["r"].asBstr), ByteString(dataItem["s"].asBstr))
         }
 
+        /**
+         * Creates an [EcSignature] from a DER-encoded ASN.1 ECDSA signature.
+         *
+         * @param keySizeBits the curve size in bits.
+         * @param derEncodedSignature the DER-encoded ASN.1 `SEQUENCE` of `r` and `s`.
+         * @return the decoded [EcSignature].
+         */
         fun fromDerEncoded(
             keySizeBits: Int,
-            derEncodedSignature: ByteArray
+            derEncodedSignature: ByteString
         ): EcSignature {
-            val derSignature = ASN1.decode(derEncodedSignature) as? ASN1Sequence
+            val derSignature = derEncodedSignature.withUnsafeByteArray { ASN1.decode(it) } as? ASN1Sequence
                 ?: throw IllegalArgumentException("Expected ASN.1 SEQUENCE for DER ECDSA signature")
             require(derSignature.elements.size == 2) {
                 "Expected 2 elements in DER ECDSA signature, got ${derSignature.elements.size}"
@@ -111,7 +118,7 @@ data class EcSignature(
             sS.copyInto(sPadded, keySize - sS.size)
             check(rPadded.size == keySize)
             check(sPadded.size == keySize)
-            return EcSignature(rPadded, sPadded)
+            return EcSignature(rPadded.wrapAsByteStringUnsafe(), sPadded.wrapAsByteStringUnsafe())
         }
     }
 }

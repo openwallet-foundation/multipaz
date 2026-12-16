@@ -450,7 +450,7 @@ class JwtTest {
         }.toString().encodeToByteArray().toBase64Url()
         val message = "$header.$body"
         val sig = Crypto.sign(privateKey, alg, message.encodeToByteArray())
-        return "$message.${sig.toCoseEncoded().toBase64Url()}"
+        return "$message.${sig.toCoseEncoded().toByteArray().toBase64Url()}"
     }
 
     private fun runBackendTest(body: suspend TestScope.() -> Unit) =

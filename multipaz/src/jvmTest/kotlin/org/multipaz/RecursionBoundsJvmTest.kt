@@ -162,7 +162,7 @@ class RecursionBoundsJvmTest {
             signatureAlgorithm = Algorithm.ES256,
             message = "$headerB64.$bodyB64".encodeToByteArray(),
         )
-        return "$headerB64.$bodyB64.${sig.toCoseEncoded().toBase64Url()}"
+        return "$headerB64.$bodyB64.${sig.toCoseEncoded().toByteArray().toBase64Url()}"
     }
 
     private fun nestedObjectJsonString(depth: Int, leaf: String = "\"ok\""): String {

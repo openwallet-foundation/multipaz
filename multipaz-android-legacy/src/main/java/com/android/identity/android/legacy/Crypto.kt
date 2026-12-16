@@ -1,5 +1,6 @@
 package com.android.identity.android.legacy
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Integer
@@ -269,10 +270,10 @@ object Crypto {
         val verified = try {
             val rawSignature = when (publicKey.curve) {
                 EcCurve.ED25519, EcCurve.ED448 -> {
-                    signature.r + signature.s
+                    signature.r.toByteArray() + signature.s.toByteArray()
                 }
                 else -> {
-                    signature.toDerEncoded()
+                    signature.toDerEncoded().toByteArray()
                 }
             }
             Signature.getInstance(signatureAlgorithm).run {
@@ -382,7 +383,7 @@ object Crypto {
                     update(message)
                     sign()
                 }
-                EcSignature.fromDerEncoded(key.curve.bitSize, derEncodedSignature)
+                EcSignature.fromDerEncoded(key.curve.bitSize, ByteString(derEncodedSignature))
             } catch (e: Throwable) {
                 throw IllegalStateException("Unexpected Exception", e)
             }
@@ -397,8 +398,8 @@ object Crypto {
                     sign()
                 }
                 EcSignature(
-                    rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
-                    rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
+                    ByteString(rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1))),
+                    ByteString(rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1)))
                 )
             } catch (e: Throwable) {
                 throw IllegalStateException("Unexpected Exception", e)
@@ -414,8 +415,8 @@ object Crypto {
                     sign()
                 }
                 EcSignature(
-                    rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
-                    rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
+                    ByteString(rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1))),
+                    ByteString(rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1)))
                 )
             } catch (e: Throwable) {
                 throw IllegalStateException("Unexpected Exception", e)

@@ -85,8 +85,8 @@ class EcPointDecompressionTest {
             )
             val decompressed = EcPublicKey.fromCoseKey(compressedSameParity) as EcPublicKeyDoubleCoordinate
             assertEquals(v.curve, decompressed.curve)
-            assertContentEquals(gx, decompressed.x)
-            assertContentEquals(gy, decompressed.y)
+            assertContentEquals(gx, decompressed.x.toByteArray())
+            assertContentEquals(gy, decompressed.y.toByteArray())
 
             // Flipping the parity bit yields -G = (Gx, p - Gy), which is also on the curve
             val compressedNegated = CoseKey(
@@ -98,7 +98,7 @@ class EcPointDecompressionTest {
                 )
             )
             val negDecompressed = EcPublicKey.fromCoseKey(compressedNegated) as EcPublicKeyDoubleCoordinate
-            assertEquals(!gyOdd, (negDecompressed.y.last().toInt() and 1) == 1)
+            assertEquals(!gyOdd, (negDecompressed.y[negDecompressed.y.size - 1].toInt() and 1) == 1)
             // Uncompressed round-trip of -G succeeds on-curve validation
             assertEquals(negDecompressed, EcPublicKey.fromCoseKey(negDecompressed.toCoseKey()))
         }

@@ -77,14 +77,14 @@ class NfcEngagementHelperTest {
 
     private fun getEDeviceKeyPub(): EcPublicKey = EcPublicKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        x = "7104f7e2c2e95ca76482c0c963d454b7e5d053c5b59ce89d00ff7c7d7ab6ff7d".fromHex(),
-        y = "f442821292c2453ec67c75233ea56e1734c211ae26b259fdf232b5b3d82b1ba2".fromHex()
+        x = ByteString("7104f7e2c2e95ca76482c0c963d454b7e5d053c5b59ce89d00ff7c7d7ab6ff7d".fromHex()),
+        y = ByteString("f442821292c2453ec67c75233ea56e1734c211ae26b259fdf232b5b3d82b1ba2".fromHex())
     )
 
     private fun getEReaderKeyPub(): EcPublicKey = EcPublicKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        x = "a3f591c48b2d6e0f147c8a9e3b5d7f2018293a4b5c6d7e8f90a1b2c3d4e5f607".fromHex(),
-        y = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef".fromHex()
+        x = ByteString("a3f591c48b2d6e0f147c8a9e3b5d7f2018293a4b5c6d7e8f90a1b2c3d4e5f607".fromHex()),
+        y = ByteString("1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef".fromHex())
     )
 
     private fun getStaticBleUuid(): UUID =

@@ -215,7 +215,7 @@ class OpenID4VPPhase2ComplianceTest {
         val headB64 = Json.encodeToString(JsonObject.serializer(), header).encodeToByteArray().toBase64Url()
         val payloadB64 = Json.encodeToString(JsonObject.serializer(), payload).encodeToByteArray().toBase64Url()
         val signingInput = "$headB64.$payloadB64"
-        val sigB64 = key.sign(signingInput.encodeToByteArray()).toCoseEncoded().toBase64Url()
+        val sigB64 = key.sign(signingInput.encodeToByteArray()).toCoseEncoded().toByteArray().toBase64Url()
         return "$signingInput.$sigB64"
     }
 

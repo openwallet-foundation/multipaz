@@ -249,7 +249,7 @@ data class MpzPass(
                             signatureAlgorithm = alg
                         )
                     }
-                    Pair(payload, certChain)
+                    Pair(payload.toByteArray(), certChain)
                 }
                 else -> throw IllegalArgumentException("Expected bstr or Tagged.COSE_SIGN1 in dataItem[1]")
             }

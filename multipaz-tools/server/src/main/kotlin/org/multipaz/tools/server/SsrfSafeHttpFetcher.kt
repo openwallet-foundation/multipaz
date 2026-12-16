@@ -30,6 +30,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.unsafe.UnsafeByteStringApi
+import kotlinx.io.bytestring.unsafe.UnsafeByteStringOperations
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
@@ -87,7 +90,7 @@ internal object SsrfSafeHttpFetcher {
         val etag: String?,
         val lastModified: String?,
         val location: String?,
-        val body: ByteArray,
+        val body: ByteString,
     )
 
     fun isSingleLineAscii(ch: Char): Boolean = ch.code in 0x20..0x7E
@@ -368,6 +371,7 @@ internal object SsrfSafeHttpFetcher {
                     pipeline.addLast("httpCodec", HttpClientCodec())
                     pipeline.addLast("aggregator", HttpObjectAggregator(maxResponseBytes + AGGREGATOR_HEADROOM_BYTES))
                     pipeline.addLast("handler", object : SimpleChannelInboundHandler<FullHttpResponse>() {
+                        @OptIn(UnsafeByteStringApi::class)
                         override fun channelRead0(ctx: ChannelHandlerContext, msg: FullHttpResponse) {
                             val bytes = ByteArray(msg.content().readableBytes())
                             msg.content().readBytes(bytes)
@@ -377,7 +381,7 @@ internal object SsrfSafeHttpFetcher {
                                 etag = msg.headers().get(HttpHeaderNames.ETAG),
                                 lastModified = msg.headers().get(HttpHeaderNames.LAST_MODIFIED),
                                 location = msg.headers().get(HttpHeaderNames.LOCATION),
-                                body = bytes,
+                                body = UnsafeByteStringOperations.wrapUnsafe(bytes),
                             )
                             ctx.close()
                             if (cont.isActive) {

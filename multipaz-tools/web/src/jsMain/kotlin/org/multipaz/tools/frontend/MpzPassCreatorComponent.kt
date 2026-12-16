@@ -123,7 +123,7 @@ internal data class MpzPassCreationConfig(
     val mdocKeyBound: Boolean,
     val deviceKeyAlgorithm: Algorithm = Algorithm.ESP256,
     val namespaces: List<EditableNamespace>,
-    val cardArtBytes: ByteArray?
+    val cardArtBytes: ByteString?
 )
 
 private fun buildCborDataItemFromElement(elem: EditableDataElement): DataItem {
@@ -144,7 +144,7 @@ private fun buildCborDataItemFromElement(elem: EditableDataElement): DataItem {
             Cbor.decode(bytes)
         }
         "raw_file" -> {
-            val bytes = elem.fileBytes ?: byteArrayOf()
+            val bytes = elem.fileBytes?.toByteArray() ?: byteArrayOf()
             Bstr(bytes)
         }
         else -> Tstr(cleanVal)
@@ -390,7 +390,7 @@ internal suspend fun createMpzPassBytes(config: MpzPassCreationConfig): ByteArra
             shareable = config.shareable,
             name = config.passName.ifEmpty { "Untitled Pass" },
             typeName = config.passTypeName.ifEmpty { "ISO mDoc Pass" },
-            cardArt = config.cardArtBytes?.let { ByteString(*it) },
+            cardArt = config.cardArtBytes,
             isoMdoc = isoMdocList,
             sdJwtVc = emptyList()
         )
@@ -414,7 +414,7 @@ data class EditableDataElement(
     var identifier: String,
     var type: String, // "string", "int", "bool", "full_date", "cbor_hex", "raw_file"
     var value: String,
-    var fileBytes: ByteArray? = null,
+    var fileBytes: ByteString? = null,
     var fileName: String = ""
 )
 
@@ -491,7 +491,7 @@ val MpzPassCreatorComponent = FC {
             dataItem is Bstr -> {
                 val b = dataItem.value
                 val ext = if (elemId == "portrait") "jpg" else "bin"
-                Tuple4("raw_file", "", b, "$elemId.$ext")
+                Tuple4("raw_file", "", ByteString(b), "$elemId.$ext")
             }
             dataItem is Tagged && dataItem.tagNumber == Tagged.FULL_DATE_STRING -> {
                 Tuple4("full_date", dataItem.taggedItem.asTstr, null, "")
@@ -624,7 +624,7 @@ val MpzPassCreatorComponent = FC {
                 }
             }
             "raw_file" -> {
-                val bytes = elem.fileBytes ?: try { cleanVal.fromHex() } catch (e: Throwable) { cleanVal.encodeToByteArray() }
+                val bytes = elem.fileBytes?.toByteArray() ?: try { cleanVal.fromHex() } catch (e: Throwable) { cleanVal.encodeToByteArray() }
                 Bstr(bytes)
             }
             else -> Tstr(cleanVal)
@@ -667,7 +667,7 @@ val MpzPassCreatorComponent = FC {
                         mdocKeyBound = mdocKeyBound,
                         deviceKeyAlgorithm = deviceKeyAlgorithm,
                         namespaces = namespaces,
-                        cardArtBytes = cardArtBytes
+                        cardArtBytes = cardArtBytes?.let { ByteString(it) }
                     )
                 )
                 createdPassBytes = passBytes
@@ -1949,7 +1949,7 @@ val MpzPassCreatorComponent = FC {
                                                                 val reader = FileReader()
                                                                 reader.asDynamic().onload = {
                                                                     val arrayBuffer = reader.result.unsafeCast<js.buffer.ArrayBuffer>()
-                                                                    val bytes = Int8Array(arrayBuffer).toByteArray()
+                                                                    val bytes = ByteString(Int8Array(arrayBuffer).toByteArray())
                                                                     namespaces = namespaces.mapIndexed { idx, item ->
                                                                         if (idx == nsIndex) {
                                                                             val updated = item.elements.toMutableList()

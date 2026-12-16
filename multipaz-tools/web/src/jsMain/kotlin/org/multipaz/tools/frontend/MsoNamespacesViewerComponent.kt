@@ -79,7 +79,7 @@ val MsoNamespacesViewerComponent = FC {
         val issuerAuth = dataItem["issuerAuth"].asCoseSign1
         val mso = try {
             val payload = issuerAuth.payload ?: error("No payload in issuerAuth")
-            val decodedPayload = Cbor.decode(payload)
+            val decodedPayload = Cbor.decode(payload.toByteArray())
             val msoBytes = if (decodedPayload.majorType == org.multipaz.cbor.MajorType.TAG) {
                 decodedPayload.asTagged.asBstr
             } else {
@@ -1017,7 +1017,7 @@ fun react.ChildrenBuilder.renderIssuerSignedDetails(
         val rawMsoBytes = try {
             val payload = result.issuerAuth?.payload
             if (payload != null) {
-                val decodedPayload = Cbor.decode(payload)
+                val decodedPayload = Cbor.decode(payload.toByteArray())
                 if (decodedPayload.majorType == MajorType.TAG) {
                     decodedPayload.asTagged.asBstr
                 } else {

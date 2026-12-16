@@ -2,6 +2,8 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.ASN1ObjectIdentifier
@@ -387,17 +389,13 @@ actual object Crypto {
 
         val verified = try {
             val rawSignature = when (publicKey.curve) {
-                EcCurve.ED25519, EcCurve.ED448 -> {
-                    signature.r + signature.s
-                }
-                else -> {
-                    signature.toDerEncoded()
-                }
+                EcCurve.ED25519, EcCurve.ED448 -> signature.toCoseEncoded()
+                else -> signature.toDerEncoded()
             }
             Signature.getInstance(signatureAlgorithm).run {
                 initVerify(publicKey.javaPublicKey)
                 update(message)
-                verify(rawSignature)
+                rawSignature.withUnsafeByteArray { verify(it) }
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -431,7 +429,7 @@ actual object Crypto {
                     setParameter(pssParameterSpec)
                 }
                 update(message)
-                verify(signature.signature)
+                signature.signature.withUnsafeByteArray { verify(it) }
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -568,8 +566,8 @@ actual object Crypto {
         val priv = keyPair.private as RSAPrivateCrtKey
         val pub = keyPair.public as RSAPublicKey
         val rsaPub = RsaPublicKey(
-            modulus = stripLeadingZero(pub.modulus.toByteArray()),
-            publicExponent = stripLeadingZero(pub.publicExponent.toByteArray())
+            modulus = ByteString(stripLeadingZero(pub.modulus.toByteArray())),
+            publicExponent = ByteString(stripLeadingZero(pub.publicExponent.toByteArray()))
         )
         return RsaPrivateKey(
             publicKey = rsaPub,
@@ -657,7 +655,7 @@ actual object Crypto {
                         update(message)
                         sign()
                     }
-                    EcSignature.fromDerEncoded(key.curve.bitSize, derEncodedSignature)
+                    EcSignature.fromDerEncoded(key.curve.bitSize, derEncodedSignature.wrapAsByteStringUnsafe())
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     throw IllegalStateException("Unexpected Exception", e)
@@ -672,8 +670,8 @@ actual object Crypto {
                         sign()
                     }
                     EcSignature(
-                        rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
-                        rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
+                        ByteString(rawSignature, 0, rawSignature.size / 2),
+                        ByteString(rawSignature, rawSignature.size / 2, rawSignature.size)
                     )
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
@@ -689,8 +687,8 @@ actual object Crypto {
                         sign()
                     }
                     EcSignature(
-                        rawSignature.sliceArray(IntRange(0, rawSignature.size/2 - 1)),
-                        rawSignature.sliceArray(IntRange(rawSignature.size/2, rawSignature.size - 1))
+                        ByteString(rawSignature, 0, rawSignature.size / 2),
+                        ByteString(rawSignature, rawSignature.size / 2, rawSignature.size)
                     )
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
@@ -732,7 +730,7 @@ actual object Crypto {
             if (e is CancellationException) throw e
             throw IllegalStateException("Unexpected Exception", e)
         }
-        return RsaSignature(signatureBytes)
+        return RsaSignature(signatureBytes.wrapAsByteStringUnsafe())
     }
 
     actual suspend fun sign(

@@ -2,8 +2,12 @@ package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.buildByteString
 import org.multipaz.asn1.OID
 import org.multipaz.util.fromHex
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Shared combiner, wire-format codec, and cryptographic helpers for
@@ -148,7 +152,7 @@ internal object HybridSigning {
                 require(tradBytes.size == ED25519_PUBLIC_KEY_SIZE) {
                     "Expected $ED25519_PUBLIC_KEY_SIZE bytes for Ed25519 public key, got ${tradBytes.size}"
                 }
-                EcPublicKeyOkp(EcCurve.ED25519, tradBytes)
+                EcPublicKeyOkp(EcCurve.ED25519, tradBytes.wrapAsByteStringUnsafe())
             }
             EcCurve.P256, EcCurve.P384 -> {
                 val coordSize = spec.traditionalCoordinateSize
@@ -158,7 +162,11 @@ internal object HybridSigning {
                 val x = tradBytes.copyOfRange(1, 1 + coordSize)
                 val y = tradBytes.copyOfRange(1 + coordSize, tradBytes.size)
                 EcPointDecompression.checkPointOnCurve(spec.traditionalCurve, x, y)
-                EcPublicKeyDoubleCoordinate(spec.traditionalCurve, x, y)
+                EcPublicKeyDoubleCoordinate(
+                    spec.traditionalCurve,
+                    x.wrapAsByteStringUnsafe(),
+                    y.wrapAsByteStringUnsafe()
+                )
             }
             else -> throw IllegalArgumentException("Unsupported traditional curve ${spec.traditionalCurve}")
         }
@@ -177,8 +185,8 @@ internal object HybridSigning {
             "Expected ${spec.traditionalCurve} public key, got ${traditionalPublicKey.curve}"
         }
         val tradBytes = when (traditionalPublicKey) {
-            is EcPublicKeyOkp -> traditionalPublicKey.x
-            is EcPublicKeyDoubleCoordinate -> traditionalPublicKey.asUncompressedPointEncoding
+            is EcPublicKeyOkp -> traditionalPublicKey.x.toByteArray()
+            is EcPublicKeyDoubleCoordinate -> traditionalPublicKey.asUncompressedPointEncoding.toByteArray()
         }
         val pqBytes = pqPublicKey.encoded.toByteArray()
         require(pqBytes.size == spec.pqPublicKeySize)
@@ -327,12 +335,17 @@ internal object HybridSigning {
                 require(tradSig.r.size == 32 && tradSig.s.size == 32) {
                     "Expected 64-byte Ed25519 signature components, got r=${tradSig.r.size}, s=${tradSig.s.size}"
                 }
-                tradSig.r + tradSig.s
+                tradSig.toCoseEncoded().toByteArray()
             }
             EcCurve.P256, EcCurve.P384 -> encodeMinimalDerEcdsaSignature(tradSig)
             else -> throw IllegalArgumentException("Unsupported traditional curve ${spec.traditionalCurve}")
         }
-        return HybridSignature(pqSig.signature + tradSigBytes)
+        return HybridSignature(
+            buildByteString(pqSig.signature.size + tradSigBytes.size) {
+                append(pqSig.signature)
+                append(tradSigBytes)
+            }
+        )
     }
 
     suspend fun checkSignature(
@@ -349,16 +362,16 @@ internal object HybridSigning {
         require(raw.size > spec.pqSignatureSize) {
             "Hybrid signature too short: ${raw.size} <= ${spec.pqSignatureSize}"
         }
-        val pqSigBytes = raw.copyOfRange(0, spec.pqSignatureSize)
-        val tradSigBytes = raw.copyOfRange(spec.pqSignatureSize, raw.size)
+        val pqSig = raw.substring(0, spec.pqSignatureSize)
+        val tradSigBytes = raw.withUnsafeByteArray { it.copyOfRange(spec.pqSignatureSize, raw.size) }
         val tradEcSig = when (spec.traditionalCurve) {
             EcCurve.ED25519 -> {
                 require(tradSigBytes.size == ED25519_SIGNATURE_SIZE) {
                     "Expected $ED25519_SIGNATURE_SIZE-byte Ed25519 signature, got ${tradSigBytes.size}"
                 }
                 EcSignature(
-                    tradSigBytes.copyOfRange(0, 32),
-                    tradSigBytes.copyOfRange(32, ED25519_SIGNATURE_SIZE)
+                    tradSigBytes.copyOfRange(0, 32).wrapAsByteStringUnsafe(),
+                    tradSigBytes.copyOfRange(32, ED25519_SIGNATURE_SIZE).wrapAsByteStringUnsafe()
                 )
             }
             EcCurve.P256, EcCurve.P384 -> decodeMinimalDerEcdsaSignature(tradSigBytes, spec.traditionalCurve)
@@ -369,7 +382,7 @@ internal object HybridSigning {
             publicKey = publicKey.pqPublicKey,
             message = mPrime,
             algorithm = spec.pqAlgorithm,
-            signature = MlDsaSignature(pqSigBytes),
+            signature = MlDsaSignature(pqSig),
             context = spec.labelBytes
         )
         Crypto.checkSignature(
@@ -475,8 +488,8 @@ internal object HybridSigning {
     }
 
     internal fun encodeMinimalDerEcdsaSignature(signature: EcSignature): ByteArray {
-        val rDer = encodeMinimalDerPositiveInt(signature.r)
-        val sDer = encodeMinimalDerPositiveInt(signature.s)
+        val rDer = signature.r.withUnsafeByteArray { encodeMinimalDerPositiveInt(it) }
+        val sDer = signature.s.withUnsafeByteArray { encodeMinimalDerPositiveInt(it) }
         val bodySize = rDer.size + sDer.size
         check(bodySize < 0x80) { "Unexpectedly large ECDSA DER body size: $bodySize" }
         val builder = ByteStringBuilder(2 + bodySize)
@@ -522,7 +535,7 @@ internal object HybridSigning {
         require(sOffsetNext == der.size) {
             "Trailing bytes in ECDSA DER signature"
         }
-        return EcSignature(rBytes, sBytes)
+        return EcSignature(rBytes.wrapAsByteStringUnsafe(), sBytes.wrapAsByteStringUnsafe())
     }
 
     private fun readMinimalDerPositiveInt(

@@ -306,7 +306,7 @@ val MpzPassDecoderComponent = FC {
                             secondElement is Bstr -> secondElement.asBstr
                             secondElement is Tagged && secondElement.tagNumber == Tagged.COSE_SIGN1 -> {
                                 val cose = CoseSign1.fromDataItem(secondElement.taggedItem)
-                                cose.payload ?: error("No payload in COSE_Sign1")
+                                cose.payload?.toByteArray() ?: error("No payload in COSE_Sign1")
                             }
                             else -> null
                         }
@@ -1554,7 +1554,7 @@ private fun ChildrenBuilder.renderIsoMdocSection(
         // Shared IssuerSigned Details (IssuerAuth cert chain + IssuerNamespaces table + MSO details)
         val mso = try {
             val payload = mDoc.issuerAuth.payload ?: error("No payload in issuerAuth")
-            val decodedPayload = Cbor.decode(payload)
+            val decodedPayload = Cbor.decode(payload.toByteArray())
             val msoBytes = if (decodedPayload.majorType == MajorType.TAG) {
                 decodedPayload.asTagged.asBstr
             } else {

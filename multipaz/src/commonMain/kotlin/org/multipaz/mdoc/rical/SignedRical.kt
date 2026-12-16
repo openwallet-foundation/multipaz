@@ -167,7 +167,7 @@ data class SignedRical(
                 )
             }
 
-            val ricalMap = Cbor.decode(ricalPayload)
+            val ricalMap = Cbor.decode(ricalPayload.toByteArray())
             val version = ricalMap["version"].asTstr
             val provider = ricalMap["provider"].asTstr
             val date = ricalMap["date"].asDateTimeString

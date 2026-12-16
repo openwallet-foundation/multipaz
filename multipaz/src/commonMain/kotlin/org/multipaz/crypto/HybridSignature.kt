@@ -1,5 +1,6 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.annotation.CborSerializationImplemented
@@ -15,8 +16,8 @@ import org.multipaz.cbor.buildCborMap
  * @property signature the raw composite signature bytes.
  */
 @CborSerializationImplemented(schemaId = "")
-class HybridSignature(
-    val signature: ByteArray
+data class HybridSignature(
+    val signature: ByteString
 ) : Signature {
 
     /**
@@ -24,14 +25,14 @@ class HybridSignature(
      *
      * @return the composite signature bytes.
      */
-    override fun toCoseEncoded(): ByteArray = signature.copyOf()
+    override fun toCoseEncoded(): ByteString = signature
 
     /**
      * Encodes the signature for use in X.509 certificates and other ASN.1 DER structures.
      *
      * @return the composite signature bytes.
      */
-    override fun toDerEncoded(): ByteArray = signature.copyOf()
+    override fun toDerEncoded(): ByteString = signature
 
     /**
      * Serializes this signature as a CBOR [DataItem].
@@ -40,18 +41,9 @@ class HybridSignature(
      */
     override fun toDataItem(): DataItem {
         return buildCborMap {
-            put("hybrid", signature)
+            put("hybrid", signature.toByteArray())
         }
     }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other == null || this::class != other::class) return false
-        other as HybridSignature
-        return signature.contentEquals(other.signature)
-    }
-
-    override fun hashCode(): Int = signature.contentHashCode()
 
     override fun toString(): String = "HybridSignature(size=${signature.size})"
 
@@ -62,7 +54,7 @@ class HybridSignature(
          * @param encoded the raw composite signature bytes.
          * @return the parsed [HybridSignature].
          */
-        fun fromCoseEncoded(encoded: ByteArray): HybridSignature = HybridSignature(encoded.copyOf())
+        fun fromCoseEncoded(encoded: ByteString): HybridSignature = HybridSignature(encoded)
 
         /**
          * Parses a [HybridSignature] from ASN.1 BIT STRING bytes in a DER structure.
@@ -70,7 +62,7 @@ class HybridSignature(
          * @param encoded the raw composite signature bytes.
          * @return the parsed [HybridSignature].
          */
-        fun fromDerEncoded(encoded: ByteArray): HybridSignature = HybridSignature(encoded.copyOf())
+        fun fromDerEncoded(encoded: ByteString): HybridSignature = HybridSignature(encoded)
 
         /**
          * Parses a [HybridSignature] from a CBOR [DataItem].
@@ -84,7 +76,7 @@ class HybridSignature(
             require(dataItem is CborMap && dataItem.hasKey("hybrid")) {
                 "Invalid HybridSignature CBOR: $dataItem"
             }
-            return HybridSignature(dataItem["hybrid"].asBstr)
+            return HybridSignature(ByteString(dataItem["hybrid"].asBstr))
         }
     }
 }

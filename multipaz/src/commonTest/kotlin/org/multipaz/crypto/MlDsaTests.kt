@@ -81,11 +81,11 @@ class MlDsaTests {
             }
 
             // Negative test 2: tampered signature
-            val tamperedSigBytes = signature.signature.copyOf()
+            val tamperedSigBytes = signature.signature.toByteArray().copyOf()
             tamperedSigBytes[tamperedSigBytes.size - 1] =
                 (tamperedSigBytes[tamperedSigBytes.size - 1].toInt() xor 0x01).toByte()
             assertFailsWith<SignatureVerificationException> {
-                Crypto.checkSignature(pubKey, message, alg, MlDsaSignature(tamperedSigBytes))
+                Crypto.checkSignature(pubKey, message, alg, MlDsaSignature(ByteString(tamperedSigBytes)))
             }
 
             // Negative test 3: signature from another key
@@ -273,7 +273,7 @@ class MlDsaTests {
                 protectedHeaders = coseSign1.protectedHeaders,
                 unprotectedHeaders = coseSign1.unprotectedHeaders,
                 signature = coseSign1.signature,
-                payload = "Tampered payload".encodeToByteArray()
+                payload = ByteString("Tampered payload".encodeToByteArray())
             )
             assertFailsWith<SignatureVerificationException> {
                 Cose.coseSign1Check(
