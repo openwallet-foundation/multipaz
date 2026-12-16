@@ -8162,4 +8162,120 @@ class DeviceResponseTest {
             ZkDocumentData.fromDataItem(overlapZkCbor)
         }
     }
+
+    @Test
+    fun testMdocDocumentMissingIssuerAuthPayloadOrX5Chain() = runTest {
+        provisionDocuments()
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
+        val claimGivenName = MdocRequestedClaim(
+            docType = DrivingLicense.MDL_DOCTYPE,
+            namespaceName = DrivingLicense.MDL_NAMESPACE,
+            dataElementName = "given_name",
+            intentToRetain = false,
+        )
+        val validResp = buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
+            addDocument(mdlCredentialSignature, listOf(claimGivenName))
+        }
+        val parsedValidResp = DeviceResponse.fromDataItem(validResp.toDataItem())
+        parsedValidResp.verify(
+            sessionTranscript = sessionTranscript,
+            atTime = mdlTimeSigned,
+        )
+        val validDoc = MdocDocument.fromDataItem(parsedValidResp.documents.single().toDataItem())
+        assertEquals(DrivingLicense.MDL_DOCTYPE, validDoc.mso.docType)
+        assertTrue(validDoc.issuerCertChain.certificates.isNotEmpty())
+
+        val origAuth = validDoc.issuerAuth
+        val authWithoutPayload = CoseSign1(
+            protectedHeaders = origAuth.protectedHeaders,
+            unprotectedHeaders = origAuth.unprotectedHeaders,
+            signature = origAuth.signature,
+            payload = null,
+        )
+        val x5ChainLabel = Cose.COSE_LABEL_X5CHAIN.toCoseLabel
+        val authWithoutX5Chain = CoseSign1(
+            protectedHeaders = origAuth.protectedHeaders - x5ChainLabel,
+            unprotectedHeaders = origAuth.unprotectedHeaders - x5ChainLabel,
+            signature = origAuth.signature,
+            payload = origAuth.payload,
+        )
+
+        fun wrapDocument(issuerAuth: CoseSign1, includeNameSpaces: Boolean): DataItem = buildCborMap {
+            put("docType", validDoc.docType)
+            putCborMap("issuerSigned") {
+                if (includeNameSpaces) {
+                    put("nameSpaces", validDoc.issuerNamespaces.toDataItem())
+                }
+                put("issuerAuth", issuerAuth.toDataItem())
+            }
+            put("deviceSigned", buildCborMap {
+                put("nameSpaces", Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(buildCborMap {}))))
+                put("deviceAuth", validDoc.toDataItem()["deviceSigned"]["deviceAuth"])
+            })
+        }
+
+        fun wrapResponse(docItem: DataItem): DataItem = buildCborMap {
+            put("version", "1.0")
+            putCborArray("documents") { add(docItem) }
+            put("status", DeviceResponse.STATUS_OK)
+        }
+
+        // 1. Missing payload with nameSpaces present -> IllegalArgumentException from fromDataItem().
+        val fromDataItemErr = assertFailsWith<IllegalArgumentException> {
+            MdocDocument.fromDataItem(wrapDocument(authWithoutPayload, includeNameSpaces = true))
+        }
+        assertTrue(
+            fromDataItemErr.message?.contains("payload") == true,
+            "Expected payload in message, got: ${fromDataItemErr.message}",
+        )
+
+        // 2. Missing payload with nameSpaces omitted -> IllegalArgumentException on .mso,
+        //    IllegalStateException from DeviceResponse.verify().
+        val docNoPayloadItem = wrapDocument(authWithoutPayload, includeNameSpaces = false)
+        val docNoPayload = MdocDocument.fromDataItem(docNoPayloadItem)
+        val msoErr = assertFailsWith<IllegalArgumentException> { docNoPayload.mso }
+        assertTrue(
+            msoErr.message?.contains("payload") == true,
+            "Expected payload in message, got: ${msoErr.message}",
+        )
+        assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(wrapResponse(docNoPayloadItem)).verify(
+                sessionTranscript = sessionTranscript,
+                atTime = mdlTimeSigned,
+            )
+        }
+
+        // 3. Missing x5chain -> IllegalArgumentException on .issuerCertChain,
+        //    IllegalStateException from DeviceResponse.verify() (with and without issuerIdentifiers).
+        val docNoX5ChainItem = wrapDocument(authWithoutX5Chain, includeNameSpaces = true)
+        val docNoX5Chain = MdocDocument.fromDataItem(docNoX5ChainItem)
+        val x5ChainErr = assertFailsWith<IllegalArgumentException> { docNoX5Chain.issuerCertChain }
+        assertTrue(
+            x5ChainErr.message?.contains("x5chain") == true,
+            "Expected x5chain in message, got: ${x5ChainErr.message}",
+        )
+        assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(wrapResponse(docNoX5ChainItem)).verify(
+                sessionTranscript = sessionTranscript,
+                atTime = mdlTimeSigned,
+            )
+        }
+        val reqWithIssuerId = buildDeviceRequest(
+            sessionTranscript = sessionTranscript,
+            deviceRequestInfo = deviceRequestInfoForIds(0),
+        ) {
+            addDocRequest(
+                docType = DrivingLicense.MDL_DOCTYPE,
+                nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
+                docRequestInfo = DocRequestInfo(issuerIdentifiers = listOf(ByteString(0x01, 0x02))),
+            )
+        }
+        assertFailsWith<IllegalStateException> {
+            DeviceResponse.fromDataItem(wrapResponse(docNoX5ChainItem)).verify(
+                sessionTranscript = sessionTranscript,
+                deviceRequest = reqWithIssuerId,
+                atTime = mdlTimeSigned,
+            )
+        }
+    }
 }

@@ -733,7 +733,12 @@ internal fun matchesMdocIssuerIdentifiers(
     val reqIssuerIds = docRequest.docRequestInfo?.issuerIdentifiers
     if (reqIssuerIds.isNullOrEmpty()) return true
     val requiredAkis = reqIssuerIds.toSet()
-    return document.issuerCertChain.certificates.any { cert ->
+    val certChain = try {
+        document.issuerCertChain
+    } catch (_: IllegalArgumentException) {
+        return false
+    }
+    return certChain.certificates.any { cert ->
         cert.authorityKeyIdentifier?.let { requiredAkis.contains(it) } ?: false
     }
 }

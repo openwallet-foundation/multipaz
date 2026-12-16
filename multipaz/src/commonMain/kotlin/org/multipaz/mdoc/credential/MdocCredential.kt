@@ -158,10 +158,17 @@ internal class MdocCredentialCache {
         } else {
             null
         }
-        val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!).asTagged.asBstr
+        val payload = requireNotNull(issuerAuth.payload) {
+            "issuerAuth is missing payload"
+        }
+        val encodedMobileSecurityObject = Cbor.decode(payload).asTagged.asBstr
         val mso = MobileSecurityObject.fromDataItem(Cbor.decode(encodedMobileSecurityObject))
-        val issuerCertChain = (issuerAuth.protectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
-            ?: issuerAuth.unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel])!!.asX509CertChain
+        val issuerCertChain = requireNotNull(
+            issuerAuth.protectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
+                ?: issuerAuth.unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
+        ) {
+            "issuerAuth is missing x5chain header"
+        }.asX509CertChain
         return ParsedIssuerData(
             rawData = rawData,
             issuerSigned = issuerSigned,

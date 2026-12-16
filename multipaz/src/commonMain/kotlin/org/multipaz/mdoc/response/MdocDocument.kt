@@ -89,7 +89,10 @@ class MdocDocument(
      * Convenience property for accessing the [MobileSecurityObject] from [issuerAuth].
      */
     val mso: MobileSecurityObject by lazy {
-        val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!).asTagged.asBstr
+        val payload = requireNotNull(issuerAuth.payload) {
+            "issuerAuth is missing payload"
+        }
+        val encodedMobileSecurityObject = Cbor.decode(payload).asTagged.asBstr
         MobileSecurityObject.fromDataItem(Cbor.decode(encodedMobileSecurityObject))
     }
 
@@ -97,8 +100,12 @@ class MdocDocument(
      * Convenience property for accessing the X.509 certificate chain for the issuer signature from [issuerAuth].
      */
     val issuerCertChain: X509CertChain by lazy {
-        (issuerAuth.protectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
-            ?: issuerAuth.unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel])!!.asX509CertChain
+        requireNotNull(
+            issuerAuth.protectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
+                ?: issuerAuth.unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
+        ) {
+            "issuerAuth is missing x5chain header"
+        }.asX509CertChain
     }
 
     /**
@@ -168,7 +175,11 @@ class MdocDocument(
         keyBindingRequired: Boolean = true,
     ) {
         // First check the issuer signature..
-        val issuerAuthorityCertChain = issuerCertChain
+        val issuerAuthorityCertChain = try {
+            issuerCertChain
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException("Invalid or missing x5chain in IssuerAuth", e)
+        }
         if (issuerAuthorityCertChain.certificates.isEmpty()) {
             throw IllegalStateException("Issuer certificate chain is empty")
         }
@@ -212,7 +223,12 @@ class MdocDocument(
         }
 
         // Check DocType
-        if (docType != mso.docType) {
+        val parsedMso = try {
+            mso
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException("Invalid or missing MSO in IssuerAuth", e)
+        }
+        if (docType != parsedMso.docType) {
             throw IllegalStateException("Mismatch between docType in document and MSO")
         }
 
@@ -526,7 +542,10 @@ class MdocDocument(
             //
             val issuerNamespaceDigests = mutableMapOf<String, Map<String, ByteString>>()
             val issuerNamespaces = issuerSigned.getOrNull("nameSpaces")?.let {
-                val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!).asTagged.asBstr
+                val payload = requireNotNull(issuerAuth.payload) {
+                    "issuerAuth is missing payload"
+                }
+                val encodedMobileSecurityObject = Cbor.decode(payload).asTagged.asBstr
                 val mso = MobileSecurityObject.fromDataItem(Cbor.decode(encodedMobileSecurityObject))
                 for ((namespaceDataItemKey, namespaceDataItemValue) in it.asMap) {
                     val namespaceName = namespaceDataItemKey.asTstr
