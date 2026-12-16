@@ -6,12 +6,14 @@ import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.OID
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.RawCbor
 import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cose.Cose
+import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.Algorithm
@@ -37,6 +39,7 @@ import org.multipaz.storage.ephemeral.EphemeralStorage
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
@@ -859,5 +862,170 @@ class MdocCredentialValidationTest {
             noX5ChainResult.errors.any { it.message.contains("crit") },
             "Expected 'crit' error, got: ${noX5ChainResult.errors.map { it.message }}"
         )
+    }
+
+    @Test
+    fun testCertifyThrowsIllegalArgumentExceptionWhenPayloadOrX5ChainMissing() = runTest {
+        val mDLDocType = "org.iso.18013.5.1.mDL"
+        val keylessDocType = "org.multipaz.movieticket.1"
+        val namespaces = buildIssuerNamespaces {
+            addNamespace("org.iso.18013.5.1") {
+                addDataElement("given_name", "John".toDataItem())
+            }
+        }
+
+        suspend fun buildIssuerSigned(
+            docType: String,
+            keyBoundCredential: KeyBoundMdocCredential?,
+            includePayload: Boolean,
+            includeX5Chain: Boolean,
+            x5ChainInProtected: Boolean = false,
+        ): ByteString {
+            val mso = MobileSecurityObject(
+                version = "1.0",
+                docType = docType,
+                signedAt = harness.signedAt,
+                validFrom = harness.validFrom,
+                validUntil = harness.validUntil,
+                expectedUpdate = null,
+                digestAlgorithm = Algorithm.SHA256,
+                valueDigests = namespaces.getValueDigests(Algorithm.SHA256),
+                deviceKey = keyBoundCredential?.getAttestation()?.ecPublicKey,
+            )
+            val taggedMso = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso.toDataItem()))))
+            val protectedHeaders = buildMap<CoseLabel, DataItem> {
+                put(
+                    CoseNumberLabel(Cose.COSE_LABEL_ALG),
+                    Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
+                )
+                if (includeX5Chain && x5ChainInProtected) {
+                    put(CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN), harness.dsKey.certChain.toDataItem())
+                }
+            }
+            val unprotectedHeaders = buildMap<CoseLabel, DataItem> {
+                if (includeX5Chain && !x5ChainInProtected) {
+                    put(CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN), harness.dsKey.certChain.toDataItem())
+                }
+            }
+            val issuerAuth = Cbor.encode(
+                Cose.coseSign1Sign(
+                    signingKey = harness.dsKey,
+                    message = taggedMso,
+                    includeMessageInPayload = includePayload,
+                    protectedHeaders = protectedHeaders,
+                    unprotectedHeaders = unprotectedHeaders,
+                ).toDataItem()
+            )
+            return Cbor.encode(
+                buildCborMap {
+                    put("nameSpaces", namespaces.toDataItem())
+                    put("issuerAuth", RawCbor(issuerAuth))
+                }
+            )
+        }
+
+        suspend fun verifyCredential(keyBound: Boolean) {
+            val docType = if (keyBound) mDLDocType else keylessDocType
+            val document = documentStore.createDocument()
+            val missingX5ChainCred = if (keyBound) {
+                KeyBoundMdocCredential.create(
+                    document = document,
+                    asReplacementForIdentifier = null,
+                    domain = "mdoc",
+                    secureArea = secureArea,
+                    docType = docType,
+                    createKeySettings = SoftwareCreateKeySettings.Builder().build(),
+                )
+            } else {
+                KeylessMdocCredential.create(
+                    document = document,
+                    asReplacementForIdentifier = null,
+                    domain = "mdoc_keyless",
+                    docType = docType,
+                )
+            }
+            val missingX5ChainData = buildIssuerSigned(
+                docType = docType,
+                keyBoundCredential = missingX5ChainCred as? KeyBoundMdocCredential,
+                includePayload = true,
+                includeX5Chain = false,
+            )
+            val x5ChainError = assertFailsWith<IllegalArgumentException> {
+                missingX5ChainCred.certify(missingX5ChainData)
+            }
+            assertTrue(
+                x5ChainError.message?.contains("x5chain") == true,
+                "Expected x5chain in message, got: ${x5ChainError.message}",
+            )
+            assertFalse(missingX5ChainCred.isCertified)
+
+            val validUnprotectedData = buildIssuerSigned(
+                docType = docType,
+                keyBoundCredential = missingX5ChainCred as? KeyBoundMdocCredential,
+                includePayload = true,
+                includeX5Chain = true,
+                x5ChainInProtected = false,
+            )
+            missingX5ChainCred.certify(validUnprotectedData)
+            assertTrue(missingX5ChainCred.isCertified)
+            assertEquals(harness.dsKey.certChain, (missingX5ChainCred as MdocCredential).issuerCertChain)
+
+            val missingPayloadCred = if (keyBound) {
+                KeyBoundMdocCredential.create(
+                    document = document,
+                    asReplacementForIdentifier = null,
+                    domain = "mdoc",
+                    secureArea = secureArea,
+                    docType = docType,
+                    createKeySettings = SoftwareCreateKeySettings.Builder().build(),
+                )
+            } else {
+                KeylessMdocCredential.create(
+                    document = document,
+                    asReplacementForIdentifier = null,
+                    domain = "mdoc_keyless",
+                    docType = docType,
+                )
+            }
+            val missingPayloadData = buildIssuerSigned(
+                docType = docType,
+                keyBoundCredential = missingPayloadCred as? KeyBoundMdocCredential,
+                includePayload = false,
+                includeX5Chain = true,
+            )
+            val payloadError = assertFailsWith<IllegalArgumentException> {
+                missingPayloadCred.certify(missingPayloadData)
+            }
+            assertTrue(
+                payloadError.message?.contains("payload") == true,
+                "Expected payload in message, got: ${payloadError.message}",
+            )
+            assertFalse(missingPayloadCred.isCertified)
+
+            val validProtectedData = buildIssuerSigned(
+                docType = docType,
+                keyBoundCredential = missingPayloadCred as? KeyBoundMdocCredential,
+                includePayload = true,
+                includeX5Chain = true,
+                x5ChainInProtected = true,
+            )
+            missingPayloadCred.certify(validProtectedData)
+            assertTrue(missingPayloadCred.isCertified)
+            assertEquals(harness.dsKey.certChain, (missingPayloadCred as MdocCredential).issuerCertChain)
+        }
+
+        verifyCredential(keyBound = true)
+        verifyCredential(keyBound = false)
+
+        // Direct MdocCredentialCache.getParsed() check on both missing fields.
+        val cache = MdocCredentialCache()
+        assertFailsWith<IllegalArgumentException> {
+            cache.getParsed(buildIssuerSigned(keylessDocType, null, includePayload = true, includeX5Chain = false))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            cache.getParsed(buildIssuerSigned(keylessDocType, null, includePayload = false, includeX5Chain = true))
+        }
+        val parsed = cache.getParsed(buildIssuerSigned(keylessDocType, null, includePayload = true, includeX5Chain = true))
+        assertEquals(harness.dsKey.certChain, parsed.issuerCertChain)
     }
 }
