@@ -4,9 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.toHex
 import kotlinx.io.bytestring.ByteStringBuilder
-import org.multipaz.util.appendUInt8
 import org.multipaz.util.getUInt8
-import org.multipaz.util.putUInt32
 import org.multipaz.util.withUnsafeByteArray
 import kotlin.math.max
 
@@ -26,6 +24,58 @@ object ASN1 {
 
     internal const val MAX_DECODE_DEPTH = 100
 
+    internal fun identifierAndLengthSize(tag: Int, length: Int): Int {
+        require(tag >= 0) { "ASN.1 tag must be non-negative: $tag" }
+        require(length >= 0) { "ASN.1 length must be non-negative: $length" }
+        val tagSize = if (tag <= 0x1e) {
+            1
+        } else {
+            val bitLength = Int.SIZE_BITS - tag.countLeadingZeroBits()
+            1 + max((bitLength + 6) / 7, 1)
+        }
+        val lengthSize = if (length < 0x80) {
+            1
+        } else {
+            1 + ((Int.SIZE_BITS - length.countLeadingZeroBits()) + 7) / 8
+        }
+        return tagSize + lengthSize
+    }
+
+    internal fun writeIdentifierAndLength(
+        out: ByteArray,
+        offset: Int,
+        cls: ASN1TagClass,
+        enc: ASN1Encoding,
+        tag: Int,
+        length: Int
+    ): Int {
+        var pos = offset
+        if (tag <= 0x1e) {
+            out[pos++] = (cls.value or enc.value or tag).toByte()
+        } else {
+            out[pos++] = (cls.value or enc.value or 0x1f).toByte()
+            val bitLength = Int.SIZE_BITS - tag.countLeadingZeroBits()
+            val bytesNeeded = max((bitLength + 6) / 7, 1)
+            for (n in (bytesNeeded - 1) downTo 0) {
+                var digit = (tag ushr (n * 7)) and 0x7f
+                if (n != 0) {
+                    digit = digit or 0x80
+                }
+                out[pos++] = (digit and 0xff).toByte()
+            }
+        }
+        if (length < 0x80) {
+            out[pos++] = (length and 0xff).toByte()
+        } else {
+            val lengthFieldSize = ((Int.SIZE_BITS - length.countLeadingZeroBits()) + 7) / 8
+            out[pos++] = (0x80 + lengthFieldSize).toByte()
+            for (shiftBytes in (lengthFieldSize - 1) downTo 0) {
+                out[pos++] = ((length ushr (shiftBytes * 8)) and 0xff).toByte()
+            }
+        }
+        return pos
+    }
+
     internal fun appendIdentifierAndLength(
         builder: ByteStringBuilder,
         cls: ASN1TagClass,
@@ -33,31 +83,9 @@ object ASN1 {
         tag: Int,
         length: Int
     ) {
-        if (tag <= 0x1e) {
-            builder.append((cls.value or enc.value or tag).toByte())
-        } else {
-            builder.append((cls.value or enc.value or 0x1f).toByte())
-            val bitLength = Int.SIZE_BITS - tag.countLeadingZeroBits()
-            val bytesNeeded = max((bitLength + 6) / 7, 1)
-            for (n in IntRange(0, bytesNeeded - 1).reversed()) {
-                var digit = tag.shr(n * 7).and(0x7f)
-                if (n != 0) {
-                    digit = digit.or(0x80)
-                }
-                builder.append(digit.and(0xff).toByte())
-            }
-        }
-
-        if (length < 0x80) {
-            builder.appendUInt8(length)
-        } else {
-            val lengthFieldSize = ((Int.SIZE_BITS - length.countLeadingZeroBits()) + 7)/8
-            builder.append((0x80 + lengthFieldSize).toByte())
-            val encodedLength = ByteArray(4).apply { putUInt32(0, length.toUInt()) }
-            for (b in IntRange(4 - lengthFieldSize, 3)) {
-                builder.append(encodedLength[b])
-            }
-        }
+        val header = ByteArray(identifierAndLengthSize(tag, length))
+        writeIdentifierAndLength(header, 0, cls, enc, tag, length)
+        builder.append(header)
     }
 
     internal fun appendUniversalTagEncodingLength(
@@ -69,10 +97,19 @@ object ASN1 {
         appendIdentifierAndLength(builder, ASN1TagClass.UNIVERSAL, encoding, tag, length)
     }
 
-    internal fun decodeIdentifierOctets(derEncoded: ByteArray, offset: Int): Pair<Int, IdentifierOctets> {
-        if (offset < 0 || offset >= derEncoded.size) {
+    internal fun decodeIdentifierOctets(
+        derEncoded: ByteArray,
+        offset: Int,
+        end: Int = derEncoded.size
+    ): Pair<Int, IdentifierOctets> {
+        if (end < 0 || end > derEncoded.size) {
             throw IllegalArgumentException(
-                "Offset $offset out of bounds for DER data of size ${derEncoded.size}"
+                "End offset $end out of bounds for DER data of size ${derEncoded.size}"
+            )
+        }
+        if (offset < 0 || offset >= end) {
+            throw IllegalArgumentException(
+                "Offset $offset out of bounds for DER data of size $end"
             )
         }
         var o = offset
@@ -87,7 +124,7 @@ object ASN1 {
             var result = 0
             var firstOctet = true
             do {
-                if (o >= derEncoded.size) {
+                if (o >= end) {
                     throw IllegalArgumentException("Truncated high-tag-number encoding at offset $offset")
                 }
                 val b = derEncoded.getUInt8(o++).toInt()
@@ -114,8 +151,17 @@ object ASN1 {
         return Pair(o, IdentifierOctets(cls, enc, tag))
     }
 
-    internal fun decodeLength(derEncoded: ByteArray, offset: Int): Pair<Int, Int> {
-        if (offset < 0 || offset >= derEncoded.size) {
+    internal fun decodeLength(
+        derEncoded: ByteArray,
+        offset: Int,
+        end: Int = derEncoded.size
+    ): Pair<Int, Int> {
+        if (end < 0 || end > derEncoded.size) {
+            throw IllegalArgumentException(
+                "End offset $end out of bounds for DER data of size ${derEncoded.size}"
+            )
+        }
+        if (offset < 0 || offset >= end) {
             throw IllegalArgumentException("Truncated ASN.1 length at offset $offset")
         }
         val firstOctet = derEncoded.getUInt8(offset).toInt()
@@ -133,7 +179,7 @@ object ASN1 {
         if (numOctets > 4) {
             throw IllegalArgumentException("Length size of $numOctets bytes not supported")
         }
-        val remaining = derEncoded.size - offset - 1
+        val remaining = end - offset - 1
         if (numOctets > remaining) {
             throw IllegalArgumentException(
                 "Truncated ASN.1 length: need $numOctets length bytes at offset ${offset + 1}, " +
@@ -162,35 +208,55 @@ object ASN1 {
         return Pair(offset + 1 + numOctets, decodedLength.toInt())
     }
 
-    internal fun decode(
+    internal fun decodeTlv(
         derEncoded: ByteArray,
         offset: Int,
-        depth: Int = 0
-    ): Pair<Int, ASN1Object?> {
-        if (depth > MAX_DECODE_DEPTH) {
-            throw IllegalArgumentException("Maximum ASN.1 nesting depth ($MAX_DECODE_DEPTH) exceeded")
-        }
-        if (offset < 0) {
-            throw IllegalArgumentException("Negative offset $offset")
-        }
-        if (offset >= derEncoded.size) {
-            // TODO: review if we should move this check somewhere elsewhere.
-            // We hit this code when parsing Android key attestation on the Pixel 3a emulator
-            // (exercised in DeviceAttestationAndroidTest).
-            return Pair(derEncoded.size, null)
-        }
-        val (lengthOffset, idOctets) = decodeIdentifierOctets(derEncoded, offset)
-        val (contentOffset, length) = decodeLength(derEncoded, lengthOffset)
-        val remaining = derEncoded.size - contentOffset
+        end: Int = derEncoded.size
+    ): DerElement {
+        val (lengthOffset, idOctets) = decodeIdentifierOctets(derEncoded, offset, end)
+        val (contentOffset, length) = decodeLength(derEncoded, lengthOffset, end)
+        val remaining = end - contentOffset
         if (length < 0 || length > remaining) {
             throw IllegalArgumentException(
                 "ASN.1 element length $length at offset $offset exceeds remaining $remaining bytes"
             )
         }
-        val nextOffset = contentOffset + length
-        val content = ByteString(derEncoded, contentOffset, nextOffset)
-        val decodedObject = if (idOctets.cls == ASN1TagClass.UNIVERSAL) {
-            when (idOctets.tag) {
+        return DerElement(
+            buffer = derEncoded,
+            cls = idOctets.cls,
+            enc = idOctets.enc,
+            tag = idOctets.tag,
+            contentOffset = contentOffset,
+            contentEnd = contentOffset + length
+        )
+    }
+
+    internal fun decode(
+        derEncoded: ByteArray,
+        offset: Int,
+        depth: Int = 0,
+        end: Int = derEncoded.size
+    ): Pair<Int, ASN1Object?> {
+        if (depth > MAX_DECODE_DEPTH) {
+            throw IllegalArgumentException("Maximum ASN.1 nesting depth ($MAX_DECODE_DEPTH) exceeded")
+        }
+        if (end < 0 || end > derEncoded.size) {
+            throw IllegalArgumentException(
+                "End offset $end out of bounds for DER data of size ${derEncoded.size}"
+            )
+        }
+        if (offset < 0) {
+            throw IllegalArgumentException("Negative offset $offset")
+        }
+        if (offset >= end) {
+            // TODO: review if we should move this check somewhere elsewhere.
+            // We hit this code when parsing Android key attestation on the Pixel 3a emulator
+            // (exercised in DeviceAttestationAndroidTest).
+            return Pair(end, null)
+        }
+        val elem = decodeTlv(derEncoded, offset, end)
+        val decodedObject = if (elem.cls == ASN1TagClass.UNIVERSAL) {
+            when (elem.tag) {
                 // Note: we currently don't support the following tags and will simply
                 // return an ASN1RawObject() instance instead
                 //
@@ -204,29 +270,35 @@ object ASN1 {
                 //  - DATE-TIME (tag 0x21)
                 //  - DURATION (tag 0x22)
                 //
-                ASN1Boolean.TAG_NUMBER -> ASN1Boolean.parse(content)
-                ASN1Null.TAG_NUMBER -> ASN1Null.parse(content)
-                ASN1ObjectIdentifier.TAG_NUMBER -> ASN1ObjectIdentifier.parse(content)
-                ASN1OctetString.TAG_NUMBER -> ASN1OctetString.parse(content)
-                ASN1BitString.TAG_NUMBER -> ASN1BitString.parse(content)
-                ASN1Sequence.TAG_NUMBER -> ASN1Sequence(decodeMultiple(derEncoded.copyOfRange(contentOffset, nextOffset), depth + 1))
-                ASN1Set.TAG_NUMBER -> ASN1Set(decodeMultiple(derEncoded.copyOfRange(contentOffset, nextOffset), depth + 1))
+                ASN1Boolean.TAG_NUMBER -> ASN1Boolean.parse(elem.copyContentByteString())
+                ASN1Null.TAG_NUMBER -> ASN1Null.parse(elem.copyContentByteString())
+                ASN1ObjectIdentifier.TAG_NUMBER -> ASN1ObjectIdentifier.parse(elem.copyContentByteString())
+                ASN1OctetString.TAG_NUMBER -> ASN1OctetString.parse(elem.copyContentByteString())
+                ASN1BitString.TAG_NUMBER -> ASN1BitString.parse(elem.copyContentByteString())
+                ASN1Sequence.TAG_NUMBER -> ASN1Sequence(decodeMultiple(derEncoded, elem.contentOffset, elem.contentEnd, depth + 1))
+                ASN1Set.TAG_NUMBER -> ASN1Set(decodeMultiple(derEncoded, elem.contentOffset, elem.contentEnd, depth + 1))
                 else -> {
-                    if (ASN1IntegerTag.entries.find { it.tag == idOctets.tag } != null ) {
-                        ASN1Integer.parse(content, idOctets.tag)
-                    } else if (ASN1StringTag.entries.find { it.tag == idOctets.tag } != null) {
-                        ASN1String.parse(content, idOctets.tag)
-                    } else if (ASN1TimeTag.entries.find { it.tag == idOctets.tag } != null) {
-                        ASN1Time.parse(content, idOctets.tag)
+                    val content = elem.copyContentByteString()
+                    if (ASN1IntegerTag.entries.find { it.tag == elem.tag } != null) {
+                        ASN1Integer.parse(content, elem.tag)
+                    } else if (ASN1StringTag.entries.find { it.tag == elem.tag } != null) {
+                        ASN1String.parse(content, elem.tag)
+                    } else if (ASN1TimeTag.entries.find { it.tag == elem.tag } != null) {
+                        ASN1Time.parse(content, elem.tag)
                     } else {
-                        ASN1RawObject(idOctets.cls, idOctets.enc, idOctets.tag, content)
+                        ASN1RawObject(elem.cls, elem.enc, elem.tag, content)
                     }
                 }
             }
         } else {
-            ASN1TaggedObject.parse(idOctets.cls, idOctets.enc, idOctets.tag, content)
+            ASN1TaggedObject.parse(
+                elem.cls,
+                elem.enc,
+                elem.tag,
+                elem.copyContentByteString()
+            )
         }
-        return Pair(nextOffset, decodedObject)
+        return Pair(elem.nextOffset, decodedObject)
     }
 
     /**
@@ -273,11 +345,16 @@ object ASN1 {
             }
         }
 
-    private fun decodeMultiple(derEncoded: ByteArray, depth: Int): List<ASN1Object> {
+    private fun decodeMultiple(
+        derEncoded: ByteArray,
+        start: Int = 0,
+        end: Int = derEncoded.size,
+        depth: Int
+    ): List<ASN1Object> {
         val objects = mutableListOf<ASN1Object>()
-        var offset = 0
-        while (offset < derEncoded.size) {
-            val (newOffset, obj) = decode(derEncoded, offset, depth)
+        var offset = start
+        while (offset < end) {
+            val (newOffset, obj) = decode(derEncoded, offset, depth, end)
             check(newOffset > offset) {
                 "ASN.1 decoder failed to advance offset (offset=$offset, newOffset=$newOffset)"
             }

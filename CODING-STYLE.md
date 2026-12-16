@@ -191,6 +191,21 @@ Multipaz uses three distinct types for binary data depending on sensitivity and 
   `String` objects where they cannot be wiped from memory. Prefer `ByteArray` or `CharSequence` buffers that can be
   zeroed out immediately after use.
 
+* **Pragmatic boundary between zeroable key paths and general-purpose serialization:** Best-effort memory zeroization
+  (`PrivateKey`, `SecureByteString`, `ByteArray.secureZero()`) applies to live binary cryptographic paths: in-memory
+  keys, key derivation/agreement/KEM outputs, platform FFI bridges (JCA PKCS#8, WebCrypto PKCS#8, iOS `SecKey` PKCS#1),
+  and binary key containers (`Pkcs12`). On those paths, avoid immutable `ByteString` intermediates and wipe temporary
+  `ByteArray` buffers in `finally`, while sharing low-level framing and parsing primitives with the standard codecs
+  (for example, `SensitiveDer` sharing tag/length and integer helpers with `ASN1` and `ASN1Integer`) rather than
+  duplicating parsers—avoiding unnecessary binary size in size-constrained integrations such as Google Wallet /
+  GMS Core. Conversely, do not duplicate general-purpose interchange codecs (`Cbor`, `CoseKey`, `JsonObject`/JWK, or
+  PEM `String`) just to avoid transient `ByteString` intermediates on software-only or interchange paths: production
+  mobile wallets keep device keys inside hardware-backed or cloud `SecureArea`s (never serialized to CBOR), whereas
+  `SoftwareSecureArea` is a software fallback whose `StorageTable` API, unencrypted key metadata, `CoseKey` model,
+  and passphrase input (`String`) already cross immutable `ByteString`/`String` boundaries on GC-managed runtimes.
+  Using standard `Cbor`/`CoseKey` serialization there—while still closing `PrivateKey`/`SecretKey` instances and
+  zeroing passphrase/derived-key byte arrays in `finally`—is an intentional design boundary.
+
 * **Random number generation and testability:** Functions and classes that generate random data
   (salts, IVs/nonces, tokens, challenges, key identifiers, session IDs, disclosure digests, etc.)
   must accept a `random: Random` parameter (or constructor parameter) of type `kotlin.random.Random`.

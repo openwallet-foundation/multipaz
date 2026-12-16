@@ -13,13 +13,14 @@ class ASN1TestsJvm {
     //
     @Test
     fun testLongEncodeDecode() {
-        for (n in listOf(0, 1, 2, 0xff, 0x100, 0x101, 0xffff, 0x10000, 0x10001) +
-                listOf(-1, -2, -0xff, -0x100, -0x101, -0xffff, -0x10000, -0x10001)) {
-            val bi = BigInteger.valueOf(n.toLong())
-            val encoded = n.toLong().derEncodeToByteString()
+        val values = listOf(0L, 1L, 2L, 0xffL, 0x100L, 0x101L, 0xffffL, 0x10000L, 0x10001L, Long.MAX_VALUE) +
+            listOf(-1L, -2L, -0xffL, -0x100L, -0x101L, -0xffffL, -0x10000L, -0x10001L, Long.MIN_VALUE)
+        for (n in values) {
+            val bi = BigInteger.valueOf(n)
+            val encoded = n.derEncodeToByteString()
             assertEquals(ByteString(bi.toByteArray()).toHex(), encoded.toHex())
             val decodedN = encoded.derDecodeAsLong()
-            assertEquals(n.toLong(), decodedN)
+            assertEquals(n, decodedN)
         }
     }
 }

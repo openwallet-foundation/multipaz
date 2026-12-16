@@ -15,6 +15,7 @@ import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64UrlBytes
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toBase64UrlBytes
+import org.multipaz.util.withUnsafeByteArray
 
 /**
  * A PQ/T hybrid key encapsulation mechanism (KEM) private key as specified in
@@ -48,18 +49,14 @@ class HybridKemPrivateKey private constructor(
     @Throws(IllegalArgumentException::class)
     constructor(
         algorithm: Algorithm,
-        encoded: ByteString,
+        encoded: ByteArray,
         publicKey: HybridKemPublicKey
     ) : this(
         algorithm = algorithm,
-        _encoded = encoded.toByteArray(),
+        _encoded = encoded.copyOf(),
         componentKeys = null,
         publicKey = publicKey
-    ) {
-        require(_encoded.size == HybridKem.SEED_SIZE) {
-            "Expected ${HybridKem.SEED_SIZE}-byte seed for $algorithm private key, got ${_encoded.size}"
-        }
-    }
+    )
 
     private var _isDestroyed: Boolean = false
     private val disposer: KeyDisposer
@@ -107,12 +104,14 @@ class HybridKemPrivateKey private constructor(
         get() = componentKeys == null
 
     /**
-     * The 32-byte shared seed (`Nsk = 32`).
+     * Returns a defensive copy of the 32-byte shared seed (`Nsk = 32`).
+     *
+     * Callers should zero the returned array using [ByteArray.secureZero] once finished with it.
      *
      * @throws IllegalStateException if this key has already been destroyed.
      * @throws UnsupportedOperationException if this key was created from non-exportable component keys.
      */
-    val encoded: ByteString
+    val encoded: ByteArray
         get() {
             checkNotDestroyed()
             if (componentKeys != null) {
@@ -120,7 +119,7 @@ class HybridKemPrivateKey private constructor(
                     "Component-backed hybrid KEM private key does not have a seed representation"
                 )
             }
-            return ByteString(_encoded)
+            return _encoded.copyOf()
         }
 
     internal fun ensureNotDestroyed() = checkNotDestroyed()
@@ -162,7 +161,7 @@ class HybridKemPrivateKey private constructor(
                 publicKey = publicKey
             )
         } else {
-            HybridKemPrivateKey(algorithm, ByteString(_encoded), publicKey)
+            HybridKemPrivateKey(algorithm, _encoded, publicKey)
         }
     }
 
@@ -283,7 +282,7 @@ class HybridKemPrivateKey private constructor(
             val privBytes = coseKey.labels[Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel]?.asBstr
                 ?: throw IllegalArgumentException("Missing priv key in COSE Key")
             val pubKey = HybridKemPublicKey.fromCoseKey(coseKey)
-            return HybridKemPrivateKey(pubKey.algorithm, privBytes, pubKey)
+            return privBytes.withUnsafeByteArray { HybridKemPrivateKey(pubKey.algorithm, it, pubKey) }
         }
 
         /**
@@ -300,7 +299,7 @@ class HybridKemPrivateKey private constructor(
                 ?: throw IllegalArgumentException("Missing priv in JWK")
             val privBytes = privBase64.fromBase64UrlBytes()
             return try {
-                HybridKemPrivateKey(pubKey.algorithm, privBytes.copyOf(), null, pubKey)
+                HybridKemPrivateKey(pubKey.algorithm, privBytes, pubKey)
             } finally {
                 privBytes.secureZero()
             }

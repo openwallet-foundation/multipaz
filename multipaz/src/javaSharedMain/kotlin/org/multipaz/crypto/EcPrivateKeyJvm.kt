@@ -24,21 +24,32 @@ fun PrivateKey.toEcPrivateKey(publicKey: PublicKey, curve: EcCurve): EcPrivateKe
         EcCurve.BRAINPOOLP512R1 -> {
             val pub = publicKey.toEcPublicKey(curve) as EcPublicKeyDoubleCoordinate
             val priv = this as ECPrivateKey
-            val fixedUpD = fixupEcDsaPrivateKeyMaterial(curve, priv.s.toByteArray())
-            EcPrivateKeyDoubleCoordinate(curve, fixedUpD, pub.x, pub.y)
+            val rawD = priv.s.toByteArray()
+            val fixedUpD = fixupEcDsaPrivateKeyMaterial(curve, rawD)
+            try {
+                EcPrivateKeyDoubleCoordinate(curve, fixedUpD, pub.x, pub.y)
+            } finally {
+                rawD.secureZero()
+                fixedUpD.secureZero()
+            }
         }
 
         EcCurve.ED25519,
-        EcCurve.ED448 -> {
-            val pub = publicKey.toEcPublicKey(curve) as EcPublicKeyOkp
-            val d = getDerEncodedPrivateKeyFromPrivateKeyInfo(encoded)
-            EcPrivateKeyOkp(curve, d, pub.x)
-        }
+        EcCurve.ED448,
         EcCurve.X25519,
         EcCurve.X448 -> {
             val pub = publicKey.toEcPublicKey(curve) as EcPublicKeyOkp
-            val d = getDerEncodedPrivateKeyFromPrivateKeyInfo(encoded)
-            EcPrivateKeyOkp(curve, d, pub.x)
+            val pkcs8 = encoded
+            val d = try {
+                getDerEncodedPrivateKeyFromPrivateKeyInfo(pkcs8)
+            } finally {
+                pkcs8.secureZero()
+            }
+            try {
+                EcPrivateKeyOkp(curve, d, pub.x)
+            } finally {
+                d.secureZero()
+            }
         }
     }
 
@@ -60,21 +71,22 @@ val EcPrivateKey.javaPrivateKey: PrivateKey
             val spec = ECPrivateKeySpec(BigInteger(1, this.d), paramSpec)
             keyFactory.generatePrivate(spec)
         }
-        EcCurve.ED25519 -> {
-            val spec = PKCS8EncodedKeySpec(generatePrivateKeyInfo(OID.ED25519.oid, this.d))
-            KeyFactory.getInstance("Ed25519").generatePrivate(spec)
-        }
-        EcCurve.X25519 -> {
-            val spec = PKCS8EncodedKeySpec(generatePrivateKeyInfo(OID.X25519.oid, this.d))
-            KeyFactory.getInstance("X25519").generatePrivate(spec)
-        }
-        EcCurve.ED448 -> {
-            val spec = PKCS8EncodedKeySpec(generatePrivateKeyInfo(OID.ED448.oid, this.d))
-            KeyFactory.getInstance("Ed448").generatePrivate(spec)
-        }
-        EcCurve.X448 -> {
-            val spec = PKCS8EncodedKeySpec(generatePrivateKeyInfo(OID.X448.oid, this.d))
-            KeyFactory.getInstance("X448").generatePrivate(spec)
-        }
+        EcCurve.ED25519 -> generateJavaOkpPrivateKey("Ed25519", OID.ED25519.oid, this.d)
+        EcCurve.X25519 -> generateJavaOkpPrivateKey("X25519", OID.X25519.oid, this.d)
+        EcCurve.ED448 -> generateJavaOkpPrivateKey("Ed448", OID.ED448.oid, this.d)
+        EcCurve.X448 -> generateJavaOkpPrivateKey("X448", OID.X448.oid, this.d)
+    }
+}
+
+private fun generateJavaOkpPrivateKey(
+    algorithmName: String,
+    oid: String,
+    d: ByteArray
+): PrivateKey {
+    val pkcs8 = generatePrivateKeyInfo(oid, d)
+    return try {
+        KeyFactory.getInstance(algorithmName).generatePrivate(PKCS8EncodedKeySpec(pkcs8))
+    } finally {
+        pkcs8.secureZero()
     }
 }

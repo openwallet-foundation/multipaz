@@ -242,7 +242,7 @@ internal object HybridKem {
         val (pqPriv, tradPriv, pubKey) = expandDecapsKey(algorithm, seed)
         pqPriv.close()
         tradPriv.close()
-        return HybridKemPrivateKey(algorithm, ByteString(seed.copyOf()), pubKey)
+        return HybridKemPrivateKey(algorithm, seed, pubKey)
     }
 
     suspend fun createPrivateKey(algorithm: Algorithm): HybridKemPrivateKey {

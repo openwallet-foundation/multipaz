@@ -16,7 +16,9 @@ import org.multipaz.asn1.ASN1Set
 import org.multipaz.asn1.ASN1String
 import org.multipaz.asn1.ASN1TagClass
 import org.multipaz.asn1.ASN1TaggedObject
+import org.multipaz.asn1.DerElement
 import org.multipaz.asn1.OID
+import org.multipaz.asn1.SensitiveDer
 import org.multipaz.crypto.X509SignedBuilder.Companion.getCurveAlgorithmSeq
 import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
@@ -87,13 +89,18 @@ data class Pkcs12(
 
         val encryptedKey = try {
             // 2. Encrypt PrivateKeyInfo into ShroudedKeyBag
-            val derivedKey = Pbkdf2.deriveKey(
-                prfAlgorithm = Algorithm.HMAC_SHA256,
-                password = effectivePassphrase.encodeToByteArray(),
-                salt = keySalt,
-                iterationCount = iterations,
-                keyLength = 32
-            )
+            val passwordBytes = effectivePassphrase.encodeToByteArray()
+            val derivedKey = try {
+                Pbkdf2.deriveKey(
+                    prfAlgorithm = Algorithm.HMAC_SHA256,
+                    password = passwordBytes,
+                    salt = keySalt,
+                    iterationCount = iterations,
+                    keyLength = 32
+                )
+            } finally {
+                passwordBytes.secureZero()
+            }
             try {
                 SecretKey(derivedKey).use {
                     Crypto.encryptBytes(Algorithm.A256CBC, it, keyIv, privateKeyInfoDer)
@@ -161,17 +168,25 @@ data class Pkcs12(
 
         val certSalt = random.nextBytes(16)
         val certIv = random.nextBytes(16)
-        val derivedCertKey = Pbkdf2.deriveKey(
-            prfAlgorithm = Algorithm.HMAC_SHA256,
-            password = effectivePassphrase.encodeToByteArray(),
-            salt = certSalt,
-            iterationCount = iterations,
-            keyLength = 32
-        )
-        val encryptedCerts = SecretKey(derivedCertKey).use { key ->
-            Crypto.encrypt(Algorithm.A256CBC, key, certIv.wrapAsByteStringUnsafe(), certsSafeContentsDer)
+        val certPasswordBytes = effectivePassphrase.encodeToByteArray()
+        val derivedCertKey = try {
+            Pbkdf2.deriveKey(
+                prfAlgorithm = Algorithm.HMAC_SHA256,
+                password = certPasswordBytes,
+                salt = certSalt,
+                iterationCount = iterations,
+                keyLength = 32
+            )
+        } finally {
+            certPasswordBytes.secureZero()
         }
-        derivedCertKey.secureZero()
+        val encryptedCerts = try {
+            SecretKey(derivedCertKey).use { key ->
+                Crypto.encrypt(Algorithm.A256CBC, key, certIv.wrapAsByteStringUnsafe(), certsSafeContentsDer)
+            }
+        } finally {
+            derivedCertKey.secureZero()
+        }
 
         val encryptedContentInfo = ASN1Sequence(listOf(
             ASN1ObjectIdentifier(OID.PKCS7_DATA.oid),
@@ -221,10 +236,13 @@ data class Pkcs12(
             keyLength = 32,
             algorithm = Algorithm.SHA256
         )
-        val macValue = SecretKey(macKey).use { key ->
-            Crypto.mac(Algorithm.HMAC_SHA256, key, authSafeOctets)
+        val macValue = try {
+            SecretKey(macKey).use { key ->
+                Crypto.mac(Algorithm.HMAC_SHA256, key, authSafeOctets)
+            }
+        } finally {
+            macKey.secureZero()
         }
-        macKey.secureZero()
         val macData = ASN1Sequence(listOf(
             ASN1Sequence(listOf(
                 ASN1Sequence(listOf(
@@ -328,9 +346,14 @@ data class Pkcs12(
                         OID.PKCS7_DATA.oid -> {
                             val octetString = ASN1.decode(contentTagged.content) as? ASN1OctetString
                             if (octetString != null) {
-                                val safeContents = ASN1.decode(octetString.value) as? ASN1Sequence
-                                if (safeContents != null) {
-                                    parseSafeContents(safeContents, effectivePassphrase, rawPrivateKeys, certificates)
+                                octetString.value.withUnsafeByteArray { safeContentsDer ->
+                                    parseSafeContentsDer(
+                                        safeContentsDer = safeContentsDer,
+                                        requireSequence = false,
+                                        passphrase = effectivePassphrase,
+                                        rawPrivateKeys = rawPrivateKeys,
+                                        certificates = certificates
+                                    )
                                 }
                             }
                         }
@@ -348,9 +371,13 @@ data class Pkcs12(
 
                             val decryptedSafeContentsDer = decryptPbes2(contentEncryptionAlg, ciphertext, effectivePassphrase)
                             try {
-                                val safeContents = ASN1.decode(decryptedSafeContentsDer.wrapAsByteStringUnsafe()) as? ASN1Sequence
-                                    ?: throw IllegalArgumentException("Expected SEQUENCE for decrypted SafeContents")
-                                parseSafeContents(safeContents, effectivePassphrase, rawPrivateKeys, certificates)
+                                parseSafeContentsDer(
+                                    safeContentsDer = decryptedSafeContentsDer,
+                                    requireSequence = true,
+                                    passphrase = effectivePassphrase,
+                                    rawPrivateKeys = rawPrivateKeys,
+                                    certificates = certificates
+                                )
                             } finally {
                                 decryptedSafeContentsDer.secureZero()
                             }
@@ -479,10 +506,13 @@ data class Pkcs12(
                 keyLength = keyLen,
                 algorithm = hashAlgorithm
             )
-            val computedMac = SecretKey(derivedMacKey).use { key ->
-                Crypto.mac(hmacAlgorithm, key, authSafeOctets)
+            val computedMac = try {
+                SecretKey(derivedMacKey).use { key ->
+                    Crypto.mac(hmacAlgorithm, key, authSafeOctets)
+                }
+            } finally {
+                derivedMacKey.secureZero()
             }
-            derivedMacKey.secureZero()
 
             if (!constantTimeEquals(computedMac, expectedMac)) {
                 throw Pkcs12WrongPassphraseException("MAC verification failed: wrong passphrase or corrupted PKCS#12 file")
@@ -500,22 +530,42 @@ data class Pkcs12(
             return diff == 0
         }
 
-        private suspend fun parseSafeContents(
-            safeContents: ASN1Sequence,
+        private suspend fun parseSafeContentsDer(
+            safeContentsDer: ByteArray,
+            requireSequence: Boolean,
             passphrase: String,
             rawPrivateKeys: MutableList<Pair<ByteArray, ByteString?>>,
             certificates: MutableList<Pair<X509Cert, ByteString?>>
         ) {
-            for (bagObj in safeContents.elements) {
-                val bag = bagObj as? ASN1Sequence ?: continue
-                val bagId = (bag.elements.getOrNull(0) as? ASN1ObjectIdentifier)?.oid ?: continue
-                val bagValueTagged = bag.elements.getOrNull(1) as? ASN1TaggedObject ?: continue
-                val bagAttrs = bag.elements.getOrNull(2) as? ASN1Set
-                val localKeyId = extractLocalKeyId(bagAttrs)
+            val root = try {
+                SensitiveDer.decodeWhole(safeContentsDer)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (requireSequence) {
+                    throw IllegalArgumentException("Expected SEQUENCE for decrypted SafeContents", e)
+                }
+                return
+            }
+            if (!root.isSequence) {
+                if (requireSequence) {
+                    throw IllegalArgumentException("Expected SEQUENCE for decrypted SafeContents")
+                }
+                return
+            }
+            for (bag in SensitiveDer.decodeChildren(root)) {
+                if (!bag.isSequence) continue
+                val bagElems = SensitiveDer.decodeChildren(bag)
+                val bagIdElem = bagElems.getOrNull(0) ?: continue
+                if (!bagIdElem.isOid) continue
+                val bagId = SensitiveDer.parseOid(bagIdElem)
+                val bagValueTagged = bagElems.getOrNull(1) ?: continue
+                if (bagValueTagged.cls == ASN1TagClass.UNIVERSAL) continue
+                val bagAttrsElem = bagElems.getOrNull(2)?.takeIf { it.isSet }
+                val localKeyId = extractLocalKeyIdFromDer(bagAttrsElem)
 
                 when (bagId) {
                     OID.PKCS12_PKCS8_SHROUDED_KEY_BAG.oid -> {
-                        val encryptedPrivateKeyInfo = ASN1.decode(bagValueTagged.content) as? ASN1Sequence
+                        val encryptedPrivateKeyInfo = ASN1.decode(bagValueTagged.copyContentByteString()) as? ASN1Sequence
                             ?: throw IllegalArgumentException("Expected SEQUENCE for EncryptedPrivateKeyInfo")
                         val encryptionAlgorithm = encryptedPrivateKeyInfo.elements.getOrNull(0) as? ASN1Sequence
                             ?: throw IllegalArgumentException("Missing encryptionAlgorithm in EncryptedPrivateKeyInfo")
@@ -527,12 +577,12 @@ data class Pkcs12(
                     }
 
                     OID.PKCS12_KEY_BAG.oid -> {
-                        val privateKeyInfoDer = bagValueTagged.content.toByteArray()
+                        val privateKeyInfoDer = bagValueTagged.copyContentBytes()
                         rawPrivateKeys.add(Pair(privateKeyInfoDer, localKeyId))
                     }
 
                     OID.PKCS12_CERT_BAG.oid -> {
-                        val certBagSeq = ASN1.decode(bagValueTagged.content) as? ASN1Sequence
+                        val certBagSeq = ASN1.decode(bagValueTagged.copyContentByteString()) as? ASN1Sequence
                             ?: throw IllegalArgumentException("Expected SEQUENCE for CertBag")
                         val certId = (certBagSeq.elements.getOrNull(0) as? ASN1ObjectIdentifier)?.oid
                         val certValueTagged = certBagSeq.elements.getOrNull(1) as? ASN1TaggedObject
@@ -547,15 +597,19 @@ data class Pkcs12(
             }
         }
 
-        private fun extractLocalKeyId(bagAttrs: ASN1Set?): ByteString? {
+        private fun extractLocalKeyIdFromDer(bagAttrs: DerElement?): ByteString? {
             if (bagAttrs == null) return null
-            for (attrObj in bagAttrs.elements) {
-                val attrSeq = attrObj as? ASN1Sequence ?: continue
-                val attrType = (attrSeq.elements.getOrNull(0) as? ASN1ObjectIdentifier)?.oid ?: continue
-                if (attrType == OID.PKCS12_LOCAL_KEY_ID.oid) {
-                    val attrValues = attrSeq.elements.getOrNull(1) as? ASN1Set ?: continue
-                    val octetString = attrValues.elements.getOrNull(0) as? ASN1OctetString ?: continue
-                    return octetString.value
+            for (attrObj in SensitiveDer.decodeChildren(bagAttrs)) {
+                if (!attrObj.isSequence) continue
+                val attrElems = SensitiveDer.decodeChildren(attrObj)
+                val attrTypeElem = attrElems.getOrNull(0) ?: continue
+                if (!attrTypeElem.isOid) continue
+                if (SensitiveDer.parseOid(attrTypeElem) == OID.PKCS12_LOCAL_KEY_ID.oid) {
+                    val attrValuesElem = attrElems.getOrNull(1) ?: continue
+                    if (!attrValuesElem.isSet) continue
+                    val octetElem = SensitiveDer.decodeChildren(attrValuesElem).getOrNull(0) ?: continue
+                    if (!octetElem.isOctetString) continue
+                    return octetElem.copyContentByteString()
                 }
             }
             return null
@@ -620,14 +674,19 @@ data class Pkcs12(
                 else -> throw IllegalArgumentException("Unsupported encryption scheme OID: $encSchemeOid")
             }
 
-            val key = salt.withUnsafeByteArray { saltArr ->
-                Pbkdf2.deriveKey(
-                    prfAlgorithm = prfAlgorithm,
-                    password = passphrase.encodeToByteArray(),
-                    salt = saltArr,
-                    iterationCount = iterationCount,
-                    keyLength = keyLength
-                )
+            val passwordBytes = passphrase.encodeToByteArray()
+            val key = try {
+                salt.withUnsafeByteArray { saltArr ->
+                    Pbkdf2.deriveKey(
+                        prfAlgorithm = prfAlgorithm,
+                        password = passwordBytes,
+                        salt = saltArr,
+                        iterationCount = iterationCount,
+                        keyLength = keyLength
+                    )
+                }
+            } finally {
+                passwordBytes.secureZero()
             }
 
             val encAlgorithm = when (keyLength) {
@@ -721,7 +780,7 @@ data class Pkcs12(
             }
 
         private fun encodeEcPrivateKeyInfo(privateKey: EcPrivateKey): ByteArray {
-            val (curveOid, ecPrivateKeyStructure) = when (privateKey) {
+            val ecPrivateKeyDer = when (privateKey) {
                 is EcPrivateKeyDoubleCoordinate -> {
                     val oid = when (privateKey.curve) {
                         EcCurve.P256 -> OID.EC_CURVE_P256
@@ -734,35 +793,48 @@ data class Pkcs12(
                         else -> throw IllegalStateException("Unexpected curve ${privateKey.curve}")
                     }
                     val pub = privateKey.publicKey as EcPublicKeyDoubleCoordinate
-                    val ecPrivSeq = ASN1Sequence(listOf(
-                        ASN1Integer(1L),
-                        ASN1OctetString(privateKey.d.wrapAsByteStringUnsafe()),
-                        ASN1TaggedObject(
-                            cls = ASN1TagClass.CONTEXT_SPECIFIC,
-                            enc = ASN1Encoding.CONSTRUCTED,
-                            tag = 0,
-                            content = ASN1.encode(ASN1ObjectIdentifier(oid.oid))
-                        ),
+                    val dOctetDer = SensitiveDer.encodeOctetString(privateKey.d)
+                    val curveParamDer = SensitiveDer.encodeConstructed(
+                        ASN1TagClass.CONTEXT_SPECIFIC,
+                        0,
+                        SensitiveDer.encodeOid(oid.oid)
+                    )
+                    val pubBitStringDer = SensitiveDer.encodePublicObject(
                         ASN1TaggedObject(
                             cls = ASN1TagClass.CONTEXT_SPECIFIC,
                             enc = ASN1Encoding.CONSTRUCTED,
                             tag = 1,
                             content = ASN1.encode(ASN1BitString(0, pub.asUncompressedPointEncoding))
                         )
-                    ))
-                    Pair(oid, ASN1.encode(ecPrivSeq))
+                    )
+                    try {
+                        SensitiveDer.encodeSequence(
+                            SensitiveDer.encodeInteger(1L),
+                            dOctetDer,
+                            curveParamDer,
+                            pubBitStringDer
+                        )
+                    } finally {
+                        dOctetDer.secureZero()
+                    }
                 }
-                is EcPrivateKeyOkp -> {
-                    Pair(null, ASN1.encode(ASN1OctetString(privateKey.d.wrapAsByteStringUnsafe())))
-                }
+                is EcPrivateKeyOkp -> SensitiveDer.encodeOctetString(privateKey.d)
             }
 
-            val privateKeyInfoSeq = ASN1Sequence(listOf(
-                ASN1Integer(0L),
-                privateKey.curve.getCurveAlgorithmSeq(),
-                ASN1OctetString(ecPrivateKeyStructure)
-            ))
-            return ASN1.encode(privateKeyInfoSeq).toByteArray()
+            val privOctetDer = try {
+                SensitiveDer.encodeOctetString(ecPrivateKeyDer)
+            } finally {
+                ecPrivateKeyDer.secureZero()
+            }
+            return try {
+                SensitiveDer.encodeSequence(
+                    SensitiveDer.encodeInteger(0L),
+                    SensitiveDer.encodePublicObject(privateKey.curve.getCurveAlgorithmSeq()),
+                    privOctetDer
+                )
+            } finally {
+                privOctetDer.secureZero()
+            }
         }
 
         private data class DecodedPrivateKey(
@@ -860,17 +932,26 @@ data class Pkcs12(
             privateKeyInfoDer: ByteArray,
             matchingCertPublicKey: PublicKey?
         ): DecodedPrivateKey {
-            val privateKeyInfo = ASN1.decode(privateKeyInfoDer.wrapAsByteStringUnsafe()) as? ASN1Sequence
-                ?: throw IllegalArgumentException("Expected SEQUENCE for PrivateKeyInfo")
+            val root = try {
+                SensitiveDer.decodeWhole(privateKeyInfoDer)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                throw IllegalArgumentException("Expected SEQUENCE for PrivateKeyInfo", e)
+            }
+            if (!root.isSequence) {
+                throw IllegalArgumentException("Expected SEQUENCE for PrivateKeyInfo")
+            }
+            val elems = SensitiveDer.decodeChildren(root)
 
-            val version = (privateKeyInfo.elements.getOrNull(0) as? ASN1Integer)?.toLong()
+            val version = elems.getOrNull(0)?.takeIf { it.isInteger }?.let { SensitiveDer.parseLong(it) }
             if (version != 0L && version != 1L) {
                 throw IllegalArgumentException("Expected version 0 or 1 for PrivateKeyInfo, got $version")
             }
 
-            val privateKeyAlgorithm = privateKeyInfo.elements.getOrNull(1) as? ASN1Sequence
+            val algSeqElem = elems.getOrNull(1)?.takeIf { it.isSequence }
                 ?: throw IllegalArgumentException("Missing privateKeyAlgorithm in PrivateKeyInfo")
-            val algorithmOid = (privateKeyAlgorithm.elements.getOrNull(0) as? ASN1ObjectIdentifier)?.oid
+            val algElems = SensitiveDer.decodeChildren(algSeqElem)
+            val algorithmOid = algElems.getOrNull(0)?.takeIf { it.isOid }?.let { SensitiveDer.parseOid(it) }
                 ?: throw IllegalArgumentException("Missing algorithm OID in PrivateKeyInfo")
 
             when (algorithmOid) {
@@ -932,7 +1013,7 @@ data class Pkcs12(
 
             val curve = when (algorithmOid) {
                 OID.EC_PUBLIC_KEY.oid, "1.2.840.10045.2.1" -> {
-                    val ecCurveOid = (privateKeyAlgorithm.elements.getOrNull(1) as? ASN1ObjectIdentifier)?.oid
+                    val ecCurveOid = algElems.getOrNull(1)?.takeIf { it.isOid }?.let { SensitiveDer.parseOid(it) }
                     when (ecCurveOid) {
                         OID.EC_CURVE_P256.oid, "1.2.840.10045.3.1.7" -> EcCurve.P256
                         OID.EC_CURVE_P384.oid, "1.3.132.0.34" -> EcCurve.P384
@@ -951,7 +1032,7 @@ data class Pkcs12(
                 else -> throw IllegalArgumentException("Unsupported private key algorithm OID: $algorithmOid")
             }
 
-            val privateKeyOctetString = privateKeyInfo.elements.getOrNull(2) as? ASN1OctetString
+            val privateKeyOctet = elems.getOrNull(2)?.takeIf { it.isOctetString }
                 ?: throw IllegalArgumentException("Missing privateKey OCTET STRING in PrivateKeyInfo")
 
             return when (curve) {
@@ -962,16 +1043,25 @@ data class Pkcs12(
                 EcCurve.BRAINPOOLP320R1,
                 EcCurve.BRAINPOOLP384R1,
                 EcCurve.BRAINPOOLP512R1 -> {
-                    val ecPrivSeq = ASN1.decode(privateKeyOctetString.value) as? ASN1Sequence
+                    val ecPrivRoot = try {
+                        SensitiveDer.decodeWhole(
+                            privateKeyInfoDer,
+                            privateKeyOctet.contentOffset,
+                            privateKeyOctet.contentEnd
+                        )
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        null
+                    }?.takeIf { it.isSequence }
                         ?: throw IllegalArgumentException("Expected SEQUENCE for ECPrivateKey")
-                    val keyMaterial = (ecPrivSeq.elements.getOrNull(1) as? ASN1OctetString)?.value
+                    val ecPrivElems = SensitiveDer.decodeChildren(ecPrivRoot)
+                    val keyMaterialElem = ecPrivElems.getOrNull(1)?.takeIf { it.isOctetString }
                         ?: throw IllegalArgumentException("Missing key material in ECPrivateKey")
 
                     // Look for public key in tag [1] if present
-                    val pubKeyBitString = ecPrivSeq.elements
-                        .filterIsInstance<ASN1TaggedObject>()
-                        .firstOrNull { it.tag == 1 }
-                        ?.let { ASN1.decode(it.content) as? ASN1BitString }
+                    val pubKeyBitString = ecPrivElems
+                        .firstOrNull { it.cls != ASN1TagClass.UNIVERSAL && it.tag == 1 }
+                        ?.let { ASN1.decode(it.copyContentByteString()) as? ASN1BitString }
 
                     val pubKey = if (pubKeyBitString != null) {
                         EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, pubKeyBitString.value)
@@ -981,25 +1071,35 @@ data class Pkcs12(
                         throw IllegalArgumentException("Public key point not found in ECPrivateKey and no matching certificate supplied")
                     }
 
-                    DecodedPrivateKey(
-                        keyMaterial.withUnsafeByteArray { dArr ->
-                            EcPrivateKeyDoubleCoordinate(
-                                curve = curve,
-                                d = dArr,
-                                x = pubKey.x,
-                                y = pubKey.y
-                            )
-                        },
-                        publicKeyFromCert = pubKeyBitString == null,
-                    )
+                    val dArr = keyMaterialElem.copyContentBytes()
+                    val ecKey = try {
+                        EcPrivateKeyDoubleCoordinate(
+                            curve = curve,
+                            d = dArr,
+                            x = pubKey.x,
+                            y = pubKey.y
+                        )
+                    } finally {
+                        dArr.secureZero()
+                    }
+                    DecodedPrivateKey(ecKey, publicKeyFromCert = pubKeyBitString == null)
                 }
 
                 EcCurve.ED25519,
                 EcCurve.X25519,
                 EcCurve.ED448,
                 EcCurve.X448 -> {
-                    val keyMaterial = (ASN1.decode(privateKeyOctetString.value) as? ASN1OctetString)?.value
-                        ?: privateKeyOctetString.value
+                    val innerOctet = try {
+                        SensitiveDer.decodeWhole(
+                            privateKeyInfoDer,
+                            privateKeyOctet.contentOffset,
+                            privateKeyOctet.contentEnd
+                        ).takeIf { it.isOctetString }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        null
+                    }
+                    val keyMaterialElem = innerOctet ?: privateKeyOctet
 
                     val pubKey = if (matchingCertPublicKey is EcPublicKeyOkp && matchingCertPublicKey.curve == curve) {
                         matchingCertPublicKey
@@ -1007,16 +1107,17 @@ data class Pkcs12(
                         throw IllegalArgumentException("Public key not found for OKP private key")
                     }
 
-                    DecodedPrivateKey(
-                        keyMaterial.withUnsafeByteArray { dArr ->
-                            EcPrivateKeyOkp(
-                                curve = curve,
-                                d = dArr,
-                                x = pubKey.x
-                            )
-                        },
-                        publicKeyFromCert = true,
-                    )
+                    val dArr = keyMaterialElem.copyContentBytes()
+                    val ecKey = try {
+                        EcPrivateKeyOkp(
+                            curve = curve,
+                            d = dArr,
+                            x = pubKey.x
+                        )
+                    } finally {
+                        dArr.secureZero()
+                    }
+                    DecodedPrivateKey(ecKey, publicKeyFromCert = true)
                 }
             }
         }

@@ -1392,11 +1392,11 @@ class HpkePqTests {
             }
             when (receiverPriv) {
                 is MlKemPrivateKey -> {
-                    assertEquals(v.skRmHex.lowercase(), receiverPriv.encoded.toHex())
+                    assertContentEquals(v.skRmHex.fromHex().toByteArray(), receiverPriv.encoded)
                     assertEquals(v.pkRmHex.lowercase(), receiverPriv.publicKey.encoded.toHex())
                 }
                 is HybridKemPrivateKey -> {
-                    assertEquals(v.skRmHex.lowercase(), receiverPriv.encoded.toHex())
+                    assertContentEquals(v.skRmHex.fromHex().toByteArray(), receiverPriv.encoded)
                     assertEquals(v.pkRmHex.lowercase(), receiverPriv.publicKey.encoded.toHex())
                 }
                 else -> error("Unexpected derived key type: $receiverPriv")

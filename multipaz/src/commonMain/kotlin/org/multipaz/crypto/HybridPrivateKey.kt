@@ -1,20 +1,13 @@
 package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
-import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import org.multipaz.asn1.ASN1
-import org.multipaz.asn1.ASN1BitString
 import org.multipaz.asn1.ASN1Encoding
-import org.multipaz.asn1.ASN1Integer
-import org.multipaz.asn1.ASN1ObjectIdentifier
-import org.multipaz.asn1.ASN1OctetString
-import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.ASN1TagClass
-import org.multipaz.asn1.ASN1TaggedObject
+import org.multipaz.asn1.SensitiveDer
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.annotation.CborSerializationImplemented
 import org.multipaz.cbor.toDataItem
@@ -25,7 +18,7 @@ import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64UrlBytes
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toBase64UrlBytes
-import org.multipaz.util.wrapAsByteStringUnsafe
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -44,17 +37,13 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * @property publicKey the corresponding [HybridPublicKey].
  */
 @CborSerializationImplemented(schemaId = "")
-class HybridPrivateKey private constructor(
+class HybridPrivateKey(
     val algorithm: Algorithm,
-    private val _encoded: ByteArray,
+    encoded: ByteArray,
     override val publicKey: HybridPublicKey
 ) : PrivateKey() {
 
-    constructor(
-        algorithm: Algorithm,
-        encoded: ByteString,
-        publicKey: HybridPublicKey
-    ) : this(algorithm, encoded.toByteArray(), publicKey)
+    private val _encoded: ByteArray = encoded.copyOf()
 
     private var _isDestroyed: Boolean = false
 
@@ -90,14 +79,17 @@ class HybridPrivateKey private constructor(
         get() = _isDestroyed
 
     /**
-     * The raw concatenated private key bytes (`mlDsaSeed || traditionalPrivateKey`).
+     * Returns a defensive copy of the raw concatenated private key bytes
+     * (`mlDsaSeed || traditionalPrivateKey`).
+     *
+     * Callers should zero the returned array using [ByteArray.secureZero] once finished with it.
      *
      * @throws IllegalStateException if this key has already been destroyed.
      */
-    val encoded: ByteString
+    val encoded: ByteArray
         get() {
             checkNotDestroyed()
-            return ByteString(_encoded)
+            return _encoded.copyOf()
         }
 
     internal fun ensureNotDestroyed() = checkNotDestroyed()
@@ -114,6 +106,7 @@ class HybridPrivateKey private constructor(
             _encoded.secureZero()
             pqPrivateKey.close()
             traditionalPrivateKey.close()
+            disposer.dispose()
         }
     }
 
@@ -125,7 +118,7 @@ class HybridPrivateKey private constructor(
      */
     override fun duplicate(): HybridPrivateKey {
         checkNotDestroyed()
-        return HybridPrivateKey(algorithm, ByteString(_encoded), publicKey)
+        return HybridPrivateKey(algorithm, _encoded, publicKey)
     }
 
     /**
@@ -178,19 +171,15 @@ class HybridPrivateKey private constructor(
     fun toPkcs8(): ByteArray {
         checkNotDestroyed()
         val spec = HybridSigning.specFor(algorithm)
-        val privCopy = _encoded.copyOf()
+        val privOctetDer = SensitiveDer.encodeOctetString(_encoded)
         return try {
-            ASN1.encode(
-                ASN1Sequence(
-                    listOf(
-                        ASN1Integer(0),
-                        ASN1Sequence(listOf(ASN1ObjectIdentifier(spec.oid))),
-                        ASN1OctetString(privCopy.wrapAsByteStringUnsafe())
-                    )
-                )
-            ).toByteArray()
+            SensitiveDer.encodeSequence(
+                SensitiveDer.encodeInteger(0L),
+                SensitiveDer.encodeSequence(SensitiveDer.encodeOid(spec.oid)),
+                privOctetDer
+            )
         } finally {
-            privCopy.secureZero()
+            privOctetDer.secureZero()
         }
     }
 
@@ -258,28 +247,28 @@ class HybridPrivateKey private constructor(
          */
         @Throws(IllegalArgumentException::class)
         fun fromPkcs8(pkcs8Bytes: ByteArray, publicKey: HybridPublicKey? = null): HybridPrivateKey {
-            val seq = ASN1.decode(pkcs8Bytes.wrapAsByteStringUnsafe()) as ASN1Sequence
-            val version = (seq.elements[0] as ASN1Integer).toLong()
+            val seq = SensitiveDer.decodeSequence(pkcs8Bytes)
+            require(seq.size >= 3) { "Invalid PKCS#8 SEQUENCE" }
+            val version = SensitiveDer.parseLong(seq[0])
             require(version == 0L || version == 1L) { "Unsupported PKCS#8 version $version" }
-            val algId = seq.elements[1] as ASN1Sequence
-            val oid = (algId.elements[0] as ASN1ObjectIdentifier).oid
+            val algId = SensitiveDer.requireSequence(seq[1])
+            require(algId.isNotEmpty()) { "Missing algorithm OID in PKCS#8" }
+            val oid = SensitiveDer.parseOid(algId[0])
             val spec = HybridSigning.specForOid(oid)
-            val privKeyOctets = (seq.elements[2] as ASN1OctetString).value
+            val privOctet = SensitiveDer.requireOctetString(seq[2])
             val resolvedPubKey = publicKey ?: run {
-                val pubTag = seq.elements.drop(3).filterIsInstance<ASN1TaggedObject>()
+                val pubTag = seq.drop(3)
                     .firstOrNull { it.cls == ASN1TagClass.CONTEXT_SPECIFIC && it.tag == 1 }
                 if (pubTag != null) {
                     val bitString = if (pubTag.enc == ASN1Encoding.PRIMITIVE) {
-                        require(pubTag.content.isNotEmpty()) { "Empty PKCS#8 publicKey bit string" }
-                        val numUnused = pubTag.content[0].toInt() and 0xFF
+                        require(pubTag.contentLength > 0) { "Empty PKCS#8 publicKey bit string" }
+                        val numUnused = pubTag.buffer[pubTag.contentOffset].toInt() and 0xFF
                         require(numUnused == 0) { "Unexpected unused bits in PKCS#8 publicKey: $numUnused" }
-                        pubTag.content.substring(1, pubTag.content.size)
+                        ByteString(pubTag.buffer, pubTag.contentOffset + 1, pubTag.contentEnd)
                     } else {
-                        val bs = ASN1.decode(pubTag.content) as ASN1BitString
-                        require(bs.numUnusedBits == 0) {
-                            "Unexpected unused bits in PKCS#8 publicKey: ${bs.numUnusedBits}"
-                        }
-                        bs.value
+                        SensitiveDer.parseBitStringZeroUnused(
+                            SensitiveDer.decodeWhole(pubTag.buffer, pubTag.contentOffset, pubTag.contentEnd)
+                        )
                     }
                     HybridPublicKey(spec.algorithm, bitString)
                 } else {
@@ -288,7 +277,12 @@ class HybridPrivateKey private constructor(
                     )
                 }
             }
-            return HybridPrivateKey(spec.algorithm, privKeyOctets, resolvedPubKey)
+            val privKeyOctets = privOctet.copyContentBytes()
+            return try {
+                HybridPrivateKey(spec.algorithm, privKeyOctets, resolvedPubKey)
+            } finally {
+                privKeyOctets.secureZero()
+            }
         }
 
         /**
@@ -342,7 +336,7 @@ class HybridPrivateKey private constructor(
             val privBytes = coseKey.labels[Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel]?.asBstr
                 ?: throw IllegalArgumentException("Missing priv key in COSE Key")
             val pubKey = HybridPublicKey.fromCoseKey(coseKey)
-            return HybridPrivateKey(pubKey.algorithm, privBytes, pubKey)
+            return privBytes.withUnsafeByteArray { HybridPrivateKey(pubKey.algorithm, it, pubKey) }
         }
 
         /**
@@ -359,7 +353,7 @@ class HybridPrivateKey private constructor(
                 ?: throw IllegalArgumentException("Missing priv in JWK")
             val privBytes = privBase64.fromBase64UrlBytes()
             return try {
-                HybridPrivateKey(pubKey.algorithm, privBytes.copyOf(), pubKey)
+                HybridPrivateKey(pubKey.algorithm, privBytes, pubKey)
             } finally {
                 privBytes.secureZero()
             }

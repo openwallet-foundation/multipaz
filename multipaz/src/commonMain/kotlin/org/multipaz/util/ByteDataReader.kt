@@ -170,8 +170,10 @@ class ByteDataReader(val byteString: ByteString) {
      * @param numBytes The number of bytes to read.
      * @return A String containing the decoded characters.
      *
-     * @throws IndexOutOfBoundsException If `numBytes` is negative or if the requested range (cursor + numBytes)
-     *     extends beyond the bounds of the [ByteString].
+     * @throws IndexOutOfBoundsException If the requested range (cursor + numBytes) extends beyond
+     *     the bounds of the [ByteString].
+     * @throws IllegalArgumentException If `numBytes` is negative.
+     * @throws CharacterCodingException If the bytes do not form a valid UTF-8 sequence.
      */
     fun peekString(numBytes: Int): String = byteString.withUnsafeByteArray { it.getString(cursor, numBytes) }
 

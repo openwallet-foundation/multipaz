@@ -2,6 +2,7 @@ package org.multipaz.cbor
 
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Crypto
+import org.multipaz.crypto.secureZero
 import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
@@ -32,9 +33,13 @@ internal object CborHash {
     private val key1: Long
 
     init {
-        val keyBytes = Crypto.secureRandom.nextBytes(16).wrapAsByteStringUnsafe()
-        key0 = readLe64(keyBytes, 0)
-        key1 = readLe64(keyBytes, 8)
+        val keyBytes = Crypto.secureRandom.nextBytes(16)
+        try {
+            key0 = readLe64(keyBytes, 0)
+            key1 = readLe64(keyBytes, 8)
+        } finally {
+            keyBytes.secureZero()
+        }
     }
 
     internal class SipHashState(k0: Long, k1: Long) {
@@ -79,6 +84,16 @@ internal object CborHash {
 
         fun finishFolded(lastBlock: Long): Int = foldToInt(finish(lastBlock))
     }
+
+    private fun readLe64(bytes: ByteArray, offset: Int): Long =
+        (bytes[offset].toLong() and 0xffL) or
+            ((bytes[offset + 1].toLong() and 0xffL) shl 8) or
+            ((bytes[offset + 2].toLong() and 0xffL) shl 16) or
+            ((bytes[offset + 3].toLong() and 0xffL) shl 24) or
+            ((bytes[offset + 4].toLong() and 0xffL) shl 32) or
+            ((bytes[offset + 5].toLong() and 0xffL) shl 40) or
+            ((bytes[offset + 6].toLong() and 0xffL) shl 48) or
+            ((bytes[offset + 7].toLong() and 0xffL) shl 56)
 
     private fun readLe64(bytes: ByteString, offset: Int): Long =
         (bytes[offset].toLong() and 0xffL) or

@@ -488,7 +488,7 @@ class HybridKemTests {
             } finally {
                 seedBytes.secureZero()
             }
-            assertEquals(v.decapsulationKeyHex.lowercase(), privKey.encoded.toHex())
+            assertContentEquals(v.decapsulationKeyHex.fromHex().toByteArray(), privKey.encoded)
             assertEquals(v.encapsulationKeyHex.lowercase(), privKey.publicKey.encoded.toHex())
 
             val encap = try {

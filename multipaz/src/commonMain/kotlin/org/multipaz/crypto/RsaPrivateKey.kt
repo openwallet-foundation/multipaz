@@ -5,13 +5,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import org.multipaz.asn1.ASN1
-import org.multipaz.asn1.ASN1Integer
-import org.multipaz.asn1.ASN1Null
-import org.multipaz.asn1.ASN1ObjectIdentifier
-import org.multipaz.asn1.ASN1OctetString
-import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.OID
+import org.multipaz.asn1.SensitiveDer
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.annotation.CborSerializationImplemented
 import org.multipaz.cbor.toDataItem
@@ -24,7 +19,6 @@ import org.multipaz.util.fromBase64UrlBytes
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toBase64UrlBytes
 import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -208,21 +202,38 @@ class RsaPrivateKey(
         val exp2 = dq ?: throw IllegalStateException("CRT parameter 'dq' is required for PKCS#1 encoding")
         val coeff = qInv ?: throw IllegalStateException("CRT parameter 'qInv' is required for PKCS#1 encoding")
 
-        return ASN1.encode(
-            ASN1Sequence(
-                listOf(
-                    ASN1Integer(0L), // version
-                    toPositiveAsn1Integer(modulus),
-                    toPositiveAsn1Integer(publicExponent),
-                    toPositiveAsn1Integer(privateExponent),
-                    toPositiveAsn1Integer(prime1),
-                    toPositiveAsn1Integer(prime2),
-                    toPositiveAsn1Integer(exp1),
-                    toPositiveAsn1Integer(exp2),
-                    toPositiveAsn1Integer(coeff)
-                )
+        var dDer: ByteArray? = null
+        var pDer: ByteArray? = null
+        var qDer: ByteArray? = null
+        var dpDer: ByteArray? = null
+        var dqDer: ByteArray? = null
+        var qInvDer: ByteArray? = null
+        return try {
+            dDer = SensitiveDer.encodePositiveInteger(privateExponent)
+            pDer = SensitiveDer.encodePositiveInteger(prime1)
+            qDer = SensitiveDer.encodePositiveInteger(prime2)
+            dpDer = SensitiveDer.encodePositiveInteger(exp1)
+            dqDer = SensitiveDer.encodePositiveInteger(exp2)
+            qInvDer = SensitiveDer.encodePositiveInteger(coeff)
+            SensitiveDer.encodeSequence(
+                SensitiveDer.encodeInteger(0L),
+                SensitiveDer.encodePositiveInteger(modulus),
+                SensitiveDer.encodePositiveInteger(publicExponent),
+                dDer,
+                pDer,
+                qDer,
+                dpDer,
+                dqDer,
+                qInvDer
             )
-        ).toByteArray()
+        } finally {
+            dDer?.secureZero()
+            pDer?.secureZero()
+            qDer?.secureZero()
+            dpDer?.secureZero()
+            dqDer?.secureZero()
+            qInvDer?.secureZero()
+        }
     }
 
     /**
@@ -231,34 +242,38 @@ class RsaPrivateKey(
     fun toPrivateKeyInfo(): ByteArray {
         checkNotDestroyed()
         val pkcs1 = toPkcs1()
-        return try {
-            ASN1.encode(
-                ASN1Sequence(
-                    listOf(
-                        ASN1Integer(0L),
-                        ASN1Sequence(
-                            listOf(
-                                ASN1ObjectIdentifier(OID.RSA_ENCRYPTION.oid),
-                                ASN1Null()
-                            )
-                        ),
-                        ASN1OctetString(pkcs1.wrapAsByteStringUnsafe())
-                    )
-                )
-            ).toByteArray()
+        val pkcs1OctetDer = try {
+            SensitiveDer.encodeOctetString(pkcs1)
         } finally {
             pkcs1.secureZero()
+        }
+        return try {
+            SensitiveDer.encodeSequence(
+                SensitiveDer.encodeInteger(0L),
+                SensitiveDer.encodeSequence(
+                    SensitiveDer.encodeOid(OID.RSA_ENCRYPTION.oid),
+                    SensitiveDer.encodeNull()
+                ),
+                pkcs1OctetDer
+            )
+        } finally {
+            pkcs1OctetDer.secureZero()
         }
     }
 
     @OptIn(ExperimentalEncodingApi::class)
     override fun toPem(): String {
         checkNotDestroyed()
-        val sb = StringBuilder()
-        sb.append("-----BEGIN PRIVATE KEY-----\n")
-        sb.append(Base64.Mime.encode(toPrivateKeyInfo()))
-        sb.append("\n-----END PRIVATE KEY-----\n")
-        return sb.toString()
+        val der = toPrivateKeyInfo()
+        return try {
+            val sb = StringBuilder()
+            sb.append("-----BEGIN PRIVATE KEY-----\n")
+            sb.append(Base64.Mime.encode(der))
+            sb.append("\n-----END PRIVATE KEY-----\n")
+            sb.toString()
+        } finally {
+            der.secureZero()
+        }
     }
 
     override fun toString(): String = "RsaPrivateKey(publicKey=$publicKey)"
@@ -304,24 +319,40 @@ class RsaPrivateKey(
          * @param publicKey optional known [RsaPublicKey].
          * @return the parsed [RsaPrivateKey].
          */
-        fun fromPkcs1(derEncoding: ByteArray, publicKey: RsaPublicKey? = null): RsaPrivateKey {
-            val seq = ASN1.decode(derEncoding.wrapAsByteStringUnsafe()) as ASN1Sequence
-            val version = (seq.elements[0] as ASN1Integer).toLong()
-            require(version == 0L) { "Unsupported RSAPrivateKey version $version" }
-            val n = stripLeadingZero((seq.elements[1] as ASN1Integer).value)
-            val e = stripLeadingZero((seq.elements[2] as ASN1Integer).value)
-            val d = stripLeadingZero((seq.elements[3] as ASN1Integer).value).toByteArray()
-            val p = if (seq.elements.size > 4) stripLeadingZero((seq.elements[4] as ASN1Integer).value).toByteArray() else null
-            val q = if (seq.elements.size > 5) stripLeadingZero((seq.elements[5] as ASN1Integer).value).toByteArray() else null
-            val dp = if (seq.elements.size > 6) stripLeadingZero((seq.elements[6] as ASN1Integer).value).toByteArray() else null
-            val dq = if (seq.elements.size > 7) stripLeadingZero((seq.elements[7] as ASN1Integer).value).toByteArray() else null
-            val qInv = if (seq.elements.size > 8) stripLeadingZero((seq.elements[8] as ASN1Integer).value).toByteArray() else null
+        fun fromPkcs1(derEncoding: ByteArray, publicKey: RsaPublicKey? = null): RsaPrivateKey =
+            fromPkcs1Range(derEncoding, 0, derEncoding.size, publicKey)
 
-            val pub = publicKey ?: RsaPublicKey(n, e)
+        private fun fromPkcs1Range(
+            derEncoding: ByteArray,
+            start: Int,
+            end: Int,
+            publicKey: RsaPublicKey? = null
+        ): RsaPrivateKey {
+            val seq = SensitiveDer.decodeSequence(derEncoding, start, end)
+            require(seq.size >= 4) { "Invalid RSAPrivateKey SEQUENCE" }
+            val version = SensitiveDer.parseLong(seq[0])
+            require(version == 0L) { "Unsupported RSAPrivateKey version $version" }
+            val n = SensitiveDer.parsePublicUnsignedIntegerByteString(seq[1])
+            val e = SensitiveDer.parsePublicUnsignedIntegerByteString(seq[2])
+
+            var d: ByteArray? = null
+            var p: ByteArray? = null
+            var q: ByteArray? = null
+            var dp: ByteArray? = null
+            var dq: ByteArray? = null
+            var qInv: ByteArray? = null
             return try {
+                d = SensitiveDer.parseUnsignedIntegerBytes(seq[3])
+                if (seq.size > 4) p = SensitiveDer.parseUnsignedIntegerBytes(seq[4])
+                if (seq.size > 5) q = SensitiveDer.parseUnsignedIntegerBytes(seq[5])
+                if (seq.size > 6) dp = SensitiveDer.parseUnsignedIntegerBytes(seq[6])
+                if (seq.size > 7) dq = SensitiveDer.parseUnsignedIntegerBytes(seq[7])
+                if (seq.size > 8) qInv = SensitiveDer.parseUnsignedIntegerBytes(seq[8])
+
+                val pub = publicKey ?: RsaPublicKey(n, e)
                 RsaPrivateKey(pub, d, p, q, dp, dq, qInv)
             } finally {
-                d.secureZero()
+                d?.secureZero()
                 p?.secureZero()
                 q?.secureZero()
                 dp?.secureZero()
@@ -338,16 +369,18 @@ class RsaPrivateKey(
          * @return the parsed [RsaPrivateKey].
          */
         fun fromPrivateKeyInfo(derEncoding: ByteArray, publicKey: RsaPublicKey? = null): RsaPrivateKey {
-            val seq = ASN1.decode(derEncoding.wrapAsByteStringUnsafe()) as ASN1Sequence
-            val version = (seq.elements[0] as ASN1Integer).toLong()
+            val seq = SensitiveDer.decodeSequence(derEncoding)
+            require(seq.size >= 3) { "Invalid PrivateKeyInfo SEQUENCE" }
+            val version = SensitiveDer.parseLong(seq[0])
             require(version == 0L) { "Unsupported PrivateKeyInfo version $version" }
-            val algorithmIdentifier = seq.elements[1] as ASN1Sequence
-            val algorithmOid = (algorithmIdentifier.elements[0] as ASN1ObjectIdentifier).oid
+            val algorithmIdentifier = SensitiveDer.requireSequence(seq[1])
+            require(algorithmIdentifier.isNotEmpty()) { "Missing algorithm OID in PrivateKeyInfo" }
+            val algorithmOid = SensitiveDer.parseOid(algorithmIdentifier[0])
             require(algorithmOid == OID.RSA_ENCRYPTION.oid) {
                 "Expected algorithm OID ${OID.RSA_ENCRYPTION.oid} but found $algorithmOid"
             }
-            val privateKeyOctetString = (seq.elements[2] as ASN1OctetString).value
-            return privateKeyOctetString.withUnsafeByteArray { fromPkcs1(it, publicKey) }
+            val privOctet = SensitiveDer.requireOctetString(seq[2])
+            return fromPkcs1Range(derEncoding, privOctet.contentOffset, privOctet.contentEnd, publicKey)
         }
 
         /**
@@ -366,7 +399,11 @@ class RsaPrivateKey(
                         .replace("-----END RSA PRIVATE KEY-----", "")
                         .trim()
                 )
-                return fromPkcs1(encoded, publicKey)
+                return try {
+                    fromPkcs1(encoded, publicKey)
+                } finally {
+                    encoded.secureZero()
+                }
             }
             val encoded = Base64.Mime.decode(
                 pemEncoding
@@ -374,7 +411,11 @@ class RsaPrivateKey(
                     .replace("-----END PRIVATE KEY-----", "")
                     .trim()
             )
-            return fromPrivateKeyInfo(encoded, publicKey)
+            return try {
+                fromPrivateKeyInfo(encoded, publicKey)
+            } finally {
+                encoded.secureZero()
+            }
         }
 
         /**

@@ -4,11 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
-import org.multipaz.asn1.ASN1
-import org.multipaz.asn1.ASN1Integer
-import org.multipaz.asn1.ASN1ObjectIdentifier
-import org.multipaz.asn1.ASN1OctetString
-import org.multipaz.asn1.ASN1Sequence
+import org.multipaz.asn1.SensitiveDer
 import kotlin.math.min
 import kotlin.random.Random
 import java.security.GeneralSecurityException
@@ -546,7 +542,12 @@ actual object Crypto {
                 check(publicKey is EcPublicKeyDoubleCoordinate)
                 val d = (keyPair.private as ECPrivateKey).s.toByteArray()
                 val fixedUpD = fixupEcDsaPrivateKeyMaterial(curve, d)
-                EcPrivateKeyDoubleCoordinate(curve, fixedUpD, publicKey.x, publicKey.y)
+                try {
+                    EcPrivateKeyDoubleCoordinate(curve, fixedUpD, publicKey.x, publicKey.y)
+                } finally {
+                    d.secureZero()
+                    fixedUpD.secureZero()
+                }
             }
 
             EcCurve.ED25519 -> {
@@ -554,8 +555,17 @@ actual object Crypto {
                 val keyPair = kpg.generateKeyPair()
                 val publicKey = keyPair.public.toEcPublicKey(curve)
                 check(publicKey is EcPublicKeyOkp)
-                val d = getDerEncodedPrivateKeyFromPrivateKeyInfo(keyPair.private.encoded)
-                EcPrivateKeyOkp(curve, d, publicKey.x)
+                val pkcs8 = keyPair.private.encoded
+                val d = try {
+                    getDerEncodedPrivateKeyFromPrivateKeyInfo(pkcs8)
+                } finally {
+                    pkcs8.secureZero()
+                }
+                try {
+                    EcPrivateKeyOkp(curve, d, publicKey.x)
+                } finally {
+                    d.secureZero()
+                }
             }
 
             EcCurve.X25519 -> {
@@ -563,8 +573,17 @@ actual object Crypto {
                 val keyPair = kpg.generateKeyPair()
                 val publicKey = keyPair.public.toEcPublicKey(curve)
                 check(publicKey is EcPublicKeyOkp)
-                val d = getDerEncodedPrivateKeyFromPrivateKeyInfo(keyPair.private.encoded)
-                EcPrivateKeyOkp(curve, d, publicKey.x)
+                val pkcs8 = keyPair.private.encoded
+                val d = try {
+                    getDerEncodedPrivateKeyFromPrivateKeyInfo(pkcs8)
+                } finally {
+                    pkcs8.secureZero()
+                }
+                try {
+                    EcPrivateKeyOkp(curve, d, publicKey.x)
+                } finally {
+                    d.secureZero()
+                }
             }
 
             EcCurve.ED448 -> {
@@ -572,8 +591,17 @@ actual object Crypto {
                 val keyPair = kpg.generateKeyPair()
                 val publicKey = keyPair.public.toEcPublicKey(curve)
                 check(publicKey is EcPublicKeyOkp)
-                val d = getDerEncodedPrivateKeyFromPrivateKeyInfo(keyPair.private.encoded)
-                EcPrivateKeyOkp(curve, d, publicKey.x)
+                val pkcs8 = keyPair.private.encoded
+                val d = try {
+                    getDerEncodedPrivateKeyFromPrivateKeyInfo(pkcs8)
+                } finally {
+                    pkcs8.secureZero()
+                }
+                try {
+                    EcPrivateKeyOkp(curve, d, publicKey.x)
+                } finally {
+                    d.secureZero()
+                }
             }
 
             EcCurve.X448 -> {
@@ -581,8 +609,17 @@ actual object Crypto {
                 val keyPair = kpg.generateKeyPair()
                 val publicKey = keyPair.public.toEcPublicKey(curve)
                 check(publicKey is EcPublicKeyOkp)
-                val d = getDerEncodedPrivateKeyFromPrivateKeyInfo(keyPair.private.encoded)
-                EcPrivateKeyOkp(curve, d, publicKey.x)
+                val pkcs8 = keyPair.private.encoded
+                val d = try {
+                    getDerEncodedPrivateKeyFromPrivateKeyInfo(pkcs8)
+                } finally {
+                    pkcs8.secureZero()
+                }
+                try {
+                    EcPrivateKeyOkp(curve, d, publicKey.x)
+                } finally {
+                    d.secureZero()
+                }
             }
         }
 
@@ -596,15 +633,42 @@ actual object Crypto {
             modulus = ByteString(stripLeadingZero(pub.modulus.toByteArray())),
             publicExponent = ByteString(stripLeadingZero(pub.publicExponent.toByteArray()))
         )
-        return RsaPrivateKey(
-            publicKey = rsaPub,
-            privateExponent = stripLeadingZero(priv.privateExponent.toByteArray()),
-            p = stripLeadingZero(priv.primeP.toByteArray()),
-            q = stripLeadingZero(priv.primeQ.toByteArray()),
-            dp = stripLeadingZero(priv.primeExponentP.toByteArray()),
-            dq = stripLeadingZero(priv.primeExponentQ.toByteArray()),
-            qInv = stripLeadingZero(priv.crtCoefficient.toByteArray())
-        )
+        val dRaw = priv.privateExponent.toByteArray()
+        val pRaw = priv.primeP.toByteArray()
+        val qRaw = priv.primeQ.toByteArray()
+        val dpRaw = priv.primeExponentP.toByteArray()
+        val dqRaw = priv.primeExponentQ.toByteArray()
+        val qInvRaw = priv.crtCoefficient.toByteArray()
+        val d = stripLeadingZero(dRaw)
+        val p = stripLeadingZero(pRaw)
+        val q = stripLeadingZero(qRaw)
+        val dp = stripLeadingZero(dpRaw)
+        val dq = stripLeadingZero(dqRaw)
+        val qInv = stripLeadingZero(qInvRaw)
+        return try {
+            RsaPrivateKey(
+                publicKey = rsaPub,
+                privateExponent = d,
+                p = p,
+                q = q,
+                dp = dp,
+                dq = dq,
+                qInv = qInv
+            )
+        } finally {
+            dRaw.secureZero()
+            pRaw.secureZero()
+            qRaw.secureZero()
+            dpRaw.secureZero()
+            dqRaw.secureZero()
+            qInvRaw.secureZero()
+            d.secureZero()
+            p.secureZero()
+            q.secureZero()
+            dp.secureZero()
+            dq.secureZero()
+            qInv.secureZero()
+        }
     }
 
     actual suspend fun createMlDsaPrivateKey(
@@ -966,10 +1030,13 @@ internal fun getDerEncodedPrivateKeyFromPrivateKeyInfo(privateKeyInfo: ByteArray
     //
     //   Attributes ::= SET OF Attribute
     //
-    val seq = ASN1.decode(privateKeyInfo.wrapAsByteStringUnsafe()) as ASN1Sequence
-    val derEncodedPrivateKeyOctetString = seq.elements[2] as ASN1OctetString
-    val derEncodedPrivateKey = derEncodedPrivateKeyOctetString.value
-    return (ASN1.decode(derEncodedPrivateKey) as ASN1OctetString).value.toByteArray()
+    val seq = SensitiveDer.decodeSequence(privateKeyInfo)
+    require(seq.size >= 3) { "Invalid PrivateKeyInfo SEQUENCE" }
+    val outerOctet = SensitiveDer.requireOctetString(seq[2])
+    val innerOctet = SensitiveDer.requireOctetString(
+        SensitiveDer.decodeWhole(privateKeyInfo, outerOctet.contentOffset, outerOctet.contentEnd)
+    )
+    return innerOctet.copyContentBytes()
 }
 
 internal fun generatePrivateKeyInfo(
@@ -978,15 +1045,21 @@ internal fun generatePrivateKeyInfo(
 ): ByteArray {
     // Generates this according to https://datatracker.ietf.org/doc/html/rfc5208
     //
-    val derEncodedPrivateKey = ASN1.encode(ASN1OctetString(privateKey.wrapAsByteStringUnsafe()))
-    val seq = ASN1Sequence(listOf(
-        ASN1Integer(0),
-        ASN1Sequence(listOf(
-            ASN1ObjectIdentifier(algorithmOid)
-        )),
-        ASN1OctetString(derEncodedPrivateKey)
-    ))
-    return ASN1.encode(seq).toByteArray()
+    val derEncodedPrivateKey = SensitiveDer.encodeOctetString(privateKey)
+    val privOctetDer = try {
+        SensitiveDer.encodeOctetString(derEncodedPrivateKey)
+    } finally {
+        derEncodedPrivateKey.secureZero()
+    }
+    return try {
+        SensitiveDer.encodeSequence(
+            SensitiveDer.encodeInteger(0L),
+            SensitiveDer.encodeSequence(SensitiveDer.encodeOid(algorithmOid)),
+            privOctetDer
+        )
+    } finally {
+        privOctetDer.secureZero()
+    }
 }
 
 private class JvmSecureRandom : Random() {

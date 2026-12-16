@@ -322,7 +322,7 @@ internal object BouncyCastlePqc {
             ?: (mldsaPrivParamsGetEncodedMethod.invoke(privParams) as ByteArray)
         val publicKey = MlDsaPublicKey(algorithm, ByteString(pubEncoded))
         try {
-            MlDsaPrivateKey(algorithm, ByteString(privSeed), publicKey)
+            MlDsaPrivateKey(algorithm, privSeed, publicKey)
         } finally {
             privSeed.secureZero()
         }
@@ -341,12 +341,7 @@ internal object BouncyCastlePqc {
             "ML-DSA context length must be at most 255 bytes, got ${context.size}"
         }
         val params = algorithmToMlDsaParameters(key.algorithm)
-        val keyBytes = key.encoded.toByteArray()
-        val privParams = try {
-            mldsaPrivParamsConstructor.newInstance(params, keyBytes)
-        } finally {
-            keyBytes.secureZero()
-        }
+        val privParams = mldsaPrivParamsConstructor.newInstance(params, key.encodedKeyMaterial)
         val initParams = if (context.isEmpty()) {
             privParams
         } else {
@@ -407,7 +402,7 @@ internal object BouncyCastlePqc {
             ?: (mlkemPrivParamsGetEncodedMethod.invoke(privParams) as ByteArray)
         val publicKey = MlKemPublicKey(algorithm, ByteString(pubEncoded))
         try {
-            MlKemPrivateKey(algorithm, ByteString(privSeed), publicKey)
+            MlKemPrivateKey(algorithm, privSeed, publicKey)
         } finally {
             privSeed.secureZero()
         }
@@ -422,7 +417,7 @@ internal object BouncyCastlePqc {
         val privParams = mlkemPrivParamsConstructor.newInstance(params, seed)
         val pubEncoded = mlkemPrivParamsGetPublicKeyMethod.invoke(privParams) as ByteArray
         val publicKey = MlKemPublicKey(algorithm, ByteString(pubEncoded))
-        MlKemPrivateKey(algorithm, ByteString(seed), publicKey)
+        MlKemPrivateKey(algorithm, seed, publicKey)
     }
 
     fun kemEncapsulate(
@@ -468,12 +463,7 @@ internal object BouncyCastlePqc {
         ciphertext: ByteString
     ): SecureByteString = wrapInvocation {
         val params = algorithmToMlKemParameters(key.algorithm)
-        val keyBytes = key.encoded.toByteArray()
-        val privParams = try {
-            mlkemPrivParamsConstructor.newInstance(params, keyBytes)
-        } finally {
-            keyBytes.secureZero()
-        }
+        val privParams = mlkemPrivParamsConstructor.newInstance(params, key.encodedKeyMaterial)
         val extractor = mlkemExtractorConstructor.newInstance(privParams)
         val secret = ciphertext.withUnsafeByteArray { ctBytes ->
             mlkemExtractorExtractSecretMethod.invoke(extractor, ctBytes) as ByteArray
@@ -493,7 +483,7 @@ internal object BouncyCastlePqc {
                 val privParams = x25519PrivParamsConstructor.newInstance(scalar, 0)
                 val pubParams = x25519PrivParamsGeneratePublicKeyMethod.invoke(privParams)
                 val pubBytes = x25519PubParamsGetEncodedMethod.invoke(pubParams) as ByteArray
-                EcPrivateKeyOkp(curve = curve, d = scalar.copyOf(), x = pubBytes.wrapAsByteStringUnsafe())
+                EcPrivateKeyOkp(curve = curve, d = scalar, x = pubBytes.wrapAsByteStringUnsafe())
             }
             EcCurve.P256,
             EcCurve.P384,
@@ -515,7 +505,7 @@ internal object BouncyCastlePqc {
                 val y = ecFieldElementGetEncodedMethod.invoke(ecPointGetAffineYCoordMethod.invoke(point)) as ByteArray
                 EcPrivateKeyDoubleCoordinate(
                     curve = curve,
-                    d = scalar.copyOf(),
+                    d = scalar,
                     x = x.wrapAsByteStringUnsafe(),
                     y = y.wrapAsByteStringUnsafe(),
                 )

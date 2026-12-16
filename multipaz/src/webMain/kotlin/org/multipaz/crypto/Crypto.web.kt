@@ -779,12 +779,16 @@ actual object Crypto {
             format = "pkcs8".toJsString().unsafeCast<KeyFormat>(),
             key = key.privateKey
         ).unsafeCast<js.buffer.ArrayBufferLike>().toByteArray()
-        val spkiBytes = crypto.subtle.exportKey(
-            format = KeyFormat.Companion.spki,
-            key = key.publicKey
-        ).toByteArray()
-        val pubKey = RsaPublicKey.fromSubjectPublicKeyInfo(spkiBytes.wrapAsByteStringUnsafe())
-        return RsaPrivateKey.fromPrivateKeyInfo(pkcs8Bytes, pubKey)
+        return try {
+            val spkiBytes = crypto.subtle.exportKey(
+                format = KeyFormat.Companion.spki,
+                key = key.publicKey
+            ).toByteArray()
+            val pubKey = RsaPublicKey.fromSubjectPublicKeyInfo(spkiBytes.wrapAsByteStringUnsafe())
+            RsaPrivateKey.fromPrivateKeyInfo(pkcs8Bytes, pubKey)
+        } finally {
+            pkcs8Bytes.secureZero()
+        }
     }
 
     @OptIn(ExperimentalWasmJsInterop::class)
@@ -820,20 +824,32 @@ actual object Crypto {
                 format = "pkcs8".toJsString().unsafeCast<KeyFormat>(),
                 key = key.privateKey
             ).unsafeCast<js.buffer.ArrayBufferLike>().toByteArray()
-            MlDsaPrivateKey.fromPrivateKeyInfo(pkcs8Bytes, pubKey)
+            try {
+                MlDsaPrivateKey.fromPrivateKeyInfo(pkcs8Bytes, pubKey)
+            } finally {
+                pkcs8Bytes.secureZero()
+            }
         } catch (_: Throwable) {
             try {
                 val rawSeedBytes = crypto.subtle.exportKey(
                     format = "raw-seed".toJsString().unsafeCast<KeyFormat>(),
                     key = key.privateKey
                 ).toByteArray()
-                MlDsaPrivateKey(algorithm, ByteString(rawSeedBytes), pubKey)
+                try {
+                    MlDsaPrivateKey(algorithm, rawSeedBytes, pubKey)
+                } finally {
+                    rawSeedBytes.secureZero()
+                }
             } catch (_: Throwable) {
                 val rawBytes = crypto.subtle.exportKey(
                     format = KeyFormat.Companion.raw,
                     key = key.privateKey
                 ).toByteArray()
-                MlDsaPrivateKey(algorithm, ByteString(rawBytes), pubKey)
+                try {
+                    MlDsaPrivateKey(algorithm, rawBytes, pubKey)
+                } finally {
+                    rawBytes.secureZero()
+                }
             }
         }
         return privKey
@@ -902,13 +918,21 @@ actual object Crypto {
                 format = "pkcs8".toJsString().unsafeCast<KeyFormat>(),
                 key = key.privateKey
             ).unsafeCast<js.buffer.ArrayBufferLike>().toByteArray()
-            MlKemPrivateKey.fromPrivateKeyInfo(pkcs8Bytes, pubKey)
+            try {
+                MlKemPrivateKey.fromPrivateKeyInfo(pkcs8Bytes, pubKey)
+            } finally {
+                pkcs8Bytes.secureZero()
+            }
         } catch (_: Throwable) {
             val rawBytes = crypto.subtle.exportKey(
                 format = KeyFormat.Companion.raw,
                 key = key.privateKey
             ).toByteArray()
-            MlKemPrivateKey(algorithm, ByteString(rawBytes), pubKey)
+            try {
+                MlKemPrivateKey(algorithm, rawBytes, pubKey)
+            } finally {
+                rawBytes.secureZero()
+            }
         }
         return privKey
     }
@@ -1001,16 +1025,21 @@ actual object Crypto {
             "PS512" -> Triple("RSA-PSS", "SHA-512", 64)
             else -> throw IllegalArgumentException("Unsupported RSA signing algorithm $signatureAlgorithm")
         }
-        val importedKey = crypto.subtle.importKey(
-            format = "pkcs8".toJsString().unsafeCast<KeyFormat>(),
-            keyData = key.toPrivateKeyInfo().toBufferSource(),
-            algorithm = unsafeJso<RsaHashedImportParams> {
-                this.name = name
-                hash = hashName.toJsString()
-            },
-            extractable = false,
-            keyUsages = jsArrayOf(KeyUsage.sign)
-        )
+        val pkcs8 = key.toPrivateKeyInfo()
+        val importedKey = try {
+            crypto.subtle.importKey(
+                format = "pkcs8".toJsString().unsafeCast<KeyFormat>(),
+                keyData = pkcs8.toBufferSource(),
+                algorithm = unsafeJso<RsaHashedImportParams> {
+                    this.name = name
+                    hash = hashName.toJsString()
+                },
+                extractable = false,
+                keyUsages = jsArrayOf(KeyUsage.sign)
+            )
+        } finally {
+            pkcs8.secureZero()
+        }
         val signingAlgorithm: web.crypto.Algorithm = if (name == "RSA-PSS") {
             unsafeJso<RsaPssParams> {
                 this.name = name
@@ -1061,18 +1090,23 @@ actual object Crypto {
             else -> throw IllegalArgumentException("Unsupported ML-DSA algorithm ${key.algorithm}")
         }
         val importedKey = try {
-            crypto.subtle.importKey(
-                format = "pkcs8".toJsString().unsafeCast<KeyFormat>(),
-                keyData = key.toPkcs8().toBufferSource(),
-                algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
-                extractable = false,
-                keyUsages = jsArrayOf(KeyUsage.sign)
-            )
+            val pkcs8 = key.toPkcs8()
+            try {
+                crypto.subtle.importKey(
+                    format = "pkcs8".toJsString().unsafeCast<KeyFormat>(),
+                    keyData = pkcs8.toBufferSource(),
+                    algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+                    extractable = false,
+                    keyUsages = jsArrayOf(KeyUsage.sign)
+                )
+            } finally {
+                pkcs8.secureZero()
+            }
         } catch (_: Throwable) {
             try {
                 crypto.subtle.importKey(
                     format = "raw-seed".toJsString().unsafeCast<KeyFormat>(),
-                    keyData = key.encoded.toByteArray().toBufferSource(),
+                    keyData = key.encodedKeyMaterial.toBufferSource(),
                     algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
                     extractable = false,
                     keyUsages = jsArrayOf(KeyUsage.sign)
@@ -1080,7 +1114,7 @@ actual object Crypto {
             } catch (_: Throwable) {
                 crypto.subtle.importKey(
                     format = KeyFormat.Companion.raw,
-                    keyData = key.encoded.toByteArray().toBufferSource(),
+                    keyData = key.encodedKeyMaterial.toBufferSource(),
                     algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
                     extractable = false,
                     keyUsages = jsArrayOf(KeyUsage.sign)
@@ -1195,43 +1229,48 @@ actual object Crypto {
             else -> throw IllegalArgumentException("Unsupported ML-KEM algorithm ${key.algorithm}")
         }
         val decUsage = "decapsulateBits".toJsString().unsafeCast<KeyUsage>()
+        val pkcs8 = key.toPkcs8()
         val importedKey = try {
-            crypto.subtle.importKey(
-                format = "pkcs8".toJsString().unsafeCast<KeyFormat>(),
-                keyData = key.toPkcs8().toBufferSource(),
-                algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
-                extractable = false,
-                keyUsages = jsArrayOf(decUsage)
-            )
-        } catch (_: Throwable) {
             try {
                 crypto.subtle.importKey(
-                    format = KeyFormat.Companion.raw,
-                    keyData = key.encoded.toByteArray().toBufferSource(),
+                    format = "pkcs8".toJsString().unsafeCast<KeyFormat>(),
+                    keyData = pkcs8.toBufferSource(),
                     algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
                     extractable = false,
                     keyUsages = jsArrayOf(decUsage)
                 )
             } catch (_: Throwable) {
-                val decKeyUsage = "decapsulateKey".toJsString().unsafeCast<KeyUsage>()
                 try {
                     crypto.subtle.importKey(
-                        format = "pkcs8".toJsString().unsafeCast<KeyFormat>(),
-                        keyData = key.toPkcs8().toBufferSource(),
+                        format = KeyFormat.Companion.raw,
+                        keyData = key.encodedKeyMaterial.toBufferSource(),
                         algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
                         extractable = false,
-                        keyUsages = jsArrayOf(decKeyUsage)
+                        keyUsages = jsArrayOf(decUsage)
                     )
                 } catch (_: Throwable) {
-                    crypto.subtle.importKey(
-                        format = KeyFormat.Companion.raw,
-                        keyData = key.encoded.toByteArray().toBufferSource(),
-                        algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
-                        extractable = false,
-                        keyUsages = jsArrayOf(decKeyUsage)
-                    )
+                    val decKeyUsage = "decapsulateKey".toJsString().unsafeCast<KeyUsage>()
+                    try {
+                        crypto.subtle.importKey(
+                            format = "pkcs8".toJsString().unsafeCast<KeyFormat>(),
+                            keyData = pkcs8.toBufferSource(),
+                            algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+                            extractable = false,
+                            keyUsages = jsArrayOf(decKeyUsage)
+                        )
+                    } catch (_: Throwable) {
+                        crypto.subtle.importKey(
+                            format = KeyFormat.Companion.raw,
+                            keyData = key.encodedKeyMaterial.toBufferSource(),
+                            algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+                            extractable = false,
+                            keyUsages = jsArrayOf(decKeyUsage)
+                        )
+                    }
                 }
             }
+        } finally {
+            pkcs8.secureZero()
         }
         val alg = unsafeJso<web.crypto.Algorithm> { this.name = algName }
         val sharedKeyBuf = ciphertext.withUnsafeByteArray { ctArr ->

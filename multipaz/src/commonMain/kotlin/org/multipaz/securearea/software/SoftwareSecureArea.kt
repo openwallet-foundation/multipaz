@@ -49,7 +49,6 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.annotation.CborSerializable
 import org.multipaz.crypto.Hkdf
 import org.multipaz.prompt.PassphraseEvaluation
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.prompt.PromptDismissedException
 import org.multipaz.prompt.PromptModel
@@ -153,32 +152,33 @@ class SoftwareSecureArea private constructor(
             }
             val encodedPublicKey = Cbor.encode(privateKey.publicKey.toCoseKey().toDataItem())
             val keyMetadata = if (settings.passphraseRequired) {
-                val secretKey = derivePrivateKeyEncryptionKey(encodedPublicKey, settings.passphrase!!)
-                val cleartextPrivateKey = Cbor.encode(privateKey.toCoseKey().toDataItem()).toByteArray()
-                val iv = random.nextBytes(12)
-                val encryptedPrivateKey = try {
-                    Crypto.encryptBytes(
-                        Algorithm.A256GCM,
-                        secretKey,
-                        iv,
-                        cleartextPrivateKey
+                try {
+                    val secretKey = derivePrivateKeyEncryptionKey(encodedPublicKey, settings.passphrase!!)
+                    val iv = random.nextBytes(12).wrapAsByteStringUnsafe()
+                    val encryptedPrivateKey = try {
+                        Crypto.encrypt(
+                            Algorithm.A256GCM,
+                            secretKey,
+                            iv,
+                            Cbor.encode(privateKey.toCoseKey().toDataItem())
+                        )
+                    } finally {
+                        secretKey.close()
+                    }
+                    KeyMetadata(
+                        algorithm = settings.algorithm,
+                        passphraseRequired = true,
+                        privateKey = null,
+                        encryptedPrivateKey = encryptedPrivateKey,
+                        encryptedPrivateKeyIv = iv,
+                        encodedPublicKey = encodedPublicKey,
+                        passphraseConstraints = settings.passphraseConstraints,
+                        userAuthenticationRequired = if (settings.userAuthenticationRequired) true else null,
+                        userAuthenticationTypes = if (settings.userAuthenticationRequired) settings.userAuthenticationTypes else null
                     )
                 } finally {
-                    secretKey.close()
-                    cleartextPrivateKey.secureZero()
+                    privateKey.close()
                 }
-                privateKey.close()
-                KeyMetadata(
-                    algorithm = settings.algorithm,
-                    passphraseRequired = true,
-                    privateKey = null,
-                    encryptedPrivateKey = encryptedPrivateKey.wrapAsByteStringUnsafe(),
-                    encryptedPrivateKeyIv = iv.wrapAsByteStringUnsafe(),
-                    encodedPublicKey = encodedPublicKey,
-                    passphraseConstraints = settings.passphraseConstraints,
-                    userAuthenticationRequired = if (settings.userAuthenticationRequired) true else null,
-                    userAuthenticationTypes = if (settings.userAuthenticationRequired) settings.userAuthenticationTypes else null
-                )
             } else {
                 KeyMetadata(
                     algorithm = settings.algorithm,
@@ -259,23 +259,21 @@ class SoftwareSecureArea private constructor(
                 throw KeyLockedException("No passphrase provided")
             }
             val encodedPublicKey = keyMetadata.encodedPublicKey
-            val encryptedPrivateKey = keyMetadata.encryptedPrivateKey!!.toByteArray()
-            val iv = keyMetadata.encryptedPrivateKeyIv!!.toByteArray()
             val secretKey = derivePrivateKeyEncryptionKey(encodedPublicKey, passphrase)
             val encodedPrivateKey = try {
-                Crypto.decryptBytes(Algorithm.A256GCM, secretKey, iv, encryptedPrivateKey)
+                Crypto.decrypt(
+                    Algorithm.A256GCM,
+                    secretKey,
+                    keyMetadata.encryptedPrivateKeyIv!!,
+                    keyMetadata.encryptedPrivateKey!!
+                )
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 throw KeyLockedException("Error decrypting private key - wrong passphrase?", e)
             } finally {
                 secretKey.close()
             }
-            val parsedKey = try {
-                PrivateKey.fromDataItem(Cbor.decodeWhole(encodedPrivateKey, 0))
-            } finally {
-                encodedPrivateKey.secureZero()
-            }
-            parsedKey
+            PrivateKey.fromDataItem(Cbor.decode(encodedPrivateKey))
         } else {
             keyMetadata.privateKey!!
         }
@@ -489,7 +487,7 @@ class SoftwareSecureArea private constructor(
                                         passphrase = enteredPassphrase,
                                         userAuthenticated = true
                                     )
-                                )
+                                ).privateKey.close()
                                 PassphraseEvaluation.OK
                             } catch (e: Exception) {
                                 if (e is CancellationException) throw e
@@ -561,7 +559,7 @@ class SoftwareSecureArea private constructor(
             return SoftwareSecureArea(storage.getTable(tableSpec), random)
         }
 
-        private val tableSpec = StorageTableSpec(
+        internal val tableSpec = StorageTableSpec(
             name = "SoftwareSecureArea",
             supportPartitions = false,
             supportExpiration = false
