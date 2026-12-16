@@ -361,7 +361,7 @@ private suspend fun parseResponse(
                         lines.add(Line(namespaceHeader, ValueText(namespace)))
                         for (claim in claims) {
                             val line = if (claim.attribute != null && claim.attribute!!.type == DocumentAttributeType.Picture) {
-                                val image = decodeImage(claim.value.asBstr.toByteArray())
+                                val image = decodeImage(claim.value.asBstr)
                                 Line(claim.displayName, ValueImage(claim.render(), image))
                             } else {
                                 Line(claim.displayName, ValueText(claim.render()))
@@ -415,7 +415,7 @@ private suspend fun parseResponse(
                     }
                     for (claim in claims) {
                         val line = if (claim.attribute != null && claim.attribute!!.type == DocumentAttributeType.Picture) {
-                            val image = decodeImage(claim.value.jsonPrimitive.content.fromBase64Url().toByteArray())
+                            val image = decodeImage(claim.value.jsonPrimitive.content.fromBase64Url())
                             Line(claim.displayName + trailer, ValueImage(claim.render(), image))
                         } else {
                             Line(claim.displayName + trailer, ValueText(claim.render()))

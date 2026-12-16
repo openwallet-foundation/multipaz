@@ -3,6 +3,7 @@ package org.multipaz.compose.sharemanager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.Logger
 import java.awt.EventQueue
 import java.awt.FileDialog
@@ -14,7 +15,7 @@ private const val TAG = "ShareManager.jvm"
 
 actual class ShareManager {
     actual suspend fun shareDocument(
-        content: ByteArray,
+        content: ByteString,
         filename: String,
         mimeType: String,
         title: String?
@@ -50,7 +51,7 @@ actual class ShareManager {
             }
             targetFile?.let { out ->
                 try {
-                    out.writeBytes(content)
+                    out.writeBytes(content.toByteArray())
                 } catch (e: IOException) {
                     Logger.w(TAG, "Failed to write shared file ${out.name}", e)
                 }

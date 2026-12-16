@@ -131,7 +131,7 @@ class CachingRevocationCheckerTest {
         val cwt = builder.build().compress().serializeAsCwt(dsKey, uri)
         val engine = MockEngine {
             respond(
-                content = cwt,
+                content = cwt.toByteArray(),
                 status = HttpStatusCode.OK,
                 headers = headersOf(HttpHeaders.ContentType, "application/statuslist+cwt")
             )
@@ -194,7 +194,7 @@ class CachingRevocationCheckerTest {
 
         val cwtEngine = MockEngine {
             respond(
-                content = cwt,
+                content = cwt.toByteArray(),
                 status = HttpStatusCode.OK,
                 headers = headersOf(HttpHeaders.ContentType, "application/statuslist+cwt")
             )
@@ -228,7 +228,7 @@ class CachingRevocationCheckerTest {
 
         val validEngine = MockEngine {
             respond(
-                content = validCwt,
+                content = validCwt.toByteArray(),
                 status = HttpStatusCode.OK,
                 headers = headersOf(HttpHeaders.ContentType, "application/identifierlist+cwt")
             )
@@ -252,7 +252,7 @@ class CachingRevocationCheckerTest {
 
         val wrongSubEngine = MockEngine {
             respond(
-                content = wrongSubCwt,
+                content = wrongSubCwt.toByteArray(),
                 status = HttpStatusCode.OK,
                 headers = headersOf(HttpHeaders.ContentType, "application/identifierlist+cwt")
             )
@@ -623,12 +623,12 @@ class CachingRevocationCheckerTest {
                     headers = headersOf(HttpHeaders.ContentType, "application/statuslist+jwt"),
                 )
                 cwtUri -> respond(
-                    content = cwtBytes,
+                    content = cwtBytes.toByteArray(),
                     status = HttpStatusCode.OK,
                     headers = headersOf(HttpHeaders.ContentType, "application/statuslist+cwt"),
                 )
                 idUri -> respond(
-                    content = idListBytes,
+                    content = idListBytes.toByteArray(),
                     status = HttpStatusCode.OK,
                     headers = headersOf(HttpHeaders.ContentType, "application/identifierlist+cwt"),
                 )
@@ -860,7 +860,7 @@ class CachingRevocationCheckerTest {
                     headers = headersOf(HttpHeaders.ContentType, "application/statuslist+jwt"),
                 )
                 sharedIdUri -> respond(
-                    content = idListBytes,
+                    content = idListBytes.toByteArray(),
                     status = HttpStatusCode.OK,
                     headers = headersOf(HttpHeaders.ContentType, "application/identifierlist+cwt"),
                 )

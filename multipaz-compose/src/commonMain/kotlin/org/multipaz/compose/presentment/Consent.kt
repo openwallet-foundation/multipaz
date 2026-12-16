@@ -500,7 +500,7 @@ fun Consent(
     val requesterDisplayData = if (trustMetadata != null) {
         RequesterDisplayData(
             name = trustMetadata.displayName,
-            icon = trustMetadata.displayIcon?.let { remember(it) { decodeImage(it.toByteArray()) } },
+            icon = trustMetadata.displayIcon?.let { remember(it) { decodeImage(it) } },
             iconUrl = trustMetadata.displayIconUrl,
             disclaimer = trustMetadata.disclaimer,
         )
@@ -1158,7 +1158,7 @@ private fun EncryptionTargetTrustGroup(
             stringResource(Res.string.credential_presentment_headline_share_with_unknown_requester)
         }
     val targetIcon = trustMetadata?.displayIcon?.let {
-        remember(it) { decodeImage(it.toByteArray()) }
+        remember(it) { decodeImage(it) }
     }
     val targetIconUrl = trustMetadata?.displayIconUrl
     val privacyPolicyUrl = trustMetadata?.privacyPolicyUrl
@@ -2563,7 +2563,7 @@ private fun CredentialViewer(
                 LaunchedEffect(credential.document) {
                     coroutineScope.launch {
                         cardArtBitmap = if (credential.document.cardArt != null) {
-                            decodeImage(credential.document.cardArt!!.toByteArray())
+                            decodeImage(credential.document.cardArt!!)
                         } else {
                             branding.renderFallbackCardArt(credential.document)
                         }

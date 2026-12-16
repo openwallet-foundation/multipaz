@@ -47,7 +47,8 @@ class UtilityTest {
             }
         }
 
-        val issuerSignedMapping = StaticAuthDataParser(Cbor.encode(issuerSignedData).toByteArray()).parse().digestIdMapping
+        val issuerSignedMapping = StaticAuthDataParser(Cbor.encode(issuerSignedData)).parse().digestIdMapping
+            .mapValues { (_, items) -> items.map { it.toByteArray() } }
 
         val issuerSignedResult = SimpleResultData.Builder()
             .addEntry("org.example.namespace", "dataElement1", Cbor.encode(Tstr("Value1x")).toByteArray())

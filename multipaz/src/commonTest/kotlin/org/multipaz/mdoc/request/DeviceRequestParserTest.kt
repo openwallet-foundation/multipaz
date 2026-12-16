@@ -66,8 +66,8 @@ class DeviceRequestParserTest {
         val encodedSessionTranscript =
             Cbor.encode(Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor)
         val parser = DeviceRequestParser(
-            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex().toByteArray(),
-            encodedSessionTranscript.toByteArray()
+            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex(),
+            encodedSessionTranscript
         )
         val request = parser.parse()
         assertEquals("1.0", request.version)
@@ -75,8 +75,8 @@ class DeviceRequestParserTest {
         assertEquals(1, docRequests.size.toLong())
         val dr = docRequests.iterator().next()
         assertEquals(MDL_DOCTYPE, dr.docType)
-        assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_ITEMS_REQUEST.fromHex().toByteArray(),
+        assertEquals(
+            TestVectors.ISO_18013_5_ANNEX_D_ITEMS_REQUEST.fromHex(),
             dr.itemsRequest
         )
         val readerCertChain = dr.readerCertificateChain
@@ -85,8 +85,8 @@ class DeviceRequestParserTest {
             TestVectors.ISO_18013_5_ANNEX_D_READER_CERT.fromHex(),
             readerCertChain.certificates[0].encoded
         )
-        assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_READER_AUTH.fromHex().toByteArray(),
+        assertEquals(
+            TestVectors.ISO_18013_5_ANNEX_D_READER_AUTH.fromHex(),
             dr.readerAuth
         )
         assertTrue(dr.readerAuthenticated)
@@ -127,8 +127,8 @@ class DeviceRequestParserTest {
         assertEquals(0x1f.toByte().toLong(), encodedDeviceRequest[655].toLong())
         encodedDeviceRequest[655] = 0x1e
         val parser = DeviceRequestParser(
-            encodedDeviceRequest,
-            encodedSessionTranscript.toByteArray()
+            ByteString(encodedDeviceRequest),
+            encodedSessionTranscript
         )
         val request = parser.parse()
         assertEquals("1.0", request.version)
@@ -136,8 +136,8 @@ class DeviceRequestParserTest {
         assertEquals(1, docRequests.size.toLong())
         val dr = docRequests.iterator().next()
         assertEquals(MDL_DOCTYPE, dr.docType)
-        assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_ITEMS_REQUEST.fromHex().toByteArray(),
+        assertEquals(
+            TestVectors.ISO_18013_5_ANNEX_D_ITEMS_REQUEST.fromHex(),
             dr.itemsRequest
         )
         val readerCertChain = dr.readerCertificateChain
@@ -178,10 +178,10 @@ class DeviceRequestParserTest {
             validUntil = validUntil
         ).build()
         val readerCertChain = X509CertChain(listOf(readerCert))
-        val mdlRequestInfo: MutableMap<String, ByteArray> = HashMap()
-        mdlRequestInfo["foo"] = Cbor.encode(Tstr("bar")).toByteArray()
-        mdlRequestInfo["bar"] = Cbor.encode(42.toDataItem()).toByteArray()
-        val encodedDeviceRequest = DeviceRequestGenerator(encodedSessionTranscript.toByteArray())
+        val mdlRequestInfo: MutableMap<String, ByteString> = HashMap()
+        mdlRequestInfo["foo"] = Cbor.encode(Tstr("bar"))
+        mdlRequestInfo["bar"] = Cbor.encode(42.toDataItem())
+        val encodedDeviceRequest = DeviceRequestGenerator(encodedSessionTranscript)
             .addDocumentRequest(
                 MDL_DOCTYPE,
                 mdlItemsToRequest,
@@ -193,7 +193,7 @@ class DeviceRequestParserTest {
             .generate()
         val deviceRequest = DeviceRequestParser(
             encodedDeviceRequest,
-            encodedSessionTranscript.toByteArray()
+            encodedSessionTranscript
         ).parse()
         assertEquals("1.0", deviceRequest.version)
         val documentRequests = deviceRequest.docRequests
@@ -257,7 +257,7 @@ class DeviceRequestParserTest {
         val encodedSessionTranscript =
             Cbor.encode(Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor)
 
-        fun rebuildWithReaderAuth(transform: (List<DataItem>) -> DataItem): ByteArray {
+        fun rebuildWithReaderAuth(transform: (List<DataItem>) -> DataItem): ByteString {
             val root = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex())
             val origDocReq = root["docRequests"].asArray[0]
             val origReaderAuth = origDocReq["readerAuth"].asArray
@@ -279,7 +279,7 @@ class DeviceRequestParserTest {
                     }
                 }
             }
-            return Cbor.encode(modifiedRoot).toByteArray()
+            return Cbor.encode(modifiedRoot)
         }
 
         // Duplicate text header key across protected and unprotected maps must throw
@@ -302,7 +302,7 @@ class DeviceRequestParserTest {
             }
         }
         assertFailsWith<IllegalArgumentException> {
-            DeviceRequestParser(dupTextHeaderReq, encodedSessionTranscript.toByteArray()).parse()
+            DeviceRequestParser(dupTextHeaderReq, encodedSessionTranscript).parse()
         }
 
         // Empty protected headers bstr must not crash and must fail reader authentication
@@ -315,7 +315,7 @@ class DeviceRequestParserTest {
             }
         }
         assertFalse(
-            DeviceRequestParser(emptyProtectedReq, encodedSessionTranscript.toByteArray())
+            DeviceRequestParser(emptyProtectedReq, encodedSessionTranscript)
                 .parse().docRequests[0].readerAuthenticated
         )
 
@@ -329,7 +329,7 @@ class DeviceRequestParserTest {
             }
         }
         assertFalse(
-            DeviceRequestParser(attachedPayloadReq, encodedSessionTranscript.toByteArray())
+            DeviceRequestParser(attachedPayloadReq, encodedSessionTranscript)
                 .parse().docRequests[0].readerAuthenticated
         )
 
@@ -342,7 +342,7 @@ class DeviceRequestParserTest {
                 add(orig[3])
             }
         }
-        val parsedMissingChain = DeviceRequestParser(missingX5ChainReq, encodedSessionTranscript.toByteArray())
+        val parsedMissingChain = DeviceRequestParser(missingX5ChainReq, encodedSessionTranscript)
             .parse().docRequests[0]
         assertNull(parsedMissingChain.readerCertificateChain)
         assertFalse(parsedMissingChain.readerAuthenticated)
@@ -392,7 +392,7 @@ class DeviceRequestParserTest {
         )
         val validSignedReaderAuthReq = rebuildWithReaderAuth { validSignedReaderAuthSig.toDataItem() }
         assertTrue(
-            DeviceRequestParser(validSignedReaderAuthReq, encodedSessionTranscript.toByteArray())
+            DeviceRequestParser(validSignedReaderAuthReq, encodedSessionTranscript)
                 .parse().docRequests[0].readerAuthenticated
         )
         val protectedCritSig = Cose.coseSign1Sign(
@@ -410,7 +410,7 @@ class DeviceRequestParserTest {
         )
         val protectedCritReq = rebuildWithReaderAuth { protectedCritSig.toDataItem() }
         assertFalse(
-            DeviceRequestParser(protectedCritReq, encodedSessionTranscript.toByteArray())
+            DeviceRequestParser(protectedCritReq, encodedSessionTranscript)
                 .parse().docRequests[0].readerAuthenticated
         )
         val unprotectedCritSig = Cose.coseSign1Sign(
@@ -427,7 +427,7 @@ class DeviceRequestParserTest {
         )
         val unprotectedCritReq = rebuildWithReaderAuth { unprotectedCritSig.toDataItem() }
         assertFalse(
-            DeviceRequestParser(unprotectedCritReq, encodedSessionTranscript.toByteArray())
+            DeviceRequestParser(unprotectedCritReq, encodedSessionTranscript)
                 .parse().docRequests[0].readerAuthenticated
         )
     }

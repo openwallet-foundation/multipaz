@@ -44,7 +44,6 @@ import org.multipaz.util.Constants
 import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -231,19 +230,19 @@ class MdocNfcCceEngagementHelperTest {
 
         val request = Cbor.encode(buildCborMap {
             put("data", Bstr(ByteString(1, 2, 3)))
-        }).toByteArray()
+        })
         mdocReaderTransport.sendMessage(request)
-        assertContentEquals(request, mdocTransport.waitForMessage())
+        assertEquals(request, mdocTransport.waitForMessage())
 
         val response = Cbor.encode(buildCborMap {
             put("data", Bstr(ByteString(1, 2, 3, 4)))
-        }).toByteArray()
+        })
         mdocTransport.sendMessage(response)
-        assertContentEquals(response, mdocReaderTransport.waitForMessage())
+        assertEquals(response, mdocReaderTransport.waitForMessage())
 
         val sessionTermination = Cbor.encode(buildCborMap {
             put("status", Constants.SESSION_DATA_STATUS_SESSION_TERMINATION)
-        }).toByteArray()
+        })
 
         mdocReaderTransport.sendMessage(sessionTermination)
         // Calling close() twice immediately after sending session termination (as reader flows do via try/finally)
@@ -251,7 +250,7 @@ class MdocNfcCceEngagementHelperTest {
         mdocReaderTransport.close()
         mdocReaderTransport.close()
         assertEquals(0, tag.closeCount)
-        assertContentEquals(sessionTermination, mdocTransport.waitForMessage())
+        assertEquals(sessionTermination, mdocTransport.waitForMessage())
         withContext(Dispatchers.Default) {
             withTimeout(5.seconds) {
                 tag.closedDeferred.await()
@@ -305,12 +304,12 @@ class MdocNfcCceEngagementHelperTest {
             mutableState.value = State.CONNECTED
         }
 
-        override suspend fun sendMessage(message: ByteArray) {
-            outgoingMessages.send(ByteString(message))
+        override suspend fun sendMessage(message: ByteString) {
+            outgoingMessages.send(message)
         }
 
-        override suspend fun waitForMessage(): ByteArray {
-            return incomingMessages.receive().toByteArray()
+        override suspend fun waitForMessage(): ByteString {
+            return incomingMessages.receive()
         }
     }
 
@@ -403,25 +402,25 @@ class MdocNfcCceEngagementHelperTest {
 
         val request = Cbor.encode(buildCborMap {
             put("data", Bstr(ByteString(1, 2, 3)))
-        }).toByteArray()
+        })
         mdocReaderTransport.sendMessage(request)
-        assertContentEquals(request, mdocTransport.waitForMessage())
+        assertEquals(request, mdocTransport.waitForMessage())
 
         val response = Cbor.encode(buildCborMap {
             put("data", Bstr(ByteString(1, 2, 3, 4)))
-        }).toByteArray()
+        })
         mdocTransport.sendMessage(response)
-        assertContentEquals(response, mdocReaderTransport.waitForMessage())
+        assertEquals(response, mdocReaderTransport.waitForMessage())
 
         val sessionTermination = Cbor.encode(buildCborMap {
             put("status", Constants.SESSION_DATA_STATUS_SESSION_TERMINATION)
-        }).toByteArray()
+        })
 
         mdocReaderTransport.sendMessage(sessionTermination)
-        assertContentEquals(sessionTermination, mdocTransport.waitForMessage())
+        assertEquals(sessionTermination, mdocTransport.waitForMessage())
 
         mdocTransport.sendMessage(sessionTermination)
-        assertContentEquals(sessionTermination, mdocReaderTransport.waitForMessage())
+        assertEquals(sessionTermination, mdocReaderTransport.waitForMessage())
     }
 
     /**
@@ -534,15 +533,15 @@ class MdocNfcCceEngagementHelperTest {
 
         val request = Cbor.encode(buildCborMap {
             put("data", Bstr(ByteString(10, 20, 30)))
-        }).toByteArray()
+        })
         mdocReaderTransport.sendMessage(request)
-        assertContentEquals(request, mdocTransport.waitForMessage())
+        assertEquals(request, mdocTransport.waitForMessage())
 
         val response = Cbor.encode(buildCborMap {
             put("data", Bstr(ByteString(10, 20, 30, 40)))
-        }).toByteArray()
+        })
         mdocTransport.sendMessage(response)
-        assertContentEquals(response, mdocReaderTransport.waitForMessage())
+        assertEquals(response, mdocReaderTransport.waitForMessage())
     }
 
     /**
@@ -806,7 +805,7 @@ class MdocNfcCceEngagementHelperTest {
 
         val request = Cbor.encode(buildCborMap {
             put("data", Bstr(ByteString(1, 2, 3)))
-        }).toByteArray()
+        })
         mdocReaderTransport.sendMessage(request)
 
         // The NFC tag must be closed immediately upon NFC transceive failure, before the BLE transaction completes.
@@ -819,12 +818,12 @@ class MdocNfcCceEngagementHelperTest {
         assertEquals(true, mdocReaderTransport.stats.nfcDisconnectedDuringTransaction)
 
         // Meanwhile, the transaction continues and succeeds over BLE.
-        assertContentEquals(request, mdocTransport.waitForMessage())
+        assertEquals(request, mdocTransport.waitForMessage())
         val response = Cbor.encode(buildCborMap {
             put("data", Bstr(ByteString(1, 2, 3, 4)))
-        }).toByteArray()
+        })
         mdocTransport.sendMessage(response)
-        assertContentEquals(response, mdocReaderTransport.waitForMessage())
+        assertEquals(response, mdocReaderTransport.waitForMessage())
 
         // Closing the CCE transport afterwards must be idempotent and not close the tag a second time.
         mdocReaderTransport.close()
@@ -888,7 +887,7 @@ class MdocNfcCceEngagementHelperTest {
 
         val request = Cbor.encode(buildCborMap {
             put("data", Bstr(ByteString(1, 2, 3)))
-        }).toByteArray()
+        })
         mdocReaderTransport.sendMessage(request)
 
         withContext(Dispatchers.Default) {

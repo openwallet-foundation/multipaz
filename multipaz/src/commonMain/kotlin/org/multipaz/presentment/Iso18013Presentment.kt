@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -37,8 +38,6 @@ import org.multipaz.mdoc.transport.TransportWarning
 import org.multipaz.mdoc.transport.TransportWarningCode
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -105,7 +104,7 @@ private class Iso18013PresentmentSession(
     private var sessionEncryption: SessionEncryption? = null
     private var activeEReaderKey: EReaderKey? = null
     private lateinit var sessionTranscript: DataItem
-    private lateinit var encodedSessionTranscript: ByteArray
+    private lateinit var encodedSessionTranscript: ByteString
 
     private fun buildTelemetry(outcome: PresentmentOutcome): PresentmentTelemetry {
         val currentStats = transport.stats
@@ -133,7 +132,7 @@ private class Iso18013PresentmentSession(
         )
     }
 
-    private suspend fun receiveReaderMessage(): ByteArray {
+    private suspend fun receiveReaderMessage(): ByteString {
         Logger.i(TAG, "Waiting for message from reader...")
         onWaitingForRequest()
         if (transport is NfcCceTransportMdoc && transport.isNfcOnly && !transport.isNfcConnected.value) {
@@ -207,7 +206,7 @@ private class Iso18013PresentmentSession(
         val latestDeviceEngagement = latestParams.deviceEngagement
         val latestHandover = latestParams.handover
         val resolvedEReaderKey = resolveEngagementEReaderKey(latestParams) ?: retapMessage?.let {
-            SessionEncryption.getEReaderKey(it.toByteArray())
+            SessionEncryption.getEReaderKey(it)
         } ?: activeEReaderKey!!
         activeEReaderKey = resolvedEReaderKey
 
@@ -222,7 +221,7 @@ private class Iso18013PresentmentSession(
             role = MdocRole.MDOC,
             eSelfKey = latestEDeviceKey.duplicate(),
             remotePublicKey = resolvedEReaderKey.publicKey,
-            encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+            encodedSessionTranscript = Cbor.encode(sessionTranscript),
             insertSequenceNumbers = insertSequenceNumbers
         )
         sessionEncryption = newSessionEncryption
@@ -230,12 +229,12 @@ private class Iso18013PresentmentSession(
         if (retapMessage == null) {
             throw IllegalStateException("Expected SessionEstablishment message on NFC re-tap")
         }
-        val (encodedRetapRequest, status) = newSessionEncryption.decryptMessage(retapMessage.toByteArray())
+        val (encodedRetapRequest, status) = newSessionEncryption.decryptMessage(retapMessage)
         if (status == Constants.SESSION_DATA_STATUS_SESSION_TERMINATION || encodedRetapRequest == null) {
             throw IllegalStateException("No DeviceRequest in message from reader on NFC re-tap")
         }
         lastRequestSizeBytes = encodedRetapRequest.size
-        val retapDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedRetapRequest.wrapAsByteStringUnsafe()))
+        val retapDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedRetapRequest))
         lastDeviceRequest = retapDeviceRequest
         retapDeviceRequest.verifyReaderAuthentication(sessionTranscript)
         if (!retapDeviceRequest.isSameAuthenticatedReader(currentDeviceRequest, source)) {
@@ -325,7 +324,7 @@ private class Iso18013PresentmentSession(
             val initialParams = engagementParams.value
             Logger.dCbor(TAG, "Handover", initialParams.handover)
             Logger.dCbor(TAG, "DeviceEngagement", initialParams.deviceEngagement)
-            var initialEncodedDeviceEngagement: ByteArray? = null
+            var initialEncodedDeviceEngagement: ByteString? = null
             if (inferEngagementType(transport, initialParams.handover) == EngagementType.READER_QR_CODE) {
                 val initialEReaderKey = requireNotNull(initialParams.eReaderKey) {
                     "eReaderKey is required in EngagementParams for READER_QR_CODE"
@@ -335,10 +334,10 @@ private class Iso18013PresentmentSession(
                         "EReaderKey curve (${initialEReaderKey.curve}) for READER_QR_CODE"
                 }
                 val encodedDe = Cbor.encode(initialParams.deviceEngagement)
-                initialEncodedDeviceEngagement = encodedDe.toByteArray()
+                initialEncodedDeviceEngagement = encodedDe
                 Logger.i(TAG, "Sending initial DeviceEngagement message for Reader QR")
                 transport.sendMessage(
-                    encodedDe.withUnsafeByteArray { SessionEncryption.encodeDeviceEngagementMessage(it) }
+                    SessionEncryption.encodeDeviceEngagementMessage(encodedDe)
                 )
             }
             while (true) {
@@ -373,7 +372,7 @@ private class Iso18013PresentmentSession(
                         initialEncodedDeviceEngagement != null &&
                         deviceEngagementToUse === initialParams.deviceEngagement
                     ) {
-                        initialEncodedDeviceEngagement.wrapAsByteStringUnsafe()
+                        initialEncodedDeviceEngagement
                     } else {
                         Cbor.encode(deviceEngagementToUse)
                     }
@@ -384,7 +383,7 @@ private class Iso18013PresentmentSession(
                     }
                     lastSessionTranscript = sessionTranscript
                     Logger.dCbor(TAG, "SessionTranscript", sessionTranscript)
-                    encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray()
+                    encodedSessionTranscript = Cbor.encode(sessionTranscript)
                     sessionEncryption?.close()
                     sessionEncryption = SessionEncryption(
                         role = MdocRole.MDOC,
@@ -406,10 +405,9 @@ private class Iso18013PresentmentSession(
                     throw IllegalStateException("No data in message from reader")
                 }
 
-                val encodedDeviceRequestBytes = encodedDeviceRequest.wrapAsByteStringUnsafe()
-                lastRequestSizeBytes = encodedDeviceRequestBytes.size
-                Logger.dCbor(TAG, "DeviceRequest", encodedDeviceRequestBytes)
-                val deviceRequestCbor = Cbor.decode(encodedDeviceRequestBytes)
+                lastRequestSizeBytes = encodedDeviceRequest.size
+                Logger.dCbor(TAG, "DeviceRequest", encodedDeviceRequest)
+                val deviceRequestCbor = Cbor.decode(encodedDeviceRequest)
                 val deviceRequest = DeviceRequest.fromDataItem(deviceRequestCbor)
                 lastDeviceRequest = deviceRequest
                 deviceRequest.verifyReaderAuthentication(sessionTranscript)
@@ -474,13 +472,11 @@ private class Iso18013PresentmentSession(
                 }
                 val encodedResponsePlaintext = Cbor.encode(responseObject.deviceResponse.toDataItem())
                 val disconnectNfc = transport is NfcCceTransportMdoc && transport.shouldSendDisconnectNfc
-                val encryptedResponse = encodedResponsePlaintext.withUnsafeByteArray { pt ->
-                    sessionEncryptionToUse.encryptMessage(
-                        messagePlaintext = pt,
-                        statusCode = null,
-                        disconnectNfc = disconnectNfc
-                    )
-                }
+                val encryptedResponse = sessionEncryptionToUse.encryptMessage(
+                    messagePlaintext = encodedResponsePlaintext,
+                    statusCode = null,
+                    disconnectNfc = disconnectNfc
+                )
                 val responseReadyTime = Clock.System.now()
                 val durationRequestToResponseReady = responseReadyTime - requestReceivedTime
                 durationResponseGeneration =

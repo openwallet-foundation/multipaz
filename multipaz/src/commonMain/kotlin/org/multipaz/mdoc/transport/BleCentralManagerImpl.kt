@@ -19,13 +19,14 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.buildByteString
 import kotlinx.io.bytestring.encodeToByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Hkdf
 import org.multipaz.crypto.SecretKey
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
-import org.multipaz.util.appendByteArray
+import org.multipaz.util.appendByteString
 import org.multipaz.util.appendUInt32
 import org.multipaz.util.getUInt32
 import org.multipaz.util.toHex
@@ -263,7 +264,7 @@ internal class BleCentralManagerImpl(
     @Volatile
     private var hasIdentCharacteristic = false
     @Volatile
-    private var expectedIdentValue: ByteArray? = null
+    private var expectedIdentValue: ByteString? = null
     @Volatile
     private var _l2capPsm: Int? = null
     @Volatile
@@ -544,7 +545,7 @@ internal class BleCentralManagerImpl(
             }
         }
 
-        override fun onCharacteristicRead(uuid: UUID, value: ByteArray?, error: Throwable?) {
+        override fun onCharacteristicRead(uuid: UUID, value: ByteString?, error: Throwable?) {
             try {
                 if (uuid == l2capCharacteristicUuid) {
                     val continuation = claimWaitCondition(WaitState.GET_L2CAP_PSM, uuid)
@@ -573,20 +574,20 @@ internal class BleCentralManagerImpl(
                             continuation.resumeWithException(
                                 GattOperationFailedException(error.message ?: "Ident read failed", error)
                             )
-                        } else if (value != null && expectedIdentValue contentEquals value) {
+                        } else if (value != null && expectedIdentValue == value) {
                             continuation.resume(true)
-                        } else if (value != null && (value.isEmpty() || value.all { it == 0.toByte() })) {
+                        } else if (value != null && (value.isEmpty() || (0 until value.size).all { value[it] == 0.toByte() })) {
                             Logger.w(
                                 TAG,
-                                "Peripheral returned unset Ident value (${value.wrapAsByteStringUnsafe().toHex()}); continuing with warning"
+                                "Peripheral returned unset Ident value (${value.toHex()}); continuing with warning"
                             )
                             addWarning(TransportWarning(TransportWarningCode.BLE_IDENT_NOT_SET))
                             continuation.resume(true)
                         } else {
                             continuation.resumeWithException(
                                 IllegalStateException(
-                                    "onCharacteristicRead: Expected ${expectedIdentValue?.wrapAsByteStringUnsafe()?.toHex()} " +
-                                            "for ident, got ${value?.wrapAsByteStringUnsafe()?.toHex()} instead"
+                                    "onCharacteristicRead: Expected ${expectedIdentValue?.toHex()} " +
+                                            "for ident, got ${value?.toHex()} instead"
                                 )
                             )
                         }
@@ -639,14 +640,14 @@ internal class BleCentralManagerImpl(
             }
         }
 
-        override fun onCharacteristicChanged(uuid: UUID, value: ByteArray) {
+        override fun onCharacteristicChanged(uuid: UUID, value: ByteString) {
             try {
                 if (uuid == server2ClientCharacteristicUuid) {
                     handleIncomingData(value)
                 } else if (uuid == stateCharacteristicUuid) {
-                    if (value contentEquals byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte())) {
+                    if (value.size == 1 && value[0] == BleTransportConstants.STATE_CHARACTERISTIC_END.toByte()) {
                         Logger.i(TAG, "Received transport-specific termination message")
-                        if (!incomingMessages.tryEnqueue(byteArrayOf()) && !isClosed) {
+                        if (!incomingMessages.tryEnqueue(ByteString()) && !isClosed) {
                             throw IllegalStateException("Incoming BLE message queue is full")
                         }
                     } else {
@@ -685,7 +686,7 @@ internal class BleCentralManagerImpl(
         hal.setCallback(halCallback)
     }
 
-    private fun handleIncomingData(chunk: ByteArray) {
+    private fun handleIncomingData(chunk: ByteString) {
         if (isClosed) {
             return
         }
@@ -702,11 +703,11 @@ internal class BleCentralManagerImpl(
             )
         }
         _numChunksReceived += 1
-        incomingMessage.append(chunk, 1, chunk.size)
+        incomingMessage.appendByteString(chunk.substring(1))
         when (chunk[0].toInt()) {
             0x00 -> {
                 resetPartialMessageTimer()
-                val newMessage = incomingMessage.toByteString().toByteArray()
+                val newMessage = incomingMessage.toByteString()
                 incomingMessage = ByteStringBuilder()
                 if (!incomingMessages.tryEnqueue(newMessage) && !isClosed) {
                     throw IllegalStateException("Incoming BLE message queue is full")
@@ -1094,7 +1095,7 @@ internal class BleCentralManagerImpl(
 
     private suspend fun writeToCharacteristic(
         characteristicUuid: UUID,
-        value: ByteArray,
+        value: ByteString,
         onCompleted: (() -> Unit)? = null,
     ) {
         suspendCancellableCoroutine { continuation ->
@@ -1110,7 +1111,7 @@ internal class BleCentralManagerImpl(
                 var retryCount = 0
                 while (true) {
                     try {
-                        writeToCharacteristic(stateCharacteristicUuid, byteArrayOf(value.toByte())) {
+                        writeToCharacteristic(stateCharacteristicUuid, ByteString(value.toByte())) {
                             _lastSendCompleted = true
                         }
                         inGattHandshake = false
@@ -1135,13 +1136,13 @@ internal class BleCentralManagerImpl(
                 }
             }
         } else {
-            writeToCharacteristic(stateCharacteristicUuid, byteArrayOf(value.toByte())) {
+            writeToCharacteristic(stateCharacteristicUuid, ByteString(value.toByte())) {
                 _lastSendCompleted = true
             }
         }
     }
 
-    override suspend fun sendMessage(message: ByteArray) {
+    override suspend fun sendMessage(message: ByteString) {
         _lastSendCompleted = false
         inGattHandshake = false
         val channel = l2capChannel
@@ -1159,8 +1160,8 @@ internal class BleCentralManagerImpl(
             val size = min(maxChunkSize, message.size - offset)
             val builder = ByteStringBuilder(size + 1)
             builder.append(if (moreDataComing) 0x01 else 0x00)
-            builder.append(message, offset, offset + size)
-            val chunk = builder.toByteString().toByteArray()
+            builder.appendByteString(message.substring(offset, offset + size))
+            val chunk = builder.toByteString()
             writeToCharacteristic(client2ServerCharacteristicUuid, chunk) {
                 _numChunksSent += 1
                 if (!moreDataComing) {
@@ -1267,36 +1268,39 @@ internal class BleCentralManagerImpl(
  */
 internal class BleReconnectRequiredException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-internal suspend fun deriveBleIdent(eSenderKeyBytes: ByteString): ByteArray {
+internal suspend fun deriveBleIdent(eSenderKeyBytes: ByteString): ByteString {
     val info = "BLEIdent".encodeToByteString()
     return eSenderKeyBytes.withUnsafeByteArray { SecretKey(it) }.use {
-        Hkdf.deriveKey(Algorithm.HMAC_SHA256, it, null, info, 16).use { key -> key.encoded }
+        // key.encoded returns a fresh isolated copy (and BLEIdent is non-secret advertisement data).
+        Hkdf.deriveKey(Algorithm.HMAC_SHA256, it, null, info, 16).use { key ->
+            key.encoded.wrapAsByteStringUnsafe()
+        }
     }
 }
 
-internal fun encodeL2capPsm(psm: Int): ByteArray =
+internal fun encodeL2capPsm(psm: Int): ByteString =
     buildByteString {
         appendUInt32(psm)
-    }.toByteArray()
+    }
 
-internal suspend fun l2capSendMessage(channel: BleL2capChannel, message: ByteArray) {
+internal suspend fun l2capSendMessage(channel: BleL2capChannel, message: ByteString) {
     val framed = buildByteString {
         appendUInt32(message.size)
-        appendByteArray(message)
-    }.toByteArray()
+        appendByteString(message)
+    }
     channel.write(framed)
 }
 
 private const val MAX_L2CAP_MESSAGE_BYTES = 16_777_216U
 private const val L2CAP_READ_CHUNK_BYTES = 16 * 1024
 
-internal suspend fun BleL2capChannel.readNOctets(len: UInt): ByteArray {
+internal suspend fun BleL2capChannel.readNOctets(len: UInt): ByteString {
     if (len > MAX_L2CAP_MESSAGE_BYTES) {
         throw IOException("L2CAP read length $len exceeds maximum $MAX_L2CAP_MESSAGE_BYTES bytes")
     }
     val totalLen = len.toInt()
     if (totalLen == 0) {
-        return ByteArray(0)
+        return ByteString()
     }
     val chunkSize = min(totalLen, L2CAP_READ_CHUNK_BYTES)
     val bsb = ByteStringBuilder(chunkSize)
@@ -1314,7 +1318,7 @@ internal suspend fun BleL2capChannel.readNOctets(len: UInt): ByteArray {
         bsb.append(buf, 0, numBytesRead)
         remaining -= numBytesRead
     }
-    return bsb.toByteString().toByteArray()
+    return bsb.toByteString()
 }
 
 internal suspend fun readFromL2capChannel(

@@ -43,7 +43,6 @@ import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.openid.OpenID4VP
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.openid.OpenID4VPErrorCode
 import org.multipaz.openid.OpenID4VPWalletMetadata
@@ -522,7 +521,7 @@ private suspend fun mdocUriSchemePresentment(
             role = MdocRole.MDOC,
             eSelfKey = eDeviceKey,
             remotePublicKey = eReaderKey,
-            encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray()
+            encodedSessionTranscript = Cbor.encode(sessionTranscript)
         )
         createdSessionEncryption = sessionEncryption
 
@@ -534,7 +533,7 @@ private suspend fun mdocUriSchemePresentment(
         if (initialResponse.status != HttpStatusCode.OK) {
             throw IllegalStateException("Unexpected HTTP response ${initialResponse.status} from reader")
         }
-        var sessionMessage = initialResponse.body<ByteArray>()
+        var sessionMessage = initialResponse.body<ByteArray>().wrapAsByteStringUnsafe()
         waitingForRequestTime = Clock.System.now() - tBeforeInitialPost
 
         while (true) {
@@ -554,11 +553,10 @@ private suspend fun mdocUriSchemePresentment(
             if (messageFromReader == null) {
                 throw IllegalStateException("No data in message from reader")
             }
-            val messageFromReaderBytes = messageFromReader.wrapAsByteStringUnsafe()
-            requestSizeBytes = (requestSizeBytes ?: 0) + messageFromReaderBytes.size
+            requestSizeBytes = (requestSizeBytes ?: 0) + messageFromReader.size
 
-            Logger.dCbor(TAG, "DeviceRequest", messageFromReaderBytes)
-            val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(messageFromReaderBytes))
+            Logger.dCbor(TAG, "DeviceRequest", messageFromReader)
+            val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(messageFromReader))
             val currentRequestDataItem = deviceRequest.toDataItem()
             lastDeviceRequest = currentRequestDataItem
             deviceRequest.verifyReaderAuthentication(sessionTranscript)
@@ -585,24 +583,22 @@ private suspend fun mdocUriSchemePresentment(
             val encryptStartTime = Clock.System.now()
             val responsePlaintext = Cbor.encode(currentResponseDataItem)
             responseSizeBytes = (responseSizeBytes ?: 0) + responsePlaintext.size
-            val encryptedResponse = responsePlaintext.withUnsafeByteArray { pt ->
-                sessionEncryption.encryptMessage(
-                    messagePlaintext = pt,
-                    statusCode = null
-                )
-            }
+            val encryptedResponse = sessionEncryption.encryptMessage(
+                messagePlaintext = responsePlaintext,
+                statusCode = null
+            )
             responseGenerationTime = (responseGenerationTime ?: Duration.ZERO) +
                 responseObject.durationResponseGeneration + (Clock.System.now() - encryptStartTime)
 
             val tBeforeResponsePost = Clock.System.now()
             val postResponse = httpClient.post(readerUrl) {
                 contentType(ContentType.Application.Cbor)
-                setBody(encryptedResponse)
+                setBody(encryptedResponse.toByteArray())
             }
             if (postResponse.status != HttpStatusCode.OK) {
                 throw IllegalStateException("Unexpected HTTP response ${postResponse.status} from reader")
             }
-            sessionMessage = postResponse.body<ByteArray>()
+            sessionMessage = postResponse.body<ByteArray>().wrapAsByteStringUnsafe()
             sendingResponseTime = (sendingResponseTime ?: Duration.ZERO) + (Clock.System.now() - tBeforeResponsePost)
 
             numRequestsServed += 1

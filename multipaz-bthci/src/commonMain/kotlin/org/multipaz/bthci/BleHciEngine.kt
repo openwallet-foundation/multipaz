@@ -287,7 +287,7 @@ internal class BleHciEngine(
         readerJob = scope.launch {
             try {
                 while (!closed) {
-                    val packet = packetIo.readPacket() ?: break
+                    val packet = packetIo.readPacket()?.toByteArray() ?: break
                     if (packet.isEmpty()) continue
                     when (packet[0]) {
                         BleHciConstants.HCI_EVENT_PKT -> handleHciEvent(packet)
@@ -438,7 +438,7 @@ internal class BleHciEngine(
                     }
                 }
                 try {
-                    packetIo.writePacket(packet)
+                    packetIo.writePacket(ByteString(packet))
                 } catch (e: Exception) {
                     // Restore credit if writePacket failed before controller received the command
                     while (true) {
@@ -528,7 +528,7 @@ internal class BleHciEngine(
                 }
                 try {
                     withContext(NonCancellable) {
-                        packetIo.writePacket(aclPacket)
+                        packetIo.writePacket(ByteString(aclPacket))
                     }
                 } catch (e: Exception) {
                     releaseAclCredits(1)
@@ -1122,7 +1122,7 @@ internal class HciBleL2capChannel(
         }
     }
 
-    override suspend fun write(data: ByteArray) = writeMutex.withLock {
+    override suspend fun write(data: ByteString) = writeMutex.withLock {
         if (closed) throw IOException("L2CAP channel is closed")
         val maxSduSize = peerMtu.coerceIn(23, 65535)
         val mps = peerMps.coerceIn(23, 65533)
@@ -1133,11 +1133,9 @@ internal class HciBleL2capChannel(
             // First K-frame has 2-byte SDU length prefix
             val sduWithHeader = ByteArray(2 + sduLen)
             putU16le(sduWithHeader, 0, sduLen)
-            data.copyInto(
+            data.toByteArray(sduOffset, sduOffset + sduLen).copyInto(
                 sduWithHeader,
-                destinationOffset = 2,
-                startIndex = sduOffset,
-                endIndex = sduOffset + sduLen
+                destinationOffset = 2
             )
             sduOffset += sduLen
 

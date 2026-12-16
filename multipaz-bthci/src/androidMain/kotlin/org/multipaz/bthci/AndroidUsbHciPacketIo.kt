@@ -14,6 +14,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.util.Logger
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeoutException
@@ -638,14 +640,14 @@ class AndroidUsbHciPacketIo internal constructor(
     }
 
     @Throws(IOException::class, CancellationException::class)
-    override suspend fun readPacket(): ByteArray? = readMutex.withLock {
+    override suspend fun readPacket(): ByteString? = readMutex.withLock {
         if (closed) return null
         if (!opened) {
             throw IOException("USB Bluetooth HCI transport on $deviceKey is not open")
         }
         val result = incomingPackets.receiveCatching()
         if (result.isSuccess) {
-            return result.getOrNull()
+            return result.getOrNull()?.let { ByteString(it) }
         }
         val cause = result.exceptionOrNull()
         if (closed || cause == null) {
@@ -656,7 +658,7 @@ class AndroidUsbHciPacketIo internal constructor(
     }
 
     @Throws(IOException::class, CancellationException::class)
-    override suspend fun writePacket(packet: ByteArray): Unit = writeMutex.withLock {
+    override suspend fun writePacket(packet: ByteString): Unit = writeMutex.withLock {
         withContext(Dispatchers.IO) {
             val conn = synchronized(closeLock) {
                 if (closed) {
@@ -674,13 +676,14 @@ class AndroidUsbHciPacketIo internal constructor(
                 val timeoutMs = transferTimeout.inWholeMilliseconds
                     .coerceIn(1L, Int.MAX_VALUE.toLong())
                     .toInt()
+                val packetBytes = packet.toByteArray()
                 when (packet[0]) {
                     BleHciConstants.HCI_COMMAND_PKT -> {
-                        val payload = extractUsbHciCommandPayload(packet)
+                        val payload = extractUsbHciCommandPayload(packetBytes)
                         conn.sendCommand(payload, timeoutMs)
                     }
                     BleHciConstants.HCI_ACL_DATA_PKT -> {
-                        val payload = extractUsbHciAclPayload(packet)
+                        val payload = extractUsbHciAclPayload(packetBytes)
                         conn.sendAcl(payload, timeoutMs)
                     }
                     else -> {

@@ -17,6 +17,7 @@ import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -41,7 +42,6 @@ import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.Logger
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.webtoken.WebTokenCheck
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -341,7 +341,7 @@ class CachingRevocationChecker(
         atTime: Instant,
         acceptHeader: String? = null,
         bypassCache: Boolean = false,
-        parser: suspend (bytes: ByteArray, contentType: ContentType?) -> Pair<RevocationData, Boolean>
+        parser: suspend (bytes: ByteString, contentType: ContentType?) -> Pair<RevocationData, Boolean>
     ): Pair<StoredRevocationData?, Exception?> {
         val table = getCacheTable()
         val rawCachedData = if (bypassCache) {
@@ -437,7 +437,7 @@ class CachingRevocationChecker(
         response: HttpResponse,
         maxBytes: Int,
         label: String,
-    ): ByteArray {
+    ): ByteString {
         val channel = response.bodyAsChannel()
         val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
         if (contentLength != null && contentLength > maxBytes) {
@@ -464,7 +464,7 @@ class CachingRevocationChecker(
             }
             out.append(buf, 0, read)
         }
-        return out.toByteString().toByteArray()
+        return out.toByteString()
     }
 
     private suspend fun saveCacheEntry(
@@ -499,13 +499,13 @@ class CachingRevocationChecker(
     }
 
     private suspend fun parseStatusListCwt(
-        bytes: ByteArray,
+        bytes: ByteString,
         uri: String,
         cert: X509Cert?,
         onlyTrusted: Boolean,
         atTime: Instant,
     ): Pair<CompressedStatusList, Boolean> {
-        Logger.dCbor(TAG, "Status list (CWT) for $uri", bytes.wrapAsByteStringUnsafe())
+        Logger.dCbor(TAG, "Status list (CWT) for $uri", bytes)
         return try {
             if (cert != null) {
                 Pair(
@@ -581,13 +581,13 @@ class CachingRevocationChecker(
     }
 
     private suspend fun parseIdentifierListCwt(
-        bytes: ByteArray,
+        bytes: ByteString,
         uri: String,
         cert: X509Cert?,
         onlyTrusted: Boolean,
         atTime: Instant,
     ): Pair<IdentifierList, Boolean> {
-        Logger.dCbor(TAG, "Identifier list (CWT) for $uri", bytes.wrapAsByteStringUnsafe())
+        Logger.dCbor(TAG, "Identifier list (CWT) for $uri", bytes)
         return try {
             if (cert != null) {
                 Pair(
@@ -616,7 +616,7 @@ class CachingRevocationChecker(
     }
 
     private suspend fun parseAggregatedListToken(
-        bytes: ByteArray,
+        bytes: ByteString,
         contentType: ContentType?,
         uri: String,
         cert: X509Cert?,
@@ -644,9 +644,9 @@ class CachingRevocationChecker(
         }
     }
 
-    private fun peekCwtTypeAndBody(bytes: ByteArray): Pair<String?, CborMap>? =
+    private fun peekCwtTypeAndBody(bytes: ByteString): Pair<String?, CborMap>? =
         try {
-            val cbor = Cbor.decode(bytes.wrapAsByteStringUnsafe())
+            val cbor = Cbor.decode(bytes)
             val unwrapped = if (cbor is Tagged && cbor.tagNumber == Tagged.COSE_SIGN1) {
                 cbor.taggedItem
             } else {

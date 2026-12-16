@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
@@ -19,7 +20,7 @@ import org.multipaz.mdoc.transport.BleCentralConfig
 import org.multipaz.mdoc.transport.MdocTransportOptions
 import org.multipaz.util.UUID
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -107,11 +108,11 @@ class LinuxHciSocketPacketIoTest {
                             mdocOpen.await()
                         }
 
-                        val payload = "session-$session-over-preopened-fd".encodeToByteArray()
+                        val payload = "session-$session-over-preopened-fd".encodeToByteString()
                         coroutineScope {
                             val recvJob = async { reader.waitForMessage() }
                             mdoc.sendMessage(payload)
-                            assertContentEquals(payload, recvJob.await())
+                            assertEquals(payload, recvJob.await())
                         }
                     } finally {
                         mdoc.close()

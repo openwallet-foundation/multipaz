@@ -1,5 +1,6 @@
 package org.multipaz.bthci
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.transport.BleCentralConfig
@@ -40,7 +41,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class BtHciMdocTransportFactory(
     private val gapDeviceName: String = "Multipaz",
-    randomAddress: ByteArray? = null,
+    randomAddress: ByteString? = null,
     private val scanInterval: Duration = 60.milliseconds,
     private val scanWindow: Duration = 30.milliseconds,
     private val connectTimeout: Duration = 3.seconds,
@@ -52,7 +53,7 @@ class BtHciMdocTransportFactory(
     private val fallbackFactory: MdocTransportFactory = MdocTransportFactory.Default,
     private val packetIoFactory: suspend () -> HciPacketIo = ::openDefaultHciPacketIo,
 ) : MdocTransportFactory {
-    private val randomAddressBytes: ByteArray? = randomAddress?.copyOf()
+    private val randomAddressBytes: ByteString? = randomAddress
 
     init {
         if (randomAddressBytes != null) {
@@ -80,7 +81,7 @@ class BtHciMdocTransportFactory(
         centralHalFactory = {
             BleCentralHalHci(
                 gapDeviceName = gapDeviceName,
-                randomAddress = randomAddressBytes?.copyOf(),
+                randomAddress = randomAddressBytes,
                 scanInterval = scanInterval,
                 scanWindow = scanWindow,
                 connectTimeout = connectTimeout,
@@ -90,7 +91,7 @@ class BtHciMdocTransportFactory(
         peripheralHalFactory = {
             BlePeripheralHalHci(
                 gapDeviceName = gapDeviceName,
-                randomAddress = randomAddressBytes?.copyOf(),
+                randomAddress = randomAddressBytes,
                 faultConfig = faultConfig,
                 packetIoFactory = packetIoFactory,
             )

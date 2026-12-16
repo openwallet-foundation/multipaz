@@ -41,7 +41,7 @@ class RpcNotificationsLocal(
     ) {
         val ref = RpcNotificationKey(
             target,
-            Cbor.decode(ByteString(cipher.decrypt(opaqueState.asBstr.toByteArray())))
+            Cbor.decode(cipher.decrypt(opaqueState.asBstr))
         )
         lock.withLock {
             targetMap[ref] = Target(notifications, deserializer)
@@ -51,7 +51,7 @@ class RpcNotificationsLocal(
     override suspend fun unregister(target: String, opaqueState: DataItem) {
         val ref = RpcNotificationKey(
             target,
-            Cbor.decode(ByteString(cipher.decrypt(opaqueState.asBstr.toByteArray())))
+            Cbor.decode(cipher.decrypt(opaqueState.asBstr))
         )
         lock.withLock {
             targetMap.remove(ref)

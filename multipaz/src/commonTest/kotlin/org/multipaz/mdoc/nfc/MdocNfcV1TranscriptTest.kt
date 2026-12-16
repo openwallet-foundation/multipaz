@@ -230,13 +230,12 @@ class MdocNfcV1TranscriptTest {
             }
         }
 
-        suspend fun appendBleMessage(fromReader: Boolean, messageBytes: ByteArray) {
+        suspend fun appendBleMessage(fromReader: Boolean, messageBytes: ByteString) {
             mutex.withLock {
                 if (sb.isNotEmpty()) {
                     sb.appendLine()
                 }
-                val messageByteString = ByteString(messageBytes)
-                val item = Cbor.decode(messageByteString)
+                val item = Cbor.decode(messageBytes)
                 val comment = if (fromReader) {
                     if (item.hasKey("eReaderKey")) {
                         "The mdoc reader sends SessionEstablishment with eReaderKey and encrypted DeviceRequest over BLE."
@@ -250,11 +249,11 @@ class MdocNfcV1TranscriptTest {
                     "The mdoc sends SessionData with encrypted DeviceResponse over BLE."
                 }
                 sb.appendLine("# $comment")
-                if (messageByteString.size > 0) {
-                    appendCborDiagnosticCommentLocked(messageByteString)
+                if (messageBytes.size > 0) {
+                    appendCborDiagnosticCommentLocked(messageBytes)
                 }
                 val prefix = if (fromReader) "BLE Reader->Mdoc" else "BLE Mdoc->Reader"
-                sb.appendLine("$prefix: ${messageByteString.toHex()}")
+                sb.appendLine("$prefix: ${messageBytes.toHex()}")
                 lastEntryWasCommandApdu = false
             }
         }
@@ -504,7 +503,7 @@ class MdocNfcV1TranscriptTest {
                         command.payload.toByteArray().copyInto(ndefWriteBuffer, destinationOffset = offset)
                         if (offset == 0 && command.payload.size > 2) {
                             val nlen = command.payload.getUInt16(0).toInt()
-                            val ndefMessage = NdefMessage.fromEncoded(command.payload.toByteArray(2))
+                            val ndefMessage = NdefMessage.fromEncoded(command.payload.substring(2))
                             commandDetailComment = formatNdefMessage(ndefMessage, MdocRole.MDOC_READER)
                             val firstRecord = ndefMessage.records.first()
                             commandComment = when {
@@ -521,7 +520,7 @@ class MdocNfcV1TranscriptTest {
                                 commandComment =
                                     "The mdoc reader clears NLEN (0 bytes) before multi-chunk NDEF write."
                             } else {
-                                val ndefMessage = NdefMessage.fromEncoded(ndefWriteBuffer.copyOfRange(2, 2 + nlen))
+                                val ndefMessage = NdefMessage.fromEncoded(ByteString(ndefWriteBuffer.copyOfRange(2, 2 + nlen)))
                                 commandDetailComment = formatNdefMessage(ndefMessage, MdocRole.MDOC_READER)
                                 val firstRecord = ndefMessage.records.first()
                                 commandComment = when {
@@ -573,7 +572,7 @@ class MdocNfcV1TranscriptTest {
                 comment = commandComment,
                 detailComment = commandDetailComment,
                 cborBytes = commandCborBytes,
-                apduHex = ByteString(command.encode()).toHex(),
+                apduHex = command.encode().toHex(),
             )
 
             val response = when (activeAid) {
@@ -610,7 +609,7 @@ class MdocNfcV1TranscriptTest {
                             val nlen = response.payload.getUInt16(0).toInt()
                             responseComment = "The mdoc returns NLEN=$nlen bytes."
                         } else {
-                            val ndefMessage = NdefMessage.fromEncoded(response.payload.toByteArray())
+                            val ndefMessage = NdefMessage.fromEncoded(response.payload)
                             responseDetailComment = formatNdefMessage(ndefMessage, MdocRole.MDOC)
                             val firstRecord = ndefMessage.records.first()
                             responseComment = when {
@@ -684,7 +683,7 @@ class MdocNfcV1TranscriptTest {
                 comment = responseComment,
                 detailComment = responseDetailComment,
                 cborBytes = responseCborBytes,
-                apduHex = ByteString(encodedResponse).toHex(),
+                apduHex = encodedResponse.toHex(),
             )
             return response
         }
@@ -700,8 +699,8 @@ class MdocNfcV1TranscriptTest {
         val transcript: TranscriptLogger,
     ) : MdocTransportFactory {
         private class ChannelPair {
-            val readerToMdocChannel = Channel<ByteArray>(Channel.UNLIMITED)
-            val mdocToReaderChannel = Channel<ByteArray>(Channel.UNLIMITED)
+            val readerToMdocChannel = Channel<ByteString>(Channel.UNLIMITED)
+            val mdocToReaderChannel = Channel<ByteString>(Channel.UNLIMITED)
         }
 
         private val channelPairs = mutableMapOf<Pair<Boolean, Boolean>, ChannelPair>()
@@ -748,7 +747,7 @@ class MdocNfcV1TranscriptTest {
                 _state.value = State.CONNECTED
             }
 
-            override suspend fun sendMessage(message: ByteArray) {
+            override suspend fun sendMessage(message: ByteString) {
                 if (role == MdocRole.MDOC_READER) {
                     transcript.appendBleMessage(fromReader = true, messageBytes = message)
                     pair.readerToMdocChannel.trySend(message)
@@ -758,7 +757,7 @@ class MdocNfcV1TranscriptTest {
                 }
             }
 
-            override suspend fun waitForMessage(): ByteArray {
+            override suspend fun waitForMessage(): ByteString {
                 val ch = if (role == MdocRole.MDOC_READER) pair.mdocToReaderChannel else pair.readerToMdocChannel
                 return try {
                     ch.receive()
@@ -1030,7 +1029,7 @@ class MdocNfcV1TranscriptTest {
                 role = MdocRole.MDOC_READER,
                 eSelfKey = eReaderKey,
                 remotePublicKey = deviceEngagement.eDeviceKey,
-                encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+                encodedSessionTranscript = Cbor.encode(sessionTranscript),
             )
 
             val deviceRequest = buildDeviceRequest(
@@ -1046,7 +1045,7 @@ class MdocNfcV1TranscriptTest {
             }
 
             val encryptedRequest = readerEncryption.encryptMessage(
-                messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+                messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
                 statusCode = null,
             )
             readerTransport.sendMessage(encryptedRequest)
@@ -1056,7 +1055,7 @@ class MdocNfcV1TranscriptTest {
             assertNull(status)
             assertNotNull(encodedDeviceResponse)
 
-            val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+            val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
             deviceResponse.verify(
                 sessionTranscript = sessionTranscript,
                 eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -2023,7 +2022,7 @@ class MdocNfcV1TranscriptTest {
                 role = MdocRole.MDOC_READER,
                 eSelfKey = eReaderKey,
                 remotePublicKey = deviceEngagement.eDeviceKey,
-                encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+                encodedSessionTranscript = Cbor.encode(sessionTranscript),
             )
 
             // Request 1: family_name
@@ -2040,14 +2039,14 @@ class MdocNfcV1TranscriptTest {
             }
             readerTransport.sendMessage(
                 readerEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(deviceRequest1.toDataItem()).toByteArray(),
+                    messagePlaintext = Cbor.encode(deviceRequest1.toDataItem()),
                     statusCode = null,
                 )
             )
             val (encodedResponse1, status1) = readerEncryption.decryptMessage(readerTransport.waitForMessage())
             assertNull(status1)
             assertNotNull(encodedResponse1)
-            DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedResponse1))).verify(
+            DeviceResponse.fromDataItem(Cbor.decode(encodedResponse1)).verify(
                 sessionTranscript = sessionTranscript,
                 eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
                 atTime = LocalDate.parse("2021-01-01").atStartOfDayIn(TimeZone.UTC),
@@ -2067,14 +2066,14 @@ class MdocNfcV1TranscriptTest {
             }
             readerTransport.sendMessage(
                 readerEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(deviceRequest2.toDataItem()).toByteArray(),
+                    messagePlaintext = Cbor.encode(deviceRequest2.toDataItem()),
                     statusCode = null,
                 )
             )
             val (encodedResponse2, status2) = readerEncryption.decryptMessage(readerTransport.waitForMessage())
             assertNull(status2)
             assertNotNull(encodedResponse2)
-            DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedResponse2))).verify(
+            DeviceResponse.fromDataItem(Cbor.decode(encodedResponse2)).verify(
                 sessionTranscript = sessionTranscript,
                 eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
                 atTime = LocalDate.parse("2021-01-01").atStartOfDayIn(TimeZone.UTC),
@@ -2442,7 +2441,7 @@ class MdocNfcV1TranscriptTest {
     @Test
     fun testGoldenStaticHandoverBleDualRole() = runTest {
         val sharedUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
-        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
+        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
         val mdocMethods = listOf(
             MdocConnectionMethod.Ble.GattCentral(uuid = sharedUuid),
             MdocConnectionMethod.Ble.GattPeripheral(uuid = sharedUuid, peripheralAddress = mdocAddress),

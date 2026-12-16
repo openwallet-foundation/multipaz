@@ -1,5 +1,7 @@
 package org.multipaz.jpeg2000
 
+import kotlinx.io.bytestring.ByteString
+
 /**
  * Decoded JPEG 2000 image containing dimensions and packed 32-bit `0xAARRGGBB` pixels.
  *
@@ -35,13 +37,13 @@ class DecodedJpeg2000Image(
  * @param encodedData Raw JPEG 2000 bytes.
  * @return [DecodedJpeg2000Image] on success, or `null` if the input is not valid JPEG 2000 data.
  */
-expect fun decodeJpeg2000(encodedData: ByteArray): DecodedJpeg2000Image?
+expect fun decodeJpeg2000(encodedData: ByteString): DecodedJpeg2000Image?
 
 /**
  * Returns `true` if [data] starts with a JPEG 2000 JP2 box signature
  * (`00 00 00 0C 6A 50 20 20 0D 0A 87 0A`) or a raw J2K codestream SOC+SIZ marker (`FF 4F FF 51`).
  */
-fun isJpeg2000(data: ByteArray): Boolean {
+fun isJpeg2000(data: ByteString): Boolean {
     if (data.size >= 12 &&
         data[0] == 0x00.toByte() &&
         data[1] == 0x00.toByte() &&

@@ -114,7 +114,7 @@ final class RequestAuthorizationViewModel: ObservableObject {
                     var requesterIdentities: [RequesterIdentity] = []
                     for auth in requestContext.request.requestAuthentications {
                         let certChain = auth.authenticationCertificateChain.map { secCert in
-                            X509Cert(encoded: ByteString(bytes: (SecCertificateCopyData(secCert) as Data).toByteArray()))
+                            X509Cert(encoded: (SecCertificateCopyData(secCert) as Data).toByteString())
                         }
                         requesterIdentities.append(
                             Iso18013RequesterIdentity(certChain: X509CertChain(certificates: certChain))

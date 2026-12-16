@@ -15,13 +15,13 @@
  */
 package org.multipaz.mdoc.mso
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.RawCbor
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
 import org.multipaz.cbor.putCborMap
-import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for building `StaticAuthData` [CBOR](http://cbor.io/) with
@@ -69,8 +69,8 @@ import org.multipaz.util.wrapAsByteStringUnsafe
  * @throws IllegalArgumentException if the `digestIDMapping` is empty.
  */
 class StaticAuthDataGenerator(
-    private var digestIdMapping: Map<String, List<ByteArray>>,
-    private val encodedIssuerAuth: ByteArray
+    private var digestIdMapping: Map<String, List<ByteString>>,
+    private val encodedIssuerAuth: ByteString
 ) {
     init {
         require(!digestIdMapping.isEmpty()) { "digestIDs must not be empty" }
@@ -81,18 +81,18 @@ class StaticAuthDataGenerator(
      *
      * @return the bytes of `StaticAuthData` CBOR.
      */
-    fun generate(): ByteArray = Cbor.encode(
+    fun generate(): ByteString = Cbor.encode(
         buildCborMap {
             putCborMap("digestIdMapping") {
                 for ((namespace, bytesList) in digestIdMapping) {
                     putCborArray(namespace) {
                         bytesList.forEach { encodedIssuerSignedItemMetadata ->
-                            add(RawCbor(encodedIssuerSignedItemMetadata.wrapAsByteStringUnsafe()))
+                            add(RawCbor(encodedIssuerSignedItemMetadata))
                         }
                     }
                 }
             }
-            put("issuerAuth", RawCbor(encodedIssuerAuth.wrapAsByteStringUnsafe()))
+            put("issuerAuth", RawCbor(encodedIssuerAuth))
         }
-    ).toByteArray()
+    )
 }

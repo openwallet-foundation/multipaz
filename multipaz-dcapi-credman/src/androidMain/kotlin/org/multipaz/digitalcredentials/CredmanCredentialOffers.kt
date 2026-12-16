@@ -86,13 +86,13 @@ data class CredmanCredentialOffer(
 internal fun buildCredmanCreationOptions(
     title: String,
     subtitle: String?,
-    icon: ByteArray?,
+    icon: ByteString?,
     protocols: Set<String>,
 ): ByteArray = Cbor.encode(
     buildCborMap {
         put("title", title)
         subtitle?.let { put("subtitle", it) }
-        icon?.let { put("icon", Bstr(ByteString(it))) }
+        icon?.let { put("icon", Bstr(it)) }
         putCborArray("protocols") {
             for (protocol in protocols) {
                 add(protocol)
@@ -124,7 +124,7 @@ internal fun buildCredmanCreationOptions(
 suspend fun registerForCredmanCredentialOffers(
     title: String,
     subtitle: String?,
-    icon: ByteArray?,
+    icon: ByteString?,
     protocols: Set<String>,
     context: Context = applicationContext
 ) {

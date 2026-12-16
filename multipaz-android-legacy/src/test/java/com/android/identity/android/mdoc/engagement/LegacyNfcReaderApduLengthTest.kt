@@ -82,7 +82,7 @@ class LegacyNfcReaderApduLengthTest {
                 "Command APDU is ${data.size} bytes which exceeds maxTransceiveLength of $maxTransceiveLength bytes"
             }
             commands.add(data)
-            val decoded = CommandApdu.decode(data)
+            val decoded = CommandApdu.decode(ByteString(data))
             if (decoded.ins == Nfc.INS_SELECT && decoded.p1 == Nfc.INS_SELECT_P1_FILE) {
                 lastSelectedFileId = decoded.payload.getUInt16(0).toInt()
             }
@@ -231,7 +231,7 @@ class LegacyNfcReaderApduLengthTest {
                 assertTrue(readCommands.all { it.size == 5 })
             }
             if (mle != null) {
-                assertTrue(readCommands.all { CommandApdu.decode(it).le <= mle })
+                assertTrue(readCommands.all { CommandApdu.decode(ByteString(it)).le <= mle })
             }
 
             verificationHelper.disconnect()
@@ -344,7 +344,7 @@ class LegacyNfcReaderApduLengthTest {
             }
             if (mle != null) {
                 assertTrue(readCommands.size > 5)
-                assertTrue(readCommands.all { CommandApdu.decode(it).le <= mle })
+                assertTrue(readCommands.all { CommandApdu.decode(ByteString(it)).le <= mle })
             }
 
             verificationHelper.disconnect()
@@ -367,7 +367,7 @@ class LegacyNfcReaderApduLengthTest {
                     payload = ByteString(ByteArray(295) { (it and 0xff).toByte() }),
                 )
             )
-        ).encode()
+        ).encode().toByteArray()
         assertTrue(ndefRequest.size > 253)
         val ndefResponse = NdefMessage(
             listOf(
@@ -377,7 +377,7 @@ class LegacyNfcReaderApduLengthTest {
                     payload = ByteString(ByteArray(290) { ((it + 5) and 0xff).toByte() }),
                 )
             )
-        ).encode()
+        ).encode().toByteArray()
         assertTrue(ndefResponse.size > 253)
 
         val writeBuffer = ByteArray(1024)
@@ -390,7 +390,7 @@ class LegacyNfcReaderApduLengthTest {
             maxTransceiveLength = 253,
             initialConnected = true,
         ) { apdu ->
-            val decoded = CommandApdu.decode(apdu)
+            val decoded = CommandApdu.decode(ByteString(apdu))
             when (decoded.ins) {
                 0xd6 -> {
                     val offset = decoded.p1 * 0x100 + decoded.p2
@@ -420,7 +420,7 @@ class LegacyNfcReaderApduLengthTest {
         assertTrue(updateCmds253.any { (it[4].toInt() and 0xff) == 248 })
         assertTrue(updateCmds253.all { (it[4].toInt() and 0xff) <= 248 })
         val readCmds253 = tag253.commands.filter { (it[1].toInt() and 0xff) == Nfc.INS_READ_BINARY }
-        assertTrue(readCmds253.all { it.size == 5 && CommandApdu.decode(it).le <= 244 })
+        assertTrue(readCmds253.all { it.size == 5 && CommandApdu.decode(ByteString(it)).le <= 244 })
         verificationHelper253.disconnect()
 
         // Negotiated Handover must reject MLc = 0 in CC file
@@ -504,7 +504,7 @@ class LegacyNfcReaderApduLengthTest {
                 initialConnected = true,
             ) { apdu ->
                 runBlocking {
-                    NfcTransportMdoc.processCommandApdu(CommandApdu.decode(apdu)).encode()
+                    NfcTransportMdoc.processCommandApdu(CommandApdu.decode(ByteString(apdu))).encode().toByteArray()
                 }
             }
             reader.setIsoDepTransceiverForTesting(transceiver)
@@ -521,16 +521,16 @@ class LegacyNfcReaderApduLengthTest {
                         mdoc.waitForMessage()
                     }
                 }
-                assertArrayEquals(requestBytes, receivedOnMdoc)
+                assertEquals(ByteString(requestBytes), receivedOnMdoc)
 
                 runBlocking {
-                    withTimeout(5.seconds) { mdoc.sendMessage(responseBytes) }
+                    withTimeout(5.seconds) { mdoc.sendMessage(ByteString(responseBytes)) }
                 }
                 assertTrue("Timed out waiting for response", messageLatch.await(5, TimeUnit.SECONDS))
                 assertNull(listenerError)
                 assertArrayEquals(responseBytes, reader.getMessage())
 
-                return transceiver.commands.map { CommandApdu.decode(it) }
+                return transceiver.commands.map { CommandApdu.decode(ByteString(it)) }
             } finally {
                 reader.close()
                 runBlocking { mdoc.close() }

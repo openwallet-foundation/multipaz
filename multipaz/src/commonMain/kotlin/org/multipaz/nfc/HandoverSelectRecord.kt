@@ -1,5 +1,6 @@
 package org.multipaz.nfc
 
+import org.multipaz.util.appendByteString
 import org.multipaz.util.appendUInt8
 import org.multipaz.util.getUInt8
 import kotlinx.io.bytestring.ByteStringBuilder
@@ -19,7 +20,7 @@ data class HandoverSelectRecord(
         check(version < 256) { "Version must fit in one byte" }
         val bsb = ByteStringBuilder()
         bsb.appendUInt8(version)
-        bsb.append(embeddedMessage.encode())
+        bsb.appendByteString(embeddedMessage.encode())
         return NdefRecord(
             tnf = NdefRecord.Tnf.WELL_KNOWN,
             type = Nfc.RTD_HANDOVER_SELECT,
@@ -34,7 +35,7 @@ data class HandoverSelectRecord(
                 return null
             }
             val version = record.payload.getUInt8(0)
-            val embeddedMessage = NdefMessage.fromEncoded(record.payload.substring(1).toByteArray())
+            val embeddedMessage = NdefMessage.fromEncoded(record.payload.substring(1))
             return HandoverSelectRecord(version.toInt(), embeddedMessage)
         }
     }

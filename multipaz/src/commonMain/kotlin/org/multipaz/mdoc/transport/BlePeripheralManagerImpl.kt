@@ -15,11 +15,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
+import org.multipaz.util.appendByteString
 import org.multipaz.util.toHex
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -212,7 +213,7 @@ internal class BlePeripheralManagerImpl(
         }
     }
     @Volatile
-    private var identValue: ByteArray? = null
+    private var identValue: ByteString? = null
     @Volatile
     private var _l2capPsm: Int? = null
     @Volatile
@@ -287,31 +288,31 @@ internal class BlePeripheralManagerImpl(
         override fun onCharacteristicReadRequest(requestId: Int, uuid: UUID) {
             if (isClosed || l2capChannel != null) {
                 Logger.w(TAG, "Rejecting GATT characteristic read on $uuid while closed or using L2CAP")
-                hal.sendReadResponse(requestId, statusSuccess = false, value = byteArrayOf())
+                hal.sendReadResponse(requestId, statusSuccess = false, value = ByteString())
                 return
             }
             if (uuid == identCharacteristicUuid) {
                 val ident = identValue
                 if (ident == null) {
                     Logger.w(TAG, "Received request for ident before it's set; rejecting read so central can retry")
-                    hal.sendReadResponse(requestId, statusSuccess = false, value = byteArrayOf())
+                    hal.sendReadResponse(requestId, statusSuccess = false, value = ByteString())
                 } else {
                     hal.sendReadResponse(requestId, statusSuccess = true, value = ident)
                 }
             } else if (uuid == l2capCharacteristicUuid) {
                 val psm = _l2capPsm
-                val encodedPsm = if (psm != null) encodeL2capPsm(psm) else byteArrayOf()
+                val encodedPsm = if (psm != null) encodeL2capPsm(psm) else ByteString()
                 hal.sendReadResponse(requestId, statusSuccess = true, value = encodedPsm)
             } else {
                 Logger.w(TAG, "Read on unexpected characteristic with UUID $uuid")
                 addWarning(TransportWarning(TransportWarningCode.BLE_UNEXPECTED_CALLBACK))
-                hal.sendReadResponse(requestId, statusSuccess = false, value = byteArrayOf())
+                hal.sendReadResponse(requestId, statusSuccess = false, value = ByteString())
             }
         }
 
         override fun onCharacteristicWriteRequest(
             uuid: UUID,
-            value: ByteArray,
+            value: ByteString,
             maxWriteSizeForCentral: Int?
         ) {
             if (isClosed) {
@@ -323,7 +324,7 @@ internal class BlePeripheralManagerImpl(
                 return
             }
             if (uuid == stateCharacteristicUuid) {
-                if (value contentEquals byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte())) {
+                if (value.size == 1 && value[0] == BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()) {
                     if (!clientConnected || waitFor.value?.state == WaitState.STATE_CHARACTERISTIC_WRITTEN_OR_L2CAP_CLIENT) {
                         if (maxWriteSizeForCentral != null) {
                             maxCharacteristicSizeMemoized = min(maxWriteSizeForCentral, MAX_CHARACTERISTIC_SIZE_CAP)
@@ -337,17 +338,17 @@ internal class BlePeripheralManagerImpl(
                         resumeWait(WaitState.STATE_CHARACTERISTIC_WRITTEN_OR_L2CAP_CLIENT)
                     }
                 } else if (!clientConnected) {
-                    Logger.w(TAG, "Ignoring pre-Start write ${value.wrapAsByteStringUnsafe().toHex()} to state characteristic")
+                    Logger.w(TAG, "Ignoring pre-Start write ${value.toHex()} to state characteristic")
                     addWarning(TransportWarning(TransportWarningCode.BLE_UNEXPECTED_CALLBACK))
                     return
-                } else if (value contentEquals byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte())) {
+                } else if (value.size == 1 && value[0] == BleTransportConstants.STATE_CHARACTERISTIC_END.toByte()) {
                     Logger.i(TAG, "Received transport-specific termination message")
-                    if (!incomingMessages.tryEnqueue(byteArrayOf()) && !isClosed) {
+                    if (!incomingMessages.tryEnqueue(ByteString()) && !isClosed) {
                         onError(IllegalStateException("Incoming BLE message queue is full"))
                     }
                 } else {
                     if (waitFor.value?.state == WaitState.STATE_CHARACTERISTIC_WRITTEN_OR_L2CAP_CLIENT) {
-                        Logger.w(TAG, "Ignoring unexpected write ${value.wrapAsByteStringUnsafe().toHex()} to state characteristic")
+                        Logger.w(TAG, "Ignoring unexpected write ${value.toHex()} to state characteristic")
                     } else {
                         Logger.w(TAG, "Ignoring unexpected write to state characteristic")
                     }
@@ -426,7 +427,7 @@ internal class BlePeripheralManagerImpl(
         hal.setCallback(halCallback)
     }
 
-    private fun handleIncomingData(chunk: ByteArray) {
+    private fun handleIncomingData(chunk: ByteString) {
         if (isClosed) {
             return
         }
@@ -468,11 +469,11 @@ internal class BlePeripheralManagerImpl(
                 "Inferred negotiated MTU of at least $_negotiatedMtu from ${chunk.size}-byte Client2Server write"
             )
         }
-        incomingMessage.append(chunk, 1, chunk.size)
+        incomingMessage.appendByteString(chunk.substring(1))
         when (chunk[0].toInt()) {
             0x00 -> {
                 resetPartialMessageTimer()
-                val newMessage = incomingMessage.toByteString().toByteArray()
+                val newMessage = incomingMessage.toByteString()
                 incomingMessage = ByteStringBuilder()
                 if (!incomingMessages.tryEnqueue(newMessage) && !isClosed) {
                     throw IllegalStateException("Incoming BLE message queue is full")
@@ -559,7 +560,7 @@ internal class BlePeripheralManagerImpl(
 
     private suspend fun writeToCharacteristic(
         characteristicUuid: UUID,
-        value: ByteArray,
+        value: ByteString,
         onCompleted: (() -> Unit)? = null,
     ) {
         suspendCancellableCoroutine { continuation ->
@@ -570,12 +571,12 @@ internal class BlePeripheralManagerImpl(
 
     override suspend fun writeToStateCharacteristic(value: Int) {
         _lastSendCompleted = false
-        writeToCharacteristic(stateCharacteristicUuid, byteArrayOf(value.toByte())) {
+        writeToCharacteristic(stateCharacteristicUuid, ByteString(value.toByte())) {
             _lastSendCompleted = true
         }
     }
 
-    override suspend fun sendMessage(message: ByteArray) {
+    override suspend fun sendMessage(message: ByteString) {
         _lastSendCompleted = false
         val channel = l2capChannel
         if (channel != null) {
@@ -592,8 +593,8 @@ internal class BlePeripheralManagerImpl(
             val size = min(maxChunkSize, message.size - offset)
             val builder = ByteStringBuilder(size + 1)
             builder.append(if (moreDataComing) 0x01 else 0x00)
-            builder.append(message, offset, offset + size)
-            val chunk = builder.toByteString().toByteArray()
+            builder.appendByteString(message.substring(offset, offset + size))
+            val chunk = builder.toByteString()
             writeToCharacteristic(server2ClientCharacteristicUuid, chunk) {
                 _numChunksSent += 1
                 if (!moreDataComing) {

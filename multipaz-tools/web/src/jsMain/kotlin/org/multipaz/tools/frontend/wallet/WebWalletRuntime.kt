@@ -444,7 +444,7 @@ class WebWalletRuntime private constructor(
         documentType: org.multipaz.documenttype.DocumentType,
         issueMdoc: Boolean = documentType.mdocDocumentType != null,
         issueSdJwt: Boolean = documentType.jsonDocumentType != null,
-        portraitBytes: ByteArray? = WebWalletCredentialIssuer.defaultPortraitBytes(),
+        portraitBytes: ByteString? = WebWalletCredentialIssuer.defaultPortraitBytes(),
         mdocDataElements: Map<Pair<String, String>, org.multipaz.cbor.DataItem> =
             WebWalletCredentialIssuer.buildDefaultMdocDataElements(documentType),
         jsonClaims: kotlinx.serialization.json.JsonObject =

@@ -1,7 +1,6 @@
 package org.multipaz.revocation
 
 import kotlinx.coroutines.test.runTest
-import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
 import org.multipaz.cbor.buildCborArray
@@ -47,7 +46,7 @@ class IdentifierListTest {
 
         val cwt = identifierList.serializeAsCwt(dsKey, "https://example.com/identifierlists/1")
 
-        val decodedCwt = Cdn.encode(ByteString(cwt), CdnGeneratorOptions.Pretty)
+        val decodedCwt = Cdn.encode(cwt, CdnGeneratorOptions.Pretty)
         val lines = decodedCwt.lines().toMutableList()
         lines[lines.size - 2] = "  /signature/ h'' # Signature redacted"
         val sanitizedCdn = lines.joinToString("\n")
@@ -112,7 +111,7 @@ class IdentifierListTest {
                 }
             }
         }
-        assertTrue(IdentifierList.fromCwt(validCwt.toByteArray(), iacaCert, atTime = now).contains(id))
+        assertTrue(IdentifierList.fromCwt(validCwt, iacaCert, atTime = now).contains(id))
 
         // Future nbf is rejected
         val futureNbfCwt = buildCwt(
@@ -130,7 +129,7 @@ class IdentifierListTest {
             }
         }
         val nbfErr = assertFailsWith<InvalidRequestException> {
-            IdentifierList.fromCwt(futureNbfCwt.toByteArray(), iacaCert, atTime = now)
+            IdentifierList.fromCwt(futureNbfCwt, iacaCert, atTime = now)
         }
         assertTrue(nbfErr.message!!.contains("nbf"))
 
@@ -153,14 +152,14 @@ class IdentifierListTest {
             }
         }
         val critErr = assertFailsWith<InvalidRequestException> {
-            IdentifierList.fromCwt(critCwt.toByteArray(), iacaCert, atTime = now)
+            IdentifierList.fromCwt(critCwt, iacaCert, atTime = now)
         }
         assertTrue(critErr.message!!.contains("crit"))
 
         // NoTrust path: positive control & unsupported crit rejection
-        assertTrue(IdentifierList.fromCwtNoTrust(validCwt.toByteArray(), fetchedAt = now).contains(id))
+        assertTrue(IdentifierList.fromCwtNoTrust(validCwt, fetchedAt = now).contains(id))
         val noTrustCritErr = assertFailsWith<IllegalArgumentException> {
-            IdentifierList.fromCwtNoTrust(critCwt.toByteArray(), fetchedAt = now)
+            IdentifierList.fromCwtNoTrust(critCwt, fetchedAt = now)
         }
         assertTrue(noTrustCritErr.message!!.contains("crit"))
     }
@@ -189,7 +188,7 @@ class IdentifierListTest {
             aggregationUri = builderList.aggregationUri,
         ).serializeAsCwt(dsKey, "https://example.com/identifierlists/agg")
         val payloadMap = org.multipaz.cbor.Cbor.decode(
-            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(ByteString(cwtWithUri)).asTagged).payload!!
+            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(cwtWithUri).asTagged).payload!!
         )
         assertEquals(aggregationUri, payloadMap[65530L]["aggregation_uri"].asTstr)
 
@@ -210,7 +209,7 @@ class IdentifierListTest {
         assertNull(noUriList.aggregationUri)
         val cwtNoUri = noUriList.serializeAsCwt(dsKey, "https://example.com/identifierlists/noagg")
         val payloadNoUri = org.multipaz.cbor.Cbor.decode(
-            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(ByteString(cwtNoUri)).asTagged).payload!!
+            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(cwtNoUri).asTagged).payload!!
         )
         assertFalse(payloadNoUri[65530L].hasKey("aggregation_uri"))
         assertNull(IdentifierList.fromCwt(cwtNoUri, iacaCert, atTime = creationTime + 100.seconds).aggregationUri)
@@ -248,9 +247,9 @@ class IdentifierListTest {
                 }
             }
         }
-        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwt(badBlankCwt.toByteArray(), iacaCert, atTime = now) }
-        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwtNoTrust(badBlankCwt.toByteArray(), fetchedAt = now) }
-        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwt(badTypeCwt.toByteArray(), iacaCert, atTime = now) }
-        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwtNoTrust(badTypeCwt.toByteArray(), fetchedAt = now) }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwt(badBlankCwt, iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwtNoTrust(badBlankCwt, fetchedAt = now) }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwt(badTypeCwt, iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwtNoTrust(badTypeCwt, fetchedAt = now) }
     }
 }

@@ -2,6 +2,7 @@ package org.multipaz.bthci
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
 
 /**
  * Abstraction for reading and writing H4-framed Bluetooth HCI packets (`0x01` Command,
@@ -15,7 +16,7 @@ interface HciPacketIo {
      * @throws CancellationException if the coroutine is cancelled.
      */
     @Throws(IOException::class, CancellationException::class)
-    suspend fun readPacket(): ByteArray?
+    suspend fun readPacket(): ByteString?
 
     /**
      * Writes an H4-framed HCI packet to the controller.
@@ -24,7 +25,7 @@ interface HciPacketIo {
      * @throws CancellationException if the coroutine is cancelled.
      */
     @Throws(IOException::class, CancellationException::class)
-    suspend fun writePacket(packet: ByteArray)
+    suspend fun writePacket(packet: ByteString)
 
     /**
      * Whether the underlying transport keeps its descriptor open across [close] calls for reuse.

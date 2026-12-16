@@ -209,13 +209,12 @@ class MdocNfcCceTranscriptTest {
             }
         }
 
-        suspend fun appendBleMessage(fromReader: Boolean, messageBytes: ByteArray) {
+        suspend fun appendBleMessage(fromReader: Boolean, messageBytes: ByteString) {
             mutex.withLock {
                 if (sb.isNotEmpty()) {
                     sb.appendLine()
                 }
-                val messageByteString = ByteString(messageBytes)
-                val item = Cbor.decode(messageByteString)
+                val item = Cbor.decode(messageBytes)
                 val seq = item["seq"].asNumber
                 val comment = if (fromReader) {
                     if (item.hasKey("status")) {
@@ -232,11 +231,11 @@ class MdocNfcCceTranscriptTest {
                     }
                 }
                 sb.appendLine("# $comment")
-                if (messageByteString.size > 0) {
-                    appendCborDiagnosticCommentLocked(messageByteString)
+                if (messageBytes.size > 0) {
+                    appendCborDiagnosticCommentLocked(messageBytes)
                 }
                 val prefix = if (fromReader) "BLE Reader->Mdoc" else "BLE Mdoc->Reader"
-                sb.appendLine("$prefix: ${messageByteString.toHex()}")
+                sb.appendLine("$prefix: ${messageBytes.toHex()}")
                 lastEntryWasCommandApdu = false
             }
         }
@@ -366,7 +365,7 @@ class MdocNfcCceTranscriptTest {
                 }
                 else -> error("Unexpected INS: ${command.ins}")
             }
-            transcript.appendCommandApdu(commandComment, commandCborBytes, ByteString(command.encode()).toHex())
+            transcript.appendCommandApdu(commandComment, commandCborBytes, command.encode().toHex())
 
             val response = try {
                 engagementHelper.processApdu(command)
@@ -439,7 +438,7 @@ class MdocNfcCceTranscriptTest {
             check(encodedResponse.size <= maxTransceiveLength) {
                 "Response APDU is ${encodedResponse.size} bytes which exceeds maxTransceiveLength of $maxTransceiveLength bytes"
             }
-            transcript.appendResponseApdu(responseComment, responseCborBytes, ByteString(encodedResponse).toHex())
+            transcript.appendResponseApdu(responseComment, responseCborBytes, encodedResponse.toHex())
             if (command.ins == Nfc.INS_ENVELOPE && command.cla == Nfc.CLA_CHAIN_LAST) {
                 onAfterEnvelopeResponse?.invoke(envelopeIndex, response)
             }
@@ -451,16 +450,16 @@ class MdocNfcCceTranscriptTest {
         val connectionMethod: MdocConnectionMethod.Ble,
         val transcript: TranscriptLogger,
         private val onBeforeReaderOpen: (suspend () -> Unit)? = null,
-        private val onBeforeReaderSend: (suspend (msgIndex: Int, message: ByteArray) -> Unit)? = null,
-        private val onAfterReaderSendQueued: (suspend (msgIndex: Int, message: ByteArray) -> Unit)? = null,
-        private val onBeforeMdocSend: (suspend (msgIndex: Int, message: ByteArray) -> Unit)? = null,
-        private val onAfterMdocSendLogged: (suspend (msgIndex: Int, message: ByteArray) -> Unit)? = null,
-        private val onBeforeMdocSendDeliver: (suspend (msgIndex: Int, message: ByteArray) -> Unit)? = null,
+        private val onBeforeReaderSend: (suspend (msgIndex: Int, message: ByteString) -> Unit)? = null,
+        private val onAfterReaderSendQueued: (suspend (msgIndex: Int, message: ByteString) -> Unit)? = null,
+        private val onBeforeMdocSend: (suspend (msgIndex: Int, message: ByteString) -> Unit)? = null,
+        private val onAfterMdocSendLogged: (suspend (msgIndex: Int, message: ByteString) -> Unit)? = null,
+        private val onBeforeMdocSendDeliver: (suspend (msgIndex: Int, message: ByteString) -> Unit)? = null,
         private val onReaderEnterWaitForMessage: (suspend (waitIndex: Int) -> Unit)? = null,
         private val onMdocEnterWaitForMessage: (suspend (waitIndex: Int) -> Unit)? = null,
     ) : MdocTransportFactory {
-        private val readerToMdocChannel = Channel<ByteArray>(Channel.UNLIMITED)
-        private val mdocToReaderChannel = Channel<ByteArray>(Channel.UNLIMITED)
+        private val readerToMdocChannel = Channel<ByteString>(Channel.UNLIMITED)
+        private val mdocToReaderChannel = Channel<ByteString>(Channel.UNLIMITED)
         private var readerSendCount = 0
         private var mdocSendCount = 0
         private var readerWaitCount = 0
@@ -502,7 +501,7 @@ class MdocNfcCceTranscriptTest {
                 _state.value = State.CONNECTED
             }
 
-            override suspend fun sendMessage(message: ByteArray) {
+            override suspend fun sendMessage(message: ByteString) {
                 if (role == MdocRole.MDOC_READER) {
                     readerSendCount += 1
                     val idx = readerSendCount
@@ -521,7 +520,7 @@ class MdocNfcCceTranscriptTest {
                 }
             }
 
-            override suspend fun waitForMessage(): ByteArray {
+            override suspend fun waitForMessage(): ByteString {
                 if (role == MdocRole.MDOC_READER) {
                     readerWaitCount += 1
                     onReaderEnterWaitForMessage?.invoke(readerWaitCount)
@@ -843,7 +842,7 @@ class MdocNfcCceTranscriptTest {
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = deviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = encodedSessionTranscript.toByteArray(),
+                    encodedSessionTranscript = encodedSessionTranscript,
                     insertSequenceNumbers = true,
                 ).apply {
                     setSendSessionEstablishment(false)
@@ -862,7 +861,7 @@ class MdocNfcCceTranscriptTest {
                 }
 
                 val encryptedRequest = readerEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
                     statusCode = null,
                 )
                 readerTransport.sendMessage(encryptedRequest)
@@ -872,7 +871,7 @@ class MdocNfcCceTranscriptTest {
                 assertNull(status)
                 assertNotNull(encodedDeviceResponse)
 
-                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
                 deviceResponse.verify(
                     sessionTranscript = sessionTranscript,
                     eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -1106,7 +1105,7 @@ class MdocNfcCceTranscriptTest {
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = deviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = encodedSessionTranscript.toByteArray(),
+                    encodedSessionTranscript = encodedSessionTranscript,
                     insertSequenceNumbers = true,
                 ).apply {
                     setSendSessionEstablishment(false)
@@ -1125,7 +1124,7 @@ class MdocNfcCceTranscriptTest {
                 }
 
                 val encryptedRequest = readerEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
                     statusCode = null,
                 )
                 readerTransport.sendMessage(encryptedRequest)
@@ -1135,7 +1134,7 @@ class MdocNfcCceTranscriptTest {
                 assertNull(status)
                 assertNotNull(encodedDeviceResponse)
 
-                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
                 deviceResponse.verify(
                     sessionTranscript = sessionTranscript,
                     eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -1417,7 +1416,7 @@ class MdocNfcCceTranscriptTest {
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
             remotePublicKey = deviceEngagement.eDeviceKey,
-            encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+            encodedSessionTranscript = Cbor.encode(sessionTranscript),
             insertSequenceNumbers = true,
         )
         readerEncryption.setSendSessionEstablishment(false)
@@ -1435,7 +1434,7 @@ class MdocNfcCceTranscriptTest {
         }
 
         val encryptedRequest = readerEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
             statusCode = null,
         )
         readerTransport.sendMessage(encryptedRequest)
@@ -1445,7 +1444,7 @@ class MdocNfcCceTranscriptTest {
         assertNull(status)
         assertNotNull(encodedDeviceResponse)
 
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
         deviceResponse.verify(
             sessionTranscript = sessionTranscript,
             eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -1749,7 +1748,7 @@ class MdocNfcCceTranscriptTest {
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
             remotePublicKey = deviceEngagement.eDeviceKey,
-            encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+            encodedSessionTranscript = Cbor.encode(sessionTranscript),
             insertSequenceNumbers = true,
         )
         readerEncryption.setSendSessionEstablishment(false)
@@ -1767,7 +1766,7 @@ class MdocNfcCceTranscriptTest {
         }
 
         val encryptedRequest = readerEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
             statusCode = null,
         )
         readerTransport.sendMessage(encryptedRequest)
@@ -1777,7 +1776,7 @@ class MdocNfcCceTranscriptTest {
         assertNull(status)
         assertNotNull(encodedDeviceResponse)
 
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
         deviceResponse.verify(
             sessionTranscript = sessionTranscript,
             eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -2093,7 +2092,7 @@ class MdocNfcCceTranscriptTest {
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
             remotePublicKey = deviceEngagement.eDeviceKey,
-            encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+            encodedSessionTranscript = Cbor.encode(sessionTranscript),
             insertSequenceNumbers = true,
         )
         readerEncryption.setSendSessionEstablishment(false)
@@ -2111,7 +2110,7 @@ class MdocNfcCceTranscriptTest {
         }
 
         val encryptedRequest = readerEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
             statusCode = null,
         )
         readerTransport.sendMessage(encryptedRequest)
@@ -2121,7 +2120,7 @@ class MdocNfcCceTranscriptTest {
         assertNull(status)
         assertNotNull(encodedDeviceResponse)
 
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
         deviceResponse.verify(
             sessionTranscript = sessionTranscript,
             eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -2420,7 +2419,7 @@ class MdocNfcCceTranscriptTest {
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
             remotePublicKey = deviceEngagement.eDeviceKey,
-            encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+            encodedSessionTranscript = Cbor.encode(sessionTranscript),
             insertSequenceNumbers = true,
         )
         readerEncryption.setSendSessionEstablishment(false)
@@ -2438,7 +2437,7 @@ class MdocNfcCceTranscriptTest {
         }
 
         val encryptedRequest = readerEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
             statusCode = null,
         )
         readerTransport.sendMessage(encryptedRequest)
@@ -2448,7 +2447,7 @@ class MdocNfcCceTranscriptTest {
         assertNull(status)
         assertNotNull(encodedDeviceResponse)
 
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
         deviceResponse.verify(
             sessionTranscript = sessionTranscript,
             eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -2769,7 +2768,7 @@ class MdocNfcCceTranscriptTest {
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
             remotePublicKey = eDeviceKey.publicKey,
-            encodedSessionTranscript = encodedSessionTranscript.toByteArray(),
+            encodedSessionTranscript = encodedSessionTranscript,
             insertSequenceNumbers = true,
         ).apply {
             setSendSessionEstablishment(false)
@@ -2786,7 +2785,7 @@ class MdocNfcCceTranscriptTest {
             )
         }
         val encryptedRequest = readerEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
             statusCode = null,
         )
         readerTransport.sendMessage(encryptedRequest)
@@ -2797,7 +2796,7 @@ class MdocNfcCceTranscriptTest {
         assertNotNull(encodedResponse)
 
         val validAt = LocalDate.parse("2021-01-01").atStartOfDayIn(TimeZone.UTC)
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedResponse))
         deviceResponse.verify(
             sessionTranscript = sessionTranscript,
             eReaderKey = AsymmetricKey.AnonymousExplicit(
@@ -3093,7 +3092,7 @@ class MdocNfcCceTranscriptTest {
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
             remotePublicKey = eDeviceKey.publicKey,
-            encodedSessionTranscript = encodedSessionTranscript.toByteArray(),
+            encodedSessionTranscript = encodedSessionTranscript,
             insertSequenceNumbers = true,
         ).apply {
             setSendSessionEstablishment(false)
@@ -3110,7 +3109,7 @@ class MdocNfcCceTranscriptTest {
             )
         }
         val encryptedRequest = readerEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
             statusCode = null,
         )
         readerTransport.sendMessage(encryptedRequest)
@@ -3129,7 +3128,7 @@ class MdocNfcCceTranscriptTest {
         assertNotNull(encodedResponse)
 
         val validAt = LocalDate.parse("2021-01-01").atStartOfDayIn(TimeZone.UTC)
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedResponse))
         deviceResponse.verify(
             sessionTranscript = sessionTranscript,
             eReaderKey = AsymmetricKey.AnonymousExplicit(
@@ -3459,7 +3458,7 @@ class MdocNfcCceTranscriptTest {
                         role = MdocRole.MDOC_READER,
                         eSelfKey = eReaderKey,
                         remotePublicKey = eDeviceKey.publicKey,
-                        encodedSessionTranscript = encodedSessionTranscript.toByteArray(),
+                        encodedSessionTranscript = encodedSessionTranscript,
                         insertSequenceNumbers = true,
                     ).apply {
                         setSendSessionEstablishment(false)
@@ -3476,7 +3475,7 @@ class MdocNfcCceTranscriptTest {
                         )
                     }
                     val encryptedRequest = readerEncryption.encryptMessage(
-                        messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+                        messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
                         statusCode = null,
                     )
                     readerTransport.sendMessage(encryptedRequest)
@@ -3488,7 +3487,7 @@ class MdocNfcCceTranscriptTest {
                     assertNull(status)
                     assertNotNull(encodedResponse)
 
-                    val response = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedResponse)))
+                    val response = DeviceResponse.fromDataItem(Cbor.decode(encodedResponse))
                     response.verify(
                         sessionTranscript = sessionTranscript,
                         eReaderKey = AsymmetricKey.AnonymousExplicit(
@@ -3773,7 +3772,7 @@ class MdocNfcCceTranscriptTest {
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = deviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = encodedSessionTranscript.toByteArray(),
+                    encodedSessionTranscript = encodedSessionTranscript,
                     insertSequenceNumbers = true,
                 ).apply {
                     setSendSessionEstablishment(false)
@@ -3792,7 +3791,7 @@ class MdocNfcCceTranscriptTest {
                 }
 
                 val encryptedRequest = readerEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
                     statusCode = null,
                 )
                 readerTransport.sendMessage(encryptedRequest)
@@ -3802,7 +3801,7 @@ class MdocNfcCceTranscriptTest {
                 assertNull(status)
                 assertNotNull(encodedDeviceResponse)
 
-                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
                 deviceResponse.verify(
                     sessionTranscript = sessionTranscript,
                     eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -4036,7 +4035,7 @@ class MdocNfcCceTranscriptTest {
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = deviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = encodedSessionTranscript.toByteArray(),
+                    encodedSessionTranscript = encodedSessionTranscript,
                     insertSequenceNumbers = true,
                 ).apply {
                     setSendSessionEstablishment(false)
@@ -4055,7 +4054,7 @@ class MdocNfcCceTranscriptTest {
                     )
                 }
                 val encryptedRequest1 = readerEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(deviceRequest1.toDataItem()).toByteArray(),
+                    messagePlaintext = Cbor.encode(deviceRequest1.toDataItem()),
                     statusCode = null,
                 )
                 readerTransport.sendMessage(encryptedRequest1)
@@ -4064,7 +4063,7 @@ class MdocNfcCceTranscriptTest {
                 val (encodedDeviceResponse1, status1) = readerEncryption.decryptMessage(encryptedResponse1)
                 assertNull(status1)
                 assertNotNull(encodedDeviceResponse1)
-                val deviceResponse1 = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse1)))
+                val deviceResponse1 = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse1))
                 deviceResponse1.verify(
                     sessionTranscript = sessionTranscript,
                     eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -4084,7 +4083,7 @@ class MdocNfcCceTranscriptTest {
                     )
                 }
                 val encryptedRequest2 = readerEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(deviceRequest2.toDataItem()).toByteArray(),
+                    messagePlaintext = Cbor.encode(deviceRequest2.toDataItem()),
                     statusCode = null,
                 )
                 readerTransport.sendMessage(encryptedRequest2)
@@ -4093,7 +4092,7 @@ class MdocNfcCceTranscriptTest {
                 val (encodedDeviceResponse2, status2) = readerEncryption.decryptMessage(encryptedResponse2)
                 assertNull(status2)
                 assertNotNull(encodedDeviceResponse2)
-                val deviceResponse2 = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse2)))
+                val deviceResponse2 = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse2))
                 deviceResponse2.verify(
                     sessionTranscript = sessionTranscript,
                     eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -4350,7 +4349,7 @@ class MdocNfcCceTranscriptTest {
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
             remotePublicKey = eDeviceKey.publicKey,
-            encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+            encodedSessionTranscript = Cbor.encode(sessionTranscript),
             insertSequenceNumbers = true,
         ).apply {
             setSendSessionEstablishment(false)
@@ -4365,7 +4364,7 @@ class MdocNfcCceTranscriptTest {
             )
         }
         val encryptedRequest = readerEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
             statusCode = null,
         )
         readerTransport.sendMessage(encryptedRequest)
@@ -4381,7 +4380,7 @@ class MdocNfcCceTranscriptTest {
         assertNotNull(encodedResponse)
 
         val validAt = LocalDate.parse("2021-01-01").atStartOfDayIn(TimeZone.UTC)
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedResponse))
         deviceResponse.verify(
             sessionTranscript = sessionTranscript,
             eReaderKey = AsymmetricKey.AnonymousExplicit(
@@ -4888,8 +4887,8 @@ class MdocNfcCceTranscriptTest {
     fun testGoldenCceAllFourModesOffer() = runTest {
         val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
         val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
-        val readerAddress = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex().toByteArray())
-        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
+        val readerAddress = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
+        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
         val expectedSelected = MdocConnectionMethod.Ble.DirectL2capPeripheral(
             uuid = peripheralUuid,
             psm = 129,

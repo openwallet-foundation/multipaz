@@ -41,6 +41,7 @@ import org.multipaz.document.androidCredmanOmitClaims
 import org.multipaz.document.setAndroidCredmanOmitClaims
 import org.multipaz.facematch.FaceMatcher
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.transport.MdocTransport
@@ -115,7 +116,7 @@ actual object TestAppConfiguration {
     actual suspend fun getAppToAppOrigin(): String {
         val packageInfo = applicationContext.packageManager
             .getPackageInfo(applicationContext.packageName, PackageManager.GET_SIGNATURES)
-        return getAppOrigin(packageInfo.signatures!![0].toByteArray())
+        return getAppOrigin(ByteString(packageInfo.signatures!![0].toByteArray()))
     }
 
     const val ACTION_VIEW_DOCUMENT = "org.multipaz.testapp.action.viewDocument"
@@ -193,14 +194,14 @@ actual object TestAppConfiguration {
         )
     }
 
-    private fun applicationIconPng(): ByteArray {
+    private fun applicationIconPng(): ByteString {
         val drawable = applicationContext.applicationInfo.loadIcon(applicationContext.packageManager)
         val bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
         drawable.setBounds(0, 0, bitmap.width, bitmap.height)
         drawable.draw(Canvas(bitmap))
         return ByteArrayOutputStream().use { stream ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-            stream.toByteArray()
+            ByteString(stream.toByteArray())
         }
     }
 

@@ -1,5 +1,6 @@
 package org.multipaz.nfc
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 
 /**
@@ -15,7 +16,7 @@ data class NdefMessage(
      *
      * @return the encoded message.
      */
-    fun encode(): ByteArray {
+    fun encode(): ByteString {
         val bsb = ByteStringBuilder()
         for (idx in records.indices) {
             val record = records[idx]
@@ -23,7 +24,7 @@ data class NdefMessage(
             val me = (idx == records.size - 1)   // last record
             record.encode(bsb, mb, me)
         }
-        return bsb.toByteString().toByteArray()
+        return bsb.toByteString()
     }
 
     companion object {
@@ -34,7 +35,7 @@ data class NdefMessage(
          * @return the decoded message
          * @throws IllegalArgumentException if the message is invalid.
          */
-        fun fromEncoded(encoded: ByteArray): NdefMessage {
+        fun fromEncoded(encoded: ByteString): NdefMessage {
             return NdefMessage(NdefRecord.fromEncoded(encoded))
         }
     }

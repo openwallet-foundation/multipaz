@@ -3,6 +3,7 @@ package org.multipaz.tools.frontend.verifier
 import kotlinx.browser.document
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Simple
@@ -58,7 +59,7 @@ class QrScannerUtilTest {
         // v1.1 dual-role P-384 DeviceEngagement in raw hex (GattCentral + DirectL2capPeripheral + GattPeripheral)
         val uuid2 = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
         val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
-        val addr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
+        val addr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
         val eDeviceKeyP384 = Crypto.createEcPrivateKey(EcCurve.P384)
         val deV11 = buildDeviceEngagement(
             eDeviceKey = eDeviceKeyP384.publicKey,
@@ -266,28 +267,28 @@ class QrScannerUtilTest {
                 role = MdocRole.MDOC_READER,
                 eSelfKey = eReaderKey,
                 remotePublicKey = eDeviceKey.publicKey,
-                encodedSessionTranscript = encodedTranscript.toByteArray(),
+                encodedSessionTranscript = encodedTranscript,
             )
             val deviceSession = SessionEncryption(
                 role = MdocRole.MDOC,
                 eSelfKey = eDeviceKey,
                 remotePublicKey = eReaderKey.publicKey,
-                encodedSessionTranscript = encodedTranscript.toByteArray(),
+                encodedSessionTranscript = encodedTranscript,
             )
 
-            val requestBytes = "req-${curve.name}".encodeToByteArray()
+            val requestBytes = "req-${curve.name}".encodeToByteString()
             val encryptedReq = readerSession.encryptMessage(requestBytes, statusCode = null)
             val (decryptedReq, reqStatus) = deviceSession.decryptMessage(encryptedReq)
             assertNull(reqStatus)
             assertNotNull(decryptedReq)
-            assertContentEquals(requestBytes, decryptedReq)
+            assertEquals(requestBytes, decryptedReq)
 
-            val responseBytes = "resp-${curve.name}".encodeToByteArray()
+            val responseBytes = "resp-${curve.name}".encodeToByteString()
             val encryptedResp = deviceSession.encryptMessage(responseBytes, statusCode = null)
             val (decryptedResp, respStatus) = readerSession.decryptMessage(encryptedResp)
             assertNull(respStatus)
             assertNotNull(decryptedResp)
-            assertContentEquals(responseBytes, decryptedResp)
+            assertEquals(responseBytes, decryptedResp)
 
             readerSession.close()
             deviceSession.close()

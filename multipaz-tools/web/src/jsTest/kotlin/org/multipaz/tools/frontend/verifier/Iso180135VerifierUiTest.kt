@@ -11,6 +11,7 @@ import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -279,23 +280,25 @@ class Iso180135VerifierUiTest {
             vicalProviderCertificateChain = X509CertChain(listOf(vicalSignerCert)),
         ).generate(AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(vicalSignerCert)), vicalSignerPriv))
 
-        val badVicalBytes = SignedVical(
-            vical = Vical(
-                version = "1.0",
-                vicalProvider = "BadProvider",
-                date = now,
-                nextUpdate = now + 10.days,
-                notAfter = null,
-                vicalIssueID = 2L,
-                certificateInfos = listOf(
-                    VicalCertificateInfo(certificate = ca3Cert, docTypes = listOf(DrivingLicense.MDL_DOCTYPE)),
+        val badVicalBytes = ByteString(
+            SignedVical(
+                vical = Vical(
+                    version = "1.0",
+                    vicalProvider = "BadProvider",
+                    date = now,
+                    nextUpdate = now + 10.days,
+                    notAfter = null,
+                    vicalIssueID = 2L,
+                    certificateInfos = listOf(
+                        VicalCertificateInfo(certificate = ca3Cert, docTypes = listOf(DrivingLicense.MDL_DOCTYPE)),
+                    ),
+                    vicalUrl = null,
+                    extensions = emptyMap(),
                 ),
-                vicalUrl = null,
-                extensions = emptyMap(),
-            ),
-            vicalProviderCertificateChain = X509CertChain(listOf(vicalSignerCert)),
-        ).generate(AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(vicalSignerCert)), vicalSignerPriv))
-            .copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 0xFF).toByte() }
+                vicalProviderCertificateChain = X509CertChain(listOf(vicalSignerCert)),
+            ).generate(AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(vicalSignerCert)), vicalSignerPriv))
+                .toByteArray().apply { this[lastIndex] = (this[lastIndex].toInt() xor 0xFF).toByte() }
+        )
 
         val expiredCaPriv = Crypto.createEcPrivateKey(EcCurve.P256)
         val expiredCaCert = MdocUtil.generateIacaCertificate(
@@ -357,22 +360,22 @@ class Iso180135VerifierUiTest {
                 TrustEntryVical(
                     identifier = "vical-valid",
                     metadata = TrustMetadata(displayName = "Valid VICAL"),
-                    encodedSignedVical = ByteString(validVicalBytes),
+                    encodedSignedVical = validVicalBytes,
                 ),
                 TrustEntryVical(
                     identifier = "vical-tampered",
                     metadata = TrustMetadata(displayName = "Tampered VICAL"),
-                    encodedSignedVical = ByteString(badVicalBytes),
+                    encodedSignedVical = badVicalBytes,
                 ),
                 TrustEntryVical(
                     identifier = "vical-expired",
                     metadata = TrustMetadata(displayName = "Expired VICAL"),
-                    encodedSignedVical = ByteString(expiredVicalBytes),
+                    encodedSignedVical = expiredVicalBytes,
                 ),
                 TrustEntryVical(
                     identifier = "vical-future",
                     metadata = TrustMetadata(displayName = "Future VICAL"),
-                    encodedSignedVical = ByteString(futureVicalBytes),
+                    encodedSignedVical = futureVicalBytes,
                 ),
             ),
             atTime = now,
@@ -2148,9 +2151,9 @@ class Iso180135VerifierUiTest {
         ).serializeAsCwt(dsKey, idListUri)
         val jwtStatusBytes = StatusList.Builder(2).apply {
             addStatus(0, 1)
-        }.build().compress(aggregationUri = aggUri).serializeAsJwt(dsKey, jwtStatusUri).encodeToByteArray()
-        val manifestBytes = """{"status_lists":["$idListUri","$jwtStatusUri"]}""".encodeToByteArray()
-        val oversizedCwtBytes = ByteArray(MAX_REVOCATION_HASH_LINK_BYTES + 256) { 0xA5.toByte() }
+        }.build().compress(aggregationUri = aggUri).serializeAsJwt(dsKey, jwtStatusUri).encodeToByteString()
+        val manifestBytes = """{"status_lists":["$idListUri","$jwtStatusUri"]}""".encodeToByteString()
+        val oversizedCwtBytes = ByteString(ByteArray(MAX_REVOCATION_HASH_LINK_BYTES + 256) { 0xA5.toByte() })
 
         val mso1 = MobileSecurityObject(
             version = "1.0",
@@ -2419,7 +2422,7 @@ class Iso180135VerifierUiTest {
             }
             val artifactsText = container.textContent.orEmpty()
             assertTrue(artifactsText.contains("Revocation Raw Artifacts"), "Got: $artifactsText")
-            assertTrue(artifactsText.contains(ByteString(idListBytes).toHex()))
+            assertTrue(artifactsText.contains(idListBytes.toHex()))
             assertTrue(artifactsText.contains(jwtStatusBytes.decodeToString().trim()))
             assertTrue(artifactsText.contains("Too large for URL hash inspector (> 64 KiB)"))
 
@@ -2431,7 +2434,7 @@ class Iso180135VerifierUiTest {
             }
             assertEquals(1, cborBtns.size, "Oversized >64 KiB CWT must not get /cbor# link; only the small CWT should")
             cborBtns.single().click()
-            assertTrue(openedPaths.any { it == "/cbor#${ByteString(idListBytes).toHex()}" }, "Expected /cbor# path, got: $openedPaths")
+            assertTrue(openedPaths.any { it == "/cbor#${idListBytes.toHex()}" }, "Expected /cbor# path, got: $openedPaths")
 
             val jwtBtn = findButton(container) { it.textContent?.trim() == "Open in JWT / SD-JWT Inspector ↗" }
             assertNotNull(jwtBtn)

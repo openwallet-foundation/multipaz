@@ -224,7 +224,7 @@ class TrustedIssuersService private constructor(
                         )
                     }
                     try {
-                        SignedVical.parse(encodedSignedVical = vicalBytes.toByteArray())
+                        SignedVical.parse(encodedSignedVical = vicalBytes)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

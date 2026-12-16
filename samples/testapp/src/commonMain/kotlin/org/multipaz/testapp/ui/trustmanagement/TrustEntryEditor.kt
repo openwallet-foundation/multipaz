@@ -73,7 +73,7 @@ fun TrustEntryEditor(
         onResult = { payloads ->
             if (payloads.isNotEmpty()) {
                 // Resize to 256x256 and crop so it fits.
-                val image = decodeImage(payloads[0].toByteArray())
+                val image = decodeImage(payloads[0])
                 val imageSize = min(image.width, image.height)
                 val croppedImage = image.cropRotateScaleImage(
                     cx = image.width.toDouble() / 2,
@@ -107,7 +107,7 @@ fun TrustEntryEditor(
                     )
                 } else {
                     Image(
-                        bitmap = decodeImage(it.toByteArray()),
+                        bitmap = decodeImage(it),
                         contentDescription = null
                     )
                 }

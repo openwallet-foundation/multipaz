@@ -97,14 +97,14 @@ object MdocUtil {
         data: NameSpacedData,
         randomProvider: Random = Crypto.secureRandom,
         dataElementRandomSize: Int,
-        overrides: Map<String, Map<String, ByteArray>>?
-    ): Map<String, List<ByteArray>> {
+        overrides: Map<String, Map<String, ByteString>>?
+    ): Map<String, List<ByteString>> {
         // ISO 18013-5 section 9.1.2.5 Message digest function says that random must
         // be at least 16 bytes long.
         require(dataElementRandomSize >= 16) {
             "Random size must be at least 16 bytes"
         }
-        val ret = mutableMapOf<String, List<ByteArray>>()
+        val ret = mutableMapOf<String, List<ByteString>>()
 
         // Count number of data elements first.
         var numDataElements = 0
@@ -118,13 +118,13 @@ object MdocUtil {
         digestIds.shuffle(randomProvider)
         val digestIt: Iterator<Long> = digestIds.iterator()
         for (nsName in data.nameSpaceNames) {
-            var overridesByNameSpace: Map<String, ByteArray>? = null
+            var overridesByNameSpace: Map<String, ByteString>? = null
             if (overrides != null) {
                 overridesByNameSpace = overrides[nsName]
             }
-            val list: MutableList<ByteArray> = ArrayList()
+            val list: MutableList<ByteString> = ArrayList()
             for (elemName in data.getDataElementNames(nsName)) {
-                var encodedValue: ByteArray? = data.getDataElement(nsName, elemName)
+                var encodedValue: ByteString = data.getDataElement(nsName, elemName)
                 val digestId = digestIt.next()
                 val random = ByteArray(dataElementRandomSize)
                 randomProvider.nextBytes(random)
@@ -138,11 +138,11 @@ object MdocUtil {
                     put("digestID", digestId)
                     put("random", random.wrapAsByteStringUnsafe())
                     put("elementIdentifier", elemName)
-                    put("elementValue", RawCbor(encodedValue!!.wrapAsByteStringUnsafe()))
+                    put("elementValue", RawCbor(encodedValue))
                 }
                 val encodedIssuerSignedItem = Cbor.encode(issuerSignedItem)
                 val encodedIssuerSignedItemBytes = Cbor.encode(Tagged(24, Bstr(encodedIssuerSignedItem)))
-                list.add(encodedIssuerSignedItemBytes.toByteArray())
+                list.add(encodedIssuerSignedItemBytes)
             }
             ret[nsName] = list
         }
@@ -163,18 +163,18 @@ object MdocUtil {
      * for every data element.
      */
     fun stripIssuerNameSpaces(
-        issuerNameSpaces: Map<String, List<ByteArray>>,
+        issuerNameSpaces: Map<String, List<ByteString>>,
         exceptions: Map<String, List<String>>?
-    ): Map<String, List<ByteArray>> {
-        val ret = mutableMapOf<String, List<ByteArray>>()
+    ): Map<String, List<ByteString>> {
+        val ret = mutableMapOf<String, List<ByteString>>()
         for (nameSpaceName in issuerNameSpaces.keys) {
-            val list: MutableList<ByteArray> = ArrayList()
+            val list: MutableList<ByteString> = ArrayList()
             var exceptionsForNamespace: List<String>? = null
             if (exceptions != null) {
                 exceptionsForNamespace = exceptions[nameSpaceName]
             }
             for (encodedIssuerSignedItemBytes in issuerNameSpaces[nameSpaceName]!!) {
-                val issuerSignedItem = Cbor.decode(encodedIssuerSignedItemBytes.wrapAsByteStringUnsafe()).asTaggedEncodedCbor
+                val issuerSignedItem = Cbor.decode(encodedIssuerSignedItemBytes).asTaggedEncodedCbor
                 if (exceptionsForNamespace != null) {
                     val elementIdentifier = issuerSignedItem["elementIdentifier"].asTstr
                     if (exceptionsForNamespace.contains(elementIdentifier)) {
@@ -188,7 +188,7 @@ object MdocUtil {
                 val modifiedEncodedIssuerSignedItemBytes = Cbor.encode(
                     Tagged(24, Bstr(modifiedEncodedIssuerSignedItem))
                 )
-                list.add(modifiedEncodedIssuerSignedItemBytes.toByteArray())
+                list.add(modifiedEncodedIssuerSignedItemBytes)
             }
             ret[nameSpaceName] = list
         }
@@ -206,32 +206,31 @@ object MdocUtil {
      */
     suspend fun calculateDigestsForNameSpace(
         nameSpaceName: String,
-        issuerNameSpaces: Map<String, List<ByteArray>>,
+        issuerNameSpaces: Map<String, List<ByteString>>,
         digestAlgorithm: Algorithm
-    ): Map<Long, ByteArray> {
+    ): Map<Long, ByteString> {
         val list = issuerNameSpaces[nameSpaceName]
             ?: throw IllegalArgumentException("No namespace $nameSpaceName in IssuerNameSpaces")
-        val ret: MutableMap<Long, ByteArray> = LinkedHashMap()
-        for (encodedIssuerSignedItemBytes in list) {
-            val encodedItem = ByteString(encodedIssuerSignedItemBytes)
+        val ret: MutableMap<Long, ByteString> = LinkedHashMap()
+        for (encodedItem in list) {
             val issuerSignedItem = Cbor.decode(encodedItem).asTaggedEncodedCbor
             val digestId = issuerSignedItem["digestID"].asNumber
-            ret[digestId] = Crypto.digest(digestAlgorithm, encodedItem).toByteArray()
+            ret[digestId] = Crypto.digest(digestAlgorithm, encodedItem)
         }
         return ret
     }
 
     // Note: this also unwraps the bstr tagging of the IssuerSignedItem!
     private fun calcIssuerSignedItemMap(
-        issuerNameSpaces: Map<String, List<ByteArray>>
-    ): Map<String, Map<String, ByteArray>> {
-        val ret: MutableMap<String, Map<String, ByteArray>> = LinkedHashMap()
+        issuerNameSpaces: Map<String, List<ByteString>>
+    ): Map<String, Map<String, ByteString>> {
+        val ret: MutableMap<String, Map<String, ByteString>> = LinkedHashMap()
         for (nameSpaceName in issuerNameSpaces.keys) {
-            val innerMap: MutableMap<String, ByteArray> = LinkedHashMap()
+            val innerMap: MutableMap<String, ByteString> = LinkedHashMap()
             for (encodedIssuerSignedItemBytes in issuerNameSpaces[nameSpaceName]!!) {
-                val issuerSignedItem = Cbor.decode(encodedIssuerSignedItemBytes.wrapAsByteStringUnsafe()).asTaggedEncodedCbor
+                val issuerSignedItem = Cbor.decode(encodedIssuerSignedItemBytes).asTaggedEncodedCbor
                 val elementIdentifier = issuerSignedItem["elementIdentifier"].asTstr
-                innerMap[elementIdentifier] = Cbor.encode(issuerSignedItem).toByteArray()
+                innerMap[elementIdentifier] = Cbor.encode(issuerSignedItem)
             }
             ret[nameSpaceName] = innerMap
         }
@@ -239,10 +238,10 @@ object MdocUtil {
     }
 
     private fun lookupIssuerSignedMap(
-        issuerSignedMap: Map<String, Map<String, ByteArray>>,
+        issuerSignedMap: Map<String, Map<String, ByteString>>,
         nameSpaceName: String,
         dataElementName: String
-    ): ByteArray? {
+    ): ByteString? {
         val innerMap = issuerSignedMap[nameSpaceName] ?: return null
         return innerMap[dataElementName]
     }
@@ -270,9 +269,9 @@ object MdocUtil {
         request: DocumentRequest,
         documentData: NameSpacedData,
         staticAuthData: StaticAuthData
-    ): Map<String, MutableList<ByteArray>> {
+    ): Map<String, MutableList<ByteString>> {
         val issuerSignedItemMap = calcIssuerSignedItemMap(staticAuthData.digestIdMapping)
-        val issuerSignedData: MutableMap<String, MutableList<ByteArray>> = LinkedHashMap()
+        val issuerSignedData: MutableMap<String, MutableList<ByteString>> = LinkedHashMap()
         for ((nameSpaceName, dataElementName, _, doNotSend) in request.requestedDataElements) {
             if (doNotSend) {
                 continue
@@ -293,18 +292,18 @@ object MdocUtil {
             }
             val encodedIssuerSignedItem =
                 if (hasElementValue(encodedIssuerSignedItemMaybeWithoutValue)) {
-                    encodedIssuerSignedItemMaybeWithoutValue.wrapAsByteStringUnsafe()
+                    encodedIssuerSignedItemMaybeWithoutValue
                 } else {
                     issuerSignedItemSetValue(
-                        encodedIssuerSignedItemMaybeWithoutValue.wrapAsByteStringUnsafe(),
-                        value.wrapAsByteStringUnsafe()
+                        encodedIssuerSignedItemMaybeWithoutValue,
+                        value
                     )
                 }
             val list = issuerSignedData.getOrPut(nameSpaceName) { ArrayList() }
 
             // We need a tagged bstr here
             val taggedEncodedIssuerSignedItem = Cbor.encode(Tagged(24, Bstr(encodedIssuerSignedItem)))
-            list.add(taggedEncodedIssuerSignedItem.toByteArray())
+            list.add(taggedEncodedIssuerSignedItem)
         }
         return issuerSignedData
     }
@@ -331,9 +330,9 @@ object MdocUtil {
         dataElements: Map<String, List<String>>,
         documentData: NameSpacedData,
         staticAuthData: StaticAuthData
-    ): Map<String, MutableList<ByteArray>> {
+    ): Map<String, MutableList<ByteString>> {
         val issuerSignedItemMap = calcIssuerSignedItemMap(staticAuthData.digestIdMapping)
-        val issuerSignedData: MutableMap<String, MutableList<ByteArray>> = LinkedHashMap()
+        val issuerSignedData: MutableMap<String, MutableList<ByteString>> = LinkedHashMap()
         for ((nameSpaceName, dataElementsInNamespace) in dataElements) {
             for (dataElementName in dataElementsInNamespace) {
                 if (!documentData.hasDataElement(nameSpaceName, dataElementName)) {
@@ -352,11 +351,11 @@ object MdocUtil {
                 }
                 val encodedIssuerSignedItem =
                     if (hasElementValue(encodedIssuerSignedItemMaybeWithoutValue)) {
-                        encodedIssuerSignedItemMaybeWithoutValue.wrapAsByteStringUnsafe()
+                        encodedIssuerSignedItemMaybeWithoutValue
                     } else {
                         issuerSignedItemSetValue(
-                            encodedIssuerSignedItemMaybeWithoutValue.wrapAsByteStringUnsafe(),
-                            value.wrapAsByteStringUnsafe()
+                            encodedIssuerSignedItemMaybeWithoutValue,
+                            value
                         )
                     }
                 val list = issuerSignedData.getOrPut(nameSpaceName) { ArrayList() }
@@ -364,14 +363,14 @@ object MdocUtil {
                 // We need a tagged bstr here
                 val taggedEncodedIssuerSignedItem =
                     Cbor.encode(Tagged(24, Bstr(encodedIssuerSignedItem)))
-                list.add(taggedEncodedIssuerSignedItem.toByteArray())
+                list.add(taggedEncodedIssuerSignedItem)
             }
         }
         return issuerSignedData
     }
 
-    private fun hasElementValue(encodedIssuerSignedItem: ByteArray): Boolean =
-        Cbor.decode(encodedIssuerSignedItem.wrapAsByteStringUnsafe())["elementValue"] != Simple.NULL
+    private fun hasElementValue(encodedIssuerSignedItem: ByteString): Boolean =
+        Cbor.decode(encodedIssuerSignedItem)["elementValue"] != Simple.NULL
 
     /**
      * Helper function to generate a [DocumentRequest].

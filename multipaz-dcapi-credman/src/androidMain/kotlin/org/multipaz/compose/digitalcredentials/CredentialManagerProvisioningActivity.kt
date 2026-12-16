@@ -13,6 +13,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.multipaz.context.initializeApplication
@@ -110,7 +111,7 @@ abstract class CredentialManagerProvisioningActivity : FragmentActivity() {
                 ?: throw IllegalStateException("No Credential Manager request in intent")
             val callingAppInfo = request.callingAppInfo
             val origin = callingAppInfo.getOrigin(privilegedAllowList)
-                ?: getAppOrigin(callingAppInfo.signingInfoCompat.signingCertificateHistory[0].toByteArray())
+                ?: getAppOrigin(ByteString(callingAppInfo.signingInfoCompat.signingCertificateHistory[0].toByteArray()))
             Logger.i(TAG, "Credential offer from $origin (${callingAppInfo.packageName})")
             val callingRequest = request.callingRequest
             val requestJson = (callingRequest as? CreateDigitalCredentialRequest)?.requestJson

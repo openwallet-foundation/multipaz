@@ -1,6 +1,7 @@
 package org.multipaz.mdoc.response
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.JsonObject
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
@@ -142,7 +143,7 @@ data class OtherDocument(
     )
     suspend fun decompressData(
         maxSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE
-    ): ByteArray = data.zlibInflate(maxSize = maxSize).toByteArray()
+    ): ByteString = data.zlibInflate(maxSize = maxSize)
 
     internal suspend fun parseSdJwtPresentation(
         maxDecompressedSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE

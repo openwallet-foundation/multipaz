@@ -11,7 +11,6 @@ import org.multipaz.nfc.NdefRecord
 import org.multipaz.nfc.Nfc as NfcConst
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
-import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Engagement context in which a `DeviceRetrievalMethod` CBOR structure is encoded or decoded.
@@ -116,7 +115,7 @@ data class BlePeripheralAddress(
      *
      * @return the 7-byte encoded peripheral address.
      */
-    fun toEncoded(): ByteArray = byteArrayOf(
+    fun toEncoded(): ByteString = ByteString(
         address[5],
         address[4],
         address[3],
@@ -150,7 +149,7 @@ data class BlePeripheralAddress(
          * @return the decoded [BlePeripheralAddress].
          * @throws IllegalArgumentException if [encoded] is not 7 bytes or has an invalid address type.
          */
-        fun fromEncoded(encoded: ByteArray): BlePeripheralAddress {
+        fun fromEncoded(encoded: ByteString): BlePeripheralAddress {
             require(encoded.size == 7) {
                 "Encoded BLE peripheral address must be 7 bytes, got ${encoded.size}"
             }
@@ -191,7 +190,7 @@ sealed class MdocConnectionMethod {
      */
     fun toDeviceEngagement(
         engagementType: MdocEngagementType = MdocEngagementType.DEVICE_QR,
-    ): ByteArray = Cbor.encode(encodeDeviceRetrievalMethods(listOf(this), engagementType).single()).toByteArray()
+    ): ByteString = Cbor.encode(encodeDeviceRetrievalMethods(listOf(this), engagementType).single())
 
     /**
      * Bluetooth Low Energy (BLE) connection methods according to ISO/IEC 18013-5 Second Edition clauses 10.1.1–10.1.3.
@@ -552,7 +551,7 @@ sealed class MdocConnectionMethod {
         }
 
         /**
-         * Decodes a single `DeviceRetrievalMethod` CBOR byte array into one or more single-mode
+         * Decodes a single `DeviceRetrievalMethod` CBOR byte string into one or more single-mode
          * [MdocConnectionMethod] instances (or an empty list if the method type/version is unsupported).
          *
          * @param encodedDeviceRetrievalMethod the bytes of `DeviceRetrievalMethod` CBOR.
@@ -561,10 +560,10 @@ sealed class MdocConnectionMethod {
          * @throws IllegalArgumentException if the given CBOR is malformed.
          */
         fun fromDeviceEngagement(
-            encodedDeviceRetrievalMethod: ByteArray,
+            encodedDeviceRetrievalMethod: ByteString,
             senderRole: MdocRole = MdocRole.MDOC,
         ): List<MdocConnectionMethod> =
-            decodeDeviceRetrievalMethods(listOf(Cbor.decode(encodedDeviceRetrievalMethod.wrapAsByteStringUnsafe())), senderRole)
+            decodeDeviceRetrievalMethods(listOf(Cbor.decode(encodedDeviceRetrievalMethod)), senderRole)
 
         /**
          * Encodes a list of single-mode [MdocConnectionMethod] entries into NFC Forum Connection Handover

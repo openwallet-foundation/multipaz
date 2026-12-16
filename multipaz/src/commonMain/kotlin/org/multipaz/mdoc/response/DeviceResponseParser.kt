@@ -34,8 +34,6 @@ import org.multipaz.mdoc.mso.MobileSecurityObjectParser
 import org.multipaz.util.Constants
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.util.Logger
 import kotlin.time.Instant
 import org.multipaz.cbor.buildCborArray
@@ -56,8 +54,8 @@ import org.multipaz.mdoc.zkp.ZkDocument
  */
 @Deprecated(message = "Deprecated, use DeviceResponse instead")
 class DeviceResponseParser(
-    val encodedDeviceResponse: ByteArray,
-    val encodedSessionTranscript: ByteArray
+    val encodedDeviceResponse: ByteString,
+    val encodedSessionTranscript: ByteString
 ) {
     private var eReaderKey: AsymmetricKey? = null
 
@@ -176,7 +174,7 @@ class DeviceResponseParser(
                 false
             }
             val encodedMobileSecurityObject = Cbor.decode(payload).asTagged.asBstr
-            val parsedMso = MobileSecurityObjectParser(encodedMobileSecurityObject.toByteArray()).parse()
+            val parsedMso = MobileSecurityObjectParser(encodedMobileSecurityObject).parse()
 
             builder.apply {
                 setIssuerSignedAuthenticated(issuerSignedAuthenticated)
@@ -199,7 +197,7 @@ class DeviceResponseParser(
                 ("docType in MSO '$msoDocType' does not match docType from Document")
             }
             val nameSpaceNames = parsedMso.valueDigestNamespaces
-            val digestMapping: MutableMap<String, Map<Long, ByteArray>?> = HashMap()
+            val digestMapping: MutableMap<String, Map<Long, ByteString>?> = HashMap()
             for (nameSpaceName in nameSpaceNames) {
                 digestMapping[nameSpaceName] = parsedMso.getDigestIDs(nameSpaceName)
             }
@@ -236,13 +234,13 @@ class DeviceResponseParser(
                             ?: throw IllegalArgumentException(
                                 "No digestID MSO entry for ID $digestId in namespace $nameSpace"
                             )
-                        val digestMatch = expectedDigest.withUnsafeByteArray { it.contentEquals(digest) }
+                        val digestMatch = expectedDigest == digest
                         if (!digestMatch) {
                             Logger.w(TAG, "hash mismatch for data element $nameSpace $elementName")
                         }
                         builder.addIssuerEntry(
                             nameSpace, elementName,
-                            Cbor.encode(elementValue).toByteArray(),
+                            Cbor.encode(elementValue),
                             digestMatch
                         )
                     }
@@ -255,7 +253,7 @@ class DeviceResponseParser(
         private suspend fun parseDeviceSigned(
             deviceSigned: DataItem,
             docType: String,
-            encodedSessionTranscript: ByteArray,
+            encodedSessionTranscript: ByteString,
             parsedMso: MobileSecurityObjectParser.MobileSecurityObject,
             eReaderKey: AsymmetricKey?,
             issuerElementNames: Map<String, Set<String>>,
@@ -267,7 +265,7 @@ class DeviceResponseParser(
             val deviceAuth = deviceSigned["deviceAuth"]
             val deviceAuthentication = buildCborArray {
                 add("DeviceAuthentication")
-                add(RawCbor(encodedSessionTranscript.wrapAsByteStringUnsafe()))
+                add(RawCbor(encodedSessionTranscript))
                 add(docType)
                 add(nameSpacesBytes)
             }
@@ -322,7 +320,7 @@ class DeviceResponseParser(
                 ) {
                     deviceSignedAuthenticated = false
                 } else {
-                    val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript.wrapAsByteStringUnsafe())))
+                    val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript)))
                     val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
                     val info = "EMacKey".encodeToByteString()
                     val ecDeviceKey = deviceKey as? EcPublicKey
@@ -370,18 +368,18 @@ class DeviceResponseParser(
                         continue
                     }
                     val elementValue = innerMap[elementNameDataItem]
-                    builder.addDeviceEntry(nameSpace, elementName, Cbor.encode(elementValue).toByteArray())
+                    builder.addDeviceEntry(nameSpace, elementName, Cbor.encode(elementValue))
                 }
             }
             builder.setDeviceSignedAuthenticated(deviceSignedAuthenticated)
         }
 
         internal suspend fun parse(
-            encodedDeviceResponse: ByteArray?,
-            encodedSessionTranscript: ByteArray,
+            encodedDeviceResponse: ByteString?,
+            encodedSessionTranscript: ByteString,
             eReaderKey: AsymmetricKey?
         ) {
-            val deviceResponse = Cbor.decode(encodedDeviceResponse!!.wrapAsByteStringUnsafe())
+            val deviceResponse = Cbor.decode(encodedDeviceResponse!!)
             version = deviceResponse["version"].asTstr
             require(version.mdocVersionCompareTo("1.0") >= 0) { "Given version '$version' not >= '1.0'" }
             val requireDocRequestIds = version.mdocVersionCompareTo("1.1") >= 0
@@ -606,12 +604,12 @@ class DeviceResponseParser(
         fun getIssuerEntryData(
             namespaceName: String,
             name: String
-        ): ByteArray {
+        ): ByteString {
             val innerMap = issuerData[namespaceName]
                 ?: throw IllegalArgumentException("Namespace not in data")
             val entryData = innerMap[name]
             require(entryData != null) { "Entry not in data" }
-            return entryData.value.toByteArray()
+            return entryData.value
         }
 
         /**
@@ -627,7 +625,7 @@ class DeviceResponseParser(
             namespaceName: String,
             name: String
         ): String = getIssuerEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value.wrapAsByteStringUnsafe()).asTstr
+            Cbor.decode(value).asTstr
         }
 
         /**
@@ -641,8 +639,8 @@ class DeviceResponseParser(
         fun getIssuerEntryByteString(
             namespaceName: String,
             name: String
-        ): ByteArray = getIssuerEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value.wrapAsByteStringUnsafe()).asBstr.toByteArray()
+        ): ByteString = getIssuerEntryData(namespaceName, name).let { value ->
+            Cbor.decode(value).asBstr
         }
 
         /**
@@ -655,7 +653,7 @@ class DeviceResponseParser(
          */
         fun getIssuerEntryBoolean(namespaceName: String, name: String): Boolean =
             getIssuerEntryData(namespaceName, name).let { value ->
-                Cbor.decode(value.wrapAsByteStringUnsafe()).asBoolean
+                Cbor.decode(value).asBoolean
             }
 
         /**
@@ -668,7 +666,7 @@ class DeviceResponseParser(
          */
         fun getIssuerEntryNumber(namespaceName: String, name: String): Long =
             getIssuerEntryData(namespaceName, name).let { value ->
-                Cbor.decode(value.wrapAsByteStringUnsafe()).asNumber
+                Cbor.decode(value).asNumber
             }
 
         /**
@@ -683,7 +681,7 @@ class DeviceResponseParser(
             namespaceName: String,
             name: String
         ): Instant = getIssuerEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value.wrapAsByteStringUnsafe()).asDateTimeString
+            Cbor.decode(value).asDateTimeString
         }
 
         /**
@@ -719,10 +717,10 @@ class DeviceResponseParser(
         fun getDeviceEntryData(
             namespaceName: String,
             name: String
-        ): ByteArray {
+        ): ByteString {
             val innerMap = deviceData[namespaceName]
                 ?: throw IllegalArgumentException("Namespace not in data")
-            return innerMap[name]?.value?.toByteArray()
+            return innerMap[name]?.value
                 ?: throw IllegalArgumentException("Entry not in data")
         }
 
@@ -738,7 +736,7 @@ class DeviceResponseParser(
             namespaceName: String,
             name: String
         ): String = getDeviceEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value.wrapAsByteStringUnsafe()).asTstr
+            Cbor.decode(value).asTstr
         }
 
         /**
@@ -752,8 +750,8 @@ class DeviceResponseParser(
         fun getDeviceEntryByteString(
             namespaceName: String,
             name: String
-        ): ByteArray = getDeviceEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value.wrapAsByteStringUnsafe()).asBstr.toByteArray()
+        ): ByteString = getDeviceEntryData(namespaceName, name).let { value ->
+            Cbor.decode(value).asBstr
         }
 
         /**
@@ -768,7 +766,7 @@ class DeviceResponseParser(
             namespaceName: String,
             name: String
         ): Boolean = getDeviceEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value.wrapAsByteStringUnsafe()).asBoolean
+            Cbor.decode(value).asBoolean
         }
 
         /**
@@ -781,7 +779,7 @@ class DeviceResponseParser(
          */
         fun getDeviceEntryNumber(namespaceName: String, name: String): Long =
             getDeviceEntryData(namespaceName, name).let { value ->
-                Cbor.decode(value.wrapAsByteStringUnsafe()).asNumber
+                Cbor.decode(value).asNumber
             }
 
         /**
@@ -797,7 +795,7 @@ class DeviceResponseParser(
             name: String
         ): Instant =
             getDeviceEntryData(namespaceName, name).let { value ->
-                Cbor.decode(value.wrapAsByteStringUnsafe()).asDateTimeString
+                Cbor.decode(value).asDateTimeString
             }
 
         internal class Builder(docType: String) {
@@ -806,7 +804,7 @@ class DeviceResponseParser(
             }
 
             fun addIssuerEntry(
-                namespaceName: String, name: String, value: ByteArray,
+                namespaceName: String, name: String, value: ByteString,
                 digestMatch: Boolean
             ) = apply {
                 var innerMap = result.issuerData[namespaceName]
@@ -815,7 +813,7 @@ class DeviceResponseParser(
                     result.issuerData[namespaceName] = innerMap
                 }
                 innerMap[name] = EntryData(
-                    value.wrapAsByteStringUnsafe(),
+                    value,
                     digestMatch
                 )
                 if (!digestMatch) {
@@ -827,13 +825,13 @@ class DeviceResponseParser(
                 result.issuerCertificateChain = certificateChain
             }
 
-            fun addDeviceEntry(namespaceName: String, name: String, value: ByteArray) = apply {
+            fun addDeviceEntry(namespaceName: String, name: String, value: ByteString) = apply {
                 var innerMap = result.deviceData[namespaceName]
                 if (innerMap == null) {
                     innerMap = LinkedHashMap()
                     result.deviceData[namespaceName] = innerMap
                 }
-                innerMap[name] = EntryData(value.wrapAsByteStringUnsafe(), true)
+                innerMap[name] = EntryData(value, true)
             }
 
             fun setDeviceSignedAuthenticated(deviceSignedAuthenticated: Boolean) = apply {

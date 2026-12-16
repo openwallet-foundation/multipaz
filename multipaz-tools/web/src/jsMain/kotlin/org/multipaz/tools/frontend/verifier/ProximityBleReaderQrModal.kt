@@ -14,6 +14,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
@@ -328,7 +329,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                 consumedThisSession = true
                 sessionConsumedRef.current = true
 
-                val encodedDeBytes = ByteString(SessionEncryption.getDeviceEngagementBytes(initialSessionMessage))
+                val encodedDeBytes = SessionEncryption.getDeviceEngagementBytes(initialSessionMessage)
                 val deviceEngagement = DeviceEngagement.fromDataItem(
                     dataItem = Cbor.decode(encodedDeBytes),
                     engagementType = MdocEngagementType.READER_QR,
@@ -339,7 +340,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                 }
 
                 phase = ProximityBlePhase.SENDING_REQUEST
-                val handover = ReaderEngagement.computeHandover(session.encodedReaderEngagement.toByteArray())
+                val handover = ReaderEngagement.computeHandover(session.encodedReaderEngagement)
                 val encodedEReaderKey = Cbor.encode(session.eReaderKey.publicKey.toCoseKey().toDataItem())
                 val sessionTranscript = buildCborArray {
                     add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedDeBytes)))
@@ -363,7 +364,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                     role = MdocRole.MDOC_READER,
                     eSelfKey = session.eReaderKey,
                     remotePublicKey = deviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = encodedTranscript.toByteArray(),
+                    encodedSessionTranscript = encodedTranscript,
                 ).apply {
                     // ISO/IEC 18013-5 Second Edition Reader QR already conveyed EReaderKey in ReaderEngagement.
                     setSendSessionEstablishment(false)
@@ -371,7 +372,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                 sessionEncryption = se
 
                 val encryptedReq = se.encryptMessage(
-                    messagePlaintext = encodedDevReq.toByteArray(),
+                    messagePlaintext = encodedDevReq,
                     statusCode = null,
                 )
                 transport.sendMessage(encryptedReq)
@@ -421,7 +422,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
 
                 // Best-effort transport-specific BLE termination (0x02 on State characteristic).
                 try {
-                    transport.sendMessage(byteArrayOf())
+                    transport.sendMessage(ByteString())
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Error) {
@@ -469,7 +470,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                     return@launch
                 }
 
-                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(ByteString(decryptedRespBytes)))
+                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(decryptedRespBytes))
                 val evaluated = evaluateDeviceResponseVerification(
                     devResp = decodedDevResp,
                     sessionTranscript = sessionTranscript,
@@ -503,7 +504,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                         hasZkVerifyFailure = evaluated.hasZkVerifyFailure,
                         transportError = "",
                         rawRequestHex = rawRequestHex,
-                        rawResponseHex = ByteString(decryptedRespBytes).toHex(),
+                        rawResponseHex = decryptedRespBytes.toHex(),
                         rawSessionTranscriptHex = rawTranscriptHex,
                         rawEncryptionInfoHex = "",
                         rawW3cJson = "",

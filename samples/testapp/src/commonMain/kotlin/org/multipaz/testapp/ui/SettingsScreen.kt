@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import multipazproject.samples.testapp.generated.resources.Res
 import org.multipaz.compose.branding.Branding
 import org.multipaz.crypto.EcCurve
@@ -582,7 +583,7 @@ fun SettingsScreen(
             ) {
                 Button(onClick = {
                     coroutineScope.launch {
-                        val appIconBitmap = decodeImage(Res.readBytes("drawable/multipaz-logo-lime-green.png"))
+                        val appIconBitmap = decodeImage(ByteString(Res.readBytes("drawable/multipaz-logo-lime-green.png")))
                         Branding.setCurrent(object : Branding {
                             override val appName: String?
                                 get() = "Multipaz Test App (Lime Green Edition)"
@@ -602,7 +603,7 @@ fun SettingsScreen(
                             override fun AvatarIcon(
                                 size: Dp,
                                 name: String,
-                                additionalData: ByteArray?,
+                                additionalData: ByteString?,
                                 modifier: Modifier
                             ) = Branding.Default.AvatarIcon(size, name, additionalData, modifier)
                         })

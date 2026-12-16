@@ -775,14 +775,14 @@ class MobileResponsiveUiTest {
                                         val transcript = buildCborArray {
                                             add(Tagged(Tagged.ENCODED_CBOR, Bstr(devEngBytes)))
                                             add(Cbor.decode(re.eReaderKeyBytes!!))
-                                            add(ReaderEngagement.computeHandover(reBytes.toByteArray()))
+                                            add(ReaderEngagement.computeHandover(reBytes))
                                         }
                                         walletTranscript = transcript
                                         walletSe = SessionEncryption(
                                             role = MdocRole.MDOC,
                                             eSelfKey = eDevKey,
                                             remotePublicKey = requireNotNull(re.eReaderKey),
-                                            encodedSessionTranscript = Cbor.encode(transcript).toByteArray(),
+                                            encodedSessionTranscript = Cbor.encode(transcript),
                                         )
                                         val step1Msg = Cbor.encode(
                                             buildCborMap {
@@ -805,7 +805,7 @@ class MobileResponsiveUiTest {
                                 val obj = Json.parseToJsonElement(requireNotNull(bodyStr)).jsonObject
                                 val stepNum = obj["step"]!!.jsonPrimitive.content.toInt()
                                 if (stepNum == 1) {
-                                    val payload = obj["payloadBase64Url"]!!.jsonPrimitive.content.fromBase64Url().toByteArray()
+                                    val payload = obj["payloadBase64Url"]!!.jsonPrimitive.content.fromBase64Url()
                                     val (decryptedReq, _) = walletSe!!.decryptMessage(payload)
                                     assertNotNull(decryptedReq)
                                     val presented = MdocDocument.fromPresentment(
@@ -827,11 +827,9 @@ class MobileResponsiveUiTest {
                                     ) {
                                         addDocument(presented)
                                     }
-                                    walletEncryptedStep2B64 = ByteString(
-                                        walletSe!!.encryptMessage(
-                                            messagePlaintext = Cbor.encode(devResp.toDataItem()).toByteArray(),
-                                            statusCode = null,
-                                        )
+                                    walletEncryptedStep2B64 = walletSe!!.encryptMessage(
+                                        messagePlaintext = Cbor.encode(devResp.toDataItem()),
+                                        statusCode = null,
                                     ).toBase64Url()
                                 }
                                 resolve(makeResponse(null, 204))

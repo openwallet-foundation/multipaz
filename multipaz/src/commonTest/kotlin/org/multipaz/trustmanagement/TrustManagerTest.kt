@@ -424,9 +424,7 @@ class TrustManagerTest {
             elboniaIacaKey = elboniaIacaKey,
             atlantisIaca = atlantisIaca,
             atlantisIacaKey = atlantisIacaKey,
-            encodedSignedVical = ByteString(
-                signedVical.generate(AsymmetricKey.anonymous(vicalKey))
-            ),
+            encodedSignedVical = signedVical.generate(AsymmetricKey.anonymous(vicalKey)),
             elboniaDs = elboniaDs,
             elboniaDsKey = elboniaDsKey,
         )
@@ -512,9 +510,7 @@ class TrustManagerTest {
             breweryReaderKey = breweryReaderKey,
             plumberReaderRootCert = plumberReaderRootCert,
             plumberReaderRootKey = plumberReaderRootKey,
-            encodedSignedRical = ByteString(
-                signedRical.generate(AsymmetricKey.anonymous(ricalKey))
-            ),
+            encodedSignedRical = signedRical.generate(AsymmetricKey.anonymous(ricalKey)),
         )
     }
 
@@ -1078,12 +1074,10 @@ class TrustManagerTest {
             assertEquals(0, it.trustPoints.size)
         }
 
-        val encodedSignedVical = ByteString(
-            signedVical.generate(
-                signingKey = AsymmetricKey.X509CertifiedExplicit(
-                    certChain = X509CertChain(certificates = listOf(vicalCert)),
-                    privateKey = vicalKey
-                )
+        val encodedSignedVical = signedVical.generate(
+            signingKey = AsymmetricKey.X509CertifiedExplicit(
+                certChain = X509CertChain(certificates = listOf(vicalCert)),
+                privateKey = vicalKey
             )
         )
 
@@ -1111,7 +1105,7 @@ class TrustManagerTest {
         val testRical = createTestRical()
 
         val trustManager = RicalTrustManager(
-            signedRical = SignedRical.parse(encodedSignedRical = testRical.encodedSignedRical.toByteArray())
+            signedRical = SignedRical.parse(encodedSignedRical = testRical.encodedSignedRical)
         )
 
         // Happy flow
@@ -2079,10 +2073,10 @@ class TrustManagerTest {
             extensions = emptyMap(),
         )
         val signedVical = SignedVical(vical, X509CertChain(listOf(vicalCert)))
-        val encodedSignedVical = ByteString(
-            signedVical.generate(AsymmetricKey.anonymous(vicalKey, vicalKey.curve.defaultSigningAlgorithm))
+        val encodedSignedVical = signedVical.generate(
+            AsymmetricKey.anonymous(vicalKey, vicalKey.curve.defaultSigningAlgorithm)
         )
-        val parsedVical = SignedVical.parse(encodedSignedVical.toByteArray())
+        val parsedVical = SignedVical.parse(encodedSignedVical)
         val vicalTrustManager = VicalTrustManager(parsedVical)
 
         // Direct VicalTrustManager: trusted before and at notAfter, untrusted after notAfter
@@ -2166,10 +2160,10 @@ class TrustManagerTest {
             extensions = emptyMap(),
         )
         val signedRical = SignedRical(rical, X509CertChain(listOf(ricalCert)))
-        val encodedSignedRical = ByteString(
-            signedRical.generate(AsymmetricKey.anonymous(ricalKey, ricalKey.curve.defaultSigningAlgorithm))
+        val encodedSignedRical = signedRical.generate(
+            AsymmetricKey.anonymous(ricalKey, ricalKey.curve.defaultSigningAlgorithm)
         )
-        val parsedRical = SignedRical.parse(encodedSignedRical.toByteArray())
+        val parsedRical = SignedRical.parse(encodedSignedRical)
         val ricalTrustManager = RicalTrustManager(parsedRical)
 
         assertTrue(ricalTrustManager.verify(listOf(readerCert), atTime = now).isTrusted)
@@ -2347,7 +2341,7 @@ class TrustManagerTest {
         val storage = EphemeralStorage()
         val trustManager = TrustManager(storage)
         val testIaca = createTestIaca()
-        val parsedVical = SignedVical.parse(testIaca.encodedSignedVical.toByteArray())
+        val parsedVical = SignedVical.parse(testIaca.encodedSignedVical)
 
         // VicalTrustManager rejects verification when atTime < vical.date
         val vicalTm = VicalTrustManager(parsedVical)

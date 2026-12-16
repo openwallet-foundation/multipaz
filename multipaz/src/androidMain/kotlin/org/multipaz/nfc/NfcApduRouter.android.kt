@@ -4,9 +4,9 @@ import android.nfc.cardemulation.HostApduService
 import android.os.Bundle
 import android.os.Looper
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.context.initializeApplication
 import org.multipaz.util.Logger
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.concurrent.Volatile
 
 private const val TAG = "NfcApduRouterBase"
@@ -61,17 +61,18 @@ actual abstract class NfcApduRouterBase private constructor(
     final override fun processCommandApdu(encodedCommandApdu: ByteArray?, extras: Bundle?): ByteArray? {
         if (encodedCommandApdu == null) return null
         activeSessionIsPlatformHostApdu = true
-        Logger.dHex(TAG, "Handling Command APDU", encodedCommandApdu.wrapAsByteStringUnsafe())
+        val encodedCommandApduBs = ByteString(encodedCommandApdu)
+        Logger.dHex(TAG, "Handling Command APDU", encodedCommandApduBs)
         // With Extended APDUs it's possible we get a partial APDU so gracefully handle if decoding
         // fails. Simply log and discard, we'll likely get hit with an onDeactivated call soon anyway.
         val commandApdu = try {
-            CommandApdu.decode(encodedCommandApdu)
+            CommandApdu.decode(encodedCommandApduBs)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Logger.w(TAG, "Error decoding APDU", e)
             return null
         }
-        return processCommandApdu(commandApdu)?.encode()
+        return processCommandApdu(commandApdu)?.encode()?.toByteArray()
     }
 
     actual abstract fun deactivate(reason: NfcDeactivationReason)
@@ -87,7 +88,7 @@ actual abstract class NfcApduRouterBase private constructor(
 
     actual open fun sendResponseApdu(responseApdu: ResponseApdu) {
         if (activeSessionIsPlatformHostApdu || !NfcApduRouter.forwardResponseApduIfHandled(responseApdu)) {
-            sendResponseApdu(responseApdu.encode())
+            sendResponseApdu(responseApdu.encode().toByteArray())
         }
     }
 }

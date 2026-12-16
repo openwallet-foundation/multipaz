@@ -125,13 +125,13 @@ class TrustManager(
                     }
                     is TrustEntryVical -> {
                         val signedVical = SignedVical.parse(
-                            encodedSignedVical = localEntry.entry.encodedSignedVical.toByteArray()
+                            encodedSignedVical = localEntry.entry.encodedSignedVical
                         )
                         loadedVicalTrustManagers[key] = VicalTrustManager(signedVical)
                     }
                     is TrustEntryRical -> {
                         val signedRical = SignedRical.parse(
-                            encodedSignedRical = localEntry.entry.encodedSignedRical.toByteArray()
+                            encodedSignedRical = localEntry.entry.encodedSignedRical
                         )
                         loadedRicalTrustManagers[key] = RicalTrustManager(signedRical)
                     }
@@ -259,7 +259,7 @@ class TrustManager(
     ): TrustEntryVical {
         ensureInitialized()
         val signedVical = SignedVical.parse(
-            encodedSignedVical = encodedSignedVical.toByteArray()
+            encodedSignedVical = encodedSignedVical
         )
         val key = storageTable.insert(
             key = null,
@@ -303,7 +303,7 @@ class TrustManager(
     ): TrustEntryRical {
         ensureInitialized()
         val signedRical = SignedRical.parse(
-            encodedSignedRical = encodedSignedRical.toByteArray()
+            encodedSignedRical = encodedSignedRical
         )
         val key = storageTable.insert(
             key = null,
@@ -471,7 +471,7 @@ class TrustManager(
     ): TrustEntryVical {
         ensureInitialized()
         val signedVical = SignedVical.parse(
-            encodedSignedVical = encodedSignedVical.toByteArray()
+            encodedSignedVical = encodedSignedVical
         )
 
         val localEntry = stateLock.withLock {
@@ -521,7 +521,7 @@ class TrustManager(
     ): TrustEntryRical {
         ensureInitialized()
         val signedRical = SignedRical.parse(
-            encodedSignedRical = encodedSignedRical.toByteArray()
+            encodedSignedRical = encodedSignedRical
         )
 
         val localEntry = stateLock.withLock {

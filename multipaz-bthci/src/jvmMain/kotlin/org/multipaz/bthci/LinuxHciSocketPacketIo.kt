@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.Logger
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -512,7 +513,7 @@ class LinuxHciSocketPacketIo(
     }
 
     @Throws(IOException::class, CancellationException::class)
-    override suspend fun readPacket(): ByteArray? = readMutex.withLock {
+    override suspend fun readPacket(): ByteString? = readMutex.withLock {
         withContext(Dispatchers.IO) {
             val libc = LibcHolder.INSTANCE
             val pollFds = ByteArray(16)
@@ -580,7 +581,7 @@ class LinuxHciSocketPacketIo(
                         if (bytesRead <= 0) {
                             return@withContext null
                         }
-                        return@withContext readScratchBuf.copyOfRange(0, bytesRead)
+                        return@withContext ByteString(readScratchBuf, 0, bytesRead)
                     }
                 }
                 null
@@ -591,7 +592,7 @@ class LinuxHciSocketPacketIo(
     }
 
     @Throws(IOException::class, CancellationException::class)
-    override suspend fun writePacket(packet: ByteArray) {
+    override suspend fun writePacket(packet: ByteString) {
         writeMutex.withLock {
             withContext(Dispatchers.IO) {
                 val fd = synchronized(closeLock) {
@@ -606,12 +607,13 @@ class LinuxHciSocketPacketIo(
                 }
                 try {
                     val libc = LibcHolder.INSTANCE
+                    val packetBytes = packet.toByteArray()
                     while (true) {
                         try {
-                            val written = libc.write(fd, packet, NativeLong(packet.size.toLong())).toInt()
-                            if (written != packet.size) {
+                            val written = libc.write(fd, packetBytes, NativeLong(packetBytes.size.toLong())).toInt()
+                            if (written != packetBytes.size) {
                                 throw IOException(
-                                    "Short write on hci$hciDeviceIndex: wrote $written of ${packet.size} bytes"
+                                    "Short write on hci$hciDeviceIndex: wrote $written of ${packetBytes.size} bytes"
                                 )
                             }
                             break

@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -142,7 +143,7 @@ abstract class CredentialManagerPresentmentActivity: FragmentActivity() {
             val callingAppInfo = credentialRequest.callingAppInfo
             val callingPackageName = callingAppInfo.packageName
             val origin = callingAppInfo.getOrigin(settings.privilegedAllowList)
-                ?: getAppOrigin(callingAppInfo.signingInfoCompat.signingCertificateHistory[0].toByteArray())
+                ?: getAppOrigin(ByteString(callingAppInfo.signingInfoCompat.signingCertificateHistory[0].toByteArray()))
             val option = credentialRequest.credentialOptions[0] as GetDigitalCredentialOption
             val json = Json.parseToJsonElementBounded(option.requestJson).jsonObject
             Logger.dJson(TAG, "Request Json", json)

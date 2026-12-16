@@ -63,7 +63,7 @@ class CustomUiFaceMatcher : FaceMatcher {
     override fun createSession(referencePortrait: ByteString): FaceMatcherSession {
         require(referencePortrait.size > 0) { "Reference portrait must not be empty" }
         val bitmap = try {
-            decodeImage(referencePortrait.toByteArray())
+            decodeImage(referencePortrait)
         } catch (e: Throwable) {
             throw IllegalArgumentException("Failed to decode reference portrait", e)
         }
@@ -274,13 +274,13 @@ class CustomUiFaceMatcherActivity : FragmentActivity() {
                             val defaultPortrait = remember { FaceTestData.allPortraits.first().data }
                             var portraitBytes by remember { mutableStateOf(defaultPortrait) }
                             var portraitBitmap by remember {
-                                mutableStateOf(decodeImage(defaultPortrait.toByteArray()))
+                                mutableStateOf(decodeImage(defaultPortrait))
                             }
                             LaunchedEffect(session) {
                                 val stored = getFaceMatcherReferencePortrait()
                                 if (stored != null && stored.size > 0) {
                                     try {
-                                        portraitBitmap = decodeImage(stored.toByteArray())
+                                        portraitBitmap = decodeImage(stored)
                                         portraitBytes = stored
                                     } catch (_: Throwable) {
                                     }

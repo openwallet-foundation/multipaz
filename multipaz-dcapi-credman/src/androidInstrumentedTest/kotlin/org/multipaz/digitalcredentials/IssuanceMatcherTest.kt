@@ -1,5 +1,6 @@
 package org.multipaz.digitalcredentials
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.buildCborMap
@@ -32,7 +33,7 @@ class IssuanceMatcherTest {
     private val creationOptions = buildCredmanCreationOptions(
         title = "Multipaz",
         subtitle = "Save to Multipaz",
-        icon = byteArrayOf(1, 2, 3, 4),
+        icon = ByteString(1, 2, 3, 4),
         protocols = setOf("openid4vci-v1"),
     )
 
@@ -61,7 +62,7 @@ class IssuanceMatcherTest {
         val multiProtocolOptions = buildCredmanCreationOptions(
             title = "Multipaz",
             subtitle = "Save to Multipaz",
-            icon = byteArrayOf(1, 2, 3, 4),
+            icon = ByteString(1, 2, 3, 4),
             protocols = setOf("openid4vci-v1", "openid4vci"),
         )
         assertEquals(
@@ -86,7 +87,7 @@ class IssuanceMatcherTest {
         val emptyProtocolOptions = buildCredmanCreationOptions(
             title = "Multipaz",
             subtitle = "Save to Multipaz",
-            icon = byteArrayOf(1, 2, 3, 4),
+            icon = ByteString(1, 2, 3, 4),
             protocols = emptySet(),
         )
         assertEquals(

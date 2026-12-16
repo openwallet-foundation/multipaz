@@ -150,9 +150,9 @@ class AnnexARelayServerTest {
                     taggedItem = Bstr(Cbor.encode(deviceEngagement.toDataItem()))
                 )
                 val deviceEngagementMessage = SessionEncryption.encodeDeviceEngagementMessage(
-                    Cbor.encode(deviceEngagement.toDataItem()).toByteArray()
-                )
-                val handover = ReaderEngagement.computeHandover(encodedPart.toByteArray())
+                    Cbor.encode(deviceEngagement.toDataItem())
+                ).toByteArray()
+                val handover = ReaderEngagement.computeHandover(encodedPart)
                 val sessionTranscript = buildCborArray {
                     add(deviceEngagementBytesDataItem)
                     add(Cbor.decode(walletParsedEngagement.eDeviceKeyBytes))
@@ -162,7 +162,7 @@ class AnnexARelayServerTest {
                     role = MdocRole.MDOC,
                     eSelfKey = eDeviceKey,
                     remotePublicKey = walletParsedEngagement.eDeviceKey,
-                    encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+                    encodedSessionTranscript = Cbor.encode(sessionTranscript),
                 )
 
                 val step1Resp = client.post(endpointPath) {
@@ -171,10 +171,10 @@ class AnnexARelayServerTest {
                 }
                 assertEquals(HttpStatusCode.OK, step1Resp.status)
 
-                val (decryptedReqBytes, reqStatus) = walletSessionEncryption.decryptMessage(step1Resp.bodyAsBytes())
+                val (decryptedReqBytes, reqStatus) = walletSessionEncryption.decryptMessage(ByteString(step1Resp.bodyAsBytes()))
                 assertEquals(null, reqStatus)
                 assertNotNull(decryptedReqBytes)
-                val parsedReq = DeviceRequest.fromDataItem(Cbor.decode(ByteString(decryptedReqBytes)))
+                val parsedReq = DeviceRequest.fromDataItem(Cbor.decode(decryptedReqBytes))
                 parsedReq.verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = clock.now())
                 assertEquals("org.iso.18013.5.1.mDL", parsedReq.docRequests.single().docType)
 
@@ -183,15 +183,15 @@ class AnnexARelayServerTest {
                     status = DeviceResponse.STATUS_OK,
                 ) {}
                 val encryptedDevResp = walletSessionEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(devResp.toDataItem()).toByteArray(),
+                    messagePlaintext = Cbor.encode(devResp.toDataItem()),
                     statusCode = null,
                 )
                 val step2Resp = client.post(endpointPath) {
                     header(HttpHeaders.ContentType, "application/cbor")
-                    setBody(encryptedDevResp)
+                    setBody(encryptedDevResp.toByteArray())
                 }
                 assertEquals(HttpStatusCode.OK, step2Resp.status)
-                val (termData, termStatus) = walletSessionEncryption.decryptMessage(step2Resp.bodyAsBytes())
+                val (termData, termStatus) = walletSessionEncryption.decryptMessage(ByteString(step2Resp.bodyAsBytes()))
                 assertEquals(null, termData)
                 assertEquals(Constants.SESSION_DATA_STATUS_SESSION_TERMINATION, termStatus)
             }
@@ -204,18 +204,18 @@ class AnnexARelayServerTest {
             val poll1Msg = Json.decodeFromString(AnnexAWalletMessageResponse.serializer(), poll1Resp.bodyAsText())
             assertEquals(1, poll1Msg.step)
 
-            val devEngagementBytes = SessionEncryption.getDeviceEngagementBytes(poll1Msg.payloadBase64Url.fromBase64Url().toByteArray())
-            val decodedDevEngagement = DeviceEngagement.fromDataItem(Cbor.decode(ByteString(devEngagementBytes)))
+            val devEngagementBytes = SessionEncryption.getDeviceEngagementBytes(poll1Msg.payloadBase64Url.fromBase64Url())
+            val decodedDevEngagement = DeviceEngagement.fromDataItem(Cbor.decode(devEngagementBytes))
             val browserTranscript = buildCborArray {
-                add(Tagged(Tagged.ENCODED_CBOR, Bstr(ByteString(devEngagementBytes))))
+                add(Tagged(Tagged.ENCODED_CBOR, Bstr(devEngagementBytes)))
                 add(Cbor.decode(readerEngagement.eReaderKeyBytes!!))
-                add(ReaderEngagement.computeHandover(encodedReaderEngagement.toByteArray()))
+                add(ReaderEngagement.computeHandover(encodedReaderEngagement))
             }
             val browserSessionEncryption = SessionEncryption(
                 role = MdocRole.MDOC_READER,
                 eSelfKey = eReaderKey,
                 remotePublicKey = decodedDevEngagement.eDeviceKey,
-                encodedSessionTranscript = Cbor.encode(browserTranscript).toByteArray(),
+                encodedSessionTranscript = Cbor.encode(browserTranscript),
             ).apply {
                 setSendSessionEstablishment(false)
             }
@@ -239,7 +239,7 @@ class AnnexARelayServerTest {
                 addReaderAuthAll(readerAuthKey)
             }
             val encryptedReq = browserSessionEncryption.encryptMessage(
-                messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+                messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
                 statusCode = null,
             )
             val reply1Resp = client.post("/api/annex-a/sessions/${session.sessionId}/reply") {
@@ -248,7 +248,7 @@ class AnnexARelayServerTest {
                 setBody(
                     Json.encodeToString(
                         AnnexAReplyRequest.serializer(),
-                        AnnexAReplyRequest(step = 1, payloadBase64Url = ByteString(encryptedReq).toBase64Url())
+                        AnnexAReplyRequest(step = 1, payloadBase64Url = encryptedReq.toBase64Url())
                     )
                 )
             }
@@ -262,11 +262,11 @@ class AnnexARelayServerTest {
             assertEquals(2, poll2Msg.step)
 
             val (decryptedRespBytes, respStatus) = browserSessionEncryption.decryptMessage(
-                poll2Msg.payloadBase64Url.fromBase64Url().toByteArray()
+                poll2Msg.payloadBase64Url.fromBase64Url()
             )
             assertEquals(null, respStatus)
             assertNotNull(decryptedRespBytes)
-            val parsedDevResp = DeviceResponse.fromDataItem(Cbor.decode(ByteString(decryptedRespBytes)))
+            val parsedDevResp = DeviceResponse.fromDataItem(Cbor.decode(decryptedRespBytes))
             parsedDevResp.verify(sessionTranscript = browserTranscript, deviceRequest = deviceRequest, atTime = clock.now())
             assertEquals(DeviceResponse.STATUS_OK, parsedDevResp.status)
 
@@ -280,7 +280,7 @@ class AnnexARelayServerTest {
                 setBody(
                     Json.encodeToString(
                         AnnexAReplyRequest.serializer(),
-                        AnnexAReplyRequest(step = 2, payloadBase64Url = ByteString(termMsg).toBase64Url())
+                        AnnexAReplyRequest(step = 2, payloadBase64Url = termMsg.toBase64Url())
                     )
                 )
             }

@@ -18,6 +18,8 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DiagnosticOption
@@ -612,7 +614,7 @@ class BleHciTransportTest {
 
         inner class Endpoint(val name: String) : HciPacketIo {
             lateinit var peer: Endpoint
-            val rxQueue = Channel<ByteArray>(Channel.UNLIMITED)
+            val rxQueue = Channel<ByteString>(Channel.UNLIMITED)
 
             @Volatile
             var randomAddr = ByteArray(6)
@@ -640,16 +642,17 @@ class BleHciTransportTest {
             private var aclReassemblyBuf = HciByteBuffer()
             private val pendingAclFragments = mutableListOf<ByteArray>()
 
-            override suspend fun readPacket(): ByteArray? {
+            override suspend fun readPacket(): ByteString? {
                 if (closed) return null
                 return rxQueue.receiveCatching().getOrNull()
             }
 
-            override suspend fun writePacket(packet: ByteArray) {
+            override suspend fun writePacket(packet: ByteString) {
                 if (closed || packet.isEmpty()) return
+                val packetBytes = packet.toByteArray()
                 when (packet[0]) {
-                    BleHciConstants.HCI_COMMAND_PKT -> handleCommand(packet)
-                    BleHciConstants.HCI_ACL_DATA_PKT -> handleAcl(packet)
+                    BleHciConstants.HCI_COMMAND_PKT -> handleCommand(packetBytes)
+                    BleHciConstants.HCI_ACL_DATA_PKT -> handleAcl(packetBytes)
                 }
             }
 
@@ -669,7 +672,7 @@ class BleHciTransportTest {
 
             private fun sendEvent(eventCode: Int, params: ByteArray) {
                 if (closed) return
-                rxQueue.trySend(buildEventPacket(eventCode, params))
+                rxQueue.trySend(ByteString(buildEventPacket(eventCode, params)))
             }
 
             private fun sendCommandComplete(opcode: Int, returnParams: ByteArray = byteArrayOf(0x00)) {
@@ -722,7 +725,7 @@ class BleHciTransportTest {
                         "${scanner.name} receives HCI_LE_Advertising_Report (subevent=0x02) from $name.",
                         evPkt
                     )
-                    scanner.rxQueue.trySend(evPkt)
+                    scanner.rxQueue.trySend(ByteString(evPkt))
                 }
             }
 
@@ -754,7 +757,7 @@ class BleHciTransportTest {
                     }
                     transcript?.appendHciEvent(name, comment, evPkt)
                 }
-                rxQueue.trySend(evPkt)
+                rxQueue.trySend(ByteString(evPkt))
             }
 
             private fun deliverSynthesizedL2capPduToSelf(cid: Int, pdu: ByteArray) {
@@ -767,7 +770,7 @@ class BleHciTransportTest {
                 putU16le(pkt, 5, pdu.size)
                 putU16le(pkt, 7, cid)
                 pdu.copyInto(pkt, destinationOffset = 9)
-                rxQueue.trySend(pkt)
+                rxQueue.trySend(ByteString(pkt))
             }
 
             private fun handleCommand(packet: ByteArray) {
@@ -853,7 +856,7 @@ class BleHciTransportTest {
                                 "ERROR: ${peer.name} receives HCI_Disconnection_Complete (0x05, status=0x00, handle=0x0040, reason=0x${disconnectReason.toString(16)} Connection Failed to be Established).",
                                 evPkt
                             )
-                            peer.rxQueue.trySend(evPkt)
+                            peer.rxQueue.trySend(ByteString(evPkt))
                         } else {
                             busStateLock.withLock {
                                 advEnabled = enabled
@@ -1078,7 +1081,7 @@ class BleHciTransportTest {
                                         "ERROR: ${peer.name} receives HCI_Disconnection_Complete (0x05, status=0x00, handle=0x0040, reason=0x3e Connection Failed to be Established).",
                                         evPkt
                                     )
-                                    peer.rxQueue.trySend(evPkt)
+                                    peer.rxQueue.trySend(ByteString(evPkt))
                                     return
                                 }
                                 serviceDiscoveryAttemptCount++
@@ -1180,7 +1183,7 @@ class BleHciTransportTest {
                     }
 
                     for (frag in pendingAclFragments) {
-                        peer.rxQueue.trySend(frag)
+                        peer.rxQueue.trySend(ByteString(frag))
                     }
                     pendingAclFragments.clear()
                 }
@@ -1207,7 +1210,7 @@ class BleHciTransportTest {
 
     private fun createCentralManager(
         io: HciPacketIo,
-        randomAddress: ByteArray? = null,
+        randomAddress: ByteString? = null,
         gapDeviceName: String = "Multipaz",
         scanRestartTimeout: Duration = 3.seconds,
     ): MdocTransportFactory =
@@ -1228,7 +1231,7 @@ class BleHciTransportTest {
 
     private fun createPeripheralManager(
         io: HciPacketIo,
-        randomAddress: ByteArray? = null
+        randomAddress: ByteString? = null
     ): MdocTransportFactory =
         BtHciMdocTransportFactory(
             randomAddress = randomAddress,
@@ -1332,25 +1335,25 @@ class BleHciTransportTest {
                 assertEquals(MdocTransport.State.CONNECTED, readerTransport.state.value)
 
                 // Send multi-chunk SessionEstablishment message (2,500 bytes > 512-byte GATT chunk limit)
-                val requestMsg = Random(42).nextBytes(2500)
-                val responseMsg = Random(43).nextBytes(3200)
+                val requestMsg = ByteString(Random(42).nextBytes(2500))
+                val responseMsg = ByteString(Random(43).nextBytes(3200))
 
                 coroutineScope {
                     val recvJob = async { readerTransport.waitForMessage() }
                     mdocTransport.sendMessage(requestMsg)
-                    assertContentEquals(requestMsg, recvJob.await())
+                    assertEquals(requestMsg, recvJob.await())
                 }
 
                 coroutineScope {
                     val recvJob = async { mdocTransport.waitForMessage() }
                     readerTransport.sendMessage(responseMsg)
-                    assertContentEquals(responseMsg, recvJob.await())
+                    assertEquals(responseMsg, recvJob.await())
                 }
 
                 // Transport-specific termination via empty message (State characteristic 0x02)
                 coroutineScope {
                     val recvEnd = async { readerTransport.waitForMessage() }
-                    mdocTransport.sendMessage(byteArrayOf())
+                    mdocTransport.sendMessage(ByteString())
                     val term = recvEnd.await()
                     assertTrue(term.isEmpty())
                 }
@@ -1393,25 +1396,25 @@ class BleHciTransportTest {
                     readerOpen.await()
                 }
 
-                val requestMsg = Random(101).nextBytes(1800)
-                val responseMsg = Random(102).nextBytes(4100)
+                val requestMsg = ByteString(Random(101).nextBytes(1800))
+                val responseMsg = ByteString(Random(102).nextBytes(4100))
 
                 coroutineScope {
                     val recvJob = async { mdocTransport.waitForMessage() }
                     readerTransport.sendMessage(requestMsg)
-                    assertContentEquals(requestMsg, recvJob.await())
+                    assertEquals(requestMsg, recvJob.await())
                 }
 
                 coroutineScope {
                     val recvJob = async { readerTransport.waitForMessage() }
                     mdocTransport.sendMessage(responseMsg)
-                    assertContentEquals(responseMsg, recvJob.await())
+                    assertEquals(responseMsg, recvJob.await())
                 }
 
                 // Reader sends transport-specific termination (State = 0x02)
                 coroutineScope {
                     val recvEnd = async { mdocTransport.waitForMessage() }
-                    readerTransport.sendMessage(byteArrayOf())
+                    readerTransport.sendMessage(ByteString())
                     assertTrue(recvEnd.await().isEmpty())
                 }
             } finally {
@@ -1457,19 +1460,19 @@ class BleHciTransportTest {
 
                 // Send large 20 KB payload over L2CAP CoC to exercise K-frame segmentation, ACL slicing,
                 // and L2CAP_FLOW_CONTROL_CREDIT_IND credit replenishment.
-                val requestMsg = Random(201).nextBytes(20_000)
-                val responseMsg = Random(202).nextBytes(25_000)
+                val requestMsg = ByteString(Random(201).nextBytes(20_000))
+                val responseMsg = ByteString(Random(202).nextBytes(25_000))
 
                 coroutineScope {
                     val recvJob = async { readerTransport.waitForMessage() }
                     mdocTransport.sendMessage(requestMsg)
-                    assertContentEquals(requestMsg, recvJob.await())
+                    assertEquals(requestMsg, recvJob.await())
                 }
 
                 coroutineScope {
                     val recvJob = async { mdocTransport.waitForMessage() }
                     readerTransport.sendMessage(responseMsg)
-                    assertContentEquals(responseMsg, recvJob.await())
+                    assertEquals(responseMsg, recvJob.await())
                 }
             } finally {
                 mdocTransport?.close()
@@ -1518,19 +1521,19 @@ class BleHciTransportTest {
                     assertEquals(true, mdocTransport.stats.bleUsingL2cap)
                     assertEquals(true, readerTransport.stats.bleUsingL2cap)
 
-                    val requestMsg = Random(301).nextBytes(12_000)
-                    val responseMsg = Random(302).nextBytes(18_000)
+                    val requestMsg = ByteString(Random(301).nextBytes(12_000))
+                    val responseMsg = ByteString(Random(302).nextBytes(18_000))
 
                     coroutineScope {
                         val recvJob = async { mdocTransport.waitForMessage() }
                         readerTransport.sendMessage(requestMsg)
-                        assertContentEquals(requestMsg, recvJob.await())
+                        assertEquals(requestMsg, recvJob.await())
                     }
 
                     coroutineScope {
                         val recvJob = async { readerTransport.waitForMessage() }
                         mdocTransport.sendMessage(responseMsg)
-                        assertContentEquals(responseMsg, recvJob.await())
+                        assertEquals(responseMsg, recvJob.await())
                     }
                 } finally {
                     readerTransport.close()
@@ -1572,11 +1575,11 @@ class BleHciTransportTest {
                     readerOpen.await()
                 }
 
-                val payload = Random(77).nextBytes(600)
+                val payload = ByteString(Random(77).nextBytes(600))
                 coroutineScope {
                     val recv = async { readerTransport.waitForMessage() }
                     mdocTransport.sendMessage(payload)
-                    assertContentEquals(payload, recv.await())
+                    assertEquals(payload, recv.await())
                 }
             } finally {
                 mdocTransport?.close()
@@ -1626,19 +1629,19 @@ class BleHciTransportTest {
                 assertEquals(true, mdocTransport.stats.bleUsingL2cap)
                 assertEquals(true, readerTransport.stats.bleUsingL2cap)
 
-                val requestMsg = Random(401).nextBytes(8_000)
-                val responseMsg = Random(402).nextBytes(10_000)
+                val requestMsg = ByteString(Random(401).nextBytes(8_000))
+                val responseMsg = ByteString(Random(402).nextBytes(10_000))
 
                 coroutineScope {
                     val recvJob = async { mdocTransport.waitForMessage() }
                     readerTransport.sendMessage(requestMsg)
-                    assertContentEquals(requestMsg, recvJob.await())
+                    assertEquals(requestMsg, recvJob.await())
                 }
 
                 coroutineScope {
                     val recvJob = async { readerTransport.waitForMessage() }
                     mdocTransport.sendMessage(responseMsg)
-                    assertContentEquals(responseMsg, recvJob.await())
+                    assertEquals(responseMsg, recvJob.await())
                 }
             } finally {
                 mdocTransport?.close()
@@ -2852,8 +2855,8 @@ class BleHciTransportTest {
             val serviceUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
             val eDeviceKey = getAnnexDEDeviceKey()
             val eReaderKey = getAnnexDEReaderKey()
-            val centralRandomAddr = "1122334455c6".fromHex().toByteArray()
-            val peripheralRandomAddr = "aabbccddeecf".fromHex().toByteArray()
+            val centralRandomAddr = "1122334455c6".fromHex()
+            val peripheralRandomAddr = "aabbccddeecf".fromHex()
             val options = MdocTransportOptions(
                 bleUseL2CAP = useL2cap,
             )
@@ -2962,7 +2965,7 @@ class BleHciTransportTest {
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = eDeviceKey.publicKey,
-                    encodedSessionTranscript = encodedSessionTranscript.toByteArray()
+                    encodedSessionTranscript = encodedSessionTranscript
                 )
 
                 val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
@@ -2976,7 +2979,7 @@ class BleHciTransportTest {
                     )
                 }
                 val sessionEstablishment = readerSessionEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
                     statusCode = null
                 )
 
@@ -2987,7 +2990,7 @@ class BleHciTransportTest {
                 assertEquals(null, status)
                 assertNotNull(encodedDeviceResponse)
 
-                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
                 deviceResponse.verify(
                     sessionTranscript = sessionTranscript,
                     eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -3058,8 +3061,8 @@ class BleHciTransportTest {
                     "2a190a15292d0160650c0156b2e6fb19645262cf4719813f6e40826992ef428f".fromHex()
                 ).publicKey
             ) {}.eDeviceKeyBytes
-            val centralAddr = byteArrayOf(0x55, 0x44, 0x33, 0x22, 0x11, 0xC0.toByte())
-            val peripheralAddr = byteArrayOf(0xEE.toByte(), 0xDD.toByte(), 0xCC.toByte(), 0xBB.toByte(), 0xAA.toByte(), 0xC0.toByte())
+            val centralAddr = ByteString(0x55, 0x44, 0x33, 0x22, 0x11, 0xC0.toByte())
+            val peripheralAddr = ByteString(0xEE.toByte(), 0xDD.toByte(), 0xCC.toByte(), 0xBB.toByte(), 0xAA.toByte(), 0xC0.toByte())
             val centralManager = createCentralManager(bus.centralIo, randomAddress = centralAddr)
             val peripheralManager = createPeripheralManager(bus.peripheralIo, randomAddress = peripheralAddr)
 
@@ -3113,23 +3116,23 @@ class BleHciTransportTest {
                     buildCborMap {
                         put("request", "hello from reader over 23-byte default ATT_MTU")
                     }
-                ).toByteArray()
+                )
                 val msgFromMdoc = Cbor.encode(
                     buildCborMap {
                         put("response", "reply from mdoc over 23-byte default ATT_MTU")
                     }
-                ).toByteArray()
+                )
 
                 coroutineScope {
                     val recvJob = async { mdoc.waitForMessage() }
                     reader.sendMessage(msgFromReader)
-                    assertContentEquals(msgFromReader, recvJob.await())
+                    assertEquals(msgFromReader, recvJob.await())
                 }
 
                 coroutineScope {
                     val recvJob = async { reader.waitForMessage() }
                     mdoc.sendMessage(msgFromMdoc)
-                    assertContentEquals(msgFromMdoc, recvJob.await())
+                    assertEquals(msgFromMdoc, recvJob.await())
                 }
 
                 val finalMdocStats = mdoc.stats
@@ -3429,19 +3432,19 @@ class BleHciTransportTest {
                 // - Splits across 2 L2CAP SDUs (65,535 bytes + 4,469 bytes)
                 // - Splits across 284 K-frames at MPS=247, exceeding L2CAP_INITIAL_CREDITS (256)
                 //   and requiring L2CAP_FLOW_CONTROL_CREDIT_IND (0x16) replenishment mid-transfer.
-                val largePayload1 = Random(42).nextBytes(70_000)
-                val largePayload2 = Random(99).nextBytes(70_000)
+                val largePayload1 = ByteString(Random(42).nextBytes(70_000))
+                val largePayload2 = ByteString(Random(99).nextBytes(70_000))
 
                 coroutineScope {
                     val recvJob = async { reader.waitForMessage() }
                     mdoc.sendMessage(largePayload1)
-                    assertContentEquals(largePayload1, recvJob.await())
+                    assertEquals(largePayload1, recvJob.await())
                 }
 
                 coroutineScope {
                     val recvJob = async { mdoc.waitForMessage() }
                     reader.sendMessage(largePayload2)
-                    assertContentEquals(largePayload2, recvJob.await())
+                    assertEquals(largePayload2, recvJob.await())
                 }
 
                 // 4 credit replenishment indications in each direction (every 64 K-frames across 284 K-frames).
@@ -3567,11 +3570,11 @@ class BleHciTransportTest {
 
                 // Central sends a 1,200-byte message over Client2Server in 3 chunks (511 + 511 + 178 payload bytes).
                 // On the first 512-byte ATT_WRITE_CMD, Peripheral infers MTU = 512 + 3 = 515.
-                val msgFromMdoc = ByteArray(1200) { (it and 0xFF).toByte() }
+                val msgFromMdoc = ByteString(ByteArray(1200) { (it and 0xFF).toByte() })
                 coroutineScope {
                     val recvJob = async { reader.waitForMessage() }
                     mdoc.sendMessage(msgFromMdoc)
-                    assertContentEquals(msgFromMdoc, recvJob.await())
+                    assertEquals(msgFromMdoc, recvJob.await())
                 }
 
                 val readerStatsAfterRx = reader.stats
@@ -3584,11 +3587,11 @@ class BleHciTransportTest {
 
                 // Peripheral replies with a 1,200-byte message over Server2Client; because it inferred
                 // MTU = 515, it sends in 3 chunks of 512 bytes instead of 64 chunks of 20 bytes!
-                val msgFromReader = ByteArray(1200) { ((it * 3) and 0xFF).toByte() }
+                val msgFromReader = ByteString(ByteArray(1200) { ((it * 3) and 0xFF).toByte() })
                 coroutineScope {
                     val recvJob = async { mdoc.waitForMessage() }
                     reader.sendMessage(msgFromReader)
-                    assertContentEquals(msgFromReader, recvJob.await())
+                    assertEquals(msgFromReader, recvJob.await())
                 }
 
                 assertEquals(3, reader.stats.bleNumChunksSent)
@@ -3643,7 +3646,7 @@ class BleHciTransportTest {
                     }
                     coroutineScope {
                         val recvJob = async { reader.waitForMessage() }
-                        mdoc.sendMessage(byteArrayOf())
+                        mdoc.sendMessage(ByteString())
                         val terminationMsg = recvJob.await()
                         assertEquals(0, terminationMsg.size)
                     }
@@ -3681,7 +3684,7 @@ class BleHciTransportTest {
                     }
                     coroutineScope {
                         val recvJob = async { mdoc.waitForMessage() }
-                        reader.sendMessage(byteArrayOf())
+                        reader.sendMessage(ByteString())
                         val terminationMsg = recvJob.await()
                         assertEquals(0, terminationMsg.size)
                     }
@@ -3745,11 +3748,11 @@ class BleHciTransportTest {
                         mdocOpen.await()
                     }
 
-                    val payload = "pixel8-gap-client-race-test".encodeToByteArray()
+                    val payload = "pixel8-gap-client-race-test".encodeToByteString()
                     coroutineScope {
                         val recvJob = async { reader.waitForMessage() }
                         mdoc.sendMessage(payload)
-                        assertContentEquals(payload, recvJob.await())
+                        assertEquals(payload, recvJob.await())
                     }
 
                     val stats = mdoc.stats
@@ -3804,47 +3807,48 @@ class BleHciTransportTest {
     @Test
     fun hciReadBufferSizeFallbackCommandFlowControlAndStaticAddress() = runTest {
         withContext(Dispatchers.Default) {
-            val rxEvents = Channel<ByteArray>(Channel.UNLIMITED)
+            val rxEvents = Channel<ByteString>(Channel.UNLIMITED)
             var setRandomAddressPayload: ByteArray? = null
             var commandAfterZeroCreditsSentBeforeNop = false
             var nopCreditGranted = false
 
             val mockIo = object : HciPacketIo {
-                override suspend fun readPacket(): ByteArray? = rxEvents.receiveCatching().getOrNull()
+                override suspend fun readPacket(): ByteString? = rxEvents.receiveCatching().getOrNull()
 
-                override suspend fun writePacket(packet: ByteArray) {
-                    when (packet[0]) {
+                override suspend fun writePacket(packet: ByteString) {
+                    val packetBytes = packet.toByteArray()
+                    when (packetBytes[0]) {
                         BleHciConstants.HCI_COMMAND_PKT -> {
-                            val opcode = u16le(packet, 1)
-                            val paramLen = packet[3].toInt() and 0xFF
-                            val params = packet.copyOfRange(4, 4 + paramLen)
+                            val opcode = u16le(packetBytes, 1)
+                            val paramLen = packetBytes[3].toInt() and 0xFF
+                            val params = packetBytes.copyOfRange(4, 4 + paramLen)
                             when (opcode) {
                                 BleHciConstants.HCI_OP_RESET -> {
                                     // Return Num_HCI_Command_Packets = 0 first, then emit NOP with 1 credit
-                                    rxEvents.trySend(byteArrayOf(0x04, 0x0E, 0x04, 0x00, 0x03, 0x0C, 0x00))
+                                    rxEvents.trySend(ByteString(0x04, 0x0E, 0x04, 0x00, 0x03, 0x0C, 0x00))
                                     launch {
                                         delay(15.milliseconds)
                                         nopCreditGranted = true
-                                        rxEvents.trySend(byteArrayOf(0x04, 0x0E, 0x03, 0x01, 0x00, 0x00))
+                                        rxEvents.trySend(ByteString(0x04, 0x0E, 0x03, 0x01, 0x00, 0x00))
                                     }
                                 }
                                 BleHciConstants.HCI_OP_SET_EVENT_MASK -> {
                                     if (!nopCreditGranted) {
                                         commandAfterZeroCreditsSentBeforeNop = true
                                     }
-                                    rxEvents.trySend(byteArrayOf(0x04, 0x0E, 0x04, 0x01, 0x01, 0x0C, 0x00))
+                                    rxEvents.trySend(ByteString(0x04, 0x0E, 0x04, 0x01, 0x01, 0x0C, 0x00))
                                 }
                                 BleHciConstants.HCI_OP_LE_SET_EVENT_MASK -> {
-                                    rxEvents.trySend(byteArrayOf(0x04, 0x0E, 0x04, 0x01, 0x01, 0x20, 0x00))
+                                    rxEvents.trySend(ByteString(0x04, 0x0E, 0x04, 0x01, 0x01, 0x20, 0x00))
                                 }
                                 BleHciConstants.HCI_OP_LE_READ_BUFFER_SIZE -> {
                                     // Shared with BR/EDR: pktLen = 0, numPkts = 0
-                                    rxEvents.trySend(byteArrayOf(0x04, 0x0E, 0x07, 0x01, 0x02, 0x20, 0x00, 0x00, 0x00, 0x00))
+                                    rxEvents.trySend(ByteString(0x04, 0x0E, 0x07, 0x01, 0x02, 0x20, 0x00, 0x00, 0x00, 0x00))
                                 }
                                 BleHciConstants.HCI_OP_READ_BUFFER_SIZE -> {
                                     // [status=0, aclLen=251(0x00fb), scoLen=64(0x40), numAcl=6(0x0006), numSco=4(0x0004)]
                                     rxEvents.trySend(
-                                        byteArrayOf(
+                                        ByteString(
                                             0x04, 0x0E, 0x0B, 0x01, 0x05, 0x10,
                                             0x00, 0xFB.toByte(), 0x00, 0x40, 0x06, 0x00, 0x04, 0x00
                                         )
@@ -3852,15 +3856,15 @@ class BleHciTransportTest {
                                 }
                                 BleHciConstants.HCI_OP_LE_SET_RANDOM_ADDRESS -> {
                                     setRandomAddressPayload = params
-                                    rxEvents.trySend(byteArrayOf(0x04, 0x0E, 0x04, 0x01, 0x05, 0x20, 0x00))
+                                    rxEvents.trySend(ByteString(0x04, 0x0E, 0x04, 0x01, 0x05, 0x20, 0x00))
                                 }
                             }
                         }
                         BleHciConstants.HCI_ACL_DATA_PKT -> {
-                            val handle = u16le(packet, 1) and 0x0FFF
+                            val handle = u16le(packetBytes, 1) and 0x0FFF
                             launch {
                                 rxEvents.trySend(
-                                    byteArrayOf(
+                                    ByteString(
                                         0x04, 0x13, 0x05, 0x01,
                                         (handle and 0xFF).toByte(),
                                         ((handle ushr 8) and 0xFF).toByte(),
@@ -3895,7 +3899,7 @@ class BleHciTransportTest {
                 connEv[2] = 19
                 connEv[3] = BleHciConstants.HCI_EV_LE_CONN_COMPLETE.toByte()
                 connEv[4] = 0x00 // status = success, handle = 0x0000
-                rxEvents.trySend(connEv)
+                rxEvents.trySend(ByteString(connEv))
                 delay(10.milliseconds)
 
                 // Send 40 multi-fragment PDUs across coroutines with only 6 controller ACL buffers;
@@ -3931,14 +3935,15 @@ class BleHciTransportTest {
             assertEquals(255, nextNonZeroL2capIdentifier(idCounter))
             assertEquals(1, nextNonZeroL2capIdentifier(idCounter))
 
-            val rxFromController = Channel<ByteArray>(Channel.UNLIMITED)
+            val rxFromController = Channel<ByteString>(Channel.UNLIMITED)
             val txSignalingPdus = Channel<ByteArray>(Channel.UNLIMITED)
             val io = object : HciPacketIo {
-                override suspend fun readPacket(): ByteArray? = rxFromController.receiveCatching().getOrNull()
-                override suspend fun writePacket(packet: ByteArray) {
-                    when (packet[0]) {
+                override suspend fun readPacket(): ByteString? = rxFromController.receiveCatching().getOrNull()
+                override suspend fun writePacket(packet: ByteString) {
+                    val packetBytes = packet.toByteArray()
+                    when (packetBytes[0]) {
                         BleHciConstants.HCI_COMMAND_PKT -> {
-                            val op = u16le(packet, 1)
+                            val op = u16le(packetBytes, 1)
                             val ret = if (op == BleHciConstants.HCI_OP_LE_READ_BUFFER_SIZE) {
                                 byteArrayOf(0x00, 0xFB.toByte(), 0x00, 0x08)
                             } else {
@@ -3951,22 +3956,22 @@ class BleHciTransportTest {
                             ev[3] = 0x01
                             putU16le(ev, 4, op)
                             ret.copyInto(ev, destinationOffset = 6)
-                            rxFromController.trySend(ev)
+                            rxFromController.trySend(ByteString(ev))
                         }
                         BleHciConstants.HCI_ACL_DATA_PKT -> {
-                            val handle = u16le(packet, 1) and 0x0FFF
+                            val handle = u16le(packetBytes, 1) and 0x0FFF
                             rxFromController.trySend(
-                                byteArrayOf(
+                                ByteString(
                                     0x04, 0x13, 0x05, 0x01,
                                     (handle and 0xFF).toByte(),
                                     ((handle ushr 8) and 0xFF).toByte(),
                                     0x01, 0x00
                                 )
                             )
-                            val cid = u16le(packet, 7)
+                            val cid = u16le(packetBytes, 7)
                             if (cid == BleHciConstants.L2CAP_CID_LE_SIGNALING) {
-                                val len = u16le(packet, 5)
-                                txSignalingPdus.trySend(packet.copyOfRange(9, 9 + len))
+                                val len = u16le(packetBytes, 5)
+                                txSignalingPdus.trySend(packetBytes.copyOfRange(9, 9 + len))
                             }
                         }
                     }
@@ -3985,7 +3990,7 @@ class BleHciTransportTest {
                 override fun onAdvertisingStarted(error: Throwable?) {}
                 override fun onMtuChanged(mtu: Int) {}
                 override fun onCharacteristicReadRequest(requestId: Int, uuid: UUID) {}
-                override fun onCharacteristicWriteRequest(uuid: UUID, value: ByteArray, maxWriteSizeForCentral: Int?) {}
+                override fun onCharacteristicWriteRequest(uuid: UUID, value: ByteString, maxWriteSizeForCentral: Int?) {}
                 override fun onNotificationSent(uuid: UUID, error: Throwable?) {}
                 override fun onL2capClientConnected(channel: BleL2capChannel) {
                     connectedChannels.trySend(channel)
@@ -4005,7 +4010,7 @@ class BleHciTransportTest {
                 connEv[1] = 0x3E
                 connEv[2] = 19
                 connEv[3] = 0x01
-                rxFromController.trySend(connEv)
+                rxFromController.trySend(ByteString(connEv))
 
                 fun sendSignalingToPeripheral(sigPdu: ByteArray) {
                     val acl = ByteArray(9 + sigPdu.size)
@@ -4015,7 +4020,7 @@ class BleHciTransportTest {
                     putU16le(acl, 5, sigPdu.size)
                     putU16le(acl, 7, BleHciConstants.L2CAP_CID_LE_SIGNALING)
                     sigPdu.copyInto(acl, destinationOffset = 9)
-                    rxFromController.trySend(acl)
+                    rxFromController.trySend(ByteString(acl))
                 }
 
                 // 1. Probe 0x17 (L2CAP_CREDIT_BASED_CONNECTION_REQ) -> expect 0x01 Command Reject (reason 0x0000)
@@ -4045,7 +4050,7 @@ class BleHciTransportTest {
                 // 3. Start write() with 0 credits; it must suspend until L2CAP_DISCONN_REQ wakes it with IOException
                 val writeDeferred = async {
                     assertFailsWith<IOException> {
-                        channel.write(byteArrayOf(1, 2, 3, 4))
+                        channel.write(ByteString(1, 2, 3, 4))
                     }
                 }
                 delay(20.milliseconds)
@@ -4076,27 +4081,28 @@ class BleHciTransportTest {
     @Test
     fun l2capConnectTimeoutCancelsInFlightAttemptAndRotatesScid() = runTest {
         withContext(Dispatchers.Default) {
-            val rxFromController = Channel<ByteArray>(Channel.UNLIMITED)
+            val rxFromController = Channel<ByteString>(Channel.UNLIMITED)
             val sentScidsLock = HciLock()
             val sentScids = mutableListOf<Int>()
             var connReqCount = 0
             var firstAttemptId: Byte = 0
 
             val io = object : HciPacketIo {
-                override suspend fun readPacket(): ByteArray? = rxFromController.receiveCatching().getOrNull()
-                override suspend fun writePacket(packet: ByteArray) {
-                    when (packet[0]) {
+                override suspend fun readPacket(): ByteString? = rxFromController.receiveCatching().getOrNull()
+                override suspend fun writePacket(packet: ByteString) {
+                    val packetBytes = packet.toByteArray()
+                    when (packetBytes[0]) {
                         BleHciConstants.HCI_COMMAND_PKT -> {
-                            val op = u16le(packet, 1)
+                            val op = u16le(packetBytes, 1)
                             if (op == BleHciConstants.HCI_OP_LE_CREATE_CONNECTION) {
-                                rxFromController.trySend(byteArrayOf(0x04, 0x0F, 0x04, 0x00, 0x01, 0x0D, 0x20))
+                                rxFromController.trySend(ByteString(0x04, 0x0F, 0x04, 0x00, 0x01, 0x0D, 0x20))
                                 val connEv = ByteArray(22)
                                 connEv[0] = 0x04
                                 connEv[1] = 0x3E
                                 connEv[2] = 19
                                 connEv[3] = 0x01
                                 putU16le(connEv, 5, 0x0000)
-                                rxFromController.trySend(connEv)
+                                rxFromController.trySend(ByteString(connEv))
                             } else {
                                 val ret = if (op == BleHciConstants.HCI_OP_LE_READ_BUFFER_SIZE) {
                                     byteArrayOf(0x00, 0xFB.toByte(), 0x00, 0x08)
@@ -4110,8 +4116,8 @@ class BleHciTransportTest {
                                 ev[3] = 0x01
                                 putU16le(ev, 4, op)
                                 ret.copyInto(ev, destinationOffset = 6)
-                                rxFromController.trySend(ev)
-                                if (op == BleHciConstants.HCI_OP_LE_SET_SCAN_ENABLE && packet[4].toInt() != 0) {
+                                rxFromController.trySend(ByteString(ev))
+                                if (op == BleHciConstants.HCI_OP_LE_SET_SCAN_ENABLE && packetBytes[4].toInt() != 0) {
                                     // Emit advertising report for target UUID
                                     val targetBytes = UUID(9UL, 9UL).toLittleEndianBytes()
                                     val adv = ByteArray(3 + 11 + 21 + 1)
@@ -4129,26 +4135,26 @@ class BleHciTransportTest {
                                     adv[17] = 0x11
                                     adv[18] = 0x07
                                     targetBytes.copyInto(adv, destinationOffset = 19)
-                                    rxFromController.trySend(adv)
+                                    rxFromController.trySend(ByteString(adv))
                                 }
                             }
                         }
                         BleHciConstants.HCI_ACL_DATA_PKT -> {
-                            val handle = u16le(packet, 1) and 0x0FFF
+                            val handle = u16le(packetBytes, 1) and 0x0FFF
                             rxFromController.trySend(
-                                byteArrayOf(
+                                ByteString(
                                     0x04, 0x13, 0x05, 0x01,
                                     (handle and 0xFF).toByte(),
                                     ((handle ushr 8) and 0xFF).toByte(),
                                     0x01, 0x00
                                 )
                             )
-                            val cid = u16le(packet, 7)
+                            val cid = u16le(packetBytes, 7)
                             if (cid == BleHciConstants.L2CAP_CID_LE_SIGNALING &&
-                                (packet[9].toInt() and 0xFF) == BleHciConstants.L2CAP_LE_CREDIT_CONN_REQ
+                                (packetBytes[9].toInt() and 0xFF) == BleHciConstants.L2CAP_LE_CREDIT_CONN_REQ
                             ) {
-                                val id = packet[10]
-                                val scid = u16le(packet, 15)
+                                val id = packetBytes[10]
+                                val scid = u16le(packetBytes, 15)
                                 sentScidsLock.withLock { sentScids.add(scid) }
                                 connReqCount++
                                 if (connReqCount == 1) {
@@ -4171,7 +4177,7 @@ class BleHciTransportTest {
                                     putU16le(staleRsp, 17, 247)
                                     putU16le(staleRsp, 19, 16)
                                     putU16le(staleRsp, 21, 0x0000)
-                                    rxFromController.trySend(staleRsp)
+                                    rxFromController.trySend(ByteString(staleRsp))
 
                                     val rsp = ByteArray(9 + 14)
                                     rsp[0] = 0x02
@@ -4187,7 +4193,7 @@ class BleHciTransportTest {
                                     putU16le(rsp, 17, 247)
                                     putU16le(rsp, 19, 16)
                                     putU16le(rsp, 21, 0x0000)
-                                    rxFromController.trySend(rsp)
+                                    rxFromController.trySend(ByteString(rsp))
                                 }
                             }
                         }
@@ -4243,14 +4249,15 @@ class BleHciTransportTest {
         withContext(Dispatchers.Default) {
             // Part 1: Peripheral GAP service & ATT permission checks
             run {
-                val rx = Channel<ByteArray>(Channel.UNLIMITED)
+                val rx = Channel<ByteString>(Channel.UNLIMITED)
                 val attReplies = Channel<ByteArray>(Channel.UNLIMITED)
                 val io = object : HciPacketIo {
-                    override suspend fun readPacket(): ByteArray? = rx.receiveCatching().getOrNull()
-                    override suspend fun writePacket(packet: ByteArray) {
-                        when (packet[0]) {
+                    override suspend fun readPacket(): ByteString? = rx.receiveCatching().getOrNull()
+                    override suspend fun writePacket(packet: ByteString) {
+                        val packetBytes = packet.toByteArray()
+                        when (packetBytes[0]) {
                             BleHciConstants.HCI_COMMAND_PKT -> {
-                                val op = u16le(packet, 1)
+                                val op = u16le(packetBytes, 1)
                                 val ret = if (op == BleHciConstants.HCI_OP_LE_READ_BUFFER_SIZE) {
                                     byteArrayOf(0x00, 0xFB.toByte(), 0x00, 0x08)
                                 } else {
@@ -4263,21 +4270,21 @@ class BleHciTransportTest {
                                 ev[3] = 0x01
                                 putU16le(ev, 4, op)
                                 ret.copyInto(ev, destinationOffset = 6)
-                                rx.trySend(ev)
+                                rx.trySend(ByteString(ev))
                             }
                             BleHciConstants.HCI_ACL_DATA_PKT -> {
-                                val handle = u16le(packet, 1) and 0x0FFF
+                                val handle = u16le(packetBytes, 1) and 0x0FFF
                                 rx.trySend(
-                                    byteArrayOf(
+                                    ByteString(
                                         0x04, 0x13, 0x05, 0x01,
                                         (handle and 0xFF).toByte(),
                                         ((handle ushr 8) and 0xFF).toByte(),
                                         0x01, 0x00
                                     )
                                 )
-                                if (u16le(packet, 7) == BleHciConstants.L2CAP_CID_ATT) {
-                                    val len = u16le(packet, 5)
-                                    attReplies.trySend(packet.copyOfRange(9, 9 + len))
+                                if (u16le(packetBytes, 7) == BleHciConstants.L2CAP_CID_ATT) {
+                                    val len = u16le(packetBytes, 5)
+                                    attReplies.trySend(packetBytes.copyOfRange(9, 9 + len))
                                 }
                             }
                         }
@@ -4298,7 +4305,7 @@ class BleHciTransportTest {
                     override fun onAdvertisingStarted(error: Throwable?) {}
                     override fun onMtuChanged(mtu: Int) {}
                     override fun onCharacteristicReadRequest(requestId: Int, uuid: UUID) {}
-                    override fun onCharacteristicWriteRequest(uuid: UUID, value: ByteArray, maxWriteSizeForCentral: Int?) {}
+                    override fun onCharacteristicWriteRequest(uuid: UUID, value: ByteString, maxWriteSizeForCentral: Int?) {}
                     override fun onNotificationSent(uuid: UUID, error: Throwable?) {}
                     override fun onL2capClientConnected(channel: BleL2capChannel) {}
                     override fun onCentralDisconnected() {}
@@ -4325,7 +4332,7 @@ class BleHciTransportTest {
                         it[2] = 19
                         it[3] = 0x01
                     }
-                    rx.trySend(connEv)
+                    rx.trySend(ByteString(connEv))
 
                     fun sendAtt(pdu: ByteArray) {
                         val acl = ByteArray(9 + pdu.size)
@@ -4335,7 +4342,7 @@ class BleHciTransportTest {
                         putU16le(acl, 5, pdu.size)
                         putU16le(acl, 7, BleHciConstants.L2CAP_CID_ATT)
                         pdu.copyInto(acl, destinationOffset = 9)
-                        rx.trySend(acl)
+                        rx.trySend(ByteString(acl))
                     }
 
                     // Query GAP Device Name (0x2A00) via ATT_READ_BY_TYPE_REQ
@@ -4446,7 +4453,7 @@ class BleHciTransportTest {
                 channel.onKFrameReceived(singleSduKFrame)
             }
             assertFailsWith<IOException> {
-                channel.write(byteArrayOf(0x01))
+                channel.write(ByteString(0x01))
             }
         } finally {
             engine.close()
@@ -4513,15 +4520,15 @@ class BleHciTransportTest {
                 val firstMessage = readerTransport.waitForMessage()
                 val encodedDeviceEngagement = SessionEncryption.getDeviceEngagementBytes(firstMessage)
                 val decodedDeviceEngagement = DeviceEngagement.fromDataItem(
-                    dataItem = Cbor.decode(ByteString(encodedDeviceEngagement)),
+                    dataItem = Cbor.decode(encodedDeviceEngagement),
                     engagementType = MdocEngagementType.READER_QR,
                 )
                 assertTrue(decodedDeviceEngagement.connectionMethods.isEmpty())
 
-                val handover = ReaderEngagement.computeHandover(encodedReaderEngagement.toByteArray())
+                val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
                 val encodedEReaderKey = Cbor.encode(eReaderKey.publicKey.toCoseKey().toDataItem())
                 val sessionTranscript = buildCborArray {
-                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(ByteString(encodedDeviceEngagement))))
+                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedDeviceEngagement)))
                     add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedEReaderKey)))
                     add(handover)
                 }
@@ -4529,7 +4536,7 @@ class BleHciTransportTest {
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = decodedDeviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+                    encodedSessionTranscript = Cbor.encode(sessionTranscript),
                 )
 
                 val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
@@ -4544,7 +4551,7 @@ class BleHciTransportTest {
                 }
                 readerTransport.sendMessage(
                     readerSessionEncryption.encryptMessage(
-                        messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+                        messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
                         statusCode = null,
                     )
                 )
@@ -4554,7 +4561,7 @@ class BleHciTransportTest {
                 assertNull(status)
                 assertNotNull(encodedDeviceResponse)
 
-                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
                 deviceResponse.verify(
                     sessionTranscript = sessionTranscript,
                     eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -4721,7 +4728,7 @@ class BleHciTransportTest {
             fun createReaderPeripheralFactoryWithIdentOverride(
                 io: HciPacketIo,
                 omitIdentCharacteristic: Boolean,
-                overrideIdentBytes: ByteArray?,
+                overrideIdentBytes: ByteString?,
             ): MdocTransportFactory = object : MdocTransportFactory {
                 override fun createTransport(
                     connectionMethod: MdocConnectionMethod,
@@ -4761,7 +4768,7 @@ class BleHciTransportTest {
                                 server2ClientCharacteristicUuid: UUID,
                                 identCharacteristicUuid: UUID?,
                                 l2capCharacteristicUuid: UUID?,
-                                encodedL2capPsm: ByteArray?,
+                                encodedL2capPsm: ByteString?,
                             ) {
                                 configuredIdentUuid = identCharacteristicUuid
                                 baseHal.setupGattServerAndAddService(
@@ -4778,7 +4785,7 @@ class BleHciTransportTest {
                             override fun sendReadResponse(
                                 requestId: Int,
                                 statusSuccess: Boolean,
-                                value: ByteArray,
+                                value: ByteString,
                             ) {
                                 val isIdent = identReadRequestIds.remove(requestId) != null
                                 val effectiveValue = if (isIdent && overrideIdentBytes != null) {
@@ -4832,7 +4839,7 @@ class BleHciTransportTest {
                         readerFactory = createReaderPeripheralFactoryWithIdentOverride(
                             io = bus.peripheralIo,
                             omitIdentCharacteristic = false,
-                            overrideIdentBytes = ByteArray(16),
+                            overrideIdentBytes = ByteString(ByteArray(16)),
                         ),
                         holderFactory = createCentralManager(bus.centralIo),
                         requestedReaderMethods = listOf(
@@ -4869,8 +4876,8 @@ class BleHciTransportTest {
                 buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes
             }
             // HCI little-endian static random address: LSB = 0x10 .. MSB = 0xC6 (top two bits = 11)
-            val peripheralHciRandomAddr = byteArrayOf(0x10, 0x20, 0x30, 0x40, 0x50, 0xC6.toByte())
-            val centralHciRandomAddr = byteArrayOf(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte(), 0xEE.toByte(), 0xD1.toByte())
+            val peripheralHciRandomAddr = ByteString(0x10, 0x20, 0x30, 0x40, 0x50, 0xC6.toByte())
+            val centralHciRandomAddr = ByteString(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte(), 0xEE.toByte(), 0xD1.toByte())
             val expectedPeripheralAddress = BlePeripheralAddress(
                 address = ByteString(0xC6.toByte(), 0x50, 0x40, 0x30, 0x20, 0x10),
                 addressType = BleAddressType.RANDOM,
@@ -4931,17 +4938,17 @@ class BleHciTransportTest {
                     assertNull(readerTransport.stats.bleUsedPeripheralAddress)
                     assertEquals(false, mdocTransport.stats.bleUsingL2cap)
 
-                    val req = byteArrayOf(1, 2, 3, 4, 5)
-                    val rsp = byteArrayOf(9, 8, 7, 6)
+                    val req = ByteString(1, 2, 3, 4, 5)
+                    val rsp = ByteString(9, 8, 7, 6)
                     coroutineScope {
                         val r = async { readerTransport.waitForMessage() }
                         mdocTransport.sendMessage(req)
-                        assertContentEquals(req, r.await())
+                        assertEquals(req, r.await())
                     }
                     coroutineScope {
                         val r = async { mdocTransport.waitForMessage() }
                         readerTransport.sendMessage(rsp)
-                        assertContentEquals(rsp, r.await())
+                        assertEquals(rsp, r.await())
                     }
                 } finally {
                     mdocTransport?.close()
@@ -5000,11 +5007,11 @@ class BleHciTransportTest {
                     assertEquals(true, readerTransport.stats.bleUsingL2cap)
                     assertEquals(true, mdocTransport.stats.bleUsingL2cap)
 
-                    val payload = Random(77).nextBytes(8192)
+                    val payload = ByteString(Random(77).nextBytes(8192))
                     coroutineScope {
                         val recv = async { mdocTransport.waitForMessage() }
                         readerTransport.sendMessage(payload)
-                        assertContentEquals(payload, recv.await())
+                        assertEquals(payload, recv.await())
                     }
                 } finally {
                     readerTransport.close()

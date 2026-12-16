@@ -719,7 +719,7 @@ private fun ShowCard(
             }
             directCardInfos = effectiveDocs.map { doc ->
                 val art = cardArtCache.getOrPut(doc.identifier) {
-                    doc.cardArt?.let { decodeImage(it.toByteArray()) }
+                    doc.cardArt?.let { decodeImage(it) }
                         ?: currentBranding.renderFallbackCardArt(doc)
                 }
                 val badges = source.getBadges(doc).map { CardBadge.fromDocumentBadge(it) }

@@ -22,9 +22,12 @@ import android.security.keystore.KeyProperties
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
 import org.multipaz.storage.GenericStorageEngine
+import org.multipaz.util.appendByteString
 import org.multipaz.util.toHex
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.encodeToByteString
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.KeyStore
@@ -51,23 +54,27 @@ class AndroidStorageEngine internal constructor(
 
     private val secretKey by lazy { ensureSecretKey() }
 
-    override fun transform(data: ByteArray, isLoading: Boolean): ByteArray {
+    override fun transform(data: ByteString, isLoading: Boolean): ByteString {
         if (isLoading) {
             check(data.size >= MAGIC_SIZE) { "File too short for magic" }
-            val magic = data.sliceArray(IntRange(0, MAGIC_SIZE - 1))
-            val dataAfterMagic = data.sliceArray(IntRange(MAGIC_SIZE, data.size - 1))
-            if (magic contentEquals MAGIC_ENCRYPTED) {
+            val magic = data.substring(0, MAGIC_SIZE)
+            val dataAfterMagic = data.substring(MAGIC_SIZE)
+            if (magic == MAGIC_ENCRYPTED) {
                 return decrypt(secretKey, dataAfterMagic)
-            } else if (magic contentEquals MAGIC_NOT_ENCRYPTED) {
+            } else if (magic == MAGIC_NOT_ENCRYPTED) {
                 return dataAfterMagic
             } else {
-                throw IllegalStateException("Unexpected magic ${ByteString(magic).toHex()}")
+                throw IllegalStateException("Unexpected magic ${magic.toHex()}")
             }
         } else {
-            if (useEncryption) {
-                return MAGIC_ENCRYPTED + encrypt(secretKey, data)
-            } else {
-                return MAGIC_NOT_ENCRYPTED + data
+            return buildByteString {
+                if (useEncryption) {
+                    appendByteString(MAGIC_ENCRYPTED)
+                    appendByteString(encrypt(secretKey, data))
+                } else {
+                    appendByteString(MAGIC_NOT_ENCRYPTED)
+                    appendByteString(data)
+                }
             }
         }
     }
@@ -142,8 +149,8 @@ class AndroidStorageEngine internal constructor(
         // decrypted or not.
         //
         private const val MAGIC_SIZE = 4
-        private val MAGIC_ENCRYPTED = "Ienc".encodeToByteArray()
-        private val MAGIC_NOT_ENCRYPTED = "Iraw".encodeToByteArray()
+        private val MAGIC_ENCRYPTED = "Ienc".encodeToByteString()
+        private val MAGIC_NOT_ENCRYPTED = "Iraw".encodeToByteString()
 
         private const val PREFIX = "IC_AndroidStorageEngine_"
 
@@ -156,9 +163,9 @@ class AndroidStorageEngine internal constructor(
         const val CHUNKED_ENCRYPTED_MAX_CHUNK_SIZE = 16384
         private fun decrypt(
             secretKey: SecretKey,
-            encryptedData: ByteArray
-        ): ByteArray {
-            val array = Cbor.decode(ByteString(encryptedData)).asArray
+            encryptedData: ByteString
+        ): ByteString {
+            val array = Cbor.decode(encryptedData).asArray
             return try {
                 val builder = ByteStringBuilder()
                 for (item in array) {
@@ -170,7 +177,7 @@ class AndroidStorageEngine internal constructor(
                     val decryptedChunk = cipher.doFinal(cipherText)
                     builder.append(decryptedChunk)
                 }
-                builder.toByteString().toByteArray()
+                builder.toByteString()
             } catch (e: Exception) {
                 throw IllegalStateException("Error decrypting chunk", e)
             }
@@ -178,14 +185,15 @@ class AndroidStorageEngine internal constructor(
 
         private fun encrypt(
             secretKey: SecretKey,
-            data: ByteArray
-        ): ByteArray {
+            data: ByteString
+        ): ByteString {
+            val rawData = data.toByteArray()
             val builder = CborArray.builder()
             return try {
                 var offset = 0
                 var lastChunk = false
                 do {
-                    var chunkSize = data.size - offset
+                    var chunkSize = rawData.size - offset
                     if (chunkSize <= CHUNKED_ENCRYPTED_MAX_CHUNK_SIZE) {
                         lastChunk = true
                     } else {
@@ -195,7 +203,7 @@ class AndroidStorageEngine internal constructor(
                     cipher.init(Cipher.ENCRYPT_MODE, secretKey)
                     // Produced cipherText includes auth tag
                     val cipherTextForChunk = cipher.doFinal(
-                        data,
+                        rawData,
                         offset,
                         chunkSize
                     )
@@ -206,7 +214,7 @@ class AndroidStorageEngine internal constructor(
                     builder.add(ByteString(cipherTextForChunkWithIV))
                     offset += chunkSize
                 } while (!lastChunk)
-                Cbor.encode(builder.end().build()).toByteArray()
+                Cbor.encode(builder.end().build())
             } catch (e: Exception) {
                 throw IllegalStateException("Error encrypting data", e)
             }

@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.compose.branding.Branding
 import org.multipaz.compose.decodeImage
 import org.multipaz.compose.items.SegmentedItemList
@@ -94,7 +95,7 @@ internal fun TrustEntryInfo.RenderImage(
     modifier: Modifier = Modifier
 ) {
     entry.metadata.displayIcon?.let {
-        val bitmap = remember { decodeImage(it.toByteArray()) }
+        val bitmap = remember { decodeImage(it) }
         Image(
             modifier = modifier.size(size),
             bitmap = bitmap,
@@ -117,6 +118,6 @@ internal fun TrustEntryInfo.RenderImage(
     Branding.Current.collectAsState().value.AvatarIcon(
         size = size,
         name = getDisplayName(),
-        additionalData = entry.identifier.encodeToByteArray()
+        additionalData = entry.identifier.encodeToByteString()
     )
 }

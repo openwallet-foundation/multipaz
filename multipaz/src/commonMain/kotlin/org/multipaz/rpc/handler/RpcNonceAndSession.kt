@@ -16,7 +16,6 @@ import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -75,7 +74,7 @@ class RpcNonceAndSession(
                 throw RpcAuthNonceException(newNonce)
             }
             val sessionId = try {
-                cipher.decrypt(nonce.toByteArray()).wrapAsByteStringUnsafe().toBase64Url()
+                cipher.decrypt(nonce).toBase64Url()
             } catch (err: SimpleCipher.DataTamperedException) {
                 Logger.w(TAG, "Nonce decryption failed for client '$clientId', creating a new session", err)
                 val newNonce = nonceTableLock.withLock {
@@ -219,7 +218,7 @@ class RpcNonceAndSession(
         ): ByteString {
             val sessionId = table.insert(key = null, partitionId = clientId, data = ByteString())
             Logger.i(TAG, "New session for clientId '$clientId': '$sessionId'")
-            val nonce = ByteString(cipher.encrypt(sessionId.fromBase64Url().toByteArray()))
+            val nonce = cipher.encrypt(sessionId.fromBase64Url())
             table.update(
                 key = sessionId,
                 partitionId = clientId,
@@ -236,7 +235,7 @@ class RpcNonceAndSession(
             sessionId: String,
             expiration: Instant
         ): ByteString {
-            val nonce = ByteString(cipher.encrypt(sessionId.fromBase64Url().toByteArray()))
+            val nonce = cipher.encrypt(sessionId.fromBase64Url())
             table.delete(key = sessionId, partitionId = clientId)
             table.insert(
                 key = sessionId,

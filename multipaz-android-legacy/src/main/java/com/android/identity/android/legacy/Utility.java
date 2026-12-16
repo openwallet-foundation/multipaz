@@ -53,6 +53,7 @@ import co.nstant.in.cbor.model.SimpleValue;
 import co.nstant.in.cbor.model.SimpleValueType;
 import co.nstant.in.cbor.model.UnicodeString;
 import kotlin.time.Instant;
+import kotlinx.io.bytestring.ByteString;
 
 /**
  * Miscellaneous utility functions that are useful when building mdoc applications.
@@ -147,13 +148,26 @@ public class Utility {
         Map<String, List<byte[]>> issuerSignedMappingWithData =
                 mergeIssuerSigned(issuerSignedMapping,
                         credentialDataResult.getIssuerSignedEntries());
+        Map<String, List<ByteString>> issuerSignedMappingByteStrings = new HashMap<>();
+        for (Map.Entry<String, List<byte[]>> entry : issuerSignedMappingWithData.entrySet()) {
+            List<ByteString> byteStrings = new ArrayList<>(entry.getValue().size());
+            for (byte[] bytes : entry.getValue()) {
+                byteStrings.add(bytes != null ? new ByteString(bytes, 0, bytes.length) : null);
+            }
+            issuerSignedMappingByteStrings.put(entry.getKey(), byteStrings);
+        }
+        byte[] deviceNameSpaces = credentialDataResult.getDeviceNameSpaces();
+        byte[] deviceSignature = credentialDataResult.getDeviceSignature();
+        byte[] deviceMac = credentialDataResult.getDeviceMac();
         return deviceResponseGenerator.addDocument(docType,
-                credentialDataResult.getDeviceNameSpaces(),
-                credentialDataResult.getDeviceSignature(),
-                credentialDataResult.getDeviceMac(),
-                issuerSignedMappingWithData,
+                new ByteString(deviceNameSpaces, 0, deviceNameSpaces.length),
+                deviceSignature != null
+                        ? new ByteString(deviceSignature, 0, deviceSignature.length) : null,
+                deviceMac != null
+                        ? new ByteString(deviceMac, 0, deviceMac.length) : null,
+                issuerSignedMappingByteStrings,
                 errors,
-                encodedIssuerAuth);
+                new ByteString(encodedIssuerAuth, 0, encodedIssuerAuth.length));
     }
 
 
@@ -229,7 +243,7 @@ public class Utility {
 
                 List<byte[]> innerArray = new ArrayList<>();
 
-                Map<Long, byte[]> vdInner = new HashMap<>();
+                Map<Long, ByteString> vdInner = new HashMap<>();
 
                 for (String entry : nsd.getEntryNames()) {
                     byte[] encodedValue = nsd.getEntryValue(entry);
@@ -266,7 +280,7 @@ public class Utility {
                             Util.issuerSignedItemClearValue(encodedIssuerSignedItem);
                     innerArray.add(encodedIssuerSignedItemCleared);
 
-                    vdInner.put(digestId, digest);
+                    vdInner.put(digestId, new ByteString(digest, 0, digest.length));
                 }
 
                 issuerSignedMapping.put(ns, innerArray);
@@ -274,7 +288,8 @@ public class Utility {
                 msoGenerator.addDigestIdsForNamespace(ns, vdInner);
             }
 
-            byte[] encodedMobileSecurityObject = msoGenerator.generate();
+            ByteString encodedMsoBs = msoGenerator.generate();
+            byte[] encodedMobileSecurityObject = encodedMsoBs.toByteArray(0, encodedMsoBs.getSize());
 
             byte[] taggedEncodedMso =
                     Util.cborEncode(Util.cborBuildTaggedByteString(encodedMobileSecurityObject));

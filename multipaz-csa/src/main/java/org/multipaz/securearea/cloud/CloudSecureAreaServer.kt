@@ -606,23 +606,11 @@ class CloudSecureAreaServer(
         serverSecureAreaBoundKey.close()
     }
 
-    internal suspend fun encryptKeyContext(keyContext: CloudKeyContext): ByteString {
-        val plaintext = keyContext.toCbor().toByteArray()
-        return try {
-            ByteString(cipher.encrypt(plaintext))
-        } finally {
-            plaintext.secureZero()
-        }
-    }
+    internal suspend fun encryptKeyContext(keyContext: CloudKeyContext): ByteString =
+        cipher.encrypt(keyContext.toCbor())
 
-    internal suspend fun decryptKeyContext(encryptedKeyContext: ByteString): CloudKeyContext {
-        val plaintext = cipher.decrypt(encryptedKeyContext.toByteArray())
-        return try {
-            CloudKeyContext.fromCbor(ByteString(plaintext))
-        } finally {
-            plaintext.secureZero()
-        }
-    }
+    internal suspend fun decryptKeyContext(encryptedKeyContext: ByteString): CloudKeyContext =
+        CloudKeyContext.fromCbor(cipher.decrypt(encryptedKeyContext))
 
     internal suspend fun validateLocalKeyAttestation(
         clientId: String,

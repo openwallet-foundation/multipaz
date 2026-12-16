@@ -2,6 +2,7 @@ package org.multipaz.mdoc.transport
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.role.MdocRole
@@ -31,7 +32,7 @@ interface BleL2capChannel {
      * @throws CancellationException if the coroutine is cancelled.
      */
     @Throws(IOException::class, CancellationException::class)
-    suspend fun write(data: ByteArray)
+    suspend fun write(data: ByteString)
 
     /**
      * Closes the L2CAP channel.
@@ -82,7 +83,7 @@ interface BleCentralHal {
         )
 
         /** Invoked when a GATT characteristic read completes. */
-        fun onCharacteristicRead(uuid: UUID, value: ByteArray?, error: Throwable?)
+        fun onCharacteristicRead(uuid: UUID, value: ByteString?, error: Throwable?)
 
         /** Invoked when a GATT characteristic write completes. */
         fun onCharacteristicWrite(uuid: UUID, error: Throwable?)
@@ -91,7 +92,7 @@ interface BleCentralHal {
         fun onDescriptorWrite(characteristicUuid: UUID, error: Throwable?)
 
         /** Invoked when a GATT notification or indication is received for [uuid]. */
-        fun onCharacteristicChanged(uuid: UUID, value: ByteArray)
+        fun onCharacteristicChanged(uuid: UUID, value: ByteString)
 
         /** Invoked when an L2CAP Connection-Oriented Channel connection attempt completes. */
         fun onL2capConnected(channel: BleL2capChannel?, error: Throwable?)
@@ -173,7 +174,7 @@ interface BleCentralHal {
      * Write With Response according to the characteristic's properties) and invokes
      * [Callback.onCharacteristicWrite] when completed.
      */
-    fun writeCharacteristic(uuid: UUID, value: ByteArray)
+    fun writeCharacteristic(uuid: UUID, value: ByteString)
 
     /** Initiates an L2CAP Connection-Oriented Channel to [psm] on the peripheral. */
     fun connectL2cap(psm: Int)
@@ -229,7 +230,7 @@ interface BlePeripheralHal {
         /** Invoked when a connected central writes [value] to characteristic [uuid]. */
         fun onCharacteristicWriteRequest(
             uuid: UUID,
-            value: ByteArray,
+            value: ByteString,
             maxWriteSizeForCentral: Int?
         )
 
@@ -276,7 +277,7 @@ interface BlePeripheralHal {
         server2ClientCharacteristicUuid: UUID,
         identCharacteristicUuid: UUID?,
         l2capCharacteristicUuid: UUID?,
-        encodedL2capPsm: ByteArray?
+        encodedL2capPsm: ByteString?
     )
 
     /** Starts BLE advertising for [serviceUuid]. */
@@ -286,10 +287,10 @@ interface BlePeripheralHal {
     fun stopAdvertising()
 
     /** Sends a GATT read response for [requestId]. */
-    fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteArray)
+    fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString)
 
     /** Sends a GATT notification with [value] for characteristic [uuid]. */
-    fun notifyCharacteristicChanged(uuid: UUID, value: ByteArray)
+    fun notifyCharacteristicChanged(uuid: UUID, value: ByteString)
 
     /** Gracefully shuts down active BLE peripheral connections/controllers before [close]. */
     suspend fun shutdown() {}

@@ -125,7 +125,7 @@ data class NdefRecord(
                 when (type) {
                     Nfc.RTD_SMART_POSTER -> {
                         try {
-                            val nestedMessage = NdefMessage.fromEncoded(payload.toByteArray())
+                            val nestedMessage = NdefMessage.fromEncoded(payload)
                             for (record in nestedMessage.records) {
                                 val uri = record.getUri(true)
                                 if (uri != null) {
@@ -179,7 +179,7 @@ data class NdefRecord(
          * @return a list of records.
          * @throws IllegalArgumentException if the message is invalid.
          */
-        internal fun fromEncoded(encoded: ByteArray): List<NdefRecord> {
+        internal fun fromEncoded(encoded: ByteString): List<NdefRecord> {
             try {
                 val records = mutableListOf<NdefRecord>()
                 var chunkBsb: ByteStringBuilder? = null
@@ -187,7 +187,7 @@ data class NdefRecord(
                 var type = ByteString()
                 var id = ByteString()
 
-                val reader = ByteDataReader(ByteString(encoded))
+                val reader = ByteDataReader(encoded)
                 while (!reader.exhausted()) {
                     val flags = reader.getUInt8().toInt()
                     val isMessageBegin = flags.and(FLAG_MB) != 0x00
@@ -353,9 +353,9 @@ data class NdefRecord(
          * @param mimeData the data.
          * @return a NDEF record containing the type and data.
          */
-        fun createMime(mimeType: String, mimeData: ByteArray): NdefRecord {
+        fun createMime(mimeType: String, mimeData: ByteString): NdefRecord {
             require(mimeType.length > 0) { "MIME type cannot be empty" }
-            return NdefRecord(Tnf.MIME_MEDIA, type = mimeType.encodeToByteString(), payload = ByteString(mimeData))
+            return NdefRecord(Tnf.MIME_MEDIA, type = mimeType.encodeToByteString(), payload = mimeData)
         }
     }
 }

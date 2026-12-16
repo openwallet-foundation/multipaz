@@ -69,14 +69,14 @@ DK+pCMrWxNz63+qbAFu4ant+3Vvr2A0CjUSj2wjgnOg=
     fun testIsoSc17Wg10WellingtonRical() = runTest {
         // Pre-FDIS Nov 2025 Wellington WG10 test event RICAL omits mandatory 'notAfter' and 'id'.
         assertFailsWith<IllegalArgumentException> {
-            SignedRical.parse(RICAL_BASE64_ISO_SC17WG10_TEST_EVENT_WELLINGTON_NZ_NOV_2025.fromBase64().toByteArray())
+            SignedRical.parse(RICAL_BASE64_ISO_SC17WG10_TEST_EVENT_WELLINGTON_NZ_NOV_2025.fromBase64())
         }
     }
 
     @Test
     fun testIsoSc17Wg10BangkokRical() = runTest {
         val signedRical = SignedRical.parse(
-            encodedSignedRical = RICAL_BASE64_ISO_SC17WG10_TEST_EVENT_BANGKOK_TH_AUG_2026.fromBase64().toByteArray(),
+            encodedSignedRical = RICAL_BASE64_ISO_SC17WG10_TEST_EVENT_BANGKOK_TH_AUG_2026.fromBase64(),
             disableSignatureVerification = !Crypto.supportedCurves.contains(EcCurve.BRAINPOOLP256R1)
         )
 
@@ -202,7 +202,7 @@ DK+pCMrWxNz63+qbAFu4ant+3Vvr2A0CjUSj2wjgnOg=
         assertEquals(1, parsed.rical.certificateInfos.size)
 
         // COSE crit header must be rejected whether signature verification is enabled or disabled
-        val origSign1 = CoseSign1.fromDataItem(Cbor.decode(ByteString(encodedNonCrit)))
+        val origSign1 = CoseSign1.fromDataItem(Cbor.decode(encodedNonCrit))
         val critSign1 = Cose.coseSign1Sign(
             signingKey = providerSigner,
             message = origSign1.payload!!,
@@ -213,7 +213,7 @@ DK+pCMrWxNz63+qbAFu4ant+3Vvr2A0CjUSj2wjgnOg=
             ),
             unprotectedHeaders = origSign1.unprotectedHeaders,
         )
-        val encodedWithCrit = Cbor.encode(critSign1.toDataItem()).toByteArray()
+        val encodedWithCrit = Cbor.encode(critSign1.toDataItem())
         val errVerified = assertFailsWith<IllegalArgumentException> {
             SignedRical.parse(encodedWithCrit, disableSignatureVerification = false)
         }

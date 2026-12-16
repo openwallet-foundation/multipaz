@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -210,8 +211,8 @@ class AndroidUsbHciPacketIoTest {
         }
 
         // Outbound command + ACL
-        io.writePacket(byteArrayOf(0x01, 0x01, 0x10, 0x00))
-        io.writePacket(byteArrayOf(0x02, 0x40, 0x00, 0x02, 0x00, 0xDE.toByte(), 0xAD.toByte()))
+        io.writePacket(ByteString(0x01, 0x01, 0x10, 0x00))
+        io.writePacket(ByteString(0x02, 0x40, 0x00, 0x02, 0x00, 0xDE.toByte(), 0xAD.toByte()))
         assertEquals(1, fakeConn.sentCommands.size)
         assertContentEquals(byteArrayOf(0x01, 0x10, 0x00), fakeConn.sentCommands[0])
         assertEquals(1, fakeConn.sentAcl.size)
@@ -223,12 +224,12 @@ class AndroidUsbHciPacketIoTest {
         // Inbound event + ACL
         fakeConn.emitUsbEvent(byteArrayOf(0x0E, 0x04, 0x01, 0x01, 0x10, 0x00))
         fakeConn.emitUsbAcl(byteArrayOf(0x40, 0x20, 0x01, 0x00, 0x55))
-        assertContentEquals(
-            byteArrayOf(0x04, 0x0E, 0x04, 0x01, 0x01, 0x10, 0x00),
+        assertEquals(
+            ByteString(0x04, 0x0E, 0x04, 0x01, 0x01, 0x10, 0x00),
             io.readPacket()
         )
-        assertContentEquals(
-            byteArrayOf(0x02, 0x40, 0x20, 0x01, 0x00, 0x55),
+        assertEquals(
+            ByteString(0x02, 0x40, 0x20, 0x01, 0x00, 0x55),
             io.readPacket()
         )
 

@@ -11,11 +11,12 @@ import kotlinx.io.Source
 import kotlinx.io.asSink
 import kotlinx.io.asSource
 import kotlinx.io.buffered
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.toByteString
+import kotlinx.io.bytestring.toNSData
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
-import org.multipaz.util.toByteArray
 import org.multipaz.util.toKotlinError
-import org.multipaz.util.toNSData
 import platform.CoreBluetooth.CBCentralManager
 import platform.CoreBluetooth.CBCentralManagerDelegateProtocol
 import platform.CoreBluetooth.CBCentralManagerStatePoweredOn
@@ -65,12 +66,12 @@ internal class CoreBluetoothL2capChannel(
             currentSource.readAtMostTo(buffer, offset, offset + length)
         }
 
-    override suspend fun write(data: ByteArray) {
+    override suspend fun write(data: ByteString) {
         // iOS fills in zeroes near the end if a very large message is written at once;
         // chunking in L2CAP_CHUNK_SIZE writes avoids this.
         for (offset in 0 until data.size step L2CAP_CHUNK_SIZE) {
             val size = min(L2CAP_CHUNK_SIZE, data.size - offset)
-            val chunk = data.sliceArray(offset until offset + size)
+            val chunk = data.toByteArray(offset, offset + size)
             withContext(Dispatchers.IO) {
                 sink?.write(chunk)
                 sink?.flush()
@@ -153,7 +154,7 @@ internal class BleCentralHalIos : BleCentralHal {
                 callback.onCharacteristicRead(uuid, null, error.toKotlinError())
                 return
             }
-            val value = characteristic.value?.toByteArray() ?: byteArrayOf()
+            val value = characteristic.value?.toByteString() ?: ByteString()
             // For read characteristics (ident / l2cap), forward to onCharacteristicRead;
             // for notified characteristics (server2Client / state), forward to onCharacteristicChanged.
             callback.onCharacteristicRead(uuid, value, null)
@@ -403,7 +404,7 @@ internal class BleCentralHalIos : BleCentralHal {
         callback.onDescriptorWrite(characteristicUuid, null)
     }
 
-    override fun writeCharacteristic(uuid: UUID, value: ByteArray) {
+    override fun writeCharacteristic(uuid: UUID, value: ByteString) {
         val p = checkNotNull(peripheral) { "peripheral is null" }
         val char = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
         pendingWriteCharacteristicUuid = uuid

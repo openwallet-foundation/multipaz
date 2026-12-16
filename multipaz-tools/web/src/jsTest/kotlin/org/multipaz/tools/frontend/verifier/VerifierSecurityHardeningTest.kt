@@ -1135,7 +1135,7 @@ class VerifierSecurityHardeningTest {
                     put("privacy_policy_url", "http://insecure.example/policy")
                     put("test_only", true)
                     put("certificate", JsonNull)
-                    put("vical", ByteString(vicalBytes).toBase64())
+                    put("vical", vicalBytes.toBase64())
                 }
                 addJsonObject {
                     put("display_name", "Broken Entry")
@@ -1243,7 +1243,7 @@ class VerifierSecurityHardeningTest {
         assertNull(second.metadata.displayIconUrl)
         assertNull(second.metadata.privacyPolicyUrl)
         assertTrue(second.metadata.testOnly)
-        assertEquals(ByteString(vicalBytes), second.encodedSignedVical)
+        assertEquals(vicalBytes, second.encodedSignedVical)
     }
 
     @Test
@@ -1355,7 +1355,7 @@ class VerifierSecurityHardeningTest {
                 TrustEntryVical(
                     identifier = "builtin-test-vical",
                     metadata = TrustMetadata(displayName = "Built-in Test VICAL", testOnly = true),
-                    encodedSignedVical = ByteString(vicalBytes),
+                    encodedSignedVical = vicalBytes,
                 )
             )
         )
@@ -1368,7 +1368,7 @@ class VerifierSecurityHardeningTest {
                 TrustEntryVical(
                     identifier = "builtin-prod-vical",
                     metadata = TrustMetadata(displayName = "Built-in Prod VICAL", testOnly = false),
-                    encodedSignedVical = ByteString(vicalBytes),
+                    encodedSignedVical = vicalBytes,
                 )
             )
         )

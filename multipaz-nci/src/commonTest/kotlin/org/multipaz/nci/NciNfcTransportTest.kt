@@ -44,7 +44,7 @@ class NciNfcTransportTest {
         val initialCredits: Int = 1,
         val grantCreditsOnDataTx: Boolean = initialCredits != NciConstants.CREDITS_NO_FLOW_CONTROL,
     ) : NciPacketIo {
-        private val rxChannel = Channel<ByteArray>(Channel.UNLIMITED)
+        private val rxChannel = Channel<ByteString>(Channel.UNLIMITED)
 
         @Volatile
         var hardwareResetCount: Int = 0
@@ -67,22 +67,23 @@ class NciNfcTransportTest {
         val receivedCommands = mutableListOf<Pair<Int, Int>>()
         private var outboundDataBuffer = ByteArray(0)
 
-        var onHostCompleteApdu: (suspend (ByteArray) -> Unit)? = null
+        var onHostCompleteApdu: (suspend (ByteString) -> Unit)? = null
         var onDiscoveryStarted: ((List<Int>) -> Unit)? = null
 
         override suspend fun resetHardware() {
             hardwareResetCount += 1
         }
 
-        override suspend fun readPacket(): ByteArray? {
+        override suspend fun readPacket(): ByteString? {
             return rxChannel.receiveCatching().getOrNull()
         }
 
-        override suspend fun writePacket(packet: ByteArray) {
-            val header0 = packet[0].toInt() and 0xFF
-            val header1 = packet[1].toInt() and 0xFF
-            val payloadLen = packet[2].toInt() and 0xFF
-            val payload = packet.copyOfRange(3, 3 + payloadLen)
+        override suspend fun writePacket(packet: ByteString) {
+            val packetBytes = packet.toByteArray()
+            val header0 = packetBytes[0].toInt() and 0xFF
+            val header1 = packetBytes[1].toInt() and 0xFF
+            val payloadLen = packetBytes[2].toInt() and 0xFF
+            val payload = packetBytes.copyOfRange(3, 3 + payloadLen)
             val mt = header0 and NciConstants.MT_MASK
             val pbf = header0 and NciConstants.PBF_MASK
 
@@ -106,7 +107,7 @@ class NciNfcTransportTest {
                 if (pbf == NciConstants.PBF_COMPLETE) {
                     val completeApdu = outboundDataBuffer
                     outboundDataBuffer = ByteArray(0)
-                    onHostCompleteApdu?.invoke(completeApdu)
+                    onHostCompleteApdu?.invoke(ByteString(completeApdu))
                 }
             }
         }
@@ -117,26 +118,27 @@ class NciNfcTransportTest {
         }
 
         fun sendToHost(packet: ByteArray) {
-            rxChannel.trySend(packet)
+            rxChannel.trySend(ByteString(packet))
         }
 
         /**
          * Sends an APDU (CommandApdu in Listen Mode or ResponseApdu in Poll Mode) from the RF peer
          * to the host, segmented across `maxDataPayloadSize` NCI Data packets.
          */
-        fun sendPeerApduToHost(apduBytes: ByteArray) {
-            if (apduBytes.isEmpty()) {
-                sendToHost(NciConstants.buildDataPacket(NciConstants.STATIC_RF_CONN_ID, apduBytes, 0, 0, true))
+        fun sendPeerApduToHost(apduBytes: ByteString) {
+            val bytes = apduBytes.toByteArray()
+            if (bytes.isEmpty()) {
+                sendToHost(NciConstants.buildDataPacket(NciConstants.STATIC_RF_CONN_ID, bytes, 0, 0, true))
                 return
             }
             var offset = 0
-            while (offset < apduBytes.size) {
-                val len = minOf(apduBytes.size - offset, maxDataPayloadSize)
-                val isLast = (offset + len) >= apduBytes.size
+            while (offset < bytes.size) {
+                val len = minOf(bytes.size - offset, maxDataPayloadSize)
+                val isLast = (offset + len) >= bytes.size
                 sendToHost(
                     NciConstants.buildDataPacket(
                         connId = NciConstants.STATIC_RF_CONN_ID,
-                        payload = apduBytes,
+                        payload = bytes,
                         offset = offset,
                         length = len,
                         isComplete = isLast

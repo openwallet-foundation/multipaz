@@ -19,18 +19,17 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.util.UUID
-import org.multipaz.util.appendByteArray
 import org.multipaz.util.appendUInt32
 import kotlin.math.min
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -126,9 +125,9 @@ class BleManagerImplTest {
         assertEquals(100, peripheralManager.maxCharacteristicSize)
 
         // Send a 350-byte message from mdoc (Central) -> reader (Peripheral), requiring 4 GATT chunks (99+99+99+53)
-        val msgFromMdoc = ByteArray(350) { (it * 3).toByte() }
+        val msgFromMdoc = ByteString(ByteArray(350) { (it * 3).toByte() })
         mdoc.sendMessage(msgFromMdoc)
-        assertContentEquals(msgFromMdoc, reader.waitForMessage())
+        assertEquals(msgFromMdoc, reader.waitForMessage())
         assertEquals(4, bridge.centralToPeripheralCharacteristicWrites.size)
         assertEquals(0x01, bridge.centralToPeripheralCharacteristicWrites[0][0].toInt())
         assertEquals(0x01, bridge.centralToPeripheralCharacteristicWrites[1][0].toInt())
@@ -136,21 +135,21 @@ class BleManagerImplTest {
         assertEquals(0x00, bridge.centralToPeripheralCharacteristicWrites[3][0].toInt())
 
         // Send a 250-byte message from reader (Peripheral) -> mdoc (Central), requiring 3 GATT notifications (99+99+52)
-        val msgFromReader = ByteArray(250) { (it * 7).toByte() }
+        val msgFromReader = ByteString(ByteArray(250) { (it * 7).toByte() })
         reader.sendMessage(msgFromReader)
-        assertContentEquals(msgFromReader, mdoc.waitForMessage())
+        assertEquals(msgFromReader, mdoc.waitForMessage())
         assertEquals(3, bridge.peripheralToCentralNotifications.size)
         assertEquals(0x01, bridge.peripheralToCentralNotifications[0][0].toInt())
         assertEquals(0x01, bridge.peripheralToCentralNotifications[1][0].toInt())
         assertEquals(0x00, bridge.peripheralToCentralNotifications[2][0].toInt())
 
         // Transport-specific termination from reader -> mdoc via state characteristic (0x02)
-        reader.sendMessage(byteArrayOf())
-        assertContentEquals(byteArrayOf(), mdoc.waitForMessage())
+        reader.sendMessage(ByteString())
+        assertEquals(ByteString(), mdoc.waitForMessage())
 
         // Transport-specific termination from mdoc -> reader via state characteristic (0x02)
-        mdoc.sendMessage(byteArrayOf())
-        assertContentEquals(byteArrayOf(), reader.waitForMessage())
+        mdoc.sendMessage(ByteString())
+        assertEquals(ByteString(), reader.waitForMessage())
 
         mdoc.close()
         reader.close()
@@ -197,13 +196,13 @@ class BleManagerImplTest {
             assertTrue(peripheralManager.usingL2cap)
             assertEquals(192, centralManager.l2capPsm)
 
-            val request = ByteArray(2048) { (it and 0xff).toByte() }
+            val request = ByteString(ByteArray(2048) { (it and 0xff).toByte() })
             reader.sendMessage(request)
-            assertContentEquals(request, withTimeout(5.seconds) { mdoc.waitForMessage() })
+            assertEquals(request, withTimeout(5.seconds) { mdoc.waitForMessage() })
 
-            val response = ByteArray(4096) { ((it * 5) and 0xff).toByte() }
+            val response = ByteString(ByteArray(4096) { ((it * 5) and 0xff).toByte() })
             mdoc.sendMessage(response)
-            assertContentEquals(response, withTimeout(5.seconds) { reader.waitForMessage() })
+            assertEquals(response, withTimeout(5.seconds) { reader.waitForMessage() })
 
             mdoc.close()
             reader.close()
@@ -254,9 +253,9 @@ class BleManagerImplTest {
             assertTrue(centralManager.usingL2cap)
             assertTrue(peripheralManager.usingL2cap)
 
-            val msg = byteArrayOf(42, 43, 44)
+            val msg = ByteString(42, 43, 44)
             reader.sendMessage(msg)
-            assertContentEquals(msg, withTimeout(5.seconds) { mdoc.waitForMessage() })
+            assertEquals(msg, withTimeout(5.seconds) { mdoc.waitForMessage() })
 
             mdoc.close()
             reader.close()
@@ -342,9 +341,9 @@ class BleManagerImplTest {
             mdoc.stats.warnings.any { it.code == TransportWarningCode.BLE_IDENT_NOT_SET }
         )
 
-        val payload = byteArrayOf(10, 20, 30)
+        val payload = ByteString(10, 20, 30)
         mdoc.sendMessage(payload)
-        assertContentEquals(payload, reader.waitForMessage())
+        assertEquals(payload, reader.waitForMessage())
 
         mdoc.close()
         reader.close()
@@ -356,7 +355,7 @@ class BleManagerImplTest {
      */
     @Test
     fun centralManagerContinuesWithWarningWhenPeripheralReturnsEmptyOrZeroIdent() = runTest {
-        for (identOverride in listOf(byteArrayOf(), ByteArray(16))) {
+        for (identOverride in listOf(ByteString(), ByteString(ByteArray(16)))) {
             val bridge = PairedBleHalBridge(overrideIdentValue = identOverride)
             val centralManager = BleCentralManagerImpl(
                 hal = bridge.centralHal,
@@ -405,8 +404,8 @@ class BleManagerImplTest {
         var discoverServicesAttempts = 0
         var l2capAttempts = 0
 
-        val pipeToCentral = Channel<ByteArray>(Channel.UNLIMITED)
-        val pipeToPeripheral = Channel<ByteArray>(Channel.UNLIMITED)
+        val pipeToCentral = Channel<ByteString>(Channel.UNLIMITED)
+        val pipeToPeripheral = Channel<ByteString>(Channel.UNLIMITED)
         val fakeL2capChannel = InMemoryBleL2capChannel(incoming = pipeToCentral, outgoing = pipeToPeripheral)
 
         val hal = object : BleCentralHal {
@@ -478,7 +477,7 @@ class BleManagerImplTest {
 
             override fun readCharacteristic(uuid: UUID) {}
             override fun enableNotifications(characteristicUuid: UUID) {}
-            override fun writeCharacteristic(uuid: UUID, value: ByteArray) {}
+            override fun writeCharacteristic(uuid: UUID, value: ByteString) {}
 
             override fun connectL2cap(psm: Int) {
                 l2capAttempts++
@@ -563,10 +562,10 @@ class BleManagerImplTest {
         }
 
         // Malformed empty chunk and invalid header byte (0x05) on central's Server2Client characteristic
-        bridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, byteArrayOf())
+        bridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, ByteString())
         assertNotNull(centralError)
         centralError = null
-        bridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, byteArrayOf(0x05, 0x01))
+        bridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, ByteString(0x05, 0x01))
         assertNotNull(centralError)
 
         // Peripheral receiving read request for Ident before setESenderKey() is called rejects the read
@@ -593,16 +592,16 @@ class BleManagerImplTest {
         )
 
         // Pre-Start malformed Client2Server write is ignored without failing the peripheral.
-        bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(c2sUuid, byteArrayOf(0x09, 0x01), null)
+        bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(c2sUuid, ByteString(0x09, 0x01), null)
         assertNull(peripheralError)
 
         // Once the central starts the session (State=0x01), malformed Client2Server chunk triggers onError.
         bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             stateUuid,
-            byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
             null
         )
-        bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(c2sUuid, byteArrayOf(0x09, 0x01), null)
+        bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(c2sUuid, ByteString(0x09, 0x01), null)
         assertNotNull(peripheralError)
 
         centralManager.close()
@@ -666,7 +665,7 @@ class BleManagerImplTest {
 
             override fun readCharacteristic(uuid: UUID) {}
             override fun enableNotifications(characteristicUuid: UUID) {}
-            override fun writeCharacteristic(uuid: UUID, value: ByteArray) {}
+            override fun writeCharacteristic(uuid: UUID, value: ByteString) {}
 
             override fun connectL2cap(psm: Int) {
                 l2capAttempts++
@@ -761,9 +760,9 @@ class BleManagerImplTest {
             mdocOpenJob.await()
             readerOpenJob.await()
 
-            val msg = byteArrayOf(1, 2, 3)
+            val msg = ByteString(1, 2, 3)
             reader.sendMessage(msg)
-            assertContentEquals(msg, withTimeout(5.seconds) { mdoc.waitForMessage() })
+            assertEquals(msg, withTimeout(5.seconds) { mdoc.waitForMessage() })
 
             // Simulate remote L2CAP socket closing while mdoc is waiting for the next message
             supervisorScope {
@@ -799,7 +798,7 @@ class BleManagerImplTest {
         val l2capUuid = UUID(1UL, 5UL)
 
         var reportedMaxWriteSize: Int? = 180
-        var l2capReadPayload: ByteArray = byteArrayOf(0x01, 0x02) // Invalid 2-byte PSM (must be 4 bytes)
+        var l2capReadPayload: ByteString = ByteString(0x01, 0x02) // Invalid 2-byte PSM (must be 4 bytes)
 
         val centralHal = object : BleCentralHal {
             lateinit var cb: BleCentralHal.Callback
@@ -836,7 +835,7 @@ class BleManagerImplTest {
             }
 
             override fun enableNotifications(characteristicUuid: UUID) {}
-            override fun writeCharacteristic(uuid: UUID, value: ByteArray) {}
+            override fun writeCharacteristic(uuid: UUID, value: ByteString) {}
             override fun connectL2cap(psm: Int) {}
             override fun closeConnectedL2capAttempt() {}
             override fun close() {}
@@ -867,7 +866,7 @@ class BleManagerImplTest {
         peripheralManager1.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
         bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = stateUuid,
-            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
             maxWriteSizeForCentral = 220
         )
         assertEquals(220, peripheralManager1.maxCharacteristicSize)
@@ -879,7 +878,7 @@ class BleManagerImplTest {
         testScheduler.runCurrent()
         bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = stateUuid,
-            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
             maxWriteSizeForCentral = 900
         )
         waitJob.await()
@@ -914,13 +913,13 @@ class BleManagerImplTest {
         // Start session without an MTU callback before Client2Server chunks arrive
         bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = stateUuid,
-            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
             maxWriteSizeForCentral = null
         )
 
         // A 512-byte continuation chunk (0x01 + 511 payload bytes) arrives on Client2Server
-        val firstChunk = ByteArray(512) { if (it == 0) 0x01 else 0x42 }
-        val finalChunk = ByteArray(100) { if (it == 0) 0x00 else 0x43 }
+        val firstChunk = ByteString(ByteArray(512) { if (it == 0) 0x01 else 0x42 })
+        val finalChunk = ByteString(ByteArray(100) { if (it == 0) 0x00 else 0x43 })
         bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = c2sUuid,
             value = firstChunk,
@@ -1021,7 +1020,7 @@ class BleManagerImplTest {
                     if (readL2capAttempts <= 2) {
                         cb.onCharacteristicRead(uuid, null, IllegalStateException("Read L2CAP failed ($readL2capAttempts)"))
                     } else {
-                        cb.onCharacteristicRead(uuid, byteArrayOf(0x00, 0x00, 0x00, 0x80.toByte()), null)
+                        cb.onCharacteristicRead(uuid, ByteString(0x00, 0x00, 0x00, 0x80.toByte()), null)
                     }
                 }
             }
@@ -1036,8 +1035,8 @@ class BleManagerImplTest {
                 }
             }
 
-            override fun writeCharacteristic(uuid: UUID, value: ByteArray) {
-                if (uuid == stateUuid && value.contentEquals(byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()))) {
+            override fun writeCharacteristic(uuid: UUID, value: ByteString) {
+                if (uuid == stateUuid && value == ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte())) {
                     writeStateStartAttempts++
                     if (writeStateStartAttempts <= 2) {
                         cb.onCharacteristicWrite(uuid, IllegalStateException("State=0x01 write failed ($writeStateStartAttempts)"))
@@ -1133,7 +1132,7 @@ class BleManagerImplTest {
         assertEquals(512, peripheralManager.maxCharacteristicSize)
         bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = c2sUuid,
-            value = byteArrayOf(0x01, 0xAA.toByte(), 0xBB.toByte()),
+            value = ByteString(0x01, 0xAA.toByte(), 0xBB.toByte()),
             maxWriteSizeForCentral = null
         )
         bridge.peripheralHal.halCallback.onCentralDisconnected()
@@ -1146,16 +1145,16 @@ class BleManagerImplTest {
         // NOT include any stale bytes from Connection 1.
         bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = stateUuid,
-            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
             maxWriteSizeForCentral = null
         )
         bridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = c2sUuid,
-            value = byteArrayOf(0x00, 0xCC.toByte()),
+            value = ByteString(0x00, 0xCC.toByte()),
             maxWriteSizeForCentral = null
         )
         val received = withTimeout(5.seconds) { peripheralManager.incomingMessages.receive() }
-        assertContentEquals(byteArrayOf(0xCC.toByte()), received)
+        assertEquals(ByteString(0xCC.toByte()), received)
 
         peripheralManager.close()
     }
@@ -1314,12 +1313,12 @@ class BleManagerImplTest {
         centralManager.setCallbacks(onError = { centralError = it }, onClosed = {})
         centralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
 
-        val oneMibContinuationChunk = ByteArray(1024 * 1024 + 1) { 0x01 }
+        val oneMibContinuationChunk = ByteString(ByteArray(1024 * 1024 + 1) { 0x01 })
         repeat(16) {
             centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, oneMibContinuationChunk)
         }
         assertNull(centralError)
-        centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, byteArrayOf(0x01, 0x02))
+        centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, ByteString(0x01, 0x02))
         assertNotNull(centralError)
         centralManager.close()
 
@@ -1330,7 +1329,7 @@ class BleManagerImplTest {
         peripheralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
         peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = stateUuid,
-            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
             maxWriteSizeForCentral = 512,
         )
         repeat(16) {
@@ -1343,7 +1342,7 @@ class BleManagerImplTest {
         assertNull(peripheralError)
         peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = c2sUuid,
-            value = byteArrayOf(0x01, 0x02),
+            value = ByteString(0x01, 0x02),
             maxWriteSizeForCentral = null,
         )
         assertNotNull(peripheralError)
@@ -1362,7 +1361,7 @@ class BleManagerImplTest {
         centralManager.setCallbacks(onError = { centralError = it }, onClosed = {})
         centralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
 
-        val smallFinalChunk = byteArrayOf(0x00, 0x42)
+        val smallFinalChunk = ByteString(0x00, 0x42)
         repeat(BleTransportConstants.MAX_INCOMING_MESSAGES) {
             centralBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, smallFinalChunk)
         }
@@ -1378,7 +1377,7 @@ class BleManagerImplTest {
         peripheralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
         peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = stateUuid,
-            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
             maxWriteSizeForCentral = 512,
         )
         repeat(BleTransportConstants.MAX_INCOMING_MESSAGES) {
@@ -1403,9 +1402,11 @@ class BleManagerImplTest {
         val stateUuid = UUID(1UL, 1UL)
         val c2sUuid = UUID(1UL, 2UL)
         val s2cUuid = UUID(1UL, 3UL)
-        val nineMibFinalChunk = ByteArray(1 + 9 * 1024 * 1024).apply {
-            this[0] = 0x00
-        }
+        val nineMibFinalChunk = ByteString(
+            ByteArray(1 + 9 * 1024 * 1024).apply {
+                this[0] = 0x00
+            }
+        )
 
         // Positive control: draining the first 9 MiB message allows a second 9 MiB message on central.
         val centralBridgePositive = PairedBleHalBridge()
@@ -1443,7 +1444,7 @@ class BleManagerImplTest {
         peripheralPositive.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
         peripheralBridgePositive.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = stateUuid,
-            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
             maxWriteSizeForCentral = 512,
         )
         peripheralBridgePositive.peripheralHal.halCallback.onCharacteristicWriteRequest(
@@ -1469,7 +1470,7 @@ class BleManagerImplTest {
         peripheralManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
         peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
             uuid = stateUuid,
-            value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+            value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
             maxWriteSizeForCentral = 512,
         )
         peripheralBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
@@ -1490,8 +1491,8 @@ class BleManagerImplTest {
     @Test
     fun l2capBackpressureRespectsByteBudget() = runTest {
         val queue = BoundedIncomingMessageQueue(maxMessages = 64, maxTotalBytes = 1024L)
-        val firstPayload = ByteArray(700) { 0x11 }
-        val secondPayload = ByteArray(700) { 0x22 }
+        val firstPayload = ByteString(ByteArray(700) { 0x11 })
+        val secondPayload = ByteString(ByteArray(700) { 0x22 })
 
         // Direct queue reservation backpressure check.
         assertTrue(queue.tryEnqueue(firstPayload))
@@ -1499,15 +1500,15 @@ class BleManagerImplTest {
         val reserveDeferred = async { queue.reserveForSend(secondPayload.size.toLong()) }
         runCurrent()
         assertFalse(reserveDeferred.isCompleted)
-        assertContentEquals(firstPayload, queue.receive())
+        assertEquals(firstPayload, queue.receive())
         reserveDeferred.await()
         queue.sendReserved(secondPayload)
-        assertContentEquals(secondPayload, queue.receive())
+        assertEquals(secondPayload, queue.receive())
         queue.close()
 
         // End-to-end L2CAP reader backpressure check.
-        val incoming = Channel<ByteArray>(Channel.UNLIMITED)
-        val outgoing = Channel<ByteArray>(Channel.UNLIMITED)
+        val incoming = Channel<ByteString>(Channel.UNLIMITED)
+        val outgoing = Channel<ByteString>(Channel.UNLIMITED)
         val l2capChannel = InMemoryBleL2capChannel(incoming, outgoing, maxBytesPerRead = 4096)
         val l2capQueue = BoundedIncomingMessageQueue(maxMessages = 64, maxTotalBytes = 1024L)
         var readerError: Throwable? = null
@@ -1515,18 +1516,18 @@ class BleManagerImplTest {
             readFromL2capChannel(l2capChannel, l2capQueue) { readerError = it }
         }
 
-        fun frameMessage(payload: ByteArray): ByteArray = buildByteString {
+        fun frameMessage(payload: ByteString): ByteString = buildByteString {
             appendUInt32(payload.size)
-            appendByteArray(payload)
-        }.toByteArray()
+            append(payload)
+        }
 
         incoming.send(frameMessage(firstPayload))
         incoming.send(frameMessage(secondPayload))
 
         val receivedFirst = withTimeout(5.seconds) { l2capQueue.receive() }
-        assertContentEquals(firstPayload, receivedFirst)
+        assertEquals(firstPayload, receivedFirst)
         val receivedSecond = withTimeout(5.seconds) { l2capQueue.receive() }
-        assertContentEquals(secondPayload, receivedSecond)
+        assertEquals(secondPayload, receivedSecond)
         assertNull(readerError)
 
         readerJob.cancel()
@@ -1551,11 +1552,11 @@ class BleManagerImplTest {
             )
             centralPosManager.setCallbacks(onError = { centralPosError.complete(it) }, onClosed = {})
             centralPosManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
-            centralPosBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, byteArrayOf(0x01, 0x10, 0x20))
-            centralPosBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, byteArrayOf(0x00, 0x30))
+            centralPosBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, ByteString(0x01, 0x10, 0x20))
+            centralPosBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, ByteString(0x00, 0x30))
             delay(120.milliseconds)
             assertFalse(centralPosError.isCompleted)
-            assertContentEquals(byteArrayOf(0x10, 0x20, 0x30), centralPosManager.incomingMessages.receive())
+            assertEquals(ByteString(0x10, 0x20, 0x30), centralPosManager.incomingMessages.receive())
             centralPosManager.close()
 
             // Central negative test: stalled continuation chunk triggers idle timeout.
@@ -1568,7 +1569,7 @@ class BleManagerImplTest {
             )
             centralNegManager.setCallbacks(onError = { centralNegError.complete(it) }, onClosed = {})
             centralNegManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null)
-            centralNegBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, byteArrayOf(0x01, 0x10, 0x20))
+            centralNegBridge.centralHal.halCallback.onCharacteristicChanged(s2cUuid, ByteString(0x01, 0x10, 0x20))
             val centralTimeoutError = withTimeout(5.seconds) { centralNegError.await() }
             assertTrue(centralTimeoutError.message?.contains("Timed out") == true)
             centralNegManager.close()
@@ -1584,22 +1585,22 @@ class BleManagerImplTest {
             peripheralPosManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
             peripheralPosBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = stateUuid,
-                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+                value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
                 maxWriteSizeForCentral = 512,
             )
             peripheralPosBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = c2sUuid,
-                value = byteArrayOf(0x01, 0x40, 0x50),
+                value = ByteString(0x01, 0x40, 0x50),
                 maxWriteSizeForCentral = null,
             )
             peripheralPosBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = c2sUuid,
-                value = byteArrayOf(0x00, 0x60),
+                value = ByteString(0x00, 0x60),
                 maxWriteSizeForCentral = null,
             )
             delay(120.milliseconds)
             assertFalse(peripheralPosError.isCompleted)
-            assertContentEquals(byteArrayOf(0x40, 0x50, 0x60), peripheralPosManager.incomingMessages.receive())
+            assertEquals(ByteString(0x40, 0x50, 0x60), peripheralPosManager.incomingMessages.receive())
             peripheralPosManager.close()
 
             // Peripheral negative test: stalled continuation chunk triggers idle timeout.
@@ -1613,12 +1614,12 @@ class BleManagerImplTest {
             peripheralNegManager.setUuids(stateUuid, c2sUuid, s2cUuid, null, null, false)
             peripheralNegBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = stateUuid,
-                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+                value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
                 maxWriteSizeForCentral = 512,
             )
             peripheralNegBridge.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = c2sUuid,
-                value = byteArrayOf(0x01, 0x40, 0x50),
+                value = ByteString(0x01, 0x40, 0x50),
                 maxWriteSizeForCentral = null,
             )
             val peripheralTimeoutError = withTimeout(5.seconds) { peripheralNegError.await() }
@@ -1636,8 +1637,8 @@ class BleManagerImplTest {
      * partial chunks across multiple reads.
      */
     private class InMemoryBleL2capChannel(
-        private val incoming: Channel<ByteArray>,
-        private val outgoing: Channel<ByteArray>,
+        private val incoming: Channel<ByteString>,
+        private val outgoing: Channel<ByteString>,
         private val maxBytesPerRead: Int = 17
     ) : BleL2capChannel {
         private var currentBuffer = ByteArray(0)
@@ -1646,7 +1647,7 @@ class BleManagerImplTest {
         override suspend fun read(buffer: ByteArray, offset: Int, length: Int): Int {
             while (currentOffset >= currentBuffer.size) {
                 val next = incoming.receiveCatching().getOrNull() ?: return -1
-                currentBuffer = next
+                currentBuffer = next.toByteArray()
                 currentOffset = 0
             }
             val toCopy = min(min(length, currentBuffer.size - currentOffset), maxBytesPerRead)
@@ -1655,8 +1656,8 @@ class BleManagerImplTest {
             return toCopy
         }
 
-        override suspend fun write(data: ByteArray) {
-            outgoing.send(data.copyOf())
+        override suspend fun write(data: ByteString) {
+            outgoing.send(data)
         }
 
         override fun close() {
@@ -1693,27 +1694,27 @@ class BleManagerImplTest {
         private val negotiatedMtu: Int = 515,
         private val publishedL2capPsm: Int = 128,
         private val omitIdentCharacteristic: Boolean = false,
-        private val overrideIdentValue: ByteArray? = null,
+        private val overrideIdentValue: ByteString? = null,
     ) {
         var advertisedServiceUuid: UUID? = null
         val registeredCharacteristics = mutableSetOf<UUID>()
         /** Raw GATT chunks written by the central to the `Client2Server` data characteristic. */
-        val centralToPeripheralCharacteristicWrites = mutableListOf<ByteArray>()
+        val centralToPeripheralCharacteristicWrites = mutableListOf<ByteString>()
         /** Raw GATT chunks notified by the peripheral on the `Server2Client` data characteristic. */
-        val peripheralToCentralNotifications = mutableListOf<ByteArray>()
+        val peripheralToCentralNotifications = mutableListOf<ByteString>()
         var lastCentralL2capChannel: BleL2capChannel? = null
         var lastPeripheralL2capChannel: BleL2capChannel? = null
         var centralL2capClosedBeforeHalClose: Boolean? = null
         var peripheralL2capClosedBeforeHalClose: Boolean? = null
-        var lastCentralTxChannel: Channel<ByteArray>? = null
-        var lastPeripheralTxChannel: Channel<ByteArray>? = null
+        var lastCentralTxChannel: Channel<ByteString>? = null
+        var lastPeripheralTxChannel: Channel<ByteString>? = null
         var deferL2capTxUntilFlushed: Boolean = false
         var centralDeferredCloseCoordinator: DeferredCloseCoordinator? = null
         var peripheralDeferredCloseCoordinator: DeferredCloseCoordinator? = null
-        private val pendingC2pChunks = ArrayDeque<ByteArray>()
-        private val pendingP2cChunks = ArrayDeque<ByteArray>()
-        private var deferredC2pChannel: Channel<ByteArray>? = null
-        private var deferredP2cChannel: Channel<ByteArray>? = null
+        private val pendingC2pChunks = ArrayDeque<ByteString>()
+        private val pendingP2cChunks = ArrayDeque<ByteString>()
+        private var deferredC2pChannel: Channel<ByteString>? = null
+        private var deferredP2cChannel: Channel<ByteString>? = null
 
         fun flushDeferredL2capTx() {
             lastCentralTxChannel?.let { tx ->
@@ -1814,13 +1815,13 @@ class BleManagerImplTest {
                 halCallback.onDescriptorWrite(characteristicUuid, null)
             }
 
-            override fun writeCharacteristic(uuid: UUID, value: ByteArray) {
+            override fun writeCharacteristic(uuid: UUID, value: ByteString) {
                 if (uuid != UUID.fromString("00000001-a123-48ce-896b-4c76973373e6") &&
                     uuid != UUID.fromString("00000005-a123-48ce-896b-4c76973373e6")
                 ) {
-                    centralToPeripheralCharacteristicWrites.add(value.copyOf())
+                    centralToPeripheralCharacteristicWrites.add(value)
                 }
-                peripheralHal.halCallback.onCharacteristicWriteRequest(uuid, value.copyOf(), null)
+                peripheralHal.halCallback.onCharacteristicWriteRequest(uuid, value, null)
                 halCallback.onCharacteristicWrite(uuid, null)
             }
 
@@ -1829,10 +1830,10 @@ class BleManagerImplTest {
                 peripheralDeferredCloseCoordinator?.flushNow("PairedBleHalBridge new L2CAP connection")
                 pendingC2pChunks.clear()
                 pendingP2cChunks.clear()
-                val c2p = Channel<ByteArray>(Channel.UNLIMITED)
-                val p2c = Channel<ByteArray>(Channel.UNLIMITED)
-                val centralOutgoing = if (deferL2capTxUntilFlushed) Channel<ByteArray>(Channel.UNLIMITED) else c2p
-                val peripheralOutgoing = if (deferL2capTxUntilFlushed) Channel<ByteArray>(Channel.UNLIMITED) else p2c
+                val c2p = Channel<ByteString>(Channel.UNLIMITED)
+                val p2c = Channel<ByteString>(Channel.UNLIMITED)
+                val centralOutgoing = if (deferL2capTxUntilFlushed) Channel<ByteString>(Channel.UNLIMITED) else c2p
+                val peripheralOutgoing = if (deferL2capTxUntilFlushed) Channel<ByteString>(Channel.UNLIMITED) else p2c
                 lastCentralTxChannel = centralOutgoing
                 lastPeripheralTxChannel = peripheralOutgoing
                 deferredC2pChannel = c2p
@@ -1906,7 +1907,7 @@ class BleManagerImplTest {
                 server2ClientCharacteristicUuid: UUID,
                 identCharacteristicUuid: UUID?,
                 l2capCharacteristicUuid: UUID?,
-                encodedL2capPsm: ByteArray?
+                encodedL2capPsm: ByteString?
             ) {
                 registeredCharacteristics.clear()
                 registeredCharacteristics.add(stateCharacteristicUuid)
@@ -1930,7 +1931,7 @@ class BleManagerImplTest {
                 advertisedServiceUuid = null
             }
 
-            override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteArray) {
+            override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString) {
                 lastReadResponseStatusSuccess = statusSuccess
                 val uuid = pendingReadUuidByRequestId.remove(requestId) ?: return
                 if (statusSuccess) {
@@ -1938,9 +1939,9 @@ class BleManagerImplTest {
                         overrideIdentValue != null &&
                         uuid == UUID.fromString("00000008-a123-48ce-896b-4c76973373e6")
                     ) {
-                        overrideIdentValue.copyOf()
+                        overrideIdentValue
                     } else {
-                        value.copyOf()
+                        value
                     }
                     centralHal.halCallback.onCharacteristicRead(uuid, effectiveValue, null)
                 } else {
@@ -1948,13 +1949,13 @@ class BleManagerImplTest {
                 }
             }
 
-            override fun notifyCharacteristicChanged(uuid: UUID, value: ByteArray) {
+            override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
                 if (uuid != UUID.fromString("00000001-a123-48ce-896b-4c76973373e6") &&
                     uuid != UUID.fromString("00000005-a123-48ce-896b-4c76973373e6")
                 ) {
-                    peripheralToCentralNotifications.add(value.copyOf())
+                    peripheralToCentralNotifications.add(value)
                 }
-                centralHal.halCallback.onCharacteristicChanged(uuid, value.copyOf())
+                centralHal.halCallback.onCharacteristicChanged(uuid, value)
                 halCallback.onNotificationSent(uuid, null)
             }
 
@@ -2114,7 +2115,7 @@ class BleManagerImplTest {
      */
     @Test
     fun deferredL2capCloseAllowsInFlightTerminationMessageToDrain() = runTest {
-        val terminationBytes = byteArrayOf(0xA1.toByte(), 0x18, 0x18, 0x01, 0x02, 0x03)
+        val terminationBytes = ByteString(0xA1.toByte(), 0x18, 0x18, 0x01, 0x02, 0x03)
 
         // Central (reader) closes while termination frame is still buffered in TX: deferred HAL
         // close keeps socket open.
@@ -2144,7 +2145,7 @@ class BleManagerImplTest {
                 val received = withContext(Dispatchers.Default) {
                     withTimeout(5.seconds) { mdoc.waitForMessage() }
                 }
-                assertContentEquals(terminationBytes, received)
+                assertEquals(terminationBytes, received)
                 assertEquals(false, centralTx.isClosedForSend)
 
                 scheduler.advanceTimeBy(2.seconds)
@@ -2183,7 +2184,7 @@ class BleManagerImplTest {
                 val received = withContext(Dispatchers.Default) {
                     withTimeout(5.seconds) { reader.waitForMessage() }
                 }
-                assertContentEquals(terminationBytes, received)
+                assertEquals(terminationBytes, received)
                 assertEquals(false, peripheralTx.isClosedForSend)
 
                 scheduler.advanceTimeBy(2.seconds)
@@ -2233,22 +2234,22 @@ class BleManagerImplTest {
 
             bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = stateUuid,
-                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte()),
+                value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte()),
                 maxWriteSizeForCentral = null,
             )
             bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = stateUuid,
-                value = byteArrayOf(0x7F),
+                value = ByteString(0x7F),
                 maxWriteSizeForCentral = null,
             )
             bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = c2sUuid,
-                value = byteArrayOf(0x00, 0x01),
+                value = ByteString(0x00, 0x01),
                 maxWriteSizeForCentral = null,
             )
             bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = c2sUuid,
-                value = byteArrayOf(0x09, 0x01),
+                value = ByteString(0x09, 0x01),
                 maxWriteSizeForCentral = null,
             )
 
@@ -2259,15 +2260,15 @@ class BleManagerImplTest {
             // Positive control: after State=0x01, Client2Server message is accepted normally.
             bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = stateUuid,
-                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+                value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
                 maxWriteSizeForCentral = null,
             )
             bridge1.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = c2sUuid,
-                value = byteArrayOf(0x00, 0x42),
+                value = ByteString(0x00, 0x42),
                 maxWriteSizeForCentral = null,
             )
-            assertContentEquals(byteArrayOf(0x42), withTimeout(5.seconds) { manager1.incomingMessages.receive() })
+            assertEquals(ByteString(0x42), withTimeout(5.seconds) { manager1.incomingMessages.receive() })
             assertNull(error1)
             manager1.close()
 
@@ -2279,30 +2280,30 @@ class BleManagerImplTest {
             manager2.setUuids(stateUuid, c2sUuid, s2cUuid, identUuid, null, true)
             manager2.setESenderKeyBytes(eDeviceKey)
 
-            val c2p = Channel<ByteArray>(Channel.UNLIMITED)
-            val p2c = Channel<ByteArray>(Channel.UNLIMITED)
+            val c2p = Channel<ByteString>(Channel.UNLIMITED)
+            val p2c = Channel<ByteString>(Channel.UNLIMITED)
             val peripheralChannel = InMemoryBleL2capChannel(incoming = c2p, outgoing = p2c)
             bridge2.peripheralHal.halCallback.onL2capClientConnected(peripheralChannel)
             assertTrue(manager2.usingL2cap)
 
             bridge2.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = stateUuid,
-                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+                value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
                 maxWriteSizeForCentral = null,
             )
             bridge2.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = stateUuid,
-                value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte()),
+                value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte()),
                 maxWriteSizeForCentral = null,
             )
             bridge2.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = c2sUuid,
-                value = byteArrayOf(0x00, 0x11),
+                value = ByteString(0x00, 0x11),
                 maxWriteSizeForCentral = null,
             )
             bridge2.peripheralHal.halCallback.onCharacteristicWriteRequest(
                 uuid = c2sUuid,
-                value = byteArrayOf(0x09, 0x11),
+                value = ByteString(0x09, 0x11),
                 maxWriteSizeForCentral = null,
             )
             bridge2.peripheralHal.lastReadResponseStatusSuccess = null
@@ -2314,13 +2315,13 @@ class BleManagerImplTest {
             assertEquals(4, manager2.warnings.count { it.code == TransportWarningCode.BLE_UNEXPECTED_CALLBACK })
 
             // Positive control: L2CAP messages still deliver normally.
-            val l2capPayload = byteArrayOf(0x55, 0x66, 0x77)
+            val l2capPayload = ByteString(0x55, 0x66, 0x77)
             val frame = buildByteString {
                 appendUInt32(l2capPayload.size.toUInt())
-                appendByteArray(l2capPayload)
-            }.toByteArray()
+                append(l2capPayload)
+            }
             c2p.send(frame)
-            assertContentEquals(l2capPayload, withTimeout(5.seconds) { manager2.incomingMessages.receive() })
+            assertEquals(l2capPayload, withTimeout(5.seconds) { manager2.incomingMessages.receive() })
             assertNull(error2)
 
             peripheralChannel.close()

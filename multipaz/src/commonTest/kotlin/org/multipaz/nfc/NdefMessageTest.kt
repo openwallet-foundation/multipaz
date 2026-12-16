@@ -50,7 +50,7 @@ class NdefMessageTest {
                 IllegalArgumentException::class,
                 "Encoded message '$encodedHex' should fail decoding"
             ) {
-                val messsage = NdefMessage.fromEncoded(encodedHex.fromHex().toByteArray())
+                val messsage = NdefMessage.fromEncoded(encodedHex.fromHex())
             }
         }
     }
@@ -185,9 +185,9 @@ class NdefMessageTest {
                     NdefRecord(
                         NdefRecord.Tnf.WELL_KNOWN,
                         type = Nfc.RTD_SMART_POSTER,
-                        payload = ByteString(NdefMessage(listOf(
+                        payload = NdefMessage(listOf(
                             NdefRecord.createUri("http://www.google.com")
-                        )).encode())
+                        )).encode()
                     )
                 ))
             ),
@@ -196,7 +196,7 @@ class NdefMessageTest {
         for ((hexEncoding, message) in testData) {
             assertEquals(
                 message,
-                NdefMessage.fromEncoded(hexEncoding.replace(" ", "").fromHex().toByteArray()),
+                NdefMessage.fromEncoded(hexEncoding.replace(" ", "").fromHex()),
                 "Decoding of $hexEncoding is not what was expected"
             )
         }
@@ -269,13 +269,13 @@ class NdefMessageTest {
         for ((hexEncoding, message) in testData) {
             assertEquals(
                 hexEncoding.replace(" ", ""),
-                ByteString(message.encode()).toHex(),
+                message.encode().toHex(),
                 "Encoding of $message to ${message.encode()} is not what was expected"
             )
 
             assertEquals(
                 message,
-                NdefMessage.fromEncoded(hexEncoding.replace(" ", "").fromHex().toByteArray()),
+                NdefMessage.fromEncoded(hexEncoding.replace(" ", "").fromHex()),
                 "Decoding of $hexEncoding is not what was expected"
             )
         }
@@ -301,9 +301,9 @@ class NdefMessageTest {
                 NdefRecord(
                     NdefRecord.Tnf.WELL_KNOWN,
                     type = Nfc.RTD_SMART_POSTER,
-                    payload = ByteString(NdefMessage(listOf(
+                    payload = NdefMessage(listOf(
                         NdefRecord(NdefRecord.Tnf.ABSOLUTE_URI, type = "http://www.android.com".encodeToByteString())
-                    )).encode())
+                    )).encode()
                 )
             ),
             // smart poster with wkt uri
@@ -312,9 +312,9 @@ class NdefMessageTest {
                 NdefRecord(
                     NdefRecord.Tnf.WELL_KNOWN,
                     type = Nfc.RTD_SMART_POSTER,
-                    payload = ByteString(NdefMessage(listOf(
+                    payload = NdefMessage(listOf(
                         NdefRecord.createUri("http://www.android.com")
-                    )).encode())
+                    )).encode()
                 )
             ),
             // smart poster with text and wkt uri
@@ -323,10 +323,10 @@ class NdefMessageTest {
                 NdefRecord(
                     NdefRecord.Tnf.WELL_KNOWN,
                     type = Nfc.RTD_SMART_POSTER,
-                    payload = ByteString(NdefMessage(listOf(
+                    payload = NdefMessage(listOf(
                         NdefRecord(NdefRecord.Tnf.WELL_KNOWN, Nfc.RTD_TEXT, ByteString(), ByteString()),
                         NdefRecord.createUri("http://www.android.com")
-                    )).encode())
+                    )).encode()
                 )
             ),
 
@@ -337,7 +337,7 @@ class NdefMessageTest {
             ),
             Pair(
                 null,
-                NdefRecord.createMime("text/plain", "Some Text".encodeToByteArray())
+                NdefRecord.createMime("text/plain", "Some Text".encodeToByteString())
             ),
         )
 
@@ -352,7 +352,7 @@ class NdefMessageTest {
             Triple(
                 "text/plain",
                 "Some Text".encodeToByteString(),
-                NdefRecord.createMime("text/plain", "Some Text".encodeToByteArray())
+                NdefRecord.createMime("text/plain", "Some Text".encodeToByteString())
             ),
         )
 

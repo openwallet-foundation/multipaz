@@ -321,7 +321,7 @@ class DocumentModel private constructor(
             val imageSha256 = Crypto.digest(Algorithm.SHA256, cardArtBytes)
             var cardArt = cardArtCache.get(imageSha256)
             if (cardArt == null) {
-                cardArt = decodeImage(cardArtBytes.toByteArray())
+                cardArt = decodeImage(cardArtBytes)
                 cardArtCache.put(imageSha256, cardArt)
             }
             return DocumentInfo(

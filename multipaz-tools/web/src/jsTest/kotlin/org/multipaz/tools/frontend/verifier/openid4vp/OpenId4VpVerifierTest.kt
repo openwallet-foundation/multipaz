@@ -5282,14 +5282,14 @@ class OpenId4VpVerifierTest {
 
         val jwtStatusBytes = StatusList.Builder(2).apply {
             addStatus(0, 1)
-        }.build().compress(aggregationUri = aggUri).serializeAsJwt(fix.dsKey, jwtStatusUri).encodeToByteArray()
+        }.build().compress(aggregationUri = aggUri).serializeAsJwt(fix.dsKey, jwtStatusUri).encodeToByteString()
         val idListBytes = IdentifierList(
             identifiers = setOf(revokedId),
             creationTime = now - 1.minutes,
             expirationTime = now + 20.minutes,
             aggregationUri = aggUri,
         ).serializeAsCwt(fix.dsKey, cwtIdUri)
-        val manifestBytes = """{"status_lists":["$jwtStatusUri","$cwtIdUri"]}""".encodeToByteArray()
+        val manifestBytes = """{"status_lists":["$jwtStatusUri","$cwtIdUri"]}""".encodeToByteString()
 
         rt.revocationArtifactStore.record(
             uri = jwtStatusUri,
@@ -5422,7 +5422,7 @@ class OpenId4VpVerifierTest {
             assertTrue(rawText.contains("// JWT Claims Payload"))
             assertTrue(rawText.contains("# CWT Claims Payload (decoded)"))
             assertTrue(rawText.contains("identifier_list: 1 revoked identifier(s)"))
-            assertTrue(rawText.contains(ByteString(idListBytes).toHex()))
+            assertTrue(rawText.contains(idListBytes.toHex()))
             assertTrue(rawText.contains("Embedded Status Signing Certificate"))
             assertNotNull(findButton(container) { it.textContent?.trim() == "Open in CBOR Decoder ↗" })
             assertNotNull(findButton(container) { it.textContent?.trim() == "Open in JWT / SD-JWT Inspector ↗" })

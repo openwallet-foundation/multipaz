@@ -15,19 +15,19 @@
  */
 package org.multipaz.mdoc.mso
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborMap
+import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.buildCborMap
+import org.multipaz.cbor.putCborArray
+import org.multipaz.cbor.putCborMap
 import org.multipaz.cbor.toDataItemDateTimeString
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.PublicKey
 import org.multipaz.mdoc.issuersigned.IssuerNamespaces
 import org.multipaz.util.Logger
 import kotlin.time.Instant
-import org.multipaz.cbor.DataItem
-import org.multipaz.cbor.buildCborMap
-import org.multipaz.cbor.putCborArray
-import org.multipaz.cbor.putCborMap
-import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for building `MobileSecurityObject` [CBOR](http://cbor.io/)
@@ -58,7 +58,7 @@ class MobileSecurityObjectGenerator(
     private var digestEmpty = true
     private val mAuthorizedNameSpaces: MutableList<String> = ArrayList()
     private val mAuthorizedDataElements: MutableMap<String, List<String>> = HashMap()
-    private val mKeyInfo: MutableMap<Long, ByteArray> = HashMap()
+    private val mKeyInfo: MutableMap<Long, ByteString> = HashMap()
     private var mSigned: Instant? = null
     private var mValidFrom: Instant? = null
     private var mValidUntil: Instant? = null
@@ -91,16 +91,16 @@ class MobileSecurityObjectGenerator(
      */
     fun addDigestIdsForNamespace(
         nameSpace: String,
-        digestIDs: Map<Long, ByteArray>
+        digestIDs: Map<Long, ByteString>
     ) = apply {
         require(!digestIDs.isEmpty()) { "digestIDs must not be empty" }
         digestEmpty = false
         val valueDigestsInner = mValueDigestsOuter.putMap(nameSpace)
-        for ((digestID,digest) in digestIDs) {
+        for ((digestID, digest) in digestIDs) {
             require(digest.size == mDigestSize) {
                 "digest is unexpected length: expected $mDigestSize, got ${digest.size}"
             }
-            valueDigestsInner.put(digestID, digest.wrapAsByteStringUnsafe())
+            valueDigestsInner.put(digestID, digest)
         }
         valueDigestsInner.end()
     }
@@ -189,7 +189,7 @@ class MobileSecurityObjectGenerator(
      * @param keyInfo A mapping to represent additional key information.
      * @return The `MobileSecurityObjectGenerator`.
      */
-    fun setDeviceKeyInfo(keyInfo: Map<Long, ByteArray>) = apply {
+    fun setDeviceKeyInfo(keyInfo: Map<Long, ByteString>) = apply {
         mKeyInfo.clear()
         mKeyInfo.putAll(keyInfo)
     }
@@ -272,7 +272,7 @@ class MobileSecurityObjectGenerator(
         if (mKeyInfo.isNotEmpty()) {
             putCborMap("keyInfo") {
                 for ((label, bytes) in mKeyInfo) {
-                    put(label, bytes.wrapAsByteStringUnsafe())
+                    put(label, bytes)
                 }
             }
         }
@@ -289,7 +289,7 @@ class MobileSecurityObjectGenerator(
      * @throws IllegalStateException if required data hasn't been set using the setter
      * methods on this class.
      */
-    fun generate(): ByteArray = Cbor.encode(
+    fun generate(): ByteString = Cbor.encode(
         buildCborMap {
             check(!digestEmpty) { "Must call addDigestIdsForNamespace before generating" }
             checkNotNull(mSigned) { "Must call setValidityInfo before generating" }
@@ -308,5 +308,5 @@ class MobileSecurityObjectGenerator(
                 }
             }
         }
-    ).toByteArray()
+    )
 }

@@ -412,7 +412,7 @@ class DataTransportNfc(
         p2 = p2,
         payload = ByteString(data ?: ByteArray(0)),
         le = le,
-    ).encode()
+    ).encode().toByteArray()
 
     private fun encapsulateInDo53(data: ByteArray): ByteArray {
         val baos = ByteArrayOutputStream()

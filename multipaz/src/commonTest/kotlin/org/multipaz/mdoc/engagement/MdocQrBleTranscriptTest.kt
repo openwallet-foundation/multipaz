@@ -211,8 +211,8 @@ class MdocQrBleTranscriptTest {
     private class LoopbackQrBlePair(
         private val cm: MdocConnectionMethod.Ble,
     ) {
-        private val readerToMdoc = Channel<ByteArray>(Channel.UNLIMITED)
-        private val mdocToReader = Channel<ByteArray>(Channel.UNLIMITED)
+        private val readerToMdoc = Channel<ByteString>(Channel.UNLIMITED)
+        private val mdocToReader = Channel<ByteString>(Channel.UNLIMITED)
 
         val mdocTransport: MdocTransport = Endpoint(MdocRole.MDOC)
         val readerTransport: MdocTransport = Endpoint(MdocRole.MDOC_READER)
@@ -233,7 +233,7 @@ class MdocQrBleTranscriptTest {
                 _state.value = State.CONNECTED
             }
 
-            override suspend fun sendMessage(message: ByteArray) {
+            override suspend fun sendMessage(message: ByteString) {
                 if (role == MdocRole.MDOC_READER) {
                     readerToMdoc.trySend(message)
                 } else {
@@ -241,7 +241,7 @@ class MdocQrBleTranscriptTest {
                 }
             }
 
-            override suspend fun waitForMessage(): ByteArray {
+            override suspend fun waitForMessage(): ByteString {
                 val ch = if (role == MdocRole.MDOC_READER) mdocToReader else readerToMdoc
                 return try {
                     ch.receive()
@@ -312,7 +312,7 @@ class MdocQrBleTranscriptTest {
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
             remotePublicKey = parsedDeviceEngagement.eDeviceKey,
-            encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+            encodedSessionTranscript = Cbor.encode(sessionTranscript),
         )
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
@@ -322,14 +322,14 @@ class MdocQrBleTranscriptTest {
         }
         blePair.readerTransport.sendMessage(
             readerEncryption.encryptMessage(
-                messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+                messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
                 statusCode = null,
             )
         )
         val (encodedResponse, status) = readerEncryption.decryptMessage(blePair.readerTransport.waitForMessage())
         assertNull(status)
         assertNotNull(encodedResponse)
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedResponse))
         deviceResponse.verify(
             sessionTranscript = sessionTranscript,
             eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -434,7 +434,7 @@ class MdocQrBleTranscriptTest {
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
             remotePublicKey = receivedDeviceEngagement.eDeviceKey,
-            encodedSessionTranscript = encodedSessionTranscript.toByteArray(),
+            encodedSessionTranscript = encodedSessionTranscript,
         ).apply {
             setSendSessionEstablishment(false)
         }
@@ -442,7 +442,7 @@ class MdocQrBleTranscriptTest {
             role = MdocRole.MDOC,
             eSelfKey = eDeviceKey,
             remotePublicKey = eReaderKeyPublic,
-            encodedSessionTranscript = encodedSessionTranscript.toByteArray(),
+            encodedSessionTranscript = encodedSessionTranscript,
         )
 
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
@@ -452,17 +452,17 @@ class MdocQrBleTranscriptTest {
             )
         }
         val secondSessionMessage = readerEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
             statusCode = null,
         )
-        val decodedSecondMsg = Cbor.decode(ByteString(secondSessionMessage))
+        val decodedSecondMsg = Cbor.decode(secondSessionMessage)
         assertFalse(decodedSecondMsg.hasKey("eReaderKey"))
         assertTrue(decodedSecondMsg.hasKey(Tstr("data")))
 
         val (decryptedReqBytes, reqStatus) = mdocEncryption.decryptMessage(secondSessionMessage)
         assertNull(reqStatus)
         assertNotNull(decryptedReqBytes)
-        val parsedReq = DeviceRequest.fromDataItem(Cbor.decode(ByteString(decryptedReqBytes)))
+        val parsedReq = DeviceRequest.fromDataItem(Cbor.decode(decryptedReqBytes))
         assertEquals(DrivingLicense.MDL_DOCTYPE, parsedReq.docRequests.single().docType)
 
         val (credential, _) = createAnnexDCredentialAndSource()
@@ -483,13 +483,13 @@ class MdocQrBleTranscriptTest {
             )
         }
         val thirdSessionMessage = mdocEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(mdocResponse.toDataItem()).toByteArray(),
+            messagePlaintext = Cbor.encode(mdocResponse.toDataItem()),
             statusCode = null,
         )
         val (decryptedRespBytes, respStatus) = readerEncryption.decryptMessage(thirdSessionMessage)
         assertNull(respStatus)
         assertNotNull(decryptedRespBytes)
-        val verifiedResp = DeviceResponse.fromDataItem(Cbor.decode(ByteString(decryptedRespBytes)))
+        val verifiedResp = DeviceResponse.fromDataItem(Cbor.decode(decryptedRespBytes))
         verifiedResp.verify(
             sessionTranscript = sessionTranscript,
             eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -565,7 +565,7 @@ class MdocQrBleTranscriptTest {
     fun testGoldenDeviceQrGattPeripheralWithAddress() = runTest {
         val eDeviceKey = getAnnexDEDeviceKey()
         val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
-        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
+        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
         assertEquals(BleAddressType.RANDOM, mdocAddress.addressType)
         assertEquals("2828378b1228", mdocAddress.address.toHex())
 

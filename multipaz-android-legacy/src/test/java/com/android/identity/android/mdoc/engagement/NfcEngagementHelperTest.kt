@@ -381,7 +381,7 @@ class NfcEngagementHelperTest {
                         command.payload.toByteArray().copyInto(ndefWriteBuffer, destinationOffset = offset)
                         if (offset == 0 && command.payload.size > 2) {
                             val nlen = command.payload.getUInt16(0).toInt()
-                            val ndefMessage = NdefMessage.fromEncoded(command.payload.toByteArray(2))
+                            val ndefMessage = NdefMessage.fromEncoded(command.payload.substring(2))
                             commandDetailComment = formatNdefMessage(ndefMessage, MdocRole.MDOC_READER)
                             val firstRecord = ndefMessage.records.first()
                             commandComment = when {
@@ -398,7 +398,7 @@ class NfcEngagementHelperTest {
                                 commandComment =
                                     "The mdoc reader clears NLEN (0 bytes) before multi-chunk NDEF write."
                             } else {
-                                val ndefMessage = NdefMessage.fromEncoded(ndefWriteBuffer.copyOfRange(2, 2 + nlen))
+                                val ndefMessage = NdefMessage.fromEncoded(ByteString(ndefWriteBuffer.copyOfRange(2, 2 + nlen)))
                                 commandDetailComment = formatNdefMessage(ndefMessage, MdocRole.MDOC_READER)
                                 val firstRecord = ndefMessage.records.first()
                                 commandComment = when {
@@ -418,7 +418,7 @@ class NfcEngagementHelperTest {
             transcript.appendCommandApdu(
                 comment = commandComment,
                 detailComment = commandDetailComment,
-                apduHex = ByteString(command.encode()).toHex(),
+                apduHex = command.encode().toHex(),
             )
 
             val response = apduHandler(command)
@@ -450,7 +450,7 @@ class NfcEngagementHelperTest {
                             val nlen = response.payload.getUInt16(0).toInt()
                             responseComment = "The mdoc returns NLEN=$nlen bytes."
                         } else {
-                            val ndefMessage = NdefMessage.fromEncoded(response.payload.toByteArray())
+                            val ndefMessage = NdefMessage.fromEncoded(response.payload)
                             responseDetailComment = formatNdefMessage(ndefMessage, MdocRole.MDOC)
                             val firstRecord = ndefMessage.records.first()
                             responseComment = when {
@@ -474,7 +474,7 @@ class NfcEngagementHelperTest {
             transcript.appendResponseApdu(
                 comment = responseComment,
                 detailComment = responseDetailComment,
-                apduHex = ByteString(response.encode()).toHex(),
+                apduHex = response.encode().toHex(),
             )
             return response
         }
@@ -483,8 +483,8 @@ class NfcEngagementHelperTest {
     private fun createLegacyTag(helper: NfcEngagementHelper): TranscriptRecordingLoopbackTag =
         TranscriptRecordingLoopbackTag(
             apduHandler = { command ->
-                val rawResponse = helper.nfcProcessCommandApdu(command.encode())
-                ResponseApdu.decode(rawResponse)
+                val rawResponse = helper.nfcProcessCommandApdu(command.encode().toByteArray())
+                ResponseApdu.decode(ByteString(rawResponse))
             }
         )
 
@@ -505,8 +505,8 @@ class NfcEngagementHelperTest {
         tag: TranscriptRecordingLoopbackTag,
         rawApdu: ByteArray
     ): ByteArray {
-        val response = tag.transceive(CommandApdu.decode(rawApdu))
-        return response.encode()
+        val response = tag.transceive(CommandApdu.decode(ByteString(rawApdu)))
+        return response.encode().toByteArray()
     }
 
     private suspend fun legacyNdefTransact(
@@ -1301,7 +1301,7 @@ class NfcEngagementHelperTest {
         helper.testingDoNotStartTransports()
 
         val bleUuid = getStaticBleUuid()
-        val peripheralAddress = BlePeripheralAddress.fromEncoded("01020304050601".fromHex().toByteArray())
+        val peripheralAddress = BlePeripheralAddress.fromEncoded("01020304050601".fromHex())
         val readerOffered = listOf(
             CoreMdocConnectionMethod.Ble.DirectL2capCentral(
                 uuid = bleUuid,
@@ -2066,7 +2066,7 @@ class NfcEngagementHelperTest {
             le = 0x100
         ).encode()
         assertEquals(5, shortLe256Apdu.size)
-        val resp = helper.nfcProcessCommandApdu(shortLe256Apdu)
+        val resp = helper.nfcProcessCommandApdu(shortLe256Apdu.toByteArray())
         assertEquals(256 + 2, resp.size)
         assertEquals(0x9000, resp.getUInt16(256).toInt())
         helper.close()

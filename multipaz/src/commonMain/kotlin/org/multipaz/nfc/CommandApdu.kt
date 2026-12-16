@@ -5,7 +5,6 @@ import org.multipaz.util.appendUInt16
 import org.multipaz.util.appendUInt8
 import org.multipaz.util.getUInt16
 import org.multipaz.util.getUInt8
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
@@ -40,7 +39,7 @@ data class CommandApdu(
      *
      * @return the bytes of the APDU.
      */
-    fun encode(): ByteArray {
+    fun encode(): ByteString {
         check(payload.size < 0x10000)
 
         val bsb = ByteStringBuilder()
@@ -83,7 +82,7 @@ data class CommandApdu(
                 }
             }
         }
-        return bsb.toByteString().toByteArray()
+        return bsb.toByteString()
     }
 
     companion object {
@@ -116,9 +115,9 @@ data class CommandApdu(
          * @return an object with the decoded fields.
          */
         @OptIn(ExperimentalStdlibApi::class)
-        fun decode(encoded: ByteArray): CommandApdu {
+        fun decode(encoded: ByteString): CommandApdu {
             require(encoded.size >= 4)
-            val reader = ByteDataReader(encoded.wrapAsByteStringUnsafe())
+            val reader = ByteDataReader(encoded)
             val cla = reader.getUInt8()
             val ins = reader.getUInt8()
             val p1 = reader.getUInt8()
@@ -137,7 +136,7 @@ data class CommandApdu(
                     lcEndsAt = 7
                 }
                 if (lc > 0 && lcEndsAt + lc <= encoded.size) {
-                    payload = ByteString(encoded, lcEndsAt, lcEndsAt + lc)
+                    payload = encoded.substring(lcEndsAt, lcEndsAt + lc)
                 } else {
                     lc = 0
                     lcEndsAt = 4

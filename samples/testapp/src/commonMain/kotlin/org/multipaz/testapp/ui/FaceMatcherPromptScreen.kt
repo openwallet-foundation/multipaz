@@ -306,7 +306,7 @@ fun FaceMatcherPromptScreen(
                         val portraitBytes = referencePortrait!!
                         val bitmap = remember(portraitBytes) {
                             try {
-                                decodeImage(portraitBytes.toByteArray())
+                                decodeImage(portraitBytes)
                             } catch (e: Throwable) {
                                 null
                             }
@@ -369,7 +369,7 @@ fun FaceMatcherPromptScreen(
                                     val cropBitmap = remember(cropBytes) {
                                         cropBytes?.let {
                                             try {
-                                                decodeImage(it.toByteArray())
+                                                decodeImage(it)
                                             } catch (e: Throwable) {
                                                 null
                                             }
@@ -491,7 +491,7 @@ fun FaceMatcherPromptScreen(
                                 onClick = {
                                     coroutineScope.launch {
                                         try {
-                                            val currentBitmap = decodeImage(portraitBytes.toByteArray())
+                                            val currentBitmap = decodeImage(portraitBytes)
                                             val rotated = rotateImageBitmap(currentBitmap, 90f)
                                             val newBytes = encodeImageToPng(rotated)
                                             saveFaceMatcherReferencePortrait(storage, newBytes)
@@ -984,7 +984,7 @@ private fun SamplePortraitPickerDialog(
                     val sample = FaceTestData.allPortraits[index]
                     val bitmap = remember(sample.id) {
                         try {
-                            decodeImage(sample.data.toByteArray())
+                            decodeImage(sample.data)
                         } catch (e: Throwable) {
                             null
                         }
@@ -1085,7 +1085,7 @@ private fun scaleImageBitmap(bitmap: ImageBitmap, targetWidth: Int, targetHeight
 
 private fun normalizePortrait(rawBytes: ByteString): ByteString {
     return try {
-        val bitmap = decodeImage(rawBytes.toByteArray())
+        val bitmap = decodeImage(rawBytes)
         val maxDim = 1920
         val width = bitmap.width
         val height = bitmap.height

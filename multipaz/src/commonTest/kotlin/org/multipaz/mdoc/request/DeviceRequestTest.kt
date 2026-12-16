@@ -2726,7 +2726,7 @@ class DeviceRequestTest {
 
         // 1c. Legacy DeviceRequestGenerator (version 1.0) omits x5t from protected header
         @Suppress("DEPRECATION")
-        val legacyEncoded = DeviceRequestGenerator(Cbor.encode(transcript).toByteArray())
+        val legacyEncoded = DeviceRequestGenerator(Cbor.encode(transcript))
             .addDocumentRequest(
                 docType = DrivingLicense.MDL_DOCTYPE,
                 itemsToRequest = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
@@ -2736,7 +2736,7 @@ class DeviceRequestTest {
                 readerKeyCertificateChain = X509CertChain(listOf(leafCert)),
             )
             .generate()
-        val legacyParsed = DeviceRequest.fromDataItem(Cbor.decode(ByteString(legacyEncoded)))
+        val legacyParsed = DeviceRequest.fromDataItem(Cbor.decode(legacyEncoded))
         legacyParsed.verifyReaderAuthentication(transcript)
         assertNull(legacyParsed.docRequests.single().readerAuth!!.protectedHeaders[Cose.COSE_LABEL_X5T.toCoseLabel])
 
@@ -3539,7 +3539,7 @@ class DeviceRequestTest {
 
             // 4. Legacy DeviceRequestGenerator + DeviceRequestParser interop
             @Suppress("DEPRECATION")
-            val legacyEncoded = DeviceRequestGenerator(encodedSessionTranscript.toByteArray())
+            val legacyEncoded = DeviceRequestGenerator(encodedSessionTranscript)
                 .addDocumentRequest(
                     docType = DrivingLicense.MDL_DOCTYPE,
                     itemsToRequest = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
@@ -3550,14 +3550,14 @@ class DeviceRequestTest {
                 )
                 .generate()
             @Suppress("DEPRECATION")
-            val legacyParsed = DeviceRequestParser(legacyEncoded, encodedSessionTranscript.toByteArray()).parse()
+            val legacyParsed = DeviceRequestParser(legacyEncoded, encodedSessionTranscript).parse()
             assertEquals("1.0", legacyParsed.version)
             assertTrue(legacyParsed.docRequests.single().readerAuthenticated)
             assertEquals(
                 X509CertChain(listOf(leafCertSsa)),
                 legacyParsed.docRequests.single().readerCertificateChain
             )
-            DeviceRequest.fromDataItem(Cbor.decode(ByteString(legacyEncoded)))
+            DeviceRequest.fromDataItem(Cbor.decode(legacyEncoded))
                 .verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = now)
 
             // 5. Negative checks: tamper both ML-DSA half (byte 0) and traditional half (last byte)
@@ -3594,7 +3594,7 @@ class DeviceRequestTest {
                         .verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = now)
                 }
                 @Suppress("DEPRECATION")
-                val parsedBad = DeviceRequestParser(tamperedEncoded.toByteArray(), encodedSessionTranscript.toByteArray()).parse()
+                val parsedBad = DeviceRequestParser(tamperedEncoded, encodedSessionTranscript).parse()
                 assertFalse(parsedBad.docRequests.single().readerAuthenticated)
             }
 

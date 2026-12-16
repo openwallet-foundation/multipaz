@@ -480,7 +480,7 @@ class LinuxI2cNciPacketIo(
     }
 
     @Throws(IOException::class, CancellationException::class)
-    override suspend fun readPacket(): ByteArray? = withContext(Dispatchers.IO) {
+    override suspend fun readPacket(): ByteString? = withContext(Dispatchers.IO) {
         if (!tryBeginIo()) {
             return@withContext null
         }
@@ -593,8 +593,9 @@ class LinuxI2cNciPacketIo(
                     }
                 }
                 if (packet != null) {
-                    Logger.dHex(TAG, "NCI RX", ByteString(packet))
-                    return@withContext packet
+                    val packetByteString = ByteString(packet)
+                    Logger.dHex(TAG, "NCI RX", packetByteString)
+                    return@withContext packetByteString
                 }
             }
             null
@@ -604,8 +605,9 @@ class LinuxI2cNciPacketIo(
     }
 
     @Throws(IOException::class, CancellationException::class)
-    override suspend fun writePacket(packet: ByteArray) {
-        Logger.dHex(TAG, "NCI TX", ByteString(packet))
+    override suspend fun writePacket(packet: ByteString) {
+        Logger.dHex(TAG, "NCI TX", packet)
+        val packetBytes = packet.toByteArray()
         var lastError: LastErrorException? = null
         for (attempt in 1..3) {
             val succeeded = ioMutex.withLock {
@@ -622,11 +624,11 @@ class LinuxI2cNciPacketIo(
                         try {
                             val written = libc.write(
                                 currentI2cFd,
-                                packet,
-                                NativeLong(packet.size.toLong())
+                                packetBytes,
+                                NativeLong(packetBytes.size.toLong())
                             ).toInt()
-                            if (written != packet.size) {
-                                throw IOException("Short I2C write: expected ${packet.size} bytes, wrote $written")
+                            if (written != packetBytes.size) {
+                                throw IOException("Short I2C write: expected ${packetBytes.size} bytes, wrote $written")
                             }
                             true
                         } catch (e: LastErrorException) {

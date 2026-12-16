@@ -50,7 +50,7 @@ internal interface BleCentralManager {
 
     suspend fun writeToStateCharacteristic(value: Int)
 
-    suspend fun sendMessage(message: ByteArray)
+    suspend fun sendMessage(message: ByteString)
 
     // The PSM read from the L2CAP characteristic or null if the peripheral server does not
     // support it or checking for L2CAP wasn't requested when calling [setUuids]

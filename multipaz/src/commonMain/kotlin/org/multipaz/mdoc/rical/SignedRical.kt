@@ -23,7 +23,6 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.mdoc.vical.SignedVical
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 
 data class SignedRical(
@@ -39,7 +38,7 @@ data class SignedRical(
      */
     suspend fun generate(
         signingKey: AsymmetricKey
-    ): ByteArray {
+    ): ByteString {
         val encodedRical = Cbor.encode(
             buildCborMap {
                 put("version", rical.version)
@@ -119,7 +118,7 @@ data class SignedRical(
             ),
             unprotectedHeaders = emptyMap()
         )
-        return Cbor.encode(signature.toDataItem()).toByteArray()
+        return Cbor.encode(signature.toDataItem())
     }
 
     companion object {
@@ -142,10 +141,10 @@ data class SignedRical(
          * @throws SignatureVerificationException if signature verification failed.
          */
         suspend fun parse(
-            encodedSignedRical: ByteArray,
+            encodedSignedRical: ByteString,
             disableSignatureVerification: Boolean = false
         ): SignedRical {
-            val signature = CoseSign1.fromDataItem(Cbor.decode(encodedSignedRical.wrapAsByteStringUnsafe()))
+            val signature = CoseSign1.fromDataItem(Cbor.decode(encodedSignedRical))
             Cose.validateCriticalHeaders(signature.protectedHeaders, signature.unprotectedHeaders)
 
             val ricalPayload = signature?.payload

@@ -1343,7 +1343,7 @@ class UriSchemeQueryParsingTest {
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = deviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+                    encodedSessionTranscript = Cbor.encode(sessionTranscript),
                 ).apply {
                     setSendSessionEstablishment(false)
                 }
@@ -1354,7 +1354,7 @@ class UriSchemeQueryParsingTest {
                     )
                 }
                 respond(
-                    content = terminationMsg,
+                    content = terminationMsg.toByteArray(),
                     status = HttpStatusCode.OK,
                     headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Cbor.toString()),
                 )

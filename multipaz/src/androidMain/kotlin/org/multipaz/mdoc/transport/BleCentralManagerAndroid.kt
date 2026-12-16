@@ -33,6 +33,7 @@ import org.multipaz.util.Logger
 import org.multipaz.util.UUID
 import org.multipaz.util.fromJavaUuid
 import org.multipaz.util.toJavaUuid
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.time.Duration.Companion.seconds
 
 internal val androidL2capDeferredCloseCoordinator = DeferredCloseCoordinator(
@@ -54,9 +55,11 @@ internal class BluetoothSocketL2capChannel(
             socket.inputStream.read(buffer, offset, length)
         }
 
-    override suspend fun write(data: ByteArray) =
+    override suspend fun write(data: ByteString) =
         withContext(Dispatchers.IO) {
-            socket.outputStream.write(data)
+            data.withUnsafeByteArray {
+                socket.outputStream.write(it)
+            }
             socket.outputStream.flush()
         }
 
@@ -149,7 +152,7 @@ internal class AndroidBleCentralGattCallback(
                 IllegalStateException("onCharacteristicRead: Expected GATT_SUCCESS but got $status")
             )
         } else {
-            getCallback().onCharacteristicRead(uuid, value, null)
+            getCallback().onCharacteristicRead(uuid, value?.let { ByteString(it) }, null)
         }
     }
 
@@ -217,7 +220,7 @@ internal class AndroidBleCentralGattCallback(
             Logger.w(TAG, "onCharacteristicChanged: ignoring callback with null characteristic or UUID")
             return
         }
-        getCallback().onCharacteristicChanged(uuid, value ?: ByteArray(0))
+        getCallback().onCharacteristicChanged(uuid, value?.let { ByteString(it) } ?: ByteString())
     }
 
     override fun onCharacteristicChanged(
@@ -513,13 +516,14 @@ internal class BleCentralHalAndroid : BleCentralHal {
         }
     }
 
-    override fun writeCharacteristic(uuid: UUID, value: ByteArray) {
+    override fun writeCharacteristic(uuid: UUID, value: ByteString) {
         val g = checkNotNull(gatt) { "gatt is null" }
         val characteristic = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
+        val valueBytes = value.toByteArray()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val rc = g.writeCharacteristic(
                 characteristic,
-                value,
+                valueBytes,
                 BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
             )
             if (rc != BluetoothStatusCodes.SUCCESS) {
@@ -530,7 +534,7 @@ internal class BleCentralHalAndroid : BleCentralHal {
             }
         } else {
             @Suppress("DEPRECATION")
-            characteristic.setValue(value)
+            characteristic.setValue(valueBytes)
             @Suppress("DEPRECATION")
             if (!g.writeCharacteristic(characteristic)) {
                 callback.onCharacteristicWrite(

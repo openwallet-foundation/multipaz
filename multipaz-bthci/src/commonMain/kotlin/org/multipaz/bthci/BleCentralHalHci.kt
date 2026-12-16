@@ -40,13 +40,13 @@ import kotlin.time.Duration.Companion.seconds
  */
 class BleCentralHalHci(
     private val gapDeviceName: String = "Multipaz",
-    randomAddress: ByteArray? = null,
+    randomAddress: ByteString? = null,
     private val scanInterval: Duration = 60.milliseconds,
     private val scanWindow: Duration = 30.milliseconds,
     private val connectTimeout: Duration = 3.seconds,
     private val packetIoFactory: suspend () -> HciPacketIo = ::openDefaultHciPacketIo
 ) : BleCentralHal {
-    private val randomAddressBytes: ByteArray? = randomAddress?.copyOf()
+    private val randomAddressBytes: ByteArray? = randomAddress?.toByteArray()
     private val scanIntervalUnits: Int = durationToHciScanUnits("scanInterval", scanInterval)
     private val scanWindowUnits: Int = durationToHciScanUnits("scanWindow", scanWindow)
 
@@ -720,7 +720,7 @@ class BleCentralHalHci(
                 val rsp = sendAttRequest(req)
                 val op = rsp[0].toInt() and 0xFF
                 if (op == BleHciConstants.ATT_OP_READ_RSP) {
-                    val value = rsp.copyOfRange(1, rsp.size)
+                    val value = ByteString(rsp, 1, rsp.size)
                     if (!closed) {
                         callback.onCharacteristicRead(uuid, value, null)
                     }
@@ -775,7 +775,7 @@ class BleCentralHalHci(
         }
     }
 
-    override fun writeCharacteristic(uuid: UUID, value: ByteArray) {
+    override fun writeCharacteristic(uuid: UUID, value: ByteString) {
         enqueue {
             if (closed) return@enqueue
             try {
@@ -783,20 +783,21 @@ class BleCentralHalHci(
                 val handle = currentActiveHandleOrThrow()
                 val char = characteristicsByUuid[uuid]
                     ?: throw IllegalStateException("Characteristic $uuid not found")
+                val valueBytes = value.toByteArray()
                 if ((char.properties and BleHciConstants.GATT_PROP_WRITE_NO_RSP) != 0) {
-                    val pdu = ByteArray(3 + value.size)
+                    val pdu = ByteArray(3 + valueBytes.size)
                     pdu[0] = BleHciConstants.ATT_OP_WRITE_CMD.toByte()
                     putU16le(pdu, 1, char.valueHandle)
-                    value.copyInto(pdu, destinationOffset = 3)
+                    valueBytes.copyInto(pdu, destinationOffset = 3)
                     hci.sendL2capPdu(handle, BleHciConstants.L2CAP_CID_ATT, pdu)
                     if (!closed) {
                         callback.onCharacteristicWrite(uuid, null)
                     }
                 } else {
-                    val req = ByteArray(3 + value.size)
+                    val req = ByteArray(3 + valueBytes.size)
                     req[0] = BleHciConstants.ATT_OP_WRITE_REQ.toByte()
                     putU16le(req, 1, char.valueHandle)
-                    value.copyInto(req, destinationOffset = 3)
+                    valueBytes.copyInto(req, destinationOffset = 3)
                     val rsp = sendAttRequest(req)
                     val op = rsp[0].toInt() and 0xFF
                     if (op == BleHciConstants.ATT_OP_WRITE_RSP) {
@@ -1091,7 +1092,7 @@ class BleCentralHalHci(
             BleHciConstants.ATT_OP_HANDLE_VALUE_NTF -> {
                 if (pdu.size >= 3) {
                     val attrHandle = u16le(pdu, 1)
-                    val value = pdu.copyOfRange(3, pdu.size)
+                    val value = ByteString(pdu, 3, pdu.size)
                     val uuid = handleToCharacteristicUuid[attrHandle]
                     if (uuid != null) {
                         if (!closed) {
@@ -1105,7 +1106,7 @@ class BleCentralHalHci(
             BleHciConstants.ATT_OP_HANDLE_VALUE_IND -> {
                 if (pdu.size >= 3) {
                     val attrHandle = u16le(pdu, 1)
-                    val value = pdu.copyOfRange(3, pdu.size)
+                    val value = ByteString(pdu, 3, pdu.size)
                     val hci = engine
                     if (hci != null) {
                         scope.launch {

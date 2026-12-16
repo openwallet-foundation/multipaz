@@ -4,11 +4,12 @@ import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.toByteString
+import kotlinx.io.bytestring.toNSData
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
-import org.multipaz.util.toByteArray
 import org.multipaz.util.toKotlinError
-import org.multipaz.util.toNSData
 import platform.CoreBluetooth.CBATTErrorRequestNotSupported
 import platform.CoreBluetooth.CBATTErrorSuccess
 import platform.CoreBluetooth.CBATTRequest
@@ -53,7 +54,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
     private var connectedCentral: CBCentral? = null
     private var nextReadRequestId = 1
     private val pendingReadRequests = mutableMapOf<Int, CBATTRequest>()
-    private var pendingNotifyPair: Pair<UUID, ByteArray>? = null
+    private var pendingNotifyPair: Pair<UUID, ByteString>? = null
     private var publishedL2capPsm: Int? = null
     @Volatile
     private var activeL2capChannel: CoreBluetoothL2capChannel? = null
@@ -82,7 +83,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
                     continue
                 }
                 val charUuid = UUID.fromString(attRequest.characteristic.UUID.UUIDString)
-                val data = attRequest.value?.toByteArray() ?: byteArrayOf()
+                val data = attRequest.value?.toByteString() ?: ByteString()
                 if (connectedCentral == null) {
                     val isStartWrite = attRequest.characteristic == stateCharacteristic &&
                         data.size == 1 &&
@@ -235,7 +236,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
         server2ClientCharacteristicUuid: UUID,
         identCharacteristicUuid: UUID?,
         l2capCharacteristicUuid: UUID?,
-        encodedL2capPsm: ByteArray?
+        encodedL2capPsm: ByteString?
     ) {
         connectedCentral = null
         sessionEnded = false
@@ -316,7 +317,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
         peripheralManager.stopAdvertising()
     }
 
-    override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteArray) {
+    override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString) {
         val attRequest = pendingReadRequests.remove(requestId) ?: return
         if (statusSuccess) {
             attRequest.value = value.toNSData()
@@ -326,7 +327,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
         }
     }
 
-    override fun notifyCharacteristicChanged(uuid: UUID, value: ByteArray) {
+    override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
         val characteristic = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
         CoroutineScope(Dispatchers.Main).launch {
             if (closed || sessionEnded) {

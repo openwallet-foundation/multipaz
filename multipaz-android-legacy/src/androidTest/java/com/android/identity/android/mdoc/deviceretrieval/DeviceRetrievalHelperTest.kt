@@ -189,7 +189,7 @@ class DeviceRetrievalHelperTest {
             .setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
             .build()
         val mso = msoGenerator.generate()
-        val taggedEncodedMso = encode(Tagged(24, Bstr(ByteString(mso))))
+        val taggedEncodedMso = encode(Tagged(24, Bstr(mso)))
 
         // IssuerAuth is a COSE_Sign1 where payload is MobileSecurityObjectBytes
         //
@@ -212,7 +212,7 @@ class DeviceRetrievalHelperTest {
                 protectedHeaders,
                 unprotectedHeaders
             ).toDataItem()
-        ).toByteArray()
+        )
         val issuerProvidedAuthenticationData = StaticAuthDataGenerator(
             stripIssuerNameSpaces(issuerNameSpaces, null),
             encodedIssuerAuth
@@ -220,7 +220,7 @@ class DeviceRetrievalHelperTest {
 
         // Now that we have issuer-provided authentication data we certify the credential.
         mdocCredential.certify(
-            ByteString(issuerProvidedAuthenticationData),
+            issuerProvidedAuthenticationData,
         )
     }
     
@@ -275,12 +275,12 @@ class DeviceRetrievalHelperTest {
                 .add(Simple.NULL)
                 .end()
                 .build()
-        ).toByteArray()
+        )
         val seReader = SessionEncryption(
             MdocRole.MDOC_READER,
             eReaderKey,
             eDeviceKey.publicKey,
-            encodedSessionTranscript
+            encodedSessionTranscript.toByteArray()
         )
         val mdlItemsToRequest: MutableMap<String, Map<String, Boolean>> = HashMap()
         val mdlNsItems: MutableMap<String, Boolean> = HashMap()
@@ -300,7 +300,7 @@ class DeviceRetrievalHelperTest {
                 null
             )
             .generate()
-        val sessionEstablishment = seReader.encryptMessage(encodedDeviceRequest, null)
+        val sessionEstablishment = seReader.encryptMessage(encodedDeviceRequest.toByteArray(), null)
         verifierTransport.setListener(object : DataTransport.Listener {
             override fun onConnecting() {}
             override fun onConnected() {}
@@ -321,7 +321,7 @@ class DeviceRetrievalHelperTest {
                 Assert.assertNull(second)
                 val dr = runBlocking {
                     DeviceResponseParser(
-                        first!!,
+                        ByteString(first!!),
                         encodedSessionTranscript
                     )
                     .setEphemeralReaderKey(AsymmetricKey.anonymous(
@@ -367,8 +367,8 @@ class DeviceRetrievalHelperTest {
             override fun onEReaderKeyReceived(eReaderKey: EcPublicKey) {}
             override fun onDeviceRequest(deviceRequestBytes: ByteArray) = runBlocking {
                 val parser = DeviceRequestParser(
-                    deviceRequestBytes,
-                    presentation[0]!!.sessionTranscript
+                    ByteString(deviceRequestBytes),
+                    ByteString(presentation[0]!!.sessionTranscript)
                 )
                 val deviceRequest = parser.parse()
                 val docRequests: Collection<DocRequest> = deviceRequest.docRequests
@@ -387,10 +387,10 @@ class DeviceRetrievalHelperTest {
                     val generator = DeviceResponseGenerator(
                         Constants.DEVICE_RESPONSE_STATUS_OK
                     )
-                    val staticAuthData = StaticAuthDataParser(mdocCredential.issuerProvidedData.toByteArray())
+                    val staticAuthData = StaticAuthDataParser(mdocCredential.issuerProvidedData)
                         .parse()
                     val deviceSignedData = NameSpacedData.Builder().build()
-                    val mergedIssuerNamespaces: Map<String, List<ByteArray>> =
+                    val mergedIssuerNamespaces: Map<String, List<ByteString>> =
                         mergeIssuerNamesSpaces(
                             generateDocumentRequest(request),
                             nameSpacedData,
@@ -412,7 +412,7 @@ class DeviceRetrievalHelperTest {
                             .generate()
                     )
 
-                    presentation[0]!!.sendDeviceResponse(generator.generate(), null)
+                    presentation[0]!!.sendDeviceResponse(generator.generate().toByteArray(), null)
                 } catch (e: KeyLockedException) {
                     throw AssertionError(e)
                 }
@@ -496,12 +496,12 @@ class DeviceRetrievalHelperTest {
                 .add(Simple.NULL)
                 .end()
                 .build()
-        ).toByteArray()
+        )
         val seReader = SessionEncryption(
             MdocRole.MDOC_READER,
             eReaderKey,
             eDeviceKey.publicKey,
-            encodedSessionTranscript
+            encodedSessionTranscript.toByteArray()
         )
 
         // Just make an empty request since the verifier will disconnect immediately anyway.
@@ -516,7 +516,7 @@ class DeviceRetrievalHelperTest {
                 null
             )
             .generate()
-        val sessionEstablishment = seReader.encryptMessage(encodedDeviceRequest, null)
+        val sessionEstablishment = seReader.encryptMessage(encodedDeviceRequest.toByteArray(), null)
         verifierTransport.setListener(object : DataTransport.Listener {
             override fun onConnecting() {}
             override fun onConnected() {}
