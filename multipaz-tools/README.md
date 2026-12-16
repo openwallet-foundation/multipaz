@@ -105,3 +105,15 @@ Example:
 VERIFIER_TRUSTED_ISSUERS_FILE=/etc/multipaz-tools/default_configuration.json \
   java -jar multipaz-tools/server/build/libs/server-all.jar
 ```
+
+#### App Links & Universal Links Configuration
+
+`multipaz-tools/server` serves Android Digital Asset Links (`GET /.well-known/assetlinks.json`), iOS Associated Domains (`GET /.well-known/apple-app-site-association`), and stateless `Cache-Control: no-store` OAuth redirect fallback pages (`GET /redirect/*` and `GET /landing/*`) for `samples/testapp` and `samples/SwiftTestApp`.
+
+At startup, the server resolves the app-links configuration JSON in the following order:
+
+1. `APPLINKS_CONFIG_FILE` environment variable (explicit override; server startup fails fast if the file does not exist or is invalid).
+2. `data/applinks.json` in the working directory (used automatically when present).
+3. Bundled `/default_applinks.json` resource (registers `org.multipaz.testapp` and `org.multipaz.testapp.red` with the checked-in `samples/testapp/devkey.keystore` SHA-256 fingerprint, plus the configured iOS app identifiers).
+
+Each Android entry specifies `"package_name"` and `"sha256_cert_fingerprints"`; the server emits one Digital Asset Links object per `(package_name, fingerprint)` pair.

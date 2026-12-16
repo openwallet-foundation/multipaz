@@ -1,0 +1,29 @@
+{
+  "android": [
+    {
+      "package_name": "org.multipaz.testapp",
+      "sha256_cert_fingerprints": [
+        "9F:DE:77:EF:62:E3:6D:79:21:10:18:CF:B2:5B:C9:27:DB:16:C4:29:3B:AE:F1:4C:37:90:2C:7A:C5:73:01:5A"
+      ]
+    },
+    {
+      "package_name": "org.multipaz.testapp.red",
+      "sha256_cert_fingerprints": [
+        "9F:DE:77:EF:62:E3:6D:79:21:10:18:CF:B2:5B:C9:27:DB:16:C4:29:3B:AE:F1:4C:37:90:2C:7A:C5:73:01:5A"
+      ]
+    }
+  ],
+  "ios": {
+    "app_ids": [
+      "VKE2G3K56V.org.multipaz.testapp",
+      "74HWMG89B3.com.sorotokin.multipaz.testapp",
+      "YW5ANF5L9G.org.multipaz.testapp.koukarine2"
+    ],
+    "paths": [
+      "/redirect/",
+      "/redirect/*",
+      "/landing/",
+      "/landing/*"
+    ]
+  }
+}

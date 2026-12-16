@@ -76,7 +76,7 @@
             <!-- Deep Link Configuration -->
             
             <!-- 1. HTTPS App Links (default) - Requires .well-known/assetlinks.json -->
-            <!-- Examples: https://apps.multipaz.org/redirect/org.multipaz.testapp/ -->
+            <!-- Examples: https://tools.multipaz.org/redirect/org.multipaz.testapp/ -->
             <!-- Must match ProvisioningSupport.APP_LINK_SERVER -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />

@@ -18,8 +18,10 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.origin
 import io.ktor.server.request.contentType
+import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveChannel
+import io.ktor.server.request.uri
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
@@ -69,6 +71,29 @@ private const val CONTENT_SECURITY_POLICY =
         "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; " +
         "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
 
+private fun isOAuthRedirectPath(path: String): Boolean =
+    path == "/redirect" ||
+        path.startsWith("/redirect/") ||
+        path == "/landing" ||
+        path.startsWith("/landing/")
+
+private const val APP_LINK_FALLBACK_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Multipaz App Link Redirect</title>
+</head>
+<body>
+  <main>
+    <h1>Multipaz App Link Redirect</h1>
+    <p>This endpoint is an OAuth / OpenID4VCI App Link and Universal Link target for Multipaz TestApp.</p>
+    <p>If your browser opened this page instead of returning to the app, verify that App Links (Android) or Associated Domains (iOS) are configured for your signing key and host.</p>
+  </main>
+</body>
+</html>
+"""
+
 private val SecurityHeaders = createApplicationPlugin("SecurityHeaders") {
     onCall { call ->
         call.response.headers.append("X-Content-Type-Options", "nosniff")
@@ -81,7 +106,8 @@ private val SecurityHeaders = createApplicationPlugin("SecurityHeaders") {
             requestPath.startsWith("/api/openid4vp/") ||
             requestPath == "/api/verifier/certify-keys" ||
             requestPath == "/api/verifier/revocation-fetch" ||
-            requestPath == "/api/wallet/http-relay"
+            requestPath == "/api/wallet/http-relay" ||
+            isOAuthRedirectPath(requestPath)
         ) {
             call.response.headers.append(HttpHeaders.CacheControl, "no-store")
             call.response.headers.append(HttpHeaders.Pragma, "no-cache")
@@ -93,6 +119,24 @@ private val SecurityHeaders = createApplicationPlugin("SecurityHeaders") {
         ) {
             call.response.headers.append(HttpHeaders.CacheControl, "no-cache")
         }
+    }
+}
+
+private fun Application.installCommonPlugins() {
+    if (pluginOrNull(CallLogging) == null) {
+        install(CallLogging) {
+            format { call ->
+                val status = call.response.status()
+                val method = call.request.httpMethod.value
+                val path = call.request.path()
+                // Strip query strings on OAuth redirect routes so authorization codes/states are never logged.
+                val target = if (isOAuthRedirectPath(path)) path else call.request.uri
+                "$status: $method - $target"
+            }
+        }
+    }
+    if (pluginOrNull(SecurityHeaders) == null) {
+        install(SecurityHeaders)
     }
 }
 
@@ -485,12 +529,7 @@ internal fun Application.configureShortLinkRouting(
     trustedProxies: Set<String> = parseTrustedProxies(System.getenv("TRUSTED_PROXIES")),
     enableSpaStatic: Boolean = true,
 ) {
-    if (pluginOrNull(CallLogging) == null) {
-        install(CallLogging)
-    }
-    if (pluginOrNull(SecurityHeaders) == null) {
-        install(SecurityHeaders)
-    }
+    installCommonPlugins()
     routing {
         configureShortLinkEndpoints(store = store, trustedProxies = trustedProxies)
         if (enableSpaStatic) {
@@ -507,12 +546,7 @@ internal fun Application.configureReaderCaRouting(
     readerCaService: ReaderCaService,
     trustedProxies: Set<String> = parseTrustedProxies(System.getenv("TRUSTED_PROXIES")),
 ) {
-    if (pluginOrNull(CallLogging) == null) {
-        install(CallLogging)
-    }
-    if (pluginOrNull(SecurityHeaders) == null) {
-        install(SecurityHeaders)
-    }
+    installCommonPlugins()
     routing {
         configureReaderCaEndpoints(readerCaService = readerCaService, trustedProxies = trustedProxies)
     }
@@ -522,12 +556,7 @@ internal fun Application.configureAnnexARelayRouting(
     annexARelayService: AnnexARelayService,
     trustedProxies: Set<String> = parseTrustedProxies(System.getenv("TRUSTED_PROXIES")),
 ) {
-    if (pluginOrNull(CallLogging) == null) {
-        install(CallLogging)
-    }
-    if (pluginOrNull(SecurityHeaders) == null) {
-        install(SecurityHeaders)
-    }
+    installCommonPlugins()
     routing {
         configureAnnexARelayEndpoints(annexARelayService = annexARelayService, trustedProxies = trustedProxies)
     }
@@ -536,14 +565,49 @@ internal fun Application.configureAnnexARelayRouting(
 internal fun Application.configureTrustedIssuersRouting(
     trustedIssuersService: TrustedIssuersService,
 ) {
-    if (pluginOrNull(CallLogging) == null) {
-        install(CallLogging)
-    }
-    if (pluginOrNull(SecurityHeaders) == null) {
-        install(SecurityHeaders)
-    }
+    installCommonPlugins()
     routing {
         configureTrustedIssuersEndpoints(trustedIssuersService = trustedIssuersService)
+    }
+}
+
+internal fun Application.configureAppLinksRouting(
+    appLinksService: AppLinksService,
+) {
+    installCommonPlugins()
+    routing {
+        configureAppLinksEndpoints(appLinksService = appLinksService)
+    }
+}
+
+private fun Route.configureAppLinksEndpoints(
+    appLinksService: AppLinksService,
+) {
+    get("/.well-known/assetlinks.json") {
+        call.respondText(
+            appLinksService.assetLinksJson,
+            ContentType.Application.Json,
+            HttpStatusCode.OK,
+        )
+    }
+    get("/.well-known/apple-app-site-association") {
+        call.respondText(
+            appLinksService.appleAppSiteAssociationJson,
+            ContentType.Application.Json,
+            HttpStatusCode.OK,
+        )
+    }
+    get("/redirect") {
+        call.respondText(APP_LINK_FALLBACK_HTML, ContentType.Text.Html, HttpStatusCode.OK)
+    }
+    get("/redirect/{...}") {
+        call.respondText(APP_LINK_FALLBACK_HTML, ContentType.Text.Html, HttpStatusCode.OK)
+    }
+    get("/landing") {
+        call.respondText(APP_LINK_FALLBACK_HTML, ContentType.Text.Html, HttpStatusCode.OK)
+    }
+    get("/landing/{...}") {
+        call.respondText(APP_LINK_FALLBACK_HTML, ContentType.Text.Html, HttpStatusCode.OK)
     }
 }
 
@@ -662,16 +726,12 @@ internal fun Application.configureToolsRouting(
     trustedProxies: Set<String> = parseTrustedProxies(System.getenv("TRUSTED_PROXIES")),
     enableSpaStatic: Boolean = true,
     trustedIssuersService: TrustedIssuersService? = null,
+    appLinksService: AppLinksService = AppLinksService.createDefault(),
     revocationProxyService: RevocationProxyService = RevocationProxyService(),
     walletHttpRelayService: WalletHttpRelayService = WalletHttpRelayService(),
     buildInfo: BuildInfo = BuildInfo.load(),
 ) {
-    if (pluginOrNull(CallLogging) == null) {
-        install(CallLogging)
-    }
-    if (pluginOrNull(SecurityHeaders) == null) {
-        install(SecurityHeaders)
-    }
+    installCommonPlugins()
     routing {
         get("/healthz") {
             call.respondText(
@@ -688,6 +748,7 @@ internal fun Application.configureToolsRouting(
                 HttpStatusCode.OK,
             )
         }
+        configureAppLinksEndpoints(appLinksService = appLinksService)
         configureShortLinkEndpoints(store = store, trustedProxies = trustedProxies)
         configureReaderCaEndpoints(readerCaService = readerCaService, trustedProxies = trustedProxies)
         configureAnnexARelayEndpoints(annexARelayService = annexARelayService, trustedProxies = trustedProxies)
@@ -740,6 +801,7 @@ object Main {
                 TrustedIssuersService.createDefault(),
             )
         }
+        val appLinksService = AppLinksService.createDefault()
         val annexARelayService = AnnexARelayService()
         val openId4VpRelayService = OpenId4VpRelayService()
         val revocationProxyService = RevocationProxyService()
@@ -752,6 +814,7 @@ object Main {
                 annexARelayService = annexARelayService,
                 openId4VpRelayService = openId4VpRelayService,
                 trustedIssuersService = trustedIssuersService,
+                appLinksService = appLinksService,
                 revocationProxyService = revocationProxyService,
                 walletHttpRelayService = walletHttpRelayService,
                 buildInfo = buildInfo,

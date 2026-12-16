@@ -4,8 +4,8 @@
 <dict>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
-		<string>applinks:apps.multipaz.org</string>
-		<string>webcredentials:apps.multipaz.org</string>
+		<string>applinks:tools.multipaz.org</string>
+		<string>webcredentials:tools.multipaz.org</string>
 	</array>
 	<!-- Keep in sync with samples/testapp/src/commonMain/kotlin/org/multipaz/testapp/App.kt -->
 	<key>com.apple.developer.identity-document-services.document-provider.mobile-document-types</key>
