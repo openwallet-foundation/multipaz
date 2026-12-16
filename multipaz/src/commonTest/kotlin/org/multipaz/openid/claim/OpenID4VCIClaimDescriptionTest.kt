@@ -1,11 +1,16 @@
 package org.multipaz.openid.claim
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.buildCborArray
+import org.multipaz.cbor.buildCborMap
 import org.multipaz.provisioning.openid4vci.JsonParsing
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -49,17 +54,42 @@ class OpenID4VCIClaimDescriptionTest {
                     display = listOf(
                         OpenID4VCIClaimDisplay("Family Name", "en-US"),
                         OpenID4VCIClaimDisplay(FAMILY_NAME_JA, "ja-JP")
-                    )
+                    ),
+                    mandatory = true
                 ),
                 OpenID4VCIClaimDescription(
                     path = buildJsonArray {
                         add("org.example.residence.1")
                         add("address")
                     },
-                    display = emptyList()
+                    display = emptyList(),
+                    mandatory = false
                 )
             ),
             claims
+        )
+    }
+
+    @Test
+    fun extractClaimsMandatory() {
+        val claims = parser.extractClaims(credentialMetadata("""
+            {
+              "claims": [
+                {"path": ["a"], "mandatory": true},
+                {"path": ["b"], "mandatory": false},
+                {"path": ["c"]},
+                {"path": ["d"], "mandatory": "true"},
+                {"path": ["e"], "mandatory": 1},
+                {"path": ["f"], "mandatory": null},
+                {"path": ["g"], "mandatory": {"value": true}}
+              ]
+            }
+        """.trimIndent()))!!
+        // Only a JSON boolean `true` makes a claim mandatory. Malformed values are taken as `false` and do not
+        // cause the claims description to be skipped.
+        assertEquals(
+            listOf("a" to true, "b" to false, "c" to false, "d" to false, "e" to false, "f" to false, "g" to false),
+            claims.map { it.path[0].jsonPrimitive.content to it.mandatory }
         )
     }
 
@@ -166,7 +196,8 @@ class OpenID4VCIClaimDescriptionTest {
                     OpenID4VCIClaimDisplay(FAMILY_NAME_JA, "ja-JP"),
                     OpenID4VCIClaimDisplay("Family Name", null),
                     OpenID4VCIClaimDisplay(null, "de")
-                )
+                ),
+                mandatory = true
             ),
             OpenID4VCIClaimDescription(
                 path = buildJsonArray {
@@ -178,6 +209,21 @@ class OpenID4VCIClaimDescriptionTest {
             )
         )
         assertEquals(descriptions, decodeOpenID4VCIClaimDescriptions(descriptions.encodeToCbor()))
+    }
+
+    @Test
+    fun cborWithoutMandatoryDecodesAsNotMandatory() {
+        // Descriptions stored before `mandatory` existed have no such key.
+        val encoded = ByteString(Cbor.encode(buildCborArray {
+            add(buildCborMap {
+                put("path", buildCborArray { add("family_name") })
+                put("display", buildCborArray {})
+            })
+        }))
+        assertEquals(
+            listOf(OpenID4VCIClaimDescription(buildJsonArray { add("family_name") }, emptyList(), mandatory = false)),
+            decodeOpenID4VCIClaimDescriptions(encoded)
+        )
     }
 
     @Test

@@ -30,11 +30,15 @@ import org.multipaz.util.selectByLanguage
  *   namespace followed by the data element name, for SD-JWT VC credentials it is the path to the claim.
  *   Each element is a string, a non-negative integer or `null`.
  * @property display the display properties of the claim, typically one per language.
+ * @property mandatory `true` if the issuer always includes the claim in the credential, `false` if it may be left
+ *   out. A claim that may be left out should not be requested unconditionally since a credential without it
+ *   cannot satisfy such a request.
  */
 @CborSerializationImplemented(schemaId = "")
 data class OpenID4VCIClaimDescription(
     val path: JsonArray,
-    val display: List<OpenID4VCIClaimDisplay>
+    val display: List<OpenID4VCIClaimDisplay>,
+    val mandatory: Boolean = false
 ) {
     /**
      * Gets the display name of the claim in the language which best matches [locales].
@@ -63,6 +67,9 @@ data class OpenID4VCIClaimDescription(
                 add(item.toDataItem())
             }
         })
+        if (mandatory) {
+            put("mandatory", true)
+        }
     }
 
     companion object {
@@ -77,7 +84,9 @@ data class OpenID4VCIClaimDescription(
                         }
                     }
                 },
-                display = dataItem["display"].asArray.map { OpenID4VCIClaimDisplay.fromDataItem(it) }
+                display = dataItem["display"].asArray.map { OpenID4VCIClaimDisplay.fromDataItem(it) },
+                // Absent in descriptions stored before this field existed.
+                mandatory = dataItem.getOrNull("mandatory")?.asBoolean ?: false
             )
     }
 }

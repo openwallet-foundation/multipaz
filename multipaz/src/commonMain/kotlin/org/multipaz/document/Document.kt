@@ -290,7 +290,7 @@ class Document internal constructor(
                     identifier = dataElementName,
                     displayName = desc.getDisplayName(locales) ?: dataElementName,
                     description = "",
-                    mandatory = false,
+                    mandatory = desc.mandatory,
                     mdocNamespace = namespace
                 )
             }
