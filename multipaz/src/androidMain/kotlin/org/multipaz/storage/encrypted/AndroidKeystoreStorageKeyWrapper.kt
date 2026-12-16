@@ -19,6 +19,7 @@ import org.multipaz.crypto.secureZero
 import org.multipaz.storage.StorageDecryptionException
 import org.multipaz.storage.StorageKeyLockedException
 import org.multipaz.util.toHex
+import org.multipaz.util.wrapAsByteStringUnsafe
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -91,7 +92,7 @@ class AndroidKeystoreStorageKeyWrapper @Throws(IllegalArgumentException::class) 
     override suspend fun wrapKey(keyId: String, plaintextKey: SecretKey): ByteString {
         require(keyId.isNotBlank()) { "keyId must not be blank" }
         plaintextKey.checkNotDestroyed()
-        val suffix = random.nextBytes(ALIAS_SUFFIX_BYTES).toHex()
+        val suffix = random.nextBytes(ALIAS_SUFFIX_BYTES).wrapAsByteStringUnsafe().toHex()
         val alias = aliasFor(keyId, suffix)
 
         return keystoreMutex.withLock {

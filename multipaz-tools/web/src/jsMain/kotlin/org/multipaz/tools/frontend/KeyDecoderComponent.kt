@@ -531,7 +531,7 @@ val KeyDecoderComponent = FC {
                                 }
 
                                 if (privKey is EcPrivateKey) {
-                                    val dString = "d: ${privKey.d.toHex()}"
+                                    val dString = "d: ${ByteString(privKey.d).toHex()}"
                                     div {
                                         span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Private Key Parameter (d)" }
                                         pre {
@@ -589,7 +589,7 @@ val KeyDecoderComponent = FC {
                                     }
                                 }
                                 if (privKey is RsaPrivateKey) {
-                                    val dString = "d (Private Exponent):\n${privKey.privateExponent.toHex()}"
+                                    val dString = "d (Private Exponent):\n${ByteString(privKey.privateExponent).toHex()}"
                                     div {
                                         span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Private Exponent (d)" }
                                         pre {
@@ -610,7 +610,7 @@ val KeyDecoderComponent = FC {
                                     val pBytes = privKey.p
                                     val qBytes = privKey.q
                                     if (pBytes != null && qBytes != null) {
-                                        val primesString = "p:\n${pBytes.toHex()}\n\nq:\n${qBytes.toHex()}"
+                                        val primesString = "p:\n${ByteString(pBytes).toHex()}\n\nq:\n${ByteString(qBytes).toHex()}"
                                         div {
                                             span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Prime Factors (p, q)" }
                                             pre {
@@ -1159,7 +1159,7 @@ val KeyDecoderComponent = FC {
                                             if (text.startsWith("{") || text.contains("-----BEGIN") || text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
                                                 rawInput = text.trim()
                                             } else {
-                                                rawInput = bytes.toHex()
+                                                rawInput = ByteString(bytes).toHex()
                                             }
                                         }
                                         reader.readAsArrayBuffer(file)

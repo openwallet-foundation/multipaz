@@ -8,6 +8,7 @@ package org.multipaz.tools.frontend.verifier.openid4vp
 import emotion.react.css
 import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject

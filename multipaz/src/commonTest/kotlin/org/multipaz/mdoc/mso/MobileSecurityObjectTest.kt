@@ -17,7 +17,7 @@ import org.multipaz.documenttype.knowntypes.DrivingLicense
 import org.multipaz.documenttype.knowntypes.PhotoID
 import org.multipaz.mdoc.TestVectors
 import org.multipaz.mdoc.issuersigned.buildIssuerNamespaces
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.utopia.knowntypes.UtopiaMovieTicket
 import kotlin.random.Random
 import kotlin.test.Test
@@ -31,7 +31,7 @@ class MobileSecurityObjectTest {
 
     @Test
     fun testVector2021() {
-        val deviceResponse = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
+        val deviceResponse = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex())
         val documentDataItem = deviceResponse["documents"][0]
         val issuerSigned = documentDataItem["issuerSigned"]
         val issuerAuthDataItem = issuerSigned["issuerAuth"]
@@ -46,31 +46,31 @@ class MobileSecurityObjectTest {
         assertEquals(Algorithm.SHA256,mso.digestAlgorithm)
         assertEquals(mapOf(
             "org.iso.18013.5.1" to mapOf(
-                0L to "75167333b47b6c2bfb86eccc1f438cf57af055371ac55e1e359e20f254adcebf".fromHexByteString(),
-                1L to "67e539d6139ebd131aef441b445645dd831b2b375b390ca5ef6279b205ed4571".fromHexByteString(),
-                2L to "3394372ddb78053f36d5d869780e61eda313d44a392092ad8e0527a2fbfe55ae".fromHexByteString(),
-                3L to "2e35ad3c4e514bb67b1a9db51ce74e4cb9b7146e41ac52dac9ce86b8613db555".fromHexByteString(),
-                4L to "ea5c3304bb7c4a8dcb51c4c13b65264f845541341342093cca786e058fac2d59".fromHexByteString(),
-                5L to "fae487f68b7a0e87a749774e56e9e1dc3a8ec7b77e490d21f0e1d3475661aa1d".fromHexByteString(),
-                6L to "7d83e507ae77db815de4d803b88555d0511d894c897439f5774056416a1c7533".fromHexByteString(),
-                7L to "f0549a145f1cf75cbeeffa881d4857dd438d627cf32174b1731c4c38e12ca936".fromHexByteString(),
-                8L to "b68c8afcb2aaf7c581411d2877def155be2eb121a42bc9ba5b7312377e068f66".fromHexByteString(),
-                9L to "0b3587d1dd0c2a07a35bfb120d99a0abfb5df56865bb7fa15cc8b56a66df6e0c".fromHexByteString(),
-                10L to "c98a170cf36e11abb724e98a75a5343dfa2b6ed3df2ecfbb8ef2ee55dd41c881".fromHexByteString(),
-                11L to "b57dd036782f7b14c6a30faaaae6ccd5054ce88bdfa51a016ba75eda1edea948".fromHexByteString(),
-                12L to "651f8736b18480fe252a03224ea087b5d10ca5485146c67c74ac4ec3112d4c3a".fromHexByteString(),
+                0L to "75167333b47b6c2bfb86eccc1f438cf57af055371ac55e1e359e20f254adcebf".fromHex(),
+                1L to "67e539d6139ebd131aef441b445645dd831b2b375b390ca5ef6279b205ed4571".fromHex(),
+                2L to "3394372ddb78053f36d5d869780e61eda313d44a392092ad8e0527a2fbfe55ae".fromHex(),
+                3L to "2e35ad3c4e514bb67b1a9db51ce74e4cb9b7146e41ac52dac9ce86b8613db555".fromHex(),
+                4L to "ea5c3304bb7c4a8dcb51c4c13b65264f845541341342093cca786e058fac2d59".fromHex(),
+                5L to "fae487f68b7a0e87a749774e56e9e1dc3a8ec7b77e490d21f0e1d3475661aa1d".fromHex(),
+                6L to "7d83e507ae77db815de4d803b88555d0511d894c897439f5774056416a1c7533".fromHex(),
+                7L to "f0549a145f1cf75cbeeffa881d4857dd438d627cf32174b1731c4c38e12ca936".fromHex(),
+                8L to "b68c8afcb2aaf7c581411d2877def155be2eb121a42bc9ba5b7312377e068f66".fromHex(),
+                9L to "0b3587d1dd0c2a07a35bfb120d99a0abfb5df56865bb7fa15cc8b56a66df6e0c".fromHex(),
+                10L to "c98a170cf36e11abb724e98a75a5343dfa2b6ed3df2ecfbb8ef2ee55dd41c881".fromHex(),
+                11L to "b57dd036782f7b14c6a30faaaae6ccd5054ce88bdfa51a016ba75eda1edea948".fromHex(),
+                12L to "651f8736b18480fe252a03224ea087b5d10ca5485146c67c74ac4ec3112d4c3a".fromHex(),
             ),
             "org.iso.18013.5.1.US" to mapOf(
-                0L to "d80b83d25173c484c5640610ff1a31c949c1d934bf4cf7f18d5223b15dd4f21c".fromHexByteString(),
-                1L to "4d80e1e2e4fb246d97895427ce7000bb59bb24c8cd003ecf94bf35bbd2917e34".fromHexByteString(),
-                2L to "8b331f3b685bca372e85351a25c9484ab7afcdf0d2233105511f778d98c2f544".fromHexByteString(),
-                3L to "c343af1bd1690715439161aba73702c474abf992b20c9fb55c36a336ebe01a87".fromHexByteString(),
+                0L to "d80b83d25173c484c5640610ff1a31c949c1d934bf4cf7f18d5223b15dd4f21c".fromHex(),
+                1L to "4d80e1e2e4fb246d97895427ce7000bb59bb24c8cd003ecf94bf35bbd2917e34".fromHex(),
+                2L to "8b331f3b685bca372e85351a25c9484ab7afcdf0d2233105511f778d98c2f544".fromHex(),
+                3L to "c343af1bd1690715439161aba73702c474abf992b20c9fb55c36a336ebe01a87".fromHex(),
             )
         ), mso.valueDigests)
         assertEquals(EcPublicKeyDoubleCoordinate(
             curve = EcCurve.P256,
-            x = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHexByteString(),
-            y = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHexByteString()
+            x = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
+            y = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()
         ),mso.deviceKey)
         assertEquals(listOf(),mso.deviceKeyAuthorizedNamespaces)
         assertEquals(mapOf(),mso.deviceKeyAuthorizedDataElements)
@@ -92,8 +92,8 @@ class MobileSecurityObjectTest {
         val d = LocalDate.parse("2025-12-01").atStartOfDayIn(TimeZone.UTC)
         val deviceKey = EcPublicKeyDoubleCoordinate(
             curve = EcCurve.P256,
-            x = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHexByteString(),
-            y = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHexByteString()
+            x = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
+            y = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()
         )
         val mso = MobileSecurityObject(
             version = "1.0",
@@ -215,7 +215,7 @@ class MobileSecurityObjectTest {
                 expectedUpdate = null,
                 digestAlgorithm = Algorithm.SHA256,
                 valueDigests = mapOf(
-                    DrivingLicense.MDL_NAMESPACE to mapOf(0L to "00".repeat(32).fromHexByteString())
+                    DrivingLicense.MDL_NAMESPACE to mapOf(0L to "00".repeat(32).fromHex())
                 ),
                 deviceKey = null,
             )
@@ -227,7 +227,7 @@ class MobileSecurityObjectTest {
             put("docType", DrivingLicense.MDL_DOCTYPE)
             putCborMap("valueDigests") {
                 putCborMap(DrivingLicense.MDL_NAMESPACE) {
-                    put(0L, "00".repeat(32).fromHexByteString())
+                    put(0L, "00".repeat(32).fromHex())
                 }
             }
             putCborMap("validityInfo") {

@@ -138,7 +138,7 @@ object PhotoID {
             mdocNamespace = ISO_23220_2_NAMESPACE,
             sensitivity = DocumentAttributeSensitivity.PORTRAIT_IMAGE,
             icon = Icon.ACCOUNT_BOX,
-            sampleValue = ByteString(SampleData.PORTRAIT_BASE64URL.fromBase64Url()).toDataItem()
+            sampleValue = SampleData.PORTRAIT_BASE64URL.fromBase64Url().toDataItem()
         )
         addMdocAttribute(
             type = DocumentAttributeType.Date,

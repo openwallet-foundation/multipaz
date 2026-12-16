@@ -4,6 +4,9 @@ package org.multipaz.tools.frontend
 import emotion.react.css
 import kotlinx.browser.window
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.isEmpty
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -87,7 +90,7 @@ val SdJwtInspectorComponent = FC {
                 val token = if (cleanInput.contains(".") || cleanInput.contains("~")) {
                     cleanInput
                 } else {
-                    val bytes = decodeInputToBytes(cleanInput)
+                    val bytes = ByteString(decodeInputToBytes(cleanInput))
                     val decompressedBytes = try {
                         bytes.zlibInflate()
                     } catch (e: Throwable) {
@@ -305,7 +308,7 @@ val SdJwtInspectorComponent = FC {
                                             if (text.contains(".") || text.contains("~") || text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
                                                 rawInput = text.trim()
                                             } else {
-                                                rawInput = bytes.toHex()
+                                                rawInput = ByteString(bytes).toHex()
                                             }
                                             parseError = ""
                                         }
@@ -876,7 +879,7 @@ internal fun sanitizePictureClaimUri(claimValueStr: String): String? {
     return "data:$detectedMime;base64,${bytes.toBase64()}"
 }
 
-private fun detectSafeRasterMime(bytes: ByteArray): String? {
+private fun detectSafeRasterMime(bytes: ByteString): String? {
     if (bytes.size >= 3 &&
         (bytes[0].toInt() and 0xFF) == 0xFF &&
         (bytes[1].toInt() and 0xFF) == 0xD8 &&

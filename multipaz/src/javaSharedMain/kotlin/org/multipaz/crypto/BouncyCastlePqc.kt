@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import java.lang.reflect.InvocationTargetException
@@ -330,8 +331,8 @@ internal object BouncyCastlePqc {
     fun sign(
         key: MlDsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray,
-        context: ByteArray = byteArrayOf()
+        message: ByteString,
+        context: ByteString = ByteString()
     ): MlDsaSignature = wrapInvocation {
         require(signatureAlgorithm == key.algorithm) {
             "Signature algorithm $signatureAlgorithm doesn't match key algorithm ${key.algorithm}"
@@ -349,21 +350,23 @@ internal object BouncyCastlePqc {
         val initParams = if (context.isEmpty()) {
             privParams
         } else {
-            parametersWithContextConstructor.newInstance(privParams, context)
+            parametersWithContextConstructor.newInstance(privParams, context.toByteArray())
         }
         val signer = mldsaSignerClass.getDeclaredConstructor().newInstance()
         mldsaSignerInitMethod.invoke(signer, true, initParams)
-        mldsaSignerUpdateMethod.invoke(signer, message, 0, message.size)
+        message.withUnsafeByteArray { messageBytes ->
+            mldsaSignerUpdateMethod.invoke(signer, messageBytes, 0, messageBytes.size)
+        }
         val signature = mldsaSignerGenerateSignatureMethod.invoke(signer) as ByteArray
         MlDsaSignature(signature.wrapAsByteStringUnsafe())
     }
 
     fun checkSignature(
         publicKey: MlDsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: MlDsaSignature,
-        context: ByteArray = byteArrayOf()
+        context: ByteString = ByteString()
     ): Unit = wrapInvocation {
         require(algorithm == publicKey.algorithm) {
             "Signature algorithm $algorithm doesn't match key algorithm ${publicKey.algorithm}"
@@ -376,11 +379,13 @@ internal object BouncyCastlePqc {
         val initParams = if (context.isEmpty()) {
             pubParams
         } else {
-            parametersWithContextConstructor.newInstance(pubParams, context)
+            parametersWithContextConstructor.newInstance(pubParams, context.toByteArray())
         }
         val verifier = mldsaSignerClass.getDeclaredConstructor().newInstance()
         mldsaSignerInitMethod.invoke(verifier, false, initParams)
-        mldsaSignerUpdateMethod.invoke(verifier, message, 0, message.size)
+        message.withUnsafeByteArray { messageBytes ->
+            mldsaSignerUpdateMethod.invoke(verifier, messageBytes, 0, messageBytes.size)
+        }
         val verified = signature.signature.withUnsafeByteArray { sigBytes ->
             mldsaSignerVerifySignatureMethod.invoke(verifier, sigBytes) as Boolean
         }
@@ -460,7 +465,7 @@ internal object BouncyCastlePqc {
 
     fun kemDecapsulate(
         key: MlKemPrivateKey,
-        ciphertext: ByteArray
+        ciphertext: ByteString
     ): SecureByteString = wrapInvocation {
         val params = algorithmToMlKemParameters(key.algorithm)
         val keyBytes = key.encoded.toByteArray()
@@ -470,7 +475,9 @@ internal object BouncyCastlePqc {
             keyBytes.secureZero()
         }
         val extractor = mlkemExtractorConstructor.newInstance(privParams)
-        val secret = mlkemExtractorExtractSecretMethod.invoke(extractor, ciphertext) as ByteArray
+        val secret = ciphertext.withUnsafeByteArray { ctBytes ->
+            mlkemExtractorExtractSecretMethod.invoke(extractor, ctBytes) as ByteArray
+        }
         val sharedSecret = SecureByteString(secret)
         secret.secureZero()
         sharedSecret

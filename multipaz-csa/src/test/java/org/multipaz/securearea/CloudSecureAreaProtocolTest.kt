@@ -10,6 +10,7 @@ import kotlinx.datetime.DateTimePeriod
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -26,7 +27,6 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
-import org.multipaz.crypto.EcSignature
 import org.multipaz.crypto.MlDsaPublicKey
 import org.multipaz.crypto.MlDsaSignature
 import org.multipaz.crypto.HybridPublicKey
@@ -221,11 +221,11 @@ class CloudSecureAreaProtocolTest {
 
         suspend fun sign(
             key: KeyHandle,
-            dataToSign: ByteArray,
+            dataToSign: ByteString,
             passphrase: String? = null
         ): Signature = withStub { stub ->
             val cloudNonce = stub.sign0(
-                dataToSign = ByteString(dataToSign),
+                dataToSign = dataToSign,
                 keyContext = key.keyContext
             )
             val dataToSignLocally = Cbor.encode(
@@ -233,17 +233,17 @@ class CloudSecureAreaProtocolTest {
                     add(cloudNonce)
                 }
             )
-            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally.toByteArray()) as EcSignature
+            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally)
             stub.sign1(sig, passphrase)
         }
 
         suspend fun kemDecapsulate(
             key: KeyHandle,
-            ciphertext: ByteArray,
+            ciphertext: ByteString,
             passphrase: String? = null
         ): ByteString = withStub { stub ->
             val cloudNonce = stub.kemDecapsulate0(
-                ciphertext = ByteString(ciphertext),
+                ciphertext = ciphertext,
                 keyContext = key.keyContext
             )
             val dataToSignLocally = Cbor.encode(
@@ -251,7 +251,7 @@ class CloudSecureAreaProtocolTest {
                     add(cloudNonce)
                 }
             )
-            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally.toByteArray()) as EcSignature
+            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally)
             stub.kemDecapsulate1(sig, passphrase)
         }
 
@@ -269,7 +269,7 @@ class CloudSecureAreaProtocolTest {
                     add(cloudNonce)
                 }
             )
-            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally.toByteArray()) as EcSignature
+            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally)
             stub.keyAgreement1(sig, passphrase)
         }
 
@@ -290,7 +290,7 @@ class CloudSecureAreaProtocolTest {
             assertEquals(setOf(X509KeyUsage.DIGITAL_SIGNATURE), leafCert.keyUsage)
             assertTrue(leafCert.publicKey is RsaPublicKey)
 
-            val dataToSign = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
+            val dataToSign = ByteString(1, 2, 3, 4, 5, 6, 7, 8)
             val signature = client.sign(keyHandle, dataToSign)
             assertTrue(signature is RsaSignature)
 
@@ -318,7 +318,7 @@ class CloudSecureAreaProtocolTest {
             assertEquals(setOf(X509KeyUsage.DIGITAL_SIGNATURE), leafCert.keyUsage)
             assertTrue(leafCert.publicKey is MlDsaPublicKey)
 
-            val dataToSign = byteArrayOf(9, 8, 7, 6, 5, 4, 3, 2, 1)
+            val dataToSign = ByteString(9, 8, 7, 6, 5, 4, 3, 2, 1)
             val signature = client.sign(keyHandle, dataToSign)
             assertTrue(signature is MlDsaSignature)
 
@@ -343,7 +343,7 @@ class CloudSecureAreaProtocolTest {
             assertEquals(setOf(X509KeyUsage.DIGITAL_SIGNATURE), leafCert.keyUsage)
             assertTrue(leafCert.publicKey is HybridPublicKey)
 
-            val dataToSign = "Hybrid CSA signing $alg".encodeToByteArray()
+            val dataToSign = "Hybrid CSA signing $alg".encodeToByteString()
             val signature = client.sign(keyHandle, dataToSign)
             assertTrue(signature is HybridSignature)
 
@@ -372,7 +372,7 @@ class CloudSecureAreaProtocolTest {
             assertTrue(leafCert.publicKey is MlKemPublicKey)
 
             val kemResult = Crypto.kemEncapsulate(leafCert.publicKey as MlKemPublicKey)
-            val sharedSecret = client.kemDecapsulate(keyHandle, kemResult.ciphertext.toByteArray())
+            val sharedSecret = client.kemDecapsulate(keyHandle, kemResult.ciphertext)
             assertArrayEquals(kemResult.sharedSecret.encoded, sharedSecret.toByteArray())
             kemResult.close()
         }
@@ -394,40 +394,40 @@ class CloudSecureAreaProtocolTest {
 
             // Wrong passphrase
             try {
-                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "wrongPassphrase")
+                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "wrongPassphrase")
                 fail("Expected CloudWrongPassphraseException")
             } catch (_: CloudWrongPassphraseException) {
                 // Expected
             }
 
             // Correct passphrase
-            val sharedSecret = client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "correctPassphrase")
+            val sharedSecret = client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "correctPassphrase")
             assertArrayEquals(kemResult.sharedSecret.encoded, sharedSecret.toByteArray())
             kemResult.close()
 
             // Test lockout: 3 failed attempts (advance past previous 1-minute window first)
             serverTime = Instant.fromEpochMilliseconds(100_000)
             try {
-                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "wrong1")
+                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "wrong1")
                 fail("Expected CloudWrongPassphraseException")
             } catch (_: CloudWrongPassphraseException) {}
 
             serverTime = Instant.fromEpochMilliseconds(101_000)
             try {
-                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "wrong2")
+                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "wrong2")
                 fail("Expected CloudWrongPassphraseException")
             } catch (_: CloudWrongPassphraseException) {}
 
             serverTime = Instant.fromEpochMilliseconds(102_000)
             try {
-                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "wrong3")
+                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "wrong3")
                 fail("Expected CloudWrongPassphraseException")
             } catch (_: CloudWrongPassphraseException) {}
 
             // 4th attempt should be locked out even with correct passphrase
             serverTime = Instant.fromEpochMilliseconds(103_000)
             try {
-                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext.toByteArray(), "correctPassphrase")
+                client.kemDecapsulate(kemKeyHandle, kemResult.ciphertext, "correctPassphrase")
                 fail("Expected CloudTooManyPassphraseAttemptsException")
             } catch (e: CloudTooManyPassphraseAttemptsException) {
                 assertTrue(e.waitDuration > Duration.ZERO)
@@ -436,7 +436,7 @@ class CloudSecureAreaProtocolTest {
 
         // Test RSA with passphrase
         val rsaKeyHandle = client.createKey(Algorithm.RS256_2048, passphraseRequired = true)
-        val dataToSign = byteArrayOf(1, 3, 5, 7, 9)
+        val dataToSign = ByteString(1, 3, 5, 7, 9)
 
         // Clear lockout by jumping time forward
         serverTime = Instant.fromEpochMilliseconds(1000 * 1000)

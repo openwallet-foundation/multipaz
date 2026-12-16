@@ -1,5 +1,6 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 import kotlin.test.Test
@@ -56,7 +57,7 @@ class Sha3Tests {
             )
         )
         for ((inputHex, expectedHex) in cases) {
-            assertEquals(expectedHex, Sha3.sha3_256(inputHex.fromHex()).toHex())
+            assertEquals(expectedHex, ByteString(Sha3.sha3_256(inputHex.fromHex().toByteArray())).toHex())
         }
     }
 
@@ -110,7 +111,7 @@ class Sha3Tests {
             ),
         )
         for ((inputHex, expectedHex) in cases) {
-            assertEquals(expectedHex, Sha3.sha3_384(inputHex.fromHex()).toHex())
+            assertEquals(expectedHex, ByteString(Sha3.sha3_384(inputHex.fromHex().toByteArray())).toHex())
         }
     }
 
@@ -161,7 +162,7 @@ class Sha3Tests {
             ),
         )
         for ((inputHex, expectedHex) in cases) {
-            assertEquals(expectedHex, Sha3.sha3_512(inputHex.fromHex()).toHex())
+            assertEquals(expectedHex, ByteString(Sha3.sha3_512(inputHex.fromHex().toByteArray())).toHex())
         }
     }
 
@@ -248,7 +249,7 @@ class Sha3Tests {
             )
         )
         for ((inputHex, outLen, expectedHex) in cases) {
-            assertEquals(expectedHex, Sha3.shake256(inputHex.fromHex(), outputLength = outLen).toHex())
+            assertEquals(expectedHex, ByteString(Sha3.shake256(inputHex.fromHex().toByteArray(), outputLength = outLen)).toHex())
         }
     }
 
@@ -288,7 +289,7 @@ class Sha3Tests {
                 "7c00ff4748870cb26da4dc078aff74477ab153fa1191c7b636fea6c01ecc1fab"
             ),
             Triple(
-                ByteArray(200) { ((it * 7 + 3) and 0xff).toByte() }.toHex(),
+                ByteString(ByteArray(200) { ((it * 7 + 3) and 0xff).toByte() }).toHex(),
                 256,
                 "243a1de243bd9dce318a217d75b1b026985c06b5de480fc6236143b663f7fe2ce" +
                 "7e2f263c0b48a559e2500fba0fdc1ede9672bcc20a59771142bab360420c3a98" +
@@ -301,7 +302,7 @@ class Sha3Tests {
             ),
         )
         for ((inputHex, outLen, expectedHex) in cases) {
-            assertEquals(expectedHex, Sha3.shake128(inputHex.fromHex(), outputLength = outLen).toHex())
+            assertEquals(expectedHex, ByteString(Sha3.shake128(inputHex.fromHex().toByteArray(), outputLength = outLen)).toHex())
         }
     }
 

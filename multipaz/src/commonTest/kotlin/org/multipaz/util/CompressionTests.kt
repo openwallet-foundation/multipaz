@@ -1,9 +1,11 @@
 package org.multipaz.util
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlin.random.Random
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -25,14 +27,14 @@ class CompressionTests {
         repeat(1000) {
             sb.append("Hello Multipaz!\n")
         }
-        val data = sb.toString().encodeToByteArray()
+        val data = sb.toString().encodeToByteString()
 
         val compressedData = data.deflate(level)
         if (level > 0) {
             assertTrue(compressedData.size < data.size)
         }
         val decompressedData = compressedData.inflate()
-        assertContentEquals(decompressedData, data)
+        assertEquals(data, decompressedData)
     }
 
     @Test
@@ -41,43 +43,43 @@ class CompressionTests {
         repeat(1000) {
             sb.append("Hello Multipaz!\n")
         }
-        val expectedData = sb.toString().encodeToByteArray()
+        val expectedData = sb.toString().encodeToByteString()
 
         val knownCompressedDataBase64Url =
             "7cehDcAgEABA3ynoNm8YAoFo8gkIMEzPIL1zFz1zlLpzfbOd9wl3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3f_5S8"
         val decompressedData = knownCompressedDataBase64Url.fromBase64Url().inflate()
-        assertContentEquals(expectedData, decompressedData)
+        assertEquals(expectedData, decompressedData)
     }
 
     @Test
     fun inflateWithUnsupportedLevel() = runTest {
-        assertFailsWith(IllegalArgumentException::class) { byteArrayOf(1, 2).deflate(-10) }
-        assertFailsWith(IllegalArgumentException::class) { byteArrayOf(1, 2).deflate(-1) }
-        assertFailsWith(IllegalArgumentException::class) { byteArrayOf(1, 2).deflate(10) }
-        assertFailsWith(IllegalArgumentException::class) { byteArrayOf(1, 2).deflate(11) }
+        assertFailsWith(IllegalArgumentException::class) { ByteString(1, 2).deflate(-10) }
+        assertFailsWith(IllegalArgumentException::class) { ByteString(1, 2).deflate(-1) }
+        assertFailsWith(IllegalArgumentException::class) { ByteString(1, 2).deflate(10) }
+        assertFailsWith(IllegalArgumentException::class) { ByteString(1, 2).deflate(11) }
     }
 
     @Test
     fun inflateWithInvalidData() = runTest {
         assertFailsWith(IllegalArgumentException::class) {
-            byteArrayOf(1, 2).inflate()
+            ByteString(1, 2).inflate()
         }
     }
 
     @Test
     fun zlibRoundtripFixed() = runTest {
         // NB: StatusListTest also indirectly tests some pre-defined compressed data.
-        val data = byteArrayOf(42, 57, 70, 11, 17)
-        assertContentEquals(data, data.zlibDeflate().zlibInflate())
+        val data = ByteString(42, 57, 70, 11, 17)
+        assertEquals(data, data.zlibDeflate().zlibInflate())
     }
 
     @Test
     fun zlibHeader() = runTest {
-        val data = byteArrayOf(42, 57, 70, 11, 17)
-        val compressed = data.zlibDeflate()
+        val data = ByteString(42, 57, 70, 11, 17)
+        val compressed = data.zlibDeflate().toByteArray()
         compressed[0] = 0
         assertFailsWith(IllegalArgumentException::class) {
-            compressed.zlibInflate()
+            ByteString(compressed).zlibInflate()
         }
     }
 
@@ -87,66 +89,66 @@ class CompressionTests {
         // used by the producer: 0x7801 for level 1, 0x785E for 2-5, 0x789C for 6 and 0x78DA for
         // 7-9. Level 6 is the default for java.util.zip.Deflater, Python zlib and Node zlib, so
         // rejecting anything other than 0x78DA rejects most producers.
-        val expected = "Hello, Multipaz!".encodeToByteArray()
+        val expected = "Hello, Multipaz!".encodeToByteString()
         // "Hello, Multipaz!" deflated at level 6, header 0x789C.
-        val level6 = byteArrayOf(
+        val level6 = ByteString(
             120, -100, -13, 72, -51, -55, -55, -41, 81, -16, 45, -51, 41, -55, 44, 72,
             -84, 82, 4, 0, 48, 69, 5, -72
         )
         // The same data at level 1, header 0x7801.
-        val level1 = byteArrayOf(
+        val level1 = ByteString(
             120, 1, -13, 72, -51, -55, -55, -41, 81, -16, 45, -51, 41, -55, 44, 72,
             -84, 82, 4, 0, 48, 69, 5, -72
         )
-        assertContentEquals(expected, level6.zlibInflate())
-        assertContentEquals(expected, level1.zlibInflate())
+        assertEquals(expected, level6.zlibInflate())
+        assertEquals(expected, level1.zlibInflate())
     }
 
     @Test
     fun zlibHeaderRejectsInvalid() = runTest {
-        val data = byteArrayOf(42, 57, 70, 11, 17)
-        val compressed = data.zlibDeflate()
+        val data = ByteString(42, 57, 70, 11, 17)
+        val compressed = data.zlibDeflate().toByteArray()
 
         // Compression method other than DEFLATE.
         val wrongMethod = compressed.copyOf()
         wrongMethod[0] = 0x79
-        assertFailsWith(IllegalArgumentException::class) { wrongMethod.zlibInflate() }
+        assertFailsWith(IllegalArgumentException::class) { ByteString(wrongMethod).zlibInflate() }
 
         // FCHECK does not make CMF*256 + FLG a multiple of 31.
         val badCheck = compressed.copyOf()
         badCheck[1] = (compressed[1].toInt() xor 1).toByte()
-        assertFailsWith(IllegalArgumentException::class) { badCheck.zlibInflate() }
+        assertFailsWith(IllegalArgumentException::class) { ByteString(badCheck).zlibInflate() }
 
         // A preset dictionary is not supported: FDICT set, FCHECK adjusted to stay valid.
         val presetDict = compressed.copyOf()
         presetDict[1] = 0xBB.toByte()
-        assertFailsWith(IllegalArgumentException::class) { presetDict.zlibInflate() }
+        assertFailsWith(IllegalArgumentException::class) { ByteString(presetDict).zlibInflate() }
 
-        assertFailsWith(IllegalArgumentException::class) { byteArrayOf(120, -38).zlibInflate() }
+        assertFailsWith(IllegalArgumentException::class) { ByteString(120, -38).zlibInflate() }
     }
 
     @Test
     fun zlibChecksum() = runTest {
-        val data = byteArrayOf(42, 57, 70, 11, 17)
-        val compressed = data.zlibDeflate()
+        val data = ByteString(42, 57, 70, 11, 17)
+        val compressed = data.zlibDeflate().toByteArray()
         compressed[compressed.size - 1] = 0
         assertFailsWith(IllegalArgumentException::class) {
-            compressed.zlibInflate()
+            ByteString(compressed).zlibInflate()
         }
     }
 
     @Test
     fun zlibRoundtripRandom() = runTest {
-        val data = Random.nextBytes(64000)
-        assertContentEquals(data, data.zlibDeflate().zlibInflate())
+        val data = ByteString(Random.nextBytes(64000))
+        assertEquals(data, data.zlibDeflate().zlibInflate())
     }
 
     @Test
     fun inflateMaxSizeExactBoundary() = runTest {
         for (size in listOf(1, 4096, 4097, 10_000)) {
-            val data = ByteArray(size) { (it % 251).toByte() }
+            val data = ByteString(ByteArray(size) { (it % 251).toByte() })
             val compressed = data.deflate(9)
-            assertContentEquals(data, compressed.inflate(maxSize = size))
+            assertEquals(data, compressed.inflate(maxSize = size))
             assertFailsWith<IllegalArgumentException> {
                 compressed.inflate(maxSize = size - 1)
             }
@@ -155,19 +157,19 @@ class CompressionTests {
 
     @Test
     fun inflateMaxSizeZeroAndInvalid() = runTest {
-        val emptyCompressed = byteArrayOf().deflate()
-        assertContentEquals(byteArrayOf(), emptyCompressed.inflate(maxSize = 0))
+        val emptyCompressed = ByteString().deflate()
+        assertEquals(ByteString(), emptyCompressed.inflate(maxSize = 0))
 
-        val singleByteCompressed = byteArrayOf(42).deflate()
+        val singleByteCompressed = ByteString(42).deflate()
         assertFailsWith<IllegalArgumentException> {
             singleByteCompressed.inflate(maxSize = 0)
         }
 
         assertFailsWith<IllegalArgumentException> {
-            byteArrayOf().inflate()
+            ByteString().inflate()
         }
 
-        val sampleCompressed = byteArrayOf(1, 2, 3).deflate()
+        val sampleCompressed = ByteString(1, 2, 3).deflate()
         assertFailsWith<IllegalArgumentException> {
             sampleCompressed.inflate(maxSize = -1)
         }
@@ -178,7 +180,7 @@ class CompressionTests {
 
     @Test
     fun inflateRejectsDecompressionBomb() = runTest {
-        val bombPlaintext = ByteArray(8 * 1024 * 1024) { 'A'.code.toByte() }
+        val bombPlaintext = ByteString(ByteArray(8 * 1024 * 1024) { 'A'.code.toByte() })
         val compressedBomb = bombPlaintext.deflate(9)
         assertTrue(compressedBomb.size < 32 * 1024)
         assertFailsWith<IllegalArgumentException> {
@@ -188,9 +190,9 @@ class CompressionTests {
 
     @Test
     fun zlibInflateMaxSizeBoundaryAndBomb() = runTest {
-        val data = ByteArray(5000) { (it % 251).toByte() }
+        val data = ByteString(ByteArray(5000) { (it % 251).toByte() })
         val compressed = data.zlibDeflate()
-        assertContentEquals(data, compressed.zlibInflate(maxSize = data.size))
+        assertEquals(data, compressed.zlibInflate(maxSize = data.size))
         assertFailsWith<IllegalArgumentException> {
             compressed.zlibInflate(maxSize = data.size - 1)
         }
@@ -198,7 +200,7 @@ class CompressionTests {
             compressed.zlibInflate(maxSize = -1)
         }
 
-        val bombPlaintext = ByteArray(256 * 1024) { 'A'.code.toByte() }
+        val bombPlaintext = ByteString(ByteArray(256 * 1024) { 'A'.code.toByte() })
         val compressedBomb = bombPlaintext.zlibDeflate()
         assertFailsWith<IllegalArgumentException> {
             compressedBomb.zlibInflate(maxSize = 1024)

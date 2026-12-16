@@ -45,7 +45,6 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 import org.multipaz.testUtilSetupCryptoProvider
-import org.multipaz.util.fromHexByteString
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -63,11 +62,11 @@ class DeviceRequestParserTest {
     fun testDeviceRequestParserWithVectors() = runTest {
         // Strip the #6.24 tag since our APIs expects just the bytes of SessionTranscript.
         val encodedSessionTranscriptBytes =
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
         val encodedSessionTranscript =
             Cbor.encode(Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor)
         val parser = DeviceRequestParser(
-            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex().toByteArray(),
             encodedSessionTranscript.toByteArray()
         )
         val request = parser.parse()
@@ -77,17 +76,17 @@ class DeviceRequestParserTest {
         val dr = docRequests.iterator().next()
         assertEquals(MDL_DOCTYPE, dr.docType)
         assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_ITEMS_REQUEST.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_ITEMS_REQUEST.fromHex().toByteArray(),
             dr.itemsRequest
         )
         val readerCertChain = dr.readerCertificateChain
         assertEquals(1, readerCertChain!!.certificates.size.toLong())
         assertEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_READER_CERT.fromHexByteString(),
+            TestVectors.ISO_18013_5_ANNEX_D_READER_CERT.fromHex(),
             readerCertChain.certificates[0].encoded
         )
         assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_READER_AUTH.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_READER_AUTH.fromHex().toByteArray(),
             dr.readerAuth
         )
         assertTrue(dr.readerAuthenticated)
@@ -117,14 +116,14 @@ class DeviceRequestParserTest {
     fun testDeviceRequestParserWithVectorsMalformedReaderSignature() = runTest {
         // Strip the #6.24 tag since our APIs expects just the bytes of SessionTranscript.
         val encodedSessionTranscriptBytes =
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
         val encodedSessionTranscript =
             Cbor.encode(Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor)
 
         // We know the COSE_Sign1 signature for reader authentication is at index 655 and
         // starts with 1f340006... Poison that so we can check whether signature verification
         // detects it...
-        val encodedDeviceRequest = TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex()
+        val encodedDeviceRequest = TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex().toByteArray()
         assertEquals(0x1f.toByte().toLong(), encodedDeviceRequest[655].toLong())
         encodedDeviceRequest[655] = 0x1e
         val parser = DeviceRequestParser(
@@ -138,13 +137,13 @@ class DeviceRequestParserTest {
         val dr = docRequests.iterator().next()
         assertEquals(MDL_DOCTYPE, dr.docType)
         assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_ITEMS_REQUEST.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_ITEMS_REQUEST.fromHex().toByteArray(),
             dr.itemsRequest
         )
         val readerCertChain = dr.readerCertificateChain
         assertEquals(1, readerCertChain!!.certificates.size.toLong())
         assertEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_READER_CERT.fromHexByteString(),
+            TestVectors.ISO_18013_5_ANNEX_D_READER_CERT.fromHex(),
             readerCertChain.certificates[0].encoded
         )
         assertFalse(dr.readerAuthenticated)
@@ -254,12 +253,12 @@ class DeviceRequestParserTest {
     @Test
     fun testDeviceRequestParserReaderAuthHardening() = runTest {
         val encodedSessionTranscriptBytes =
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
         val encodedSessionTranscript =
             Cbor.encode(Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor)
 
         fun rebuildWithReaderAuth(transform: (List<DataItem>) -> DataItem): ByteArray {
-            val root = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHexByteString())
+            val root = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex())
             val origDocReq = root["docRequests"].asArray[0]
             val origReaderAuth = origDocReq["readerAuth"].asArray
             val modifiedDocReq = buildCborMap {
@@ -364,7 +363,7 @@ class DeviceRequestParserTest {
         }
         val readerSigningKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(readerCert)), readerEcKey)
         val itemsRequestItem = Cbor.decode(
-            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHexByteString()
+            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex()
         )["docRequests"].asArray[0]["itemsRequest"]
         val readerAuthBytes = Cbor.encode(
             Tagged(
@@ -379,7 +378,7 @@ class DeviceRequestParserTest {
                     )
                 )
             )
-        ).toByteArray()
+        )
         val validSignedReaderAuthSig = Cose.coseSign1Sign(
             signingKey = readerSigningKey,
             message = readerAuthBytes,

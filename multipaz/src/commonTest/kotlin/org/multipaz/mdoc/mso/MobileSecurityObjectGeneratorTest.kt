@@ -17,6 +17,7 @@ package org.multipaz.mdoc.mso
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
@@ -48,28 +49,28 @@ class MobileSecurityObjectGeneratorTest {
 
     private suspend fun generateISODigest(digestAlgorithm: Algorithm): Map<Long, ByteArray> {
         val isoDigestIDs = mutableMapOf<Long, ByteArray>()
-        isoDigestIDs[0L] = Crypto.digest(digestAlgorithm, "aardvark".encodeToByteArray())
-        isoDigestIDs[1L] = Crypto.digest(digestAlgorithm, "alligator".encodeToByteArray())
-        isoDigestIDs[2L] = Crypto.digest(digestAlgorithm, "baboon".encodeToByteArray())
-        isoDigestIDs[3L] = Crypto.digest(digestAlgorithm, "butterfly".encodeToByteArray())
-        isoDigestIDs[4L] = Crypto.digest(digestAlgorithm, "cat".encodeToByteArray())
-        isoDigestIDs[5L] = Crypto.digest(digestAlgorithm, "cricket".encodeToByteArray())
-        isoDigestIDs[6L] = Crypto.digest(digestAlgorithm, "dog".encodeToByteArray())
-        isoDigestIDs[7L] = Crypto.digest(digestAlgorithm, "elephant".encodeToByteArray())
-        isoDigestIDs[8L] = Crypto.digest(digestAlgorithm, "firefly".encodeToByteArray())
-        isoDigestIDs[9L] = Crypto.digest(digestAlgorithm, "frog".encodeToByteArray())
-        isoDigestIDs[10L] = Crypto.digest(digestAlgorithm, "gecko".encodeToByteArray())
-        isoDigestIDs[11L] = Crypto.digest(digestAlgorithm, "hippo".encodeToByteArray())
-        isoDigestIDs[12L] = Crypto.digest(digestAlgorithm, "iguana".encodeToByteArray())
+        isoDigestIDs[0L] = Crypto.digest(digestAlgorithm, "aardvark".encodeToByteString()).toByteArray()
+        isoDigestIDs[1L] = Crypto.digest(digestAlgorithm, "alligator".encodeToByteString()).toByteArray()
+        isoDigestIDs[2L] = Crypto.digest(digestAlgorithm, "baboon".encodeToByteString()).toByteArray()
+        isoDigestIDs[3L] = Crypto.digest(digestAlgorithm, "butterfly".encodeToByteString()).toByteArray()
+        isoDigestIDs[4L] = Crypto.digest(digestAlgorithm, "cat".encodeToByteString()).toByteArray()
+        isoDigestIDs[5L] = Crypto.digest(digestAlgorithm, "cricket".encodeToByteString()).toByteArray()
+        isoDigestIDs[6L] = Crypto.digest(digestAlgorithm, "dog".encodeToByteString()).toByteArray()
+        isoDigestIDs[7L] = Crypto.digest(digestAlgorithm, "elephant".encodeToByteString()).toByteArray()
+        isoDigestIDs[8L] = Crypto.digest(digestAlgorithm, "firefly".encodeToByteString()).toByteArray()
+        isoDigestIDs[9L] = Crypto.digest(digestAlgorithm, "frog".encodeToByteString()).toByteArray()
+        isoDigestIDs[10L] = Crypto.digest(digestAlgorithm, "gecko".encodeToByteString()).toByteArray()
+        isoDigestIDs[11L] = Crypto.digest(digestAlgorithm, "hippo".encodeToByteString()).toByteArray()
+        isoDigestIDs[12L] = Crypto.digest(digestAlgorithm, "iguana".encodeToByteString()).toByteArray()
         return isoDigestIDs
     }
 
     private suspend fun generateISOUSDigest(digestAlgorithm: Algorithm): Map<Long, ByteArray> {
         val isoUSDigestIDs: MutableMap<Long, ByteArray> = HashMap()
-        isoUSDigestIDs[0L] = Crypto.digest(digestAlgorithm, "jaguar".encodeToByteArray())
-        isoUSDigestIDs[1L] = Crypto.digest(digestAlgorithm, "jellyfish".encodeToByteArray())
-        isoUSDigestIDs[2L] = Crypto.digest(digestAlgorithm, "koala".encodeToByteArray())
-        isoUSDigestIDs[3L] = Crypto.digest(digestAlgorithm, "lemur".encodeToByteArray())
+        isoUSDigestIDs[0L] = Crypto.digest(digestAlgorithm, "jaguar".encodeToByteString()).toByteArray()
+        isoUSDigestIDs[1L] = Crypto.digest(digestAlgorithm, "jellyfish".encodeToByteString()).toByteArray()
+        isoUSDigestIDs[2L] = Crypto.digest(digestAlgorithm, "koala".encodeToByteString()).toByteArray()
+        isoUSDigestIDs[3L] = Crypto.digest(digestAlgorithm, "lemur".encodeToByteString()).toByteArray()
         return isoUSDigestIDs
     }
 
@@ -79,55 +80,55 @@ class MobileSecurityObjectGeneratorTest {
             isoDigestIDs!!.keys
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "aardvark".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "aardvark".encodeToByteString()).toByteArray(),
             isoDigestIDs[0L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "alligator".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "alligator".encodeToByteString()).toByteArray(),
             isoDigestIDs[1L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "baboon".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "baboon".encodeToByteString()).toByteArray(),
             isoDigestIDs[2L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "butterfly".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "butterfly".encodeToByteString()).toByteArray(),
             isoDigestIDs[3L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "cat".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "cat".encodeToByteString()).toByteArray(),
             isoDigestIDs[4L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "cricket".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "cricket".encodeToByteString()).toByteArray(),
             isoDigestIDs[5L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "dog".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "dog".encodeToByteString()).toByteArray(),
             isoDigestIDs[6L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "elephant".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "elephant".encodeToByteString()).toByteArray(),
             isoDigestIDs[7L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "firefly".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "firefly".encodeToByteString()).toByteArray(),
             isoDigestIDs[8L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "frog".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "frog".encodeToByteString()).toByteArray(),
             isoDigestIDs[9L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "gecko".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "gecko".encodeToByteString()).toByteArray(),
             isoDigestIDs[10L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "hippo".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "hippo".encodeToByteString()).toByteArray(),
             isoDigestIDs[11L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "iguana".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "iguana".encodeToByteString()).toByteArray(),
             isoDigestIDs[12L]
         )
     }
@@ -135,19 +136,19 @@ class MobileSecurityObjectGeneratorTest {
     private suspend fun checkISOUSDigest(isoUSDigestIDs: Map<Long, ByteArray>?, digestAlgorithm: Algorithm) {
         assertEquals(setOf(0L, 1L, 2L, 3L), isoUSDigestIDs!!.keys)
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "jaguar".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "jaguar".encodeToByteString()).toByteArray(),
             isoUSDigestIDs[0L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "jellyfish".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "jellyfish".encodeToByteString()).toByteArray(),
             isoUSDigestIDs[1L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "koala".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "koala".encodeToByteString()).toByteArray(),
             isoUSDigestIDs[2L]
         )
         assertContentEquals(
-            Crypto.digest(digestAlgorithm, "lemur".encodeToByteArray()),
+            Crypto.digest(digestAlgorithm, "lemur".encodeToByteString()).toByteArray(),
             isoUSDigestIDs[3L]
         )
     }
@@ -155,8 +156,8 @@ class MobileSecurityObjectGeneratorTest {
     private suspend fun testFullMSO(digestAlgorithm: Algorithm) {
         val deviceKeyFromVector = EcPublicKeyDoubleCoordinate(
             EcCurve.P256,
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex())
+            TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()
         )
         val signedTimestamp = Instant.fromEpochMilliseconds(1601559002000L)
         val validFromTimestamp = Instant.fromEpochMilliseconds(1601559002000L)
@@ -166,7 +167,7 @@ class MobileSecurityObjectGeneratorTest {
         deviceKeyAuthorizedDataElements["a"] = listOf("1", "2", "f")
         deviceKeyAuthorizedDataElements["b"] = listOf("4", "5", "k")
         val keyInfo: MutableMap<Long, ByteArray> = HashMap()
-        keyInfo[10L] = "C985".fromHex()
+        keyInfo[10L] = "C985".fromHex().toByteArray()
         val encodedMSO = MobileSecurityObjectGenerator(
             digestAlgorithm,
             "org.iso.18013.5.1.mDL", deviceKeyFromVector
@@ -201,8 +202,8 @@ class MobileSecurityObjectGeneratorTest {
         assertEquals(deviceKeyAuthorizedDataElements, mso.deviceKeyAuthorizedDataElements)
         assertEquals(keyInfo.keys, mso.deviceKeyInfo!!.keys)
         assertEquals(
-            keyInfo[10L]!!.toHex(),
-            mso.deviceKeyInfo!![10L]!!.toHex()
+            ByteString(keyInfo[10L]!!).toHex(),
+            ByteString(mso.deviceKeyInfo!![10L]!!).toHex()
         )
         assertEquals(signedTimestamp, mso.signed)
         assertEquals(validFromTimestamp, mso.validFrom)
@@ -217,8 +218,8 @@ class MobileSecurityObjectGeneratorTest {
     fun testBasicMSO() = runTest {
         val deviceKeyFromVector = EcPublicKeyDoubleCoordinate(
             EcCurve.P256,
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex())
+            TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()
         )
         val signedTimestamp = Instant.fromEpochMilliseconds(1601559002000L)
         val validFromTimestamp = Instant.fromEpochMilliseconds(1601559002000L)
@@ -275,8 +276,8 @@ class MobileSecurityObjectGeneratorTest {
     fun testMSOExceptions() = runTest {
         val deviceKeyFromVector = EcPublicKeyDoubleCoordinate(
             EcCurve.P256,
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex())
+            TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()
         )
         assertFailsWith<IllegalArgumentException>(
             "expect exception for illegal digestAlgorithm") {
@@ -369,8 +370,8 @@ class MobileSecurityObjectGeneratorTest {
     fun testNoFractionalSeconds() = runTest {
         val deviceKeyFromVector = EcPublicKeyDoubleCoordinate(
             EcCurve.P256,
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex())
+            TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()
         )
         val signedTimestamp = Instant.fromEpochSeconds(1800, HALF_SEC_IN_NANOSECONDS)
         val validFromTimestamp = Instant.fromEpochSeconds(3600, HALF_SEC_IN_NANOSECONDS)

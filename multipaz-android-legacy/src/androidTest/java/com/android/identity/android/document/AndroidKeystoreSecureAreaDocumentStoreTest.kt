@@ -82,8 +82,8 @@ class AndroidKeystoreSecureAreaDocumentStoreTest {
         val attestation = pendingCredential.getAttestation()
         val parser =
             AndroidAttestationExtensionParser(attestation.certChain!!.certificates[0])
-        Assert.assertArrayEquals(
-            authKeyChallenge.toByteArray(),
+        Assert.assertEquals(
+            authKeyChallenge,
             parser.attestationChallenge
         )
         if (!TestUtil.isRunningOnEmulator) {

@@ -25,7 +25,6 @@ import org.multipaz.storage.base.BaseStorageTable
 import org.multipaz.util.SynchronizedLock
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.withLock
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
@@ -337,12 +336,12 @@ class EncryptedStorage @Throws(IllegalArgumentException::class) constructor(
             val recordKey = Hkdf.deriveKey(
                 algorithm = Algorithm.HMAC_SHA256,
                 ikm = dek,
-                salt = salt,
-                info = hkdfInfo,
+                salt = salt.wrapAsByteStringUnsafe(),
+                info = hkdfInfo.wrapAsByteStringUnsafe(),
                 length = DEK_SIZE_BYTES
             )
             recordKey.use { derived ->
-                Crypto.encrypt(
+                Crypto.encryptBytes(
                     algorithm = Algorithm.A256GCM,
                     key = derived,
                     nonce = ZERO_NONCE,
@@ -434,12 +433,12 @@ class EncryptedStorage @Throws(IllegalArgumentException::class) constructor(
             val recordKey = Hkdf.deriveKey(
                 algorithm = Algorithm.HMAC_SHA256,
                 ikm = dek,
-                salt = salt,
-                info = hkdfInfo,
+                salt = salt.wrapAsByteStringUnsafe(),
+                info = hkdfInfo.wrapAsByteStringUnsafe(),
                 length = DEK_SIZE_BYTES
             )
             recordKey.use { derived ->
-                Crypto.decrypt(
+                Crypto.decryptBytes(
                     algorithm = Algorithm.A256GCM,
                     key = derived,
                     nonce = ZERO_NONCE,
@@ -1206,7 +1205,7 @@ class EncryptedStorage @Throws(IllegalArgumentException::class) constructor(
                     }
                 }
             )
-            val digest = encodedTarget.withUnsafeByteArray { Crypto.digest(Algorithm.SHA256, it) }
+            val digest = Crypto.digest(Algorithm.SHA256, encodedTarget)
             return "$MIGRATION_MARKER_PREFIX${digest.toBase64Url()}"
         }
 

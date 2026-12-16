@@ -2,6 +2,7 @@ package org.multipaz.openid
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -253,7 +254,7 @@ class OpenID4VPReaderIdentifiersTest {
             dcql: JsonObject,
             verifierIdentities: List<VerifierIdentity> = emptyList(),
         ): OpenID4VP.OpenID4VPResponse {
-            val nonce = Random.nextBytes(16).toBase64Url()
+            val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
             val request = OpenID4VP.generateRequest(
                 origin = ORIGIN,
                 nonce = nonce,

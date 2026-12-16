@@ -6,6 +6,8 @@ import org.multipaz.util.appendInt16
 import org.multipaz.util.appendInt32
 import org.multipaz.util.appendInt64
 import org.multipaz.util.appendString
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.experimental.xor
 
@@ -620,8 +622,12 @@ object Hpke {
         val hmacAlg = kdf.alg ?: throw IllegalArgumentException("KDF $kdf is not a two-stage HKDF")
         val labelBytes = label.encodeToByteArray()
         val labeledIkm = "HPKE-v1".encodeToByteArray() + suiteId + labelBytes + ikm
-        return SecretKey(labeledIkm).use {
-            Hkdf.extract(hmacAlg, it, salt).use { prk -> prk.encoded }
+        return try {
+            SecretKey(labeledIkm).use {
+                Hkdf.extractBytes(hmacAlg, it, salt).use { prk -> prk.encoded }
+            }
+        } finally {
+            labeledIkm.secureZero()
         }
     }
 
@@ -638,7 +644,7 @@ object Hpke {
         val lengthBytes = buildByteString { appendInt16(length) }.toByteArray()
         val labeledInfo = lengthBytes + "HPKE-v1".encodeToByteArray() + suiteId + labelBytes + info
         return SecretKey(prk).use {
-            Hkdf.expand(hmacAlg, it, labeledInfo, length).use { okm -> okm.encoded }
+            Hkdf.expandBytes(hmacAlg, it, labeledInfo, length).use { okm -> okm.encoded }
         }
     }
 
@@ -933,6 +939,18 @@ object Hpke {
             hpkeContext.exporterSecret.secureZero()
         }
 
+        private fun nextEffectiveNonce(): ByteArray {
+            require(hpkeContext.cipherSuite.aead != Aead.EXPORT_ONLY) {
+                "Cipher suite is configured for Aead.EXPORT_ONLY"
+            }
+            val encodedSeq = buildByteString {
+                appendInt32(0)
+                appendInt64(seq)
+            }.toByteArray()
+            require(hpkeContext.baseNonce.size == 12)
+            return encodedSeq.mapIndexed { n, value -> value xor hpkeContext.baseNonce[n] }.toByteArray()
+        }
+
         /**
          * Encrypts a message to the receiver.
          *
@@ -941,28 +959,33 @@ object Hpke {
          * @return the encrypted message, including the authentication tag at the end.
          */
         suspend fun encrypt(
+            plaintext: ByteString,
+            aad: ByteString
+        ): ByteString {
+            val effectiveNonce = nextEffectiveNonce()
+            val ciphertext = Crypto.encrypt(
+                algorithm = hpkeContext.cipherSuite.aead.alg,
+                key = hpkeContext.key,
+                nonce = effectiveNonce.wrapAsByteStringUnsafe(),
+                messagePlaintext = plaintext,
+                aad = aad
+            )
+            seq += 1
+            return ciphertext
+        }
+
+        internal suspend fun encryptBytes(
             plaintext: ByteArray,
             aad: ByteArray
         ): ByteArray {
-            require(hpkeContext.cipherSuite.aead != Aead.EXPORT_ONLY) {
-                "Cipher suite is configured for Aead.EXPORT_ONLY"
-            }
-
-            val encodedSeq = buildByteString {
-                appendInt32(0)
-                appendInt64(seq)
-            }.toByteArray()
-            require(hpkeContext.baseNonce.size == 12)
-            val effectiveNonce = encodedSeq.mapIndexed { n, value -> value xor hpkeContext.baseNonce[n] }.toByteArray()
-
-            val ciphertext = Crypto.encrypt(
+            val effectiveNonce = nextEffectiveNonce()
+            val ciphertext = Crypto.encryptBytes(
                 algorithm = hpkeContext.cipherSuite.aead.alg,
                 key = hpkeContext.key,
                 nonce = effectiveNonce,
                 messagePlaintext = plaintext,
                 aad = aad
             )
-
             seq += 1
             return ciphertext
         }
@@ -976,29 +999,31 @@ object Hpke {
          * @param length length of the secret to generate.
          */
         suspend fun exportSecret(
-            context: ByteArray,
+            context: ByteString,
             length: Int,
         ): ByteArray {
             val kdf = hpkeContext.cipherSuite.kdf
             val suiteId = getHpkeSuiteId(hpkeContext.cipherSuite)
-            return if (kdf.isOneStage) {
-                labeledDeriveOneStage(
-                    suiteId = suiteId,
-                    kdf = kdf,
-                    ikm = hpkeContext.exporterSecret,
-                    label = "sec",
-                    context = context,
-                    length = length,
-                )
-            } else {
-                labeledExpand(
-                    suiteId = suiteId,
-                    kdf = kdf,
-                    prk = hpkeContext.exporterSecret,
-                    label = "sec",
-                    info = context,
-                    length = length,
-                )
+            return context.withUnsafeByteArray { contextBytes ->
+                if (kdf.isOneStage) {
+                    labeledDeriveOneStage(
+                        suiteId = suiteId,
+                        kdf = kdf,
+                        ikm = hpkeContext.exporterSecret,
+                        label = "sec",
+                        context = contextBytes,
+                        length = length,
+                    )
+                } else {
+                    labeledExpand(
+                        suiteId = suiteId,
+                        kdf = kdf,
+                        prk = hpkeContext.exporterSecret,
+                        label = "sec",
+                        info = contextBytes,
+                        length = length,
+                    )
+                }
             }
         }
     }
@@ -1031,57 +1056,60 @@ object Hpke {
     suspend fun getEncrypter(
         cipherSuite: CipherSuite,
         receiverPublicKey: PublicKey,
-        info: ByteArray,
+        info: ByteString,
         psk: ByteArray? = null,
-        pskId: ByteArray? = null,
+        pskId: ByteString? = null,
         authKey: AsymmetricKey? = null
     ): Encrypter {
-        val mode = resolveMode(cipherSuite.kem, psk, pskId, authPresent = authKey != null)
-        val curve = cipherSuite.kem.curve
-        if (curve != null) {
-            require(receiverPublicKey is EcPublicKey) {
-                "Expected EcPublicKey for ${cipherSuite.kem}, got ${receiverPublicKey::class.simpleName}"
-            }
-            require(receiverPublicKey.curve == curve) {
-                "Receiver public key curve ${receiverPublicKey.curve} does not match $curve"
-            }
-            return Crypto.createEcPrivateKey(curve).use { encapsulatedPublicKey ->
-                getEncrypterInternal(
-                    cipherSuite = cipherSuite,
-                    receiverPublicKey = receiverPublicKey,
-                    info = info,
-                    encapsulatedKey = encapsulatedPublicKey,
-                    psk = psk,
-                    pskId = pskId,
-                    authKey = authKey
-                )
-            }
-        }
-        val kemAlgorithm = cipherSuite.kem.kemAlgorithm!!
-        return when {
-            kemAlgorithm.isMlKem -> {
-                require(receiverPublicKey is MlKemPublicKey) {
-                    "Expected MlKemPublicKey for ${cipherSuite.kem}, got ${receiverPublicKey::class.simpleName}"
+        val pskIdBytes = pskId?.toByteArray()
+        return info.withUnsafeByteArray { infoBytes ->
+            val mode = resolveMode(cipherSuite.kem, psk, pskIdBytes, authPresent = authKey != null)
+            val curve = cipherSuite.kem.curve
+            if (curve != null) {
+                require(receiverPublicKey is EcPublicKey) {
+                    "Expected EcPublicKey for ${cipherSuite.kem}, got ${receiverPublicKey::class.simpleName}"
                 }
-                require(receiverPublicKey.algorithm == kemAlgorithm) {
-                    "Receiver public key algorithm ${receiverPublicKey.algorithm} does not match $kemAlgorithm"
+                require(receiverPublicKey.curve == curve) {
+                    "Receiver public key curve ${receiverPublicKey.curve} does not match $curve"
                 }
-                Crypto.kemEncapsulate(receiverPublicKey).use { kemResult ->
-                    encrypterFromKemResult(mode, cipherSuite, kemResult, info, psk, pskId)
+                return@withUnsafeByteArray Crypto.createEcPrivateKey(curve).use { encapsulatedPublicKey ->
+                    getEncrypterInternal(
+                        cipherSuite = cipherSuite,
+                        receiverPublicKey = receiverPublicKey,
+                        info = infoBytes,
+                        encapsulatedKey = encapsulatedPublicKey,
+                        psk = psk,
+                        pskId = pskIdBytes,
+                        authKey = authKey
+                    )
                 }
             }
-            kemAlgorithm.isHybridKem -> {
-                require(receiverPublicKey is HybridKemPublicKey) {
-                    "Expected HybridKemPublicKey for ${cipherSuite.kem}, got ${receiverPublicKey::class.simpleName}"
+            val kemAlgorithm = cipherSuite.kem.kemAlgorithm!!
+            when {
+                kemAlgorithm.isMlKem -> {
+                    require(receiverPublicKey is MlKemPublicKey) {
+                        "Expected MlKemPublicKey for ${cipherSuite.kem}, got ${receiverPublicKey::class.simpleName}"
+                    }
+                    require(receiverPublicKey.algorithm == kemAlgorithm) {
+                        "Receiver public key algorithm ${receiverPublicKey.algorithm} does not match $kemAlgorithm"
+                    }
+                    Crypto.kemEncapsulate(receiverPublicKey).use { kemResult ->
+                        encrypterFromKemResult(mode, cipherSuite, kemResult, infoBytes, psk, pskIdBytes)
+                    }
                 }
-                require(receiverPublicKey.algorithm == kemAlgorithm) {
-                    "Receiver public key algorithm ${receiverPublicKey.algorithm} does not match $kemAlgorithm"
+                kemAlgorithm.isHybridKem -> {
+                    require(receiverPublicKey is HybridKemPublicKey) {
+                        "Expected HybridKemPublicKey for ${cipherSuite.kem}, got ${receiverPublicKey::class.simpleName}"
+                    }
+                    require(receiverPublicKey.algorithm == kemAlgorithm) {
+                        "Receiver public key algorithm ${receiverPublicKey.algorithm} does not match $kemAlgorithm"
+                    }
+                    Crypto.kemEncapsulate(receiverPublicKey).use { kemResult ->
+                        encrypterFromKemResult(mode, cipherSuite, kemResult, infoBytes, psk, pskIdBytes)
+                    }
                 }
-                Crypto.kemEncapsulate(receiverPublicKey).use { kemResult ->
-                    encrypterFromKemResult(mode, cipherSuite, kemResult, info, psk, pskId)
-                }
+                else -> throw IllegalArgumentException("Unsupported KEM ${cipherSuite.kem}")
             }
-            else -> throw IllegalArgumentException("Unsupported KEM ${cipherSuite.kem}")
         }
     }
 
@@ -1251,6 +1279,18 @@ object Hpke {
             hpkeContext.exporterSecret.secureZero()
         }
 
+        private fun nextEffectiveNonce(): ByteArray {
+            require(hpkeContext.cipherSuite.aead != Aead.EXPORT_ONLY) {
+                "Cipher suite is configured for Aead.EXPORT_ONLY"
+            }
+            val encodedSeq = buildByteString {
+                appendInt32(0)
+                appendInt64(seq)
+            }.toByteArray()
+            require(hpkeContext.baseNonce.size == 12)
+            return encodedSeq.mapIndexed { n, value -> value xor hpkeContext.baseNonce[n] }.toByteArray()
+        }
+
         /**
          * Decrypts an encrypted message from the sender.
          *
@@ -1258,26 +1298,28 @@ object Hpke {
          * @param aad additional authenticated data.
          * @return the decrypted message.
          */
-        suspend fun decrypt(ciphertext: ByteArray, aad: ByteArray): ByteArray {
-            require(hpkeContext.cipherSuite.aead != Aead.EXPORT_ONLY) {
-                "Cipher suite is configured for Aead.EXPORT_ONLY"
-            }
-
-            val encodedSeq = buildByteString {
-                appendInt32(0)
-                appendInt64(seq)
-            }.toByteArray()
-            require(hpkeContext.baseNonce.size == 12)
-            val effectiveNonce = encodedSeq.mapIndexed { n, value -> value xor hpkeContext.baseNonce[n] }.toByteArray()
-
+        suspend fun decrypt(ciphertext: ByteString, aad: ByteString): ByteString {
+            val effectiveNonce = nextEffectiveNonce()
             val plaintext = Crypto.decrypt(
+                algorithm = hpkeContext.cipherSuite.aead.alg,
+                key = hpkeContext.key,
+                nonce = effectiveNonce.wrapAsByteStringUnsafe(),
+                messageCiphertext = ciphertext,
+                aad = aad
+            )
+            seq += 1
+            return plaintext
+        }
+
+        internal suspend fun decryptBytes(ciphertext: ByteArray, aad: ByteArray): ByteArray {
+            val effectiveNonce = nextEffectiveNonce()
+            val plaintext = Crypto.decryptBytes(
                 algorithm = hpkeContext.cipherSuite.aead.alg,
                 key = hpkeContext.key,
                 nonce = effectiveNonce,
                 messageCiphertext = ciphertext,
                 aad = aad
             )
-
             seq += 1
             return plaintext
         }
@@ -1291,29 +1333,31 @@ object Hpke {
          * @param length length of the secret to generate.
          */
         suspend fun exportSecret(
-            context: ByteArray,
+            context: ByteString,
             length: Int,
         ): ByteArray {
             val kdf = hpkeContext.cipherSuite.kdf
             val suiteId = getHpkeSuiteId(hpkeContext.cipherSuite)
-            return if (kdf.isOneStage) {
-                labeledDeriveOneStage(
-                    suiteId = suiteId,
-                    kdf = kdf,
-                    ikm = hpkeContext.exporterSecret,
-                    label = "sec",
-                    context = context,
-                    length = length,
-                )
-            } else {
-                labeledExpand(
-                    suiteId = suiteId,
-                    kdf = kdf,
-                    prk = hpkeContext.exporterSecret,
-                    label = "sec",
-                    info = context,
-                    length = length,
-                )
+            return context.withUnsafeByteArray { contextBytes ->
+                if (kdf.isOneStage) {
+                    labeledDeriveOneStage(
+                        suiteId = suiteId,
+                        kdf = kdf,
+                        ikm = hpkeContext.exporterSecret,
+                        label = "sec",
+                        context = contextBytes,
+                        length = length,
+                    )
+                } else {
+                    labeledExpand(
+                        suiteId = suiteId,
+                        kdf = kdf,
+                        prk = hpkeContext.exporterSecret,
+                        label = "sec",
+                        info = contextBytes,
+                        length = length,
+                    )
+                }
             }
         }
     }
@@ -1339,84 +1383,86 @@ object Hpke {
     suspend fun getDecrypter(
         cipherSuite: CipherSuite,
         receiverPrivateKey: AsymmetricKey,
-        encapsulatedKey: ByteArray,
-        info: ByteArray,
+        encapsulatedKey: ByteString,
+        info: ByteString,
         psk: ByteArray? = null,
-        pskId: ByteArray? = null,
+        pskId: ByteString? = null,
         authKey: EcPublicKey? = null
     ): Decrypter {
-        val mode = resolveMode(cipherSuite.kem, psk, pskId, authPresent = authKey != null)
-        require(encapsulatedKey.size == cipherSuite.kem.nEnc) {
-            "Expected ${cipherSuite.kem.nEnc}-byte encapsulatedKey for ${cipherSuite.kem}, " +
-                "got ${encapsulatedKey.size}"
-        }
-        val curve = cipherSuite.kem.curve
-        if (curve != null) {
+        val pskIdBytes = pskId?.toByteArray()
+        return info.withUnsafeByteArray { infoBytes ->
+            val mode = resolveMode(cipherSuite.kem, psk, pskIdBytes, authPresent = authKey != null)
+            require(encapsulatedKey.size == cipherSuite.kem.nEnc) {
+                "Expected ${cipherSuite.kem.nEnc}-byte encapsulatedKey for ${cipherSuite.kem}, " +
+                    "got ${encapsulatedKey.size}"
+            }
+            val curve = cipherSuite.kem.curve
+            if (curve != null) {
+                val receiverPub = receiverPrivateKey.publicKey
+                require(receiverPub is EcPublicKey && receiverPub.curve == curve) {
+                    "Receiver private key is not an EC key on curve $curve"
+                }
+                val encapsulatedPublicKey = encapsulatedKey.withUnsafeByteArray {
+                    EcPublicKey.fromSerialized(curve = curve, encoded = it)
+                }
+
+                val dh = receiverPrivateKey.keyAgreement(encapsulatedPublicKey).use { it.encoded }
+                try {
+                    val kemContext = encapsulatedKey.withUnsafeByteArray { it + receiverPub.serialize() }
+                    val context = calcContext(
+                        mode = mode,
+                        cipherSuite = cipherSuite,
+                        dh = dh,
+                        info = infoBytes,
+                        kemContext = kemContext,
+                        receiverKey = receiverPrivateKey,
+                        receiverKeyPub = null,
+                        psk = psk,
+                        pskId = pskIdBytes,
+                        authKey = null,
+                        authKeyPub = authKey,
+                    )
+
+                    return@withUnsafeByteArray Decrypter(
+                        hpkeContext = context
+                    )
+                } finally {
+                    dh.secureZero()
+                }
+            }
+
+            val kemAlgorithm = cipherSuite.kem.kemAlgorithm!!
             val receiverPub = receiverPrivateKey.publicKey
-            require(receiverPub is EcPublicKey && receiverPub.curve == curve) {
-                "Receiver private key is not an EC key on curve $curve"
-            }
-            val encapsulatedPublicKey = EcPublicKey.fromSerialized(
-                curve = curve,
-                encoded = encapsulatedKey
-            )
-
-            val dh = receiverPrivateKey.keyAgreement(encapsulatedPublicKey).use { it.encoded }
-            try {
-                val kemContext = encapsulatedKey + receiverPub.serialize()
-                val context = calcContext(
-                    mode = mode,
-                    cipherSuite = cipherSuite,
-                    dh = dh,
-                    info = info,
-                    kemContext = kemContext,
-                    receiverKey = receiverPrivateKey,
-                    receiverKeyPub = null,
-                    psk = psk,
-                    pskId = pskId,
-                    authKey = null,
-                    authKeyPub = authKey,
-                )
-
-                return Decrypter(
-                    hpkeContext = context
-                )
-            } finally {
-                dh.secureZero()
-            }
-        }
-
-        val kemAlgorithm = cipherSuite.kem.kemAlgorithm!!
-        val receiverPub = receiverPrivateKey.publicKey
-        when {
-            kemAlgorithm.isMlKem -> {
-                require(receiverPub is MlKemPublicKey && receiverPub.algorithm == kemAlgorithm) {
-                    "Receiver private key does not match $kemAlgorithm"
+            when {
+                kemAlgorithm.isMlKem -> {
+                    require(receiverPub is MlKemPublicKey && receiverPub.algorithm == kemAlgorithm) {
+                        "Receiver private key does not match $kemAlgorithm"
+                    }
                 }
-            }
-            kemAlgorithm.isHybridKem -> {
-                require(receiverPub is HybridKemPublicKey && receiverPub.algorithm == kemAlgorithm) {
-                    "Receiver private key does not match $kemAlgorithm"
+                kemAlgorithm.isHybridKem -> {
+                    require(receiverPub is HybridKemPublicKey && receiverPub.algorithm == kemAlgorithm) {
+                        "Receiver private key does not match $kemAlgorithm"
+                    }
                 }
+                else -> throw IllegalArgumentException("Unsupported KEM ${cipherSuite.kem}")
             }
-            else -> throw IllegalArgumentException("Unsupported KEM ${cipherSuite.kem}")
-        }
 
-        return receiverPrivateKey.kemDecapsulate(encapsulatedKey).use { sharedSecret ->
-            val sharedSecretBytes = sharedSecret.encoded
-            val context = try {
-                keyScheduleFromSharedSecret(
-                    mode = mode,
-                    cipherSuite = cipherSuite,
-                    sharedSecret = sharedSecretBytes,
-                    info = info,
-                    psk = psk,
-                    pskId = pskId,
-                )
-            } finally {
-                sharedSecretBytes.secureZero()
+            receiverPrivateKey.kemDecapsulate(encapsulatedKey).use { sharedSecret ->
+                val sharedSecretBytes = sharedSecret.encoded
+                val context = try {
+                    keyScheduleFromSharedSecret(
+                        mode = mode,
+                        cipherSuite = cipherSuite,
+                        sharedSecret = sharedSecretBytes,
+                        info = infoBytes,
+                        psk = psk,
+                        pskId = pskIdBytes,
+                    )
+                } finally {
+                    sharedSecretBytes.secureZero()
+                }
+                Decrypter(hpkeContext = context)
             }
-            Decrypter(hpkeContext = context)
         }
     }
 }

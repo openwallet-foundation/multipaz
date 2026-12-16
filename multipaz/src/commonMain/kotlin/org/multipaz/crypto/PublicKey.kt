@@ -107,8 +107,8 @@ sealed class PublicKey {
                     .replace("-----BEGIN PUBLIC KEY-----", "")
                     .replace("-----END PUBLIC KEY-----", "")
                     .trim()
-            )
-            val subjectPublicKeyInfo = ASN1.decode(encoded.wrapAsByteStringUnsafe()) as ASN1Sequence
+            ).wrapAsByteStringUnsafe()
+            val subjectPublicKeyInfo = ASN1.decode(encoded) as ASN1Sequence
             val algorithmIdentifier = subjectPublicKeyInfo.elements[0] as ASN1Sequence
             val algorithmOid = (algorithmIdentifier.elements[0] as ASN1ObjectIdentifier).oid
             return when (algorithmOid) {

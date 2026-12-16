@@ -8,7 +8,7 @@ import org.multipaz.asn1.ASN1ObjectIdentifier
 import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.OID
 import org.multipaz.testUtilSetupCryptoProvider
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -143,7 +143,7 @@ class X509CrlTests {
         crl.verify(cert.ecPublicKey)
         assertEquals(0, crl.version)
         assertEquals(cert.subject, crl.issuer)
-        val expectedSerial = ASN1.decode("020900d049681aec04273d".fromHexByteString()) as ASN1Integer
+        val expectedSerial = ASN1.decode("020900d049681aec04273d".fromHex()) as ASN1Integer
         assertEquals(expectedSerial, crl.revokedSerials[0])
     }
 

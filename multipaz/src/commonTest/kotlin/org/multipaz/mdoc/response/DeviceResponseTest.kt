@@ -6,6 +6,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -120,7 +121,6 @@ import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.zlibDeflate
 import org.multipaz.util.zlibInflate
@@ -161,7 +161,7 @@ class DeviceResponseTest {
         private suspend fun transcriptAudience(sessionTranscript: DataItem): String =
             Crypto.digest(
                 Algorithm.SHA256,
-                Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))).toByteArray()
+                Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript))))
             ).toBase64Url()
 
         private fun findSubarrayOffset(haystack: ByteArray, needle: ByteArray): Int {
@@ -365,18 +365,18 @@ class DeviceResponseTest {
     @Test
     fun testAgainstVector2021() = runTest {
         val encodedSessionTranscriptBytes =
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
         val sessionTranscript = Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
 
         val eReaderKey = EcPrivateKeyDoubleCoordinate(
             EcCurve.P256,
-            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex(),
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex()),
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex())
+            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex().toByteArray(),
+            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex()
         )
 
         val deviceResponse = DeviceResponse.fromDataItem(
-            Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
+            Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex())
         )
         assertEquals("1.0", deviceResponse.version)
         assertEquals(DeviceResponse.STATUS_OK, deviceResponse.status)
@@ -709,7 +709,7 @@ class DeviceResponseTest {
         }
         deviceAuth.items[Tstr("deviceSignature")] = Cose.coseSign1Sign(
             signingKey = signingKey,
-            message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(deviceAuthentication)))).toByteArray(),
+            message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(deviceAuthentication)))),
             includeMessageInPayload = false,
             protectedHeaders = deviceSignature.protectedHeaders,
             unprotectedHeaders = deviceSignature.unprotectedHeaders
@@ -766,7 +766,7 @@ class DeviceResponseTest {
         change(mso)
         issuerSigned.items[Tstr("issuerAuth")] = Cose.coseSign1Sign(
             signingKey = AsymmetricKey.anonymous(mdlDsKey),
-            message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso)))).toByteArray(),
+            message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso)))),
             includeMessageInPayload = true,
             protectedHeaders = issuerAuth.protectedHeaders,
             unprotectedHeaders = issuerAuth.unprotectedHeaders
@@ -870,7 +870,7 @@ class DeviceResponseTest {
             val digests = mso["valueDigests"][DrivingLicense.MDL_NAMESPACE] as CborMap
             for (issuerSignedItemBytes in issuerSignedItems) {
                 digests.items[issuerSignedItemBytes.asTaggedEncodedCbor["digestID"]] =
-                    Bstr(ByteString(Crypto.digest(Algorithm.INSECURE_SHA1, Cbor.encode(issuerSignedItemBytes).toByteArray())))
+                    Bstr(Crypto.digest(Algorithm.INSECURE_SHA1, Cbor.encode(issuerSignedItemBytes)))
             }
         }
         assertEquals(
@@ -886,13 +886,13 @@ class DeviceResponseTest {
         handover: String,
         handoverInfo: DataItem
     ): DataItem {
-        val handoverInfoHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(handoverInfo).toByteArray())
+        val handoverInfoHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(handoverInfo))
         return buildCborArray {
             add(Simple.NULL) // DeviceEngagementBytes
             add(Simple.NULL) // EReaderKeyBytes
             addCborArray {
                 add(handover)
-                add(ByteString(handoverInfoHash))
+                add(handoverInfoHash)
             }
         }
     }
@@ -1081,7 +1081,7 @@ class DeviceResponseTest {
         eReaderKey: EcPrivateKey
     ) {
         val dr = encodedDeviceResponse.copyOf()
-        Logger.iCbor(TAG, "dr", dr)
+        Logger.iCbor(TAG, "dr", ByteString(dr))
         val offset = findSubarrayOffset(dr, macBytes)
         dr[offset + 16] = dr[offset + 16].xor(0xff.toByte())
         val drParsed = DeviceResponse.fromDataItem(Cbor.decode(ByteString(dr)))
@@ -1552,8 +1552,8 @@ class DeviceResponseTest {
                 secureArea = euPidCredential.secureArea,
                 keyInfo = euPidCredential.secureArea.getKeyInfo(euPidCredential.alias),
             ),
-            nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(encSessionTranscriptBytes).toByteArray()).toBase64Url(),
-            audience = Crypto.digest(Algorithm.SHA256, Cbor.encode(encSessionTranscriptBytes).toByteArray()).toBase64Url(),
+            nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(encSessionTranscriptBytes)).toBase64Url(),
+            audience = Crypto.digest(Algorithm.SHA256, Cbor.encode(encSessionTranscriptBytes)).toBase64Url(),
             creationTime = euPidTimeSigned,
         ).compactSerialization
 
@@ -1568,7 +1568,7 @@ class DeviceResponseTest {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(compactSerialization.encodeToByteArray().zlibDeflate())
+                        data = compactSerialization.encodeToByteString().zlibDeflate()
                     )
                 )
             }
@@ -1644,7 +1644,7 @@ class DeviceResponseTest {
         assertEquals(1, encDocs.otherDocuments.size)
 
         assertEquals("dc+sd-jwt", encDocs.otherDocuments[0].docFormat)
-        val sdJwtKbCompactSerialization = encDocs.otherDocuments[0].data.toByteArray().zlibInflate().decodeToString()
+        val sdJwtKbCompactSerialization = encDocs.otherDocuments[0].data.zlibInflate().decodeToString()
         val processedPayload = SdJwtKb.fromCompactSerialization(sdJwtKbCompactSerialization)
             .verify(
                 issuerKey = euPidDsKey.publicKey,
@@ -1696,7 +1696,7 @@ class DeviceResponseTest {
             addOtherDocument(
                 otherDocument = OtherDocument(
                     docFormat = "xyz123-abc",
-                    data = ByteString(byteArrayOf(1, 2, 3).zlibDeflate())
+                    data = ByteString(1, 2, 3).zlibDeflate()
                 )
             )
         }
@@ -1707,7 +1707,7 @@ class DeviceResponseTest {
 
         assertEquals(1, drParsed.otherDocuments.size)
         assertEquals("xyz123-abc", drParsed.otherDocuments[0].docFormat)
-        assertContentEquals(byteArrayOf(1, 2, 3), drParsed.otherDocuments[0].data.toByteArray().zlibInflate())
+        assertEquals(ByteString(1, 2, 3), drParsed.otherDocuments[0].data.zlibInflate())
     }
 
     private suspend fun arbitraryAudienceOtherDocument(
@@ -1725,13 +1725,13 @@ class DeviceResponseTest {
                 secureArea = euPidCredential.secureArea,
                 keyInfo = euPidCredential.secureArea.getKeyInfo(euPidCredential.alias),
             ),
-            nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript).toByteArray()).toBase64Url(),
+            nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript)).toBase64Url(),
             audience = audience,
             creationTime = euPidTimeSigned,
         ).compactSerialization
         return OtherDocument(
             docFormat = "dc+sd-jwt",
-            data = ByteString(presentation.encodeToByteArray().zlibDeflate())
+            data = presentation.encodeToByteString().zlibDeflate()
         )
     }
 
@@ -2129,9 +2129,9 @@ class DeviceResponseTest {
             addReaderAuthAll(readerKey)
         }
         val taggedTranscript = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))
-        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript).toByteArray()).toBase64Url()
+        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript)).toBase64Url()
         val sdJwt = SdJwt.fromCompactSerialization(euPidCredential.issuerProvidedData.decodeToString())
-        val sdHash = Crypto.digest(sdJwt.digestAlg, sdJwt.compactSerialization.encodeToByteArray()).toBase64Url()
+        val sdHash = Crypto.digest(sdJwt.digestAlg, sdJwt.compactSerialization.encodeToByteString()).toBase64Url()
         val kbSigningKey = AsymmetricKey.AnonymousSecureAreaBased(
             alias = euPidCredential.alias,
             secureArea = euPidCredential.secureArea,
@@ -2151,7 +2151,7 @@ class DeviceResponseTest {
         }
         val otherDocument = OtherDocument(
             docFormat = "dc+sd-jwt",
-            data = ByteString((sdJwt.compactSerialization + kbJwt).encodeToByteArray().zlibDeflate())
+            data = (sdJwt.compactSerialization + kbJwt).encodeToByteString().zlibDeflate()
         )
         val response = buildDeviceResponse(
             sessionTranscript = sessionTranscript,
@@ -2191,7 +2191,7 @@ class DeviceResponseTest {
             addOtherDocument(
                 OtherDocument(
                     docFormat = "dc+sd-jwt",
-                    data = ByteString((sdJwt.compactSerialization + kbJwtIndex0).encodeToByteArray().zlibDeflate())
+                    data = (sdJwt.compactSerialization + kbJwtIndex0).encodeToByteString().zlibDeflate()
                 )
             )
         }
@@ -2641,7 +2641,7 @@ class DeviceResponseTest {
             )
             return OtherDocument(
                 docFormat = "dc+sd-jwt",
-                data = ByteString(sdJwtKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+                data = sdJwtKb.compactSerialization.encodeToByteString().zlibDeflate(),
                 docRequestIds = listOf(0)
             )
         }
@@ -3232,9 +3232,9 @@ class DeviceResponseTest {
             )
         }
         val taggedTranscript = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))
-        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript).toByteArray()).toBase64Url()
+        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript)).toBase64Url()
         val sdJwt = SdJwt.fromCompactSerialization(euPidCredential.issuerProvidedData.decodeToString())
-        val sdHash = Crypto.digest(sdJwt.digestAlg, sdJwt.compactSerialization.encodeToByteArray()).toBase64Url()
+        val sdHash = Crypto.digest(sdJwt.digestAlg, sdJwt.compactSerialization.encodeToByteString()).toBase64Url()
         val kbSigningKey = AsymmetricKey.AnonymousSecureAreaBased(
             alias = euPidCredential.alias,
             secureArea = euPidCredential.secureArea,
@@ -3259,7 +3259,7 @@ class DeviceResponseTest {
             addOtherDocument(
                 OtherDocument(
                     docFormat = "dc+sd-jwt",
-                    data = ByteString((sdJwt.compactSerialization + txKbJwt).encodeToByteArray().zlibDeflate()),
+                    data = (sdJwt.compactSerialization + txKbJwt).encodeToByteString().zlibDeflate(),
                 )
             )
         }
@@ -3784,7 +3784,7 @@ class DeviceResponseTest {
         val pidTx0 = twoPidTxRequest.docRequests[0].getTransactionData(txRepo).single()
         val pidTx0Claims = pidTx0.generateSdJwtResponseClaims(euPidCredential, null, docRequestId = 0)
         val taggedTranscript = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))
-        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript).toByteArray()).toBase64Url()
+        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript)).toBase64Url()
         val sdJwt = SdJwt.fromCompactSerialization(euPidCredential.issuerProvidedData.decodeToString())
         val sdJwtKb0 = sdJwt.present(
             signingKey = AsymmetricKey.AnonymousSecureAreaBased(
@@ -3802,7 +3802,7 @@ class DeviceResponseTest {
                 }
             }
         }
-        val sdJwtBytes = ByteString(sdJwtKb0.compactSerialization.encodeToByteArray().zlibDeflate())
+        val sdJwtBytes = sdJwtKb0.compactSerialization.encodeToByteString().zlibDeflate()
 
         // Matching outer docRequestIds = [0] succeeds
         buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
@@ -3976,7 +3976,7 @@ class DeviceResponseTest {
             }
             return OtherDocument(
                 docFormat = "dc+sd-jwt",
-                data = ByteString(sdJwtKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+                data = sdJwtKb.compactSerialization.encodeToByteString().zlibDeflate(),
                 docRequestIds = docRequestIds
             )
         }
@@ -4506,7 +4506,7 @@ class DeviceResponseTest {
         // encSessionTranscript = [null, null, EncryptedDocumentsHandover]
         val expectedOriginalTranscriptHash = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(originalSessionTranscript)))).toByteArray()
+            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(originalSessionTranscript))))
         )
         val expectedEncryptionParametersBytes = Tagged(
             Tagged.ENCODED_CBOR,
@@ -4521,7 +4521,7 @@ class DeviceResponseTest {
         val handover = encSessionTranscript.asArray[2].asArray
         assertEquals(3, handover.size)
         assertEquals("encryptedDocuments", handover[0].asTstr)
-        assertEquals(ByteString(expectedOriginalTranscriptHash), handover[1].asBstr)
+        assertEquals(expectedOriginalTranscriptHash, handover[1].asBstr)
         assertEquals(expectedEncryptionParametersBytes, handover[2])
 
         // Verify Clause 12.7.1 HPKE info parameter = SessionTranscriptBytes = #6.24(bstr .cbor encSessionTranscript)
@@ -4551,13 +4551,13 @@ class DeviceResponseTest {
         val manualPlaintext = Hpke.getDecrypter(
             cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
             receiverPrivateKey = AsymmetricKey.anonymous(recipientKey),
-            encapsulatedKey = encryptedDoc.enc.toByteArray(),
-            info = expectedHpkeInfo.toByteArray()
+            encapsulatedKey = encryptedDoc.enc,
+            info = expectedHpkeInfo
         ).decrypt(
-            ciphertext = encryptedDoc.ciphertext.toByteArray(),
-            aad = byteArrayOf()
+            ciphertext = encryptedDoc.ciphertext,
+            aad = ByteString()
         )
-        val plaintextDocs = EncryptedDocumentsPlaintext.fromDataItem(Cbor.decode(ByteString(manualPlaintext)))
+        val plaintextDocs = EncryptedDocumentsPlaintext.fromDataItem(Cbor.decode(manualPlaintext))
         assertEquals(1, plaintextDocs.documents.size)
         // Inner mdoc deviceAuth must verify against encSessionTranscript (not originalSessionTranscript)
         plaintextDocs.documents.single().verify(
@@ -4597,17 +4597,17 @@ class DeviceResponseTest {
         val validDoc = response.documents.single()
         val expectedX5t = buildCborArray {
             add(Algorithm.SHA256.coseAlgorithmIdentifier!!)
-            add(ByteString(Crypto.digest(Algorithm.SHA256, mdlDsCert.encoded.toByteArray())))
+            add(Crypto.digest(Algorithm.SHA256, mdlDsCert.encoded))
         }
         assertEquals(expectedX5t, validDoc.issuerAuth.protectedHeaders[Cose.COSE_LABEL_X5T.toCoseLabel])
         assertFalse(mdlCredentialSignature.validate(now = mdlTimeValidityBegin).hasErrors)
 
         // Re-sign MSO with wrong x5t digest, unsupported x5t hash alg (-43 = SHA-384), and duplicate x5t
         val dsCertifiedKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(mdlDsCert)), mdlDsKey)
-        val msoPayload = validDoc.issuerAuth.payload!!.toByteArray()
+        val msoPayload = validDoc.issuerAuth.payload!!
         for ((badProtectedX5t, badUnprotectedX5t) in listOf(
             buildCborArray { add(-16); add(ByteString(ByteArray(32) { 0x11 })) } to null,
-            buildCborArray { add(-43); add(ByteString(Crypto.digest(Algorithm.SHA384, mdlDsCert.encoded.toByteArray()))) } to null,
+            buildCborArray { add(-43); add(Crypto.digest(Algorithm.SHA384, mdlDsCert.encoded)) } to null,
             expectedX5t to expectedX5t,
         )) {
             val badIssuerAuth = Cose.coseSign1Sign(
@@ -4896,13 +4896,13 @@ class DeviceResponseTest {
             addOtherDocument(
                 OtherDocument(
                     docFormat = "dc+sd-jwt",
-                    data = ByteString(filteredKeylessPresentation.encodeToByteArray().zlibDeflate()),
+                    data = filteredKeylessPresentation.encodeToByteString().zlibDeflate(),
                     docRequestIds = listOf(0)
                 )
             )
         }
         val encoded = Cbor.encode(response.toDataItem())
-        val decompressedJwt = response.otherDocuments.single().data.toByteArray().zlibInflate().decodeToString()
+        val decompressedJwt = response.otherDocuments.single().data.zlibInflate().decodeToString()
         assertTrue(decompressedJwt.endsWith("~"))
 
         // 1. Default standalone verify() requires key binding -> rejects keyless SD-JWT
@@ -4979,7 +4979,7 @@ class DeviceResponseTest {
             addOtherDocument(
                 OtherDocument(
                     docFormat = "dc+sd-jwt",
-                    data = ByteString(strippedPresentation.encodeToByteArray().zlibDeflate()),
+                    data = strippedPresentation.encodeToByteString().zlibDeflate(),
                     docRequestIds = listOf(0)
                 )
             )
@@ -5391,7 +5391,7 @@ class DeviceResponseTest {
                 tagNumber = Tagged.ENCODED_CBOR,
                 taggedItem = Bstr(Cbor.encode(sessionTranscript))
             )
-            val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes).toByteArray()).toBase64Url()
+            val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
             val filteredSdJwt = SdJwt.fromCompactSerialization(pidCred.issuerProvidedData.decodeToString())
                 .filter { path, _ -> path.first().jsonPrimitive.content == "given_name" }
             val kbSigningKey = AsymmetricKey.AnonymousSecureAreaBased(
@@ -5410,7 +5410,7 @@ class DeviceResponseTest {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(sdJwtKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+                        data = sdJwtKb.compactSerialization.encodeToByteString().zlibDeflate(),
                         docRequestIds = listOf(0)
                     )
                 )
@@ -5564,7 +5564,7 @@ class DeviceResponseTest {
             val taggedMso = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso.toDataItem()))))
             val issuerAuth = Cose.coseSign1Sign(
                 signingKey = dsSigningKey,
-                message = taggedMso.toByteArray(),
+                message = taggedMso,
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -5591,7 +5591,7 @@ class DeviceResponseTest {
             )
             val deviceSig = Cose.coseSign1Sign(
                 signingKey = AsymmetricKey.anonymous(deviceKey, Algorithm.ES256),
-                message = deviceAuthenticationBytes.toByteArray(),
+                message = deviceAuthenticationBytes,
                 includeMessageInPayload = false,
                 protectedHeaders = mapOf(
                     Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -6272,7 +6272,7 @@ class DeviceResponseTest {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(sdJwtKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+                        data = sdJwtKb.compactSerialization.encodeToByteString().zlibDeflate(),
                         docRequestIds = listOf(0)
                     )
                 )
@@ -6288,15 +6288,15 @@ class DeviceResponseTest {
             // Tamper traditional half (last byte of KB-JWT signature) -> must fail verification
             val tildeParts = sdJwtKb.compactSerialization.split("~").toMutableList()
             val kbJwtParts = tildeParts.last().split(".").toMutableList()
-            val sigBytes = kbJwtParts[2].fromBase64Url()
+            val sigBytes = kbJwtParts[2].fromBase64Url().toByteArray()
             sigBytes[sigBytes.lastIndex] = sigBytes[sigBytes.lastIndex] xor 0x01
-            kbJwtParts[2] = sigBytes.toBase64Url()
+            kbJwtParts[2] = ByteString(sigBytes).toBase64Url()
             tildeParts[tildeParts.lastIndex] = kbJwtParts.joinToString(".")
             val tamperedSdJwtResponse = buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(tildeParts.joinToString("~").encodeToByteArray().zlibDeflate()),
+                        data = tildeParts.joinToString("~").encodeToByteString().zlibDeflate(),
                         docRequestIds = listOf(0)
                     )
                 )
@@ -6465,7 +6465,7 @@ class DeviceResponseTest {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(pidSdJwtKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+                        data = pidSdJwtKb.compactSerialization.encodeToByteString().zlibDeflate(),
                         docRequestIds = listOf(1)
                     )
                 )
@@ -6525,7 +6525,7 @@ class DeviceResponseTest {
         val sampleBytes = "A".repeat(10_000).encodeToByteArray()
         val sampleOtherDoc = OtherDocument(
             docFormat = "dc+sd-jwt",
-            data = ByteString(sampleBytes.zlibDeflate())
+            data = ByteString(sampleBytes).zlibDeflate()
         )
         assertContentEquals(sampleBytes, sampleOtherDoc.decompressData(maxSize = sampleBytes.size))
         val directErr = assertFailsWith<IllegalArgumentException> {
@@ -6537,9 +6537,11 @@ class DeviceResponseTest {
         }
 
         // 2. DeviceResponse.verify() enforces per-document default (1 MiB) and custom limits
-        val oversizedPayload = ByteArray(OtherDocument.DEFAULT_MAX_DECOMPRESSED_SIZE + 1024) {
-            'A'.code.toByte()
-        }
+        val oversizedPayload = ByteString(
+            ByteArray(OtherDocument.DEFAULT_MAX_DECOMPRESSED_SIZE + 1024) {
+                'A'.code.toByte()
+            }
+        )
         val oversizedResponse = buildDeviceResponse(
             sessionTranscript = sessionTranscript,
             status = DeviceResponse.STATUS_OK,
@@ -6547,7 +6549,7 @@ class DeviceResponseTest {
             addOtherDocument(
                 OtherDocument(
                     docFormat = "dc+sd-jwt",
-                    data = ByteString(oversizedPayload.zlibDeflate())
+                    data = oversizedPayload.zlibDeflate()
                 )
             )
         }
@@ -6621,7 +6623,7 @@ class DeviceResponseTest {
         ).compactSerialization
         val largeOtherDoc = OtherDocument(
             docFormat = "dc+sd-jwt",
-            data = ByteString(largePresentation.encodeToByteArray().zlibDeflate())
+            data = largePresentation.encodeToByteString().zlibDeflate()
         )
         val largeSize = largeOtherDoc.decompressData().size
         assertTrue(largeSize < OtherDocument.DEFAULT_MAX_DECOMPRESSED_SIZE)
@@ -6696,7 +6698,7 @@ class DeviceResponseTest {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(oversizedPayload.zlibDeflate())
+                        data = oversizedPayload.zlibDeflate()
                     )
                 )
             }
@@ -6871,12 +6873,12 @@ class DeviceResponseTest {
             addTransactionType(DelegatingTestTxType)
         }
 
-        val rawOpenIdTx = """{"type":"${DelegatingTestTxType.identifier}","nonce":"tx-1"}""".encodeToByteArray()
+        val rawOpenIdTx = """{"type":"${DelegatingTestTxType.identifier}","nonce":"tx-1"}""".encodeToByteString()
         val openIdDelegateTx = TransactionData(
             type = DelegatingTestTxType,
             payload = "tx-1",
             protocol = TransactionProtocol.OPENID4VP,
-            rawBytes = ByteString(rawOpenIdTx),
+            rawBytes = rawOpenIdTx,
         )
         val openIdPlainTx = TransactionData(
             type = TestTxType,
@@ -6953,7 +6955,7 @@ class DeviceResponseTest {
         }
         val otherDocument = OtherDocument(
             docFormat = "dc+sd-jwt",
-            data = ByteString(plainIsoKb.compactSerialization.encodeToByteArray().zlibDeflate()),
+            data = plainIsoKb.compactSerialization.encodeToByteString().zlibDeflate(),
             docRequestIds = listOf(0),
         )
         val sdJwtDeviceRequest = buildDeviceRequest(
@@ -7119,7 +7121,7 @@ class DeviceResponseTest {
         val dsSigningKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(mdlDsCert)), mdlDsKey)
         val validIssuerAuth = Cose.coseSign1Sign(
             signingKey = dsSigningKey,
-            message = taggedMso.toByteArray(),
+            message = taggedMso,
             includeMessageInPayload = true,
             protectedHeaders = mapOf(
                 Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -7146,7 +7148,7 @@ class DeviceResponseTest {
         )
         val validDeviceSig = Cose.coseSign1Sign(
             signingKey = AsymmetricKey.anonymous(deviceKey, Algorithm.ES256),
-            message = deviceAuthenticationBytes.toByteArray(),
+            message = deviceAuthenticationBytes,
             includeMessageInPayload = false,
             protectedHeaders = mapOf(
                 Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -7155,7 +7157,7 @@ class DeviceResponseTest {
         )
         val salt = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))).toByteArray()
+            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript))))
         )
 
         fun buildMdocResponseItem(
@@ -7191,12 +7193,12 @@ class DeviceResponseTest {
         ).verify(sessionTranscript = sessionTranscript, atTime = mdlTimeSigned + 1.days)
 
         Crypto.keyAgreement(eReaderEcKey, deviceKey.publicKey).use { sharedSecret ->
-            Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, "EMacKey".encodeToByteArray(), 32)
+            Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, "EMacKey".encodeToByteString(), 32)
                 .use { eMacKey ->
                     val validMac = Cose.coseMac0(
                         algorithm = Algorithm.HMAC_SHA256,
                         key = eMacKey,
-                        message = deviceAuthenticationBytes.toByteArray(),
+                        message = deviceAuthenticationBytes,
                         includeMessageInPayload = false,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7215,7 +7217,7 @@ class DeviceResponseTest {
                     // Negative 1: crit in issuerAuth
                     val issuerAuthCrit = Cose.coseSign1Sign(
                         signingKey = dsSigningKey,
-                        message = taggedMso.toByteArray(),
+                        message = taggedMso,
                         includeMessageInPayload = true,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7236,7 +7238,7 @@ class DeviceResponseTest {
                     // Negative 2: crit in deviceSignature
                     val devSigCrit = Cose.coseSign1Sign(
                         signingKey = AsymmetricKey.anonymous(deviceKey, Algorithm.ES256),
-                        message = deviceAuthenticationBytes.toByteArray(),
+                        message = deviceAuthenticationBytes,
                         includeMessageInPayload = false,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7256,7 +7258,7 @@ class DeviceResponseTest {
                     val macProtCrit = Cose.coseMac0(
                         algorithm = Algorithm.HMAC_SHA256,
                         key = eMacKey,
-                        message = deviceAuthenticationBytes.toByteArray(),
+                        message = deviceAuthenticationBytes,
                         includeMessageInPayload = false,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7280,7 +7282,7 @@ class DeviceResponseTest {
                     val macAttachedPayload = Cose.coseMac0(
                         algorithm = Algorithm.HMAC_SHA256,
                         key = eMacKey,
-                        message = deviceAuthenticationBytes.toByteArray(),
+                        message = deviceAuthenticationBytes,
                         includeMessageInPayload = true,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7291,7 +7293,7 @@ class DeviceResponseTest {
                     val macWrongAlg = Cose.coseMac0(
                         algorithm = Algorithm.HMAC_SHA256,
                         key = eMacKey,
-                        message = deviceAuthenticationBytes.toByteArray(),
+                        message = deviceAuthenticationBytes,
                         includeMessageInPayload = false,
                         protectedHeaders = mapOf(Cose.COSE_LABEL_ALG.toCoseLabel to 4L.toDataItem()),
                         unprotectedHeaders = emptyMap(),
@@ -7299,7 +7301,7 @@ class DeviceResponseTest {
                     val macWithUnprot = Cose.coseMac0(
                         algorithm = Algorithm.HMAC_SHA256,
                         key = eMacKey,
-                        message = deviceAuthenticationBytes.toByteArray(),
+                        message = deviceAuthenticationBytes,
                         includeMessageInPayload = false,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7377,7 +7379,7 @@ class DeviceResponseTest {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(validPresentation.encodeToByteArray().zlibDeflate()),
+                        data = validPresentation.encodeToByteString().zlibDeflate(),
                     )
                 )
             }.toDataItem()
@@ -7385,7 +7387,7 @@ class DeviceResponseTest {
 
         // Negative cases: selectively disclosed status, vct, vct#integrity, and nested _sd inside status
         suspend fun digestOf(disc: String): String =
-            Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+            Crypto.digest(Algorithm.SHA256, disc.encodeToByteString()).toBase64Url()
         val holderJwk = holderSigningKey.publicKey.toJwk()
         suspend fun makeRawPresented(
             extraBody: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
@@ -7415,10 +7417,10 @@ class DeviceResponseTest {
         }
 
         val discStatus = """["salt_s","status",{"status_list":{"idx":9,"uri":"https://ex.invalid/sl"}}]"""
-            .encodeToByteArray().toBase64Url()
-        val discVct = """["salt_v","vct","${EUPersonalID.EUPID_VCT}"]""".encodeToByteArray().toBase64Url()
-        val discIntegrity = """["salt_i","vct#integrity","sha256-abc"]""".encodeToByteArray().toBase64Url()
-        val discNestedIdx = """["salt_ni","idx",9]""".encodeToByteArray().toBase64Url()
+            .encodeToByteString().toBase64Url()
+        val discVct = """["salt_v","vct","${EUPersonalID.EUPID_VCT}"]""".encodeToByteString().toBase64Url()
+        val discIntegrity = """["salt_i","vct#integrity","sha256-abc"]""".encodeToByteString().toBase64Url()
+        val discNestedIdx = """["salt_ni","idx",9]""".encodeToByteString().toBase64Url()
         val digStatus = digestOf(discStatus)
         val digVct = digestOf(discVct)
         val digIntegrity = digestOf(discIntegrity)
@@ -7476,7 +7478,7 @@ class DeviceResponseTest {
                         addOtherDocument(
                             OtherDocument(
                                 docFormat = "dc+sd-jwt",
-                                data = ByteString(badPresentation.encodeToByteArray().zlibDeflate()),
+                                data = badPresentation.encodeToByteString().zlibDeflate(),
                             )
                         )
                     }.toDataItem()

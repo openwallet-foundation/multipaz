@@ -3,6 +3,7 @@ package org.multipaz.presentment
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
@@ -43,7 +44,6 @@ import org.multipaz.mdoc.zkp.ZkSystemSpec
 import org.multipaz.openid.OpenID4VP.processTransactions
 import org.multipaz.prompt.PromptModel
 import org.multipaz.prompt.TransactionDataRendererNotAvailableException
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.prompt.showFaceMatcherPrompt
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.RequestedClaim
@@ -487,12 +487,10 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
                     )
                     // Per ISO/IEC 18013-5 Second Edition Annex H.2, both `nonce` and `aud` in the
                     // Key Binding JWT are `base64url(SHA-256(SessionTranscriptBytes))`.
-                    val sessionTranscriptHash = Cbor.encode(sessionTranscriptToUseBytes).withUnsafeByteArray {
-                        Crypto.digest(
-                            Algorithm.SHA256,
-                            it
-                        ).toBase64Url()
-                    }
+                    val sessionTranscriptHash = Crypto.digest(
+                        Algorithm.SHA256,
+                        Cbor.encode(sessionTranscriptToUseBytes)
+                    ).toBase64Url()
                     val sdJwtVc = SdJwt.fromCompactSerialization(match.credential.issuerProvidedData.decodeToString())
                     val pathsToDisclose = match.claims.map { (requestedClaim, _) ->
                         requestedClaim as MdocRequestedClaim
@@ -538,7 +536,7 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
                     }
                     val otherDocument = OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(presentation.encodeToByteArray().zlibDeflate()),
+                        data = presentation.encodeToByteString().zlibDeflate(),
                         docRequestIds = listOf(docRequest.docRequestId),
                     )
                     docRequest.docRequestInfo?.docResponseEncryption?.let { encryptionParameters ->
@@ -571,7 +569,7 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
                     val filteredSdJwtVc = sdJwtVc.filter(pathsToDisclose)
                     val otherDocument = OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(filteredSdJwtVc.compactSerialization.encodeToByteArray().zlibDeflate()),
+                        data = filteredSdJwtVc.compactSerialization.encodeToByteString().zlibDeflate(),
                         docRequestIds = listOf(docRequest.docRequestId),
                     )
                     docRequest.docRequestInfo?.docResponseEncryption?.let { encryptionParameters ->

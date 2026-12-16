@@ -3,6 +3,7 @@ package org.multipaz.crypto
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -25,7 +26,6 @@ import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.toBase64Url
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -940,6 +940,10 @@ class JsonWebEncryptionHpkePqTests {
 
     @Test
     fun testDraftJoseHpkePqPqtAppendixAVectors() = runTest {
+        if (!Crypto.supportsSeedBackedHybridKem) {
+            assertFalse(Crypto.provider.startsWith("JCA:"))
+            return@runTest
+        }
         var testedCount = 0
         for (vec in pqAppendixAVectors) {
             if (!isAlgSupported(vec.alg)) {
@@ -951,7 +955,7 @@ class JsonWebEncryptionHpkePqTests {
             try {
                 val expectedKid = jwk["kid"]!!.jsonPrimitive.content
                 // Verify RFC 9964 Section 3.2 AKP JWK thumbprint includes the JWK's 'alg'
-                val thumbprint = pub.toJwkThumbprint(Algorithm.SHA256, vec.alg).toByteArray().toBase64Url()
+                val thumbprint = pub.toJwkThumbprint(Algorithm.SHA256, vec.alg).toBase64Url()
                 assertEquals(expectedKid, thumbprint, "AKP JWK thumbprint mismatch for ${vec.alg.joseAlgorithmIdentifier}")
                 assertEquals(priv.publicKey, pub)
 
@@ -994,7 +998,7 @@ class JsonWebEncryptionHpkePqTests {
                     Json.decodeFromString(JsonObject.serializer(), vec.flattenedJson),
                     key,
                 )
-                assertContentEquals(flatRes.plaintext, flatObjRes.plaintext)
+                assertEquals(flatRes.plaintext, flatObjRes.plaintext)
                 assertEquals(expectedAppendixAAad, flatObjRes.aad)
                 testedCount++
             } finally {
@@ -1020,7 +1024,7 @@ class JsonWebEncryptionHpkePqTests {
             Algorithm.HPKE_13,
             Algorithm.HPKE_13_KE,
         )
-        val payload = "Quantum-resistant JOSE-HPKE payload with repeated repeated repeated text".encodeToByteArray()
+        val payload = "Quantum-resistant JOSE-HPKE payload with repeated repeated repeated text".encodeToByteString()
         val info = "openid4vp-pq-session-info".encodeToByteString()
         val aad = "pq-aad".encodeToByteString()
         val pskKey = SecretKey(ByteArray(32) { (it + 0x21).toByte() })
@@ -1052,7 +1056,7 @@ class JsonWebEncryptionHpkePqTests {
                         info = info,
                         allowedAlgAlgorithms = setOf(alg),
                     )
-                    assertContentEquals(payload, decCompact.plaintext)
+                    assertEquals(payload, decCompact.plaintext)
                     assertEquals(
                         alg.joseAlgorithmIdentifier,
                         decCompact.joseHeader["alg"]!!.jsonPrimitive.content,
@@ -1083,9 +1087,9 @@ class JsonWebEncryptionHpkePqTests {
                         requirePsk = true,
                         info = info,
                     )
-                    assertContentEquals(payload, decPsk.plaintext)
+                    assertEquals(payload, decPsk.plaintext)
                     assertEquals(
-                        psk.id.toByteArray().toBase64Url(),
+                        psk.id.toBase64Url(),
                         decPsk.joseHeader["psk_id"]!!.jsonPrimitive.content,
                     )
 
@@ -1099,7 +1103,7 @@ class JsonWebEncryptionHpkePqTests {
                         info = info,
                     )
                     val decFlat = JsonWebEncryption.decryptJson(flattened, key, info = info)
-                    assertContentEquals(payload, decFlat.plaintext)
+                    assertEquals(payload, decFlat.plaintext)
                     assertEquals(aad, decFlat.aad)
                 } finally {
                     priv.close()
@@ -1124,7 +1128,7 @@ class JsonWebEncryptionHpkePqTests {
         }
         val keys = keAlgs.map { alg -> alg to createKeyPairForPqHpkeAlg(alg) }
         try {
-            val payload = "multi-recipient-pq-pqt".encodeToByteArray()
+            val payload = "multi-recipient-pq-pqt".encodeToByteString()
             val recipients = keys.mapIndexed { idx, (alg, priv) ->
                 JsonWebEncryption.Recipient(
                     algorithm = alg,
@@ -1142,13 +1146,13 @@ class JsonWebEncryptionHpkePqTests {
             for ((idx, pair) in keys.withIndex()) {
                 val (alg, priv) = pair
                 val res = JsonWebEncryption.decryptJson(general, kemAsymmetricKey(priv))
-                assertContentEquals(payload, res.plaintext)
+                assertEquals(payload, res.plaintext)
                 assertEquals(alg.joseAlgorithmIdentifier, res.joseHeader["alg"]!!.jsonPrimitive.content)
                 assertEquals("pq-rcpt-$idx", res.joseHeader["kid"]!!.jsonPrimitive.content)
                 assertEquals(idx, res.recipientIndex)
             }
             val allRes = JsonWebEncryption.decryptJson(general, keys.map { kemAsymmetricKey(it.second) })
-            assertContentEquals(payload, allRes.plaintext)
+            assertEquals(payload, allRes.plaintext)
             assertEquals(keys.size, allRes.recipientStatuses.size)
             assertTrue(allRes.recipientStatuses.all { it.succeeded })
         } finally {
@@ -1174,7 +1178,7 @@ class JsonWebEncryptionHpkePqTests {
             )
             val keyInfo = sa.getKeyInfo(alias)
             val jwe = JsonWebEncryption.encryptHpke(
-                plaintext = "secure-area-pq".encodeToByteArray(),
+                plaintext = "secure-area-pq".encodeToByteString(),
                 recipientPublicKey = keyInfo.publicKey,
                 alg = alg,
             )
@@ -1209,7 +1213,7 @@ class JsonWebEncryptionHpkePqTests {
         val ecKey = AsymmetricKey.anonymous(ecPriv, Algorithm.ECDH_P256)
         val hybKey = AsymmetricKey.anonymous(hybPriv, Algorithm.MLKEM768_P256)
         val mlKey = AsymmetricKey.anonymous(mlPriv, Algorithm.ML_KEM_768)
-        val payload = "secret".encodeToByteArray()
+        val payload = "secret".encodeToByteString()
 
         try {
             // 1. Mixing PQ/PQT with classical HPKE in encryptGeneralJson MUST fail (draft Section 5)
@@ -1258,7 +1262,7 @@ class JsonWebEncryptionHpkePqTests {
                                     classicalAlg?.let { put("alg", it) }
                                 },
                             )
-                            put("encrypted_key", ByteArray(32).toBase64Url())
+                            put("encrypted_key", ByteString(ByteArray(32)).toBase64Url())
                         })
                     })
                 }

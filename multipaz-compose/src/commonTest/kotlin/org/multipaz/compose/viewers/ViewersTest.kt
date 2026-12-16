@@ -2,6 +2,7 @@ package org.multipaz.compose.viewers
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -141,8 +142,8 @@ class ViewersTest {
 
     @Test
     fun parseJwtTokenHandlesStandardTwoAndThreePartJwts() {
-        val headerB64 = """{"alg":"ES256","typ":"JWT"}""".encodeToByteArray().toBase64Url()
-        val payloadB64 = """{"sub":"123"}""".encodeToByteArray().toBase64Url()
+        val headerB64 = """{"alg":"ES256","typ":"JWT"}""".encodeToByteString().toBase64Url()
+        val payloadB64 = """{"sub":"123"}""".encodeToByteString().toBase64Url()
 
         val signed = parseJwtToken("$headerB64.$payloadB64.sig123")
         val stdSigned = assertIs<ParsedJwtToken.StandardJwt>(signed)
@@ -157,11 +158,11 @@ class ViewersTest {
 
     @Test
     fun parseJwtTokenHandlesGeneralAndFlattenedJwsJsonSerialization() {
-        val payloadB64 = """{"nonce":"n1","response_mode":"dc_api"}""".encodeToByteArray().toBase64Url()
+        val payloadB64 = """{"nonce":"n1","response_mode":"dc_api"}""".encodeToByteString().toBase64Url()
         val prot1B64 = """{"typ":"oauth-authz-req+jwt","alg":"ES256","client_id":"x509_san_dns:a.example"}"""
-            .encodeToByteArray().toBase64Url()
+            .encodeToByteString().toBase64Url()
         val prot2B64 = """{"typ":"oauth-authz-req+jwt","alg":"ES256","client_id":"x509_san_dns:b.example"}"""
-            .encodeToByteArray().toBase64Url()
+            .encodeToByteString().toBase64Url()
 
         val generalJson = buildJsonObject {
             put("payload", payloadB64)
@@ -201,11 +202,11 @@ class ViewersTest {
 
     @Test
     fun parseJwtTokenHandlesSdJwtAndKb() {
-        val headerB64 = """{"alg":"ES256","typ":"dc+sd-jwt"}""".encodeToByteArray().toBase64Url()
-        val payloadB64 = """{"vct":"urn:example"}""".encodeToByteArray().toBase64Url()
-        val discB64 = """["salt1","given_name","Erika"]""".encodeToByteArray().toBase64Url()
-        val kbHeaderB64 = """{"alg":"ES256","typ":"kb+jwt"}""".encodeToByteArray().toBase64Url()
-        val kbPayloadB64 = """{"nonce":"abc"}""".encodeToByteArray().toBase64Url()
+        val headerB64 = """{"alg":"ES256","typ":"dc+sd-jwt"}""".encodeToByteString().toBase64Url()
+        val payloadB64 = """{"vct":"urn:example"}""".encodeToByteString().toBase64Url()
+        val discB64 = """["salt1","given_name","Erika"]""".encodeToByteString().toBase64Url()
+        val kbHeaderB64 = """{"alg":"ES256","typ":"kb+jwt"}""".encodeToByteString().toBase64Url()
+        val kbPayloadB64 = """{"nonce":"abc"}""".encodeToByteString().toBase64Url()
 
         val sdJwtOnly = "$headerB64.$payloadB64.issuerSig~$discB64~"
         val parsedOnly = assertIs<ParsedJwtToken.SdJwtToken>(parseJwtToken(sdJwtOnly))

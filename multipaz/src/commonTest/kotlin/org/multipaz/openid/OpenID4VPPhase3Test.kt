@@ -856,7 +856,7 @@ class OpenID4VPPhase3Test {
                     buildJsonObject {
                         put("type", "payment_data")
                         putJsonArray("credential_ids") { add("unknown_cred") }
-                    }.toString().encodeToByteArray().toBase64Url()
+                    }.toString().encodeToByteString().toBase64Url()
                 )
             }
         }
@@ -1064,7 +1064,7 @@ class OpenID4VPPhase3Test {
         )
         val dcReq = dcSession.find<VerificationSession.DcOpenID4VPRequest>()
         val dcPrivKey = dcReq.responseEncryptionKey!! as EcPrivateKey
-        val dcNonceStr = dcNonce.toByteArray().toBase64Url()
+        val dcNonceStr = dcNonce.toBase64Url()
         val dcJweErr = JsonWebEncryption.encrypt(
             claimsSet = buildJsonObject {
                 put("error", OpenID4VPErrorCode.INVALID_TRANSACTION_DATA)

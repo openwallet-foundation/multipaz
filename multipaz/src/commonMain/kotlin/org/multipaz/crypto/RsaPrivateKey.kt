@@ -20,7 +20,9 @@ import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.fromBase64UrlBytes
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
@@ -178,14 +180,14 @@ class RsaPrivateKey(
         checkNotDestroyed()
         return buildJsonObject {
             put("kty", "RSA")
-            put("n", modulus.withUnsafeByteArray { it.toBase64Url() })
-            put("e", publicExponent.withUnsafeByteArray { it.toBase64Url() })
-            put("d", privateExponent.toBase64Url())
-            p?.let { put("p", it.toBase64Url()) }
-            q?.let { put("q", it.toBase64Url()) }
-            dp?.let { put("dp", it.toBase64Url()) }
-            dq?.let { put("dq", it.toBase64Url()) }
-            qInv?.let { put("qi", it.toBase64Url()) }
+            put("n", modulus.toBase64Url())
+            put("e", publicExponent.toBase64Url())
+            put("d", privateExponent.toBase64UrlBytes())
+            p?.let { put("p", it.toBase64UrlBytes()) }
+            q?.let { put("q", it.toBase64UrlBytes()) }
+            dp?.let { put("dp", it.toBase64UrlBytes()) }
+            dq?.let { put("dq", it.toBase64UrlBytes()) }
+            qInv?.let { put("qi", it.toBase64UrlBytes()) }
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -413,15 +415,24 @@ class RsaPrivateKey(
          */
         fun fromJwk(jwk: JsonObject): RsaPrivateKey {
             require(jwk["kty"]?.jsonPrimitive?.content == "RSA") { "Expected kty=RSA" }
-            val n = jwk["n"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe()
-            val e = jwk["e"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe()
-            val d = jwk["d"]!!.jsonPrimitive.content.fromBase64Url()
-            val p = jwk["p"]?.jsonPrimitive?.content?.fromBase64Url()
-            val q = jwk["q"]?.jsonPrimitive?.content?.fromBase64Url()
-            val dp = jwk["dp"]?.jsonPrimitive?.content?.fromBase64Url()
-            val dq = jwk["dq"]?.jsonPrimitive?.content?.fromBase64Url()
-            val qInv = jwk["qi"]?.jsonPrimitive?.content?.fromBase64Url()
-            return RsaPrivateKey(RsaPublicKey(n, e), d, p, q, dp, dq, qInv)
+            val n = jwk["n"]!!.jsonPrimitive.content.fromBase64Url()
+            val e = jwk["e"]!!.jsonPrimitive.content.fromBase64Url()
+            val d = jwk["d"]!!.jsonPrimitive.content.fromBase64UrlBytes()
+            val p = jwk["p"]?.jsonPrimitive?.content?.fromBase64UrlBytes()
+            val q = jwk["q"]?.jsonPrimitive?.content?.fromBase64UrlBytes()
+            val dp = jwk["dp"]?.jsonPrimitive?.content?.fromBase64UrlBytes()
+            val dq = jwk["dq"]?.jsonPrimitive?.content?.fromBase64UrlBytes()
+            val qInv = jwk["qi"]?.jsonPrimitive?.content?.fromBase64UrlBytes()
+            return try {
+                RsaPrivateKey(RsaPublicKey(n, e), d, p, q, dp, dq, qInv)
+            } finally {
+                d.secureZero()
+                p?.secureZero()
+                q?.secureZero()
+                dp?.secureZero()
+                dq?.secureZero()
+                qInv?.secureZero()
+            }
         }
 
         /**

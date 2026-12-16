@@ -5,6 +5,7 @@ import kotlin.time.Clock
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
@@ -116,7 +117,7 @@ class SimpleRequesterHistory(
                 ?: return null
             return Crypto.digest(
                 algorithm = Algorithm.SHA256,
-                message = canonicalId.encodeToByteArray(),
+                message = canonicalId.encodeToByteString(),
             ).toHex()
         }
 
@@ -162,6 +163,6 @@ class SimpleRequesterHistory(
 
         private suspend fun X509Cert.stableCertIdentifier(): String =
             subjectKeyIdentifier?.toHex()
-                ?: Crypto.digest(Algorithm.SHA256, encoded.toByteArray()).toHex()
+                ?: Crypto.digest(Algorithm.SHA256, encoded).toHex()
     }
 }

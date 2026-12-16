@@ -1,6 +1,8 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.fromHex
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Pure-Kotlin elliptic curve point decompression and on-curve validation for SEC 1 / RFC 9053
@@ -123,7 +125,7 @@ internal object EcPointDecompression {
      * @param yParity `true` if `y` is odd (COSE `-3: true`), `false` if `y` is even (COSE `-3: false`).
      * @throws IllegalArgumentException if `xBytes` is out of range or has no point on [curve].
      */
-    fun decompressY(curve: EcCurve, xBytes: ByteArray, yParity: Boolean): ByteArray {
+    fun decompressY(curve: EcCurve, xBytes: ByteString, yParity: Boolean): ByteString {
         val params = paramsFor(curve)
         require(xBytes.size == params.byteLen) {
             "Expected ${params.byteLen}-byte x coordinate for $curve, got ${xBytes.size}"
@@ -150,13 +152,13 @@ internal object EcPointDecompression {
             subInPlace(negY, y)
             y = negY
         }
-        return toBigEndian(y, params.byteLen)
+        return toBigEndian(y, params.byteLen).wrapAsByteStringUnsafe()
     }
 
     /**
      * Validates that `(xBytes, yBytes)` represents a valid affine point on [curve].
      */
-    fun checkPointOnCurve(curve: EcCurve, xBytes: ByteArray, yBytes: ByteArray) {
+    fun checkPointOnCurve(curve: EcCurve, xBytes: ByteString, yBytes: ByteString) {
         val params = paramsFor(curve)
         require(xBytes.size == params.byteLen && yBytes.size == params.byteLen) {
             "Expected ${params.byteLen}-byte coordinates for $curve, got (${xBytes.size}, ${yBytes.size})"
@@ -182,10 +184,10 @@ internal object EcPointDecompression {
         return addMod(x3PlusAx, params.b, params.p)
     }
 
-    private fun fromBigEndian(bytes: ByteArray, numLimbs: Int): UIntArray {
+    private fun fromBigEndian(bytes: ByteString, numLimbs: Int): UIntArray {
         val limbs = UIntArray(numLimbs)
         var bitPos = 0
-        for (i in bytes.indices.reversed()) {
+        for (i in bytes.size - 1 downTo 0) {
             val b = bytes[i].toInt() and 0xff
             val limbIdx = bitPos ushr 5
             val shift = bitPos and 31

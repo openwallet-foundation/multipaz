@@ -95,7 +95,6 @@ import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Constants
 import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.getUInt16
 import org.multipaz.util.toHex
 import kotlin.coroutines.CoroutineContext
@@ -255,7 +254,7 @@ class MdocNfcV1TranscriptTest {
                     appendCborDiagnosticCommentLocked(messageByteString)
                 }
                 val prefix = if (fromReader) "BLE Reader->Mdoc" else "BLE Mdoc->Reader"
-                sb.appendLine("$prefix: ${messageBytes.toHex()}")
+                sb.appendLine("$prefix: ${messageByteString.toHex()}")
                 lastEntryWasCommandApdu = false
             }
         }
@@ -277,7 +276,7 @@ class MdocNfcV1TranscriptTest {
                     ""
                 }
                 val typeDisplay = if (typeStr.isNotEmpty()) "\"$typeStr\"" else "Empty"
-                sb.append("\n    Type: $typeDisplay (Hex: ${record.type.toByteArray().toHex()})")
+                sb.append("\n    Type: $typeDisplay (Hex: ${record.type.toHex()})")
                 if (record.id.size > 0) {
                     val idStr = try {
                         record.id.decodeToString()
@@ -285,9 +284,9 @@ class MdocNfcV1TranscriptTest {
                         ""
                     }
                     val idDisplay = if (idStr.isNotEmpty()) {
-                        "\"$idStr\" (Hex: ${record.id.toByteArray().toHex()})"
+                        "\"$idStr\" (Hex: ${record.id.toHex()})"
                     } else {
-                        record.id.toByteArray().toHex()
+                        record.id.toHex()
                     }
                     sb.append("\n    ID: $idDisplay")
                 }
@@ -313,7 +312,7 @@ class MdocNfcV1TranscriptTest {
                     sb.append("\n    Record #${i + 1}:")
                     sb.append("\n      TNF: ${r.tnf.name}")
                     val typeStr = try { r.type.decodeToString() } catch (_: Throwable) { "" }
-                    sb.append("\n      Type: \"$typeStr\" (Hex: ${r.type.toByteArray().toHex()})")
+                    sb.append("\n      Type: \"$typeStr\" (Hex: ${r.type.toHex()})")
                     sb.append("\n      Payload Size: ${r.payload.size} bytes")
                     val formatted = formatNdefRecordPayload(
                         record = r,
@@ -331,7 +330,7 @@ class MdocNfcV1TranscriptTest {
                     sb.append("\n    Record #${i + 1}:")
                     sb.append("\n      TNF: ${r.tnf.name}")
                     val typeStr = try { r.type.decodeToString() } catch (_: Throwable) { "" }
-                    sb.append("\n      Type: \"$typeStr\" (Hex: ${r.type.toByteArray().toHex()})")
+                    sb.append("\n      Type: \"$typeStr\" (Hex: ${r.type.toHex()})")
                     sb.append("\n      Payload Size: ${r.payload.size} bytes")
                     val formatted = formatNdefRecordPayload(
                         record = r,
@@ -403,11 +402,11 @@ class MdocNfcV1TranscriptTest {
                     auxiliaryRecords = allRecords,
                 )
                 if (cms.isNotEmpty()) {
-                    return "Carrier Configuration: ${cms.joinToString(", ")}\nPayload Hex: ${record.payload.toByteArray().toHex(byteDivider = " ")}"
+                    return "Carrier Configuration: ${cms.joinToString(", ")}\nPayload Hex: ${record.payload.toHex(byteDivider = " ")}"
                 }
             }
 
-            return "Payload Hex:\n${record.payload.toByteArray().toHex(byteDivider = " ")}"
+            return "Payload Hex:\n${record.payload.toHex(byteDivider = " ")}"
         }
     }
 
@@ -574,7 +573,7 @@ class MdocNfcV1TranscriptTest {
                 comment = commandComment,
                 detailComment = commandDetailComment,
                 cborBytes = commandCborBytes,
-                apduHex = command.encode().toHex(),
+                apduHex = ByteString(command.encode()).toHex(),
             )
 
             val response = when (activeAid) {
@@ -685,7 +684,7 @@ class MdocNfcV1TranscriptTest {
                 comment = responseComment,
                 detailComment = responseDetailComment,
                 cborBytes = responseCborBytes,
-                apduHex = encodedResponse.toHex(),
+                apduHex = ByteString(encodedResponse).toHex(),
             )
             return response
         }
@@ -842,23 +841,23 @@ class MdocNfcV1TranscriptTest {
 
     private fun getAnnexDEDeviceKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_Y.fromHex()),
+        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_Y.fromHex(),
     )
 
     private fun getAnnexDEReaderKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex()),
+        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex(),
     )
 
     private fun getAnnexDStaticDeviceKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()),
+        d = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex(),
     )
 
     private fun getStaticBleCentralClientMethod(): MdocConnectionMethod.Ble.GattCentral =
@@ -909,7 +908,7 @@ class MdocNfcV1TranscriptTest {
                 .build()
         )
 
-        val annexDResponseItem = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
+        val annexDResponseItem = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex())
         val annexDIssuerSigned = annexDResponseItem["documents"].asArray.first()["issuerSigned"]
         val annexDMdlItems = annexDIssuerSigned["nameSpaces"][DrivingLicense.MDL_NAMESPACE].asArray
         val mandatoryItems = annexDMdlItems.filter { taggedItem ->
@@ -2443,7 +2442,7 @@ class MdocNfcV1TranscriptTest {
     @Test
     fun testGoldenStaticHandoverBleDualRole() = runTest {
         val sharedUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
-        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
+        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
         val mdocMethods = listOf(
             MdocConnectionMethod.Ble.GattCentral(uuid = sharedUuid),
             MdocConnectionMethod.Ble.GattPeripheral(uuid = sharedUuid, peripheralAddress = mdocAddress),

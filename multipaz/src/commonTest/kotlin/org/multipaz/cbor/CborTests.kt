@@ -1,6 +1,6 @@
 package org.multipaz.cbor
 
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 import kotlin.time.Instant
 import kotlinx.io.bytestring.ByteString
@@ -612,10 +612,10 @@ class CborTests {
         )
     }
 
-    private fun encodeBstrLength(length: ULong): ByteArray {
+    private fun encodeBstrLength(length: ULong): ByteString {
         val b = ByteStringBuilder()
         Cbor.encodeLength(b, MajorType.BYTE_STRING, length)
-        return b.toByteString().toByteArray()
+        return b.toByteString()
     }
 
     // This checks we are using the fewest possible bytes for encoding lengths. This is required for
@@ -749,7 +749,7 @@ class CborTests {
     @Test
     fun diagnosticsVectors() {
         for (testVector in diagnosticsTestVectors) {
-            val encodedCbor = testVector.hexEncoding.fromHexByteString()
+            val encodedCbor = testVector.hexEncoding.fromHex()
             assertEquals(testVector.expectedDiagnostics, Cbor.toDiagnostics(encodedCbor))
         }
     }
@@ -819,7 +819,7 @@ class CborTests {
             return
         }
         for (hexEncodedData in nonWellformedExamples) {
-            val data = hexEncodedData.replace(" ", "").fromHexByteString()
+            val data = hexEncodedData.replace(" ", "").fromHex()
             assertFailsWith(IllegalArgumentException::class) {
                 Cbor.decode(data)
             }
@@ -1589,7 +1589,7 @@ class CborTests {
         )
         for (hex in truncated64BitPayloads) {
             assertFailsWith<IllegalArgumentException> {
-                Cbor.decode(hex.replace(" ", "").fromHexByteString())
+                Cbor.decode(hex.replace(" ", "").fromHex())
             }
         }
 
@@ -1609,7 +1609,7 @@ class CborTests {
         )
         for (hex in oversizedLengths) {
             assertFailsWith<IllegalArgumentException> {
-                Cbor.decode(hex.replace(" ", "").fromHexByteString())
+                Cbor.decode(hex.replace(" ", "").fromHex())
             }
         }
 

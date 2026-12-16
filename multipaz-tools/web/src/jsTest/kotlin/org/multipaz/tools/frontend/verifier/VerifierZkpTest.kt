@@ -157,7 +157,7 @@ class VerifierZkpTest {
         val encodedIssuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedEncodedMso.toByteArray(),
+                message = taggedEncodedMso,
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()

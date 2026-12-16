@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -607,7 +608,7 @@ class OpenID4VPClaimSetsTest {
         ).jsonObject
 
         val sourceWithConsent = createSource(harness)
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
         val request = OpenID4VP.generateRequest(
             origin = ORIGIN,
             nonce = nonce,
@@ -634,14 +635,14 @@ class OpenID4VPClaimSetsTest {
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
         val handoverInfoDigest = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(buildCborArray { add(ORIGIN); add(nonce); add(Simple.NULL) }).toByteArray()
+            Cbor.encode(buildCborArray { add(ORIGIN); add(nonce); add(Simple.NULL) })
         )
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            addCborArray { add("OpenID4VPDCAPIHandover"); add(ByteString(handoverInfoDigest)) }
+            addCborArray { add("OpenID4VPDCAPIHandover"); add(handoverInfoDigest) }
         }
-        val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+        val dr = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
         dr.verifySingleDoc(sessionTranscript, transactionData = emptyList())
         val returnedElements = dr.documents.single().issuerNamespaces.data[DrivingLicense.MDL_NAMESPACE]!!.keys
         assertEquals(setOf("age_over_18"), returnedElements)
@@ -748,7 +749,7 @@ class OpenID4VPClaimSetsTest {
             """.trimIndent()
         ).jsonObject
 
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
         val request1 = OpenID4VP.generateRequest(
             origin = ORIGIN,
             nonce = nonce,
@@ -774,7 +775,7 @@ class OpenID4VPClaimSetsTest {
         assertEquals(listOf(1), seenProofElementCounts)
         val drBytes1 = response1.vpToken["vp_token"]!!.jsonObject["mdl_zk"]!!
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val dr1 = DeviceResponse.fromDataItem(Cbor.decode(ByteString(drBytes1)))
+        val dr1 = DeviceResponse.fromDataItem(Cbor.decode(drBytes1))
         val zkDoc1 = dr1.zkDocuments.single()
         assertEquals("mock_1_attr", zkDoc1.documentData.zkSystemSpecId)
         assertEquals(setOf("age_over_18"), zkDoc1.documentData.issuerSigned[DrivingLicense.MDL_NAMESPACE]!!.keys)
@@ -826,7 +827,7 @@ class OpenID4VPClaimSetsTest {
         assertEquals(listOf(1), seenProofElementCounts)
         val drBytes2 = response2.vpToken["vp_token"]!!.jsonObject["mdl_zk"]!!
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val zkDoc2 = DeviceResponse.fromDataItem(Cbor.decode(ByteString(drBytes2))).zkDocuments.single()
+        val zkDoc2 = DeviceResponse.fromDataItem(Cbor.decode(drBytes2)).zkDocuments.single()
         assertEquals("mock_1_attr", zkDoc2.documentData.zkSystemSpecId)
         assertEquals(setOf("age_over_18"), zkDoc2.documentData.issuerSigned[DrivingLicense.MDL_NAMESPACE]!!.keys)
 
@@ -929,7 +930,7 @@ class OpenID4VPClaimSetsTest {
             """.trimIndent()
         ).jsonObject
 
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
         val request = OpenID4VP.generateRequest(
             origin = ORIGIN,
             nonce = nonce,
@@ -957,14 +958,14 @@ class OpenID4VPClaimSetsTest {
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
         val handoverInfoDigest = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(buildCborArray { add(ORIGIN); add(nonce); add(Simple.NULL) }).toByteArray()
+            Cbor.encode(buildCborArray { add(ORIGIN); add(nonce); add(Simple.NULL) })
         )
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            addCborArray { add("OpenID4VPDCAPIHandover"); add(ByteString(handoverInfoDigest)) }
+            addCborArray { add("OpenID4VPDCAPIHandover"); add(handoverInfoDigest) }
         }
-        val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+        val dr = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
         dr.verifySingleDoc(sessionTranscript, transactionData = emptyList())
         val doc = dr.documents.single()
         assertEquals(setOf("age_over_18"), doc.issuerNamespaces.data[DrivingLicense.MDL_NAMESPACE]!!.keys)
@@ -1134,7 +1135,7 @@ class OpenID4VPClaimSetsTest {
             onDocumentsInFocus = {},
         )
         drPreferred.verify(sessionTranscript)
-        val preferredCompact = drPreferred.otherDocuments.single().data.toByteArray().zlibInflate().decodeToString()
+        val preferredCompact = drPreferred.otherDocuments.single().data.zlibInflate().decodeToString()
         assertEquals(
             listOf("age_over_18"),
             decodeRawDisclosures(preferredCompact).map { it[1].jsonPrimitive.content }
@@ -1156,7 +1157,7 @@ class OpenID4VPClaimSetsTest {
             onDocumentsInFocus = {},
         )
         drFallback.verify(sessionTranscript)
-        val fallbackCompact = drFallback.otherDocuments.single().data.toByteArray().zlibInflate().decodeToString()
+        val fallbackCompact = drFallback.otherDocuments.single().data.zlibInflate().decodeToString()
         assertEquals(
             setOf("given_name", "family_name", "birthdate"),
             decodeRawDisclosures(fallbackCompact).map { it[1].jsonPrimitive.content }.toSet()

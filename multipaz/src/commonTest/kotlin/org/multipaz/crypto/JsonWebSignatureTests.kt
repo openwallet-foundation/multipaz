@@ -1,6 +1,8 @@
 package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlin.time.Clock
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -334,16 +336,16 @@ class JsonWebSignatureTests {
         )
 
         val parts = jws.split(".")
-        fun withSignature(sig: ByteArray): String = "${parts[0]}.${parts[1]}.${sig.toBase64Url()}"
+        fun withSignature(sig: ByteString): String = "${parts[0]}.${parts[1]}.${sig.toBase64Url()}"
 
         // Bit-flip negative control
-        val bitFlippedSig = parts[2].fromBase64Url().also { it[0] = it[0] xor 0x01 }
+        val bitFlippedSig = parts[2].fromBase64Url().toByteArray().also { it[0] = it[0] xor 0x01 }
         assertFailsWith<SignatureVerificationException> {
-            JsonWebSignature.verify(withSignature(bitFlippedSig), privateKey.publicKey)
+            JsonWebSignature.verify(withSignature(ByteString(bitFlippedSig)), privateKey.publicKey)
         }
         val jwtEx = assertFailsWith<IllegalArgumentException> {
             validateJwt(
-                jwt = withSignature(bitFlippedSig),
+                jwt = withSignature(ByteString(bitFlippedSig)),
                 jwtName = "test jwt",
                 publicKey = privateKey.publicKey,
                 atTime = now,
@@ -352,12 +354,12 @@ class JsonWebSignatureTests {
         assertEquals(SignatureVerificationException::class, jwtEx.cause!!::class)
 
         // Malformed signature lengths (0, 1, 63, 65) must be rejected with IllegalArgumentException
-        val validSig = parts[2].fromBase64Url()
+        val validSig = parts[2].fromBase64Url().toByteArray()
         for (badSig in listOf(
-            ByteArray(0),
-            ByteArray(1),
-            validSig.copyOf(63),
-            validSig + byteArrayOf(0),
+            ByteString(),
+            ByteString(ByteArray(1)),
+            ByteString(validSig.copyOf(63)),
+            ByteString(validSig + byteArrayOf(0)),
         )) {
             assertFailsWith<IllegalArgumentException> {
                 JsonWebSignature.verify(withSignature(badSig), privateKey.publicKey)
@@ -378,7 +380,7 @@ class JsonWebSignatureTests {
             val badHeaderB64 = buildJsonObject {
                 put("alg", badAlg)
                 put("typ", "JWT")
-            }.toString().encodeToByteArray().toBase64Url()
+            }.toString().encodeToByteString().toBase64Url()
             val badAlgJws = "$badHeaderB64.${parts[1]}.${parts[2]}"
             assertFailsWith<IllegalArgumentException> {
                 JsonWebSignature.verify(badAlgJws, privateKey.publicKey)

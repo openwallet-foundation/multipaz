@@ -51,15 +51,18 @@ internal object Pbkdf2 {
                     this[salt.size + 3] = i.toByte()
                 }
 
-                var u = Crypto.mac(prfAlgorithm, passwordKey, saltAndIndex)
+                var u = Crypto.macBytes(prfAlgorithm, passwordKey, saltAndIndex)
                 val f = u.copyOf()
 
                 for (j in 2..iterationCount) {
-                    u = Crypto.mac(prfAlgorithm, passwordKey, u)
+                    val nextU = Crypto.macBytes(prfAlgorithm, passwordKey, u)
+                    u.secureZero()
+                    u = nextU
                     for (k in f.indices) {
                         f[k] = (f[k].toInt() xor u[k].toInt()).toByte()
                     }
                 }
+                u.secureZero()
 
                 val bytesToCopy = minOf(hLen, keyLength - outOffset)
                 f.copyInto(derivedKey, outOffset, 0, bytesToCopy)

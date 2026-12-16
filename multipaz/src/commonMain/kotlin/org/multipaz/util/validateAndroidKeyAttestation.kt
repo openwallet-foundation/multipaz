@@ -139,7 +139,7 @@ internal suspend fun validateAndroidKeyAttestationCommon(
     }
 
     // Challenge must match...
-    val attestationChallenge = ByteString(parser.attestationChallenge)
+    val attestationChallenge = parser.attestationChallenge
     check(challenge == null || challenge == attestationChallenge) {
         "Challenge didn't match what was expected"
     }
@@ -162,7 +162,7 @@ internal suspend fun validateAndroidKeyAttestationCommon(
         }
         for (digest in parser.applicationSignatureDigests) {
             check (requireAppSignatureCertificateDigests.contains(digest))
-            { "Signing certificate '${digest.toByteArray().toHex(byteDivider = ":")}' is not trusted" }
+            { "Signing certificate '${digest.toHex(byteDivider = ":")}' is not trusted" }
         }
     }
 
@@ -182,7 +182,7 @@ internal suspend fun validateAndroidKeyAttestationCommon(
                 "signing certificates digests")
     for (n in 0..<parser.applicationSignatureDigests.size) {
         Logger.d(TAG,
-            "Digest $n: ${parser.applicationSignatureDigests[n].toByteArray().toBase64Url()}")
+            "Digest $n: ${parser.applicationSignatureDigests[n].toBase64Url()}")
     }
 
     return attestationChallenge

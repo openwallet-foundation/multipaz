@@ -32,6 +32,7 @@ import org.multipaz.util.UUID
 import org.multipaz.util.fromJavaUuid
 import org.multipaz.util.toHex
 import org.multipaz.util.toJavaUuid
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -638,7 +639,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             Logger.d(
                 TAG,
                 "onCharacteristicWriteRequest: ${device.address} $requestId $offset " +
-                        "${characteristic.uuid} ${bytes.toHex()}"
+                        "${characteristic.uuid} ${bytes.wrapAsByteStringUnsafe().toHex()}"
             )
             val srv = server ?: return
             if (srv !== gattServer) return
@@ -665,7 +666,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
                 Logger.d(
                     TAG,
                     "onDescriptorWriteRequest: ${device.address} ${descriptor.characteristic.uuid} " +
-                            "$offset ${bytes.toHex()}"
+                            "$offset ${bytes.wrapAsByteStringUnsafe().toHex()}"
                 )
             }
             val srv = server ?: return

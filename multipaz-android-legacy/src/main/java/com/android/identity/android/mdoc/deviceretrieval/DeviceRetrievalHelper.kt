@@ -223,7 +223,7 @@ class DeviceRetrievalHelper internal constructor(
                             Cbor.encode(Tagged(24, Bstr(ByteString(_deviceEngagement!!))))
                         )
                         val messageData = Cbor.encode(builder.end().build()).toByteArray()
-                        Logger.dCbor(TAG, "MessageData for reverse engagement to send", messageData)
+                        Logger.dCbor(TAG, "MessageData for reverse engagement to send", ByteString(messageData))
                         currentTransport.sendMessage(messageData)
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -410,7 +410,7 @@ class DeviceRetrievalHelper internal constructor(
             return
         }
         val currentTransport = transport ?: return
-        Logger.dCbor(TAG, "SessionData received", data)
+        Logger.dCbor(TAG, "SessionData received", ByteString(data))
         val isNewSession = (sessionEncryption == null)
         val setupError = ensureSessionEncryption(data)
         if (setupError != null) {
@@ -456,7 +456,7 @@ class DeviceRetrievalHelper internal constructor(
         // currently does not define other kinds of messages).
         //
         if (decryptedMessage.first != null) {
-            Logger.dCbor(TAG, "DeviceRequest received", decryptedMessage.first!!)
+            Logger.dCbor(TAG, "DeviceRequest received", ByteString(decryptedMessage.first!!))
             reportDeviceRequest(decryptedMessage.first!!)
         } else {
             // No data, so status must be set.
@@ -505,10 +505,10 @@ class DeviceRetrievalHelper internal constructor(
         } else {
             if (status != null) {
                 Logger.dCbor(TAG, "sendDeviceResponse: status is $status and data is",
-                    deviceResponseBytes)
+                    ByteString(deviceResponseBytes))
             } else {
                 Logger.dCbor(TAG, "sendDeviceResponse: status is unset and data is",
-                    deviceResponseBytes)
+                    ByteString(deviceResponseBytes))
             }
             sessionEncryption!!.encryptMessage(deviceResponseBytes, status)
         }

@@ -22,7 +22,6 @@ import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import org.w3c.dom.CanvasRenderingContext2D
@@ -49,7 +48,7 @@ class QrScannerUtilTest {
             addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = uuid1))
         }
         val encodedV10 = Cbor.encode(deV10.toDataItem(MdocEngagementType.DEVICE_QR))
-        val parsedUri = parseDeviceEngagementQrInput("  mdoc:${encodedV10.toByteArray().toBase64Url()} \n ")
+        val parsedUri = parseDeviceEngagementQrInput("  mdoc:${encodedV10.toBase64Url()} \n ")
         assertEquals("1.0", parsedUri.deviceEngagement.version)
         assertEquals(EcCurve.P256, parsedUri.deviceEngagement.eDeviceKey.curve)
         assertEquals(encodedV10, parsedUri.encodedDeviceEngagement)
@@ -59,7 +58,7 @@ class QrScannerUtilTest {
         // v1.1 dual-role P-384 DeviceEngagement in raw hex (GattCentral + DirectL2capPeripheral + GattPeripheral)
         val uuid2 = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
         val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
-        val addr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
+        val addr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
         val eDeviceKeyP384 = Crypto.createEcPrivateKey(EcCurve.P384)
         val deV11 = buildDeviceEngagement(
             eDeviceKey = eDeviceKeyP384.publicKey,
@@ -119,7 +118,7 @@ class QrScannerUtilTest {
             addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = centralUuid))
         }
         val encodedCentralOnly = Cbor.encode(deCentralOnly.toDataItem(MdocEngagementType.DEVICE_QR))
-        val parsedUnsupported = parseDeviceEngagementQrInput("mdoc:${encodedCentralOnly.toByteArray().toBase64Url()}")
+        val parsedUnsupported = parseDeviceEngagementQrInput("mdoc:${encodedCentralOnly.toBase64Url()}")
         assertNull(parsedUnsupported.gattPeripheral)
         val reason = parsedUnsupported.unsupportedReason
         assertNotNull(reason)
@@ -135,7 +134,7 @@ class QrScannerUtilTest {
             addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = serviceUuid))
         }
         val encodedDe = Cbor.encode(de.toDataItem(MdocEngagementType.DEVICE_QR))
-        val uri = "mdoc:${encodedDe.toByteArray().toBase64Url()}"
+        val uri = "mdoc:${encodedDe.toBase64Url()}"
 
         val qr = QrMatrix.encodeByteMode(uri)
         val scale = 4
@@ -304,20 +303,20 @@ class QrScannerUtilTest {
             addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = serviceUuid))
         }
         val x25519Encoded = Cbor.encode(x25519De.toDataItem(MdocEngagementType.DEVICE_QR))
-        val parsedX25519 = parseDeviceEngagementQrInput("mdoc:${x25519Encoded.toByteArray().toBase64Url()}")
+        val parsedX25519 = parseDeviceEngagementQrInput("mdoc:${x25519Encoded.toBase64Url()}")
         assertEquals(EcCurve.X25519, parsedX25519.deviceEngagement.eDeviceKey.curve)
         assertNull(parsedX25519.unsupportedReason)
 
         val brainpoolPub = EcPublicKeyDoubleCoordinate(
             curve = EcCurve.BRAINPOOLP256R1,
-            x = "8bd2aeb9cb7e57cb2c4b482ffc81b7afb9de27e1e3bd23c23a4453bd9ace3262".fromHexByteString(),
-            y = "547ef835c3dac4fd97f8461a14611dc9c27745132ded8e545c1d54c72f046997".fromHexByteString(),
+            x = "8bd2aeb9cb7e57cb2c4b482ffc81b7afb9de27e1e3bd23c23a4453bd9ace3262".fromHex(),
+            y = "547ef835c3dac4fd97f8461a14611dc9c27745132ded8e545c1d54c72f046997".fromHex(),
         )
         val brainpoolDe = buildDeviceEngagement(eDeviceKey = brainpoolPub) {
             addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = serviceUuid))
         }
         val brainpoolEncoded = Cbor.encode(brainpoolDe.toDataItem(MdocEngagementType.DEVICE_QR))
-        val parsedBrainpool = parseDeviceEngagementQrInput("mdoc:${brainpoolEncoded.toByteArray().toBase64Url()}")
+        val parsedBrainpool = parseDeviceEngagementQrInput("mdoc:${brainpoolEncoded.toBase64Url()}")
         assertEquals(EcCurve.BRAINPOOLP256R1, parsedBrainpool.deviceEngagement.eDeviceKey.curve)
         val reason = parsedBrainpool.unsupportedReason
         assertNotNull(reason)

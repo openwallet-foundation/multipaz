@@ -1048,7 +1048,7 @@ object TestAppUtils {
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     dsKey,
-                    taggedEncodedMso.toByteArray(),
+                    taggedEncodedMso,
                     true,
                     protectedHeaders,
                     unprotectedHeaders
@@ -1164,7 +1164,7 @@ object TestAppUtils {
                 val encodedIssuerAuth = Cbor.encode(
                     Cose.coseSign1Sign(
                         spec.signingKey,
-                        taggedEncodedMso.toByteArray(),
+                        taggedEncodedMso,
                         true,
                         protectedHeaders,
                         unprotectedHeaders
@@ -1318,7 +1318,7 @@ object TestAppUtils {
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     dsKey,
-                    taggedEncodedMso.toByteArray(),
+                    taggedEncodedMso,
                     true,
                     protectedHeaders,
                     unprotectedHeaders

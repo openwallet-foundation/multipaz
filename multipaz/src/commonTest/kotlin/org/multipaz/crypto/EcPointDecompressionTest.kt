@@ -9,7 +9,7 @@ import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.testUtilSetupCryptoProvider
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,8 +71,8 @@ class EcPointDecompressionTest {
         )
 
         for (v in vectors) {
-            val gx = v.gxHex.fromHexByteString()
-            val gy = v.gyHex.fromHexByteString()
+            val gx = v.gxHex.fromHex()
+            val gy = v.gyHex.fromHex()
             val gyOdd = (gy[gy.size - 1].toInt() and 1) == 1
 
             val compressedSameParity = CoseKey(

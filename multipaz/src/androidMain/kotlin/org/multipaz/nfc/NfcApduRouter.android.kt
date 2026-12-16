@@ -6,6 +6,7 @@ import android.os.Looper
 import kotlinx.coroutines.CancellationException
 import org.multipaz.context.initializeApplication
 import org.multipaz.util.Logger
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.concurrent.Volatile
 
 private const val TAG = "NfcApduRouterBase"
@@ -60,7 +61,7 @@ actual abstract class NfcApduRouterBase private constructor(
     final override fun processCommandApdu(encodedCommandApdu: ByteArray?, extras: Bundle?): ByteArray? {
         if (encodedCommandApdu == null) return null
         activeSessionIsPlatformHostApdu = true
-        Logger.dHex(TAG, "Handling Command APDU", encodedCommandApdu)
+        Logger.dHex(TAG, "Handling Command APDU", encodedCommandApdu.wrapAsByteStringUnsafe())
         // With Extended APDUs it's possible we get a partial APDU so gracefully handle if decoding
         // fails. Simply log and discard, we'll likely get hit with an onDeactivated call soon anyway.
         val commandApdu = try {

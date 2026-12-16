@@ -16,7 +16,8 @@
 package org.multipaz.util
 
 import kotlinx.coroutines.CancellationException
-import org.multipaz.util.wrapAsByteStringUnsafe
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
@@ -226,26 +227,30 @@ object Logger {
         printLine(Level.ERROR, tag, msg, throwable)
     }
 
-    private fun hex(level: Level, tag: String, message: String, data: ByteArray) {
+    private fun hex(level: Level, tag: String, message: String, data: ByteString) {
         val sb = "$message: ${data.size} bytes of data: " + data.toHex()
         printLine(level, tag, sb, null)
     }
 
-    fun dHex(tag: String, message: String, data: ByteArray) {
+    /** Logs [data] as hex at DEBUG level. */
+    fun dHex(tag: String, message: String, data: ByteString) {
         if (isDebugEnabled) {
             hex(Level.DEBUG, tag, message, data)
         }
     }
 
-    fun iHex(tag: String, message: String, data: ByteArray) {
+    /** Logs [data] as hex at INFO level. */
+    fun iHex(tag: String, message: String, data: ByteString) {
         hex(Level.INFO, tag, message, data)
     }
 
-    fun wHex(tag: String, message: String, data: ByteArray) {
+    /** Logs [data] as hex at WARNING level. */
+    fun wHex(tag: String, message: String, data: ByteString) {
         hex(Level.WARNING, tag, message, data)
     }
 
-    fun eHex(tag: String, message: String, data: ByteArray) {
+    /** Logs [data] as hex at ERROR level. */
+    fun eHex(tag: String, message: String, data: ByteString) {
         hex(Level.ERROR, tag, message, data)
     }
 
@@ -253,10 +258,10 @@ object Logger {
         level: Level,
         tag: String,
         message: String,
-        encodedCbor: ByteArray? = null,
+        encodedCbor: ByteString? = null,
         dataItem: DataItem? = null
     ) {
-        val bytes = encodedCbor?.wrapAsByteStringUnsafe() ?: Cbor.encode(dataItem!!)
+        val bytes = encodedCbor ?: Cbor.encode(dataItem!!)
         try {
             val cdnString = if (dataItem != null) {
                 Cdn.encode(dataItem, CdnGeneratorOptions.Pretty)
@@ -288,21 +293,25 @@ object Logger {
         }
     }
 
-    fun dCbor(tag: String, message: String, encodedCbor: ByteArray) {
+    /** Logs [encodedCbor] as hex and diagnostic notation at DEBUG level. */
+    fun dCbor(tag: String, message: String, encodedCbor: ByteString) {
         if (isDebugEnabled) {
             cbor(Level.DEBUG, tag, message, encodedCbor = encodedCbor)
         }
     }
 
-    fun iCbor(tag: String, message: String, encodedCbor: ByteArray) {
+    /** Logs [encodedCbor] as hex and diagnostic notation at INFO level. */
+    fun iCbor(tag: String, message: String, encodedCbor: ByteString) {
         cbor(Level.INFO, tag, message, encodedCbor = encodedCbor)
     }
 
-    fun wCbor(tag: String, message: String, encodedCbor: ByteArray) {
+    /** Logs [encodedCbor] as hex and diagnostic notation at WARNING level. */
+    fun wCbor(tag: String, message: String, encodedCbor: ByteString) {
         cbor(Level.WARNING, tag, message, encodedCbor = encodedCbor)
     }
 
-    fun eCbor(tag: String, message: String, encodedCbor: ByteArray) {
+    /** Logs [encodedCbor] as hex and diagnostic notation at ERROR level. */
+    fun eCbor(tag: String, message: String, encodedCbor: ByteString) {
         cbor(Level.ERROR, tag, message, encodedCbor = encodedCbor)
     }
 

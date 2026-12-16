@@ -81,18 +81,18 @@ fun CredentialViewerScreen(
                     "Valid Until",
                     formattedDateTime(credentialInfo.credential.validUntil)
                 )
-                val issuerProvidedDataBytes = credentialInfo.credential.issuerProvidedData.toByteArray()
+                val issuerProvidedData = credentialInfo.credential.issuerProvidedData
                 KeyValuePairText(
                     keyText = "Issuer provided data",
                     valueText = buildAnnotatedString {
                         withStyle(style = SpanStyle(color = MaterialTheme.colorScheme.secondary)) {
-                            append("${issuerProvidedDataBytes.size} bytes. Click to copy")
+                            append("${issuerProvidedData.size} bytes. Click to copy")
                         }
                     },
                     modifier = Modifier.clickable {
-                        val hexString = issuerProvidedDataBytes.toHex()
+                        val hexString = issuerProvidedData.toHex()
                         clipboardManager.setText(AnnotatedString(hexString))
-                        Logger.iHex(TAG, "Issuer-provided data", issuerProvidedDataBytes)
+                        Logger.iHex(TAG, "Issuer-provided data", issuerProvidedData)
                         showToast("Copied issuer-provided data to clipboard")
                     }
                 )
@@ -113,7 +113,7 @@ fun CredentialViewerScreen(
                             modifier = Modifier.clickable {
                                 val hexString = msoBytes.toHex()
                                 clipboardManager.setText(AnnotatedString(hexString))
-                                Logger.iHex(TAG, "MSO", msoBytes.toByteArray())
+                                Logger.iHex(TAG, "MSO", msoBytes)
                                 showToast("Copied MSO to clipboard")
                             }
                         )
@@ -152,7 +152,7 @@ fun CredentialViewerScreen(
                                             CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)
                                         ]!!.asX509CertChain
                                     onViewCertificateChain(
-                                        Cbor.encode(certChain.toDataItem()).toByteArray().toBase64Url()
+                                        Cbor.encode(certChain.toDataItem()).toBase64Url()
                                     )
                                 }
                             }
@@ -255,7 +255,7 @@ fun CredentialViewerScreen(
                             val attestation = (credentialInfo.credential as SecureAreaBoundCredential).getAttestation()
                             if (attestation.certChain != null) {
                                 onViewCertificateChain(
-                                    Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url()
+                                    Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url()
                                 )
                             } else {
                                 showToast("No attestation for Device Key")

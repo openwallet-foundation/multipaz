@@ -301,7 +301,7 @@ fun parseDeviceEngagementQrInput(rawInput: String): ParsedDeviceQrEngagement {
         )
     }
 
-    val encodedBytes: ByteArray = if (lower.startsWith(DeviceEngagement.QR_URI_PREFIX)) {
+    val encodedByteString: ByteString = if (lower.startsWith(DeviceEngagement.QR_URI_PREFIX)) {
         val payload = trimmed.substring(DeviceEngagement.QR_URI_PREFIX.length).replace(WHITESPACE_REGEX, "")
         require(payload.isNotEmpty()) {
             "Device QR 'mdoc:' URI is missing its base64url DeviceEngagement payload."
@@ -325,7 +325,6 @@ fun parseDeviceEngagementQrInput(rawInput: String): ParsedDeviceQrEngagement {
         }
     }
 
-    val encodedByteString = ByteString(encodedBytes)
     val deviceEngagementItem = try {
         Cbor.decode(encodedByteString)
     } catch (e: Throwable) {
@@ -366,9 +365,9 @@ fun parseDeviceEngagementQrInput(rawInput: String): ParsedDeviceQrEngagement {
     val unsupportedReason = unsupportedReasons.takeIf { it.isNotEmpty() }?.joinToString(" ")
 
     return ParsedDeviceQrEngagement(
-        qrUri = "${DeviceEngagement.QR_URI_PREFIX}${encodedBytes.toBase64Url()}",
+        qrUri = "${DeviceEngagement.QR_URI_PREFIX}${encodedByteString.toBase64Url()}",
         encodedDeviceEngagement = encodedByteString,
-        deviceEngagementHex = encodedBytes.toHex(),
+        deviceEngagementHex = encodedByteString.toHex(),
         deviceEngagementItem = deviceEngagementItem,
         deviceEngagement = deviceEngagement,
         gattPeripheral = gattPeripheral,

@@ -12,6 +12,7 @@ import org.multipaz.storage.base.BaseStorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.storage.base.SqlStatementMaker
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Crypto
@@ -101,7 +102,7 @@ internal class AndroidStorageTable(
             var newKey: String
             var done = false
             do {
-                newKey = key ?: Crypto.secureRandom.nextBytes(storage.keySize).toBase64Url()
+                newKey = key ?: Crypto.secureRandom.nextBytes(storage.keySize).wrapAsByteStringUnsafe().toBase64Url()
                 val values = ContentValues().apply {
                     put("id", newKey)
                     if (spec.supportPartitions) {

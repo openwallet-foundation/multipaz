@@ -16,7 +16,9 @@ import kotlinx.cinterop.usePinned
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.isEmpty
 import kotlinx.io.bytestring.toNSData
+import org.multipaz.util.wrapAsByteStringUnsafe
 import platform.Foundation.NSData
 import platform.Foundation.NSUUID
 import platform.Security.SecRandomCopyBytes
@@ -69,7 +71,7 @@ actual object Crypto {
 
     actual val secureRandom: Random = IosSecureRandom()
 
-    actual suspend fun digest(
+    internal actual suspend fun digestBytes(
         algorithm: Algorithm,
         message: ByteArray
     ): ByteArray {
@@ -88,7 +90,12 @@ actual object Crypto {
         }
     }
 
-    actual suspend fun mac(
+    actual suspend fun digest(
+        algorithm: Algorithm,
+        message: ByteString
+    ): ByteString = cryptoDigest(algorithm, message)
+
+    internal actual suspend fun macBytes(
         algorithm: Algorithm,
         key: SecretKey,
         message: ByteArray
@@ -103,7 +110,13 @@ actual object Crypto {
         }
     }
 
-    actual suspend fun encrypt(
+    actual suspend fun mac(
+        algorithm: Algorithm,
+        key: SecretKey,
+        message: ByteString
+    ): ByteString = cryptoMac(algorithm, key, message)
+
+    internal actual suspend fun encryptBytes(
         algorithm: Algorithm,
         key: SecretKey,
         nonce: ByteArray,
@@ -141,7 +154,15 @@ actual object Crypto {
         }
     }
 
-    actual suspend fun decrypt(
+    actual suspend fun encrypt(
+        algorithm: Algorithm,
+        key: SecretKey,
+        nonce: ByteString,
+        messagePlaintext: ByteString,
+        aad: ByteString?
+    ): ByteString = cryptoEncrypt(algorithm, key, nonce, messagePlaintext, aad)
+
+    internal actual suspend fun decryptBytes(
         algorithm: Algorithm,
         key: SecretKey,
         nonce: ByteArray,
@@ -193,9 +214,17 @@ actual object Crypto {
         }
     }
 
+    actual suspend fun decrypt(
+        algorithm: Algorithm,
+        key: SecretKey,
+        nonce: ByteString,
+        messageCiphertext: ByteString,
+        aad: ByteString?
+    ): ByteString = cryptoDecrypt(algorithm, key, nonce, messageCiphertext, aad)
+
     actual suspend fun checkSignature(
         publicKey: EcPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: EcSignature
     ) {
@@ -229,7 +258,7 @@ actual object Crypto {
 
     actual suspend fun checkSignature(
         publicKey: RsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: RsaSignature
     ) {
@@ -255,19 +284,19 @@ actual object Crypto {
 
     actual suspend fun checkSignature(
         publicKey: MlDsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: MlDsaSignature
     ) {
-        checkSignature(publicKey, message, algorithm, signature, byteArrayOf())
+        checkSignature(publicKey, message, algorithm, signature, ByteString())
     }
 
     actual suspend fun checkSignature(
         publicKey: MlDsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: MlDsaSignature,
-        context: ByteArray
+        context: ByteString
     ) {
         require(algorithm == publicKey.algorithm) {
             "Signature algorithm $algorithm doesn't match key algorithm ${publicKey.algorithm}"
@@ -283,14 +312,14 @@ actual object Crypto {
         val verified = if (context.isEmpty()) {
             SwiftBridge.mldsaVerifySignature(
                 algName,
-                publicKey.encoded.toByteArray().toNSData(),
+                publicKey.encoded.toNSData(),
                 message.toNSData(),
                 signature.signature.toNSData()
             )
         } else {
             SwiftBridge.mldsaVerifySignatureWithContext(
                 algName,
-                publicKey.encoded.toByteArray().toNSData(),
+                publicKey.encoded.toNSData(),
                 message.toNSData(),
                 signature.signature.toNSData(),
                 context.toNSData()
@@ -303,7 +332,7 @@ actual object Crypto {
 
     actual suspend fun checkSignature(
         publicKey: HybridPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: HybridSignature
     ) {
@@ -333,7 +362,7 @@ actual object Crypto {
         }
         val privKeyBytes = (ret[0] as NSData).toByteArray()
         val pubKeyBytes = (ret[1] as NSData).toByteArray()
-        val pubKey = RsaPublicKey.fromPkcs1(pubKeyBytes)
+        val pubKey = RsaPublicKey.fromPkcs1(pubKeyBytes.wrapAsByteStringUnsafe())
         return RsaPrivateKey.fromPkcs1(privKeyBytes, pubKey)
     }
 
@@ -396,7 +425,7 @@ actual object Crypto {
     actual suspend fun sign(
         key: EcPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): EcSignature {
         if (key.curve == EcCurve.X25519 || key.curve == EcCurve.X448) {
             throw IllegalStateException("Key with curve ${key.curve} does not support signing")
@@ -426,7 +455,7 @@ actual object Crypto {
     actual suspend fun sign(
         key: RsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): RsaSignature {
         val algName = when (signatureAlgorithm.joseAlgorithmIdentifier) {
             "RS256" -> "RS256"
@@ -448,16 +477,16 @@ actual object Crypto {
     actual suspend fun sign(
         key: MlDsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): MlDsaSignature {
-        return sign(key, signatureAlgorithm, message, byteArrayOf())
+        return sign(key, signatureAlgorithm, message, ByteString())
     }
 
     actual suspend fun sign(
         key: MlDsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray,
-        context: ByteArray
+        message: ByteString,
+        context: ByteString
     ): MlDsaSignature {
         require(signatureAlgorithm == key.algorithm) {
             "Signature algorithm $signatureAlgorithm doesn't match key algorithm ${key.algorithm}"
@@ -473,15 +502,15 @@ actual object Crypto {
         val sig = if (context.isEmpty()) {
             SwiftBridge.mldsaSign(
                 algName,
-                key.encoded.toByteArray().toNSData(),
-                key.publicKey.encoded.toByteArray().toNSData(),
+                key.encodedKeyMaterial.toNSData(),
+                key.publicKey.encoded.toNSData(),
                 message.toNSData()
             )
         } else {
             SwiftBridge.mldsaSignWithContext(
                 algName,
-                key.encoded.toByteArray().toNSData(),
-                key.publicKey.encoded.toByteArray().toNSData(),
+                key.encodedKeyMaterial.toNSData(),
+                key.publicKey.encoded.toNSData(),
                 message.toNSData(),
                 context.toNSData()
             )
@@ -492,7 +521,7 @@ actual object Crypto {
     actual suspend fun sign(
         key: HybridPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): HybridSignature {
         return HybridSigning.sign(key, signatureAlgorithm, message)
     }
@@ -507,7 +536,7 @@ actual object Crypto {
         }
         val ret = SwiftBridge.mlkemEncapsulate(
             algName,
-            recipientPublicKey.encoded.toByteArray().toNSData()
+            recipientPublicKey.encoded.toNSData()
         ) ?: throw IllegalStateException("ML-KEM encapsulation failed (requires iOS 26+)")
         val secret = (ret[0] as NSData).toByteArray()
         val ciphertext = (ret[1] as NSData).toByteArray()
@@ -518,7 +547,7 @@ actual object Crypto {
 
     actual suspend fun kemDecapsulate(
         key: MlKemPrivateKey,
-        ciphertext: ByteArray
+        ciphertext: ByteString
     ): SecureByteString {
         val algName = when (key.algorithm) {
             Algorithm.ML_KEM_768 -> "ML-KEM-768"
@@ -527,8 +556,8 @@ actual object Crypto {
         }
         val secret = SwiftBridge.mlkemDecapsulate(
             algName,
-            key.encoded.toByteArray().toNSData(),
-            key.publicKey.encoded.toByteArray().toNSData(),
+            key.encodedKeyMaterial.toNSData(),
+            key.publicKey.encoded.toNSData(),
             ciphertext.toNSData()
         )?.toByteArray() ?: throw IllegalStateException("ML-KEM decapsulation failed (requires iOS 26+)")
         val sharedSecret = SecureByteString(secret)
@@ -547,7 +576,7 @@ actual object Crypto {
 
     actual suspend fun kemDecapsulate(
         key: HybridKemPrivateKey,
-        ciphertext: ByteArray
+        ciphertext: ByteString
     ): SecureByteString {
         require(key.algorithm in supportedHybridKemAlgorithms) {
             "Hybrid KEM algorithm ${key.algorithm} is not supported in the current environment"
@@ -649,7 +678,7 @@ actual object Crypto {
 
     internal fun secureEnclaveEcSign(
         keyBlob: ByteArray,
-        message: ByteArray,
+        message: ByteString,
         keyUnlockData: SecureEnclaveKeyUnlockData?
     ): EcSignature {
         val rawSignature = SwiftBridge.secureEnclaveEcSign(
@@ -718,22 +747,22 @@ actual object Crypto {
     internal fun secureEnclaveMlDsaSign(
         algorithm: Algorithm,
         keyBlob: ByteArray,
-        message: ByteArray,
+        message: ByteString,
         keyUnlockData: SecureEnclaveKeyUnlockData?
     ): MlDsaSignature = secureEnclaveMlDsaSign(
         algorithm = algorithm,
         keyBlob = keyBlob,
         message = message,
         keyUnlockData = keyUnlockData,
-        context = byteArrayOf()
+        context = ByteString()
     )
 
     internal fun secureEnclaveMlDsaSign(
         algorithm: Algorithm,
         keyBlob: ByteArray,
-        message: ByteArray,
+        message: ByteString,
         keyUnlockData: SecureEnclaveKeyUnlockData?,
-        context: ByteArray
+        context: ByteString
     ): MlDsaSignature {
         require(context.size <= 255) {
             "ML-DSA context length must be at most 255 bytes, got ${context.size}"
@@ -788,7 +817,7 @@ actual object Crypto {
     internal fun secureEnclaveMlKemDecapsulate(
         algorithm: Algorithm,
         keyBlob: ByteArray,
-        ciphertext: ByteArray,
+        ciphertext: ByteString,
         keyUnlockData: SecureEnclaveKeyUnlockData?
     ): SecureByteString {
         val algName = when (algorithm) {

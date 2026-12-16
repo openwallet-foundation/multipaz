@@ -81,44 +81,36 @@ sealed class X509Signed() {
                     }
                     else -> throw IllegalArgumentException("Unsupported algorithm $signatureAlgorithm")
                 }
-                tbsCertificate.withUnsafeByteArray { tbs ->
-                    Crypto.checkSignature(
-                        publicKey,
-                        tbs,
-                        signatureAlgorithm,
-                        ecSignature
-                    )
-                }
+                Crypto.checkSignature(
+                    publicKey,
+                    tbsCertificate,
+                    signatureAlgorithm,
+                    ecSignature
+                )
             }
             is RsaPublicKey -> {
-                tbsCertificate.withUnsafeByteArray { tbs ->
-                    Crypto.checkSignature(
-                        publicKey,
-                        tbs,
-                        signatureAlgorithm,
-                        RsaSignature(signature)
-                    )
-                }
+                Crypto.checkSignature(
+                    publicKey,
+                    tbsCertificate,
+                    signatureAlgorithm,
+                    RsaSignature(signature)
+                )
             }
             is MlDsaPublicKey -> {
-                tbsCertificate.withUnsafeByteArray { tbs ->
-                    Crypto.checkSignature(
-                        publicKey,
-                        tbs,
-                        signatureAlgorithm,
-                        MlDsaSignature(signature)
-                    )
-                }
+                Crypto.checkSignature(
+                    publicKey,
+                    tbsCertificate,
+                    signatureAlgorithm,
+                    MlDsaSignature(signature)
+                )
             }
             is HybridPublicKey -> {
-                tbsCertificate.withUnsafeByteArray { tbs ->
-                    Crypto.checkSignature(
-                        publicKey,
-                        tbs,
-                        signatureAlgorithm,
-                        HybridSignature(signature)
-                    )
-                }
+                Crypto.checkSignature(
+                    publicKey,
+                    tbsCertificate,
+                    signatureAlgorithm,
+                    HybridSignature(signature)
+                )
             }
             is MlKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with ML-KEM key")
             is HybridKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with hybrid KEM key")
@@ -510,7 +502,7 @@ sealed class X509SignedBuilder<BuilderT: X509SignedBuilder<BuilderT>>(
         val tbsCert = ASN1Sequence(tbsList)
 
         val encodedTbsCert = ASN1.encode(tbsCert)
-        val signature = encodedTbsCert.withUnsafeByteArray { signingKey.sign(it) }
+        val signature = signingKey.sign(encodedTbsCert)
         val encodedSignature = when (signingKey.algorithm) {
             Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256,
             Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB384, Algorithm.ESB320,

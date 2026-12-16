@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -22,10 +23,12 @@ import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.appendInt32
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.fromBase64UrlBytes
+import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.toHex
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -125,8 +128,8 @@ class JsonWebEncryptionTests {
         } else {
             assertNull(ph["zip"])
         }
-        assertEquals(apu?.toByteArray()?.toBase64Url(), ph["apu"]?.jsonPrimitive?.content)
-        assertEquals(apv?.toByteArray()?.toBase64Url(), ph["apv"]?.jsonPrimitive?.content)
+        assertEquals(apu?.toBase64Url(), ph["apu"]?.jsonPrimitive?.content)
+        assertEquals(apv?.toBase64Url(), ph["apv"]?.jsonPrimitive?.content)
     }
 
     @Test
@@ -135,12 +138,17 @@ class JsonWebEncryptionTests {
         //
         //  https://datatracker.ietf.org/doc/html/rfc7518#appendix-C
         //
-        val bobEphemeralKey = EcPrivateKeyDoubleCoordinate(
-            curve = EcCurve.P256,
-            d = "VEmDZpDXXK8p8N0Cndsxs924q6nS1RXFASRl6BfUqdw".fromBase64Url(),
-            x = ByteString("weNJy2HscCSM6AEDTDg04biOvhFhyyWvOHQfeF_PxMQ".fromBase64Url()),
-            y = ByteString("e8lnCO-AlStT-NJVX-crhB7QRYhiix03illJOVAOyck".fromBase64Url())
-        )
+        val dBytes = "VEmDZpDXXK8p8N0Cndsxs924q6nS1RXFASRl6BfUqdw".fromBase64UrlBytes()
+        val bobEphemeralKey = try {
+            EcPrivateKeyDoubleCoordinate(
+                curve = EcCurve.P256,
+                d = dBytes,
+                x = "weNJy2HscCSM6AEDTDg04biOvhFhyyWvOHQfeF_PxMQ".fromBase64Url(),
+                y = "e8lnCO-AlStT-NJVX-crhB7QRYhiix03illJOVAOyck".fromBase64Url()
+            )
+        } finally {
+            dBytes.secureZero()
+        }
         val protectedHeader = Json.decodeFromString(JsonObject.serializer(),
             """
                 {
@@ -160,19 +168,25 @@ class JsonWebEncryptionTests {
 
         val senderEphemeralKey = EcPublicKey.fromJwk(protectedHeader["epk"]!!.jsonObject)
         val sharedSecret = Crypto.keyAgreement(bobEphemeralKey, senderEphemeralKey)
-        assertEquals(
-            // This is the hex
-            //
-            //   [158, 86, 217, 29, 129, 113, 53, 211, 114, 131, 66, 131, 191, 132,
-            //   38, 156, 251, 49, 110, 163, 218, 128, 106, 72, 246, 218, 167, 121,
-            //   140, 254, 144, 196]
-            //
-            // from the example.
-            //
-            //
-            "9e56d91d817135d372834283bf84269cfb316ea3da806a48f6daa7798cfe90c4",
-            sharedSecret.encoded.toHex()
-        )
+        bobEphemeralKey.close()
+        val ssEncoded = sharedSecret.encoded
+        try {
+            assertContentEquals(
+                // This is the hex
+                //
+                //   [158, 86, 217, 29, 129, 113, 53, 211, 114, 131, 66, 131, 191, 132,
+                //   38, 156, 251, 49, 110, 163, 218, 128, 106, 72, 246, 218, 167, 121,
+                //   140, 254, 144, 196]
+                //
+                // from the example.
+                //
+                //
+                "9e56d91d817135d372834283bf84269cfb316ea3da806a48f6daa7798cfe90c4".fromHex().toByteArray(),
+                ssEncoded
+            )
+        } finally {
+            ssEncoded.secureZero()
+        }
 
         val algId = Algorithm.A128GCM.joseAlgorithmIdentifier!!.encodeToByteString()
         val apu = "Alice".encodeToByteString()
@@ -186,10 +200,15 @@ class JsonWebEncryptionTests {
             suppPubInfo = buildByteString { appendInt32(128) }
         )
         sharedSecret.close()
-        assertEquals(
-            "VqqN6vgjbSBcIijNcacQGg",
-            contentEncryptionKey.encoded.toBase64Url()
-        )
+        val cekEncoded = contentEncryptionKey.encoded
+        try {
+            assertContentEquals(
+                "VqqN6vgjbSBcIijNcacQGg".fromBase64UrlBytes(),
+                cekEncoded
+            )
+        } finally {
+            cekEncoded.secureZero()
+        }
         contentEncryptionKey.close()
 
     }
@@ -211,8 +230,8 @@ class JsonWebEncryptionTests {
                     put("epk", senderEphemeralKey.publicKey.toJwk())
                     extraHeader.forEach { (k, v) -> put(k, v) }
                 }
-                val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteArray().toBase64Url()
-                val algId = Algorithm.A128GCM.joseAlgorithmIdentifier!!.encodeToByteArray()
+                val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteString().toBase64Url()
+                val algId = Algorithm.A128GCM.joseAlgorithmIdentifier!!.encodeToByteString()
                 val cek = Crypto.keyAgreement(senderEphemeralKey, recipientKey.publicKey).use { sharedSecret ->
                     JsonWebEncryption.concatKDF(
                         sharedSecretZ = sharedSecret,
@@ -223,18 +242,18 @@ class JsonWebEncryptionTests {
                         suppPubInfo = buildByteString { appendInt32(128) }
                     )
                 }
-                val nonce = Crypto.secureRandom.nextBytes(12)
+                val nonce = ByteString(Crypto.secureRandom.nextBytes(12))
                 val cipherTextWithTag = cek.use { key ->
                     Crypto.encrypt(
                         algorithm = Algorithm.A128GCM,
                         key = key,
                         nonce = nonce,
-                        messagePlaintext = Json.encodeToString(claims).encodeToByteArray(),
-                        aad = protectedHeaderB64.encodeToByteArray(),
+                        messagePlaintext = Json.encodeToString(claims).encodeToByteString(),
+                        aad = protectedHeaderB64.encodeToByteString(),
                     )
                 }
-                val cipherText = cipherTextWithTag.copyOfRange(0, cipherTextWithTag.size - 16)
-                val authTag = cipherTextWithTag.copyOfRange(cipherTextWithTag.size - 16, cipherTextWithTag.size)
+                val cipherText = cipherTextWithTag.substring(0, cipherTextWithTag.size - 16)
+                val authTag = cipherTextWithTag.substring(cipherTextWithTag.size - 16, cipherTextWithTag.size)
                 "$protectedHeaderB64..${nonce.toBase64Url()}.${cipherText.toBase64Url()}.${authTag.toBase64Url()}"
             }
         }
@@ -268,7 +287,7 @@ class JsonWebEncryptionTests {
     private suspend fun encryptWithCustomHeaderAndBody(
         recipientPublicKey: EcPublicKey,
         extraHeader: JsonObject,
-        plaintext: ByteArray,
+        plaintext: ByteString,
     ): String {
         return Crypto.createEcPrivateKey(EcCurve.P256).use { senderEphemeralKey ->
             val protectedHeader = buildJsonObject {
@@ -277,8 +296,8 @@ class JsonWebEncryptionTests {
                 put("epk", senderEphemeralKey.publicKey.toJwk())
                 extraHeader.forEach { (k, v) -> put(k, v) }
             }
-            val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteArray().toBase64Url()
-            val algId = Algorithm.A128GCM.joseAlgorithmIdentifier!!.encodeToByteArray()
+            val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteString().toBase64Url()
+            val algId = Algorithm.A128GCM.joseAlgorithmIdentifier!!.encodeToByteString()
             val cek = Crypto.keyAgreement(senderEphemeralKey, recipientPublicKey).use { sharedSecret ->
                 JsonWebEncryption.concatKDF(
                     sharedSecretZ = sharedSecret,
@@ -289,18 +308,18 @@ class JsonWebEncryptionTests {
                     suppPubInfo = buildByteString { appendInt32(128) }
                 )
             }
-            val nonce = Crypto.secureRandom.nextBytes(12)
+            val nonce = ByteString(Crypto.secureRandom.nextBytes(12))
             val cipherTextWithTag = cek.use { key ->
                 Crypto.encrypt(
                     algorithm = Algorithm.A128GCM,
                     key = key,
                     nonce = nonce,
                     messagePlaintext = plaintext,
-                    aad = protectedHeaderB64.encodeToByteArray(),
+                    aad = protectedHeaderB64.encodeToByteString(),
                 )
             }
-            val cipherText = cipherTextWithTag.copyOfRange(0, cipherTextWithTag.size - 16)
-            val authTag = cipherTextWithTag.copyOfRange(cipherTextWithTag.size - 16, cipherTextWithTag.size)
+            val cipherText = cipherTextWithTag.substring(0, cipherTextWithTag.size - 16)
+            val authTag = cipherTextWithTag.substring(cipherTextWithTag.size - 16, cipherTextWithTag.size)
             "$protectedHeaderB64..${nonce.toBase64Url()}.${cipherText.toBase64Url()}.${authTag.toBase64Url()}"
         }
     }
@@ -413,7 +432,7 @@ class JsonWebEncryptionTests {
             privateKey = recipientKey,
             algorithm = recipientKey.curve.defaultKeyAgreementAlgorithm
         )
-        val body = Json.encodeToString(buildJsonObject { put("msg", "hello") }).encodeToByteArray()
+        val body = Json.encodeToString(buildJsonObject { put("msg", "hello") }).encodeToByteString()
 
         for (invalidZipHeader in listOf(
             buildJsonObject { put("zip", "GZIP") },
@@ -448,7 +467,7 @@ class JsonWebEncryptionTests {
         assertEquals(claims, JsonWebEncryption.decrypt(validJwe, recipientAsymmetricKey))
 
         val splits = validJwe.split(".")
-        fun replacePart(index: Int, value: ByteArray): String =
+        fun replacePart(index: Int, value: ByteString): String =
             splits.toMutableList().also { it[index] = value.toBase64Url() }.joinToString(".")
 
         // Locked key whose keyAgreement() throws KeyLockedException if reached, proving
@@ -472,7 +491,7 @@ class JsonWebEncryptionTests {
 
         // Malformed IV lengths (0, 8, 11, 13, 16)
         for (badIvLen in listOf(0, 8, 11, 13, 16)) {
-            val badIvJwe = replacePart(2, ByteArray(badIvLen))
+            val badIvJwe = replacePart(2, ByteString(ByteArray(badIvLen)))
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.decrypt(badIvJwe, recipientAsymmetricKey)
             }
@@ -483,7 +502,7 @@ class JsonWebEncryptionTests {
 
         // Malformed authentication tag lengths (0, 8, 15, 17)
         for (badTagLen in listOf(0, 8, 15, 17)) {
-            val badTagJwe = replacePart(4, ByteArray(badTagLen))
+            val badTagJwe = replacePart(4, ByteString(ByteArray(badTagLen)))
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.decrypt(badTagJwe, recipientAsymmetricKey)
             }
@@ -493,7 +512,7 @@ class JsonWebEncryptionTests {
         }
 
         // Non-empty encrypted key for alg=ECDH-ES
-        val nonEmptyEncryptedKeyJwe = replacePart(1, byteArrayOf(1, 2, 3))
+        val nonEmptyEncryptedKeyJwe = replacePart(1, ByteString(1, 2, 3))
         assertFailsWith<IllegalArgumentException> {
             JsonWebEncryption.decrypt(nonEmptyEncryptedKeyJwe, recipientAsymmetricKey)
         }
@@ -508,10 +527,10 @@ class JsonWebEncryptionTests {
             put("epk", buildJsonObject {
                 put("kty", "EC")
                 put("crv", "P-256")
-                put("x", ByteArray(32).toBase64Url())
-                put("y", ByteArray(32).toBase64Url())
+                put("x", ByteString(ByteArray(32)).toBase64Url())
+                put("y", ByteString(ByteArray(32)).toBase64Url())
             })
-        }.toString().encodeToByteArray().toBase64Url()
+        }.toString().encodeToByteString().toBase64Url()
         val offCurveJwe = "$offCurveHeader.${splits[1]}.${splits[2]}.${splits[3]}.${splits[4]}"
         assertFailsWith<IllegalArgumentException> {
             JsonWebEncryption.decrypt(offCurveJwe, recipientAsymmetricKey)
@@ -533,7 +552,7 @@ class JsonWebEncryptionTests {
                     put("enc", "A128GCM")
                     put("epk", recipientAsymmetricKey.publicKey.toJwk())
                     put(param, badValue)
-                }.toString().encodeToByteArray().toBase64Url()
+                }.toString().encodeToByteString().toBase64Url()
                 val badPartyJwe = "$badPartyHeader.${splits[1]}.${splits[2]}.${splits[3]}.${splits[4]}"
                 assertFailsWith<IllegalArgumentException> {
                     JsonWebEncryption.decrypt(badPartyJwe, recipientAsymmetricKey)
@@ -568,9 +587,9 @@ class JsonWebEncryptionTests {
 
             val parts = jwe.split('.').toMutableList()
             fun flipFirstByte(b64: String): String {
-                val bytes = b64.fromBase64Url()
+                val bytes = b64.fromBase64Url().toByteArray()
                 bytes[0] = (bytes[0].toInt() xor 0x01).toByte()
-                return bytes.toBase64Url()
+                return ByteString(bytes).toBase64Url()
             }
 
             // Tampered ciphertext fails MAC check
@@ -592,7 +611,7 @@ class JsonWebEncryptionTests {
             val tamperedHdrB64 = buildJsonObject {
                 for ((k, v) in hdr) put(k, v)
                 put("extra", "tamper")
-            }.toString().encodeToByteArray().toBase64Url()
+            }.toString().encodeToByteString().toBase64Url()
             val tamperedAad = parts.toMutableList().apply { this[0] = tamperedHdrB64 }.joinToString(".")
             assertFailsWith<IllegalStateException> {
                 JsonWebEncryption.decrypt(tamperedAad, recipientAsymmetricKey)
@@ -600,7 +619,7 @@ class JsonWebEncryptionTests {
 
             // Wrong IV length (12 bytes instead of 16 bytes for CBC)
             val wrongIv = parts.toMutableList().apply {
-                this[2] = ByteArray(12).toBase64Url()
+                this[2] = ByteString(ByteArray(12)).toBase64Url()
             }.joinToString(".")
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.decrypt(wrongIv, recipientAsymmetricKey)
@@ -608,7 +627,7 @@ class JsonWebEncryptionTests {
 
             // Wrong tag length
             val wrongTag = parts.toMutableList().apply {
-                this[4] = ByteArray(8).toBase64Url()
+                this[4] = ByteString(ByteArray(8)).toBase64Url()
             }.joinToString(".")
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.decrypt(wrongTag, recipientAsymmetricKey)

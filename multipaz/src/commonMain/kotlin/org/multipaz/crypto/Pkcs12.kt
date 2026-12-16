@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1BitString
 import org.multipaz.asn1.ASN1Encoding
@@ -69,15 +70,15 @@ data class Pkcs12(
     ): ByteString {
         val effectivePassphrase = passphrase ?: ""
         val subjectPublicKey = when (val pub = privateKey.publicKey) {
-            is EcPublicKeyDoubleCoordinate -> pub.asUncompressedPointEncoding.toByteArray()
-            is EcPublicKeyOkp -> pub.x.toByteArray()
+            is EcPublicKeyDoubleCoordinate -> pub.asUncompressedPointEncoding
+            is EcPublicKeyOkp -> pub.x
             is RsaPublicKey -> pub.toPkcs1()
-            is MlDsaPublicKey -> pub.encoded.toByteArray()
-            is HybridPublicKey -> pub.encoded.toByteArray()
-            is MlKemPublicKey -> pub.encoded.toByteArray()
-            is HybridKemPublicKey -> pub.encoded.toByteArray()
+            is MlDsaPublicKey -> pub.encoded
+            is HybridPublicKey -> pub.encoded
+            is MlKemPublicKey -> pub.encoded
+            is HybridKemPublicKey -> pub.encoded
         }
-        val localKeyId = Crypto.digest(Algorithm.INSECURE_SHA1, subjectPublicKey).wrapAsByteStringUnsafe()
+        val localKeyId = Crypto.digest(Algorithm.INSECURE_SHA1, subjectPublicKey)
 
         // 1. Build PrivateKeyInfo
         val privateKeyInfoDer = encodePrivateKeyInfo(privateKey)
@@ -95,7 +96,7 @@ data class Pkcs12(
             )
             try {
                 SecretKey(derivedKey).use {
-                    Crypto.encrypt(Algorithm.A256CBC, it, keyIv, privateKeyInfoDer)
+                    Crypto.encryptBytes(Algorithm.A256CBC, it, keyIv, privateKeyInfoDer)
                 }
             } finally {
                 derivedKey.secureZero()
@@ -168,9 +169,7 @@ data class Pkcs12(
             keyLength = 32
         )
         val encryptedCerts = SecretKey(derivedCertKey).use { key ->
-            certsSafeContentsDer.withUnsafeByteArray { data ->
-                Crypto.encrypt(Algorithm.A256CBC, key, certIv, data)
-            }
+            Crypto.encrypt(Algorithm.A256CBC, key, certIv.wrapAsByteStringUnsafe(), certsSafeContentsDer)
         }
         derivedCertKey.secureZero()
 
@@ -181,7 +180,7 @@ data class Pkcs12(
                 ASN1TagClass.CONTEXT_SPECIFIC,
                 ASN1Encoding.PRIMITIVE,
                 0,
-                encryptedCerts.wrapAsByteStringUnsafe()
+                encryptedCerts
             )
         ))
         val encryptedData = ASN1Sequence(listOf(
@@ -223,9 +222,7 @@ data class Pkcs12(
             algorithm = Algorithm.SHA256
         )
         val macValue = SecretKey(macKey).use { key ->
-            authSafeOctets.withUnsafeByteArray { data ->
-                Crypto.mac(Algorithm.HMAC_SHA256, key, data)
-            }
+            Crypto.mac(Algorithm.HMAC_SHA256, key, authSafeOctets)
         }
         macKey.secureZero()
         val macData = ASN1Sequence(listOf(
@@ -234,7 +231,7 @@ data class Pkcs12(
                     ASN1ObjectIdentifier(OID.SHA256.oid),
                     ASN1Null()
                 )),
-                ASN1OctetString(macValue.wrapAsByteStringUnsafe())
+                ASN1OctetString(macValue)
             )),
             ASN1OctetString(macSalt.wrapAsByteStringUnsafe()),
             ASN1Integer(iterations.toLong())
@@ -483,18 +480,24 @@ data class Pkcs12(
                 algorithm = hashAlgorithm
             )
             val computedMac = SecretKey(derivedMacKey).use { key ->
-                authSafeOctets.withUnsafeByteArray { data ->
-                    Crypto.mac(hmacAlgorithm, key, data)
-                }
+                Crypto.mac(hmacAlgorithm, key, authSafeOctets)
             }
             derivedMacKey.secureZero()
 
-            val macMatches = expectedMac.withUnsafeByteArray { expected ->
-                computedMac.contentEquals(expected)
-            }
-            if (!macMatches) {
+            if (!constantTimeEquals(computedMac, expectedMac)) {
                 throw Pkcs12WrongPassphraseException("MAC verification failed: wrong passphrase or corrupted PKCS#12 file")
             }
+        }
+
+        private fun constantTimeEquals(a: ByteString, b: ByteString): Boolean {
+            if (a.size != b.size) {
+                return false
+            }
+            var diff = 0
+            for (i in 0 until a.size) {
+                diff = diff or (a[i].toInt() xor b[i].toInt())
+            }
+            return diff == 0
         }
 
         private suspend fun parseSafeContents(
@@ -638,7 +641,7 @@ data class Pkcs12(
                 SecretKey(key).use { secretKey ->
                     iv.withUnsafeByteArray { ivArr ->
                         ciphertext.withUnsafeByteArray { ctArr ->
-                            Crypto.decrypt(encAlgorithm, secretKey, ivArr, ctArr)
+                            Crypto.decryptBytes(encAlgorithm, secretKey, ivArr, ctArr)
                         }
                     }
                 }
@@ -775,7 +778,7 @@ data class Pkcs12(
             if (key.publicKey != cert.publicKey) {
                 return false
             }
-            val probe = "multipaz-pkcs12-key-check".encodeToByteArray()
+            val probe = "multipaz-pkcs12-key-check".encodeToByteString()
             return try {
                 when (key) {
                     is MlDsaPrivateKey -> {
@@ -802,7 +805,7 @@ data class Pkcs12(
                         if (key.algorithm !in Crypto.supportedMlKemAlgorithms) return !publicKeyFromCert
                         val certPub = cert.publicKey as? MlKemPublicKey ?: return false
                         Crypto.kemEncapsulate(certPub).use { encap ->
-                            Crypto.kemDecapsulate(key, encap.ciphertext.toByteArray()).use { decap ->
+                            Crypto.kemDecapsulate(key, encap.ciphertext).use { decap ->
                                 decap == encap.sharedSecret
                             }
                         }
@@ -811,7 +814,7 @@ data class Pkcs12(
                         if (key.algorithm !in Crypto.supportedHybridKemAlgorithms) return !publicKeyFromCert
                         val certPub = cert.publicKey as? HybridKemPublicKey ?: return false
                         Crypto.kemEncapsulate(certPub).use { encap ->
-                            Crypto.kemDecapsulate(key, encap.ciphertext.toByteArray()).use { decap ->
+                            Crypto.kemDecapsulate(key, encap.ciphertext).use { decap ->
                                 decap == encap.sharedSecret
                             }
                         }

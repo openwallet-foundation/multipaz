@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.LocalDate
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -604,12 +605,12 @@ internal class ConsentGoldenEcosystem private constructor(
                 put("recipientPublicKey", responseEncryptionKey.toCoseKey().toDataItem())
             }
         }
-        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toByteArray().toBase64Url()
+        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
         val dcapiInfo = buildCborArray {
             add(base64EncryptionInfo)
             add(origin)
         }
-        val dcapiInfoDigest = ByteString(Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo).toByteArray()))
+        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
@@ -656,7 +657,6 @@ internal class ConsentGoldenEcosystem private constructor(
     suspend fun loadOpenId4VpSignedRequestFixture(): RequestScenarioFixture {
         val rootCert = X509Cert(readResourceBytes("/requests/annex_c_reader_root.der"))
         val compactJwt = readResourceBytes("/requests/openid4vp_signed_request.jwt")
-            .toByteArray()
             .decodeToString()
         val info = JsonWebSignature.getInfo(compactJwt)
         val fullChain = X509CertChain(checkNotNull(info.x5c).certificates + rootCert)
@@ -698,7 +698,6 @@ internal class ConsentGoldenEcosystem private constructor(
     suspend fun loadOpenId4VpMultisignedRequestFixture(): RequestScenarioFixture {
         val rootCert = X509Cert(readResourceBytes("/requests/annex_c_reader_root.der"))
         val jwsJsonStr = readResourceBytes("/requests/openid4vp_multisigned_request.json")
-            .toByteArray()
             .decodeToString()
         val jwsObj = Json.parseToJsonElementBounded(jwsJsonStr).jsonObject
         val payloadB64 = jwsObj["payload"]!!.jsonPrimitive.content
@@ -1646,7 +1645,7 @@ internal class ConsentGoldenEcosystem private constructor(
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     dsKey,
-                    taggedEncodedMso.toByteArray(),
+                    taggedEncodedMso,
                     true,
                     protectedHeaders,
                     unprotectedHeaders

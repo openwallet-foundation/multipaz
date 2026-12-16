@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.crypto.Hpke.serialize
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.fromHex
@@ -18,7 +19,7 @@ class HpkeTests {
     private fun parseKey(
         curve: EcCurve,
         encodedPriv: ByteArray,
-        encodedPub: ByteArray
+        encodedPub: ByteString
     ): EcPrivateKey {
         when (curve) {
             EcCurve.X25519,
@@ -26,13 +27,13 @@ class HpkeTests {
                 return EcPrivateKeyOkp(
                     curve = curve,
                     d = encodedPriv,
-                    x = ByteString(encodedPub),
+                    x = encodedPub,
                 )
             }
             else -> {
                 val pub = EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(
                     curve = curve,
-                    encoded = ByteString(encodedPub)
+                    encoded = encodedPub
                 )
                 return EcPrivateKeyDoubleCoordinate(
                     curve = curve,
@@ -47,9 +48,9 @@ class HpkeTests {
     @Test
     fun roundTrip() = runTest {
         val receiver = Crypto.createEcPrivateKey(EcCurve.P256)
-        val plainText = "Hello World".encodeToByteArray()
-        val aad = "123".encodeToByteArray()
-        val info = "abc".encodeToByteArray()
+        val plainText = "Hello World".encodeToByteString()
+        val aad = "123".encodeToByteString()
+        val info = "abc".encodeToByteString()
 
         val encrypter = Hpke.getEncrypter(
             cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
@@ -64,7 +65,7 @@ class HpkeTests {
         val decrypter = Hpke.getDecrypter(
             cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
             receiverPrivateKey = AsymmetricKey.AnonymousExplicit(receiver),
-            encapsulatedKey = encrypter.encapsulatedKey.toByteArray(),
+            encapsulatedKey = encrypter.encapsulatedKey,
             info = info
         )
         val decryptedText = decrypter.decrypt(
@@ -72,7 +73,7 @@ class HpkeTests {
             aad = aad
         )
 
-        assertContentEquals(decryptedText, plainText)
+        assertEquals(plainText, decryptedText)
     }
 
     data class TestDataSeqValues(
@@ -1590,73 +1591,101 @@ class HpkeTests {
 
         val info = td.infoHex.fromHex()
 
-        val encapsulatedKey = parseKey(
-            curve = curve,
-            encodedPriv = td.encPrivHex.fromHex(),
-            encodedPub = td.encPubHex.fromHex()
-        )
-        val receiverKey = parseKey(
-            curve = curve,
-            encodedPriv = td.receiverPrivHex.fromHex(),
-            encodedPub = td.receiverPubHex.fromHex()
-        )
-
-        val authKey = td.authPrivHex?.let {
+        val encPrivBytes = td.encPrivHex.fromHex().toByteArray()
+        val encapsulatedKey = try {
             parseKey(
                 curve = curve,
-                encodedPriv = td.authPrivHex.fromHex(),
-                encodedPub = td.authPubHex!!.fromHex()
+                encodedPriv = encPrivBytes,
+                encodedPub = td.encPubHex.fromHex()
             )
+        } finally {
+            encPrivBytes.secureZero()
+        }
+        val recvPrivBytes = td.receiverPrivHex.fromHex().toByteArray()
+        val receiverKey = try {
+            parseKey(
+                curve = curve,
+                encodedPriv = recvPrivBytes,
+                encodedPub = td.receiverPubHex.fromHex()
+            )
+        } finally {
+            recvPrivBytes.secureZero()
         }
 
-        val encrypter = Hpke.getEncrypterInternal(
-            cipherSuite = td.cipherSuite,
-            receiverPublicKey = receiverKey.publicKey,
-            info = info,
-            encapsulatedKey = encapsulatedKey,
-            psk = td.psk?.fromHex(),
-            pskId = td.pskId?.fromHex(),
-            authKey = authKey?.let { AsymmetricKey.AnonymousExplicit(it) }
-        )
-
-        val decrypter = Hpke.getDecrypter(
-            cipherSuite = td.cipherSuite,
-            receiverPrivateKey = AsymmetricKey.AnonymousExplicit(receiverKey),
-            encapsulatedKey = encapsulatedKey.publicKey.serialize(),
-            info = info,
-            psk = td.psk?.fromHex(),
-            pskId = td.pskId?.fromHex(),
-            authKey = authKey?.publicKey
-        )
-
-        for ((seq, seqData) in td.sequencesToCheck.entries) {
-            encrypter.seq = seq.toLong()
-            val ciphertext = encrypter.encrypt(
-                plaintext = seqData.ptHex.fromHex(),
-                aad = seqData.aadHex.fromHex()
-            )
-            assertEquals(seqData.ctHex, ciphertext.toHex())
-
-            decrypter.seq = seq.toLong()
-            val decrypted = decrypter.decrypt(
-                ciphertext = seqData.ctHex.fromHex(),
-                aad = seqData.aadHex.fromHex()
-            )
-            assertEquals(seqData.ptHex, decrypted.toHex())
+        val authKey = td.authPrivHex?.let { authPrivHex ->
+            val authPrivBytes = authPrivHex.fromHex().toByteArray()
+            try {
+                parseKey(
+                    curve = curve,
+                    encodedPriv = authPrivBytes,
+                    encodedPub = td.authPubHex!!.fromHex()
+                )
+            } finally {
+                authPrivBytes.secureZero()
+            }
         }
 
-        for (e in td.exportedValuesToCheck) {
-            val exportedValueEncrypter = encrypter.exportSecret(
-                context = e.exporterContext.fromHex(),
-                length = e.length
+        val pskBytes = td.psk?.fromHex()?.toByteArray()
+        try {
+            val encrypter = Hpke.getEncrypterInternal(
+                cipherSuite = td.cipherSuite,
+                receiverPublicKey = receiverKey.publicKey,
+                info = info.toByteArray(),
+                encapsulatedKey = encapsulatedKey,
+                psk = pskBytes,
+                pskId = td.pskId?.fromHex()?.toByteArray(),
+                authKey = authKey?.let { AsymmetricKey.AnonymousExplicit(it) }
             )
-            assertEquals(e.exportedValue, exportedValueEncrypter.toHex())
 
-            val exportedValueDecrypter = decrypter.exportSecret(
-                context = e.exporterContext.fromHex(),
-                length = e.length
+            val decrypter = Hpke.getDecrypter(
+                cipherSuite = td.cipherSuite,
+                receiverPrivateKey = AsymmetricKey.AnonymousExplicit(receiverKey),
+                encapsulatedKey = ByteString(encapsulatedKey.publicKey.serialize()),
+                info = info,
+                psk = pskBytes,
+                pskId = td.pskId?.fromHex(),
+                authKey = authKey?.publicKey
             )
-            assertEquals(e.exportedValue, exportedValueDecrypter.toHex())
+
+            for ((seq, seqData) in td.sequencesToCheck.entries) {
+                encrypter.seq = seq.toLong()
+                val ciphertext = encrypter.encrypt(
+                    plaintext = seqData.ptHex.fromHex(),
+                    aad = seqData.aadHex.fromHex()
+                )
+                assertEquals(seqData.ctHex, ciphertext.toHex())
+
+                decrypter.seq = seq.toLong()
+                val decrypted = decrypter.decrypt(
+                    ciphertext = seqData.ctHex.fromHex(),
+                    aad = seqData.aadHex.fromHex()
+                )
+                assertEquals(seqData.ptHex, decrypted.toHex())
+            }
+
+            for (e in td.exportedValuesToCheck) {
+                val exportedValueEncrypter = encrypter.exportSecret(
+                    context = e.exporterContext.fromHex(),
+                    length = e.length
+                )
+                try {
+                    assertContentEquals(e.exportedValue.fromHex().toByteArray(), exportedValueEncrypter)
+                } finally {
+                    exportedValueEncrypter.secureZero()
+                }
+
+                val exportedValueDecrypter = decrypter.exportSecret(
+                    context = e.exporterContext.fromHex(),
+                    length = e.length
+                )
+                try {
+                    assertContentEquals(e.exportedValue.fromHex().toByteArray(), exportedValueDecrypter)
+                } finally {
+                    exportedValueDecrypter.secureZero()
+                }
+            }
+        } finally {
+            pskBytes?.secureZero()
         }
     }
 

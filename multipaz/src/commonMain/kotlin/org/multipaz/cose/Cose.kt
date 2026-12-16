@@ -2,8 +2,6 @@ package org.multipaz.cose
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.DataItem
@@ -267,8 +265,8 @@ object Cose {
 
     private fun coseBuildToBeSigned(
         encodedProtectedHeaders: ByteString,
-        dataToBeSigned: ByteArray,
-    ): ByteArray {
+        dataToBeSigned: ByteString,
+    ): ByteString {
         return Cbor.encode(
             buildCborArray {
                 add("Signature1")
@@ -280,9 +278,9 @@ object Cose {
 
                 // Next field is the payload, independently of how it's transported (RFC
                 // 8152 section 4.4).
-                add(dataToBeSigned.wrapAsByteStringUnsafe())
+                add(dataToBeSigned)
             }
-        ).toByteArray()
+        )
     }
 
     /**
@@ -379,7 +377,7 @@ object Cose {
     )
     suspend fun coseSign1Check(
         publicKey: PublicKey,
-        detachedData: ByteArray?,
+        detachedData: ByteString?,
         signature: CoseSign1,
         signatureAlgorithm: Algorithm
     ) {
@@ -391,7 +389,7 @@ object Cose {
         val encodedProtectedHeaders = encodeProtectedHeaders(signature.protectedHeaders)
         val toBeSigned = coseBuildToBeSigned(
             encodedProtectedHeaders = encodedProtectedHeaders,
-            dataToBeSigned = detachedData ?: signature.payload!!.toByteArray()
+            dataToBeSigned = detachedData ?: signature.payload!!
         )
         when (publicKey) {
             is EcPublicKey -> {
@@ -453,7 +451,7 @@ object Cose {
      */
     suspend fun coseSign1Sign(
         signingKey: AsymmetricKey,
-        message: ByteArray,
+        message: ByteString,
         includeMessageInPayload: Boolean,
         protectedHeaders: Map<CoseLabel, DataItem> = mapOf(),
         unprotectedHeaders: Map<CoseLabel, DataItem> = mapOf(),
@@ -488,7 +486,7 @@ object Cose {
             protectedHeaders = sortedProtectedHeaders,
             unprotectedHeaders = unprotectedHeaders,
             signature = signature.toCoseEncoded(),
-            payload = if (includeMessageInPayload) ByteString(message) else null
+            payload = if (includeMessageInPayload) message else null
         )
     }
 
@@ -521,7 +519,7 @@ object Cose {
     suspend fun coseSign1Sign(
         secureArea: SecureArea,
         alias: String,
-        message: ByteArray,
+        message: ByteString,
         includeMessageInPayload: Boolean,
         protectedHeaders: Map<CoseLabel, DataItem>,
         unprotectedHeaders: Map<CoseLabel, DataItem>,
@@ -558,7 +556,7 @@ object Cose {
             protectedHeaders = sortedProtectedHeaders,
             unprotectedHeaders = unprotectedHeaders,
             signature = signature.toCoseEncoded(),
-            payload = if (includeMessageInPayload) ByteString(message) else null
+            payload = if (includeMessageInPayload) message else null
         )
     }
 
@@ -586,7 +584,7 @@ object Cose {
     @Deprecated(message = "Use SigningKey-based method instead")
     suspend fun coseSign1Sign(
         key: PrivateKey,
-        dataToSign: ByteArray,
+        dataToSign: ByteString,
         includeDataInPayload: Boolean,
         signatureAlgorithm: Algorithm,
         protectedHeaders: Map<CoseLabel, DataItem>,
@@ -601,7 +599,7 @@ object Cose {
             protectedHeaders = sortedProtectedHeaders,
             unprotectedHeaders = unprotectedHeaders,
             signature = signature.toCoseEncoded(),
-            payload = if (includeDataInPayload) ByteString(dataToSign) else null
+            payload = if (includeDataInPayload) dataToSign else null
         )
     }
 
@@ -621,7 +619,7 @@ object Cose {
     suspend fun coseMac0(
         algorithm: Algorithm,
         key: SecretKey,
-        message: ByteArray,
+        message: ByteString,
         includeMessageInPayload: Boolean,
         protectedHeaders: Map<CoseLabel, DataItem>,
         unprotectedHeaders: Map<CoseLabel, DataItem>,
@@ -632,8 +630,8 @@ object Cose {
         return CoseMac0(
             protectedHeaders = protectedHeaders,
             unprotectedHeaders = unprotectedHeaders,
-            tag = mac.wrapAsByteStringUnsafe(),
-            payload = if (includeMessageInPayload) ByteString(message) else null
+            tag = mac,
+            payload = if (includeMessageInPayload) message else null
         )
     }
 
@@ -661,7 +659,7 @@ object Cose {
     suspend fun coseMac0Check(
         algorithm: Algorithm,
         key: SecretKey,
-        detachedData: ByteArray?,
+        detachedData: ByteString?,
         mac: CoseMac0,
     ) {
         require(
@@ -672,23 +670,20 @@ object Cose {
         val encodedProtectedHeaders = encodeProtectedHeaders(mac.protectedHeaders)
         val toBeMACed = coseBuildToBeMACed(
             encodedProtectedHeaders = encodedProtectedHeaders,
-            data = detachedData ?: mac.payload!!.toByteArray(),
+            data = detachedData ?: mac.payload!!,
         )
         val expectedTag = Crypto.mac(algorithm, key, toBeMACed)
-        val tagMatches = mac.tag.withUnsafeByteArray { tagArr ->
-            constantTimeEquals(expectedTag, tagArr)
-        }
-        if (!tagMatches) {
+        if (!constantTimeEquals(expectedTag, mac.tag)) {
             throw SignatureVerificationException("COSE_Mac0 tag verification failed")
         }
     }
 
-    private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
+    private fun constantTimeEquals(a: ByteString, b: ByteString): Boolean {
         if (a.size != b.size) {
             return false
         }
         var diff = 0
-        for (i in a.indices) {
+        for (i in 0 until a.size) {
             diff = diff or (a[i].toInt() xor b[i].toInt())
         }
         return diff == 0
@@ -696,8 +691,8 @@ object Cose {
 
     private fun coseBuildToBeMACed(
         encodedProtectedHeaders: ByteString,
-        data: ByteArray,
-    ): ByteArray {
+        data: ByteString,
+    ): ByteString {
         return Cbor.encode(
             buildCborArray {
                 add("MAC0")
@@ -705,8 +700,8 @@ object Cose {
                 // We currently don't support Externally Supplied Data (RFC 8152 section 4.3)
                 // so external_aad is the empty bstr
                 add(ByteString())
-                add(data.wrapAsByteStringUnsafe())
+                add(data)
             }
-        ).toByteArray()
+        )
     }
 }

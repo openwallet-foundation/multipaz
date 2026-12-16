@@ -22,6 +22,7 @@ import kotlinx.coroutines.await
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -476,7 +477,7 @@ class WebWalletTest {
                 put("text", "I authorize sharing my EuPersonalID with verifier.example.")
             }
             val signedJwt = buildSignedRequestJwt(
-                listOf(Json.encodeToString(txAcceptedJson).encodeToByteArray().toBase64Url())
+                listOf(Json.encodeToString(txAcceptedJson).encodeToByteString().toBase64Url())
             )
 
             var capturedPostParams: String? = null
@@ -489,7 +490,7 @@ class WebWalletTest {
                             WalletRelayFetchResponse(
                                 status = 200,
                                 contentType = "application/oauth-authz-req+jwt",
-                                bodyBase64 = signedJwt.encodeToByteArray().toBase64(),
+                                bodyBase64 = signedJwt.encodeToByteString().toBase64(),
                             )
                         req.method == "POST" && req.url == "https://verifier.example/oid4vp/response" -> {
                             capturedPostParams = req.bodyBase64?.fromBase64()?.decodeToString()
@@ -497,7 +498,7 @@ class WebWalletTest {
                                 status = 200,
                                 contentType = "application/json",
                                 bodyBase64 = """{"redirect_uri":"https://verifier.example/done"}"""
-                                    .encodeToByteArray()
+                                    .encodeToByteString()
                                     .toBase64(),
                             )
                         }
@@ -570,7 +571,7 @@ class WebWalletTest {
                 put("foo", "bar")
             }
             val unknownTxJwt = buildSignedRequestJwt(
-                listOf(Json.encodeToString(unknownTxJson).encodeToByteArray().toBase64Url())
+                listOf(Json.encodeToString(unknownTxJson).encodeToByteString().toBase64Url())
             )
             val unknownEngine = WalletHttpClientEngineFactory(
                 resolveCurrentOrigin = { "https://verifier.example" },
@@ -580,7 +581,7 @@ class WebWalletTest {
                         WalletRelayFetchResponse(
                             status = 200,
                             contentType = "application/oauth-authz-req+jwt",
-                            bodyBase64 = unknownTxJwt.encodeToByteArray().toBase64(),
+                            bodyBase64 = unknownTxJwt.encodeToByteString().toBase64(),
                         )
                     } else {
                         WalletRelayFetchResponse(status = 200)
@@ -645,11 +646,11 @@ class WebWalletTest {
                 onTrace = { traces += it },
                 directFetcher = {
                     directCalls++
-                    WalletRelayFetchResponse(200, "text/plain", "ok".encodeToByteArray().toBase64())
+                    WalletRelayFetchResponse(200, "text/plain", "ok".encodeToByteString().toBase64())
                 },
                 relayFetcher = {
                     relayCalls++
-                    WalletRelayFetchResponse(200, "application/json", """{"ok":true}""".encodeToByteArray().toBase64())
+                    WalletRelayFetchResponse(200, "application/json", """{"ok":true}""".encodeToByteString().toBase64())
                 },
             )
         )
@@ -917,7 +918,7 @@ class WebWalletTest {
             assertEquals("1.1", session.deviceEngagement.version)
             assertTrue(session.qrUri.startsWith(DeviceEngagement.QR_URI_PREFIX))
 
-            val payload = ByteString(session.qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url())
+            val payload = session.qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url()
             val decoded = DeviceEngagement.fromDataItem(
                 dataItem = Cbor.decode(payload),
                 engagementType = MdocEngagementType.DEVICE_QR,
@@ -989,7 +990,7 @@ class WebWalletTest {
                 "Expected rendered DeviceEngagement QR URI in <pre>, got: $renderedText",
             )
             val renderedDe = DeviceEngagement.fromDataItem(
-                dataItem = Cbor.decode(ByteString(qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url())),
+                dataItem = Cbor.decode(qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url()),
                 engagementType = MdocEngagementType.DEVICE_QR,
             )
             assertEquals("1.1", renderedDe.version)

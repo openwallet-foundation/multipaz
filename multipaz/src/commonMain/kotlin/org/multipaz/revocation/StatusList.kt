@@ -78,7 +78,7 @@ class StatusList(
         val creationTime = Clock.System.now()
         return CompressedStatusList(
             bitsPerItem = bitsPerItem,
-            compressedStatusList = ByteString(statusList.zlibDeflate(9)),
+            compressedStatusList = ByteString(statusList).zlibDeflate(9),
             creationTime = creationTime,
             expirationTime = creationTime + timeToLive,
             aggregationUri = aggregationUri,

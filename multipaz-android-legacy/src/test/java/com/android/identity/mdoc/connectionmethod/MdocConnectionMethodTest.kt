@@ -75,7 +75,7 @@ class MdocConnectionMethodTest {
             NdefRecord.Tnf.EXTERNAL_TYPE,
             Nfc.EXTERNAL_TYPE_ISO_18013_5_NFC.encodeToByteString(),
             "nfc".encodeToByteString(),
-            ByteString("010301ff".fromHex())
+            "010301ff".fromHex()
         )
         assertNull(MdocConnectionMethodNfc.fromNdefRecord(truncated, MdocRole.MDOC_READER))
     }

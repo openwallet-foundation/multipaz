@@ -47,6 +47,7 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.crypto.buildX509Cert
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.DataItem
 import org.multipaz.document.Document
@@ -80,7 +81,7 @@ import org.multipaz.openid.OpenID4VPClientMetadata
 import org.multipaz.openid.OpenID4VPVpFormatsSupported
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
 import org.multipaz.verification.VerifierIdentity
 import kotlin.random.Random
@@ -161,7 +162,7 @@ class MatcherTest {
         harnessInitializer(harness)
 
         val dcql = dcqlProvider(harness)
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
         val readerAuthKey = if (readerAuthKeyProvider != null) {
             readerAuthKeyProvider(harness)
         } else if (signRequest) {
@@ -244,7 +245,7 @@ class MatcherTest {
         harness.initialize()
         harnessInitializer(harness)
 
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
         val encryptionInfo = buildCborArray {
             add("dcapi")
             addCborMap {
@@ -252,23 +253,23 @@ class MatcherTest {
                 put("recipientPublicKey", encryptionKey.toCoseKey().toDataItem())
             }
         }
-        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toByteArray().toBase64Url()
+        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
         val dcapiInfo = buildCborArray {
             add(base64EncryptionInfo)
             add(ORIGIN)
         }
-        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo).toByteArray())
+        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
         val sessionTranscript = buildCborArray {
             add(Simple.NULL) // DeviceEngagementBytes
             add(Simple.NULL) // EReaderKeyBytes
             addCborArray {
                 add("dcapi")
-                add(ByteString(dcapiInfoDigest))
+                add(dcapiInfoDigest)
             }
         }
 
         val deviceRequest = deviceRequestBuilder(harness, sessionTranscript)
-        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toByteArray().toBase64Url()
+        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toBase64Url()
         Logger.iCbor(TAG, "deviceRequest", deviceRequest.toDataItem())
 
         val credentialDatabase = calculateCredentialDatabase(
@@ -505,7 +506,7 @@ class MatcherTest {
                 ]}]}
             """.trimIndent().trim()
 
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
 
         // First alternative: the openid4vp-v1-unsigned protocol — not supported by the mDL.
         val openid4vpData = OpenID4VP.generateRequest(
@@ -527,25 +528,25 @@ class MatcherTest {
                 put("recipientPublicKey", encryptionKey.toCoseKey().toDataItem())
             }
         }
-        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toByteArray().toBase64Url()
+        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
         val dcapiInfo = buildCborArray {
             add(base64EncryptionInfo)
             add(ORIGIN)
         }
-        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo).toByteArray())
+        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
             addCborArray {
                 add("dcapi")
-                add(ByteString(dcapiInfoDigest))
+                add(dcapiInfoDigest)
             }
         }
         val deviceRequest = buildDeviceRequestFromDcql(
             sessionTranscript = sessionTranscript,
             dcqlString = dcql,
         ) {}
-        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toByteArray().toBase64Url()
+        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toBase64Url()
 
         val credentialDatabase = calculateCredentialDatabase(
             appName = "Test App",
@@ -3423,7 +3424,7 @@ class MatcherTest {
                 harness.provisionStandardDocuments()
             },
             dcqlProvider = { harness ->
-                val iacaSkiBase64Url = harness.iacaCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
+                val iacaSkiBase64Url = harness.iacaCert.subjectKeyIdentifier!!.toBase64Url()
                 """
                     {
                       "credentials": [
@@ -3466,7 +3467,7 @@ class MatcherTest {
 
     @Test
     fun testMatcher_OpenID4VP_mDL_trustedAuthorities_nonMatching() = runTest {
-        val wrongSkiBase64Url = byteArrayOf(1, 2, 3, 4, 5).toBase64Url()
+        val wrongSkiBase64Url = ByteString(1, 2, 3, 4, 5).toBase64Url()
         val matcherResult = testMatcherDcql(
             signRequest = true,
             encryptionKey = null,
@@ -3582,8 +3583,8 @@ class MatcherTest {
             )
         }
 
-        val ski1 = iacaCert1.subjectKeyIdentifier!!.toByteArray().toBase64Url()
-        val ski2 = iacaCert2.subjectKeyIdentifier!!.toByteArray().toBase64Url()
+        val ski1 = iacaCert1.subjectKeyIdentifier!!.toBase64Url()
+        val ski2 = iacaCert2.subjectKeyIdentifier!!.toBase64Url()
 
         // 1. Query for Issuer 1 only
         val result1 = testMatcherDcql(
@@ -3705,9 +3706,9 @@ class MatcherTest {
             )
         }
 
-        val rootSki = rootCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
-        val intermediateSki = intermediateCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
-        val unrelatedSki = byteArrayOf(9, 9, 9, 9).toBase64Url()
+        val rootSki = rootCert.subjectKeyIdentifier!!.toBase64Url()
+        val intermediateSki = intermediateCert.subjectKeyIdentifier!!.toBase64Url()
+        val unrelatedSki = ByteString(9, 9, 9, 9).toBase64Url()
 
         // Match intermediate SKI
         val resultIntermediate = testMatcherDcql(
@@ -3785,7 +3786,7 @@ class MatcherTest {
                 harness.provisionStandardDocuments()
             },
             dcqlProvider = { harness ->
-                val iacaSkiBase64Url = harness.iacaCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
+                val iacaSkiBase64Url = harness.iacaCert.subjectKeyIdentifier!!.toBase64Url()
                 """
                     {
                       "credentials": [
@@ -3823,7 +3824,7 @@ class MatcherTest {
 
     @Test
     fun testMatcher_OpenID4VP_sdjwt_trustedAuthorities_nonMatching() = runTest {
-        val wrongSkiBase64Url = byteArrayOf(1, 2, 3, 4, 5).toBase64Url()
+        val wrongSkiBase64Url = ByteString(1, 2, 3, 4, 5).toBase64Url()
         val matcherResult = testMatcherDcql(
             signRequest = true,
             encryptionKey = null,
@@ -4755,16 +4756,16 @@ class MatcherTest {
                         put(33, cert.encoded)
                     })
                     add(Simple.NULL)
-                    add("014943a50387c150da7de3b517d8800efcf52f62b0e81cdc333e4a2d971a9e4e04c82c6ac214189586d6689b8e6028ff7a6c5dff6d3fbcb7eaec727f62bf89f3".fromHexByteString())
+                    add("014943a50387c150da7de3b517d8800efcf52f62b0e81cdc333e4a2d971a9e4e04c82c6ac214189586d6689b8e6028ff7a6c5dff6d3fbcb7eaec727f62bf89f3".fromHex())
                 })
             })
         }
 
         val deviceRequest = DeviceRequest.fromDataItem(deviceRequestCbor)
-        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toByteArray().toBase64Url()
+        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toBase64Url()
 
         val encryptionKey = Crypto.createEcPrivateKey(EcCurve.P256)
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
         val encryptionInfo = buildCborArray {
             add("dcapi")
             addCborMap {
@@ -4772,7 +4773,7 @@ class MatcherTest {
                 put("recipientPublicKey", encryptionKey.toCoseKey().toDataItem())
             }
         }
-        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toByteArray().toBase64Url()
+        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
 
         val credentialDatabase = calculateCredentialDatabase(
             appName = "Test App",
@@ -6753,7 +6754,7 @@ class MatcherTest {
                         addJsonObject {
                             put("protocol", "org-iso-mdoc")
                             putJsonObject("data") {
-                                put("deviceRequest", deviceRequestBytes.toByteArray().toBase64Url())
+                                put("deviceRequest", deviceRequestBytes.toBase64Url())
                             }
                         }
                     }
@@ -6780,30 +6781,30 @@ class MatcherTest {
 
         val malformedPayloads = listOf(
             // GHSA-99m9-f8p8-p944 PoC 1: {"version": tag(24, break), "docRequests": []}
-            "a26776657273696f6ed818ff6b646f63526571756573747380".fromHexByteString(),
+            "a26776657273696f6ed818ff6b646f63526571756573747380".fromHex(),
             // Top-level semantic tag followed by break
-            "d818ff".fromHexByteString(),
+            "d818ff".fromHex(),
             // ItemsRequest with tag+break as nameSpaces map key
             wrapItemsRequest(
-                "a267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1d818ffa16a676976656e5f6e616d65f4".fromHexByteString()
+                "a267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1d818ffa16a676976656e5f6e616d65f4".fromHex()
             ),
             // ItemsRequest with tag+break as intent_to_retain value
             wrapItemsRequest(
-                "a267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1716f72672e69736f2e31383031332e352e31a16a676976656e5f6e616d65d818ff".fromHexByteString()
+                "a267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1716f72672e69736f2e31383031332e352e31a16a676976656e5f6e616d65d818ff".fromHex()
             ),
             // ItemsRequest with tag+break as dataElementIdentifierMapping key
             wrapItemsRequest(
-                "a367646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1615fa162656cf46b72657175657374496e666fa1781c64617461456c656d656e744964656e7469666965724d617070696e67a1d818ff82716f72672e69736f2e31383031332e352e316a676976656e5f6e616d65".fromHexByteString()
+                "a367646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1615fa162656cf46b72657175657374496e666fa1781c64617461456c656d656e744964656e7469666965724d617070696e67a1d818ff82716f72672e69736f2e31383031332e352e316a676976656e5f6e616d65".fromHex()
             ),
             // Odd-length indefinite map
-            "bf6776657273696f6eff".fromHexByteString(),
+            "bf6776657273696f6eff".fromHex(),
             // Break stop code inside definite-length array and definite-length map
-            "8201ff".fromHexByteString(),
-            "a16161ff".fromHexByteString(),
+            "8201ff".fromHex(),
+            "a16161ff".fromHex(),
             // 32-bit map entry count wrap (0x80000000 * 2) and 64-bit array/bstr length truncations
-            "ba80000000".fromHexByteString(),
-            "9b0000000100000000".fromHexByteString(),
-            "5b0000000100000000".fromHexByteString(),
+            "ba80000000".fromHex(),
+            "9b0000000100000000".fromHex(),
+            "5b0000000100000000".fromHex(),
         )
         for (payload in malformedPayloads) {
             Assert.assertEquals("", runIsoDeviceRequest(payload))
@@ -6811,7 +6812,7 @@ class MatcherTest {
 
         // Positive control: valid indefinite-length CBOR DeviceRequest still matches the mDL.
         val validIndefiniteDeviceRequest =
-            "bf6776657273696f6e63312e306b646f6352657175657374739fbf6c6974656d7352657175657374d818584ca267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573bf716f72672e69736f2e31383031332e352e31bf6a676976656e5f6e616d65f4ffffffffff".fromHexByteString()
+            "bf6776657273696f6e63312e306b646f6352657175657374739fbf6c6974656d7352657175657374d818584ca267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573bf716f72672e69736f2e31383031332e352e31bf6a676976656e5f6e616d65f4ffffffffff".fromHex()
         Assert.assertEquals(
             """
                 Set
@@ -6868,7 +6869,7 @@ class MatcherTest {
         }
 
         // GHSA-99m9-f8p8-p944 PoC 2: 11-byte DER SEQUENCE claiming length 0xffffffff (wraps on 32-bit)
-        val malformedDerCert = "3084ffffffff300b000100".fromHexByteString()
+        val malformedDerCert = "3084ffffffff300b000100".fromHex()
         val itemsRequestBytes = Cbor.encode(
             buildCborMap {
                 put("docType", DrivingLicense.MDL_DOCTYPE)
@@ -6899,7 +6900,7 @@ class MatcherTest {
         )
         Assert.assertEquals(
             "",
-            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthBstr.toByteArray().toBase64Url()) })
+            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthBstr.toBase64Url()) })
         )
 
         // 2. ISO 18013-5 readerAuth unprotected x5chain as array of bstr
@@ -6923,7 +6924,7 @@ class MatcherTest {
         )
         Assert.assertEquals(
             "",
-            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthArray.toByteArray().toBase64Url()) })
+            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthArray.toBase64Url()) })
         )
 
         // 3. ISO 18013-5 v1.1 readerAuthAll protected header x5chain
@@ -6948,14 +6949,14 @@ class MatcherTest {
         )
         Assert.assertEquals(
             "",
-            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthAll.toByteArray().toBase64Url()) })
+            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthAll.toBase64Url()) })
         )
 
         // 4. OpenID4VP signed and multisigned x5c headers
         val malformedHeader = buildJsonObject {
             put("alg", "ES256")
-            putJsonArray("x5c") { add(JsonPrimitive(malformedDerCert.toByteArray().toBase64Url())) }
-        }.toString().encodeToByteArray().toBase64Url()
+            putJsonArray("x5c") { add(JsonPrimitive(malformedDerCert.toBase64Url())) }
+        }.toString().encodeToByteString().toBase64Url()
         val dcqlPayload = """
             {
               "nonce": "n-123",
@@ -6968,7 +6969,7 @@ class MatcherTest {
                 }]
               }
             }
-        """.trimIndent().encodeToByteArray().toBase64Url()
+        """.trimIndent().encodeToByteString().toBase64Url()
         Assert.assertEquals(
             "",
             runRawRequest(
@@ -7256,7 +7257,7 @@ class MatcherTest {
                 buildJsonObject {
                     req.forEach { (k, v) ->
                         if (k == "payload") {
-                            put("payload", patchedPayload.toString().encodeToByteArray().toBase64Url())
+                            put("payload", patchedPayload.toString().encodeToByteString().toBase64Url())
                         } else {
                             put(k, v)
                         }

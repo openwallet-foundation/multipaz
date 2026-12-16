@@ -282,7 +282,7 @@ class RevocationProxyServerTest {
             assertEquals("application/statuslist+cwt", okBody.contentType)
             assertEquals("\"v1\"", okBody.etag)
             assertEquals("Wed, 21 Oct 2015 07:28:00 GMT", okBody.lastModified)
-            assertContentEquals(binaryPayload, okBody.bodyBase64!!.fromBase64())
+            assertContentEquals(binaryPayload, okBody.bodyBase64!!.fromBase64().toByteArray())
             assertEquals("application/statuslist+cwt, application/statuslist+jwt;q=0.9", observedAccept)
             assertEquals("identity", observedAcceptEncoding)
 
@@ -332,7 +332,7 @@ class RevocationProxyServerTest {
             }
             assertEquals(HttpStatusCode.OK, redirectOk.status)
             val redirectOkBody = json.decodeFromString(RevocationFetchResponse.serializer(), redirectOk.bodyAsText())
-            assertContentEquals(binaryPayload, redirectOkBody.bodyBase64!!.fromBase64())
+            assertContentEquals(binaryPayload, redirectOkBody.bodyBase64!!.fromBase64().toByteArray())
 
             val redirectPrivate = client.post("/api/verifier/revocation-fetch") {
                 contentType(ContentType.Application.Json)

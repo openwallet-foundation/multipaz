@@ -6,6 +6,7 @@
 package org.multipaz.tools.frontend.verifier.openid4vp
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject

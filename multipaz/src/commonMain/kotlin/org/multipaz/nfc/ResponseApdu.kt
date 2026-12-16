@@ -33,7 +33,7 @@ data class ResponseApdu(
      * Gets the status as a hexadecimal string.
      */
     val statusHexString: String
-        get() = byteArrayOf(sw1.toByte(), sw2.toByte()).toHex()
+        get() = ByteString(sw1.toByte(), sw2.toByte()).toHex()
 
     /**
      * Encodes the APDU as bytes.
@@ -57,7 +57,7 @@ data class ResponseApdu(
          */
         fun decode(encoded: ByteArray): ResponseApdu {
             require(encoded.size >= 2)
-            val reader = ByteDataReader(encoded)
+            val reader = ByteDataReader(ByteString(encoded))
             val payload = reader.getByteString(encoded.size - 2)
             val sw1 = reader.getUInt8().toInt()
             val sw2 = reader.getUInt8().toInt()

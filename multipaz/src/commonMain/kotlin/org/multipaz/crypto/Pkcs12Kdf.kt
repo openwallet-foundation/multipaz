@@ -93,9 +93,9 @@ internal object Pkcs12Kdf {
         var outOffset = 0
 
         for (i in 1..c) {
-            var a = Crypto.digest(algorithm, d + iBuf)
+            var a = Crypto.digestBytes(algorithm, d + iBuf)
             for (j in 2..iterationCount) {
-                a = Crypto.digest(algorithm, a)
+                a = Crypto.digestBytes(algorithm, a)
             }
 
             val copyLen = minOf(u, keyLength - outOffset)

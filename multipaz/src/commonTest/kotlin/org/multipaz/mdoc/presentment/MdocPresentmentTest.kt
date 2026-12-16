@@ -2,6 +2,7 @@ package org.multipaz.mdoc.presentment
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -171,7 +172,7 @@ class MdocPresentmentTest {
         assertEquals(1, decryptedDocuments.documents[0].issuerNamespaces.data.size)
         assertEquals(1, decryptedDocuments.documents[0].issuerNamespaces.data[DrivingLicense.MDL_NAMESPACE]!!.size)
         assertEquals(
-            ByteString(SampleData.PORTRAIT_BASE64URL.fromBase64Url()),
+            SampleData.PORTRAIT_BASE64URL.fromBase64Url(),
             decryptedDocuments.documents[0].issuerNamespaces.data[DrivingLicense.MDL_NAMESPACE]!!["portrait"]!!.dataElementValue.asBstr
         )
 
@@ -333,13 +334,13 @@ class MdocPresentmentTest {
 
         assertEquals(1, dr.otherDocuments.size)
         assertEquals("dc+sd-jwt", dr.otherDocuments[0].docFormat)
-        val decompressedData = dr.otherDocuments[0].data.toByteArray().zlibInflate()
+        val decompressedData = dr.otherDocuments[0].data.zlibInflate()
         val sdJwtKb = SdJwtKb.fromCompactSerialization(decompressedData.decodeToString())
         val sessionTranscriptBytes = Tagged(
             tagNumber = Tagged.ENCODED_CBOR,
             taggedItem = Bstr(Cbor.encode(sessionTranscript))
         )
-        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes).toByteArray()).toBase64Url()
+        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
 
         val processedPayload = sdJwtKb.verify(
             issuerKey = harness.dsKey.publicKey,
@@ -561,7 +562,7 @@ class MdocPresentmentTest {
         )
         val encodedDr = openIdResponse.vpToken["vp_token"]!!.jsonObject["mdl_zk"]!!
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val openIdDr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDr)))
+        val openIdDr = DeviceResponse.fromDataItem(Cbor.decode(encodedDr))
         assertEquals("mock_v7", openIdDr.zkDocuments.single().documentData.zkSystemSpecId)
     }
 

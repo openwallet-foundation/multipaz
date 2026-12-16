@@ -76,7 +76,7 @@ data class OpenID4VPRequesterIdentity(
                 }
                 clientId.startsWith(X509_HASH_PREFIX) -> {
                     val expectedHash = clientId.substring(X509_HASH_PREFIX.length)
-                    val actualHash = Crypto.digest(Algorithm.SHA256, leafCert.encoded.toByteArray()).toBase64Url()
+                    val actualHash = Crypto.digest(Algorithm.SHA256, leafCert.encoded).toBase64Url()
                     require(expectedHash == actualHash) {
                         "client_id '$clientId' does not match leaf certificate SHA-256 hash '$actualHash'"
                     }

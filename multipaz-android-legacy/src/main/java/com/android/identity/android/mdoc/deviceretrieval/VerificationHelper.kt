@@ -346,7 +346,7 @@ class VerificationHelper internal constructor(
                     Base64.URL_SAFE or Base64.NO_PADDING
                 )
                 if (encodedDeviceEngagement != null) {
-                    Logger.dCbor(TAG, "Device Engagement from QR code", encodedDeviceEngagement)
+                    Logger.dCbor(TAG, "Device Engagement from QR code", ByteString(encodedDeviceEngagement))
                     val handover = Simple.NULL
                     setDeviceEngagement(encodedDeviceEngagement, handover, EngagementMethod.QR_CODE)
                     val engagementParser = EngagementParser(encodedDeviceEngagement)
@@ -377,9 +377,9 @@ class VerificationHelper internal constructor(
     }
 
     private fun transceive(isoDep: IsoDepTransceiver, apdu: ByteArray): ByteArray {
-        Logger.dHex(TAG, "transceive: Sending APDU", apdu)
+        Logger.dHex(TAG, "transceive: Sending APDU", ByteString(apdu))
         val ret = isoDep.transceive(apdu)
-        Logger.dHex(TAG, "transceive: Received APDU", ret)
+        Logger.dHex(TAG, "transceive: Received APDU", ByteString(ret))
         return ret
     }
 
@@ -389,7 +389,7 @@ class VerificationHelper internal constructor(
         apdu = NfcUtil.createApduReadBinary(offset, size)
         ret = transceive(isoDep, apdu)
         if (ret.size < 2 || ret[ret.size - 2] != 0x90.toByte() || ret[ret.size - 1] != 0x00.toByte()) {
-            Logger.eHex(TAG, "Error sending READ_BINARY command, ret", ret)
+            Logger.eHex(TAG, "Error sending READ_BINARY command, ret", ByteString(ret))
             return null
         }
         return Arrays.copyOfRange(ret, 0, ret.size - 2)
@@ -416,7 +416,7 @@ class VerificationHelper internal constructor(
                 Logger.eHex(
                     TAG,
                     "ndefReadMessage: Malformed response for first READ_BINARY command for length, ret",
-                    ret,
+                    ByteString(ret),
                 )
                 return null
             }
@@ -484,7 +484,7 @@ class VerificationHelper internal constructor(
 
         var apdu: ByteArray
         var ret: ByteArray
-        Logger.dHex(TAG, "ndefTransact: writing NDEF message", ndefMessage)
+        Logger.dHex(TAG, "ndefTransact: writing NDEF message", ByteString(ndefMessage))
 
         // See Type 4 Tag Technical Specification Version 1.2 section 7.5.5 NDEF Write Procedure
         // for how this is done.
@@ -510,7 +510,7 @@ class VerificationHelper internal constructor(
             apdu = NfcUtil.createApduUpdateBinary(0x0000, data)
             ret = transceive(isoDep, apdu)
             if (!ret.contentEquals(NfcUtil.STATUS_WORD_OK)) {
-                Logger.eHex(TAG, "Error sending combined UPDATE_BINARY command, ret", ret)
+                Logger.eHex(TAG, "Error sending combined UPDATE_BINARY command, ret", ByteString(ret))
                 return null
             }
         } else {
@@ -520,7 +520,7 @@ class VerificationHelper internal constructor(
             apdu = NfcUtil.createApduUpdateBinary(0x0000, byteArrayOf(0x00, 0x00))
             ret = transceive(isoDep, apdu)
             if (!ret.contentEquals(NfcUtil.STATUS_WORD_OK)) {
-                Logger.eHex(TAG, "Error sending initial UPDATE_BINARY command, ret", ret)
+                Logger.eHex(TAG, "Error sending initial UPDATE_BINARY command, ret", ByteString(ret))
                 return null
             }
 
@@ -534,7 +534,7 @@ class VerificationHelper internal constructor(
                 apdu = NfcUtil.createApduUpdateBinary(offset + 2, bytesToWrite)
                 ret = transceive(isoDep, apdu)
                 if (!ret.contentEquals(NfcUtil.STATUS_WORD_OK)) {
-                    Logger.eHex(TAG, "Error sending UPDATE_BINARY command with payload, ret", ret)
+                    Logger.eHex(TAG, "Error sending UPDATE_BINARY command with payload, ret", ByteString(ret))
                     return null
                 }
                 remaining -= numBytesToWrite
@@ -549,7 +549,7 @@ class VerificationHelper internal constructor(
             apdu = NfcUtil.createApduUpdateBinary(0x0000, encodedLength)
             ret = transceive(isoDep, apdu)
             if (!ret.contentEquals(NfcUtil.STATUS_WORD_OK)) {
-                Logger.eHex(TAG, "Error sending final UPDATE_BINARY command, ret", ret)
+                Logger.eHex(TAG, "Error sending final UPDATE_BINARY command, ret", ByteString(ret))
                 return null
             }
         }
@@ -563,7 +563,7 @@ class VerificationHelper internal constructor(
 
         // Now read NDEF file...
         val receivedNdefMessage = ndefReadMessage(isoDep, tWaitMillis, nWait, maxLe) ?: return null
-        Logger.dHex(TAG, "ndefTransact: read NDEF message", receivedNdefMessage)
+        Logger.dHex(TAG, "ndefTransact: read NDEF message", ByteString(receivedNdefMessage))
         return receivedNdefMessage
     }
 
@@ -622,13 +622,13 @@ class VerificationHelper internal constructor(
                         NfcUtil.createApduApplicationSelect(NfcUtil.AID_FOR_TYPE_4_TAG_NDEF_APPLICATION)
                     ret = transceive(isoDep, apdu)
                     if (!Arrays.equals(ret, NfcUtil.STATUS_WORD_OK)) {
-                        Logger.eHex(TAG, "NDEF application selection failed, ret", ret)
+                        Logger.eHex(TAG, "NDEF application selection failed, ret", ByteString(ret))
                         throw IllegalStateException("NDEF application selection failed")
                     }
                     apdu = NfcUtil.createApduSelectFile(NfcUtil.CAPABILITY_CONTAINER_FILE_ID)
                     ret = transceive(isoDep, apdu)
                     if (!Arrays.equals(ret, NfcUtil.STATUS_WORD_OK)) {
-                        Logger.eHex(TAG, "Error selecting capability file, ret", ret)
+                        Logger.eHex(TAG, "Error selecting capability file, ret", ByteString(ret))
                         throw IllegalStateException("Error selecting capability file")
                     }
 
@@ -653,7 +653,7 @@ class VerificationHelper internal constructor(
                     apdu = NfcUtil.createApduSelectFile(ndefFileId)
                     ret = transceive(isoDep, apdu)
                     if (!Arrays.equals(ret, NfcUtil.STATUS_WORD_OK)) {
-                        Logger.eHex(TAG, "Error selecting NDEF file, ret", ret)
+                        Logger.eHex(TAG, "Error selecting NDEF file, ret", ByteString(ret))
                         throw IllegalStateException("Error selecting NDEF file")
                     }
 
@@ -735,10 +735,10 @@ class VerificationHelper internal constructor(
                         null,
                         options
                     ) // TODO: pass ReaderEngagement message
-                    Logger.dHex(TAG, "Handover Request sent", hrMessage)
+                    Logger.dHex(TAG, "Handover Request sent", ByteString(hrMessage))
                     val hsMessage = ndefTransact(isoDep, hrMessage, spr.tWaitMillis, spr.nWait, mlc, mle)
                         ?: throw IllegalStateException("Handover Request failed")
-                    Logger.dHex(TAG, "Handover Select received", hsMessage)
+                    Logger.dHex(TAG, "Handover Select received", ByteString(hsMessage))
                     val elapsedTime = System.currentTimeMillis() - timeMillisBegin
                     Logger.i(TAG, "Time spent in NFC negotiated handover: $elapsedTime ms")
                     var encodedDeviceEngagement: ByteArray? = null
@@ -754,7 +754,7 @@ class VerificationHelper internal constructor(
                             encodedDeviceEngagement = r.payload
                             Logger.dCbor(TAG,
                                 "Device Engagement from NFC negotiated handover",
-                                encodedDeviceEngagement
+                                ByteString(encodedDeviceEngagement)
                             )
                         } else if (r.tnf == NdefRecord.TNF_MIME_MEDIA || r.tnf == NdefRecord.TNF_EXTERNAL_TYPE) {
                             val cm = NfcUtil.fromNdefRecord(r, true)
@@ -861,7 +861,7 @@ class VerificationHelper internal constructor(
                 .end()
                 .build()
         ).toByteArray()
-        Logger.dCbor(TAG, "SessionTranscript", newEncodedSessionTranscript)
+        Logger.dCbor(TAG, "SessionTranscript", ByteString(newEncodedSessionTranscript))
         val newSessionEncryption = SessionEncryption(
             MdocRole.MDOC_READER,
             newEphemeralKey,
@@ -1015,7 +1015,7 @@ class VerificationHelper internal constructor(
     private fun handleReverseEngagementMessageData(data: ByteArray) {
         val currentTransport = dataTransport
         try {
-            Logger.dCbor(TAG, "MessageData", data)
+            Logger.dCbor(TAG, "MessageData", ByteString(data))
             val map = Cbor.decode(ByteString(data))
             require(map is CborMap) { "MessageData must be a CBOR map" }
             if (!map.hasKey("deviceEngagementBytes")) {
@@ -1031,7 +1031,7 @@ class VerificationHelper internal constructor(
                 "Expected CBOR tag ${Tagged.ENCODED_CBOR} on deviceEngagementBytes"
             }
             val encodedDeviceEngagement = deviceEngagementItem.taggedItem.asBstr.toByteArray()
-            Logger.dCbor(TAG, "Extracted DeviceEngagement", encodedDeviceEngagement)
+            Logger.dCbor(TAG, "Extracted DeviceEngagement", ByteString(encodedDeviceEngagement))
 
             // 18013-7 says to use ReaderEngagementBytes for Handover when ReaderEngagement
             // is available and neither QR or NFC is used.
@@ -1055,7 +1055,7 @@ class VerificationHelper internal constructor(
             reportError(IllegalStateException("onMessageReceived but no message"))
             return
         }
-        Logger.dCbor(TAG, "SessionData received", data)
+        Logger.dCbor(TAG, "SessionData received", ByteString(data))
         if (deviceEngagement == null) {
             // DeviceEngagement is delivered in the first message...
             handleReverseEngagementMessageData(data)
@@ -1083,7 +1083,7 @@ class VerificationHelper internal constructor(
         // currently does not define other kinds of messages).
         //
         if (decryptedMessage.first != null) {
-            Logger.dCbor(TAG, "DeviceResponse received", decryptedMessage.first!!)
+            Logger.dCbor(TAG, "DeviceResponse received", ByteString(decryptedMessage.first!!))
             timestampResponseReceived = Clock.System.now().toEpochMilliseconds()
             reportResponseReceived(decryptedMessage.first!!)
         } else {
@@ -1138,7 +1138,7 @@ class VerificationHelper internal constructor(
     }
 
     fun reportReaderEngagementReady(readerEngagement: ByteArray) {
-        Logger.dCbor(TAG, "reportReaderEngagementReady", readerEngagement)
+        Logger.dCbor(TAG, "reportReaderEngagementReady", ByteString(readerEngagement))
         listenerExecutor.execute { listener.onReaderEngagementReady(readerEngagement) }
     }
 
@@ -1230,11 +1230,11 @@ class VerificationHelper internal constructor(
         checkNotNull(deviceEngagement) { "Device engagement is null" }
         checkNotNull(ephemeralKey) { "New object must be created" }
         checkNotNull(dataTransport) { "Not connected to a remote device" }
-        Logger.dCbor(TAG, "DeviceRequest to send", deviceRequestBytes)
+        Logger.dCbor(TAG, "DeviceRequest to send", ByteString(deviceRequestBytes))
         val message = sessionEncryptionReader!!.encryptMessage(
             deviceRequestBytes, null
         )
-        Logger.dCbor(TAG, "SessionData to send", message)
+        Logger.dCbor(TAG, "SessionData to send", ByteString(message))
         dataTransport!!.sendMessage(message)
         timestampRequestSent = Clock.System.now().toEpochMilliseconds()
     }

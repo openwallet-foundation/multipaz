@@ -67,6 +67,7 @@ import org.multipaz.util.AndroidAttestationExtensionParser
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.validateAndroidKeyAttestation
 import org.multipaz.webtoken.buildJwt
+import java.security.MessageDigest
 
 /**
  * RPC state endpoint for registering device attestations with [CloudSecureAreaServer].
@@ -201,12 +202,14 @@ class CloudSecureAreaState(
                 onWrongPassphrase()
                 throw CloudWrongPassphraseException("Passphrase required but none was supplied")
             }
-            val saltedPassphrase = ByteString(
-                Crypto.digest(
-                    Algorithm.SHA256,
-                    clientPassphraseSalt.toByteArray() + givenPassphrase.encodeToByteArray()
-                )
-            )
+            val passphraseBytes = givenPassphrase.encodeToByteArray()
+            val saltedInput = clientPassphraseSalt.toByteArray() + passphraseBytes
+            val saltedPassphrase = try {
+                ByteString(MessageDigest.getInstance("SHA-256").digest(saltedInput))
+            } finally {
+                passphraseBytes.secureZero()
+                saltedInput.secureZero()
+            }
             if (saltedPassphrase != clientSaltedPassphrase) {
                 server.passphraseFailureEnforcer.recordFailedPassphraseAttempt(currentClientId)
                 onWrongPassphrase()
@@ -222,14 +225,18 @@ class CloudSecureAreaState(
         val server = BackendEnvironment.getInterface(CloudSecureAreaServer::class)!!
         val currentClientId = RpcAuthContext.getClientId()
         val salt = server.random.nextBytes(32)
-        val saltedPassphrase = Crypto.digest(
-            Algorithm.SHA256,
-            salt + passphrase.encodeToByteArray()
-        )
+        val passphraseBytes = passphrase.encodeToByteArray()
+        val saltedInput = salt + passphraseBytes
+        val saltedPassphrase = try {
+            ByteString(MessageDigest.getInstance("SHA-256").digest(saltedInput))
+        } finally {
+            passphraseBytes.secureZero()
+            saltedInput.secureZero()
+        }
         registrationComplete = true
         clientId = currentClientId
         clientPassphraseSalt = ByteString(salt)
-        clientSaltedPassphrase = ByteString(saltedPassphrase)
+        clientSaltedPassphrase = saltedPassphrase
         return server.attestationKey.certChain
     }
 
@@ -357,7 +364,7 @@ class CloudSecureAreaState(
         )
         Crypto.checkSignature(
             keyContext.localKey,
-            dataThatWasSignedLocally.toByteArray(),
+            dataThatWasSignedLocally,
             Algorithm.ES256,
             signature
         )
@@ -373,7 +380,7 @@ class CloudSecureAreaState(
         val secureArea = SoftwareSecureArea.create(storage)
         return secureArea.sign(
             "CloudKey",
-            dataToSign.toByteArray()
+            dataToSign
         )
     }
 
@@ -412,7 +419,7 @@ class CloudSecureAreaState(
         )
         Crypto.checkSignature(
             keyContext.localKey,
-            dataThatWasSignedLocally.toByteArray(),
+            dataThatWasSignedLocally,
             Algorithm.ES256,
             signature
         )
@@ -472,7 +479,7 @@ class CloudSecureAreaState(
         )
         Crypto.checkSignature(
             keyContext.localKey,
-            dataThatWasSignedLocally.toByteArray(),
+            dataThatWasSignedLocally,
             Algorithm.ES256,
             signature
         )
@@ -488,7 +495,7 @@ class CloudSecureAreaState(
         val secureArea = SoftwareSecureArea.create(storage)
         val sharedSecretBytes = secureArea.kemDecapsulate(
             "CloudKey",
-            ciphertext.toByteArray()
+            ciphertext
         ).use { it.encoded }
         return try {
             ByteString(sharedSecretBytes)
@@ -600,11 +607,21 @@ class CloudSecureAreaServer(
     }
 
     internal suspend fun encryptKeyContext(keyContext: CloudKeyContext): ByteString {
-        return ByteString(cipher.encrypt(keyContext.toCbor().toByteArray()))
+        val plaintext = keyContext.toCbor().toByteArray()
+        return try {
+            ByteString(cipher.encrypt(plaintext))
+        } finally {
+            plaintext.secureZero()
+        }
     }
 
     internal suspend fun decryptKeyContext(encryptedKeyContext: ByteString): CloudKeyContext {
-        return CloudKeyContext.fromCbor(ByteString(cipher.decrypt(encryptedKeyContext.toByteArray())))
+        val plaintext = cipher.decrypt(encryptedKeyContext.toByteArray())
+        return try {
+            CloudKeyContext.fromCbor(ByteString(plaintext))
+        } finally {
+            plaintext.secureZero()
+        }
     }
 
     internal suspend fun validateLocalKeyAttestation(
@@ -752,7 +769,7 @@ class CloudSecureAreaServer(
                 }
             }
             openid4vciKeyAttestationCertification?.let { put("certification", it) }
-            put("nonce", config.challenge.toByteArray().toBase64Url())
+            put("nonce", config.challenge.toBase64Url())
             put("attested_keys", JsonArray(attestedKeysJwks))
         }
     }

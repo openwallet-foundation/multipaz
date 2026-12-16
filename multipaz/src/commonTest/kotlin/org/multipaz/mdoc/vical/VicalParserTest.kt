@@ -961,7 +961,7 @@ yPxFAiAaQMxnrcRJopU6SRrNTq1x29UlFJdaE7XHvdXu1sXnDA==
 
     @Test
     fun testAustroadsVical() = runTest {
-        val signedVical = SignedVical.parse(AUSTROADS_VICAL_20240919_BASE64.fromBase64Url())
+        val signedVical = SignedVical.parse(AUSTROADS_VICAL_20240919_BASE64.fromBase64Url().toByteArray())
 
         // Check the VICAL contains a single certificate...
         assertEquals(1, signedVical.vicalProviderCertificateChain.certificates.size)
@@ -1025,7 +1025,7 @@ Mbff+DlHy77+wXISb35NiZ8FdVHgC2ut4fDQTRN4
 
     @Test
     fun testAamvaVical() = runTest {
-        val signedVical = SignedVical.parse(AAMVA_VICAL_20240925_BASE64.fromBase64Url())
+        val signedVical = SignedVical.parse(AAMVA_VICAL_20240925_BASE64.fromBase64Url().toByteArray())
 
         // Check the VICAL contains three certificates.
         assertEquals(3, signedVical.vicalProviderCertificateChain.certificates.size)
@@ -1171,7 +1171,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
         val origSign1 = CoseSign1.fromDataItem(Cbor.decode(ByteString(encodedNonCrit)))
         val critSign1 = Cose.coseSign1Sign(
             signingKey = providerSigner,
-            message = origSign1.payload!!.toByteArray(),
+            message = origSign1.payload!!,
             includeMessageInPayload = true,
             protectedHeaders = origSign1.protectedHeaders + mapOf(
                 CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },

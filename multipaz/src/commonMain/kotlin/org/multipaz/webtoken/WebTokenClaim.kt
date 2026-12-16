@@ -172,7 +172,7 @@ abstract class WebTokenClaim<T: Any>(
                     ?: throw IllegalArgumentException("Invalid '${claim.strKey}' claim: expected JSON number")
                 ByteString::class -> {
                     require(json.isString) { "Invalid '${claim.strKey}' claim: expected JSON string" }
-                    ByteString(json.content.fromBase64Url())
+                    json.content.fromBase64Url()
                 }
                 else -> throw IllegalArgumentException("Unsupported claim type")
             }
@@ -194,7 +194,7 @@ abstract class WebTokenClaim<T: Any>(
                 Float::class -> this.put(claim.strKey, value as Float)
                 Double::class -> this.put(claim.strKey, value as Double)
                 Instant::class -> this.put(claim.strKey, (value as Instant).epochSeconds)
-                ByteString::class -> this.put(claim.strKey, (value as ByteString).toByteArray().toBase64Url())
+                ByteString::class -> this.put(claim.strKey, (value as ByteString).toBase64Url())
                 else -> throw IllegalArgumentException("Unsupported claim type")
             }
         }

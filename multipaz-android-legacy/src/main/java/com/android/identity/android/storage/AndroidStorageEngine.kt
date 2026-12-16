@@ -61,7 +61,7 @@ class AndroidStorageEngine internal constructor(
             } else if (magic contentEquals MAGIC_NOT_ENCRYPTED) {
                 return dataAfterMagic
             } else {
-                throw IllegalStateException("Unexpected magic ${magic.toHex()}")
+                throw IllegalStateException("Unexpected magic ${ByteString(magic).toHex()}")
             }
         } else {
             if (useEncryption) {

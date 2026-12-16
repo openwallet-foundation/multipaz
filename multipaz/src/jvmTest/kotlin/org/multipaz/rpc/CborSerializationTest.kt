@@ -382,17 +382,17 @@ class CborSerializationTest {
     @Test
     fun schemaIds() {
         // When schemaId is explicitly specified
-        assertEquals(ByteString("9uoN7E5Qk2s2m0R-b7LrskkMB8Os-mBicFLp11tXRMA".fromBase64Url()),
+        assertEquals("9uoN7E5Qk2s2m0R-b7LrskkMB8Os-mBicFLp11tXRMA".fromBase64Url(),
             Node.cborSchemaId)
         // When schemaId is not specified, schemaHash is used as id
-        assertEquals(ByteString("T-sH4DsLtRBu41vqBVxMfs5nd3N0_OHjPUsb9088lUY".fromBase64Url()),
+        assertEquals("T-sH4DsLtRBu41vqBVxMfs5nd3N0_OHjPUsb9088lUY".fromBase64Url(),
             Simple5.cborSchemaId)
     }
 
     @Test
     fun schemaHashSingleInt() {
         assertEquals(
-            ByteString("XibsHJRA4fVW7fXSuVNNP8fT7iuGm4zgSPaZhpSV-Ek".fromBase64Url()),
+            "XibsHJRA4fVW7fXSuVNNP8fT7iuGm4zgSPaZhpSV-Ek".fromBase64Url(),
             SingleInt.cborSchemaId
         )
     }
@@ -400,7 +400,7 @@ class CborSerializationTest {
     @Test
     fun schemaHashSingleString() {
         assertEquals(
-            ByteString("3J--K_uKY-CKfvl7kcYbdiP576JqyoCQVMJEOF_dv-k".fromBase64Url()),
+            "3J--K_uKY-CKfvl7kcYbdiP576JqyoCQVMJEOF_dv-k".fromBase64Url(),
             SingleString.cborSchemaId
         )
     }
@@ -408,7 +408,7 @@ class CborSerializationTest {
     @Test
     fun schemaHashSingleNullableString() {
         assertEquals(
-            ByteString("9HjqePFsyLYDoJAge8f3cDV7VCLX6hnGdMCMawyJzlA".fromBase64Url()),
+            "9HjqePFsyLYDoJAge8f3cDV7VCLX6hnGdMCMawyJzlA".fromBase64Url(),
             SingleNullableString.cborSchemaId
         )
     }
@@ -416,7 +416,7 @@ class CborSerializationTest {
     @Test
     fun schemaHashSingleEnum() {
         assertEquals(
-            ByteString("ugMqYu2H_U3qb9Zutfl1Q6NCGn1pwTBfikkCH5yftbM".fromBase64Url()),
+            "ugMqYu2H_U3qb9Zutfl1Q6NCGn1pwTBfikkCH5yftbM".fromBase64Url(),
             SingleEnum.cborSchemaId
         )
     }
@@ -424,7 +424,7 @@ class CborSerializationTest {
     @Test
     fun schemaHashSingleIntList() {
         assertEquals(
-            ByteString("rBFNVff-sk2nKSoiR5WQfJiKtksNkn8xSN4FsbQLGJI".fromBase64Url()),
+            "rBFNVff-sk2nKSoiR5WQfJiKtksNkn8xSN4FsbQLGJI".fromBase64Url(),
             SingleIntList.cborSchemaId
         )
     }
@@ -432,7 +432,7 @@ class CborSerializationTest {
     @Test
     fun schemaHashSingleStringList() {
         assertEquals(
-            ByteString("MfUotQQy34Na2r6Q-rDGrHog3hbbCpI0WTnTwsGTx8o".fromBase64Url()),
+            "MfUotQQy34Na2r6Q-rDGrHog3hbbCpI0WTnTwsGTx8o".fromBase64Url(),
             SingleStringList.cborSchemaId
         )
     }
@@ -675,7 +675,7 @@ class CborSerializationTest {
     @Test
     fun defaultValues_schemaHashDistinguishesDefaultFromRequiredAndOptional() {
         assertEquals(
-            ByteString("PCCEmQrXB9a9OS8siKqg15d_4DRHL3kZPualVTeGgvc".fromBase64Url()),
+            "PCCEmQrXB9a9OS8siKqg15d_4DRHL3kZPualVTeGgvc".fromBase64Url(),
             SingleDefaultString.cborSchemaId
         )
         assertNotEquals(SingleString.cborSchemaId, SingleDefaultString.cborSchemaId)

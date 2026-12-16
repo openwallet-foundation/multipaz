@@ -3,6 +3,7 @@ package org.multipaz.webtoken
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -420,7 +421,7 @@ class JwtTest {
                 put("x5c", x5c.toX5c(excludeRoot = true))
             }
             extraHeader()
-        }.toString().encodeToByteArray().toBase64Url()
+        }.toString().encodeToByteString().toBase64Url()
         val body = buildJsonObject {
             if (iss != null) {
                 put("iss", iss)
@@ -447,10 +448,10 @@ class JwtTest {
                 put("nonce", nonce)
             }
             extraBody()
-        }.toString().encodeToByteArray().toBase64Url()
+        }.toString().encodeToByteString().toBase64Url()
         val message = "$header.$body"
-        val sig = Crypto.sign(privateKey, alg, message.encodeToByteArray())
-        return "$message.${sig.toCoseEncoded().toByteArray().toBase64Url()}"
+        val sig = Crypto.sign(privateKey, alg, message.encodeToByteString())
+        return "$message.${sig.toCoseEncoded().toBase64Url()}"
     }
 
     private fun runBackendTest(body: suspend TestScope.() -> Unit) =
@@ -469,7 +470,7 @@ class JwtTest {
             }
             if (key == "x5c") {
                 return buildJsonObject {
-                    put("test-$key", trustedCert.encoded.toByteArray().toBase64())
+                    put("test-$key", trustedCert.encoded.toBase64())
                 }.toString()
             }
             return null

@@ -1,6 +1,8 @@
 package org.multipaz.sdjwt
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -40,7 +42,7 @@ data class Disclosure(
      * Calculates the base64url-encoded digest of this disclosure using the given [digestAlgorithm].
      */
     suspend fun calculateDigest(digestAlgorithm: Algorithm): String {
-        return Crypto.digest(digestAlgorithm, disclosureString.encodeToByteArray()).toBase64Url()
+        return Crypto.digest(digestAlgorithm, disclosureString.encodeToByteString()).toBase64Url()
     }
 
     /**
@@ -57,7 +59,7 @@ data class Disclosure(
             val saltBytes = try {
                 salt.fromBase64Url()
             } catch (_: Throwable) {
-                salt.encodeToByteArray()
+                salt.encodeToByteString()
             }
             if (saltBytes.size < 16) {
                 addError("Disclosure salt has less than 128 bits of entropy (${saltBytes.size} bytes, minimum 16 bytes required)")

@@ -45,7 +45,7 @@ class TransactionTypeParseJsonTest {
     }
 
     private fun parse(json: String): TransactionData<String> =
-        NoteTransaction.parseJson(json.encodeToByteArray().toBase64Url().encodeToByteString())
+        NoteTransaction.parseJson(json.encodeToByteString().toBase64Url().encodeToByteString())
 
     private fun parseWithHashesAlg(hashesAlg: JsonElement): TransactionData<String> =
         parse(buildJsonObject {

@@ -68,8 +68,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.secureZero
 import org.multipaz.prompt.Reason
 import org.multipaz.testapp.TestAppConfiguration
 import org.multipaz.util.Platform
@@ -190,7 +192,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         val attestation = aksAttestation(useStrongBox = false, useAttestKey = false)
                         Logger.d(TAG, "attestation: " + attestation)
                         withContext(Dispatchers.Main) {
-                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url())
+                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -214,7 +216,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         val attestation = aksAttestation(useStrongBox = false, useAttestKey = true)
                         Logger.d(TAG, "attestation: " + attestation)
                         withContext(Dispatchers.Main) {
-                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url())
+                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -239,7 +241,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         Logger.d(TAG, "attestation: " + attestation)
                         withContext(Dispatchers.Main) {
                             onViewCertificate(
-                                Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url()
+                                Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url()
                             )
                         }
                     } catch (e: Exception) {
@@ -265,7 +267,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         Logger.d(TAG, "attestation: " + attestation)
                         withContext(Dispatchers.Main) {
                             onViewCertificate(
-                                Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url()
+                                Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url()
                             )
                         }
                     } catch (e: Exception) {
@@ -294,7 +296,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         )
                         Logger.d(TAG, "attestation: $attestation")
                         withContext(Dispatchers.Main) {
-                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url())
+                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -322,7 +324,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         )
                         Logger.d(TAG, "attestation: $attestation")
                         withContext(Dispatchers.Main) {
-                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url())
+                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -350,7 +352,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         )
                         Logger.d(TAG, "attestation: $attestation")
                         withContext(Dispatchers.Main) {
-                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url())
+                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -770,7 +772,7 @@ private suspend fun aksTestUnguarded(
     )
 
     if (algorithm.isSigning) {
-        val dataToSign = "data".toByteArray()
+        val dataToSign = "data".encodeToByteString()
         val t0 = System.currentTimeMillis()
         val signature = androidKeystoreSecureArea.sign(
             "testKey",
@@ -783,10 +785,10 @@ private suspend fun aksTestUnguarded(
         )
         val t1 = System.currentTimeMillis()
         val sigDesc = when (signature) {
-            is EcSignature -> "r=${signature.r.toByteArray().toHex()} s=${signature.s.toByteArray().toHex()}"
-            is RsaSignature -> "bytes=${signature.signature.toByteArray().toHex()}"
-            is MlDsaSignature -> "bytes=${signature.signature.toByteArray().toHex()}"
-            is HybridSignature -> "bytes=${signature.signature.toByteArray().toHex()}"
+            is EcSignature -> "r=${signature.r.toHex()} s=${signature.s.toHex()}"
+            is RsaSignature -> "bytes=${signature.signature.toHex()}"
+            is MlDsaSignature -> "bytes=${signature.signature.toHex()}"
+            is HybridSignature -> "bytes=${signature.signature.toHex()}"
         }
         Logger.d(
             TAG,
@@ -813,11 +815,18 @@ private suspend fun aksTestUnguarded(
             )
             val t1 = System.currentTimeMillis()
             Zab.use {
-                Logger.dHex(
-                    TAG,
-                    "Calculated ECDH",
-                    it.encoded
-                )
+                if (Logger.isDebugEnabled) {
+                    val encoded = it.encoded
+                    try {
+                        Logger.dHex(
+                            TAG,
+                            "Calculated ECDH",
+                            ByteString(encoded)
+                        )
+                    } finally {
+                        encoded.secureZero()
+                    }
+                }
             }
             showToast("ECDH in (${t1 - t0} msec)")
         }

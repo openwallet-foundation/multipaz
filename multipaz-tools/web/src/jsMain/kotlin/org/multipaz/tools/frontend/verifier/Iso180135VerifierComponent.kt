@@ -12,6 +12,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
@@ -51,7 +53,7 @@ import org.multipaz.tools.frontend.useIsCompactViewport
 import org.multipaz.trustmanagement.TrustEntry
 import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import org.multipaz.verification.MdocApiDcResponse
@@ -139,7 +141,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
 
     var transport by useState(VerifierTransport.ANNEX_C)
     var origin by useState { window.location.origin }
-    var nonceHex by useState { Crypto.secureRandom.nextBytes(32).toHex() }
+    var nonceHex by useState { ByteString(Crypto.secureRandom.nextBytes(32)).toHex() }
     var hpkePrivateKey by useState<EcPrivateKey?>(null)
     var annexAScheme by useState("mdoc")
     var bleMaxWriteSize by useState(DEFAULT_WEB_BLE_MAX_WRITE_SIZE)
@@ -434,7 +436,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         rawNonceHex: String,
         effectiveOrigin: String,
     ): Triple<DataItem, DataItem, String> {
-        val nonceBytes = rawNonceHex.trim().fromHexByteString()
+        val nonceBytes = rawNonceHex.trim().fromHex()
         require(nonceBytes.size >= 16) { "Nonce must be at least 16 bytes (32 hex characters)" }
         val encryptionInfo = buildCborArray {
             add("dcapi")
@@ -443,17 +445,15 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                 put("recipientPublicKey", encKey.publicKey.toCoseKey().toDataItem())
             }
         }
-        val b64EncInfo = Cbor.encode(encryptionInfo).toByteArray().toBase64Url()
-        val dcapiInfoDigest = ByteString(
-            Crypto.digest(
-                Algorithm.SHA256,
-                Cbor.encode(
-                    buildCborArray {
-                        add(b64EncInfo)
-                        add(effectiveOrigin)
-                    }
-                ).toByteArray(),
-            )
+        val b64EncInfo = Cbor.encode(encryptionInfo).toBase64Url()
+        val dcapiInfoDigest = Crypto.digest(
+            Algorithm.SHA256,
+            Cbor.encode(
+                buildCborArray {
+                    add(b64EncInfo)
+                    add(effectiveOrigin)
+                }
+            ),
         )
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
@@ -595,7 +595,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
 
                 val devReqItem = built.deviceRequest.toDataItem()
                 val devReqBytes = Cbor.encode(devReqItem)
-                val b64DevReq = devReqBytes.toByteArray().toBase64Url()
+                val b64DevReq = devReqBytes.toBase64Url()
                 val nextW3cJson = if (transport == VerifierTransport.ANNEX_C) {
                     val w3cObj = buildJsonObject {
                         putJsonObject("digital") {
@@ -710,7 +710,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                 try {
                     val targetCurve = encryptionCurveFromName(dr.encryption.ephemeralCurve)
                     val freshKey = Crypto.createEcPrivateKey(targetCurve)
-                    val freshNonce = Crypto.secureRandom.nextBytes(16).toHex()
+                    val freshNonce = ByteString(Crypto.secureRandom.nextBytes(16)).toHex()
                     dr.copy(
                         encryption = dr.encryption.copy(
                             recipientPrivateKey = freshKey,
@@ -747,7 +747,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         rawEncInfoHex: String,
         w3cJson: String,
     ) {
-        val nonceBytes = rawNonceHex.trim().fromHexByteString()
+        val nonceBytes = rawNonceHex.trim().fromHex()
         val dcResponse = VerificationUtil.decryptDcResponse(
             response = responseObj,
             nonce = nonceBytes,
@@ -844,7 +844,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                             addJsonObject {
                                 put("protocol", "org-iso-mdoc")
                                 putJsonObject("data") {
-                                    put("deviceRequest", devReqBytes.toByteArray().toBase64Url())
+                                    put("deviceRequest", devReqBytes.toBase64Url())
                                     put("encryptionInfo", b64EncInfo)
                                 }
                             }
@@ -868,7 +868,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                 }
                 rotateAutoEphemeralKeys(usedEphemerals)
                 rotateEphemeralDocEncryptionKeys()
-                nonceHex = Crypto.secureRandom.nextBytes(32).toHex()
+                nonceHex = ByteString(Crypto.secureRandom.nextBytes(32)).toHex()
                 try {
                     setHpkeKey(Crypto.createEcPrivateKey(EcCurve.P256))
                     rotatedHpke = true
@@ -1327,7 +1327,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                         this.onChangeTransport = { transport = it }
                         this.onChangeOrigin = { origin = it }
                         this.onChangeNonceHex = { nonceHex = it }
-                        this.onRegenerateNonce = { nonceHex = Crypto.secureRandom.nextBytes(32).toHex() }
+                        this.onRegenerateNonce = { nonceHex = ByteString(Crypto.secureRandom.nextBytes(32)).toHex() }
                         this.onRegenerateHpkeKey = {
                             mainScope.launch {
                                 try {
@@ -1370,7 +1370,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                         }
                         this.onManualDecryptAnnexC = { respObj -> handleManualDecryptAnnexC(respObj) }
                         this.onShareTemplate = {
-                            val b64 = deviceRequestConfigToJsonString(config).encodeToByteArray().toBase64Url()
+                            val b64 = deviceRequestConfigToJsonString(config).encodeToByteString().toBase64Url()
                             shortLinkTargetPath = "/verifier#template=$b64"
                             showShortLinkModal = true
                         }

@@ -17,7 +17,6 @@ import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.util.mdocVersionCompareTo
-import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Reader Engagement according to ISO/IEC 18013-5.
@@ -149,8 +148,8 @@ data class ReaderEngagement private constructor(
             Bstr(
                 Crypto.digest(
                     Algorithm.SHA256,
-                    Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedReaderEngagement.wrapAsByteStringUnsafe()))).toByteArray()
-                ).wrapAsByteStringUnsafe()
+                    Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(ByteString(encodedReaderEngagement))))
+                )
             )
 
         /**

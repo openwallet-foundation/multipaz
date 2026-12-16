@@ -98,7 +98,7 @@ class DataTransportWifiAware(
         var ikm = mEncodedEDeviceKeyBytes
         var info = "NANService".toByteArray()
         var salt = null
-        serviceName = HexUtil.toHex(Hkdf.deriveKey(Algorithm.HMAC_SHA256, ikm!!, salt, info, 16), true)
+        serviceName = HexUtil.toHex(ByteString(Hkdf.deriveKey(Algorithm.HMAC_SHA256, ikm!!, salt, info, 16)), true)
         Logger.d(TAG, String.format("Using calculated service name '$serviceName'"))
 
         // If the passphrase isn't given, derive as per 18013-5.
@@ -140,7 +140,7 @@ class DataTransportWifiAware(
                         }
 
                         override fun onMessageReceived(peerHandle: PeerHandle, message: ByteArray) {
-                            Logger.dHex(TAG,"onMessageReceived: peer: $peerHandle", message)
+                            Logger.dHex(TAG,"onMessageReceived: peer: $peerHandle", ByteString(message))
                             listenerOnMessageReceived(mPublishDiscoverySession, peerHandle)
                         }
                     }, null)
@@ -154,7 +154,7 @@ class DataTransportWifiAware(
         val passphraseBytes = ByteArray(16)
         val r: Random = SecureRandom()
         r.nextBytes(passphraseBytes)
-        val passphraseInfoPassphrase = HexUtil.toHex(passphraseBytes, true)
+        val passphraseInfoPassphrase = HexUtil.toHex(ByteString(passphraseBytes), true)
         val wm = context.getSystemService(
             WifiManager::class.java
         )
@@ -289,7 +289,7 @@ class DataTransportWifiAware(
                             serviceSpecificInfo: ByteArray, matchFilter: List<ByteArray>
                         ) {
                             Logger.dHex(TAG, "onServiceDiscovered: peer: $peerHandle "
-                                        + " serviceSpecificInfo: ", serviceSpecificInfo)
+                                        + " serviceSpecificInfo: ", ByteString(serviceSpecificInfo))
                             mSubscribeDiscoverySession!!.sendMessage(
                                 peerHandle,
                                 0,
@@ -299,7 +299,7 @@ class DataTransportWifiAware(
 
                         override fun onMessageReceived(peerHandle: PeerHandle, message: ByteArray) {
                             Logger.dHex(TAG, "onMessageReceived: peer: $peerHandle"
-                                        + " message: ", message)
+                                        + " message: ", ByteString(message))
                             initiatorOnMessageReceived(mSubscribeDiscoverySession, peerHandle)
                         }
                     }, null)

@@ -7,6 +7,8 @@
 package org.multipaz.tools.frontend.verifier.openid4vp
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -966,7 +968,7 @@ fun buildOpenId4VpClientMetadata(
  * Computes the `x509_hash:<base64url(sha256(der))>` OpenID4VP Client Identifier for [leafCert].
  */
 suspend fun computeX509HashClientId(leafCert: X509Cert): String =
-    "x509_hash:" + Crypto.digest(Algorithm.SHA256, leafCert.encoded.toByteArray()).toBase64Url()
+    "x509_hash:" + Crypto.digest(Algorithm.SHA256, leafCert.encoded).toBase64Url()
 
 /**
  * Resolves the OpenID4VP `client_id` and any SAN/host mismatch warnings for a certificate chain.
@@ -1252,7 +1254,7 @@ fun dcqlQueryToDraft(
         val zkSpecIds = (q.meta["zk_system_type"] as? JsonArray)?.mapNotNull { elem ->
             (elem as? JsonObject)?.get("id")?.jsonPrimitive?.content
         } ?: emptyList()
-        val akiValues = q.issuerIdentifiers.map { it.toByteArray().toBase64Url() }
+        val akiValues = q.issuerIdentifiers.map { it.toBase64Url() }
 
         OpenId4VpCredentialQueryDraft(
             id = q.id,
@@ -1395,7 +1397,7 @@ fun buildPingTransactionDataDraft(
     credentialIds: List<String>,
 ): OpenId4VpTransactionDataDraft {
     val cleanHex = blobHex.trim()
-    val blob = if (cleanHex.isNotEmpty()) ByteString(cleanHex.fromHex()) else null
+    val blob = if (cleanHex.isNotEmpty()) cleanHex.fromHex() else null
     val json = PingTransaction.serializeOpenId4VpRequest(
         payload = PingTransaction.Payload(
             string = text.takeIf { it.isNotEmpty() },
@@ -2116,7 +2118,7 @@ fun encodeOpenId4VpTemplateToBase64Url(draft: OpenId4VpRequestDraft): String {
     require(!containsPrivateKeyMaterial(encoded)) {
         "Template unexpectedly contains private key material"
     }
-    return encoded.encodeToByteArray().toBase64Url()
+    return encoded.encodeToByteString().toBase64Url()
 }
 
 /**

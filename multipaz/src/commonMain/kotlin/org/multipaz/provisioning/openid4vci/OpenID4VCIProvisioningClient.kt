@@ -20,6 +20,7 @@ import io.ktor.http.parseUrl
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -60,6 +61,7 @@ import org.multipaz.util.fromBase64Url
 import org.multipaz.util.isAndroidAttestation
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -251,7 +253,7 @@ internal class OpenID4VCIProvisioningClient(
             }
             val text = it.string("credential")
             when (credentialMetadata.format) {
-                is CredentialFormat.Mdoc -> ByteString(text.fromBase64Url())
+                is CredentialFormat.Mdoc -> text.fromBase64Url()
                 is CredentialFormat.SdJwt -> text.encodeToByteString()
             }
         }
@@ -413,10 +415,10 @@ internal class OpenID4VCIProvisioningClient(
         }
         maybeObtainClientAttestationChallenge()
 
-        pkceCodeVerifier = random.nextBytes(32).toBase64Url()
+        pkceCodeVerifier = random.nextBytes(32).toBase64UrlBytes()
         val codeChallenge = Crypto.digest(
             Algorithm.SHA256,
-            pkceCodeVerifier!!.encodeToByteArray()
+            pkceCodeVerifier!!.encodeToByteString()
         ).toBase64Url()
 
         // Attempt to use scope. We prefer scopes to authorization_details, but it is only safe
@@ -973,7 +975,7 @@ internal class OpenID4VCIProvisioningClient(
 
         private suspend fun createUniqueStateValue(random: Random = Crypto.secureRandom): String {
             while (true) {
-                val state = random.nextBytes(15).toBase64Url()
+                val state = random.nextBytes(15).toBase64UrlBytes()
                 stateLock.withLock {
                     if (states.add(state)) {
                         return state

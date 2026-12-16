@@ -224,7 +224,7 @@ val TrustedIssuersModal: FC<TrustedIssuersModalProps> = FC { props ->
                 val effectiveName = overrideName.trim().ifEmpty { parsed.vical.vicalProvider }
                 val signerCert = parsed.vicalProviderCertificateChain.certificates.firstOrNull()
                 val fingerprint = if (signerCert != null) {
-                    Crypto.digest(Algorithm.SHA256, signerCert.encoded.toByteArray())
+                    Crypto.digest(Algorithm.SHA256, signerCert.encoded)
                         .toHex().uppercase().chunked(2).joinToString(":")
                 } else {
                     "—"
@@ -533,7 +533,7 @@ val TrustedIssuersModal: FC<TrustedIssuersModalProps> = FC { props ->
                                             if (asText.contains("-----BEGIN")) {
                                                 importCertText(asText, certDisplayName, certTestOnly)
                                             } else {
-                                                importCertText(bytes.toHex(), certDisplayName, certTestOnly)
+                                                importCertText(ByteString(bytes).toHex(), certDisplayName, certTestOnly)
                                             }
                                         }
                                     }

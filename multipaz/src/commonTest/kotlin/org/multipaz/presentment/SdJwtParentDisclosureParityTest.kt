@@ -2,6 +2,7 @@ package org.multipaz.presentment
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -168,7 +169,7 @@ class SdJwtParentDisclosureParityTest {
         val digestToDisclosure = mutableMapOf<String, JsonArray>()
         for (rawDisclosure in parts.subList(1, parts.size - 1)) {
             if (rawDisclosure.isEmpty()) continue
-            val digest = Crypto.digest(digestAlg, rawDisclosure.encodeToByteArray()).toBase64Url()
+            val digest = Crypto.digest(digestAlg, rawDisclosure.encodeToByteString()).toBase64Url()
             val decoded = Json.parseToJsonElement(
                 rawDisclosure.fromBase64Url().decodeToString()
             ).jsonArray
@@ -805,15 +806,15 @@ class SdJwtParentDisclosureParityTest {
                         }
                     )
                 }
-            ).toByteArray().toBase64Url()
+            ).toBase64Url()
             val dcapiInfoDigest = Crypto.digest(
                 Algorithm.SHA256,
-                Cbor.encode(buildCborArray { add(encInfo); add(ORIGIN) }).toByteArray(),
+                Cbor.encode(buildCborArray { add(encInfo); add(ORIGIN) }),
             )
             val sessionTranscript = buildCborArray {
                 add(Simple.NULL)
                 add(Simple.NULL)
-                addCborArray { add("dcapi"); add(ByteString(dcapiInfoDigest)) }
+                addCborArray { add("dcapi"); add(dcapiInfoDigest) }
             }
             val deviceRequest = buildDeviceRequest(
                 sessionTranscript = sessionTranscript,
@@ -833,7 +834,7 @@ class SdJwtParentDisclosureParityTest {
             val dcResponse = digitalCredentialsPresentment(
                 protocol = "org-iso-mdoc",
                 data = buildJsonObject {
-                    put("deviceRequest", Cbor.encode(deviceRequest.toDataItem()).toByteArray().toBase64Url())
+                    put("deviceRequest", Cbor.encode(deviceRequest.toDataItem()).toBase64Url())
                     put("encryptionInfo", encInfo)
                 },
                 appId = APP_ID,
@@ -842,22 +843,22 @@ class SdJwtParentDisclosureParityTest {
                 source = paritySource.source,
             )
             val encryptedResp = Cbor.decode(
-                ByteString(dcResponse["data"]!!.jsonObject["response"]!!.jsonPrimitive.content.fromBase64Url())
+                dcResponse["data"]!!.jsonObject["response"]!!.jsonPrimitive.content.fromBase64Url()
             ).asArray
             val cipherMap = encryptedResp[1].asMap
             val plaintext = Hpke.getDecrypter(
                 cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
                 receiverPrivateKey = AsymmetricKey.AnonymousExplicit(encKey),
-                encapsulatedKey = cipherMap[Tstr("enc")]!!.asBstr.toByteArray(),
-                info = Cbor.encode(sessionTranscript).toByteArray(),
+                encapsulatedKey = cipherMap[Tstr("enc")]!!.asBstr,
+                info = Cbor.encode(sessionTranscript),
             ).decrypt(
-                ciphertext = cipherMap[Tstr("cipherText")]!!.asBstr.toByteArray(),
-                aad = byteArrayOf(),
+                ciphertext = cipherMap[Tstr("cipherText")]!!.asBstr,
+                aad = ByteString(),
             )
-            val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(plaintext)))
+            val dr = DeviceResponse.fromDataItem(Cbor.decode(plaintext))
             val otherDoc = dr.otherDocuments.single()
             assertEquals("dc+sd-jwt", otherDoc.docFormat)
-            val wireToken = otherDoc.data.toByteArray().zlibInflate().decodeToString()
+            val wireToken = otherDoc.data.zlibInflate().decodeToString()
             val consentMatch = paritySource.consentSelections.single().matches.single()
             val loggedEvent = assertIs<EventPresentmentDigitalCredentialsMdocApi>(
                 paritySource.eventLogger.events.single()
@@ -905,7 +906,7 @@ class SdJwtParentDisclosureParityTest {
                 onDocumentsInFocus = {},
             )
             val otherDoc = result.deviceResponse.otherDocuments.single()
-            val wireToken = otherDoc.data.toByteArray().zlibInflate().decodeToString()
+            val wireToken = otherDoc.data.zlibInflate().decodeToString()
             val consentMatch = paritySource.consentSelections.single().matches.single()
             val eventDoc = result.eventData.requestedDocuments.single()
             verifyParity(wireToken, consentMatch, eventDoc, harness.documentTypeRepository)
@@ -994,7 +995,7 @@ class SdJwtParentDisclosureParityTest {
                 deviceRequest = deviceRequest,
             )
             val otherDoc = decrypted.otherDocuments.single()
-            val wireToken = otherDoc.data.toByteArray().zlibInflate().decodeToString()
+            val wireToken = otherDoc.data.zlibInflate().decodeToString()
             val consentMatch = paritySource.consentSelections.single().matches.single()
             val eventDoc = result.eventData.requestedDocuments.single()
             assertEquals(true, consentMatch.encryptionRequested)

@@ -496,7 +496,7 @@ class NfcTagReaderUsbTest {
                     }
                     0x62.toByte() -> { // PC_to_RDR_IccPowerOn
                         respType = 0x80.toByte() // RDR_to_PC_DataBlock (ATR)
-                        respPayload = "3b8f8001804f0ca000000306030001000000006a".fromHex()
+                        respPayload = "3b8f8001804f0ca000000306030001000000006a".fromHex().toByteArray()
                     }
                     0x6F.toByte() -> { // PC_to_RDR_XfrBlock
                         respType = 0x80.toByte()
@@ -521,7 +521,7 @@ class NfcTagReaderUsbTest {
             override fun interruptTransferIn(buffer: ByteArray, timeout: Duration): Int = 0
         }
 
-        val ecpFrame = "6a0281030000".fromHex()
+        val ecpFrame = "6a0281030000".fromHex().toByteArray()
         val driver = CcidDriver(
             transport = transport,
             pollingFrameData = ecpFrame
@@ -533,16 +533,16 @@ class NfcTagReaderUsbTest {
         // 1st command: E0 00 00 3B 05 02 81 03 00 00
         assertEquals(2, sentCommands.size)
         assertContentEquals(
-            "e000003b050281030000".fromHex(),
+            "e000003b050281030000".fromHex().toByteArray(),
             sentCommands[0].copyOfRange(10, sentCommands[0].size)
         )
         // 2nd command: E0 00 01 20 02 83 00
         assertContentEquals(
-            "e0000120028300".fromHex(),
+            "e0000120028300".fromHex().toByteArray(),
             sentCommands[1].copyOfRange(10, sentCommands[1].size)
         )
 
-        val apduResp = driver.transceive("00a4040007a000000248040000".fromHex())
+        val apduResp = driver.transceive("00a4040007a000000248040000".fromHex().toByteArray())
         assertContentEquals(byteArrayOf(0x90.toByte(), 0x00), apduResp)
 
         driver.disconnect()
@@ -550,11 +550,11 @@ class NfcTagReaderUsbTest {
         // Disconnect sends default ECP payload reset + disable PICC polling
         assertEquals(6, sentCommands.size)
         assertContentEquals(
-            "e000003b0401000002".fromHex(),
+            "e000003b0401000002".fromHex().toByteArray(),
             sentCommands[4].copyOfRange(10, sentCommands[4].size)
         )
         assertContentEquals(
-            "e0000120020000".fromHex(),
+            "e0000120020000".fromHex().toByteArray(),
             sentCommands[5].copyOfRange(10, sentCommands[5].size)
         )
     }
@@ -591,7 +591,7 @@ class NfcTagReaderUsbTest {
         assertEquals("ACS WalletMate II", added.displayName)
         assertEquals(0, added.interfaceIndex)
         assertEquals(1, store.readers.value.size)
-        assertEquals(ByteString("6a0281030000".fromHex()).size, 6)
+        assertEquals("6a0281030000".fromHex().size, 6)
     }
 
     @Test
@@ -627,7 +627,7 @@ class NfcTagReaderUsbTest {
                 val payload: ByteArray
                 val chainParam: Byte
                 if (cmd[0] == 0x62.toByte()) {
-                    payload = "3b8f8001804f0ca000000306030001000000006a".fromHex()
+                    payload = "3b8f8001804f0ca000000306030001000000006a".fromHex().toByteArray()
                     chainParam = 0x00
                 } else {
                     when (xfrStep++) {
@@ -663,12 +663,12 @@ class NfcTagReaderUsbTest {
         val driver = CcidDriver(transport = transport)
         driver.connect()
         try {
-            val full = driver.transceive("00a4040007a000000248040000".fromHex())
+            val full = driver.transceive("00a4040007a000000248040000".fromHex().toByteArray())
             assertContentEquals(chunk1 + chunk2 + chunk3, full)
 
             corruptSeq = true
             assertFailsWith<IOException> {
-                driver.transceive("00a4040007a000000248040000".fromHex())
+                driver.transceive("00a4040007a000000248040000".fromHex().toByteArray())
             }
         } finally {
             driver.disconnect()
@@ -745,7 +745,7 @@ class NfcTagReaderUsbTest {
             maxMsgLen = 271,
             bcdDevice = 0x0214
         )
-        for (pollingFrame in listOf(null, "6a0281030000".fromHex())) {
+        for (pollingFrame in listOf(null, "6a0281030000".fromHex().toByteArray())) {
             val sentCommands = mutableListOf<ByteArray>()
             val transport = object : CcidUsbTransport {
                 override val deviceName: String = "FakeAcr122u"
@@ -778,7 +778,7 @@ class NfcTagReaderUsbTest {
                         0x6B.toByte() -> {
                             respType = 0x83.toByte()
                             val esc = lastCmd.copyOfRange(10, lastCmd.size)
-                            payload = if (esc.contentEquals("ff00480000".fromHex())) {
+                            payload = if (esc.contentEquals("ff00480000".fromHex().toByteArray())) {
                                 "ACR122U214".encodeToByteArray()
                             } else {
                                 ByteArray(0)
@@ -786,7 +786,7 @@ class NfcTagReaderUsbTest {
                         }
                         0x62.toByte() -> {
                             respType = 0x80.toByte()
-                            payload = "3b8f8001804f0ca000000306030001000000006a".fromHex()
+                            payload = "3b8f8001804f0ca000000306030001000000006a".fromHex().toByteArray()
                         }
                         0x6F.toByte() -> {
                             respType = 0x80.toByte()
@@ -821,14 +821,14 @@ class NfcTagReaderUsbTest {
             assertEquals(251, driver.maxCommandLength)
             val connectEscapes = sentCommands
                 .filter { it[0] == 0x6B.toByte() }
-                .map { it.copyOfRange(10, it.size).toHex() }
+                .map { ByteString(it, 10, it.size).toHex() }
             assertEquals(
                 listOf("ff00480000"),
                 connectEscapes,
                 "ACR122U must only receive FF 00 48 00 00 firmware query on connect"
             )
 
-            val resp = driver.transceive("00a4040007d2760000850101".fromHex())
+            val resp = driver.transceive("00a4040007d2760000850101".fromHex().toByteArray())
             assertContentEquals(byteArrayOf(0x90.toByte(), 0x00), resp)
 
             driver.disconnect()
@@ -851,7 +851,7 @@ class NfcTagReaderUsbTest {
     @Test
     fun ccidDriverRejectsNonAcsEscapePollingResponseAndSkipsDisconnectEscape() = runTest {
         val rawDesc = buildWalletMateDescriptors(dwMechanical = 0, dwFeatures = 0x000204BA, maxMsgLen = 271)
-        for (escapeReply in listOf(ByteArray(0), "6f00".fromHex())) {
+        for (escapeReply in listOf(ByteArray(0), "6f00".fromHex().toByteArray())) {
             val escapePayloads = mutableListOf<ByteArray>()
             val transport = object : CcidUsbTransport {
                 override val deviceName: String = "FakeAcsQuirkyReader"
@@ -894,13 +894,13 @@ class NfcTagReaderUsbTest {
             val driver = CcidDriver(transport = transport)
             driver.connect()
             assertEquals(1, escapePayloads.size)
-            assertEquals("e0000120020300", escapePayloads[0].toHex())
+            assertEquals("e0000120020300", ByteString(escapePayloads[0]).toHex())
 
             driver.disconnect()
             assertEquals(
                 1,
                 escapePayloads.size,
-                "Expected no 1-byte fallback or disconnect escape command when 2-byte response=${escapeReply.toHex()}"
+                "Expected no 1-byte fallback or disconnect escape command when 2-byte response=${ByteString(escapeReply).toHex()}"
             )
         }
     }
@@ -939,7 +939,7 @@ class NfcTagReaderUsbTest {
 
                 override fun bulkTransferIn(buffer: ByteArray, timeout: Duration): Int {
                     val esc = lastCmd.copyOfRange(10, lastCmd.size)
-                    val isTwoBytePoll = esc.contentEquals("e0000120020300".fromHex())
+                    val isTwoBytePoll = esc.contentEquals("e0000120020300".fromHex().toByteArray())
                     val pkt: ByteArray
                     if (isTwoBytePoll && returnCcidError) {
                         pkt = ByteArray(10)
@@ -949,9 +949,9 @@ class NfcTagReaderUsbTest {
                         pkt[8] = 0x00
                     } else {
                         val payload = if (isTwoBytePoll) {
-                            "e100000100".fromHex()
+                            "e100000100".fromHex().toByteArray()
                         } else {
-                            "e10000000103".fromHex()
+                            "e10000000103".fromHex().toByteArray()
                         }
                         pkt = ByteArray(10 + payload.size)
                         pkt[0] = 0x83.toByte()
@@ -968,7 +968,7 @@ class NfcTagReaderUsbTest {
 
             val driver = CcidDriver(transport = transport)
             driver.connect()
-            assertEquals(listOf("e0000120020300", "e00000200103"), escapePayloads.map { it.toHex() })
+            assertEquals(listOf("e0000120020300", "e00000200103"), escapePayloads.map { ByteString(it).toHex() })
             driver.disconnect()
             assertEquals(2, escapePayloads.size)
         }
@@ -1021,7 +1021,7 @@ class NfcTagReaderUsbTest {
                     return errPkt.size
                 }
                 val payload = when (lastCmd[0]) {
-                    0x62.toByte() -> "3b8f8001804f0ca000000306030001000000006a".fromHex()
+                    0x62.toByte() -> "3b8f8001804f0ca000000306030001000000006a".fromHex().toByteArray()
                     0x6F.toByte() -> byteArrayOf(0x90.toByte(), 0x00)
                     else -> ByteArray(0)
                 }
@@ -1040,24 +1040,24 @@ class NfcTagReaderUsbTest {
         val driver = CcidDriver(transport = transport)
         driver.connect()
         try {
-            assertContentEquals(byteArrayOf(0x90.toByte(), 0x00), driver.transceive("00a4040000".fromHex()))
-            assertContentEquals(byteArrayOf(0x90.toByte(), 0x00), driver.transceive("00a4040000".fromHex()))
+            assertContentEquals(byteArrayOf(0x90.toByte(), 0x00), driver.transceive("00a4040000".fromHex().toByteArray()))
+            assertContentEquals(byteArrayOf(0x90.toByte(), 0x00), driver.transceive("00a4040000".fromHex().toByteArray()))
             assertEquals(1, sentMsgTypes.count { it == 0x62.toByte() })
 
             // Simulate bulk-in timeout -> IOException
             failNextXfrWithTimeout = true
             assertFailsWith<IOException> {
-                driver.transceive("00a4040000".fromHex())
+                driver.transceive("00a4040000".fromHex().toByteArray())
             }
-            assertContentEquals(byteArrayOf(0x90.toByte(), 0x00), driver.transceive("00a4040000".fromHex()))
+            assertContentEquals(byteArrayOf(0x90.toByte(), 0x00), driver.transceive("00a4040000".fromHex().toByteArray()))
             assertEquals(2, sentMsgTypes.count { it == 0x62.toByte() })
 
             // Simulate CCID ICC_MUTE -> CcidException
             failNextXfrWithCcidError = true
             assertFailsWith<CcidException> {
-                driver.transceive("00a4040000".fromHex())
+                driver.transceive("00a4040000".fromHex().toByteArray())
             }
-            assertContentEquals(byteArrayOf(0x90.toByte(), 0x00), driver.transceive("00a4040000".fromHex()))
+            assertContentEquals(byteArrayOf(0x90.toByte(), 0x00), driver.transceive("00a4040000".fromHex().toByteArray()))
             assertEquals(3, sentMsgTypes.count { it == 0x62.toByte() })
         } finally {
             driver.disconnect()
@@ -1082,7 +1082,7 @@ class NfcTagReaderUsbTest {
             FirmwareCase("timeout", replyPayload = null, returnCcidError = false, expectedVersion = null),
             FirmwareCase("ccidError", replyPayload = ByteString(), returnCcidError = true, expectedVersion = null),
             FirmwareCase("empty", replyPayload = ByteString(), returnCcidError = false, expectedVersion = null),
-            FirmwareCase("nonAscii", replyPayload = ByteString("e100000100".fromHex()), returnCcidError = false, expectedVersion = null),
+            FirmwareCase("nonAscii", replyPayload = "e100000100".fromHex(), returnCcidError = false, expectedVersion = null),
             FirmwareCase(
                 "asciiWithSw",
                 replyPayload = ByteString("ACR122U207".encodeToByteArray() + byteArrayOf(0x90.toByte(), 0x00)),
@@ -1127,7 +1127,7 @@ class NfcTagReaderUsbTest {
                         return pkt.size
                     }
                     val payload = when (lastCmd[0]) {
-                        0x62.toByte() -> "3b8f8001804f0ca000000306030001000000006a".fromHex()
+                        0x62.toByte() -> "3b8f8001804f0ca000000306030001000000006a".fromHex().toByteArray()
                         0x6F.toByte() -> byteArrayOf(0x90.toByte(), 0x00)
                         else -> ByteArray(0)
                     }
@@ -1149,7 +1149,7 @@ class NfcTagReaderUsbTest {
                 assertEquals(case.expectedVersion, driver.firmwareVersion, "case=${case.label}")
                 assertContentEquals(
                     byteArrayOf(0x90.toByte(), 0x00),
-                    driver.transceive("00a4040000".fromHex()),
+                    driver.transceive("00a4040000".fromHex().toByteArray()),
                     "transceive should still succeed for case=${case.label}"
                 )
             } finally {

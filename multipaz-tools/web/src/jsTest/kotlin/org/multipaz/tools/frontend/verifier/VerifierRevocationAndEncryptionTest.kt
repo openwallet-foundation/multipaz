@@ -158,7 +158,7 @@ class VerifierRevocationAndEncryptionTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso.toByteArray(),
+                message = taggedMso,
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
@@ -253,7 +253,7 @@ class VerifierRevocationAndEncryptionTest {
     @Test
     fun docEncryptionConfigFixesOtherInfoSelfSignedCertAndFallbackCdn() = runTest {
         val docTypeRepo = DocumentTypeRepository().apply { addDocumentType(DrivingLicense.getDocumentType()) }
-        val nonceHex = Crypto.secureRandom.nextBytes(16).toHex()
+        val nonceHex = ByteString(Crypto.secureRandom.nextBytes(16)).toHex()
 
         // 1. Ephemeral P-384 with self-signed recipient cert and otherInfo
         val ephemeralConfig = DocEncryptionConfig(
@@ -581,24 +581,24 @@ class VerifierRevocationAndEncryptionTest {
                                 status = HttpStatusCode.OK.value,
                                 contentType = "application/statuslist+cwt",
                                 etag = "\"etag-1\"",
-                                bodyBase64 = cwtStatusBytes.toBase64(),
+                                bodyBase64 = ByteString(cwtStatusBytes).toBase64(),
                             )
                         }
                     }
                     jwtStatusUri -> RevocationProxyFetchResponse(
                         status = HttpStatusCode.OK.value,
                         contentType = "application/statuslist+jwt",
-                        bodyBase64 = jwtStatusBytes.toBase64(),
+                        bodyBase64 = ByteString(jwtStatusBytes).toBase64(),
                     )
                     idListUri -> RevocationProxyFetchResponse(
                         status = HttpStatusCode.OK.value,
                         contentType = "application/identifierlist+cwt",
-                        bodyBase64 = idListBytes.toBase64(),
+                        bodyBase64 = ByteString(idListBytes).toBase64(),
                     )
                     aggUri -> RevocationProxyFetchResponse(
                         status = HttpStatusCode.OK.value,
                         contentType = "application/json",
-                        bodyBase64 = manifestJson.toBase64(),
+                        bodyBase64 = ByteString(manifestJson).toBase64(),
                     )
                     else -> RevocationProxyFetchResponse(status = HttpStatusCode.NotFound.value)
                 }
@@ -893,7 +893,7 @@ class VerifierRevocationAndEncryptionTest {
                 contentType = "application/statuslist+cwt",
                 etag = "\"etag-1\"",
                 lastModified = "Mon, 01 Dec 2026 00:00:00 GMT",
-                bodyBase64 = cwtStatusBytes.toBase64(),
+                bodyBase64 = ByteString(cwtStatusBytes).toBase64(),
             ),
             decodedBody = cwtStatusBytes,
         )
@@ -940,7 +940,7 @@ class VerifierRevocationAndEncryptionTest {
             response = RevocationProxyFetchResponse(
                 status = 404,
                 contentType = "application/json",
-                bodyBase64 = errJson.toBase64(),
+                bodyBase64 = ByteString(errJson).toBase64(),
             ),
             decodedBody = errJson,
         )
@@ -953,7 +953,7 @@ class VerifierRevocationAndEncryptionTest {
             response = RevocationProxyFetchResponse(
                 status = 200,
                 contentType = "application/statuslist+cwt",
-                bodyBase64 = cwtStatusBytes.toBase64(),
+                bodyBase64 = ByteString(cwtStatusBytes).toBase64(),
             ),
             decodedBody = cwtStatusBytes,
         )
@@ -963,7 +963,7 @@ class VerifierRevocationAndEncryptionTest {
             response = RevocationProxyFetchResponse(
                 status = 200,
                 contentType = "application/statuslist+jwt",
-                bodyBase64 = jwtStatusBytes.toBase64(),
+                bodyBase64 = ByteString(jwtStatusBytes).toBase64(),
             ),
             decodedBody = jwtStatusBytes,
         )

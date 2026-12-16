@@ -88,7 +88,6 @@ import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.util.Constants
 import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import kotlin.concurrent.Volatile
@@ -228,7 +227,7 @@ class BleHciTransportTest {
             }
             if (sb.isNotEmpty()) sb.appendLine()
             sb.appendLine("# $comment")
-            sb.appendLine("HCI-Cmd ($role): ${packet.toHex()}")
+            sb.appendLine("HCI-Cmd ($role): ${ByteString(packet).toHex()}")
         }
 
         fun appendHciEvent(role: String, comment: String, packet: ByteArray): Unit = loggerLock.withLock {
@@ -240,7 +239,7 @@ class BleHciTransportTest {
             }
             if (sb.isNotEmpty()) sb.appendLine()
             sb.appendLine("# $comment")
-            sb.appendLine("HCI-Evt ($role): ${packet.toHex()}")
+            sb.appendLine("HCI-Evt ($role): ${ByteString(packet).toHex()}")
         }
 
         fun appendL2capPdu(senderRole: String, receiverRole: String, cid: Int, pdu: ByteArray): Unit = loggerLock.withLock {
@@ -368,7 +367,7 @@ class BleHciTransportTest {
                             val charName = charNameByValueHandle[lastReadHandle]
                             when (charName) {
                                 "Ident" ->
-                                    "$senderRole responds with ATT_READ_RSP (0x0b, ${value.size} bytes) for Ident characteristic (BLEIdent=${value.toHex()})."
+                                    "$senderRole responds with ATT_READ_RSP (0x0b, ${value.size} bytes) for Ident characteristic (BLEIdent=${ByteString(value).toHex()})."
                                 "L2CAP" -> {
                                     val psm = ((value[0].toInt() and 0xFF) shl 24) or
                                         ((value[1].toInt() and 0xFF) shl 16) or
@@ -444,7 +443,7 @@ class BleHciTransportTest {
                     if (cborToPrint != null && cborToPrint.isNotEmpty()) {
                         appendCborDiagnosticCommentLocked(cborToPrint)
                     }
-                    sb.appendLine("ATT $senderRole->$receiverRole: ${pdu.toHex()}")
+                    sb.appendLine("ATT $senderRole->$receiverRole: ${ByteString(pdu).toHex()}")
                 }
                 BleHciConstants.L2CAP_CID_LE_SIGNALING -> {
                     val code = pdu[0].toInt() and 0xFF
@@ -469,7 +468,7 @@ class BleHciTransportTest {
                         else -> "$senderRole sends L2CAP signaling code 0x${code.toString(16)}."
                     }
                     sb.appendLine("# $comment")
-                    sb.appendLine("L2CAP-Sig $senderRole->$receiverRole: ${pdu.toHex()}")
+                    sb.appendLine("L2CAP-Sig $senderRole->$receiverRole: ${ByteString(pdu).toHex()}")
                 }
                 else -> {
                     var completedSdu: ByteArray? = null
@@ -500,7 +499,7 @@ class BleHciTransportTest {
                     } else {
                         sb.appendLine("# $senderRole sends L2CAP CoC K-frame (${pdu.size} bytes).")
                     }
-                    sb.appendLine("L2CAP-CoC $senderRole->$receiverRole: ${pdu.toHex()}")
+                    sb.appendLine("L2CAP-CoC $senderRole->$receiverRole: ${ByteString(pdu).toHex()}")
                 }
             }
         }
@@ -1831,23 +1830,23 @@ class BleHciTransportTest {
 
     private fun getAnnexDEDeviceKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_Y.fromHex())
+        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_Y.fromHex()
     )
 
     private fun getAnnexDEReaderKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex())
+        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex()
     )
 
     private fun getAnnexDStaticDeviceKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex())
+        d = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()
     )
 
     private suspend fun createAnnexDPresentmentSource(): PresentmentSource {
@@ -1880,7 +1879,7 @@ class BleHciTransportTest {
                 .build()
         )
 
-        val annexDResponseItem = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
+        val annexDResponseItem = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex())
         val annexDIssuerSigned = annexDResponseItem["documents"].asArray.first()["issuerSigned"]
         val annexDMdlItems = annexDIssuerSigned["nameSpaces"][DrivingLicense.MDL_NAMESPACE].asArray
         val mandatoryItems = annexDMdlItems.filter { taggedItem ->
@@ -2853,8 +2852,8 @@ class BleHciTransportTest {
             val serviceUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
             val eDeviceKey = getAnnexDEDeviceKey()
             val eReaderKey = getAnnexDEReaderKey()
-            val centralRandomAddr = "1122334455c6".fromHex()
-            val peripheralRandomAddr = "aabbccddeecf".fromHex()
+            val centralRandomAddr = "1122334455c6".fromHex().toByteArray()
+            val peripheralRandomAddr = "aabbccddeecf".fromHex().toByteArray()
             val options = MdocTransportOptions(
                 bleUseL2CAP = useL2cap,
             )
@@ -3054,9 +3053,9 @@ class BleHciTransportTest {
             val eSenderKey = buildDeviceEngagement(
                 EcPrivateKeyDoubleCoordinate(
                     EcCurve.P256,
-                    "3f0b81e0661a02c1f35022382829094643f5f812ef63218ff194902bc339c70f".fromHex(),
-                    ByteString("df961d0e5b9615a56f918d4be1f9354586a2f6e1e2ff8f014b6260b34132fa53".fromHex()),
-                    ByteString("2a190a15292d0160650c0156b2e6fb19645262cf4719813f6e40826992ef428f".fromHex())
+                    "3f0b81e0661a02c1f35022382829094643f5f812ef63218ff194902bc339c70f".fromHex().toByteArray(),
+                    "df961d0e5b9615a56f918d4be1f9354586a2f6e1e2ff8f014b6260b34132fa53".fromHex(),
+                    "2a190a15292d0160650c0156b2e6fb19645262cf4719813f6e40826992ef428f".fromHex()
                 ).publicKey
             ) {}.eDeviceKeyBytes
             val centralAddr = byteArrayOf(0x55, 0x44, 0x33, 0x22, 0x11, 0xC0.toByte())
@@ -3762,16 +3761,18 @@ class BleHciTransportTest {
                         bus.centralAttResponsesCount.first { it >= 3 }
                     }
                     val gapResponses = bus.centralAttResponsesLock.withLock {
-                        bus.centralAttResponsesToPeripheralGapClient.map { it.toHex() }
+                        bus.centralAttResponsesToPeripheralGapClient.map { ByteString(it).toHex() }
                     }
                     val resolvedName = expectedDeviceName ?: "Multipaz"
                     val nameBytes = resolvedName.encodeToByteArray()
-                    val expectedNameRsp = ByteArray(4 + nameBytes.size).also {
-                        it[0] = BleHciConstants.ATT_OP_READ_BY_TYPE_RSP.toByte()
-                        it[1] = (2 + nameBytes.size).toByte()
-                        putU16le(it, 2, 0x0003)
-                        nameBytes.copyInto(it, destinationOffset = 4)
-                    }.toHex()
+                    val expectedNameRsp = ByteString(
+                        ByteArray(4 + nameBytes.size).also {
+                            it[0] = BleHciConstants.ATT_OP_READ_BY_TYPE_RSP.toByte()
+                            it[1] = (2 + nameBytes.size).toByte()
+                            putU16le(it, 2, 0x0003)
+                            nameBytes.copyInto(it, destinationOffset = 4)
+                        }
+                    ).toHex()
                     assertTrue(
                         gapResponses.contains(expectedNameRsp),
                         "Expected GAP Device Name response ($resolvedName -> $expectedNameRsp) in $gapResponses"
@@ -4486,7 +4487,7 @@ class BleHciTransportTest {
             val encodedReaderEngagement = Cbor.encode(
                 readerEngagement.toDataItem(MdocEngagementType.READER_QR)
             )
-            val qrUri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toByteArray().toBase64Url()
+            val qrUri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
 
             var holderTelemetry: PresentmentTelemetry? = null
             coroutineScope {

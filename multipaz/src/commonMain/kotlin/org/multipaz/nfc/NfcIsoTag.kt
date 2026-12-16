@@ -9,6 +9,7 @@ import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
 import org.multipaz.util.Logger
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.math.min
 import kotlin.time.Duration
 
@@ -317,7 +318,7 @@ abstract class NfcIsoTag {
         }
 
         val encodedNdefMessage = ndefMessage.encode()
-        Logger.dHex(TAG, "ndefTransact: Sending NDEF message", encodedNdefMessage)
+        Logger.dHex(TAG, "ndefTransact: Sending NDEF message", encodedNdefMessage.wrapAsByteStringUnsafe())
 
         // See Type 4 Tag Technical Specification Version 1.2 section 7.5.5 NDEF Write Procedure
         // for how this is done.
@@ -368,7 +369,7 @@ abstract class NfcIsoTag {
         // Now read NDEF file...
         val responseMessage = ndefReadMessage(wtInt = wtInt, nWait = nWait, maxLe = maxLe)
         if (Logger.isDebugEnabled) {
-            Logger.dHex(TAG, "ndefTransact: Received NDEF message", responseMessage.encode())
+            Logger.dHex(TAG, "ndefTransact: Received NDEF message", responseMessage.encode().wrapAsByteStringUnsafe())
         }
         return responseMessage
     }

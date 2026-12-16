@@ -10,6 +10,7 @@ import web.cssom.Display
 import web.cssom.FontWeight
 import web.cssom.JustifyContent
 import web.cssom.px
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.Cbor
 import org.multipaz.util.fromBase64
@@ -27,16 +28,16 @@ fun decodeInputToBytes(input: String): ByteArray {
     
     try {
         if (hexCand.all { it in "0123456789abcdefABCDEF" } && hexCand.length % 2 == 0) {
-            return hexCand.fromHex()
+            return hexCand.fromHex().toByteArray()
         }
     } catch (e: Exception) {}
     
     try {
-        return clean.fromBase64Url()
+        return clean.fromBase64Url().toByteArray()
     } catch (e: Exception) {}
     
     try {
-        return clean.fromBase64()
+        return clean.fromBase64().toByteArray()
     } catch (e: Exception) {}
     
     throw IllegalArgumentException("Could not decode input as Hex, Base64Url or Base64")

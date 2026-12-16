@@ -298,7 +298,7 @@ class CachingRevocationChecker(
         onlyTrusted: Boolean,
     ): String {
         val rootFp = trustedRootCert?.let {
-            Crypto.digest(Algorithm.SHA256, it.encoded.toByteArray()).toBase64Url()
+            Crypto.digest(Algorithm.SHA256, it.encoded).toBase64Url()
         } ?: "none"
         return "$uri|$rootFp|$onlyTrusted"
     }
@@ -505,7 +505,7 @@ class CachingRevocationChecker(
         onlyTrusted: Boolean,
         atTime: Instant,
     ): Pair<CompressedStatusList, Boolean> {
-        Logger.dCbor(TAG, "Status list (CWT) for $uri", bytes)
+        Logger.dCbor(TAG, "Status list (CWT) for $uri", bytes.wrapAsByteStringUnsafe())
         return try {
             if (cert != null) {
                 Pair(
@@ -587,7 +587,7 @@ class CachingRevocationChecker(
         onlyTrusted: Boolean,
         atTime: Instant,
     ): Pair<IdentifierList, Boolean> {
-        Logger.dCbor(TAG, "Identifier list (CWT) for $uri", bytes)
+        Logger.dCbor(TAG, "Identifier list (CWT) for $uri", bytes.wrapAsByteStringUnsafe())
         return try {
             if (cert != null) {
                 Pair(

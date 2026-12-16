@@ -200,7 +200,7 @@ private class WebStorageTable(
         var done = false
         var newKey = ""
         do {
-            newKey = key ?: Crypto.secureRandom.nextBytes(9).toBase64Url()
+            newKey = key ?: Crypto.secureRandom.nextBytes(9).wrapAsByteStringUnsafe().toBase64Url()
             try {
                 val tx = db.transaction(jsArrayOf("records".toJsString()).unsafeCast<JsAny>(), "readwrite")
                 val store = tx.objectStore("records")

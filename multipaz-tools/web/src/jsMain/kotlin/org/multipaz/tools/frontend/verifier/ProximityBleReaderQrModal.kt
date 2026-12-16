@@ -181,7 +181,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
             readerEngagementItem = reItem,
             encodedReaderEngagement = encodedRe,
             readerEngagementHex = encodedRe.toHex(),
-            qrUri = "${ReaderEngagement.QR_URI_PREFIX}${encodedRe.toByteArray().toBase64Url()}",
+            qrUri = "${ReaderEngagement.QR_URI_PREFIX}${encodedRe.toBase64Url()}",
         )
     }
 
@@ -503,7 +503,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                         hasZkVerifyFailure = evaluated.hasZkVerifyFailure,
                         transportError = "",
                         rawRequestHex = rawRequestHex,
-                        rawResponseHex = decryptedRespBytes.toHex(),
+                        rawResponseHex = ByteString(decryptedRespBytes).toHex(),
                         rawSessionTranscriptHex = rawTranscriptHex,
                         rawEncryptionInfoHex = "",
                         rawW3cJson = "",

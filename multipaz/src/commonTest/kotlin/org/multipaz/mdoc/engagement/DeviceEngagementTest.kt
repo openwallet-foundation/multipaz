@@ -16,7 +16,7 @@ import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.origininfo.OriginInfoDomain
 import org.multipaz.util.UUID
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,7 +29,7 @@ class DeviceEngagementTest {
 
     @Test
     fun testAgainstVector2021() {
-        val encodedDeviceEngagement = TestVectors.ISO_18013_5_ANNEX_D_DEVICE_ENGAGEMENT.fromHexByteString()
+        val encodedDeviceEngagement = TestVectors.ISO_18013_5_ANNEX_D_DEVICE_ENGAGEMENT.fromHex()
         val deviceEngagement = DeviceEngagement.fromDataItem(Cbor.decode(encodedDeviceEngagement))
         assertEquals("1.0", deviceEngagement.version)
         val connectionMethods = deviceEngagement.connectionMethods
@@ -42,7 +42,7 @@ class DeviceEngagementTest {
         )
         assertEquals(
             TestVectors.ISO_18013_5_ANNEX_D_E_DEVICE_KEY_BYTES,
-            deviceEngagement.eDeviceKeyBytes.toByteArray().toHex()
+            deviceEngagement.eDeviceKeyBytes.toHex()
         )
     }
 

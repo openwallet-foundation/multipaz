@@ -1,41 +1,52 @@
 package org.multipaz.util
 
+import kotlinx.io.bytestring.ByteString
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.Base64.PaddingOption
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
- * Extension to encode a [ByteArray] to a URL-safe base64 encoding without padding
+ * Extension to encode a [ByteString] to a URL-safe base64 encoding without padding
  * as defined in Section 5 of RFC 4648.
  */
 @OptIn(ExperimentalEncodingApi::class)
-fun ByteArray.toBase64Url(): String = Base64.UrlSafe.encode(this).trimEnd('=')
+fun ByteString.toBase64Url(): String =
+    withUnsafeByteArray { Base64.UrlSafe.encode(it).trimEnd('=') }
 
 /**
- * Extension to decode a [ByteArray] from a URL-safe base64 encoded string
+ * Extension to decode a [ByteString] from a URL-safe base64 encoded string
  * as defined in Section 5 of RFC 4648.
  *
  * This works for both strings with or without padding.
  */
 @OptIn(ExperimentalEncodingApi::class)
-fun String.fromBase64Url(): ByteArray {
-    return Base64.UrlSafe.withPadding(PaddingOption.ABSENT_OPTIONAL).decode(this)
+fun String.fromBase64Url(): ByteString {
+    return Base64.UrlSafe.withPadding(PaddingOption.ABSENT_OPTIONAL).decode(this).wrapAsByteStringUnsafe()
 }
 
 /**
- * Extension to encode a [ByteArray] to a base64 encoding (not URL-safe base64) without padding
+ * Extension to encode a [ByteString] to a base64 encoding (not URL-safe base64) without padding
  * as defined in Section 4 of RFC 4648.
  */
 @OptIn(ExperimentalEncodingApi::class)
-fun ByteArray.toBase64(): String = Base64.encode(this).trimEnd('=')
+fun ByteString.toBase64(): String =
+    withUnsafeByteArray { Base64.encode(it).trimEnd('=') }
 
 /**
- * Extension to decode a [ByteArray] from a base64 encoded (not URL-safe base64) string
+ * Extension to decode a [ByteString] from a base64 encoded (not URL-safe base64) string
  * as defined in Section 4 of RFC 4648.
  *
  * This works for both strings with or without padding.
  */
 @OptIn(ExperimentalEncodingApi::class)
-fun String.fromBase64(): ByteArray {
-    return Base64.withPadding(PaddingOption.ABSENT_OPTIONAL).decode(this)
+fun String.fromBase64(): ByteString {
+    return Base64.withPadding(PaddingOption.ABSENT_OPTIONAL).decode(this).wrapAsByteStringUnsafe()
+}
+
+@OptIn(ExperimentalEncodingApi::class)
+internal fun ByteArray.toBase64UrlBytes(): String = Base64.UrlSafe.encode(this).trimEnd('=')
+
+@OptIn(ExperimentalEncodingApi::class)
+internal fun String.fromBase64UrlBytes(): ByteArray {
+    return Base64.UrlSafe.withPadding(PaddingOption.ABSENT_OPTIONAL).decode(this)
 }

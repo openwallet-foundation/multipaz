@@ -3,6 +3,7 @@ package org.multipaz.crypto
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -15,7 +16,6 @@ import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.withUnsafeByteArray
 
 /**
  * EC Public Key with two coordinates.
@@ -46,8 +46,8 @@ data class EcPublicKeyDoubleCoordinate(
             // Keep in lexicographic order for toJwkThumbprint()
             put("crv", curve.jwkName)
             put("kty", "EC")
-            put("x", x.withUnsafeByteArray { it.toBase64Url() })
-            put("y", y.withUnsafeByteArray { it.toBase64Url() })
+            put("x", x.toBase64Url())
+            put("y", y.toBase64Url())
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -61,11 +61,9 @@ data class EcPublicKeyDoubleCoordinate(
         val jsonStr = Json {
             prettyPrint = false
         }.encodeToString(toJwk(additionalClaims = null))
-        return ByteString(
-            Crypto.digest(
-                algorithm = digestAlgorithm,
-                message = jsonStr.encodeToByteArray()
-            )
+        return Crypto.digest(
+            algorithm = digestAlgorithm,
+            message = jsonStr.encodeToByteString()
         )
     }
 
@@ -124,11 +122,7 @@ data class EcPublicKeyDoubleCoordinate(
             }
             val x = encoded.substring(1, 1 + coordinateSize)
             val y = encoded.substring(1 + coordinateSize, encoded.size)
-            x.withUnsafeByteArray { xArr ->
-                y.withUnsafeByteArray { yArr ->
-                    EcPointDecompression.checkPointOnCurve(curve, xArr, yArr)
-                }
-            }
+            EcPointDecompression.checkPointOnCurve(curve, x, y)
             return EcPublicKeyDoubleCoordinate(curve, x, y)
         }
     }

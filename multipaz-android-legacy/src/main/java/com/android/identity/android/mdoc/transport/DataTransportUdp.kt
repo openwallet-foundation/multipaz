@@ -23,6 +23,7 @@ import android.util.Log
 import android.util.Pair
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.Logger
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -192,7 +193,7 @@ class DataTransportUdp(
                     Logger.iHex(
                         TAG,
                         "data to $destinationAddress port $destinationPort",
-                        messageToSend
+                        ByteString(messageToSend)
                     )
                     val packet = DatagramPacket(
                         messageToSend,

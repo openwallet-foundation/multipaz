@@ -77,14 +77,14 @@ class NfcEngagementHelperTest {
 
     private fun getEDeviceKeyPub(): EcPublicKey = EcPublicKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        x = ByteString("7104f7e2c2e95ca76482c0c963d454b7e5d053c5b59ce89d00ff7c7d7ab6ff7d".fromHex()),
-        y = ByteString("f442821292c2453ec67c75233ea56e1734c211ae26b259fdf232b5b3d82b1ba2".fromHex())
+        x = "7104f7e2c2e95ca76482c0c963d454b7e5d053c5b59ce89d00ff7c7d7ab6ff7d".fromHex(),
+        y = "f442821292c2453ec67c75233ea56e1734c211ae26b259fdf232b5b3d82b1ba2".fromHex()
     )
 
     private fun getEReaderKeyPub(): EcPublicKey = EcPublicKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        x = ByteString("a3f591c48b2d6e0f147c8a9e3b5d7f2018293a4b5c6d7e8f90a1b2c3d4e5f607".fromHex()),
-        y = ByteString("1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef".fromHex())
+        x = "a3f591c48b2d6e0f147c8a9e3b5d7f2018293a4b5c6d7e8f90a1b2c3d4e5f607".fromHex(),
+        y = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef".fromHex()
     )
 
     private fun getStaticBleUuid(): UUID =
@@ -184,7 +184,7 @@ class NfcEngagementHelperTest {
                     ""
                 }
                 val typeDisplay = if (typeStr.isNotEmpty()) "\"$typeStr\"" else "Empty"
-                sb.append("\n    Type: $typeDisplay (Hex: ${record.type.toByteArray().toHex()})")
+                sb.append("\n    Type: $typeDisplay (Hex: ${record.type.toHex()})")
                 if (record.id.size > 0) {
                     val idStr = try {
                         record.id.decodeToString()
@@ -192,9 +192,9 @@ class NfcEngagementHelperTest {
                         ""
                     }
                     val idDisplay = if (idStr.isNotEmpty()) {
-                        "\"$idStr\" (Hex: ${record.id.toByteArray().toHex()})"
+                        "\"$idStr\" (Hex: ${record.id.toHex()})"
                     } else {
-                        record.id.toByteArray().toHex()
+                        record.id.toHex()
                     }
                     sb.append("\n    ID: $idDisplay")
                 }
@@ -220,7 +220,7 @@ class NfcEngagementHelperTest {
                     sb.append("\n    Record #${i + 1}:")
                     sb.append("\n      TNF: ${r.tnf.name}")
                     val typeStr = try { r.type.decodeToString() } catch (_: Throwable) { "" }
-                    sb.append("\n      Type: \"$typeStr\" (Hex: ${r.type.toByteArray().toHex()})")
+                    sb.append("\n      Type: \"$typeStr\" (Hex: ${r.type.toHex()})")
                     sb.append("\n      Payload Size: ${r.payload.size} bytes")
                     val formatted = formatNdefRecordPayload(
                         record = r,
@@ -238,7 +238,7 @@ class NfcEngagementHelperTest {
                     sb.append("\n    Record #${i + 1}:")
                     sb.append("\n      TNF: ${r.tnf.name}")
                     val typeStr = try { r.type.decodeToString() } catch (_: Throwable) { "" }
-                    sb.append("\n      Type: \"$typeStr\" (Hex: ${r.type.toByteArray().toHex()})")
+                    sb.append("\n      Type: \"$typeStr\" (Hex: ${r.type.toHex()})")
                     sb.append("\n      Payload Size: ${r.payload.size} bytes")
                     val formatted = formatNdefRecordPayload(
                         record = r,
@@ -310,11 +310,11 @@ class NfcEngagementHelperTest {
                     auxiliaryRecords = allRecords,
                 )
                 if (cms.isNotEmpty()) {
-                    return "Carrier Configuration: ${cms.joinToString(", ")}\nPayload Hex: ${record.payload.toByteArray().toHex(byteDivider = " ")}"
+                    return "Carrier Configuration: ${cms.joinToString(", ")}\nPayload Hex: ${record.payload.toHex(byteDivider = " ")}"
                 }
             }
 
-            return "Payload Hex:\n${record.payload.toByteArray().toHex(byteDivider = " ")}"
+            return "Payload Hex:\n${record.payload.toHex(byteDivider = " ")}"
         }
     }
 
@@ -418,7 +418,7 @@ class NfcEngagementHelperTest {
             transcript.appendCommandApdu(
                 comment = commandComment,
                 detailComment = commandDetailComment,
-                apduHex = command.encode().toHex(),
+                apduHex = ByteString(command.encode()).toHex(),
             )
 
             val response = apduHandler(command)
@@ -474,7 +474,7 @@ class NfcEngagementHelperTest {
             transcript.appendResponseApdu(
                 comment = responseComment,
                 detailComment = responseDetailComment,
-                apduHex = response.encode().toHex(),
+                apduHex = ByteString(response.encode()).toHex(),
             )
             return response
         }
@@ -1301,7 +1301,7 @@ class NfcEngagementHelperTest {
         helper.testingDoNotStartTransports()
 
         val bleUuid = getStaticBleUuid()
-        val peripheralAddress = BlePeripheralAddress.fromEncoded("01020304050601".fromHex())
+        val peripheralAddress = BlePeripheralAddress.fromEncoded("01020304050601".fromHex().toByteArray())
         val readerOffered = listOf(
             CoreMdocConnectionMethod.Ble.DirectL2capCentral(
                 uuid = bleUuid,
@@ -1590,7 +1590,7 @@ class NfcEngagementHelperTest {
             legacyTransceive(tag, NfcUtil.createApduSelectFile(NfcUtil.CAPABILITY_CONTAINER_FILE_ID))
         )
         val ccResp = legacyTransceive(tag, NfcUtil.createApduReadBinary(0, 15))
-        assertEquals("000f207fff7fff0406e1047fff00ff9000", ccResp.toHex())
+        assertEquals("000f207fff7fff0406e1047fff00ff9000", ByteString(ccResp).toHex())
 
         assertArrayEquals(
             NfcUtil.STATUS_WORD_OK,
@@ -1750,7 +1750,7 @@ class NfcEngagementHelperTest {
             legacyTransceive(tag, NfcUtil.createApduSelectFile(NfcUtil.CAPABILITY_CONTAINER_FILE_ID))
         )
         val ccResp = legacyTransceive(tag, NfcUtil.createApduReadBinary(0, 15))
-        assertEquals("000f207fff7fff0406e1047fff00009000", ccResp.toHex())
+        assertEquals("000f207fff7fff0406e1047fff00009000", ByteString(ccResp).toHex())
 
         assertArrayEquals(
             NfcUtil.STATUS_WORD_OK,
@@ -2088,7 +2088,7 @@ class NfcEngagementHelperTest {
         assertNull(DataTransportNfc.fromNdefRecord(versionOnly, isForHandoverSelect = true))
 
         // 2. Legacy reader payload with lengths: still accepted for HR.
-        val legacyWithLengths = nfcRecord("01030110000402010000".fromHex())
+        val legacyWithLengths = nfcRecord("01030110000402010000".fromHex().toByteArray())
         assertEquals(
             LegacyMdocConnectionMethodNfc(0x1000, 0x10000),
             DataTransportNfc.fromNdefRecord(legacyWithLengths, isForHandoverSelect = false)
@@ -2099,15 +2099,15 @@ class NfcEngagementHelperTest {
         )
 
         // 3. Unknown LTV data types are skipped, truncated/malformed payloads return null cleanly.
-        val withUnknownTlv = nfcRecord("0102ff420301100003022000".fromHex())
+        val withUnknownTlv = nfcRecord("0102ff420301100003022000".fromHex().toByteArray())
         assertEquals(
             LegacyMdocConnectionMethodNfc(0x1000, 0x2000),
             DataTransportNfc.fromNdefRecord(withUnknownTlv, isForHandoverSelect = true)
         )
         assertNull(DataTransportNfc.fromNdefRecord(nfcRecord(byteArrayOf()), isForHandoverSelect = false))
-        assertNull(DataTransportNfc.fromNdefRecord(nfcRecord("010301ff".fromHex()), isForHandoverSelect = false))
-        assertNull(DataTransportNfc.fromNdefRecord(nfcRecord("0100".fromHex()), isForHandoverSelect = false))
-        assertNull(DataTransportNfc.fromNdefRecord(nfcRecord("010201ff0201ff".fromHex()), isForHandoverSelect = false))
+        assertNull(DataTransportNfc.fromNdefRecord(nfcRecord("010301ff".fromHex().toByteArray()), isForHandoverSelect = false))
+        assertNull(DataTransportNfc.fromNdefRecord(nfcRecord("0100".fromHex().toByteArray()), isForHandoverSelect = false))
+        assertNull(DataTransportNfc.fromNdefRecord(nfcRecord("010201ff0201ff".fromHex().toByteArray()), isForHandoverSelect = false))
 
         // 4. DataTransportNfc.toNdefRecord omits lengths for HR and includes them for HS.
         val cm = LegacyMdocConnectionMethodNfc(0xffff, 0x10000)
@@ -2117,7 +2117,7 @@ class NfcEngagementHelperTest {
         )
         assertEquals(
             "010301ffff0402010000",
-            DataTransportNfc.toNdefRecord(cm, listOf("mdoc"), isForHandoverSelect = true).first.payload.toHex()
+            ByteString(DataTransportNfc.toNdefRecord(cm, listOf("mdoc"), isForHandoverSelect = true).first.payload).toHex()
         )
 
         // 5. DataTransportBle.fromNdefRecord handles 0x00 padding, 7-byte address (len=8), and truncated payloads safely.
@@ -2127,7 +2127,7 @@ class NfcEngagementHelperTest {
             "0".toByteArray(),
             payload
         )
-        val paddedWith7ByteAddr = bleRecord("00021c01081b0102030405060100".fromHex())
+        val paddedWith7ByteAddr = bleRecord("00021c01081b0102030405060100".fromHex().toByteArray())
         val parsedBle = DataTransportBle.fromNdefRecord(paddedWith7ByteAddr, isForHandoverSelect = false)
         assertNotNull(parsedBle)
         assertTrue(parsedBle!!.supportsPeripheralServerMode)
@@ -2135,7 +2135,7 @@ class NfcEngagementHelperTest {
         assertNull(parsedBle.peripheralServerModeMacAddress)
 
         // Truncated AD structure returns null cleanly instead of throwing BufferUnderflowException.
-        assertNull(DataTransportBle.fromNdefRecord(bleRecord("021c".fromHex()), isForHandoverSelect = false))
-        assertNull(DataTransportBle.fromNdefRecord(bleRecord("1107010203".fromHex()), isForHandoverSelect = false))
+        assertNull(DataTransportBle.fromNdefRecord(bleRecord("021c".fromHex().toByteArray()), isForHandoverSelect = false))
+        assertNull(DataTransportBle.fromNdefRecord(bleRecord("1107010203".fromHex().toByteArray()), isForHandoverSelect = false))
     }
 }

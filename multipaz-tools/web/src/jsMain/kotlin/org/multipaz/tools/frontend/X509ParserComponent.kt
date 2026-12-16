@@ -1137,8 +1137,8 @@ val X509ParserComponent = FC {
                         }
 
                         val certPemOutput = cert.toPem()
-                        val certHexOutput = cert.encoded.toByteArray().toHex()
-                        val certBase64Output = cert.encoded.toByteArray().toBase64()
+                        val certHexOutput = cert.encoded.toHex()
+                        val certBase64Output = cert.encoded.toBase64()
 
                         div {
                             css {
@@ -1304,7 +1304,7 @@ val X509ParserComponent = FC {
                                             if (text.contains("-----BEGIN") || text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
                                                 rawInput = text.trim()
                                             } else {
-                                                rawInput = bytes.toHex()
+                                                rawInput = ByteString(bytes).toHex()
                                             }
                                         }
                                         reader.readAsArrayBuffer(file)

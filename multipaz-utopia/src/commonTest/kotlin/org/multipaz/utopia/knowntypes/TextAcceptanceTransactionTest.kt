@@ -6,7 +6,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
-import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
@@ -89,7 +88,7 @@ class TextAcceptanceTransactionTest {
     fun parseJsonPreservesHashAlgorithmsAndBytes() {
         val request = TextAcceptanceTransaction.serializeOpenId4VpRequest(
             payload, listOf("pid"), listOf(Algorithm.SHA256))
-        val serialized = ByteString(request.encodeToByteArray().toBase64Url().encodeToByteArray())
+        val serialized = request.encodeToByteString().toBase64Url().encodeToByteString()
         val transactionData = TextAcceptanceTransaction.parseJson(serialized)
         assertEquals(payload, transactionData.payload)
         assertEquals(TransactionProtocol.OPENID4VP, transactionData.protocol)
@@ -269,7 +268,7 @@ class TextAcceptanceTransactionTest {
     private fun openId4VpTransactionData(): TransactionData<TextAcceptanceTransaction.Payload> {
         val request = TextAcceptanceTransaction.serializeOpenId4VpRequest(payload, listOf("pid"), null)
         return TextAcceptanceTransaction.parseJson(
-            ByteString(request.encodeToByteArray().toBase64Url().encodeToByteArray()))
+            request.encodeToByteString().toBase64Url().encodeToByteString())
     }
 
     @Test

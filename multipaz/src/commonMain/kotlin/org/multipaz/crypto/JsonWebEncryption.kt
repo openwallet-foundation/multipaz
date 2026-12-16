@@ -3,6 +3,7 @@ package org.multipaz.crypto
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.io.bytestring.isEmpty
 import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.serialization.SerializationException
@@ -138,7 +139,7 @@ object JsonWebEncryption {
      * @property recipientStatuses per-recipient decryption status entries in recipient order.
      */
     class DecryptionResult(
-        val plaintext: ByteArray,
+        val plaintext: ByteString,
         val joseHeader: JsonObject,
         val protectedHeader: JsonObject?,
         val unprotectedHeader: JsonObject?,
@@ -311,12 +312,12 @@ object JsonWebEncryption {
     fun supportedHpkeAlgorithms(): List<Algorithm> =
         supportedHpkeIntegratedAlgorithms() + supportedHpkeKeyEncryptionAlgorithms()
 
-    private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
+    private fun constantTimeEquals(a: ByteString, b: ByteString): Boolean {
         if (a.size != b.size) {
             return false
         }
         var diff = 0
-        for (i in a.indices) {
+        for (i in 0 until a.size) {
             diff = diff or (a[i].toInt() xor b[i].toInt())
         }
         return diff == 0
@@ -355,7 +356,7 @@ object JsonWebEncryption {
         compressionLevel: Int? = null
     ): String {
         val parts = encryptEcdhEsInternal(
-            plaintext = Json.encodeToString(claimsSet).encodeToByteArray(),
+            plaintext = Json.encodeToString(claimsSet).encodeToByteString(),
             recipientPublicKey = recipientPublicKey,
             encAlg = encAlg,
             apu = apu,
@@ -368,8 +369,8 @@ object JsonWebEncryption {
             unprotectedHeader = null,
             recipientUnprotectedHeader = null,
         )
-        return "${parts.protectedHeaderB64}..${parts.iv!!.withUnsafeByteArray { it.toBase64Url() }}." +
-            "${parts.ciphertext.withUnsafeByteArray { it.toBase64Url() }}.${parts.tag!!.withUnsafeByteArray { it.toBase64Url() }}"
+        return "${parts.protectedHeaderB64}..${parts.iv!!.toBase64Url()}." +
+            "${parts.ciphertext.toBase64Url()}.${parts.tag!!.toBase64Url()}"
     }
 
     /**
@@ -411,7 +412,7 @@ object JsonWebEncryption {
         CancellationException::class
     )
     suspend fun encryptHpke(
-        plaintext: ByteArray,
+        plaintext: ByteString,
         recipientPublicKey: PublicKey,
         alg: Algorithm,
         encAlg: Algorithm? = null,
@@ -438,10 +439,10 @@ object JsonWebEncryption {
             recipientUnprotectedHeader = null,
             random = random,
         )
-        val ivB64 = parts.iv?.withUnsafeByteArray { it.toBase64Url() } ?: ""
-        val tagB64 = parts.tag?.withUnsafeByteArray { it.toBase64Url() } ?: ""
-        return "${parts.protectedHeaderB64}.${parts.encryptedKey.withUnsafeByteArray { it.toBase64Url() }}." +
-            "$ivB64.${parts.ciphertext.withUnsafeByteArray { it.toBase64Url() }}.$tagB64"
+        val ivB64 = parts.iv?.toBase64Url() ?: ""
+        val tagB64 = parts.tag?.toBase64Url() ?: ""
+        return "${parts.protectedHeaderB64}.${parts.encryptedKey.toBase64Url()}." +
+            "$ivB64.${parts.ciphertext.toBase64Url()}.$tagB64"
     }
 
     /**
@@ -486,7 +487,7 @@ object JsonWebEncryption {
         protectedHeaderAdditionalClaims: JsonObject? = null,
         random: Random = Crypto.secureRandom,
     ): String = encryptHpke(
-        plaintext = Json.encodeToString(claimsSet).encodeToByteArray(),
+        plaintext = Json.encodeToString(claimsSet).encodeToByteString(),
         recipientPublicKey = recipientPublicKey,
         alg = alg,
         encAlg = encAlg,
@@ -538,7 +539,7 @@ object JsonWebEncryption {
         CancellationException::class
     )
     suspend fun encryptFlattenedJson(
-        plaintext: ByteArray,
+        plaintext: ByteString,
         recipientPublicKey: PublicKey,
         alg: Algorithm,
         encAlg: Algorithm? = null,
@@ -611,14 +612,14 @@ object JsonWebEncryption {
                 put("aad", parts.aadB64)
             }
             if (parts.encryptedKey.isNotEmpty()) {
-                put("encrypted_key", parts.encryptedKey.withUnsafeByteArray { it.toBase64Url() })
+                put("encrypted_key", parts.encryptedKey.toBase64Url())
             }
             if (parts.iv != null) {
-                put("iv", parts.iv.withUnsafeByteArray { it.toBase64Url() })
+                put("iv", parts.iv.toBase64Url())
             }
-            put("ciphertext", parts.ciphertext.withUnsafeByteArray { it.toBase64Url() })
+            put("ciphertext", parts.ciphertext.toBase64Url())
             if (parts.tag != null) {
-                put("tag", parts.tag.withUnsafeByteArray { it.toBase64Url() })
+                put("tag", parts.tag.toBase64Url())
             }
         }
     }
@@ -674,7 +675,7 @@ object JsonWebEncryption {
         recipientUnprotectedHeader: JsonObject? = null,
         random: Random = Crypto.secureRandom,
     ): JsonObject = encryptFlattenedJson(
-        plaintext = Json.encodeToString(claimsSet).encodeToByteArray(),
+        plaintext = Json.encodeToString(claimsSet).encodeToByteString(),
         recipientPublicKey = recipientPublicKey,
         alg = alg,
         encAlg = encAlg,
@@ -722,7 +723,7 @@ object JsonWebEncryption {
         CancellationException::class
     )
     suspend fun encryptGeneralJson(
-        plaintext: ByteArray,
+        plaintext: ByteString,
         encAlg: Algorithm,
         recipients: List<Recipient>,
         aad: ByteString? = null,
@@ -804,8 +805,8 @@ object JsonWebEncryption {
             }
             protectedHeaderAdditionalClaims?.forEach { (k, v) -> put(k, v) }
         }
-        val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteArray().toBase64Url()
-        val aadB64 = aad?.toByteArray()?.toBase64Url()
+        val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteString().toBase64Url()
+        val aadB64 = aad?.toBase64Url()
         val jweAad = computeJweAad(protectedHeaderB64, aadB64)
 
         val cekBytes = random.nextBytes(spec.keyDataLenBits / 8)
@@ -813,7 +814,7 @@ object JsonWebEncryption {
             val recipientEntries = buildJsonArray {
                 for (recipient in recipients) {
                     val recipientInfo = buildRecipientStructure(encAlg, recipient.extraInfo)
-                    val (encapsulatedKey, encryptedCek) = hpkeSeal(
+                    val (encapsulatedKey, encryptedCek) = hpkeSealBytes(
                         alg = recipient.algorithm,
                         recipientPublicKey = recipient.publicKey,
                         info = recipientInfo,
@@ -823,9 +824,9 @@ object JsonWebEncryption {
                     )
                     val recipientHeader = buildJsonObject {
                         put("alg", recipient.algorithm.joseAlgorithmIdentifier!!)
-                        put("ek", encapsulatedKey.toByteArray().toBase64Url())
+                        put("ek", encapsulatedKey.toBase64Url())
                         recipient.kid?.let { put("kid", it) }
-                        recipient.psk?.let { put("psk_id", it.id.toByteArray().toBase64Url()) }
+                        recipient.psk?.let { put("psk_id", it.id.toBase64Url()) }
                         recipient.unprotectedHeader?.forEach { (k, v) -> put(k, v) }
                     }
                     add(
@@ -836,7 +837,7 @@ object JsonWebEncryption {
                     )
                 }
             }
-            val iv = random.nextBytes(spec.ivLenBytes)
+            val iv = random.nextBytes(spec.ivLenBytes).wrapAsByteStringUnsafe()
             val messageToEncrypt = compressIfNeeded(plaintext, compressionLevel)
             val (cipherText, authTag) = SecretKey(cekBytes).use { cek ->
                 encryptContent(
@@ -900,7 +901,7 @@ object JsonWebEncryption {
         unprotectedHeader: JsonObject? = null,
         random: Random = Crypto.secureRandom,
     ): JsonObject = encryptGeneralJson(
-        plaintext = Json.encodeToString(claimsSet).encodeToByteArray(),
+        plaintext = Json.encodeToString(claimsSet).encodeToByteString(),
         encAlg = encAlg,
         recipients = recipients,
         aad = aad,
@@ -1438,7 +1439,7 @@ object JsonWebEncryption {
     )
 
     private suspend fun encryptEcdhEsInternal(
-        plaintext: ByteArray,
+        plaintext: ByteString,
         recipientPublicKey: EcPublicKey,
         encAlg: Algorithm,
         apu: ByteString?,
@@ -1487,8 +1488,8 @@ object JsonWebEncryption {
             val protectedHeader = buildJsonObject {
                 put("alg", "ECDH-ES")
                 put("enc", encAlg.joseAlgorithmIdentifier!!)
-                apu?.let { put("apu", it.toByteArray().toBase64Url()) }
-                apv?.let { put("apv", it.toByteArray().toBase64Url()) }
+                apu?.let { put("apu", it.toBase64Url()) }
+                apv?.let { put("apv", it.toBase64Url()) }
                 put("epk", senderEphemeralKey.publicKey.toJwk())
                 kid?.let { put("kid", it) }
                 if (compressionLevel != null) {
@@ -1496,8 +1497,8 @@ object JsonWebEncryption {
                 }
                 protectedHeaderAdditionalClaims?.forEach { (k, v) -> put(k, v) }
             }
-            val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteArray().toBase64Url()
-            val aadB64 = aad?.toByteArray()?.toBase64Url()
+            val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteString().toBase64Url()
+            val aadB64 = aad?.toBase64Url()
             val jweAad = computeJweAad(protectedHeaderB64, aadB64)
 
             val algId = encAlg.joseAlgorithmIdentifier!!.encodeToByteArray()
@@ -1511,7 +1512,7 @@ object JsonWebEncryption {
                     suppPubInfo = buildByteString { appendInt32(spec.keyDataLenBits) }
                 )
             }
-            val iv = random.nextBytes(spec.ivLenBytes)
+            val iv = random.nextBytes(spec.ivLenBytes).wrapAsByteStringUnsafe()
             val messageToEncrypt = compressIfNeeded(plaintext, compressionLevel)
             val (cipherText, authTag) = contentEncryptionKey.use { cek ->
                 encryptContent(
@@ -1527,15 +1528,15 @@ object JsonWebEncryption {
                 protectedHeaderB64 = protectedHeaderB64,
                 aadB64 = aadB64,
                 encryptedKey = ByteString(),
-                iv = iv.wrapAsByteStringUnsafe(),
-                ciphertext = cipherText.wrapAsByteStringUnsafe(),
-                tag = authTag.wrapAsByteStringUnsafe(),
+                iv = iv,
+                ciphertext = cipherText,
+                tag = authTag,
             )
         }
     }
 
     private suspend fun encryptSingleRecipientHpkeInternal(
-        plaintext: ByteArray,
+        plaintext: ByteString,
         recipientPublicKey: PublicKey,
         alg: Algorithm,
         encAlg: Algorithm?,
@@ -1576,20 +1577,20 @@ object JsonWebEncryption {
             val protectedHeader = buildJsonObject {
                 put("alg", alg.joseAlgorithmIdentifier!!)
                 kid?.let { put("kid", it) }
-                psk?.let { put("psk_id", it.id.toByteArray().toBase64Url()) }
+                psk?.let { put("psk_id", it.id.toBase64Url()) }
                 if (compressionLevel != null) {
                     put("zip", "DEF")
                 }
                 protectedHeaderAdditionalClaims?.forEach { (k, v) -> put(k, v) }
             }
-            val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteArray().toBase64Url()
-            val aadB64 = aad?.toByteArray()?.toBase64Url()
+            val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteString().toBase64Url()
+            val aadB64 = aad?.toBase64Url()
             val jweAad = computeJweAad(protectedHeaderB64, aadB64)
             val messageToEncrypt = compressIfNeeded(plaintext, compressionLevel)
             val (encapsulatedKey, hpkeCiphertext) = hpkeSeal(
                 alg = alg,
                 recipientPublicKey = recipientPublicKey,
-                info = info.toByteArray(),
+                info = info,
                 aad = jweAad,
                 plaintext = messageToEncrypt,
                 psk = psk,
@@ -1599,7 +1600,7 @@ object JsonWebEncryption {
                 aadB64 = aadB64,
                 encryptedKey = encapsulatedKey,
                 iv = null,
-                ciphertext = hpkeCiphertext.wrapAsByteStringUnsafe(),
+                ciphertext = hpkeCiphertext,
                 tag = null,
             )
         } else {
@@ -1630,7 +1631,7 @@ object JsonWebEncryption {
             val cekBytes = random.nextBytes(spec.keyDataLenBits / 8)
             try {
                 val recipientInfo = buildRecipientStructure(encAlg, info)
-                val (encapsulatedKey, encryptedCek) = hpkeSeal(
+                val (encapsulatedKey, encryptedCek) = hpkeSealBytes(
                     alg = alg,
                     recipientPublicKey = recipientPublicKey,
                     info = recipientInfo,
@@ -1642,17 +1643,17 @@ object JsonWebEncryption {
                     put("alg", alg.joseAlgorithmIdentifier!!)
                     kid?.let { put("kid", it) }
                     put("enc", encAlg.joseAlgorithmIdentifier!!)
-                    put("ek", encapsulatedKey.toByteArray().toBase64Url())
-                    psk?.let { put("psk_id", it.id.toByteArray().toBase64Url()) }
+                    put("ek", encapsulatedKey.toBase64Url())
+                    psk?.let { put("psk_id", it.id.toBase64Url()) }
                     if (compressionLevel != null) {
                         put("zip", "DEF")
                     }
                     protectedHeaderAdditionalClaims?.forEach { (k, v) -> put(k, v) }
                 }
-                val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteArray().toBase64Url()
-                val aadB64 = aad?.toByteArray()?.toBase64Url()
+                val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteString().toBase64Url()
+                val aadB64 = aad?.toBase64Url()
                 val jweAad = computeJweAad(protectedHeaderB64, aadB64)
-                val iv = random.nextBytes(spec.ivLenBytes)
+                val iv = random.nextBytes(spec.ivLenBytes).wrapAsByteStringUnsafe()
                 val messageToEncrypt = compressIfNeeded(plaintext, compressionLevel)
                 val (cipherText, authTag) = SecretKey(cekBytes).use { cek ->
                     encryptContent(
@@ -1667,10 +1668,10 @@ object JsonWebEncryption {
                 return SingleRecipientEncryptionParts(
                     protectedHeaderB64 = protectedHeaderB64,
                     aadB64 = aadB64,
-                    encryptedKey = encryptedCek.wrapAsByteStringUnsafe(),
-                    iv = iv.wrapAsByteStringUnsafe(),
-                    ciphertext = cipherText.wrapAsByteStringUnsafe(),
-                    tag = authTag.wrapAsByteStringUnsafe(),
+                    encryptedKey = encryptedCek,
+                    iv = iv,
+                    ciphertext = cipherText,
+                    tag = authTag,
                 )
             } finally {
                 cekBytes.secureZero()
@@ -1782,24 +1783,49 @@ object JsonWebEncryption {
     private suspend fun hpkeSeal(
         alg: Algorithm,
         recipientPublicKey: PublicKey,
-        info: ByteArray,
-        aad: ByteArray,
-        plaintext: ByteArray,
+        info: ByteString,
+        aad: ByteString,
+        plaintext: ByteString,
         psk: Psk?,
-    ): Pair<ByteString, ByteArray> {
+    ): Pair<ByteString, ByteString> {
         val suite = alg.hpkeCipherSuite!!
         val pskBytes = psk?.key?.encoded
-        val pskIdBytes = psk?.id?.toByteArray()
         return try {
             Hpke.getEncrypter(
                 cipherSuite = suite,
                 receiverPublicKey = recipientPublicKey,
                 info = info,
                 psk = pskBytes,
-                pskId = pskIdBytes,
+                pskId = psk?.id,
             ).use { encrypter ->
                 val ciphertext = encrypter.encrypt(plaintext = plaintext, aad = aad)
                 Pair(encrypter.encapsulatedKey, ciphertext)
+            }
+        } finally {
+            pskBytes?.secureZero()
+        }
+    }
+
+    private suspend fun hpkeSealBytes(
+        alg: Algorithm,
+        recipientPublicKey: PublicKey,
+        info: ByteString,
+        aad: ByteArray,
+        plaintext: ByteArray,
+        psk: Psk?,
+    ): Pair<ByteString, ByteString> {
+        val suite = alg.hpkeCipherSuite!!
+        val pskBytes = psk?.key?.encoded
+        return try {
+            Hpke.getEncrypter(
+                cipherSuite = suite,
+                receiverPublicKey = recipientPublicKey,
+                info = info,
+                psk = pskBytes,
+                pskId = psk?.id,
+            ).use { encrypter ->
+                val ciphertext = encrypter.encryptBytes(plaintext = plaintext, aad = aad)
+                Pair(encrypter.encapsulatedKey, ciphertext.wrapAsByteStringUnsafe())
             }
         } finally {
             pskBytes?.secureZero()
@@ -1810,26 +1836,51 @@ object JsonWebEncryption {
         alg: Algorithm,
         recipientKey: AsymmetricKey,
         encapsulatedKey: ByteString,
-        info: ByteArray,
+        info: ByteString,
+        aad: ByteString,
+        ciphertext: ByteString,
+        pskBytes: ByteArray?,
+        pskId: ByteString?,
+    ): ByteString {
+        val suite = alg.hpkeCipherSuite!!
+        return try {
+            Hpke.getDecrypter(
+                cipherSuite = suite,
+                receiverPrivateKey = recipientKey,
+                encapsulatedKey = encapsulatedKey,
+                info = info,
+                psk = pskBytes,
+                pskId = pskId,
+            ).use { decrypter ->
+                decrypter.decrypt(ciphertext = ciphertext, aad = aad)
+            }
+        } finally {
+            pskBytes?.secureZero()
+        }
+    }
+
+    private suspend fun hpkeOpenBytes(
+        alg: Algorithm,
+        recipientKey: AsymmetricKey,
+        encapsulatedKey: ByteString,
+        info: ByteString,
         aad: ByteArray,
         ciphertext: ByteString,
         pskBytes: ByteArray?,
-        pskIdBytes: ByteArray?,
+        pskId: ByteString?,
     ): ByteArray {
         val suite = alg.hpkeCipherSuite!!
         return try {
-            encapsulatedKey.withUnsafeByteArray { encapsulatedKeyArr ->
+            Hpke.getDecrypter(
+                cipherSuite = suite,
+                receiverPrivateKey = recipientKey,
+                encapsulatedKey = encapsulatedKey,
+                info = info,
+                psk = pskBytes,
+                pskId = pskId,
+            ).use { decrypter ->
                 ciphertext.withUnsafeByteArray { ciphertextArr ->
-                    Hpke.getDecrypter(
-                        cipherSuite = suite,
-                        receiverPrivateKey = recipientKey,
-                        encapsulatedKey = encapsulatedKeyArr,
-                        info = info,
-                        psk = pskBytes,
-                        pskId = pskIdBytes,
-                    ).use { decrypter ->
-                        decrypter.decrypt(ciphertext = ciphertextArr, aad = aad)
-                    }
+                    decrypter.decryptBytes(ciphertext = ciphertextArr, aad = aad)
                 }
             }
         } finally {
@@ -1841,10 +1892,10 @@ object JsonWebEncryption {
         encAlg: Algorithm,
         spec: EncAlgSpec,
         cek: SecretKey,
-        iv: ByteArray,
-        plaintext: ByteArray,
-        aad: ByteArray,
-    ): Pair<ByteArray, ByteArray> {
+        iv: ByteString,
+        plaintext: ByteString,
+        aad: ByteString,
+    ): Pair<ByteString, ByteString> {
         if (spec.isGcm) {
             val cipherTextWithTag = Crypto.encrypt(
                 algorithm = encAlg,
@@ -1854,8 +1905,8 @@ object JsonWebEncryption {
                 aad = aad,
             )
             return Pair(
-                cipherTextWithTag.copyOfRange(0, cipherTextWithTag.size - spec.tagLenBytes),
-                cipherTextWithTag.copyOfRange(
+                cipherTextWithTag.substring(0, cipherTextWithTag.size - spec.tagLenBytes),
+                cipherTextWithTag.substring(
                     cipherTextWithTag.size - spec.tagLenBytes,
                     cipherTextWithTag.size
                 )
@@ -1882,7 +1933,7 @@ object JsonWebEncryption {
                 append(iv)
                 append(ct)
                 appendInt64(aad.size.toLong() * 8L)
-            }.toByteArray()
+            }
             val fullMac = SecretKey(macKeyBytes).use { macKey ->
                 Crypto.mac(
                     algorithm = spec.hmacAlg!!,
@@ -1890,7 +1941,7 @@ object JsonWebEncryption {
                     message = macInput,
                 )
             }
-            Pair(ct, fullMac.copyOfRange(0, spec.tagLenBytes))
+            Pair(ct, fullMac.substring(0, spec.tagLenBytes))
         } finally {
             cekBytes.secureZero()
             macKeyBytes?.secureZero()
@@ -1905,72 +1956,68 @@ object JsonWebEncryption {
         iv: ByteString,
         cipherText: ByteString,
         authTag: ByteString,
-        aad: ByteArray,
-    ): ByteArray {
-        return iv.withUnsafeByteArray { ivArr ->
-            cipherText.withUnsafeByteArray { cipherTextArr ->
-                authTag.withUnsafeByteArray { authTagArr ->
-                    if (spec.isGcm) {
-                        Crypto.decrypt(
-                            algorithm = encAlg,
-                            key = cek,
-                            nonce = ivArr,
-                            aad = aad,
-                            messageCiphertext = cipherTextArr + authTagArr,
-                        )
-                    } else {
-                        val cekBytes = cek.encoded
-                        var macKeyBytes: ByteArray? = null
-                        var encKeyBytes: ByteArray? = null
-                        try {
-                            val keyHalfBytes = cekBytes.size / 2
-                            macKeyBytes = cekBytes.copyOfRange(0, keyHalfBytes)
-                            encKeyBytes = cekBytes.copyOfRange(keyHalfBytes, cekBytes.size)
-                            val macInput = buildByteString {
-                                append(aad)
-                                append(ivArr)
-                                append(cipherTextArr)
-                                appendInt64(aad.size.toLong() * 8L)
-                            }.toByteArray()
-                            val fullMac = SecretKey(macKeyBytes).use { macKey ->
-                                Crypto.mac(
-                                    algorithm = spec.hmacAlg!!,
-                                    key = macKey,
-                                    message = macInput,
-                                )
-                            }
-                            val expectedTag = fullMac.copyOfRange(0, spec.tagLenBytes)
-                            if (!constantTimeEquals(expectedTag, authTagArr)) {
-                                throw IllegalStateException("JWE authentication tag verification failed")
-                            }
-                            SecretKey(encKeyBytes).use { encKey ->
-                                Crypto.decrypt(
-                                    algorithm = spec.cipherAlg,
-                                    key = encKey,
-                                    nonce = ivArr,
-                                    messageCiphertext = cipherTextArr,
-                                    aad = null,
-                                )
-                            }
-                        } finally {
-                            cekBytes.secureZero()
-                            macKeyBytes?.secureZero()
-                            encKeyBytes?.secureZero()
-                        }
-                    }
-                }
+        aad: ByteString,
+    ): ByteString {
+        if (spec.isGcm) {
+            return Crypto.decrypt(
+                algorithm = encAlg,
+                key = cek,
+                nonce = iv,
+                aad = aad,
+                messageCiphertext = buildByteString {
+                    append(cipherText)
+                    append(authTag)
+                },
+            )
+        }
+        val cekBytes = cek.encoded
+        var macKeyBytes: ByteArray? = null
+        var encKeyBytes: ByteArray? = null
+        return try {
+            val keyHalfBytes = cekBytes.size / 2
+            macKeyBytes = cekBytes.copyOfRange(0, keyHalfBytes)
+            encKeyBytes = cekBytes.copyOfRange(keyHalfBytes, cekBytes.size)
+            val macInput = buildByteString {
+                append(aad)
+                append(iv)
+                append(cipherText)
+                appendInt64(aad.size.toLong() * 8L)
             }
+            val fullMac = SecretKey(macKeyBytes).use { macKey ->
+                Crypto.mac(
+                    algorithm = spec.hmacAlg!!,
+                    key = macKey,
+                    message = macInput,
+                )
+            }
+            val expectedTag = fullMac.substring(0, spec.tagLenBytes)
+            if (!constantTimeEquals(expectedTag, authTag)) {
+                throw IllegalStateException("JWE authentication tag verification failed")
+            }
+            SecretKey(encKeyBytes).use { encKey ->
+                Crypto.decrypt(
+                    algorithm = spec.cipherAlg,
+                    key = encKey,
+                    nonce = iv,
+                    messageCiphertext = cipherText,
+                    aad = null,
+                )
+            }
+        } finally {
+            cekBytes.secureZero()
+            macKeyBytes?.secureZero()
+            encKeyBytes?.secureZero()
         }
     }
 
-    private suspend fun compressIfNeeded(plaintext: ByteArray, compressionLevel: Int?): ByteArray =
+    private suspend fun compressIfNeeded(plaintext: ByteString, compressionLevel: Int?): ByteString =
         if (compressionLevel != null) plaintext.deflate(compressionLevel) else plaintext
 
     private suspend fun decompressIfNeeded(
-        clearText: ByteArray,
+        clearText: ByteString,
         compressionAlgorithm: String?,
         maxDecompressedSize: Int,
-    ): ByteArray = if (compressionAlgorithm == "DEF") {
+    ): ByteString = if (compressionAlgorithm == "DEF") {
         clearText.inflate(maxSize = maxDecompressedSize)
     } else {
         clearText
@@ -2305,7 +2352,7 @@ object JsonWebEncryption {
         val statuses = mutableListOf<RecipientStatus>()
         var firstWinnerIndex = -1
         var firstWinnerHeader: JsonObject? = null
-        var firstClearText: ByteArray? = null
+        var firstClearText: ByteString? = null
         var hadCryptoFailure = false
         var lastPolicyError: IllegalArgumentException? = null
         var lastCryptoError: IllegalStateException? = null
@@ -2313,7 +2360,7 @@ object JsonWebEncryption {
         for (idx in parsed.recipients.indices) {
             val rcpt = parsed.recipients[idx]
             val joseHeader = mergedHeaders[idx]
-            val decryptedClearText: ByteArray? = try {
+            val decryptedClearText: ByteString? = try {
                 decryptMultiRecipientEntry(
                     parsed = parsed,
                     recipient = rcpt,
@@ -2364,7 +2411,7 @@ object JsonWebEncryption {
                     firstWinnerIndex = idx
                     firstWinnerHeader = joseHeader
                     firstClearText = decryptedClearText
-                } else if (!decryptedClearText.contentEquals(firstClearText)) {
+                } else if (decryptedClearText != firstClearText) {
                     throw IllegalStateException("Inconsistent decrypted plaintext across recipients")
                 }
                 statuses.add(RecipientStatus(recipientIndex = idx, succeeded = true))
@@ -2399,7 +2446,7 @@ object JsonWebEncryption {
         parsed: ParsedJwe,
         recipient: ParsedRecipient,
         joseHeader: JsonObject,
-        jweAad: ByteArray,
+        jweAad: ByteString,
         recipientKeys: List<AsymmetricKey>,
         allowedEncAlgorithms: Set<Algorithm>?,
         allowedAlgAlgorithms: Set<Algorithm>?,
@@ -2410,7 +2457,7 @@ object JsonWebEncryption {
         psk: Psk?,
         pskResolver: (suspend (pskId: ByteString) -> SecretKey?)?,
         requirePsk: Boolean,
-    ): ByteArray {
+    ): ByteString {
         val algElement = joseHeader["alg"] as? JsonPrimitive
         require(algElement != null && algElement.isString) {
             "JWE 'alg' header parameter must be a string"
@@ -2517,7 +2564,7 @@ object JsonWebEncryption {
         joseHeader: JsonObject,
         encAlg: Algorithm,
         encSpec: EncAlgSpec,
-        jweAad: ByteArray,
+        jweAad: ByteString,
         recipientKeys: List<AsymmetricKey>,
         allowedAlgAlgorithms: Set<Algorithm>?,
         expectedKid: String?,
@@ -2527,7 +2574,7 @@ object JsonWebEncryption {
         psk: Psk?,
         pskResolver: (suspend (pskId: ByteString) -> SecretKey?)?,
         requirePsk: Boolean,
-    ): ByteArray {
+    ): ByteString {
         val algElement = joseHeader["alg"] as? JsonPrimitive
         require(algElement != null && algElement.isString) {
             "JWE 'alg' header parameter must be a string"
@@ -2577,12 +2624,12 @@ object JsonWebEncryption {
         parsed: ParsedJwe,
         recipient: ParsedRecipient,
         joseHeader: JsonObject,
-        jweAad: ByteArray,
+        jweAad: ByteString,
         recipientKeys: List<AsymmetricKey>,
         allowedEncAlgorithms: Set<Algorithm>?,
         expectedApv: ByteString?,
         requireApv: Boolean,
-    ): ByteArray {
+    ): ByteString {
         require(recipient.encryptedKey.isEmpty()) {
             "JWE encrypted key must be empty for ECDH-ES"
         }
@@ -2599,7 +2646,7 @@ object JsonWebEncryption {
         if (apvElement == null) {
             require(!requireApv) { "JWE 'apv' header parameter is required" }
         } else if (expectedApv != null) {
-            require(apv.toByteArray().contentEquals(expectedApv.toByteArray())) {
+            require(apv == expectedApv) {
                 "JWE 'apv' does not match expected value"
             }
         }
@@ -2669,7 +2716,7 @@ object JsonWebEncryption {
         recipient: ParsedRecipient,
         joseHeader: JsonObject,
         alg: Algorithm,
-        jweAad: ByteArray,
+        jweAad: ByteString,
         recipientKeys: List<AsymmetricKey>,
         allowedEncAlgorithms: Set<Algorithm>?,
         expectedApv: ByteString?,
@@ -2678,7 +2725,7 @@ object JsonWebEncryption {
         psk: Psk?,
         pskResolver: (suspend (pskId: ByteString) -> SecretKey?)?,
         requirePsk: Boolean,
-    ): ByteArray {
+    ): ByteString {
         // Section 5: protected header MUST contain 'alg'.
         require(parsed.protectedHeader != null && "alg" in parsed.protectedHeader) {
             "JWE 'alg' must be in the protected header for Integrated Encryption ($alg)"
@@ -2721,7 +2768,7 @@ object JsonWebEncryption {
         }
 
         val matchingKeys = selectMatchingHpkeKeys(recipientKeys, suite, alg)
-        val (pskBytes, pskIdBytes) = resolvePskForDecrypt(
+        val (pskBytes, pskId) = resolvePskForDecrypt(
             joseHeader = joseHeader,
             psk = psk,
             pskResolver = pskResolver,
@@ -2736,11 +2783,11 @@ object JsonWebEncryption {
                         alg = alg,
                         recipientKey = key,
                         encapsulatedKey = recipient.encryptedKey,
-                        info = info.toByteArray(),
+                        info = info,
                         aad = jweAad,
                         ciphertext = parsed.cipherText,
                         pskBytes = pskCopy,
-                        pskIdBytes = pskIdBytes,
+                        pskId = pskId,
                     )
                 } catch (e: IllegalStateException) {
                     lastError = e
@@ -2759,7 +2806,7 @@ object JsonWebEncryption {
         alg: Algorithm,
         encAlg: Algorithm,
         encSpec: EncAlgSpec,
-        jweAad: ByteArray,
+        jweAad: ByteString,
         recipientKeys: List<AsymmetricKey>,
         expectedApv: ByteString?,
         requireApv: Boolean,
@@ -2767,7 +2814,7 @@ object JsonWebEncryption {
         psk: Psk?,
         pskResolver: (suspend (pskId: ByteString) -> SecretKey?)?,
         requirePsk: Boolean,
-    ): ByteArray {
+    ): ByteString {
         validateOptionalApvPolicyForHpke(parsed, recipient, expectedApv, requireApv)
 
         val suite = alg.hpkeCipherSuite!!
@@ -2791,7 +2838,7 @@ object JsonWebEncryption {
 
         val matchingKeys = selectMatchingHpkeKeys(recipientKeys, suite, alg)
         val recipientInfo = buildRecipientStructure(encAlg, info)
-        val (pskBytes, pskIdBytes) = resolvePskForDecrypt(
+        val (pskBytes, pskId) = resolvePskForDecrypt(
             joseHeader = joseHeader,
             psk = psk,
             pskResolver = pskResolver,
@@ -2803,15 +2850,15 @@ object JsonWebEncryption {
                 val pskCopy = pskBytes?.copyOf()
                 var cekBytes: ByteArray? = null
                 try {
-                    cekBytes = hpkeOpen(
+                    cekBytes = hpkeOpenBytes(
                         alg = alg,
                         recipientKey = key,
-                        encapsulatedKey = ByteString(encapsulatedKey),
+                        encapsulatedKey = encapsulatedKey.wrapAsByteStringUnsafe(),
                         info = recipientInfo,
                         aad = byteArrayOf(),
                         ciphertext = recipient.encryptedKey,
                         pskBytes = pskCopy,
-                        pskIdBytes = pskIdBytes,
+                        pskId = pskId,
                     )
                     if (cekBytes.size != expectedCekBytes) {
                         throw IllegalStateException(
@@ -2860,7 +2907,7 @@ object JsonWebEncryption {
         } else {
             val apv = extractOptionalBase64UrlHeaderParam(protectedHeader, "apv")
             if (expectedApv != null) {
-                require(apv.toByteArray().contentEquals(expectedApv.toByteArray())) {
+                require(apv == expectedApv) {
                     "JWE 'apv' does not match expected value"
                 }
             }
@@ -2941,7 +2988,7 @@ object JsonWebEncryption {
         psk: Psk?,
         pskResolver: (suspend (pskId: ByteString) -> SecretKey?)?,
         requirePsk: Boolean,
-    ): Pair<ByteArray?, ByteArray?> {
+    ): Pair<ByteArray?, ByteString?> {
         val pskIdElement = joseHeader["psk_id"]
         if (pskIdElement == null) {
             require(psk == null && !requirePsk) {
@@ -2953,11 +3000,10 @@ object JsonWebEncryption {
         require(pskIdPrim != null && pskIdPrim.isString && pskIdPrim.content.isNotEmpty()) {
             "JWE 'psk_id' header parameter must be a non-empty string"
         }
-        val headerPskIdBytes = decodeStrictBase64Url(pskIdPrim.content, "psk_id")
-        require(headerPskIdBytes.isNotEmpty()) {
+        val headerPskId = decodeStrictBase64Url(pskIdPrim.content, "psk_id").wrapAsByteStringUnsafe()
+        require(headerPskId.isNotEmpty()) {
             "JWE 'psk_id' must decode to a non-empty byte sequence"
         }
-        val headerPskId = ByteString(headerPskIdBytes)
 
         if (psk != null) {
             require(psk.id == headerPskId) {
@@ -2965,14 +3011,14 @@ object JsonWebEncryption {
             }
             val pskBytes = psk.key.encoded
             require(pskBytes.isNotEmpty()) { "PSK key must not be empty" }
-            return Pair(pskBytes, headerPskIdBytes)
+            return Pair(pskBytes, headerPskId)
         }
         if (pskResolver != null) {
             val resolvedKey = pskResolver(headerPskId)
                 ?: throw IllegalArgumentException("No pre-shared key found for JWE 'psk_id'")
             val pskBytes = resolvedKey.encoded
             require(pskBytes.isNotEmpty()) { "Resolved PSK key must not be empty" }
-            return Pair(pskBytes, headerPskIdBytes)
+            return Pair(pskBytes, headerPskId)
         }
         throw IllegalArgumentException(
             "JWE specifies 'psk_id' (HPKE mode_psk) but no PSK or pskResolver was provided"
@@ -3032,11 +3078,11 @@ object JsonWebEncryption {
         }
     }
 
-    private fun computeJweAad(protectedHeaderB64: String, aadB64: String?): ByteArray =
+    private fun computeJweAad(protectedHeaderB64: String, aadB64: String?): ByteString =
         if (aadB64 == null) {
-            protectedHeaderB64.encodeToByteArray()
+            protectedHeaderB64.encodeToByteString()
         } else {
-            "$protectedHeaderB64.$aadB64".encodeToByteArray()
+            "$protectedHeaderB64.$aadB64".encodeToByteString()
         }
 
     /**
@@ -3048,7 +3094,7 @@ object JsonWebEncryption {
     internal fun buildRecipientStructure(
         encAlg: Algorithm,
         recipientExtraInfo: ByteString = ByteString(),
-    ): ByteArray {
+    ): ByteString {
         val encId = encAlg.joseAlgorithmIdentifier
             ?: throw IllegalArgumentException("encAlg $encAlg has no JOSE identifier")
         return buildByteString {
@@ -3057,7 +3103,7 @@ object JsonWebEncryption {
             append(encId.encodeToByteArray())
             append(0xFF.toByte())
             append(recipientExtraInfo)
-        }.toByteArray()
+        }
     }
 
     private fun parseProtectedHeader(protectedHeaderB64: String): JsonObject {
@@ -3078,6 +3124,9 @@ object JsonWebEncryption {
             throw IllegalArgumentException("Malformed JSON in $context", e)
         }
     }
+
+    private fun decodeStrictUtf8(bytes: ByteString, context: String): String =
+        bytes.withUnsafeByteArray { decodeStrictUtf8(it, context) }
 
     private fun decodeStrictUtf8(bytes: ByteArray, context: String): String = try {
         bytes.decodeToString(throwOnInvalidSequence = true)
@@ -3317,33 +3366,43 @@ object JsonWebEncryption {
     ): SecretKey {
         val keyDataLenBytes = keyDataLenBits / 8
         val reps = ceil(keyDataLenBytes.toDouble() / 32.0).toInt()
-        var round = 1
-
         val ssBytes = sharedSecretZ.encoded
+        val derivedKey = ByteArray(reps * 32)
+        val inputLen = 4 + ssBytes.size + algorithmId.size + partyUInfo.size + partyVInfo.size + suppPubInfo.size
+        val toDigest = ByteArray(inputLen)
         try {
-            val derivedKey = buildByteString {
-                var derivedKeySize = 0
-                while (derivedKeySize < keyDataLenBytes && round <= reps) {
-                    val toDigest = buildByteString {
-                        appendInt32(round)
-                        append(ssBytes)
-                        append(algorithmId)
-                        append(partyUInfo)
-                        append(partyVInfo)
-                        append(suppPubInfo)
-                    }
-                    // SuppPrivInfo is omitted for ECDH-ES+AxxxKW as per RFC 7518
-                    append(Crypto.digest(Algorithm.SHA256, toDigest.toByteArray()))
-                    derivedKeySize += 32
-                    round++
+            var offset = 4
+            ssBytes.copyInto(toDigest, offset); offset += ssBytes.size
+            algorithmId.copyInto(toDigest, offset); offset += algorithmId.size
+            partyUInfo.copyInto(toDigest, offset); offset += partyUInfo.size
+            partyVInfo.copyInto(toDigest, offset); offset += partyVInfo.size
+            suppPubInfo.copyInto(toDigest, offset)
+
+            var outOffset = 0
+            for (round in 1..reps) {
+                toDigest[0] = (round ushr 24).toByte()
+                toDigest[1] = (round ushr 16).toByte()
+                toDigest[2] = (round ushr 8).toByte()
+                toDigest[3] = round.toByte()
+                // SuppPrivInfo is omitted for ECDH-ES+AxxxKW as per RFC 7518
+                val roundDigest = Crypto.digestBytes(Algorithm.SHA256, toDigest)
+                try {
+                    roundDigest.copyInto(derivedKey, outOffset)
+                } finally {
+                    roundDigest.secureZero()
                 }
+                outOffset += 32
             }
-            val keyBytes = derivedKey.toByteArray(startIndex = 0, endIndex = keyDataLenBytes)
-            val result = SecretKey(keyBytes)
-            keyBytes.secureZero()
-            return result
+            val keyBytes = derivedKey.copyOfRange(0, keyDataLenBytes)
+            return try {
+                SecretKey(keyBytes)
+            } finally {
+                keyBytes.secureZero()
+            }
         } finally {
             ssBytes.secureZero()
+            toDigest.secureZero()
+            derivedKey.secureZero()
         }
     }
 }

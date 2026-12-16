@@ -27,7 +27,6 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.mdoc.zkp.ZkSystemSpec
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
@@ -159,14 +158,12 @@ class DeviceRequestParser(
                                 )
                                 val readerAuthenticationBytes =
                                     Cbor.encode(Tagged(24, Bstr(encodedReaderAuthentication)))
-                                readerAuthenticationBytes.withUnsafeByteArray { data ->
-                                    Cose.coseSign1Check(
-                                        readerKey,
-                                        data,
-                                        readerAuthCoseSign1,
-                                        signatureAlgorithm
-                                    )
-                                }
+                                Cose.coseSign1Check(
+                                    readerKey,
+                                    readerAuthenticationBytes,
+                                    readerAuthCoseSign1,
+                                    signatureAlgorithm
+                                )
                                 true
                             } catch (e: Exception) {
                                 if (e is CancellationException) throw e

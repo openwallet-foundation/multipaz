@@ -2,6 +2,8 @@ package org.multipaz.presentment
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -321,10 +323,10 @@ class OpenID4VPOriginBindingTest {
             add(Simple.NULL)
             addCborArray {
                 add("OpenID4VPDCAPIHandover")
-                add(ByteString(Crypto.digest(Algorithm.SHA256, handoverInfo.toByteArray())))
+                add(Crypto.digest(Algorithm.SHA256, handoverInfo))
             }
         }
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(mdlToken.fromBase64Url())))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(mdlToken.fromBase64Url()))
         deviceResponse.verify(sessionTranscript = sessionTranscript)
 
         val sdJwtKb = SdJwtKb.fromCompactSerialization(pidToken)
@@ -564,15 +566,15 @@ class OpenID4VPOriginBindingTest {
                     }
                 )
             }
-        ).toByteArray().toBase64Url()
+        ).toBase64Url()
         val dcapiInfoDigest = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(buildCborArray { add(mdocEncryptionInfo); add(BANK_ORIGIN) }).toByteArray()
+            Cbor.encode(buildCborArray { add(mdocEncryptionInfo); add(BANK_ORIGIN) })
         )
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            addCborArray { add("dcapi"); add(ByteString(dcapiInfoDigest)) }
+            addCborArray { add("dcapi"); add(dcapiInfoDigest) }
         }
         val mdocReq = buildJsonObject {
             put(
@@ -584,7 +586,7 @@ class OpenID4VPOriginBindingTest {
                             nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("age_over_21" to false))
                         )
                     }.toDataItem()
-                ).toByteArray().toBase64Url()
+                ).toBase64Url()
             )
             put("encryptionInfo", mdocEncryptionInfo)
         }
@@ -714,7 +716,7 @@ class OpenID4VPOriginBindingTest {
         val multisignedWrapped = buildJsonObject { put("request", multisignedBare) }
         val unsignedPlain = buildRequestClaims(responseMode = "dc_api", clientId = null)
         val unsignedWithPayload = buildJsonObject {
-            put("payload", buildRequestClaims(responseMode = "dc_api", clientId = null).toString().encodeToByteArray().toBase64Url())
+            put("payload", buildRequestClaims(responseMode = "dc_api", clientId = null).toString().encodeToByteString().toBase64Url())
             put("dcql_query", unsignedPlain["dcql_query"]!!)
         }
 
@@ -738,7 +740,7 @@ class OpenID4VPOriginBindingTest {
             responseMode = "dc_api",
             clientId = null,
             expectedOriginsElement = expectedOrigins,
-        ).toString().encodeToByteArray().toBase64Url()
+        ).toString().encodeToByteString().toBase64Url()
         val emptySignatures = buildJsonObject {
             put("payload", encodedPayload)
             putJsonArray("signatures") {}
@@ -749,13 +751,13 @@ class OpenID4VPOriginBindingTest {
             put("typ", "oauth-authz-req+jwt")
             put("alg", "ES256")
             put("kid", "unsupported-kid")
-        }.toString().encodeToByteArray().toBase64Url()
+        }.toString().encodeToByteString().toBase64Url()
         val nonX5cMultisigned = buildJsonObject {
             put("payload", encodedPayload)
             putJsonArray("signatures") {
                 addJsonObject {
                     put("protected", nonX5cHeader)
-                    put("signature", ByteArray(64).toBase64Url())
+                    put("signature", ByteString(ByteArray(64)).toBase64Url())
                 }
             }
         }
@@ -801,11 +803,11 @@ class OpenID4VPOriginBindingTest {
         val noTypHeader = buildJsonObject {
             put("alg", "ES256")
             put("x5c", fixture.bankKey.certChain.toX5c())
-        }.toString().encodeToByteArray().toBase64Url()
+        }.toString().encodeToByteString().toBase64Url()
         val claimsB64 = buildRequestClaims(responseMode = "dc_api", expectedOriginsElement = expectedOrigins)
-            .toString().encodeToByteArray().toBase64Url()
-        val sig = fixture.bankKey.sign("$noTypHeader.$claimsB64".encodeToByteArray())
-            .toCoseEncoded().toByteArray().toBase64Url()
+            .toString().encodeToByteString().toBase64Url()
+        val sig = fixture.bankKey.sign("$noTypHeader.$claimsB64".encodeToByteString())
+            .toCoseEncoded().toBase64Url()
         val noTypSigned = buildJsonObject { put("request", "$noTypHeader.$claimsB64.$sig") }
         assertRejectedBeforeConsent(fixture, "openid4vp-v1-signed", noTypSigned, BANK_ORIGIN)
 
@@ -813,14 +815,14 @@ class OpenID4VPOriginBindingTest {
             put("alg", "ES256")
             put("client_id", BANK_CLIENT_ID)
             put("x5c", fixture.bankKey.certChain.toX5c())
-        }.toString().encodeToByteArray().toBase64Url()
+        }.toString().encodeToByteString().toBase64Url()
         val multiPayloadB64 = buildRequestClaims(
             responseMode = "dc_api",
             clientId = null,
             expectedOriginsElement = expectedOrigins,
-        ).toString().encodeToByteArray().toBase64Url()
-        val multiSig = fixture.bankKey.sign("$noTypMultiHeader.$multiPayloadB64".encodeToByteArray())
-            .toCoseEncoded().toByteArray().toBase64Url()
+        ).toString().encodeToByteString().toBase64Url()
+        val multiSig = fixture.bankKey.sign("$noTypMultiHeader.$multiPayloadB64".encodeToByteString())
+            .toCoseEncoded().toBase64Url()
         val noTypMultisigned = buildJsonObject {
             put("payload", multiPayloadB64)
             putJsonArray("signatures") {
@@ -1221,11 +1223,11 @@ class OpenID4VPOriginBindingTest {
         // 6. Positive controls: x509_hash: works for both signed and multisigned DC API
         val bankHashClientId = "x509_hash:" + Crypto.digest(
             Algorithm.SHA256,
-            fixture.bankKey.certChain.certificates.first().encoded.toByteArray()
+            fixture.bankKey.certChain.certificates.first().encoded
         ).toBase64Url()
         val partnerHashClientId = "x509_hash:" + Crypto.digest(
             Algorithm.SHA256,
-            fixture.partnerKey.certChain.certificates.first().encoded.toByteArray()
+            fixture.partnerKey.certChain.certificates.first().encoded
         ).toBase64Url()
 
         val signedHashReq = signCompactRequest(

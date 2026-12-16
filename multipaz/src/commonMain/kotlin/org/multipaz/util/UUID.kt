@@ -1,21 +1,25 @@
 package org.multipaz.util
 
-import org.multipaz.crypto.Crypto
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import org.multipaz.crypto.Crypto
 import kotlin.random.Random
 
 /**
- *
+ * A 128-bit universally unique identifier (UUID).
  */
 data class UUID(
     val mostSignificantBits: ULong,
     val leastSignificantBits: ULong
 ) {
-    fun toByteArray(): ByteArray {
-        val builder = ByteStringBuilder()
+    /**
+     * Encodes this [UUID] as a 16-byte big-endian [ByteString].
+     */
+    fun toByteString(): ByteString {
+        val builder = ByteStringBuilder(16)
         builder.append(mostSignificantBits)
         builder.append(leastSignificantBits)
-        return builder.toByteString().toByteArray()
+        return builder.toByteString()
     }
 
     override fun toString(): String {
@@ -27,9 +31,14 @@ data class UUID(
     }
 
     companion object {
-        fun fromByteArray(encodedUuid: ByteArray): UUID {
+        /**
+         * Decodes a [UUID] from a 16-byte big-endian [ByteString].
+         */
+        fun fromByteString(encodedUuid: ByteString): UUID {
             check(encodedUuid.size == 16)
-            return UUID(encodedUuid.getUInt64(0), encodedUuid.getUInt64(8))
+            return encodedUuid.withUnsafeByteArray { bytes ->
+                UUID(bytes.getUInt64(0), bytes.getUInt64(8))
+            }
         }
 
         fun fromString(str: String): UUID {
@@ -55,7 +64,8 @@ data class UUID(
          * @param random the [Random] to use for randomness. Defaults to [Crypto.secureRandom].
          * @return a new random [UUID].
          */
-        fun randomUUID(random: Random = Crypto.secureRandom): UUID = UUID.fromByteArray(random.nextBytes(16))
+        fun randomUUID(random: Random = Crypto.secureRandom): UUID =
+            UUID.fromByteString(random.nextBytes(16).wrapAsByteStringUnsafe())
     }
 }
 

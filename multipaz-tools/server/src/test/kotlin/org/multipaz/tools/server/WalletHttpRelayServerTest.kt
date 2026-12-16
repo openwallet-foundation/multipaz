@@ -11,6 +11,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.util.fromBase64
@@ -327,7 +330,7 @@ class WalletHttpRelayServerTest {
             )
 
             // 2. POST form-urlencoded (OpenID4VP direct_post / direct_post.jwt)
-            val formBytes = "response=eyJabc&state=xyz".encodeToByteArray()
+            val formBytes = "response=eyJabc&state=xyz".encodeToByteString()
             val postFormResp = client.post("/api/wallet/http-relay") {
                 contentType(ContentType.Application.Json)
                 setBody(
@@ -361,7 +364,7 @@ class WalletHttpRelayServerTest {
                             url = "http://127.0.0.1:$port/annex-a",
                             accept = "application/cbor",
                             contentType = "application/cbor",
-                            bodyBase64 = cborIn.toBase64(),
+                            bodyBase64 = ByteString(cborIn).toBase64(),
                         ),
                     )
                 )
@@ -373,7 +376,7 @@ class WalletHttpRelayServerTest {
             assertEquals("application/cbor", cborParsed.contentType)
             assertContentEquals(
                 byteArrayOf(0xA1.toByte(), 0x61, 0x61, 0x01) + cborIn,
-                cborParsed.bodyBase64!!.fromBase64(),
+                cborParsed.bodyBase64!!.fromBase64().toByteArray(),
             )
 
             // 4. 302 Redirect is NOT followed
@@ -405,7 +408,7 @@ class WalletHttpRelayServerTest {
                             method = "POST",
                             url = "http://127.0.0.1:$port/annex-a",
                             contentType = "application/cbor",
-                            bodyBase64 = oversizedPostBody.toBase64(),
+                            bodyBase64 = ByteString(oversizedPostBody).toBase64(),
                         ),
                     )
                 )

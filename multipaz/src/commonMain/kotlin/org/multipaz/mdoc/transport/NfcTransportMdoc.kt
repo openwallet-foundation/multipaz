@@ -22,6 +22,7 @@ import org.multipaz.nfc.Nfc
 import org.multipaz.nfc.ResponseApdu
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -186,7 +187,7 @@ class NfcTransportMdoc(
                 _numMessagesSent += 1
             }
 
-            val encapsulatedMessage = encapsulateInDo53(ByteString(message))
+            val encapsulatedMessage = encapsulateInDo53(message.wrapAsByteStringUnsafe())
             val maxChunkSize = leReceived
             val offsets = 0 until encapsulatedMessage.size step maxChunkSize
             for (offset in offsets) {
@@ -281,8 +282,8 @@ class NfcTransportMdoc(
                 throw NfcError(
                     status = Nfc.RESPONSE_STATUS_ERROR_FILE_OR_APPLICATION_NOT_FOUND,
                     message = "SelectApplication: Expected AID " +
-                            "${Nfc.ISO_MDOC_NFC_DATA_TRANSFER_APPLICATION_ID.toByteArray().toHex()} but got " +
-                            "${requestedApplicationId.toByteArray().toHex()}"
+                            "${Nfc.ISO_MDOC_NFC_DATA_TRANSFER_APPLICATION_ID.toHex()} but got " +
+                            "${requestedApplicationId.toHex()}"
                 )
             }
             applicationSelected = true

@@ -38,7 +38,6 @@ import org.multipaz.mdoc.zkp.ZkSystemSpec
 import org.multipaz.securearea.KeyUnlockData
 import org.multipaz.prompt.Reason
 import org.multipaz.securearea.SecureArea
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
@@ -128,17 +127,15 @@ class DeviceRequestGenerator(
                 readerKeyCertificateChain.toDataItem()
             )
         )
-        val readerAuth = readerAuthenticationBytes.withUnsafeByteArray { data ->
-            coseSign1Sign(
-                secureArea = readerKeySecureArea,
-                alias = readerKeyAlias,
-                message = data,
-                includeMessageInPayload = false,
-                protectedHeaders = protectedHeaders,
-                unprotectedHeaders = unprotectedHeaders,
-                unlockReason = unlockReason
-            )
-        }.toDataItem()
+        val readerAuth = coseSign1Sign(
+            secureArea = readerKeySecureArea,
+            alias = readerKeyAlias,
+            message = readerAuthenticationBytes,
+            includeMessageInPayload = false,
+            protectedHeaders = protectedHeaders,
+            unprotectedHeaders = unprotectedHeaders,
+            unlockReason = unlockReason
+        ).toDataItem()
 
         docRequestsBuilder.add(
             buildCborMap {
@@ -241,16 +238,14 @@ class DeviceRequestGenerator(
                     readerKeyCertificateChain.toDataItem()
                 )
             )
-            readerAuth = readerAuthenticationBytes.withUnsafeByteArray { data ->
-                coseSign1Sign(
-                    key = readerKey,
-                    dataToSign = data,
-                    includeDataInPayload = false,
-                    signatureAlgorithm = signatureAlgorithm,
-                    protectedHeaders = protectedHeaders,
-                    unprotectedHeaders = unprotectedHeaders
-                )
-            }.toDataItem()
+            readerAuth = coseSign1Sign(
+                key = readerKey,
+                dataToSign = readerAuthenticationBytes,
+                includeDataInPayload = false,
+                signatureAlgorithm = signatureAlgorithm,
+                protectedHeaders = protectedHeaders,
+                unprotectedHeaders = unprotectedHeaders
+            ).toDataItem()
         }
 
         docRequestsBuilder.add(

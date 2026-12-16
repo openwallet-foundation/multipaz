@@ -22,7 +22,6 @@ import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.sdjwt.VerifiedDelegatedSdJwt
 import org.multipaz.sdjwt.validateSdJwtVcHeaderAndCertChain
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.zlibInflate
 import org.multipaz.verification.DelegationPolicy
 import kotlin.coroutines.cancellation.CancellationException
@@ -143,7 +142,7 @@ data class OtherDocument(
     )
     suspend fun decompressData(
         maxSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE
-    ): ByteArray = data.toByteArray().zlibInflate(maxSize = maxSize)
+    ): ByteArray = data.zlibInflate(maxSize = maxSize).toByteArray()
 
     internal suspend fun parseSdJwtPresentation(
         maxDecompressedSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE
@@ -240,9 +239,8 @@ data class OtherDocument(
             )
             // Per ISO/IEC 18013-5 Second Edition Annex H.2, both `nonce` and `aud` in the
             // Key Binding JWT are `base64url(SHA-256(SessionTranscriptBytes))`.
-            val expectedSessionTranscriptHash = Cbor.encode(sessionTranscriptBytes).withUnsafeByteArray {
-                Crypto.digest(Algorithm.SHA256, it).toBase64Url()
-            }
+            val expectedSessionTranscriptHash =
+                Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
             expectedAudience = expectedSessionTranscriptHash
 
             val issuerKey = issuerLeafCert.publicKey

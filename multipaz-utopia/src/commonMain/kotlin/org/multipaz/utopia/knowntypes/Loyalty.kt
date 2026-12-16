@@ -66,7 +66,7 @@ object Loyalty {
                 mdocNamespace = LOYALTY_NAMESPACE,
                 sensitivity = DocumentAttributeSensitivity.PORTRAIT_IMAGE,
                 icon = Icon.ACCOUNT_BOX,
-                sampleValue = ByteString(SampleData.PORTRAIT_BASE64URL.fromBase64Url()).toDataItem()
+                sampleValue = SampleData.PORTRAIT_BASE64URL.fromBase64Url().toDataItem()
             )
             // Then the LoyaltyID specific data elements.
             //

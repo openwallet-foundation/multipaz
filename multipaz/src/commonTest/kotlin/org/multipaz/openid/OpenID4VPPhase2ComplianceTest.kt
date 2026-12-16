@@ -212,10 +212,10 @@ class OpenID4VPPhase2ComplianceTest {
         payload: JsonObject,
         key: AsymmetricKey,
     ): String {
-        val headB64 = Json.encodeToString(JsonObject.serializer(), header).encodeToByteArray().toBase64Url()
-        val payloadB64 = Json.encodeToString(JsonObject.serializer(), payload).encodeToByteArray().toBase64Url()
+        val headB64 = Json.encodeToString(JsonObject.serializer(), header).encodeToByteString().toBase64Url()
+        val payloadB64 = Json.encodeToString(JsonObject.serializer(), payload).encodeToByteString().toBase64Url()
         val signingInput = "$headB64.$payloadB64"
-        val sigB64 = key.sign(signingInput.encodeToByteArray()).toCoseEncoded().toByteArray().toBase64Url()
+        val sigB64 = key.sign(signingInput.encodeToByteString()).toCoseEncoded().toBase64Url()
         return "$signingInput.$sigB64"
     }
 
@@ -473,11 +473,11 @@ class OpenID4VPPhase2ComplianceTest {
             )
         }
         // Reject alg:none JWT in 'response' when unencrypted
-        val algNoneHeader = """{"alg":"none"}""".encodeToByteArray().toBase64Url()
+        val algNoneHeader = """{"alg":"none"}""".encodeToByteString().toBase64Url()
         val algNonePayload = buildJsonObject {
             put("vp_token", vpTokenObj)
             put("state", "expected-state")
-        }.toString().encodeToByteArray().toBase64Url()
+        }.toString().encodeToByteString().toBase64Url()
         val algNoneJwt = "$algNoneHeader.$algNonePayload."
         assertFailsWith<IllegalArgumentException> {
             unencSessionWithState.processDcResponse(
@@ -598,7 +598,7 @@ class OpenID4VPPhase2ComplianceTest {
         )
         val encReq = encSession.find<VerificationSession.DcOpenID4VPRequest>()
         val encPrivKey = encReq.responseEncryptionKey!! as EcPrivateKey
-        val apv = encNonce.toByteArray().toBase64Url().encodeToByteString()
+        val apv = encNonce.toBase64Url().encodeToByteString()
 
         suspend fun makeEncJwe(includeState: String?): String = JsonWebEncryption.encrypt(
             claimsSet = buildJsonObject {
@@ -1009,7 +1009,7 @@ class OpenID4VPPhase2ComplianceTest {
             payload = PaymentTransaction.sampleData.payload,
             credentialIds = listOf("nonexistent_cred"),
             hashAlgorithms = listOf(Algorithm.SHA256),
-        ).encodeToByteArray().toBase64Url()
+        ).encodeToByteString().toBase64Url()
 
         for (badDcReq in listOf(
             replaceField(baseDcReq, "response_type", JsonPrimitive("id_token")),
@@ -1062,7 +1062,7 @@ class OpenID4VPPhase2ComplianceTest {
         )
         for (raw in malformedItems) {
             assertFailsWith<IllegalArgumentException> {
-                repo.parseJsonTransactions(listOf(raw.encodeToByteArray().toBase64Url()))
+                repo.parseJsonTransactions(listOf(raw.encodeToByteString().toBase64Url()))
             }
         }
     }
@@ -1333,7 +1333,7 @@ class OpenID4VPPhase2ComplianceTest {
         val encKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val sessionTranscriptBytes = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))
-        val mdocTranscriptHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes).toByteArray()).toBase64Url()
+        val mdocTranscriptHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
 
         suspend fun buildPresentedSdJwt(
             typ: String?,
@@ -1383,7 +1383,7 @@ class OpenID4VPPhase2ComplianceTest {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(compactForOtherDoc.encodeToByteArray().zlibDeflate()),
+                        data = compactForOtherDoc.encodeToByteString().zlibDeflate(),
                     )
                 )
             }
@@ -1430,7 +1430,7 @@ class OpenID4VPPhase2ComplianceTest {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(otherDocComp.encodeToByteArray().zlibDeflate()),
+                        data = otherDocComp.encodeToByteString().zlibDeflate(),
                     )
                 )
             }
@@ -1446,16 +1446,14 @@ class OpenID4VPPhase2ComplianceTest {
             encryptionParameters = encParams,
         )
         val encTranscriptBytes = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(encTranscript)))
-        val encTranscriptHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(encTranscriptBytes).toByteArray()).toBase64Url()
+        val encTranscriptHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(encTranscriptBytes)).toBase64Url()
         val encValidDr = buildDeviceResponse(sessionTranscript = sessionTranscript, status = DeviceResponse.STATUS_OK) {
             addEncryptedDocuments(encryptionParameters = encParams, docRequestIds = listOf(0)) {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(
-                            buildPresentedSdJwt("dc+sd-jwt", validDsKey, encTranscriptHash, encTranscriptHash)
-                                .encodeToByteArray().zlibDeflate()
-                        ),
+                        data = buildPresentedSdJwt("dc+sd-jwt", validDsKey, encTranscriptHash, encTranscriptHash)
+                            .encodeToByteString().zlibDeflate(),
                     )
                 )
             }
@@ -1474,10 +1472,8 @@ class OpenID4VPPhase2ComplianceTest {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(
-                            buildPresentedSdJwt("dc+sd-jwt", wrongKuDsKey, encTranscriptHash, encTranscriptHash)
-                                .encodeToByteArray().zlibDeflate()
-                        ),
+                        data = buildPresentedSdJwt("dc+sd-jwt", wrongKuDsKey, encTranscriptHash, encTranscriptHash)
+                            .encodeToByteString().zlibDeflate(),
                     )
                 )
             }
@@ -1518,12 +1514,12 @@ class OpenID4VPPhase2ComplianceTest {
             payload = PaymentTransaction.sampleData.payload,
             credentialIds = listOf("pid"),
             hashAlgorithms = null,
-        ).encodeToByteArray().toBase64Url()
+        ).encodeToByteString().toBase64Url()
         val sha384OnlyOrComboTxB64 = PaymentTransaction.serializeOpenId4VpRequest(
             payload = PaymentTransaction.sampleData.payload,
             credentialIds = listOf("pid"),
             hashAlgorithms = listOf(Algorithm.SHA256, Algorithm.SHA384),
-        ).encodeToByteArray().toBase64Url()
+        ).encodeToByteString().toBase64Url()
 
         val defaultTxMap = harness.documentTypeRepository.parseJsonTransactions(listOf(defaultSha256TxB64))
         val comboTxMap = harness.documentTypeRepository.parseJsonTransactions(listOf(sha384OnlyOrComboTxB64))
@@ -1531,7 +1527,7 @@ class OpenID4VPPhase2ComplianceTest {
         // Presentation claiming sha-384 when transaction defaults to SHA-256 only
         val sha384OverDefaultDigest = Crypto.digest(
             Algorithm.SHA384,
-            defaultSha256TxB64.encodeToByteArray()
+            defaultSha256TxB64.encodeToByteString()
         ).toBase64Url()
         val disallowedKb = sdJwt.present(
             signingKey = AsymmetricKey.anonymous(kbKey),
@@ -1566,7 +1562,7 @@ class OpenID4VPPhase2ComplianceTest {
         // Positive control: sha-384 accepted when transaction explicitly includes SHA-384 in hashAlgorithms
         val sha384AllowedDigest = Crypto.digest(
             Algorithm.SHA384,
-            sha384OnlyOrComboTxB64.encodeToByteArray()
+            sha384OnlyOrComboTxB64.encodeToByteString()
         ).toBase64Url()
         val allowedKb = sdJwt.present(
             signingKey = AsymmetricKey.anonymous(kbKey),
@@ -1684,7 +1680,7 @@ class OpenID4VPPhase2ComplianceTest {
 
         // Multi-origin expectedOrigins end-to-end via VerificationSession + OpenID4VPPresentmentRecord
         val multiOriginNonce = ByteString(Random.nextBytes(16))
-        val multiOriginNonceStr = multiOriginNonce.toByteArray().toBase64Url()
+        val multiOriginNonceStr = multiOriginNonce.toBase64Url()
         val multiSession = VerificationUtil.generateVerificationSessionForDcql(
             requestTypes = setOf(VerificationSession.RequestType.DC_OPENID4VP),
             dcql = pidDcql().toString(),

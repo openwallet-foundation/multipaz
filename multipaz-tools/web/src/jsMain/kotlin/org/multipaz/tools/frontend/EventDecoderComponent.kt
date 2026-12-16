@@ -303,7 +303,7 @@ val EventDecoderComponent: FC<Props> = FC {
                                     rawInput = if (text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
                                         text.trim()
                                     } else {
-                                        bytes.toHex()
+                                        ByteString(bytes).toHex()
                                     }
                                     fileName = name
                                 }
@@ -1260,7 +1260,7 @@ private fun react.ChildrenBuilder.renderDisplayCard(title: String, disp: Provisi
             }
 
             if (disp.logo != null) {
-                val logoB64 = disp.logo!!.toByteArray().toBase64()
+                val logoB64 = disp.logo!!.toBase64()
                 div {
                     css { marginTop = 4.px }
                     span { css { color = Color("#94a3b8"); fontWeight = FontWeight.bold; display = Display.block; marginBottom = 4.px }; +"Logo Image:" }
@@ -1280,7 +1280,7 @@ private fun react.ChildrenBuilder.renderDisplayCard(title: String, disp: Provisi
             }
 
             if (disp.backgroundImage != null) {
-                val bgB64 = disp.backgroundImage!!.toByteArray().toBase64()
+                val bgB64 = disp.backgroundImage!!.toBase64()
                 div {
                     css { marginTop = 4.px }
                     span { css { color = Color("#94a3b8"); fontWeight = FontWeight.bold; display = Display.block; marginBottom = 4.px }; +"Background Image:" }

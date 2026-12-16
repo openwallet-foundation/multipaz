@@ -6,6 +6,8 @@ import io.ktor.http.formUrlEncode
 import io.ktor.http.parseUrl
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -43,8 +45,6 @@ import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.util.toNumericDateInstant
 import org.multipaz.verification.VerifierIdentity
 import org.multipaz.webtoken.buildJwt
@@ -1045,7 +1045,7 @@ data class AuthorizationRequest private constructor(
          */
         fun addTransactionData(jsonString: String) = apply {
             require(jsonString.isNotEmpty()) { "transactionData entry must not be empty" }
-            encodedTransactionData.add(jsonString.encodeToByteArray().toBase64Url())
+            encodedTransactionData.add(jsonString.encodeToByteString().toBase64Url())
         }
 
         /**
@@ -1183,7 +1183,7 @@ data class AuthorizationRequest private constructor(
                     }
                     OpenID4VPClientMetadata.validateEncryptionKeyForAlg(encKey, effectiveAlg)
                     val kid = responseEncryptionKeyId
-                        ?: encKey.toJwkThumbprint(Algorithm.SHA256, effectiveAlg).toByteArray().toBase64Url()
+                        ?: encKey.toJwkThumbprint(Algorithm.SHA256, effectiveAlg).toBase64Url()
                     listOf(
                         OpenID4VPClientMetadata.createEncryptionJwk(
                             publicKey = encKey,
@@ -1886,7 +1886,7 @@ internal suspend fun computeOpenID4VPSessionTranscript(
             responseUri?.let { add(it) }
         }
     )
-    val handoverInfoDigest = handoverInfo.withUnsafeByteArray { Crypto.digest(Algorithm.SHA256, it) }
+    val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
     val handoverId = if (responseUri == null) {
         "OpenID4VPDCAPIHandover"
     } else {
@@ -1897,7 +1897,7 @@ internal suspend fun computeOpenID4VPSessionTranscript(
         add(Simple.NULL) // EReaderKeyBytes
         addCborArray {
             add(handoverId)
-            add(handoverInfoDigest.wrapAsByteStringUnsafe())
+            add(handoverInfoDigest)
         }
     }
 }

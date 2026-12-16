@@ -12,7 +12,7 @@ class ByteArrayUtilTest {
     fun putInt8_valid() {
         val byteArray = ByteArray(1)
         byteArray.putInt8(0, 0x01)
-        assertEquals("01", byteArray.toHex())
+        assertEquals("01", byteArray.wrapAsByteStringUnsafe().toHex())
     }
 
     @Test
@@ -26,9 +26,9 @@ class ByteArrayUtilTest {
     fun putInt16_valid() {
         val byteArray = ByteArray(2)
         byteArray.putInt16(0, 0x0102)
-        assertEquals("0102", byteArray.toHex())
+        assertEquals("0102", byteArray.wrapAsByteStringUnsafe().toHex())
         byteArray.putInt16Le(0, 0x0102)
-        assertEquals("0201", byteArray.toHex())
+        assertEquals("0201", byteArray.wrapAsByteStringUnsafe().toHex())
     }
 
     @Test
@@ -44,25 +44,25 @@ class ByteArrayUtilTest {
     fun putInt32_valid() {
         val byteArray = ByteArray(4)
         byteArray.putInt32(0, 0x01020304)
-        assertEquals("01020304", byteArray.toHex())
+        assertEquals("01020304", byteArray.wrapAsByteStringUnsafe().toHex())
         byteArray.putInt32Le(0, 0x01020304)
-        assertEquals("04030201", byteArray.toHex())
+        assertEquals("04030201", byteArray.wrapAsByteStringUnsafe().toHex())
     }
 
     @Test
     fun putInt64_valid() {
         val byteArray = ByteArray(8)
         byteArray.putInt64(0, 0x0102030405060708)
-        assertEquals("0102030405060708", byteArray.toHex())
+        assertEquals("0102030405060708", byteArray.wrapAsByteStringUnsafe().toHex())
         byteArray.putInt64Le(0, 0x0102030405060708)
-        assertEquals("0807060504030201", byteArray.toHex())
+        assertEquals("0807060504030201", byteArray.wrapAsByteStringUnsafe().toHex())
     }
 
     @Test
     fun putUInt8_valid() {
         val byteArray = ByteArray(1)
         byteArray.putUInt8(0, 0x01u)
-        assertEquals("01", byteArray.toHex())
+        assertEquals("01", byteArray.wrapAsByteStringUnsafe().toHex())
     }
 
     @Test
@@ -76,9 +76,9 @@ class ByteArrayUtilTest {
     fun putUInt16_valid() {
         val byteArray = ByteArray(2)
         byteArray.putUInt16(0, 0x0102u)
-        assertEquals("0102", byteArray.toHex())
+        assertEquals("0102", byteArray.wrapAsByteStringUnsafe().toHex())
         byteArray.putUInt16Le(0, 0x0102u)
-        assertEquals("0201", byteArray.toHex())
+        assertEquals("0201", byteArray.wrapAsByteStringUnsafe().toHex())
     }
 
     @Test
@@ -94,18 +94,18 @@ class ByteArrayUtilTest {
     fun putUInt32_valid() {
         val byteArray = ByteArray(4)
         byteArray.putUInt32(0, 0x01020304u)
-        assertEquals("01020304", byteArray.toHex())
+        assertEquals("01020304", byteArray.wrapAsByteStringUnsafe().toHex())
         byteArray.putUInt32Le(0, 0x01020304u)
-        assertEquals("04030201", byteArray.toHex())
+        assertEquals("04030201", byteArray.wrapAsByteStringUnsafe().toHex())
     }
 
     @Test
     fun putUInt64_valid() {
         val byteArray = ByteArray(8)
         byteArray.putUInt64(0, 0x0102030405060708u)
-        assertEquals("0102030405060708", byteArray.toHex())
+        assertEquals("0102030405060708", byteArray.wrapAsByteStringUnsafe().toHex())
         byteArray.putUInt64Le(0, 0x0102030405060708u)
-        assertEquals("0807060504030201", byteArray.toHex())
+        assertEquals("0807060504030201", byteArray.wrapAsByteStringUnsafe().toHex())
     }
 
     // GetXXX methods.

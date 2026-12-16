@@ -974,7 +974,7 @@ class UriSchemeQueryParsingTest {
         val readerKey = createUriReaderKey(harness)
         val leafHash = Crypto.digest(
             Algorithm.SHA256,
-            readerKey.certChain.certificates.first().encoded.toByteArray()
+            readerKey.certChain.certificates.first().encoded
         ).toBase64Url()
         val hashClientId = "x509_hash:$leafHash"
         val requestUri = "https://verifier.example/oid4vp/request/abc"
@@ -1109,7 +1109,7 @@ class UriSchemeQueryParsingTest {
         val readerKey = createUriReaderKey(harness)
         val leafHash = Crypto.digest(
             Algorithm.SHA256,
-            readerKey.certChain.certificates.first().encoded.toByteArray()
+            readerKey.certChain.certificates.first().encoded
         ).toBase64Url()
         val clientId = "x509_hash:$leafHash"
         val requestUri = "https://verifier.example/oid4vp/request/abc"
@@ -1284,7 +1284,7 @@ class UriSchemeQueryParsingTest {
             addConnectionMethod(MdocConnectionMethod.Http(uri = readerUrl))
         }
         val readerEngagementEncoded = Cbor.encode(readerEngagement.toDataItem())
-        val mdocUri = "mdoc://${readerEngagementEncoded.toByteArray().toBase64Url()}"
+        val mdocUri = "mdoc://${readerEngagementEncoded.toBase64Url()}"
 
         // 3. mdoc:// failure closes HttpClient
         val mdocFailureEngines = mutableListOf<HttpClientEngine>()
@@ -1324,15 +1324,13 @@ class UriSchemeQueryParsingTest {
                     deviceEngagementBytesDataItem.asTaggedEncodedCbor
                 )
                 val engagementToApp = Bstr(
-                    ByteString(
-                        Crypto.digest(
-                            Algorithm.SHA256,
-                            Cbor.encode(
-                                Tagged(
-                                    tagNumber = Tagged.ENCODED_CBOR,
-                                    taggedItem = Bstr(readerEngagementEncoded),
-                                )
-                            ).toByteArray()
+                    Crypto.digest(
+                        Algorithm.SHA256,
+                        Cbor.encode(
+                            Tagged(
+                                tagNumber = Tagged.ENCODED_CBOR,
+                                taggedItem = Bstr(readerEngagementEncoded),
+                            )
                         )
                     )
                 )

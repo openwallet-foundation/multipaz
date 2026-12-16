@@ -203,13 +203,13 @@ class OpenID4VPFaceMatchingTest {
                 add(Simple.NULL)
             }
         )
-        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo.toByteArray())
+        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
         return buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
             addCborArray {
                 add("OpenID4VPDCAPIHandover")
-                add(ByteString(handoverInfoDigest))
+                add(handoverInfoDigest)
             }
         }
     }
@@ -359,7 +359,7 @@ class OpenID4VPFaceMatchingTest {
 
         val dcql = chv1DirectDcql()
         val origin = "https://verifier.example.com"
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
         val request = OpenID4VP.generateRequest(
             origin = origin,
             nonce = nonce,
@@ -385,7 +385,7 @@ class OpenID4VPFaceMatchingTest {
         assertTrue(facePromptInvoked)
         val encodedDeviceResponse = response.vpToken["vp_token"]!!.jsonObject["mdl_cred"]!!
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
         val sessionTranscript = computeSessionTranscript(origin, nonce)
         deviceResponse.verify(sessionTranscript)
 
@@ -421,7 +421,7 @@ class OpenID4VPFaceMatchingTest {
 
         val dcql = chv1DirectDcql()
         val origin = "https://verifier.example.com"
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
         val request = OpenID4VP.generateRequest(
             origin = origin,
             nonce = nonce,
@@ -447,7 +447,7 @@ class OpenID4VPFaceMatchingTest {
         assertTrue(facePromptInvoked)
         val encodedDeviceResponse = response.vpToken["vp_token"]!!.jsonObject["mdl_cred"]!!
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
         val sessionTranscript = computeSessionTranscript(origin, nonce)
         deviceResponse.verify(sessionTranscript)
 
@@ -482,7 +482,7 @@ class OpenID4VPFaceMatchingTest {
 
         val dcql = chv1DirectDcql()
         val origin = "https://verifier.example.com"
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
         val request = OpenID4VP.generateRequest(
             origin = origin,
             nonce = nonce,
@@ -534,7 +534,7 @@ class OpenID4VPFaceMatchingTest {
 
         val dcql = claimSetsFallbackDcql()
         val origin = "https://verifier.example.com"
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
         val request = OpenID4VP.generateRequest(
             origin = origin,
             nonce = nonce,
@@ -560,7 +560,7 @@ class OpenID4VPFaceMatchingTest {
         assertFalse(facePromptInvoked)
         val encodedDeviceResponse = response.vpToken["vp_token"]!!.jsonObject["mdl_cred"]!!
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
         val sessionTranscript = computeSessionTranscript(origin, nonce)
         deviceResponse.verify(sessionTranscript)
 
@@ -602,7 +602,7 @@ class OpenID4VPFaceMatchingTest {
 
         val dcql = chv1DirectDcql()
         val origin = "https://verifier.example.com"
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
         val request = OpenID4VP.generateRequest(
             origin = origin,
             nonce = nonce,

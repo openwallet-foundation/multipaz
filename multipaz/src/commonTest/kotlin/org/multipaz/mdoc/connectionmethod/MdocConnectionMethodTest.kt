@@ -76,7 +76,7 @@ class MdocConnectionMethodTest {
             methods = listOf(cm),
             handoverType = MdocNfcHandoverType.NEGOTIATED_HR,
         ).single()
-        assertEquals("01", hrNdef.carrierRecord.payload.toByteArray().toHex())
+        assertEquals("01", hrNdef.carrierRecord.payload.toHex())
         assertEquals(
             listOf(MdocConnectionMethod.Nfc(0xffff, 0x10000)),
             MdocConnectionMethod.decodeNdefHandoverCarrier(
@@ -99,7 +99,7 @@ class MdocConnectionMethodTest {
             tnf = NdefRecord.Tnf.EXTERNAL_TYPE,
             type = ByteString(Nfc.EXTERNAL_TYPE_ISO_18013_5_NFC.encodeToByteArray()),
             id = ByteString("nfc".encodeToByteArray()),
-            payload = ByteString("01040200800003011000".fromHex())
+            payload = "01040200800003011000".fromHex()
         )
         assertEquals(
             listOf(cm),
@@ -159,19 +159,19 @@ class MdocConnectionMethodTest {
     @Test
     fun testBlePeripheralAddressEncodingAndValidation() {
         // Annex D.3.2 reader random address: wire = 28078080bf2801 -> big-endian BD_ADDR = 28:bf:80:80:07:28, RANDOM (0x01)
-        val readerAddrWire = "28078080bf2801".fromHex()
+        val readerAddrWire = "28078080bf2801".fromHex().toByteArray()
         val decodedReaderAddr = BlePeripheralAddress.fromEncoded(readerAddrWire)
         assertEquals(ByteString(0x28, 0xbf.toByte(), 0x80.toByte(), 0x80.toByte(), 0x07, 0x28), decodedReaderAddr.address)
         assertEquals(BleAddressType.RANDOM, decodedReaderAddr.addressType)
         assertEquals("28-bf-80-80-07-28/random", decodedReaderAddr.toString())
-        assertEquals("28078080bf2801", decodedReaderAddr.toEncoded().toHex())
+        assertEquals("28078080bf2801", ByteString(decodedReaderAddr.toEncoded()).toHex())
 
         // Public address round-trip
         val publicAddr = BlePeripheralAddress(
             address = ByteString(0x11, 0x22, 0x33, 0x44, 0x55, 0x66),
             addressType = BleAddressType.PUBLIC,
         )
-        assertEquals("66554433221100", publicAddr.toEncoded().toHex())
+        assertEquals("66554433221100", ByteString(publicAddr.toEncoded()).toHex())
         assertEquals("11-22-33-44-55-66/public", publicAddr.toString())
         assertEquals(publicAddr, BlePeripheralAddress.fromEncoded(publicAddr.toEncoded()))
 
@@ -183,7 +183,7 @@ class MdocConnectionMethodTest {
             BlePeripheralAddress.fromEncoded(ByteArray(6))
         }
         assertFailsWith<IllegalArgumentException> {
-            BlePeripheralAddress.fromEncoded("66554433221102".fromHex())
+            BlePeripheralAddress.fromEncoded("66554433221102".fromHex().toByteArray())
         }
     }
 
@@ -191,7 +191,7 @@ class MdocConnectionMethodTest {
     fun testBleModeSubtypesPropertiesWithUuidAndToString() {
         val uuid1 = UUID(0U, 1U)
         val uuid2 = UUID(0U, 2U)
-        val addr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
+        val addr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex().toByteArray())
 
         val gp = MdocConnectionMethod.Ble.GattPeripheral(uuid = uuid1, peripheralAddress = addr)
         assertTrue(gp.isMdocPeripheral)
@@ -390,8 +390,8 @@ class MdocConnectionMethodTest {
     fun testBleEngagementTypeContextRulesAndValidation() {
         val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
         val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
-        val readerAddr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
-        val mdocAddr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
+        val readerAddr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex().toByteArray())
+        val mdocAddr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
 
         // 1. DEVICE_QR: rejects DirectL2capCentral; allows DirectL2capPeripheral with PSM
         assertFailsWith<IllegalArgumentException> {
@@ -527,8 +527,8 @@ class MdocConnectionMethodTest {
     fun testNdefChBleOptionsAndLeRoleAndPeripheralAddressRoundTrips() {
         val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
         val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
-        val readerAddr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
-        val mdocAddr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
+        val readerAddr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex().toByteArray())
+        val mdocAddr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
 
         // 1. Reader Negotiated Handover Hr with all 4 modes + ChBleOptions + peripheralAddress -> LE Role 0x02
         val readerAllModes = listOf(
@@ -580,7 +580,7 @@ class MdocConnectionMethodTest {
             handoverType = MdocNfcHandoverType.NEGOTIATED_HR,
             sharedAuxiliaryReferences = emptyList(),
         ).single()
-        assertEquals("021c01", hrPeriphOnlyRecords.carrierRecord.payload.toByteArray().toHex())
+        assertEquals("021c01", hrPeriphOnlyRecords.carrierRecord.payload.toHex())
         assertEquals(
             """{
   1: true,
@@ -613,7 +613,7 @@ class MdocConnectionMethodTest {
         ).single()
         assertEquals(
             "021c001107e6733397764c6b89ce4823a102000000081b28128b37282801",
-            hsStaticRecords.carrierRecord.payload.toByteArray().toHex()
+            hsStaticRecords.carrierRecord.payload.toHex()
         )
         assertEquals(
             mdocStaticL2cap,
@@ -635,7 +635,7 @@ class MdocConnectionMethodTest {
             sharedAuxiliaryReferences = listOf("mdoc"),
             hrHadChBleOptions = true,
         ).single()
-        assertEquals("021c01", hsSelectL2capCentral.carrierRecord.payload.toByteArray().toHex())
+        assertEquals("021c01", hsSelectL2capCentral.carrierRecord.payload.toHex())
         assertEquals(
             """{
   1: false,

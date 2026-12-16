@@ -2,6 +2,7 @@ package org.multipaz
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -155,14 +156,14 @@ class RecursionBoundsJvmTest {
         headerJson: String,
         bodyJson: String,
     ): String {
-        val headerB64 = headerJson.encodeToByteArray().toBase64Url()
-        val bodyB64 = bodyJson.encodeToByteArray().toBase64Url()
+        val headerB64 = headerJson.encodeToByteString().toBase64Url()
+        val bodyB64 = bodyJson.encodeToByteString().toBase64Url()
         val sig = Crypto.sign(
             key = privKey,
             signatureAlgorithm = Algorithm.ES256,
-            message = "$headerB64.$bodyB64".encodeToByteArray(),
+            message = "$headerB64.$bodyB64".encodeToByteString(),
         )
-        return "$headerB64.$bodyB64.${sig.toCoseEncoded().toByteArray().toBase64Url()}"
+        return "$headerB64.$bodyB64.${sig.toCoseEncoded().toBase64Url()}"
     }
 
     private fun nestedObjectJsonString(depth: Int, leaf: String = "\"ok\""): String {
@@ -182,33 +183,33 @@ class RecursionBoundsJvmTest {
     }
 
     private suspend fun buildChainedObjectDisclosures(chainLength: Int): Pair<List<String>, String> {
-        val leafSalt = Crypto.secureRandom.nextBytes(16).toBase64Url()
-        val leafDisc = """["$leafSalt","leaf","ok"]""".encodeToByteArray().toBase64Url()
+        val leafSalt = ByteString(Crypto.secureRandom.nextBytes(16)).toBase64Url()
+        val leafDisc = """["$leafSalt","leaf","ok"]""".encodeToByteString().toBase64Url()
         val disclosures = mutableListOf(leafDisc)
-        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteArray()).toBase64Url()
+        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteString()).toBase64Url()
         for (i in 1 until chainLength) {
-            val salt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+            val salt = ByteString(Crypto.secureRandom.nextBytes(16)).toBase64Url()
             val disc = """["$salt","k$i",{"_sd":["$prevDigest"]}]"""
-                .encodeToByteArray()
+                .encodeToByteString()
                 .toBase64Url()
             disclosures.add(disc)
-            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteString()).toBase64Url()
         }
         return Pair(disclosures, prevDigest)
     }
 
     private suspend fun buildChainedArrayDisclosures(chainLength: Int): Pair<List<String>, String> {
-        val leafSalt = Crypto.secureRandom.nextBytes(16).toBase64Url()
-        val leafDisc = """["$leafSalt","ok"]""".encodeToByteArray().toBase64Url()
+        val leafSalt = ByteString(Crypto.secureRandom.nextBytes(16)).toBase64Url()
+        val leafDisc = """["$leafSalt","ok"]""".encodeToByteString().toBase64Url()
         val disclosures = mutableListOf(leafDisc)
-        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteArray()).toBase64Url()
+        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteString()).toBase64Url()
         for (i in 1 until chainLength) {
-            val salt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+            val salt = ByteString(Crypto.secureRandom.nextBytes(16)).toBase64Url()
             val disc = """["$salt",[{"...":"$prevDigest"}]]"""
-                .encodeToByteArray()
+                .encodeToByteString()
                 .toBase64Url()
             disclosures.add(disc)
-            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteString()).toBase64Url()
         }
         return Pair(disclosures, prevDigest)
     }
@@ -344,7 +345,7 @@ class RecursionBoundsJvmTest {
         )
         val baseSdHash = Crypto.digest(
             Algorithm.SHA256,
-            baseSdJwt.compactSerialization.encodeToByteArray(),
+            baseSdJwt.compactSerialization.encodeToByteString(),
         ).toBase64Url()
 
         val sessionTranscript = buildCborArray {
@@ -358,7 +359,7 @@ class RecursionBoundsJvmTest {
         )
         val sessionTranscriptHash = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(taggedTranscript).toByteArray(),
+            Cbor.encode(taggedTranscript),
         ).toBase64Url()
 
         for (deepExpr in listOf(nestedObjectJsonString(4_000), nestedArrayJsonString(4_000))) {
@@ -387,7 +388,7 @@ class RecursionBoundsJvmTest {
                 addOtherDocument(
                     OtherDocument(
                         docFormat = "dc+sd-jwt",
-                        data = ByteString(deepPayloadCompact.encodeToByteArray().zlibDeflate()),
+                        data = deepPayloadCompact.encodeToByteString().zlibDeflate(),
                     )
                 )
             }
@@ -402,8 +403,8 @@ class RecursionBoundsJvmTest {
             ) + "~"
             assertFailsWith<IllegalArgumentException> { SdJwt.fromCompactSerialization(deepHeaderCompact) }
 
-            val deepDisc = """["salt_small_4k","claim",$deepExpr]""".encodeToByteArray().toBase64Url()
-            val deepDiscDigest = Crypto.digest(Algorithm.SHA256, deepDisc.encodeToByteArray()).toBase64Url()
+            val deepDisc = """["salt_small_4k","claim",$deepExpr]""".encodeToByteString().toBase64Url()
+            val deepDiscDigest = Crypto.digest(Algorithm.SHA256, deepDisc.encodeToByteString()).toBase64Url()
             val deepDiscJws = signRawEs256Jws(
                 issuerPrivKey,
                 issuerHeader,
@@ -504,7 +505,7 @@ class RecursionBoundsJvmTest {
             put("aud", sessionTranscriptHash)
             put(
                 "sd_hash",
-                Crypto.digest(Algorithm.SHA256, obj500Compact.encodeToByteArray()).toBase64Url(),
+                Crypto.digest(Algorithm.SHA256, obj500Compact.encodeToByteString()).toBase64Url(),
             )
         }
         val chainedOtherDocDr = buildDeviceResponse(
@@ -514,7 +515,7 @@ class RecursionBoundsJvmTest {
             addOtherDocument(
                 OtherDocument(
                     docFormat = "dc+sd-jwt",
-                    data = ByteString((obj500Compact + kbFor500).encodeToByteArray().zlibDeflate()),
+                    data = (obj500Compact + kbFor500).encodeToByteString().zlibDeflate(),
                 )
             )
         }

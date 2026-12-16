@@ -86,7 +86,7 @@ class SecureEnclaveSecureArea internal constructor(
         ): Pair<ByteArray, EcPublicKey>
         suspend fun ecSign(
             keyBlob: ByteArray,
-            message: ByteArray,
+            message: ByteString,
             keyUnlockData: SecureEnclaveKeyUnlockData?
         ): EcSignature
         suspend fun ecKeyAgreement(
@@ -101,9 +101,9 @@ class SecureEnclaveSecureArea internal constructor(
         suspend fun mlDsaSign(
             algorithm: Algorithm,
             keyBlob: ByteArray,
-            message: ByteArray,
+            message: ByteString,
             keyUnlockData: SecureEnclaveKeyUnlockData?,
-            context: ByteArray
+            context: ByteString
         ): MlDsaSignature
         suspend fun createMlKemPrivateKey(
             algorithm: Algorithm,
@@ -112,7 +112,7 @@ class SecureEnclaveSecureArea internal constructor(
         suspend fun mlKemDecapsulate(
             algorithm: Algorithm,
             keyBlob: ByteArray,
-            ciphertext: ByteArray,
+            ciphertext: ByteString,
             keyUnlockData: SecureEnclaveKeyUnlockData?
         ): SecureByteString
     }
@@ -132,7 +132,7 @@ class SecureEnclaveSecureArea internal constructor(
 
         override suspend fun ecSign(
             keyBlob: ByteArray,
-            message: ByteArray,
+            message: ByteString,
             keyUnlockData: SecureEnclaveKeyUnlockData?
         ): EcSignature =
             Crypto.secureEnclaveEcSign(keyBlob, message, keyUnlockData)
@@ -153,9 +153,9 @@ class SecureEnclaveSecureArea internal constructor(
         override suspend fun mlDsaSign(
             algorithm: Algorithm,
             keyBlob: ByteArray,
-            message: ByteArray,
+            message: ByteString,
             keyUnlockData: SecureEnclaveKeyUnlockData?,
-            context: ByteArray
+            context: ByteString
         ): MlDsaSignature =
             Crypto.secureEnclaveMlDsaSign(algorithm, keyBlob, message, keyUnlockData, context)
 
@@ -168,7 +168,7 @@ class SecureEnclaveSecureArea internal constructor(
         override suspend fun mlKemDecapsulate(
             algorithm: Algorithm,
             keyBlob: ByteArray,
-            ciphertext: ByteArray,
+            ciphertext: ByteString,
             keyUnlockData: SecureEnclaveKeyUnlockData?
         ): SecureByteString =
             Crypto.secureEnclaveMlKemDecapsulate(algorithm, keyBlob, ciphertext, keyUnlockData)
@@ -437,7 +437,7 @@ class SecureEnclaveSecureArea internal constructor(
 
     override suspend fun sign(
         alias: String,
-        dataToSign: ByteArray,
+        dataToSign: ByteString,
         unlockReason: Reason
     ): Signature {
         val entry = loadKey(alias)
@@ -460,7 +460,7 @@ class SecureEnclaveSecureArea internal constructor(
         return when (keyInfo.algorithm) {
             Algorithm.ESP256 -> backend.ecSign(keyBlob, dataToSign, unlockData)
             Algorithm.ML_DSA_65, Algorithm.ML_DSA_87 -> {
-                backend.mlDsaSign(keyInfo.algorithm, keyBlob, dataToSign, unlockData, byteArrayOf())
+                backend.mlDsaSign(keyInfo.algorithm, keyBlob, dataToSign, unlockData, ByteString())
             }
             Algorithm.ML_DSA_65_ES256 -> {
                 val tradKeyBlob = entry.keyMetadata.traditionalKeyBlob?.toByteArray()
@@ -509,7 +509,7 @@ class SecureEnclaveSecureArea internal constructor(
 
     override suspend fun kemDecapsulate(
         alias: String,
-        ciphertext: ByteArray,
+        ciphertext: ByteString,
         unlockReason: Reason
     ): SecureByteString {
         val entry = loadKey(alias)

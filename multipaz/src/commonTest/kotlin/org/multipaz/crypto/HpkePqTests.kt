@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
@@ -1378,33 +1379,41 @@ class HpkePqTests {
             }
 
             val cipherSuite = Hpke.CipherSuite(v.kem, v.kdf, v.aead)
+            val ikmRBytes = v.ikmRHex.fromHex().toByteArray()
             val receiverPriv = try {
-                Hpke.deriveKeyPair(v.kem, v.ikmRHex.fromHex())
+                Hpke.deriveKeyPair(v.kem, ikmRBytes)
             } catch (e: UnsupportedOperationException) {
                 if (Crypto.provider.startsWith("JCA:")) {
                     throw e
                 }
                 continue
+            } finally {
+                ikmRBytes.secureZero()
             }
             when (receiverPriv) {
                 is MlKemPrivateKey -> {
-                    assertEquals(v.skRmHex.lowercase(), receiverPriv.encoded.toByteArray().toHex())
-                    assertEquals(v.pkRmHex.lowercase(), receiverPriv.publicKey.encoded.toByteArray().toHex())
+                    assertEquals(v.skRmHex.lowercase(), receiverPriv.encoded.toHex())
+                    assertEquals(v.pkRmHex.lowercase(), receiverPriv.publicKey.encoded.toHex())
                 }
                 is HybridKemPrivateKey -> {
-                    assertEquals(v.skRmHex.lowercase(), receiverPriv.encoded.toByteArray().toHex())
-                    assertEquals(v.pkRmHex.lowercase(), receiverPriv.publicKey.encoded.toByteArray().toHex())
+                    assertEquals(v.skRmHex.lowercase(), receiverPriv.encoded.toHex())
+                    assertEquals(v.pkRmHex.lowercase(), receiverPriv.publicKey.encoded.toHex())
                 }
                 else -> error("Unexpected derived key type: $receiverPriv")
             }
 
             val encrypter = try {
-                Hpke.getEncrypterDerand(
-                    cipherSuite = cipherSuite,
-                    receiverPublicKey = receiverPriv.publicKey,
-                    info = v.infoHex.fromHex(),
-                    ikmE = v.ikmEHex.fromHex()
-                )
+                val ikmEBytes = v.ikmEHex.fromHex().toByteArray()
+                try {
+                    Hpke.getEncrypterDerand(
+                        cipherSuite = cipherSuite,
+                        receiverPublicKey = receiverPriv.publicKey,
+                        info = v.infoHex.fromHex().toByteArray(),
+                        ikmE = ikmEBytes
+                    )
+                } finally {
+                    ikmEBytes.secureZero()
+                }
             } catch (e: UnsupportedOperationException) {
                 if (Crypto.provider.startsWith("JCA:")) {
                     throw e
@@ -1412,7 +1421,7 @@ class HpkePqTests {
                 null
             }
             if (encrypter != null) {
-                assertEquals(v.encHex.lowercase(), encrypter.encapsulatedKey.toByteArray().toHex())
+                assertEquals(v.encHex.lowercase(), encrypter.encapsulatedKey.toHex())
             }
 
             val decrypter = Hpke.getDecrypter(
@@ -1434,16 +1443,21 @@ class HpkePqTests {
             }
 
             for (exp in v.exports) {
+                val expectedExported = exp.exportedHex.fromHex().toByteArray()
                 if (encrypter != null) {
-                    assertEquals(
-                        exp.exportedHex.lowercase(),
-                        encrypter.exportSecret(exp.contextHex.fromHex(), exp.length).toHex()
-                    )
+                    val encSecret = encrypter.exportSecret(exp.contextHex.fromHex(), exp.length)
+                    try {
+                        assertContentEquals(expectedExported, encSecret)
+                    } finally {
+                        encSecret.secureZero()
+                    }
                 }
-                assertEquals(
-                    exp.exportedHex.lowercase(),
-                    decrypter.exportSecret(exp.contextHex.fromHex(), exp.length).toHex()
-                )
+                val decSecret = decrypter.exportSecret(exp.contextHex.fromHex(), exp.length)
+                try {
+                    assertContentEquals(expectedExported, decSecret)
+                } finally {
+                    decSecret.secureZero()
+                }
             }
 
             encrypter?.close()
@@ -1462,12 +1476,12 @@ class HpkePqTests {
             Hpke.Kem.MLKEM1024_P384,
             Hpke.Kem.MLKEM768_X25519,
         )
-        val info = "multipaz-hpke-pq".encodeToByteArray()
+        val info = "multipaz-hpke-pq".encodeToByteString()
         val psk = ByteArray(32) { (it + 1).toByte() }
-        val pskId = "psk-id-1".encodeToByteArray()
-        val msg1 = "First HPKE PQ message".encodeToByteArray()
-        val msg2 = "Second HPKE PQ message".encodeToByteArray()
-        val aad = "aad".encodeToByteArray()
+        val pskId = "psk-id-1".encodeToByteString()
+        val msg1 = "First HPKE PQ message".encodeToByteString()
+        val msg2 = "Second HPKE PQ message".encodeToByteString()
+        val aad = "aad".encodeToByteString()
 
         for (kem in kems) {
             val alg = kem.kemAlgorithm!!
@@ -1503,10 +1517,10 @@ class HpkePqTests {
                     // Base mode multi-message + exportSecret
                     val encBase = Hpke.getEncrypter(suite, receiverKey.publicKey, info)
                     val decBase = Hpke.getDecrypter(
-                        suite, receiverKey, encBase.encapsulatedKey.toByteArray(), info
+                        suite, receiverKey, encBase.encapsulatedKey, info
                     )
-                    assertContentEquals(msg1, decBase.decrypt(encBase.encrypt(msg1, aad), aad))
-                    assertContentEquals(msg2, decBase.decrypt(encBase.encrypt(msg2, aad), aad))
+                    assertEquals(msg1, decBase.decrypt(encBase.encrypt(msg1, aad), aad))
+                    assertEquals(msg2, decBase.decrypt(encBase.encrypt(msg2, aad), aad))
                     assertContentEquals(
                         encBase.exportSecret(aad, 32),
                         decBase.exportSecret(aad, 32)
@@ -1517,9 +1531,9 @@ class HpkePqTests {
                     // PSK mode
                     val encPsk = Hpke.getEncrypter(suite, receiverKey.publicKey, info, psk = psk, pskId = pskId)
                     val decPsk = Hpke.getDecrypter(
-                        suite, receiverKey, encPsk.encapsulatedKey.toByteArray(), info, psk = psk, pskId = pskId
+                        suite, receiverKey, encPsk.encapsulatedKey, info, psk = psk, pskId = pskId
                     )
-                    assertContentEquals(msg1, decPsk.decrypt(encPsk.encrypt(msg1, aad), aad))
+                    assertEquals(msg1, decPsk.decrypt(encPsk.encrypt(msg1, aad), aad))
                     encPsk.close()
                     decPsk.close()
                 }
@@ -1528,11 +1542,11 @@ class HpkePqTests {
                 val exportSuite = Hpke.CipherSuite(kem, Hpke.Kdf.HKDF_SHA256, Hpke.Aead.EXPORT_ONLY)
                 val encExp = Hpke.getEncrypter(exportSuite, receiverKey.publicKey, info)
                 val decExp = Hpke.getDecrypter(
-                    exportSuite, receiverKey, encExp.encapsulatedKey.toByteArray(), info
+                    exportSuite, receiverKey, encExp.encapsulatedKey, info
                 )
                 assertContentEquals(encExp.exportSecret(aad, 48), decExp.exportSecret(aad, 48))
                 assertFailsWith<IllegalArgumentException> { encExp.encrypt(msg1, aad) }
-                assertFailsWith<IllegalArgumentException> { decExp.decrypt(ByteArray(32), aad) }
+                assertFailsWith<IllegalArgumentException> { decExp.decrypt(ByteString(ByteArray(32)), aad) }
                 encExp.close()
                 decExp.close()
             }
@@ -1542,7 +1556,7 @@ class HpkePqTests {
 
     @Test
     fun testNegativeCases() = runTest {
-        val info = "info".encodeToByteArray()
+        val info = "info".encodeToByteString()
         val ecKey = AsymmetricKey.ephemeral(Algorithm.ESP256)
         try {
             if (Algorithm.ML_KEM_768 in Crypto.supportedMlKemAlgorithms) {
@@ -1554,7 +1568,7 @@ class HpkePqTests {
                     }
                     assertFailsWith<IllegalArgumentException> {
                         Hpke.getEncrypter(
-                            suite, mlKey.publicKey, info, psk = ByteArray(32), pskId = ByteArray(4), authKey = ecKey
+                            suite, mlKey.publicKey, info, psk = ByteArray(32), pskId = ByteString(ByteArray(4)), authKey = ecKey
                         )
                     }
                     assertFailsWith<IllegalArgumentException> {
@@ -1565,22 +1579,22 @@ class HpkePqTests {
                     }
                     assertFailsWith<IllegalArgumentException> {
                         Hpke.getDecrypter(
-                            suite, mlKey, ByteArray(Hpke.Kem.ML_KEM_768.nEnc), info,
+                            suite, mlKey, ByteString(ByteArray(Hpke.Kem.ML_KEM_768.nEnc)), info,
                             authKey = ecKey.ecPublicKey
                         )
                     }
                     assertFailsWith<IllegalArgumentException> {
-                        Hpke.getDecrypter(suite, mlKey, ByteArray(10), info)
+                        Hpke.getDecrypter(suite, mlKey, ByteString(ByteArray(10)), info)
                     }
                     val encrypter = Hpke.getEncrypter(suite, mlKey.publicKey, info)
-                    val ct = encrypter.encrypt("hello".encodeToByteArray(), byteArrayOf())
-                    val badCt = ct.copyOf()
+                    val ct = encrypter.encrypt("hello".encodeToByteString(), ByteString())
+                    val badCt = ct.toByteArray()
                     badCt[0] = (badCt[0].toInt() xor 0xFF).toByte()
                     val decrypter = Hpke.getDecrypter(
-                        suite, mlKey, encrypter.encapsulatedKey.toByteArray(), info
+                        suite, mlKey, encrypter.encapsulatedKey, info
                     )
                     assertFailsWith<IllegalStateException> {
-                        decrypter.decrypt(badCt, byteArrayOf())
+                        decrypter.decrypt(ByteString(badCt), ByteString())
                     }
                     encrypter.close()
                     decrypter.close()
@@ -1603,7 +1617,7 @@ class HpkePqTests {
                         )
                     }
                     assertFailsWith<IllegalArgumentException> {
-                        Hpke.getDecrypter(hybSuite, hybKey, ByteArray(32), info)
+                        Hpke.getDecrypter(hybSuite, hybKey, ByteString(ByteArray(32)), info)
                     }
                 } finally {
                     hybKey.close()
@@ -1818,14 +1832,19 @@ class HpkePqTests {
             }
             val pub = EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(
                 curve = curve,
-                encoded = ByteString(v.pkRmHex.fromHex()),
+                encoded = v.pkRmHex.fromHex(),
             )
-            val receiverPriv = EcPrivateKeyDoubleCoordinate(
-                curve = curve,
-                d = v.skRmHex.fromHex(),
-                x = pub.x,
-                y = pub.y,
-            )
+            val skRmBytes = v.skRmHex.fromHex().toByteArray()
+            val receiverPriv = try {
+                EcPrivateKeyDoubleCoordinate(
+                    curve = curve,
+                    d = skRmBytes,
+                    x = pub.x,
+                    y = pub.y,
+                )
+            } finally {
+                skRmBytes.secureZero()
+            }
             val cipherSuite = Hpke.CipherSuite(v.kem, v.kdf, v.aead)
             val decrypter = Hpke.getDecrypter(
                 cipherSuite = cipherSuite,
@@ -1840,10 +1859,12 @@ class HpkePqTests {
                     assertEquals(item.ptHex.lowercase(), pt.toHex())
                 }
                 for (exp in v.exports) {
-                    assertEquals(
-                        exp.exportedHex.lowercase(),
-                        decrypter.exportSecret(exp.contextHex.fromHex(), exp.length).toHex()
-                    )
+                    val decSecret = decrypter.exportSecret(exp.contextHex.fromHex(), exp.length)
+                    try {
+                        assertContentEquals(exp.exportedHex.fromHex().toByteArray(), decSecret)
+                    } finally {
+                        decSecret.secureZero()
+                    }
                 }
             } finally {
                 decrypter.close()
@@ -1854,11 +1875,11 @@ class HpkePqTests {
 
     @Test
     fun testOneStageKdfRoundTripsAndBounds() = runTest {
-        val info = "one-stage-kdf-info".encodeToByteArray()
+        val info = "one-stage-kdf-info".encodeToByteString()
         val psk = ByteArray(32) { (it + 3).toByte() }
-        val pskId = "psk-one-stage".encodeToByteArray()
-        val msg = "hello one-stage HPKE".encodeToByteArray()
-        val aad = "aad-one-stage".encodeToByteArray()
+        val pskId = "psk-one-stage".encodeToByteString()
+        val msg = "hello one-stage HPKE".encodeToByteString()
+        val aad = "aad-one-stage".encodeToByteString()
         val kdfs = listOf(Hpke.Kdf.SHAKE128, Hpke.Kdf.SHAKE256)
 
         val ecKey = AsymmetricKey.ephemeral(Algorithm.ESP256)
@@ -1866,8 +1887,8 @@ class HpkePqTests {
             for (kdf in kdfs) {
                 val suite = Hpke.CipherSuite(Hpke.Kem.DHKEM_P256_HKDF_SHA256, kdf, Hpke.Aead.AES_256_GCM)
                 val enc = Hpke.getEncrypter(suite, ecKey.publicKey, info)
-                val dec = Hpke.getDecrypter(suite, ecKey, enc.encapsulatedKey.toByteArray(), info)
-                assertContentEquals(msg, dec.decrypt(enc.encrypt(msg, aad), aad))
+                val dec = Hpke.getDecrypter(suite, ecKey, enc.encapsulatedKey, info)
+                assertEquals(msg, dec.decrypt(enc.encrypt(msg, aad), aad))
                 assertContentEquals(enc.exportSecret(aad, 48), dec.exportSecret(aad, 48))
                 assertFailsWith<IllegalArgumentException> { enc.exportSecret(aad, 65536) }
                 assertFailsWith<IllegalArgumentException> { dec.exportSecret(aad, 65536) }
@@ -1876,16 +1897,16 @@ class HpkePqTests {
 
                 val encPsk = Hpke.getEncrypter(suite, ecKey.publicKey, info, psk = psk, pskId = pskId)
                 val decPsk = Hpke.getDecrypter(
-                    suite, ecKey, encPsk.encapsulatedKey.toByteArray(), info, psk = psk, pskId = pskId
+                    suite, ecKey, encPsk.encapsulatedKey, info, psk = psk, pskId = pskId
                 )
-                assertContentEquals(msg, decPsk.decrypt(encPsk.encrypt(msg, aad), aad))
+                assertEquals(msg, decPsk.decrypt(encPsk.encrypt(msg, aad), aad))
                 assertContentEquals(encPsk.exportSecret(aad, 32), decPsk.exportSecret(aad, 32))
                 encPsk.close()
                 decPsk.close()
 
                 val expSuite = Hpke.CipherSuite(Hpke.Kem.DHKEM_P256_HKDF_SHA256, kdf, Hpke.Aead.EXPORT_ONLY)
                 val encExp = Hpke.getEncrypter(expSuite, ecKey.publicKey, info)
-                val decExp = Hpke.getDecrypter(expSuite, ecKey, encExp.encapsulatedKey.toByteArray(), info)
+                val decExp = Hpke.getDecrypter(expSuite, ecKey, encExp.encapsulatedKey, info)
                 assertContentEquals(encExp.exportSecret(aad, 64), decExp.exportSecret(aad, 64))
                 assertFailsWith<IllegalArgumentException> { encExp.encrypt(msg, aad) }
                 encExp.close()
@@ -1893,13 +1914,13 @@ class HpkePqTests {
 
                 // One-stage KDF enforces 16-bit length prefixes (<= 65535 bytes) per draft-ietf-hpke-hpke-05
                 assertFailsWith<IllegalArgumentException> {
-                    Hpke.getEncrypter(suite, ecKey.publicKey, ByteArray(65536))
+                    Hpke.getEncrypter(suite, ecKey.publicKey, ByteString(ByteArray(65536)))
                 }
                 assertFailsWith<IllegalArgumentException> {
                     Hpke.getEncrypter(suite, ecKey.publicKey, info, psk = ByteArray(65536) { 1 }, pskId = pskId)
                 }
                 assertFailsWith<IllegalArgumentException> {
-                    Hpke.getEncrypter(suite, ecKey.publicKey, info, psk = psk, pskId = ByteArray(65536) { 1 })
+                    Hpke.getEncrypter(suite, ecKey.publicKey, info, psk = psk, pskId = ByteString(ByteArray(65536) { 1 }))
                 }
             }
         } finally {

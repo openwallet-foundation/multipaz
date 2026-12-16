@@ -9,6 +9,10 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.usePinned
 import kotlinx.io.Buffer
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
+import kotlinx.io.bytestring.toByteString
+import kotlinx.io.bytestring.toNSData
 import kotlinx.io.readByteArray
 import platform.Foundation.NSMutableData
 import platform.Foundation.NSDataCompressionAlgorithmZlib
@@ -24,7 +28,7 @@ import platform.zlib.inflateInit2_
 import platform.zlib.z_stream
 
 @OptIn(ExperimentalForeignApi::class)
-actual suspend fun ByteArray.deflate(compressionLevel: Int): ByteArray {
+actual suspend fun ByteString.deflate(compressionLevel: Int): ByteString {
     require(compressionLevel >= 0 && compressionLevel <= 9) {
         "Compression level $compressionLevel is invalid, must be between 0 and 9"
     }
@@ -34,11 +38,11 @@ actual suspend fun ByteArray.deflate(compressionLevel: Int): ByteArray {
         algorithm = NSDataCompressionAlgorithmZlib,
         error = null
     )
-    return data.toByteArray()
+    return data.toByteString()
 }
 
 @OptIn(ExperimentalForeignApi::class)
-actual suspend fun ByteArray.inflate(maxSize: Int): ByteArray {
+actual suspend fun ByteString.inflate(maxSize: Int): ByteString {
     require(maxSize >= 0) { "maxSize must be non-negative, was $maxSize" }
     if (isEmpty()) {
         throw IllegalArgumentException("Error decompressing data")
@@ -65,37 +69,39 @@ actual suspend fun ByteArray.inflate(maxSize: Int): ByteArray {
             val output = Buffer()
             val outBuf = ByteArray(4096)
             var totalBytes = 0
-            this@inflate.usePinned { pinnedIn ->
-                outBuf.usePinned { pinnedOut ->
-                    stream.next_in = pinnedIn.addressOf(0).reinterpret()
-                    stream.avail_in = this@inflate.size.toUInt()
-                    while (true) {
-                        stream.next_out = pinnedOut.addressOf(0).reinterpret()
-                        stream.avail_out = outBuf.size.toUInt()
-                        val result = zlibInflateNative(stream.ptr, Z_NO_FLUSH)
-                        if (result != Z_OK && result != Z_STREAM_END) {
-                            throw IllegalArgumentException("Error decompressing data: $result")
-                        }
-                        val produced = outBuf.size - stream.avail_out.toInt()
-                        if (produced > 0) {
-                            if (produced > maxSize - totalBytes) {
-                                throw IllegalArgumentException(
-                                    "Decompressed data exceeds maximum size of $maxSize bytes"
-                                )
+            withUnsafeByteArray { inputArr ->
+                inputArr.usePinned { pinnedIn ->
+                    outBuf.usePinned { pinnedOut ->
+                        stream.next_in = pinnedIn.addressOf(0).reinterpret()
+                        stream.avail_in = inputArr.size.toUInt()
+                        while (true) {
+                            stream.next_out = pinnedOut.addressOf(0).reinterpret()
+                            stream.avail_out = outBuf.size.toUInt()
+                            val result = zlibInflateNative(stream.ptr, Z_NO_FLUSH)
+                            if (result != Z_OK && result != Z_STREAM_END) {
+                                throw IllegalArgumentException("Error decompressing data: $result")
                             }
-                            output.write(outBuf, 0, produced)
-                            totalBytes += produced
-                        }
-                        if (result == Z_STREAM_END) {
-                            break
-                        }
-                        if (produced == 0 && stream.avail_in == 0u) {
-                            throw IllegalArgumentException("Error decompressing data")
+                            val produced = outBuf.size - stream.avail_out.toInt()
+                            if (produced > 0) {
+                                if (produced > maxSize - totalBytes) {
+                                    throw IllegalArgumentException(
+                                        "Decompressed data exceeds maximum size of $maxSize bytes"
+                                    )
+                                }
+                                output.write(outBuf, 0, produced)
+                                totalBytes += produced
+                            }
+                            if (result == Z_STREAM_END) {
+                                break
+                            }
+                            if (produced == 0 && stream.avail_in == 0u) {
+                                throw IllegalArgumentException("Error decompressing data")
+                            }
                         }
                     }
                 }
             }
-            output.readByteArray()
+            output.readByteArray().wrapAsByteStringUnsafe()
         } finally {
             inflateEnd(stream.ptr)
         }

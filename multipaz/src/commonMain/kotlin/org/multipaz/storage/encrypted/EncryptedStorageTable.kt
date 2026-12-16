@@ -6,6 +6,7 @@ import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.storage.base.BaseStorageTable
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 
 /**
@@ -59,7 +60,7 @@ internal class EncryptedStorageTable(
         }
 
         for (attempt in 0 until MAX_AUTO_KEY_RETRIES) {
-            val generatedKey = storage.random.nextBytes(storage.keySize).toBase64Url()
+            val generatedKey = storage.random.nextBytes(storage.keySize).wrapAsByteStringUnsafe().toBase64Url()
             val encrypted = storage.encryptRecord(
                 tableName = spec.name,
                 partitionId = partitionId,

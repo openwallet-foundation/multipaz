@@ -74,7 +74,7 @@ class TestTrustedAuthorities {
         harness.initialize()
         harness.provisionStandardDocuments()
 
-        val iacaSki = harness.iacaCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
+        val iacaSki = harness.iacaCert.subjectKeyIdentifier!!.toBase64Url()
         val query = DcqlQuery.fromJson(
             Json.parseToJsonElement(
                 """
@@ -140,7 +140,7 @@ class TestTrustedAuthorities {
         harness.initialize()
         harness.provisionStandardDocuments()
 
-        val wrongSki = byteArrayOf(1, 2, 3, 4, 5).toBase64Url()
+        val wrongSki = ByteString(1, 2, 3, 4, 5).toBase64Url()
         val query = DcqlQuery.fromJson(
             Json.parseToJsonElement(
                 """
@@ -247,8 +247,8 @@ class TestTrustedAuthorities {
             )
         )
 
-        val ski1 = iacaCert1.subjectKeyIdentifier!!.toByteArray().toBase64Url()
-        val ski2 = iacaCert2.subjectKeyIdentifier!!.toByteArray().toBase64Url()
+        val ski1 = iacaCert1.subjectKeyIdentifier!!.toBase64Url()
+        val ski2 = iacaCert2.subjectKeyIdentifier!!.toBase64Url()
 
         // 1. Query for Issuer 1 only
         val query1 = DcqlQuery.fromJson(
@@ -367,9 +367,9 @@ class TestTrustedAuthorities {
             )
         )
 
-        val rootSki = rootCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
-        val intermediateSki = intermediateCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
-        val unrelatedSki = byteArrayOf(9, 9, 9, 9).toBase64Url()
+        val rootSki = rootCert.subjectKeyIdentifier!!.toBase64Url()
+        val intermediateSki = intermediateCert.subjectKeyIdentifier!!.toBase64Url()
+        val unrelatedSki = ByteString(9, 9, 9, 9).toBase64Url()
 
         // Match intermediate SKI
         val queryIntermediate = DcqlQuery.fromJson(
@@ -442,7 +442,7 @@ class TestTrustedAuthorities {
         harness.initialize()
         harness.provisionStandardDocuments()
 
-        val iacaSki = harness.iacaCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
+        val iacaSki = harness.iacaCert.subjectKeyIdentifier!!.toBase64Url()
         val query = DcqlQuery.fromJson(
             Json.parseToJsonElement(
                 """
@@ -524,7 +524,7 @@ class TestTrustedAuthorities {
         harness.initialize()
         harness.provisionStandardDocuments()
 
-        val wrongSki = byteArrayOf(1, 2, 3, 4, 5).toBase64Url()
+        val wrongSki = ByteString(1, 2, 3, 4, 5).toBase64Url()
         val query = DcqlQuery.fromJson(
             Json.parseToJsonElement(
                 """

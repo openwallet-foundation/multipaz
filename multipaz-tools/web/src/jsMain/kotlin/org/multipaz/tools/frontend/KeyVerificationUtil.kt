@@ -1,6 +1,7 @@
 package org.multipaz.tools.frontend
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPrivateKey
@@ -33,7 +34,7 @@ internal suspend fun verifyPrivateKeyMatchesPublicKey(
     require(privateKey.publicKey == expectedPublicKey) {
         "Private key does not correspond to the provided certificate or public key."
     }
-    val probe = "multipaz-key-verification".encodeToByteArray()
+    val probe = "multipaz-key-verification".encodeToByteString()
     try {
         when (privateKey) {
             is MlKemPrivateKey -> {
@@ -41,7 +42,7 @@ internal suspend fun verifyPrivateKeyMatchesPublicKey(
                 val pub = expectedPublicKey as? MlKemPublicKey
                     ?: throw IllegalArgumentException("Expected an ML-KEM public key.")
                 val matched = Crypto.kemEncapsulate(pub).use { encap ->
-                    Crypto.kemDecapsulate(privateKey, encap.ciphertext.toByteArray()).use { decap ->
+                    Crypto.kemDecapsulate(privateKey, encap.ciphertext).use { decap ->
                         decap == encap.sharedSecret
                     }
                 }
@@ -53,7 +54,7 @@ internal suspend fun verifyPrivateKeyMatchesPublicKey(
                 val pub = expectedPublicKey as? HybridKemPublicKey
                     ?: throw IllegalArgumentException("Expected a hybrid KEM public key.")
                 val matched = Crypto.kemEncapsulate(pub).use { encap ->
-                    Crypto.kemDecapsulate(privateKey, encap.ciphertext.toByteArray()).use { decap ->
+                    Crypto.kemDecapsulate(privateKey, encap.ciphertext).use { decap ->
                         decap == encap.sharedSecret
                     }
                 }

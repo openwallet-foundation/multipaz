@@ -237,7 +237,7 @@ class TrustedIssuersServerTest {
     @Test
     fun supportsStandaloneWalletPublicDataBareArrayAndVicalEncodings() = runTest {
         val iacaCert = createSampleIacaCert()
-        val vicalBytes = createSampleSignedVical(iacaCert)
+        val vicalBytes = ByteString(createSampleSignedVical(iacaCert))
 
         val standalone = buildJsonObject {
             putJsonArray("trusted_issuers") {
@@ -392,7 +392,7 @@ class TrustedIssuersServerTest {
             .build()
 
         val validVical = createSampleSignedVical(validCert)
-        val tamperedVical = validVical.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 0xFF).toByte() }
+        val tamperedVical = ByteString(validVical.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 0xFF).toByte() })
 
         val invalidPayloads = listOf(
             // Missing display_name
@@ -407,7 +407,7 @@ class TrustedIssuersServerTest {
                     addJsonObject {
                         put("display_name", "Both")
                         put("certificate", validCert.toPem())
-                        put("vical", validVical.toBase64Url())
+                        put("vical", ByteString(validVical).toBase64Url())
                     }
                 }
             }.toString(),

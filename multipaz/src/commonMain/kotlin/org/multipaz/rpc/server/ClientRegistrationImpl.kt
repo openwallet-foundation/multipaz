@@ -126,14 +126,16 @@ class ClientRegistrationImpl(
                         throw IllegalStateException("$name must contain list of strings")
                     }
                     // allow both base64url and hex encoding (common for certificate hashes)
-                    val bytes = if (item.content.contains(':')) {
-                        item.jsonPrimitive.content.split(':').map { byteCode ->
-                            byteCode.toInt(16).toByte()
-                        }.toByteArray()
+                    val byteString = if (item.content.contains(':')) {
+                        ByteString(
+                            item.jsonPrimitive.content.split(':').map { byteCode ->
+                                byteCode.toInt(16).toByte()
+                            }.toByteArray()
+                        )
                     } else {
                         item.content.fromBase64Url()
                     }
-                    add(ByteString(bytes))
+                    add(byteString)
                 }
             }
         }

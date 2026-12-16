@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 import org.multipaz.asn1.ASN1
@@ -59,7 +60,7 @@ class MlDsaTests {
             assertEquals(expectedPubSize, pubKey.encoded.size)
             assertTrue(privKey.encoded.size > 0)
 
-            val message = "Hello ML-DSA World with algorithm $alg!".encodeToByteArray()
+            val message = "Hello ML-DSA World with algorithm $alg!".encodeToByteString()
 
             val signature = Crypto.sign(privKey, alg, message)
             assertEquals(expectedSigSize, signature.signature.size)
@@ -75,7 +76,7 @@ class MlDsaTests {
             Crypto.checkSignature(genericPubKey, message, alg, genericSignature)
 
             // Negative test 1: tampered message
-            val tamperedMessage = "Tampered message!".encodeToByteArray()
+            val tamperedMessage = "Tampered message!".encodeToByteString()
             assertFailsWith<SignatureVerificationException> {
                 Crypto.checkSignature(pubKey, tamperedMessage, alg, signature)
             }
@@ -251,7 +252,7 @@ class MlDsaTests {
             }
             val privKey = Crypto.createMlDsaPrivateKey(alg)
             val pubKey = privKey.publicKey
-            val payload = "COSE payload with ML-DSA $alg".encodeToByteArray()
+            val payload = "COSE payload with ML-DSA $alg".encodeToByteString()
             val signingKey = AsymmetricKey.AnonymousExplicit(privKey, alg)
 
             val coseSign1 = Cose.coseSign1Sign(
@@ -273,7 +274,7 @@ class MlDsaTests {
                 protectedHeaders = coseSign1.protectedHeaders,
                 unprotectedHeaders = coseSign1.unprotectedHeaders,
                 signature = coseSign1.signature,
-                payload = ByteString("Tampered payload".encodeToByteArray())
+                payload = "Tampered payload".encodeToByteString()
             )
             assertFailsWith<SignatureVerificationException> {
                 Cose.coseSign1Check(
@@ -415,14 +416,14 @@ class MlDsaTests {
             assertEquals(key.publicKey, key.mlDsaPublicKey)
             assertFailsWith<IllegalStateException> { key.ecPublicKey }
             assertFailsWith<IllegalStateException> { key.rsaPublicKey }
-            assertFailsWith<IllegalStateException> { key.signEc("test".encodeToByteArray()) }
-            assertFailsWith<IllegalStateException> { key.signRsa("test".encodeToByteArray()) }
+            assertFailsWith<IllegalStateException> { key.signEc("test".encodeToByteString()) }
+            assertFailsWith<IllegalStateException> { key.signRsa("test".encodeToByteString()) }
             assertFailsWith<UnsupportedOperationException> {
                 key.keyAgreement(Crypto.createEcPrivateKey(EcCurve.P256).publicKey)
             }
 
             // Test signing
-            val message = "Hello AsymmetricKey ML-DSA".encodeToByteArray()
+            val message = "Hello AsymmetricKey ML-DSA".encodeToByteString()
             val signature = key.sign(message)
             assertTrue(signature is MlDsaSignature)
             Crypto.checkSignature(key.mlDsaPublicKey, message, alg, signature)
@@ -451,7 +452,7 @@ class MlDsaTests {
             assertEquals(alg, keyInfo.algorithm)
             assertTrue(keyInfo.publicKey is MlDsaPublicKey)
 
-            val dataToSign = "Data to sign with ML-DSA $alg".encodeToByteArray()
+            val dataToSign = "Data to sign with ML-DSA $alg".encodeToByteString()
             val signature = ks.sign(alias, dataToSign)
             assertTrue(signature is MlDsaSignature)
 
@@ -461,9 +462,9 @@ class MlDsaTests {
 
     @Test
     fun testContextSigning() = runTest {
-        val message = "Message signed with FIPS 204 context".encodeToByteArray()
-        val ctx = "COMPSIG-MLDSA65-ECDSA-P256-SHA512".encodeToByteArray()
-        val wrongCtx = "WRONG-CONTEXT".encodeToByteArray()
+        val message = "Message signed with FIPS 204 context".encodeToByteString()
+        val ctx = "COMPSIG-MLDSA65-ECDSA-P256-SHA512".encodeToByteString()
+        val wrongCtx = "WRONG-CONTEXT".encodeToByteString()
 
         for (alg in listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87)) {
             if (alg !in Crypto.supportedMlDsaAlgorithms) {
@@ -480,7 +481,7 @@ class MlDsaTests {
                     Crypto.checkSignature(privKey.publicKey, message, alg, sigWithCtx, wrongCtx)
                 }
 
-                val tooLongCtx = ByteArray(256)
+                val tooLongCtx = ByteString(ByteArray(256))
                 assertFailsWith<IllegalArgumentException> {
                     Crypto.sign(privKey, alg, message, tooLongCtx)
                 }

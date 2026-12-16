@@ -71,7 +71,7 @@ object PingTransaction: TransactionType<PingTransaction.Payload>(
             transactionDataHashesAlg = joseHashAlgorithms(hashAlgorithms),
             credentialIds = credentialIds,
             string = payload.string,
-            blob = payload.blob?.toByteArray()?.toBase64Url()
+            blob = payload.blob?.toBase64Url()
         )
     )
 
@@ -79,7 +79,7 @@ object PingTransaction: TransactionType<PingTransaction.Payload>(
         val data = jsonFormat.decodeFromString<JsonData>(jsonString)
         return Payload(
             string = data.string,
-            blob = data.blob?.fromBase64Url()?.let { ByteString(it) }
+            blob = data.blob?.fromBase64Url()
         )
     }
 
@@ -90,7 +90,7 @@ object PingTransaction: TransactionType<PingTransaction.Payload>(
             type = this,
             payload = Payload(
                 string = data.string,
-                blob = data.blob?.fromBase64Url()?.let { ByteString(it) }
+                blob = data.blob?.fromBase64Url()
             ),
             protocol = TransactionProtocol.OPENID4VP,
             rawBytes = serialized,
@@ -135,7 +135,7 @@ object PingTransaction: TransactionType<PingTransaction.Payload>(
             put("string", JsonPrimitive(it))
         }
         transactionData.payload.blob?.let {
-            put("blob", JsonPrimitive(it.toByteArray().toBase64Url()))
+            put("blob", JsonPrimitive(it.toBase64Url()))
         }
     }
 

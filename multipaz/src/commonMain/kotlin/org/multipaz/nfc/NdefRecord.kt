@@ -138,7 +138,7 @@ data class NdefRecord(
                             return null
                         }
                     }
-                    Nfc.RTD_URI -> return URI_PREFIX_MAP[payload[0].toInt()] + payload.toByteArray(1).decodeToString()
+                    Nfc.RTD_URI -> return URI_PREFIX_MAP[payload[0].toInt()] + payload.substring(1).decodeToString()
                     else -> return null
                 }
             }
@@ -187,7 +187,7 @@ data class NdefRecord(
                 var type = ByteString()
                 var id = ByteString()
 
-                val reader = ByteDataReader(encoded)
+                val reader = ByteDataReader(ByteString(encoded))
                 while (!reader.exhausted()) {
                     val flags = reader.getUInt8().toInt()
                     val isMessageBegin = flags.and(FLAG_MB) != 0x00

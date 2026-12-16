@@ -12,6 +12,7 @@ import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.revocation.RevocationCheckState
@@ -156,7 +157,7 @@ internal fun decodeSafeRasterImageDataUri(rawValue: String): String? {
         return null
     }
     if (bytes.size !in 4..MAX_RASTER_IMAGE_BYTES) return null
-    val mime = detectImageMime(bytes) ?: return null
+    val mime = detectImageMime(bytes.toByteArray()) ?: return null
     return "data:$mime;base64,${bytes.toBase64()}"
 }
 
@@ -300,7 +301,7 @@ internal fun openExternalVerifierTool(pathWithHash: String): Boolean {
  */
 internal fun buildX509InspectorPath(pem: String): String {
     val payload = try {
-        parseX509CertChainFromInput(pem).certificates.first().encoded.toByteArray().toBase64Url()
+        parseX509CertChainFromInput(pem).certificates.first().encoded.toBase64Url()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Error) {
@@ -788,7 +789,7 @@ internal fun ChildrenBuilder.renderIssuerIdentifiersSection(
                                 val skiBytes = chain.certificates.firstOrNull()?.subjectKeyIdentifier
                                     ?.takeIf { it.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES }
                                     ?: throw IllegalArgumentException("Certificate has no valid SubjectKeyIdentifier")
-                                addWireAki(skiBytes.toHex().lowercase(), skiBytes.toByteArray().toBase64Url(), clearCert = true)
+                                addWireAki(skiBytes.toHex().lowercase(), skiBytes.toBase64Url(), clearCert = true)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Error) {
@@ -835,15 +836,15 @@ internal fun ChildrenBuilder.renderIssuerIdentifiersSection(
                                                     } catch (e: Error) {
                                                         throw e
                                                     } catch (_: Exception) {
-                                                        parseX509CertChainFromInput(bytes.toHex())
+                                                        parseX509CertChainFromInput(ByteString(bytes).toHex())
                                                     }
                                                 } else {
-                                                    parseX509CertChainFromInput(bytes.toHex())
+                                                    parseX509CertChainFromInput(ByteString(bytes).toHex())
                                                 }
                                                 val skiBytes = chain.certificates.firstOrNull()?.subjectKeyIdentifier
                                                     ?.takeIf { it.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES }
                                                     ?: throw IllegalArgumentException("Certificate has no valid SubjectKeyIdentifier")
-                                                addWireAki(skiBytes.toHex().lowercase(), skiBytes.toByteArray().toBase64Url())
+                                                addWireAki(skiBytes.toHex().lowercase(), skiBytes.toBase64Url())
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (e: Error) {
@@ -1003,7 +1004,7 @@ internal fun ChildrenBuilder.renderRevocationStatusSection(
             is RevocationStatus.IdentifierList -> {
                 span {
                     css { fontSize = 11.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
-                    +"ISO Identifier List • id=${revocationStatus.id.toByteArray().toHex()} • uri=${revocationStatus.uri}"
+                    +"ISO Identifier List • id=${revocationStatus.id.toHex()} • uri=${revocationStatus.uri}"
                 }
                 revocationStatus.certificate?.let { cert ->
                     span {
@@ -1405,7 +1406,7 @@ internal fun ChildrenBuilder.renderRevocationArtifactsRawSection(
                                 fontWeight = FontWeight.bold
                                 cursor = Cursor.pointer
                             }
-                            onClick = { onOpenInspector("/cbor#${artifact.bodyBytes.toByteArray().toHex()}") }
+                            onClick = { onOpenInspector("/cbor#${artifact.bodyBytes.toHex()}") }
                             +"Open in CBOR Decoder ↗"
                         }
                     }

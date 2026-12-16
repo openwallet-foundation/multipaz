@@ -285,7 +285,7 @@ data class X509CertChain(
             require(x5c is JsonArray)
             // NB: expected encoding is base64 (not base64url) with '=' padding. We are more lax
             // and accept base64 with or without padding.
-            return X509CertChain(x5c.map { X509Cert(ByteString(it.jsonPrimitive.content.fromBase64())) })
+            return X509CertChain(x5c.map { X509Cert(it.jsonPrimitive.content.fromBase64()) })
         }
     }
 }

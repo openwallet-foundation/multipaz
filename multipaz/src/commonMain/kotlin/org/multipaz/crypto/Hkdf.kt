@@ -1,8 +1,8 @@
 package org.multipaz.crypto
 
-import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.ByteString
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.math.ceil
 
 /**
  * HMAC-based Extract-and-Expand Key Derivation Function (HKDF) according
@@ -39,20 +39,29 @@ object Hkdf {
     suspend fun extract(
         algorithm: Algorithm,
         ikm: SecureByteString,
+        salt: ByteString?
+    ): SecretKey = salt?.withUnsafeByteArray { extractBytes(algorithm, ikm, it) }
+        ?: extractBytes(algorithm, ikm, null)
+
+    internal suspend fun extractBytes(
+        algorithm: Algorithm,
+        ikm: SecureByteString,
         salt: ByteArray?
     ): SecretKey {
         ikm.checkNotDestroyed()
         val saltBytes = salt ?: ByteArray(getHashLen(algorithm))
         val prkBytes = SecretKey(saltBytes).use { saltKey ->
-            Crypto.mac(
+            Crypto.macBytes(
                 algorithm = algorithm,
                 key = saltKey,
                 message = ikm.data
             )
         }
-        val prk = SecretKey(prkBytes)
-        prkBytes.secureZero()
-        return prk
+        return try {
+            SecretKey(prkBytes)
+        } finally {
+            prkBytes.secureZero()
+        }
     }
 
     /**
@@ -74,6 +83,13 @@ object Hkdf {
     suspend fun expand(
         algorithm: Algorithm,
         prk: SecretKey,
+        info: ByteString,
+        length: Int
+    ): SecretKey = info.withUnsafeByteArray { expandBytes(algorithm, prk, it, length) }
+
+    internal suspend fun expandBytes(
+        algorithm: Algorithm,
+        prk: SecretKey,
         info: ByteArray,
         length: Int
     ): SecretKey {
@@ -83,21 +99,31 @@ object Hkdf {
             throw IllegalArgumentException("HKDF length $length is too large")
         }
         val n = (length + hashLen - 1) / hashLen
-        val combinedT = buildByteString {
-            var prevT = byteArrayOf()
+        val okmBytes = ByteArray(length)
+        var prevT = ByteArray(0)
+        try {
+            var outOffset = 0
             for (i in 1..n) {
-                val counter = byteArrayOf(i.toByte())
-                val message = prevT + info + counter
-                val newT = Crypto.mac(algorithm, prk, message)
-                append(newT)
+                val message = ByteArray(prevT.size + info.size + 1)
+                prevT.copyInto(message, 0)
+                info.copyInto(message, prevT.size)
+                message[prevT.size + info.size] = i.toByte()
+                val newT = try {
+                    Crypto.macBytes(algorithm, prk, message)
+                } finally {
+                    message.secureZero()
+                }
+                val toCopy = minOf(newT.size, length - outOffset)
+                newT.copyInto(okmBytes, outOffset, 0, toCopy)
+                outOffset += toCopy
+                prevT.secureZero()
                 prevT = newT
             }
+            return SecretKey(okmBytes)
+        } finally {
+            prevT.secureZero()
+            okmBytes.secureZero()
         }
-        val okmBytes = ByteArray(length)
-        combinedT.copyInto(okmBytes, 0, 0, length)
-        val okm = SecretKey(okmBytes)
-        okmBytes.secureZero()
-        return okm
     }
 
 
@@ -123,8 +149,8 @@ object Hkdf {
     suspend fun deriveKey(
         algorithm: Algorithm,
         ikm: SecureByteString,
-        salt: ByteArray?,
-        info: ByteArray,
+        salt: ByteString?,
+        info: ByteString,
         length: Int
     ): SecretKey {
         ikm.checkNotDestroyed()

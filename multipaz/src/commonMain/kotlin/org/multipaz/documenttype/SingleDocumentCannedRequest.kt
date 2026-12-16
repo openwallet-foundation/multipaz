@@ -29,7 +29,7 @@ data class SingleDocumentCannedRequest(
     fun toTransactionDataMap(credentialId: String): Map<String, List<TransactionData<*>>> = mapOf(
         credentialId to transactionData.map {
             val json = it.getSerializedJson(listOf(credentialId))
-            it.transactionType.parseJson(json.encodeToByteArray().toBase64Url().encodeToByteString())
+            it.transactionType.parseJson(json.encodeToByteString().toBase64Url().encodeToByteString())
         })
 
     /**

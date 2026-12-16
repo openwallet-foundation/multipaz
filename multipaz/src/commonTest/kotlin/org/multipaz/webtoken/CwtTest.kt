@@ -39,7 +39,6 @@ import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.storage.Storage
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64
 import org.multipaz.webtoken.WebTokenClaim.Companion.put
 import kotlin.reflect.KClass
@@ -102,7 +101,7 @@ class CwtTest {
             9529971a36e7b9215820143329cce7868e416927599cf65a34f3ce2ffda55a7e
             ca69ed8919a394d42f0f2001010202524173796d6d6574726963454344534132
             35360326
-        """.replace(Regex("\\s+"), "").fromHexByteString()
+        """.replace(Regex("\\s+"), "").fromHex()
         val publicKey = EcPublicKey.fromCoseKey(Cbor.decode(keyData).asCoseKey)
         validateCwt(cwtData, "Test", publicKey,
             checks = mapOf(
@@ -463,7 +462,7 @@ class CwtTest {
         protectedHeaders: Map<CoseLabel, DataItem> = emptyMap(),
         unprotectedHeaders: Map<CoseLabel, DataItem> = emptyMap(),
         extraBody: MapBuilder<*>.() -> Unit = {},
-    ): ByteArray {
+    ): ByteString {
         val signingKey = if (x5c != null) {
             AsymmetricKey.X509CertifiedExplicit(x5c, key)
         } else if (kid != null) {
@@ -519,7 +518,7 @@ class CwtTest {
             }
             if (key == "x5c") {
                 return buildJsonObject {
-                    put("test-$key", trustedCert.encoded.toByteArray().toBase64())
+                    put("test-$key", trustedCert.encoded.toBase64())
                 }.toString()
             }
             return null

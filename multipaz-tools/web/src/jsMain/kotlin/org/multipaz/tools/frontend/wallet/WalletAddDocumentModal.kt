@@ -11,6 +11,7 @@ import js.typedarrays.toByteArray
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -453,7 +454,7 @@ val WalletAddDocumentModal = FC<WalletAddDocumentModalProps> { props ->
                 }
                 portraitBytes?.takeIf { it.isNotEmpty() }?.let { bytes ->
                     img {
-                        src = "data:$portraitMime;base64,${bytes.toBase64()}"
+                        src = "data:$portraitMime;base64,${ByteString(bytes).toBase64()}"
                         alt = "Holder portrait"
                         css {
                             width = 48.px

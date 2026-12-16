@@ -317,7 +317,7 @@ private fun Route.configureReaderCaEndpoints(
             }
             val publicKeys = req.publicKeys.mapIndexed { idx, encoded ->
                 try {
-                    CoseKey.fromDataItem(Cbor.decode(ByteString(encoded.trim().fromBase64Url()))).publicKey
+                    CoseKey.fromDataItem(Cbor.decode(encoded.trim().fromBase64Url())).publicKey
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     throw IllegalArgumentException("Malformed COSE public key at index $idx", e)
@@ -332,7 +332,7 @@ private fun Route.configureReaderCaEndpoints(
             val resp = CertifyKeysResponse(
                 profile = profile.id,
                 certChains = chains.map { chain ->
-                    chain.certificates.map { cert -> cert.encoded.toByteArray().toBase64Url() }
+                    chain.certificates.map { cert -> cert.encoded.toBase64Url() }
                 },
             )
             call.respondText(

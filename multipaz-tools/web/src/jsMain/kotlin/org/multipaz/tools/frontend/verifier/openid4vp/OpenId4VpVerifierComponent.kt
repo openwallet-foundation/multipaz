@@ -13,6 +13,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -636,11 +637,11 @@ val OpenId4VpVerifierComponent: FC<Props> = FC {
 
             val nonceBytes = ByteArray(24)
             Crypto.secureRandom.nextBytes(nonceBytes)
-            val nonce = nonceBytes.toBase64Url()
+            val nonce = ByteString(nonceBytes).toBase64Url()
             val state = if (draft.transportMode == OpenId4VpTransportMode.URI_SCHEME && draft.includeState) {
                 val stateBytes = ByteArray(16)
                 Crypto.secureRandom.nextBytes(stateBytes)
-                stateBytes.toBase64Url()
+                ByteString(stateBytes).toBase64Url()
             } else {
                 null
             }

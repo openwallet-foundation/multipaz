@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.testUtilSetupCryptoProvider
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -38,7 +39,7 @@ class EcPrivateKeyTests {
         assertEquals(privateKey.toCoseKey().ecPrivateKey, privateKey)
 
         if (signatureAlgorithm != Algorithm.UNSET) {
-            val message = "Hello World".encodeToByteArray()
+            val message = "Hello World".encodeToByteString()
             val signature = Crypto.sign(privateKey, signatureAlgorithm, message)
             Crypto.checkSignature(
                 privateKey.publicKey,

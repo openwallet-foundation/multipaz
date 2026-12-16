@@ -29,7 +29,7 @@ class DeviceAttestationAndroidTest {
                 androidVerifiedBootGreen = true,
                 androidRequiredKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.TRUSTED_ENVIRONMENT,
                 androidAppSignatureCertificateDigests = setOf(
-                    ByteString("VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url())
+                    "VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url()
                 ),
                 androidAppPackageNames = setOf("org.multipaz_credential.wallet"),
             ),
@@ -65,7 +65,7 @@ class DeviceAttestationAndroidTest {
                 androidVerifiedBootGreen = false,
                 androidRequiredKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.TRUSTED_ENVIRONMENT,
                 androidAppSignatureCertificateDigests = setOf(
-                    ByteString("EDk47kU35Z6O55L2VFBPuDRvxrNG0LvEQV_DOfz8jsE".fromBase64Url())
+                    "EDk47kU35Z6O55L2VFBPuDRvxrNG0LvEQV_DOfz8jsE".fromBase64Url()
                 ),
                 androidAppPackageNames = setOf(
                     "com.google.wireless.android.security.attestationverifier.collector"
@@ -89,7 +89,7 @@ class DeviceAttestationAndroidTest {
                 androidGmsAttestation = false,
                 androidVerifiedBootGreen = false,
                 androidAppSignatureCertificateDigests = setOf(
-                    ByteString("VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url())
+                    "VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url()
                 ),
                 androidAppPackageNames = setOf("org.multipaz_credential.wallet"),
             ),
@@ -114,7 +114,7 @@ class DeviceAttestationAndroidTest {
             requireVerifiedBootGreen = true,
             requireKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.TRUSTED_ENVIRONMENT,
             requireAppSignatureCertificateDigests = setOf(
-                ByteString("VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url())
+                "VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url()
             ),
             requireAppPackages = setOf("org.multipaz_credential.wallet"),
             validateAt = Instant.parse("2025-03-24T22:27:35Z")
@@ -137,7 +137,7 @@ class DeviceAttestationAndroidTest {
                     androidVerifiedBootGreen = true,
                     androidRequiredKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.TRUSTED_ENVIRONMENT,
                     androidAppSignatureCertificateDigests = setOf(
-                        ByteString("VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url())
+                        "VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url()
                     ),
                     androidAppPackageNames = setOf("org.multipaz_credential.wallet"),
                 ),
@@ -161,7 +161,7 @@ class DeviceAttestationAndroidTest {
                     androidVerifiedBootGreen = true,
                     androidRequiredKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.TRUSTED_ENVIRONMENT,
                     androidAppSignatureCertificateDigests = setOf(
-                        ByteString("VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url())
+                        "VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url()
                     ),
                     androidAppPackageNames = setOf("com.example.wrong.wallet"),
                 ),
@@ -210,7 +210,7 @@ class DeviceAttestationAndroidTest {
                     androidVerifiedBootGreen = true,
                     androidRequiredKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.STRONG_BOX,
                     androidAppSignatureCertificateDigests = setOf(
-                        ByteString("VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url())
+                        "VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url()
                     ),
                     androidAppPackageNames = setOf("org.multipaz_credential.wallet"),
                 ),
@@ -235,7 +235,7 @@ class DeviceAttestationAndroidTest {
                     androidVerifiedBootGreen = false,
                     androidRequiredKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.TRUSTED_ENVIRONMENT,
                     androidAppSignatureCertificateDigests = setOf(
-                        ByteString("VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url())
+                        "VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url()
                     ),
                     androidAppPackageNames = setOf("org.multipaz_credential.wallet"),
                 ),
@@ -264,7 +264,7 @@ class DeviceAttestationAndroidTest {
                     androidVerifiedBootGreen = true,
                     androidRequiredKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.TRUSTED_ENVIRONMENT,
                     androidAppSignatureCertificateDigests = setOf(
-                        ByteString("EDk47kU35Z6O55L2VFBPuDRvxrNG0LvEQV_DOfz8jsE".fromBase64Url())
+                        "EDk47kU35Z6O55L2VFBPuDRvxrNG0LvEQV_DOfz8jsE".fromBase64Url()
                     ),
                     androidAppPackageNames = setOf(
                         "com.google.wireless.android.security.attestationverifier.collector"
@@ -291,7 +291,7 @@ class DeviceAttestationAndroidTest {
                     androidVerifiedBootGreen = false,
                     androidRequiredKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.SOFTWARE,
                     androidAppSignatureCertificateDigests = setOf(
-                        ByteString("VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url())
+                        "VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url()
                     ),
                     androidAppPackageNames = setOf("org.multipaz_credential.wallet"),
                 ),
@@ -314,7 +314,7 @@ class DeviceAttestationAndroidTest {
                 requireVerifiedBootGreen = true,
                 requireKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.TRUSTED_ENVIRONMENT,
                 requireAppSignatureCertificateDigests = setOf(
-                    ByteString("VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url())
+                    "VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url()
                 ),
                 requireAppPackages = setOf("org.multipaz_credential.wallet"),
                 validateAt = Instant.parse("2025-03-24T22:27:35Z")

@@ -20,7 +20,7 @@ class VicalTrustManager(
 
     init {
         for (certInfo in signedVical.vical.certificateInfos) {
-            val ski = certInfo.ski.toByteArray().toHex()
+            val ski = certInfo.ski.toHex()
             if (skiToTrustPoint.containsKey(ski)) {
                 Logger.w(TAG, "Ignoring certificate with SKI $ski which already exists in the VICAL")
                 continue

@@ -76,7 +76,6 @@ import org.multipaz.util.Constants
 import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import kotlin.test.BeforeTest
@@ -100,23 +99,23 @@ class MdocQrBleTranscriptTest {
 
     private fun getAnnexDEDeviceKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_Y.fromHex()),
+        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_Y.fromHex(),
     )
 
     private fun getAnnexDEReaderKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex()),
+        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex(),
     )
 
     private fun getAnnexDStaticDeviceKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()),
+        d = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex(),
     )
 
     private class StaticTestPresentmentSource(
@@ -184,7 +183,7 @@ class MdocQrBleTranscriptTest {
                 .setPrivateKey(getAnnexDStaticDeviceKey())
                 .build()
         )
-        val annexDResponseItem = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
+        val annexDResponseItem = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex())
         val annexDIssuerSigned = annexDResponseItem["documents"].asArray.first()["issuerSigned"]
         val annexDMdlItems = annexDIssuerSigned["nameSpaces"][DrivingLicense.MDL_NAMESPACE].asArray
         val mandatoryItems = annexDMdlItems.filter { taggedItem ->
@@ -269,7 +268,7 @@ class MdocQrBleTranscriptTest {
         },
     ) = withContext(Dispatchers.Default) {
         assertTrue(qrUri.startsWith(DeviceEngagement.QR_URI_PREFIX))
-        val encodedDeviceEngagement = ByteString(qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url())
+        val encodedDeviceEngagement = qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url()
         val decodedDeviceEngagementItem = Cbor.decode(encodedDeviceEngagement)
         val parsedDeviceEngagement = DeviceEngagement.fromDataItem(decodedDeviceEngagementItem)
         val selectedMethod = selectedMethodSelector(parsedDeviceEngagement.connectionMethods)
@@ -367,7 +366,7 @@ class MdocQrBleTranscriptTest {
         readerQrUri: String,
     ): List<MdocConnectionMethod> {
         assertTrue(readerQrUri.startsWith(ReaderEngagement.QR_URI_PREFIX))
-        val encodedReaderEngagement = ByteString(readerQrUri.removePrefix(ReaderEngagement.QR_URI_PREFIX).fromBase64Url())
+        val encodedReaderEngagement = readerQrUri.removePrefix(ReaderEngagement.QR_URI_PREFIX).fromBase64Url()
         val parsedReaderEngagement = ReaderEngagement.fromDataItem(Cbor.decode(encodedReaderEngagement))
         val eReaderKeyPublic = checkNotNull(parsedReaderEngagement.eReaderKey)
         val decodedMethods = parsedReaderEngagement.connectionMethods
@@ -421,13 +420,13 @@ class MdocQrBleTranscriptTest {
         val receivedDeviceEngagement = DeviceEngagement.fromDataItem(Cbor.decode(receivedDeviceEngagementBytes))
 
         val readerEngagementBytesTag = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedReaderEngagement)))
-        val readerEngagementHash = Crypto.digest(Algorithm.SHA256, readerEngagementBytesTag.toByteArray())
+        val readerEngagementHash = Crypto.digest(Algorithm.SHA256, readerEngagementBytesTag)
         val encodedEReaderKey = Cbor.encode(eReaderKeyPublic.toCoseKey().toDataItem())
 
         val sessionTranscript = buildCborArray {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(receivedDeviceEngagementBytes)))
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedEReaderKey)))
-            add(Bstr(ByteString(readerEngagementHash)))
+            add(Bstr(readerEngagementHash))
         }
         val encodedSessionTranscript = Cbor.encode(sessionTranscript)
 
@@ -556,7 +555,7 @@ class MdocQrBleTranscriptTest {
             "a50063312e31018201d818584ba4010220012158205a88d182bce5f42efa59943f33359d2e8a968ff289d93e5fa444b624343167fe225820b16e8cf858ddc7690407ba61d4c338237a8cfcf3de6aa672fc60a557aa32fc670281830201a300f401f50b5000000001a12348ce896b4c76973373e6058006a203f504f5",
             encoded.toHex()
         )
-        verifyDeviceQrEndToEndSession("${DeviceEngagement.QR_URI_PREFIX}${encoded.toByteArray().toBase64Url()}")
+        verifyDeviceQrEndToEndSession("${DeviceEngagement.QR_URI_PREFIX}${encoded.toBase64Url()}")
     }
 
     /**
@@ -566,9 +565,9 @@ class MdocQrBleTranscriptTest {
     fun testGoldenDeviceQrGattPeripheralWithAddress() = runTest {
         val eDeviceKey = getAnnexDEDeviceKey()
         val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
-        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
+        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
         assertEquals(BleAddressType.RANDOM, mdocAddress.addressType)
-        assertEquals("2828378b1228", mdocAddress.address.toByteArray().toHex())
+        assertEquals("2828378b1228", mdocAddress.address.toHex())
 
         val bleMethod = MdocConnectionMethod.Ble.GattPeripheral(
             uuid = peripheralUuid,
@@ -620,7 +619,7 @@ class MdocQrBleTranscriptTest {
             "a50063312e31018201d818584ba4010220012158205a88d182bce5f42efa59943f33359d2e8a968ff289d93e5fa444b624343167fe225820b16e8cf858ddc7690407ba61d4c338237a8cfcf3de6aa672fc60a557aa32fc670281830201a400f501f40a5000000002a12348ce896b4c76973373e6144728128b37282801058006a203f504f5",
             encoded.toHex()
         )
-        verifyDeviceQrEndToEndSession("${DeviceEngagement.QR_URI_PREFIX}${encoded.toByteArray().toBase64Url()}")
+        verifyDeviceQrEndToEndSession("${DeviceEngagement.QR_URI_PREFIX}${encoded.toBase64Url()}")
     }
 
     /**
@@ -688,7 +687,7 @@ class MdocQrBleTranscriptTest {
             "a50063312e31018201d818584ba4010220012158205a88d182bce5f42efa59943f33359d2e8a968ff289d93e5fa444b624343167fe225820b16e8cf858ddc7690407ba61d4c338237a8cfcf3de6aa672fc60a557aa32fc670281830201a600f501f402f503f40a5000000002a12348ce896b4c76973373e6151881058006a203f504f5",
             encoded.toHex()
         )
-        verifyDeviceQrEndToEndSession("${DeviceEngagement.QR_URI_PREFIX}${encoded.toByteArray().toBase64Url()}") { methods ->
+        verifyDeviceQrEndToEndSession("${DeviceEngagement.QR_URI_PREFIX}${encoded.toBase64Url()}") { methods ->
             assertEquals(2, methods.size)
             val first = methods[0] as MdocConnectionMethod.Ble.DirectL2capPeripheral
             val second = methods[1] as MdocConnectionMethod.Ble.GattPeripheral
@@ -770,7 +769,7 @@ class MdocQrBleTranscriptTest {
             "a50063312e31018201d818584ba4010220012158205a88d182bce5f42efa59943f33359d2e8a968ff289d93e5fa444b624343167fe225820b16e8cf858ddc7690407ba61d4c338237a8cfcf3de6aa672fc60a557aa32fc670281830201a700f501f502f503f40a5000000002a12348ce896b4c76973373e60b5000000001a12348ce896b4c76973373e6151881058006a203f504f5",
             encoded.toHex()
         )
-        verifyDeviceQrEndToEndSession("${DeviceEngagement.QR_URI_PREFIX}${encoded.toByteArray().toBase64Url()}") { methods ->
+        verifyDeviceQrEndToEndSession("${DeviceEngagement.QR_URI_PREFIX}${encoded.toBase64Url()}") { methods ->
             assertEquals(3, methods.size)
             val m0 = methods[0] as MdocConnectionMethod.Ble.DirectL2capPeripheral
             val m1 = methods[1] as MdocConnectionMethod.Ble.GattCentral
@@ -830,7 +829,7 @@ class MdocQrBleTranscriptTest {
             "a30063312e31018201d818584ba40102200121582060e3392385041f51403051f2415531cb56dd3f999c71687013aac6768bc8187e225820e58deb8fdbe907f7dd5368245551a34796f7d2215c440c339bb0f7b67beccdfa0281830201a300f401f50b5000000001a12348ce896b4c76973373e6",
             encoded.toHex()
         )
-        val disambiguated = verifyReaderQrEndToEndSession("${ReaderEngagement.QR_URI_PREFIX}${encoded.toByteArray().toBase64Url()}")
+        val disambiguated = verifyReaderQrEndToEndSession("${ReaderEngagement.QR_URI_PREFIX}${encoded.toBase64Url()}")
         assertEquals(listOf(readerMethod), disambiguated)
     }
 
@@ -882,7 +881,7 @@ class MdocQrBleTranscriptTest {
             "a30063312e31018201d818584ba40102200121582060e3392385041f51403051f2415531cb56dd3f999c71687013aac6768bc8187e225820e58deb8fdbe907f7dd5368245551a34796f7d2215c440c339bb0f7b67beccdfa0281830201a300f501f40a5000000002a12348ce896b4c76973373e6",
             encoded.toHex()
         )
-        val disambiguated = verifyReaderQrEndToEndSession("${ReaderEngagement.QR_URI_PREFIX}${encoded.toByteArray().toBase64Url()}")
+        val disambiguated = verifyReaderQrEndToEndSession("${ReaderEngagement.QR_URI_PREFIX}${encoded.toBase64Url()}")
         assertEquals(listOf(readerMethod), disambiguated)
     }
 
@@ -944,7 +943,7 @@ class MdocQrBleTranscriptTest {
             "a30063312e31018201d818584ba40102200121582060e3392385041f51403051f2415531cb56dd3f999c71687013aac6768bc8187e225820e58deb8fdbe907f7dd5368245551a34796f7d2215c440c339bb0f7b67beccdfa0281830201a600f401f502f403f50b5000000001a12348ce896b4c76973373e6151880",
             encoded.toHex()
         )
-        val disambiguated = verifyReaderQrEndToEndSession("${ReaderEngagement.QR_URI_PREFIX}${encoded.toByteArray().toBase64Url()}")
+        val disambiguated = verifyReaderQrEndToEndSession("${ReaderEngagement.QR_URI_PREFIX}${encoded.toBase64Url()}")
         assertEquals(2, disambiguated.size)
         val first = disambiguated[0] as MdocConnectionMethod.Ble.DirectL2capCentral
         val second = disambiguated[1] as MdocConnectionMethod.Ble.GattCentral
@@ -1017,7 +1016,7 @@ class MdocQrBleTranscriptTest {
             "a30063312e31018201d818584ba40102200121582060e3392385041f51403051f2415531cb56dd3f999c71687013aac6768bc8187e225820e58deb8fdbe907f7dd5368245551a34796f7d2215c440c339bb0f7b67beccdfa0281830201a700f501f502f403f50a5000000002a12348ce896b4c76973373e60b5000000001a12348ce896b4c76973373e6151880",
             encoded.toHex()
         )
-        val disambiguated = verifyReaderQrEndToEndSession("${ReaderEngagement.QR_URI_PREFIX}${encoded.toByteArray().toBase64Url()}")
+        val disambiguated = verifyReaderQrEndToEndSession("${ReaderEngagement.QR_URI_PREFIX}${encoded.toBase64Url()}")
         assertEquals(3, disambiguated.size)
         val m0 = disambiguated[0] as MdocConnectionMethod.Ble.DirectL2capCentral
         val m1 = disambiguated[1] as MdocConnectionMethod.Ble.GattCentral

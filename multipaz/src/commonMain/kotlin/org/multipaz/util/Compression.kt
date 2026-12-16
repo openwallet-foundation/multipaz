@@ -1,5 +1,8 @@
 package org.multipaz.util
 
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.buildByteString
 import kotlin.math.min
 
 /**
@@ -17,7 +20,7 @@ const val DEFAULT_MAX_INFLATE_SIZE: Int = 4 * 1024 * 1024
  * @return the compressed data.
  * @throws IllegalArgumentException if [compressionLevel] isn't valid.
  */
-expect suspend fun ByteArray.deflate(compressionLevel: Int = 5): ByteArray
+expect suspend fun ByteString.deflate(compressionLevel: Int = 5): ByteString
 
 /**
  * Decompresses data compressed using the DEFLATE algorithm according to
@@ -30,16 +33,16 @@ expect suspend fun ByteArray.deflate(compressionLevel: Int = 5): ByteArray
  * @throws IllegalArgumentException if [maxSize] is negative, if the given data is invalid,
  *   or if the decompressed data exceeds [maxSize] bytes.
  */
-expect suspend fun ByteArray.inflate(maxSize: Int = DEFAULT_MAX_INFLATE_SIZE): ByteArray
+expect suspend fun ByteString.inflate(maxSize: Int = DEFAULT_MAX_INFLATE_SIZE): ByteString
 
 
 /**
- * Computes Andler32 checksum.
+ * Computes Adler32 checksum.
  *
  * @receiver data to checksum
  * @return checksum serialized as four bytes, as required for zlib wrapper.
  */
-fun ByteArray.adler32(): ByteArray {
+fun ByteString.adler32(): ByteString {
     var lo = 1
     var hi = 0
     var i = 0
@@ -56,7 +59,7 @@ fun ByteArray.adler32(): ByteArray {
         hi %= 65521
     }
 
-    return byteArrayOf(
+    return ByteString(
         ((hi shr 8) and 0xFF).toByte(),
         (hi and 0xFF).toByte(),
         ((lo shr 8) and 0xFF).toByte(),
@@ -76,8 +79,15 @@ private val zlibWrapperHeader = byteArrayOf(120, -38)
  * @return the compressed data.
  * @throws IllegalArgumentException if [compressionLevel] isn't valid.
  */
-suspend fun ByteArray.zlibDeflate(compressionLevel: Int = 9): ByteArray =
-    zlibWrapperHeader + deflate() + adler32()
+suspend fun ByteString.zlibDeflate(compressionLevel: Int = 9): ByteString {
+    val compressed = deflate()
+    val checksum = adler32()
+    return buildByteString(zlibWrapperHeader.size + compressed.size + checksum.size) {
+        append(zlibWrapperHeader)
+        append(compressed)
+        append(checksum)
+    }
+}
 
 
 /**
@@ -92,7 +102,7 @@ suspend fun ByteArray.zlibDeflate(compressionLevel: Int = 9): ByteArray =
  * @throws IllegalArgumentException if [maxSize] is negative, if the given data is invalid,
  *   or if the decompressed data exceeds [maxSize] bytes.
  */
-suspend fun ByteArray.zlibInflate(maxSize: Int = DEFAULT_MAX_INFLATE_SIZE): ByteArray {
+suspend fun ByteString.zlibInflate(maxSize: Int = DEFAULT_MAX_INFLATE_SIZE): ByteString {
     require(maxSize >= 0) { "maxSize must be non-negative, was $maxSize" }
     if (size < 6) {
         throw IllegalArgumentException("invalid compression (truncated)")
@@ -107,10 +117,10 @@ suspend fun ByteArray.zlibInflate(maxSize: Int = DEFAULT_MAX_INFLATE_SIZE): Byte
     if ((flg and 0x20) != 0) {
         throw IllegalArgumentException("invalid compression (preset dictionary is not supported)")
     }
-    val data = sliceArray(2..<size - 4).inflate(maxSize = maxSize)
+    val data = substring(2, size - 4).inflate(maxSize = maxSize)
     val checksum = data.adler32()
-    val expectedChecksum = sliceArray(size - 4..<size)
-    if (!(checksum contentEquals expectedChecksum)) {
+    val expectedChecksum = substring(size - 4, size)
+    if (checksum != expectedChecksum) {
         throw IllegalArgumentException("invalid compression (checksum mismatch)")
     }
     return data

@@ -93,7 +93,7 @@ class DataTransportNfc(
                     if (messageToSend == null) {
                         continue
                     }
-                    Logger.dHex(TAG, "Sending message", messageToSend)
+                    Logger.dHex(TAG, "Sending message", ByteString(messageToSend))
                     if (listenerLeReceived <= 0) {
                         reportError(
                             IllegalStateException("Invalid listenerLeReceived: $listenerLeReceived")
@@ -166,7 +166,7 @@ class DataTransportNfc(
     ): ByteArray? {
         var ret: ByteArray? = null
         this.hostApduService = hostApduService
-        Logger.dHex(TAG, "nfcDataTransferProcessCommandApdu apdu", apdu)
+        Logger.dHex(TAG, "nfcDataTransferProcessCommandApdu apdu", ByteString(apdu))
         val commandType = NfcUtil.nfcGetCommandType(apdu)
         if (!dataTransferAidSelected) {
             if (commandType == NfcUtil.COMMAND_TYPE_SELECT_BY_AID) {
@@ -207,7 +207,7 @@ class DataTransportNfc(
             reportConnected()
             return NfcUtil.STATUS_WORD_OK
         }
-        Logger.wHex(TAG, "handleSelectByAid: Unexpected AID selected in APDU", apdu)
+        Logger.wHex(TAG, "handleSelectByAid: Unexpected AID selected in APDU", ByteString(apdu))
         return NfcUtil.STATUS_WORD_FILE_NOT_FOUND
     }
 
@@ -540,9 +540,9 @@ class DataTransportNfc(
                         0x00, 0xa4, 0x04, 0x00,
                         NfcUtil.AID_FOR_MDL_DATA_TRANSFER, 0
                     )
-                    Logger.dHex(TAG, "selectCommand", selectCommand)
+                    Logger.dHex(TAG, "selectCommand", ByteString(selectCommand))
                     val selectResponse = isoDep.transceive(selectCommand)
-                    Logger.dHex(TAG, "selectResponse", selectResponse)
+                    Logger.dHex(TAG, "selectResponse", ByteString(selectResponse))
                     if (!Arrays.equals(selectResponse, NfcUtil.STATUS_WORD_OK)) {
                         reportError(Error("Unexpected response to AID SELECT"))
                         return
@@ -561,7 +561,7 @@ class DataTransportNfc(
                             // This is an indication that we're disconnecting
                             break
                         }
-                        Logger.dHex(TAG, "Sending message", messageToSend)
+                        Logger.dHex(TAG, "Sending message", ByteString(messageToSend))
                         val data = encapsulateInDo53(messageToSend)
 
                         val maxChunkSize = commandDataFieldMaxLength
@@ -583,7 +583,7 @@ class DataTransportNfc(
                                 if (moreChunksComing) 0x10 else 0x00,
                                 0xc3, 0x00, 0x00, chunk, le
                             )
-                            Logger.dHex(TAG, "envelopeCommand", envelopeCommand)
+                            Logger.dHex(TAG, "envelopeCommand", ByteString(envelopeCommand))
                             val t0 = System.currentTimeMillis()
                             val envelopeResponse = isoDep.transceive(envelopeCommand)
                             val t1 = System.currentTimeMillis()
@@ -598,11 +598,11 @@ class DataTransportNfc(
                                     bitsPerSec
                                 )
                             )
-                            Logger.dHex(TAG, "Received", envelopeResponse)
+                            Logger.dHex(TAG, "Received", ByteString(envelopeResponse))
                             offset += size
                             if (moreChunksComing) {
                                 // Don't care about response.
-                                Logger.dHex(TAG, "envResponse (more chunks coming)", envelopeResponse)
+                                Logger.dHex(TAG, "envResponse (more chunks coming)", ByteString(envelopeResponse))
                             } else {
                                 lastEnvelopeResponse = envelopeResponse
                             }

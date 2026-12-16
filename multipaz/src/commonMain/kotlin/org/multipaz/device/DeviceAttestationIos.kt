@@ -27,7 +27,6 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509CertChainValidationException
 import org.multipaz.util.getInt16
 import org.multipaz.util.getInt32
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 
 /**
@@ -83,12 +82,12 @@ data class DeviceAttestationIos(
 
         // First, validate authData integrity, calculate the hash
         val clientHash =
-            Crypto.digest(Algorithm.SHA256, validationData.attestationChallenge.toByteArray())
+            Crypto.digest(Algorithm.SHA256, validationData.attestationChallenge)
         val composite = ByteStringBuilder().apply {
             append(authData)
             append(clientHash)
         }.toByteString()
-        val authDataHash = Crypto.digest(Algorithm.SHA256, composite.toByteArray())
+        val authDataHash = Crypto.digest(Algorithm.SHA256, composite)
 
         // Extract the expected hash value from the leaf certificate
         val ext = x5c.first().getExtensionValue("1.2.840.113635.100.8.2")
@@ -104,7 +103,7 @@ data class DeviceAttestationIos(
         val octetString = ASN1.decode(tagged.content) as ASN1OctetString
 
         // Compare the actual hash and its expected value
-        if (octetString.value != authDataHash.wrapAsByteStringUnsafe()) {
+        if (octetString.value != authDataHash) {
             throw DeviceAttestationException("AuthData or attestationChallenge integrity error")
         }
 
@@ -116,8 +115,8 @@ data class DeviceAttestationIos(
             // environment!), ensure app identifier is acceptable.
             var valid = false
             for (appIdentifier in appIdentifiers) {
-                val appHash = Crypto.digest(Algorithm.SHA256, appIdentifier.encodeToByteArray())
-                if (auth.appIdHash == ByteString(appHash)) {
+                val appHash = Crypto.digest(Algorithm.SHA256, appIdentifier.encodeToByteString())
+                if (auth.appIdHash == appHash) {
                     valid = true
                     break
                 }
@@ -145,8 +144,8 @@ data class DeviceAttestationIos(
         }
 
         val publicKeyBytes =
-            (x5c.first().ecPublicKey as EcPublicKeyDoubleCoordinate).asUncompressedPointEncoding.toByteArray()
-        val expectedKeyIdentifier = ByteString(Crypto.digest(Algorithm.SHA256, publicKeyBytes))
+            (x5c.first().ecPublicKey as EcPublicKeyDoubleCoordinate).asUncompressedPointEncoding
+        val expectedKeyIdentifier = Crypto.digest(Algorithm.SHA256, publicKeyBytes)
         if (auth.keyIdentifier != expectedKeyIdentifier) {
             throw DeviceAttestationException("Key identifier mismatch")
         }
@@ -176,12 +175,12 @@ data class DeviceAttestationIos(
         }
 
         // Validate authData and assertion.assertionData integrity.
-        val clientHash = Crypto.digest(Algorithm.SHA256, assertion.assertionData.toByteArray())
+        val clientHash = Crypto.digest(Algorithm.SHA256, assertion.assertionData)
         val composite = ByteStringBuilder().apply {
             append(authData)
             append(clientHash)
         }.toByteString()
-        val hash = Crypto.digest(Algorithm.SHA256, composite.toByteArray())
+        val hash = Crypto.digest(Algorithm.SHA256, composite)
         try {
             Crypto.checkSignature(publicKey, hash, Algorithm.ES256, signature)
         } catch (e: SignatureVerificationException) {

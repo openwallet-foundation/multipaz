@@ -228,7 +228,8 @@ public class DynamicAuthTest {
             AndroidAttestationExtensionParser parser = new AndroidAttestationExtensionParser(
                 new X509Cert(new ByteString(encoded, 0, encoded.length)));
             // just testing one element from chain to confirm that the attestation extension is present.
-            assertArrayEquals(parser.getAttestationChallenge(), challenge);
+            ByteString challengeBs = parser.getAttestationChallenge();
+            assertArrayEquals(challengeBs.toByteArray(0, challengeBs.getSize()), challenge);
         }
 
         // ... and we're done. Clean up after ourselves.

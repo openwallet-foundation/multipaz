@@ -186,7 +186,7 @@ class ReaderCaServerTest {
         }
 
         for ((profile, privateKey) in testKeys) {
-            val encodedPub = Cbor.encode(privateKey.publicKey.toCoseKey().toDataItem()).toByteArray().toBase64Url()
+            val encodedPub = Cbor.encode(privateKey.publicKey.toCoseKey().toDataItem()).toBase64Url()
             val reqBody = Json.encodeToString(
                 CertifyKeysRequest.serializer(),
                 CertifyKeysRequest(profile = profile.id, publicKeys = listOf(encodedPub))
@@ -200,7 +200,7 @@ class ReaderCaServerTest {
             assertEquals(profile.id, parsed.profile)
             assertEquals(1, parsed.certChains.size)
 
-            val certs = parsed.certChains.single().map { X509Cert(ByteString(it.fromBase64Url())) }
+            val certs = parsed.certChains.single().map { X509Cert(it.fromBase64Url()) }
             assertEquals(2, certs.size)
             assertEquals(privateKey.publicKey, certs[0].publicKey)
             assertEquals(service.getRootCert(profile).encoded, certs[1].encoded)
@@ -265,14 +265,14 @@ class ReaderCaServerTest {
             configureReaderCaRouting(readerCaService = service, trustedProxies = emptySet())
         }
 
-        val p256Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P256).publicKey.toCoseKey().toDataItem()).toByteArray().toBase64Url()
-        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toByteArray().toBase64Url()
+        val p256Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P256).publicKey.toCoseKey().toDataItem()).toBase64Url()
+        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toBase64Url()
         val mlDsa65Pub = Cbor.encode(
             Crypto.createMlDsaPrivateKey(Algorithm.ML_DSA_65).publicKey.toCoseKey().toDataItem()
-        ).toByteArray().toBase64Url()
+        ).toBase64Url()
         val pqtPub = Cbor.encode(
             Crypto.createHybridPrivateKey(Algorithm.ML_DSA_65_ES384).publicKey.toCoseKey().toDataItem()
-        ).toByteArray().toBase64Url()
+        ).toBase64Url()
 
         val mismatches = listOf(
             "p384" to p256Pub,
@@ -364,7 +364,7 @@ class ReaderCaServerTest {
             configureReaderCaRouting(readerCaService = service, trustedProxies = emptySet())
         }
 
-        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toByteArray().toBase64Url()
+        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toBase64Url()
         val batchOf10 = Json.encodeToString(
             CertifyKeysRequest.serializer(),
             CertifyKeysRequest("p384", List(10) { p384Pub })
@@ -431,7 +431,7 @@ class ReaderCaServerTest {
         assertEquals("no-cache", overLimitResp.headers[HttpHeaders.Pragma])
 
         // Auto-generated certs must be clearly labeled as TEST certs.
-        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toByteArray().toBase64Url()
+        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toBase64Url()
         val okResp = client.post("/api/verifier/certify-keys") {
             contentTypeJson()
             setBody(Json.encodeToString(CertifyKeysRequest.serializer(), CertifyKeysRequest("p384", listOf(p384Pub))))
@@ -439,7 +439,7 @@ class ReaderCaServerTest {
         assertEquals(HttpStatusCode.OK, okResp.status)
         assertEquals("no-store", okResp.headers[HttpHeaders.CacheControl])
         val parsed = Json.decodeFromString(CertifyKeysResponse.serializer(), okResp.bodyAsText())
-        val certs = parsed.certChains.single().map { X509Cert(ByteString(it.fromBase64Url())) }
+        val certs = parsed.certChains.single().map { X509Cert(it.fromBase64Url()) }
         assertTrue("TEST Reader" in certs[0].subject.name)
         assertTrue("TEST Reader Root" in certs[1].subject.name)
     }
@@ -463,7 +463,7 @@ class ReaderCaServerTest {
             setBasicConstraints(ca = false, pathLenConstraint = null)
             setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
         }.build()
-        val nonCaP12B64 = Pkcs12(key, X509CertChain(listOf(nonCaCert))).toDer(null).toByteArray().toBase64()
+        val nonCaP12B64 = Pkcs12(key, X509CertChain(listOf(nonCaCert))).toDer(null).toBase64()
         assertFailsWith<IllegalArgumentException> {
             ReaderCaService.create(
                 storage = EphemeralStorage(clock = clock),
@@ -480,7 +480,7 @@ class ReaderCaServerTest {
             validFrom = now - 10.days,
             validUntil = now - 1.days,
         )
-        val expiredP12B64 = Pkcs12(key, X509CertChain(listOf(expiredCert))).toDer(null).toByteArray().toBase64()
+        val expiredP12B64 = Pkcs12(key, X509CertChain(listOf(expiredCert))).toDer(null).toBase64()
         assertFailsWith<IllegalArgumentException> {
             ReaderCaService.create(
                 storage = EphemeralStorage(clock = clock),

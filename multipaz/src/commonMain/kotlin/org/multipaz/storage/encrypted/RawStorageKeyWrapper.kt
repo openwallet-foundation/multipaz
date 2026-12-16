@@ -62,7 +62,7 @@ class RawStorageKeyWrapper @Throws(
             val nonce = random.nextBytes(NONCE_SIZE_BYTES)
             val rawPlaintext = plaintextKey.toByteArray()
             val ciphertextWithTag = try {
-                Crypto.encrypt(
+                Crypto.encryptBytes(
                     algorithm = Algorithm.A256GCM,
                     key = key,
                     nonce = nonce,
@@ -97,7 +97,7 @@ class RawStorageKeyWrapper @Throws(
         val ciphertextWithTag = bytes.copyOfRange(1 + NONCE_SIZE_BYTES, bytes.size)
         return borrowMasterKey().use { key ->
             val decrypted = try {
-                Crypto.decrypt(
+                Crypto.decryptBytes(
                     algorithm = Algorithm.A256GCM,
                     key = key,
                     nonce = nonce,

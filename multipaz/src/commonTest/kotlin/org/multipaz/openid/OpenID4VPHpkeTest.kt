@@ -190,7 +190,7 @@ class OpenID4VPHpkeTest {
                 "783530395f73616e5f646e733a6578616d706c652e636f6dff" +
                 "6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c48684777717441ff" +
                 "68747470733a2f2f6578616d706c652e636f6d2f726573706f6e7365",
-            redirectInfo.toByteArray().toHex(),
+            redirectInfo.toHex(),
         )
 
         // Official OpenID4VP 1.1 Working Draft Section 8.3.1 KAT #2 (dc_api.jwt)
@@ -202,7 +202,7 @@ class OpenID4VPHpkeTest {
             "4f70656e494434565044434150492d7369ff" +
                 "68747470733a2f2f6578616d706c652e636f6dff" +
                 "6578633767426b786a7831726463397564527276654b7653734a4971383061766c58654c48684777717441",
-            dcApiInfo.toByteArray().toHex(),
+            dcApiInfo.toHex(),
         )
 
         // Validation guards: empty, origin: / web-origin: prefix, non-ASCII (including 0xFF)
@@ -651,7 +651,7 @@ class OpenID4VPHpkeTest {
             kid = "k-cross",
             info = computeOpenID4VPDcApiHpkeSessionInfo(ORIGIN, hpke0Req.nonce),
             protectedHeaderAdditionalClaims = buildJsonObject {
-                put("apv", "wrong-nonce".encodeToByteString().toByteArray().toBase64Url())
+                put("apv", "wrong-nonce".encodeToByteString().toBase64Url())
             },
         )
         assertFailsWith<IllegalArgumentException> {
@@ -923,7 +923,7 @@ class OpenID4VPHpkeTest {
             now = Clock.System.now(),
             vpToken = decrypted.vpToken,
             sessionTranscript = decrypted.sessionTranscript,
-            nonce = utilNonce.toByteArray().toBase64Url(),
+            nonce = utilNonce.toBase64Url(),
             documentTypeRepository = harness.documentTypeRepository,
             zkSystemRepository = null,
             queryData = QueryData.fromDcql(mdlDcql()).associateBy { it.id!! },

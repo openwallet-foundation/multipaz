@@ -42,6 +42,7 @@ import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.mdoc.mso.StaticAuthDataParser.StaticAuthData
 import org.multipaz.mdoc.request.DeviceRequestParser
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.util.Logger
 import org.multipaz.util.wrapAsByteStringUnsafe
@@ -212,9 +213,10 @@ object MdocUtil {
             ?: throw IllegalArgumentException("No namespace $nameSpaceName in IssuerNameSpaces")
         val ret: MutableMap<Long, ByteArray> = LinkedHashMap()
         for (encodedIssuerSignedItemBytes in list) {
-            val issuerSignedItem = Cbor.decode(encodedIssuerSignedItemBytes.wrapAsByteStringUnsafe()).asTaggedEncodedCbor
+            val encodedItem = ByteString(encodedIssuerSignedItemBytes)
+            val issuerSignedItem = Cbor.decode(encodedItem).asTaggedEncodedCbor
             val digestId = issuerSignedItem["digestID"].asNumber
-            ret[digestId] = Crypto.digest(digestAlgorithm, encodedIssuerSignedItemBytes)
+            ret[digestId] = Crypto.digest(digestAlgorithm, encodedItem).toByteArray()
         }
         return ret
     }

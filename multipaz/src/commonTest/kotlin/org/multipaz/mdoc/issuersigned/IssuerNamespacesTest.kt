@@ -13,7 +13,7 @@ import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 import kotlin.random.Random
 import kotlin.test.Test
@@ -23,7 +23,7 @@ class IssuerNamespacesTest {
 
     @Test
     fun testParsingAndEncoding() {
-        val encodedDeviceResponse = TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString()
+        val encodedDeviceResponse = TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex()
         val deviceResponse = Cbor.decode(encodedDeviceResponse)
         val documents = deviceResponse["documents"][0]
         val issuerSigned = documents["issuerSigned"]
@@ -128,7 +128,7 @@ class IssuerNamespacesTest {
                 add(Tagged(Tagged.ENCODED_CBOR, Bstr(
                         Cbor.encode(buildCborMap {
                         put("digestID", 1)
-                        put("random", "1234".fromHexByteString())
+                        put("random", "1234".fromHex())
                         put("elementIdentifier", "age_over_21")
                         put("elementValue", Simple.TRUE)
                     })
@@ -141,7 +141,7 @@ class IssuerNamespacesTest {
             putCborArray("ns1") {
                 add(Tagged(Tagged.ENCODED_CBOR, Bstr(
                     Cbor.encode(buildCborMap {
-                        put("random", "1234".fromHexByteString())
+                        put("random", "1234".fromHex())
                         put("digestID", 1)
                         put("elementIdentifier", "age_over_21")
                         put("elementValue", Simple.TRUE)
@@ -157,7 +157,7 @@ class IssuerNamespacesTest {
                     Cbor.encode(buildCborMap {
                         put("elementValue", Simple.TRUE)
                         put("elementIdentifier", "age_over_21")
-                        put("random", "1234".fromHexByteString())
+                        put("random", "1234".fromHex())
                         put("digestID", 1)
                     })
                 )))
@@ -173,7 +173,7 @@ private fun IssuerNamespaces.prettyPrint(): String {
         for ((_, issuerSignedItem) in innerMap) {
             sb.append("  ${issuerSignedItem.dataElementIdentifier}:\n")
             sb.append("    digestId: ${issuerSignedItem.digestId}\n")
-            sb.append("    random: ${issuerSignedItem.random.toByteArray().toHex()}\n")
+            sb.append("    random: ${issuerSignedItem.random.toHex()}\n")
             sb.append("    value: ${Cbor.toDiagnostics(issuerSignedItem.dataElementValue)}\n")
         }
     }

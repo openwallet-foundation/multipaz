@@ -50,7 +50,7 @@ class TransactionData<PayloadT: Any>(
      * @return hash of the serialized transaction data
      */
     suspend fun computeHash(algorithm: Algorithm = Algorithm.SHA256): ByteString =
-        ByteString(Crypto.digest(algorithm, rawBytes.toByteArray()))
+        Crypto.digest(algorithm, rawBytes)
 
     /**
      * Determines if this transaction is applicable to the given credential.

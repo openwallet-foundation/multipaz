@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.Logger
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -592,7 +593,7 @@ class LinuxI2cNciPacketIo(
                     }
                 }
                 if (packet != null) {
-                    Logger.dHex(TAG, "NCI RX", packet)
+                    Logger.dHex(TAG, "NCI RX", ByteString(packet))
                     return@withContext packet
                 }
             }
@@ -604,7 +605,7 @@ class LinuxI2cNciPacketIo(
 
     @Throws(IOException::class, CancellationException::class)
     override suspend fun writePacket(packet: ByteArray) {
-        Logger.dHex(TAG, "NCI TX", packet)
+        Logger.dHex(TAG, "NCI TX", ByteString(packet))
         var lastError: LastErrorException? = null
         for (attempt in 1..3) {
             val succeeded = ioMutex.withLock {

@@ -22,7 +22,7 @@ import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.securearea.KeyInvalidatedException
 import org.multipaz.securearea.KeyLockedException
 import org.multipaz.util.decodeFromStringBounded
-import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.experimental.ExperimentalObjCName
 import kotlin.native.ObjCName
@@ -187,7 +187,7 @@ sealed class AuthorizationResponse {
                 require(sessionInfo == null) {
                     "sessionInfo is only applicable to JOSE-HPKE response encryption"
                 }
-                val walletGeneratedNonce = random.nextBytes(16).toBase64Url()
+                val walletGeneratedNonce = random.nextBytes(16).toBase64UrlBytes()
                 JsonWebEncryption.encrypt(
                     claimsSet = toJson(),
                     recipientPublicKey = recipientPublicKey,

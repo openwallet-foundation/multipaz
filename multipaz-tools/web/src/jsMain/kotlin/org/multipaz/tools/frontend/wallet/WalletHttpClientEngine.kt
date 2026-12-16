@@ -37,6 +37,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.await
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -203,7 +204,7 @@ internal class WalletHttpClientEngine(
             url = targetUrl,
             accept = accept,
             contentType = if (data.method == HttpMethod.Post) contentType else null,
-            bodyBase64 = if (data.method == HttpMethod.Post) bodyBytes.toBase64() else null,
+            bodyBase64 = if (data.method == HttpMethod.Post) ByteString(bodyBytes).toBase64() else null,
         )
 
         val response = try {
@@ -226,7 +227,7 @@ internal class WalletHttpClientEngine(
             throw e
         }
 
-        val responseBytes = response.bodyBase64?.takeIf { it.isNotEmpty() }?.fromBase64() ?: ByteArray(0)
+        val responseBytes = response.bodyBase64?.takeIf { it.isNotEmpty() }?.fromBase64()?.toByteArray() ?: ByteArray(0)
         onTrace(
             WalletHttpTraceEntry(
                 method = methodName,
@@ -298,7 +299,7 @@ private suspend fun fetchDirectly(request: WalletRelayFetchRequest): WalletRelay
     request.accept?.takeIf { it.isNotBlank() }?.let { headers.append("Accept", it) }
     if (request.method == "POST") {
         request.contentType?.takeIf { it.isNotBlank() }?.let { headers.append("Content-Type", it) }
-        val rawBytes = request.bodyBase64?.fromBase64() ?: ByteArray(0)
+        val rawBytes = request.bodyBase64?.fromBase64()?.toByteArray() ?: ByteArray(0)
         init.body = rawBytes.toUint8Array()
     }
     init.headers = headers
@@ -310,7 +311,7 @@ private suspend fun fetchDirectly(request: WalletRelayFetchRequest): WalletRelay
     return WalletRelayFetchResponse(
         status = response.status.toInt(),
         contentType = contentType,
-        bodyBase64 = if (bytes.isNotEmpty()) bytes.toBase64() else null,
+        bodyBase64 = if (bytes.isNotEmpty()) ByteString(bytes).toBase64() else null,
     )
 }
 

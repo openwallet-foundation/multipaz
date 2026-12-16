@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -19,6 +20,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -62,7 +64,7 @@ data class MlKemPublicKey(
         buildJsonObject {
             put("kty", "AKP")
             put("alg", algorithm.joseAlgorithmIdentifier!!)
-            put("pub", encoded.toByteArray().toBase64Url())
+            put("pub", encoded.toBase64Url())
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -85,20 +87,18 @@ data class MlKemPublicKey(
         val jsonStr = buildJsonObject {
             put("alg", joseAlgId)
             put("kty", "AKP")
-            put("pub", encoded.toByteArray().toBase64Url())
+            put("pub", encoded.toBase64Url())
         }.toString()
-        return ByteString(
-            Crypto.digest(
-                algorithm = digestAlgorithm,
-                message = jsonStr.encodeToByteArray()
-            )
+        return Crypto.digest(
+            algorithm = digestAlgorithm,
+            message = jsonStr.encodeToByteString()
         )
     }
 
     /**
      * Encodes this public key as a DER-encoded SubjectPublicKeyInfo sequence.
      */
-    fun toSubjectPublicKeyInfo(): ByteArray {
+    fun toSubjectPublicKeyInfo(): ByteString {
         val oid = when (algorithm) {
             Algorithm.ML_KEM_512 -> OID.ML_KEM_512.oid
             Algorithm.ML_KEM_768 -> OID.ML_KEM_768.oid
@@ -112,14 +112,14 @@ data class MlKemPublicKey(
                     ASN1BitString(0, encoded)
                 )
             )
-        ).toByteArray()
+        )
     }
 
     @OptIn(ExperimentalEncodingApi::class)
     override fun toPem(): String {
         val sb = StringBuilder()
         sb.append("-----BEGIN PUBLIC KEY-----\n")
-        sb.append(Base64.Mime.encode(toSubjectPublicKeyInfo()))
+        sb.append(toSubjectPublicKeyInfo().withUnsafeByteArray { Base64.Mime.encode(it) })
         sb.append("\n-----END PUBLIC KEY-----\n")
         return sb.toString()
     }
@@ -128,8 +128,8 @@ data class MlKemPublicKey(
         /**
          * Decodes a [MlKemPublicKey] from SubjectPublicKeyInfo bytes.
          */
-        fun fromSubjectPublicKeyInfo(spkiBytes: ByteArray): MlKemPublicKey {
-            val seq = ASN1.decode(spkiBytes.wrapAsByteStringUnsafe()) as ASN1Sequence
+        fun fromSubjectPublicKeyInfo(spkiBytes: ByteString): MlKemPublicKey {
+            val seq = ASN1.decode(spkiBytes) as ASN1Sequence
             val algId = seq.elements[0] as ASN1Sequence
             val oid = (algId.elements[0] as ASN1ObjectIdentifier).oid
             val algorithm = when (oid) {
@@ -153,7 +153,7 @@ data class MlKemPublicKey(
                     .replace("-----END PUBLIC KEY-----", "")
                     .trim()
             )
-            return fromSubjectPublicKeyInfo(encoded)
+            return fromSubjectPublicKeyInfo(encoded.wrapAsByteStringUnsafe())
         }
 
         /**
@@ -199,7 +199,7 @@ data class MlKemPublicKey(
             }
             val pubBase64 = jwk["pub"]?.jsonPrimitive?.content
                 ?: throw IllegalArgumentException("Missing pub in JWK")
-            return MlKemPublicKey(resolvedAlg, ByteString(pubBase64.fromBase64Url()))
+            return MlKemPublicKey(resolvedAlg, pubBase64.fromBase64Url())
         }
 
         /**

@@ -45,7 +45,7 @@ data class DeviceAttestationAndroid(
         try {
             Crypto.checkSignature(
                 publicKey = certificateChain.certificates.first().ecPublicKey,
-                message = assertion.assertionData.toByteArray(),
+                message = assertion.assertionData,
                 algorithm = Algorithm.ES256,
                 signature = signature
             )

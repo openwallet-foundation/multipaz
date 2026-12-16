@@ -24,7 +24,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
@@ -175,7 +174,7 @@ class MultiDeviceTestsServer(
             val getPsmFromReader = (test == Test.MDOC_CENTRAL_CLIENT_MODE_L2CAP_PSM_IN_TWO_WAY_ENGAGEMENT)
             sendChannel.writeStringUtf8("TestPresentationPrepare ${iterationNumber} ${numIterationsTotal} " +
                     "${test.name} ${plan.prewarm} ${bleUseL2CAP} ${getPsmFromReader} " +
-                    "${encodedDeviceEngagement.toByteArray().toBase64Url()}\n")
+                    "${encodedDeviceEngagement.toBase64Url()}\n")
             val prewarmDuration = 6.seconds
             Logger.i(TAG, "Waiting $prewarmDuration for pre-warming connection")
             if (getPsmFromReader) {
@@ -319,7 +318,7 @@ class MultiDeviceTestsServer(
             recordedTimeEngagementToResponseMsec.add(timeEngagementToResponseMsec.toDouble())
             readerScanningTimeMsec = parts[2].toInt()
             if (parts.size >= 4 && parts[3].isNotEmpty()) {
-                val readerStats = MdocTransportStats.fromDataItem(Cbor.decode(ByteString(parts[3].fromBase64Url())))
+                val readerStats = MdocTransportStats.fromDataItem(Cbor.decode(parts[3].fromBase64Url()))
                 readerAggregator.addTransportStats(
                     stats = readerStats,
                     transactionTime = timeEngagementToResponseMsec.milliseconds,
@@ -330,7 +329,7 @@ class MultiDeviceTestsServer(
             numReaderTimeouts += 1
             val parts = response.split(" ")
             if (parts.size >= 2 && parts[1].isNotEmpty()) {
-                val readerStats = MdocTransportStats.fromDataItem(Cbor.decode(ByteString(parts[1].fromBase64Url())))
+                val readerStats = MdocTransportStats.fromDataItem(Cbor.decode(parts[1].fromBase64Url()))
                 readerAggregator.addTransportStats(
                     stats = readerStats,
                     transactionTime = null,
@@ -341,7 +340,7 @@ class MultiDeviceTestsServer(
             numReaderErrors += 1
             val parts = response.split(" ")
             if (parts.size >= 2 && parts[1].isNotEmpty()) {
-                val readerStats = MdocTransportStats.fromDataItem(Cbor.decode(ByteString(parts[1].fromBase64Url())))
+                val readerStats = MdocTransportStats.fromDataItem(Cbor.decode(parts[1].fromBase64Url()))
                 readerAggregator.addTransportStats(
                     stats = readerStats,
                     transactionTime = null,

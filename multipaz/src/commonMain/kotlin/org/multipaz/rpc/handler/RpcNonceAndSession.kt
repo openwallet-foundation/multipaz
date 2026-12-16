@@ -16,7 +16,6 @@ import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
@@ -76,7 +75,7 @@ class RpcNonceAndSession(
                 throw RpcAuthNonceException(newNonce)
             }
             val sessionId = try {
-                cipher.decrypt(nonce.toByteArray()).toBase64Url()
+                cipher.decrypt(nonce.toByteArray()).wrapAsByteStringUnsafe().toBase64Url()
             } catch (err: SimpleCipher.DataTamperedException) {
                 Logger.w(TAG, "Nonce decryption failed for client '$clientId', creating a new session", err)
                 val newNonce = nonceTableLock.withLock {
@@ -154,9 +153,7 @@ class RpcNonceAndSession(
                 expiration: Instant
             ) -> RpcNonceAndSession
         ): RpcNonceAndSession {
-            val payloadHash = payload.value.withUnsafeByteArray {
-                Crypto.digest(Algorithm.SHA256, it)
-            }.wrapAsByteStringUnsafe()
+            val payloadHash = Crypto.digest(Algorithm.SHA256, payload.value)
             if (payloadHash != assertion.payloadHash) {
                 throw RpcAuthException(
                     message = "Payload is tempered with",
@@ -222,7 +219,7 @@ class RpcNonceAndSession(
         ): ByteString {
             val sessionId = table.insert(key = null, partitionId = clientId, data = ByteString())
             Logger.i(TAG, "New session for clientId '$clientId': '$sessionId'")
-            val nonce = ByteString(cipher.encrypt(sessionId.fromBase64Url()))
+            val nonce = ByteString(cipher.encrypt(sessionId.fromBase64Url().toByteArray()))
             table.update(
                 key = sessionId,
                 partitionId = clientId,
@@ -239,7 +236,7 @@ class RpcNonceAndSession(
             sessionId: String,
             expiration: Instant
         ): ByteString {
-            val nonce = ByteString(cipher.encrypt(sessionId.fromBase64Url()))
+            val nonce = ByteString(cipher.encrypt(sessionId.fromBase64Url().toByteArray()))
             table.delete(key = sessionId, partitionId = clientId)
             table.insert(
                 key = sessionId,

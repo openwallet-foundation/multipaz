@@ -19,6 +19,7 @@ import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
 import org.multipaz.util.toHex
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -336,7 +337,7 @@ internal class BlePeripheralManagerImpl(
                         resumeWait(WaitState.STATE_CHARACTERISTIC_WRITTEN_OR_L2CAP_CLIENT)
                     }
                 } else if (!clientConnected) {
-                    Logger.w(TAG, "Ignoring pre-Start write ${value.toHex()} to state characteristic")
+                    Logger.w(TAG, "Ignoring pre-Start write ${value.wrapAsByteStringUnsafe().toHex()} to state characteristic")
                     addWarning(TransportWarning(TransportWarningCode.BLE_UNEXPECTED_CALLBACK))
                     return
                 } else if (value contentEquals byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_END.toByte())) {
@@ -346,7 +347,7 @@ internal class BlePeripheralManagerImpl(
                     }
                 } else {
                     if (waitFor.value?.state == WaitState.STATE_CHARACTERISTIC_WRITTEN_OR_L2CAP_CLIENT) {
-                        Logger.w(TAG, "Ignoring unexpected write ${value.toHex()} to state characteristic")
+                        Logger.w(TAG, "Ignoring unexpected write ${value.wrapAsByteStringUnsafe().toHex()} to state characteristic")
                     } else {
                         Logger.w(TAG, "Ignoring unexpected write to state characteristic")
                     }

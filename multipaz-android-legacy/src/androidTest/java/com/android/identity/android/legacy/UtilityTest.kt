@@ -1,6 +1,7 @@
 package com.android.identity.android.legacy
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.io.bytestring.ByteString
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,19 +26,19 @@ class UtilityTest {
     fun testMergeIssuerSignedPreservesOrder() {
         val item1 = buildCborMap {
             put("digestID", 42)
-            put("random", byteArrayOf(1, 2, 3, 4))
+            put("random", ByteString(1, 2, 3, 4))
             put("elementIdentifier", "dataElement1")
             put("elementValue", Tstr("Value1"))
         }
         val item2 = buildCborMap {
-            put("random", byteArrayOf(1, 2, 3, 4, 5))
+            put("random", ByteString(1, 2, 3, 4, 5))
             put("digestID", 43)
             put("elementIdentifier", "dataElement2")
             put("elementValue", Tstr("Value2"))
         }
 
         val issuerSignedData = buildCborMap {
-            put("issuerAuth", byteArrayOf(1, 2, 3))  // IssuerAuth not used in this test
+            put("issuerAuth", ByteString(1, 2, 3))  // IssuerAuth not used in this test
             putCborMap("nameSpaces") {
                 putCborArray("org.example.namespace") {
                     add(Tagged(tagNumber = Tagged.ENCODED_CBOR, taggedItem = Bstr(Cbor.encode(item1))))
@@ -46,11 +47,11 @@ class UtilityTest {
             }
         }
 
-        val issuerSignedMapping = StaticAuthDataParser(Cbor.encode(issuerSignedData)).parse().digestIdMapping
+        val issuerSignedMapping = StaticAuthDataParser(Cbor.encode(issuerSignedData).toByteArray()).parse().digestIdMapping
 
         val issuerSignedResult = SimpleResultData.Builder()
-            .addEntry("org.example.namespace", "dataElement1", Cbor.encode(Tstr("Value1x")))
-            .addEntry("org.example.namespace", "dataElement2", Cbor.encode(Tstr("Value2x")))
+            .addEntry("org.example.namespace", "dataElement1", Cbor.encode(Tstr("Value1x")).toByteArray())
+            .addEntry("org.example.namespace", "dataElement2", Cbor.encode(Tstr("Value2x")).toByteArray())
             .build()
         val deviceSignedResult = SimpleResultData.Builder()
             .build()
@@ -65,8 +66,8 @@ class UtilityTest {
         val ns = issuerSignedMappingWithData["org.example.namespace"]!!
 
         val rewrittenItem1 = ns.find {
-            Logger.dCbor("TAG", "item", it)
-            val item = IssuerSignedItem(Cbor.decode(it).asTaggedEncodedCbor)
+            Logger.dCbor("TAG", "item", ByteString(it))
+            val item = IssuerSignedItem(Cbor.decode(ByteString(it)).asTaggedEncodedCbor)
             item.dataElementIdentifier == "dataElement1"
         }!!
         assertEquals(
@@ -78,12 +79,12 @@ class UtilityTest {
               "elementValue": "Value1x"
             } >>)
             """.trimIndent(),
-            Cbor.toDiagnostics(rewrittenItem1, diagOpts)
+            Cbor.toDiagnostics(ByteString(rewrittenItem1), diagOpts)
         )
 
         val rewrittenItem2 = ns.find {
-            Logger.dCbor("TAG", "item", it)
-            val item = IssuerSignedItem(Cbor.decode(it).asTaggedEncodedCbor)
+            Logger.dCbor("TAG", "item", ByteString(it))
+            val item = IssuerSignedItem(Cbor.decode(ByteString(it)).asTaggedEncodedCbor)
             item.dataElementIdentifier == "dataElement2"
         }!!
         assertEquals(
@@ -95,7 +96,7 @@ class UtilityTest {
               "elementValue": "Value2x"
             } >>)
             """.trimIndent(),
-            Cbor.toDiagnostics(rewrittenItem2, diagOpts)
+            Cbor.toDiagnostics(ByteString(rewrittenItem2), diagOpts)
         )
 
     }

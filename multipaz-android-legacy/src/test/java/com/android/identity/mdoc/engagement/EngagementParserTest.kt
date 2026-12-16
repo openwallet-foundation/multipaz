@@ -21,6 +21,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 
@@ -36,7 +37,7 @@ class EngagementParserTest {
             "d818584ba4010220012158205a88d182bce5f42efa59943f33359d2e8a968ff289d93e5fa" +
                 "444b624343167fe225820b16e8cf858ddc7690407ba61d4c338237a8cfcf3de6aa672fc60" +
                 "a557aa32fc67"
-        val parser = EngagementParser(deviceEngagementHex.fromHex())
+        val parser = EngagementParser(deviceEngagementHex.fromHex().toByteArray())
         val engagement = parser.parse()
         assertEquals("1.0", engagement.version)
         val connectionMethods = engagement.connectionMethods
@@ -50,6 +51,6 @@ class EngagementParserTest {
             "45efef74-2b2c-4837-a9a3-b0e1d05a6917",
             cmBle.centralClientModeUuid.toString()
         )
-        assertEquals(expectedEDeviceKeyBytesHex, engagement.eSenderKeyBytes.toHex())
+        assertEquals(expectedEDeviceKeyBytesHex, ByteString(engagement.eSenderKeyBytes).toHex())
     }
 }

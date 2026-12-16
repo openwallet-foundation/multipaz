@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.testUtilSetupCryptoProvider
 import java.io.File
 import java.lang.reflect.Modifier
@@ -279,8 +280,8 @@ class BouncyCastlePqcConsumerRulesTest {
 
     @Test
     fun testBouncyCastlePqcOperationsWork() = runTest {
-        val message = "test message".encodeToByteArray()
-        val context = "ctx".encodeToByteArray()
+        val message = "test message".encodeToByteString()
+        val context = "ctx".encodeToByteString()
 
         Crypto.createMlDsaPrivateKey(Algorithm.ML_DSA_65).use { mlDsaKey ->
             val sigNoCtx = Crypto.sign(mlDsaKey, Algorithm.ML_DSA_65, message)
@@ -292,13 +293,13 @@ class BouncyCastlePqcConsumerRulesTest {
 
         Crypto.createMlKemPrivateKey(Algorithm.ML_KEM_768).use { mlKemKey ->
             Crypto.kemEncapsulate(mlKemKey.publicKey).use { encaps ->
-                Crypto.kemDecapsulate(mlKemKey, encaps.ciphertext.toByteArray()).use { decaps ->
+                Crypto.kemDecapsulate(mlKemKey, encaps.ciphertext).use { decaps ->
                     assertEquals(encaps.sharedSecret, decaps)
                 }
             }
             val randomness = ByteArray(32) { 0x42 }
             Crypto.kemEncapsulateDerand(mlKemKey.publicKey, randomness).use { encaps ->
-                Crypto.kemDecapsulate(mlKemKey, encaps.ciphertext.toByteArray()).use { decaps ->
+                Crypto.kemDecapsulate(mlKemKey, encaps.ciphertext).use { decaps ->
                     assertEquals(encaps.sharedSecret, decaps)
                 }
             }
@@ -307,7 +308,7 @@ class BouncyCastlePqcConsumerRulesTest {
         for (alg in listOf(Algorithm.MLKEM768_P256, Algorithm.MLKEM768_X25519)) {
             Crypto.createHybridKemPrivateKey(alg).use { hybridKey ->
                 Crypto.kemEncapsulate(hybridKey.publicKey).use { encaps ->
-                    Crypto.kemDecapsulate(hybridKey, encaps.ciphertext.toByteArray()).use { decaps ->
+                    Crypto.kemDecapsulate(hybridKey, encaps.ciphertext).use { decaps ->
                         assertEquals(encaps.sharedSecret, decaps)
                     }
                 }

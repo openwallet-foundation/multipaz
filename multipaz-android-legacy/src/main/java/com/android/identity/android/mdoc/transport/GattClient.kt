@@ -26,6 +26,7 @@ import android.content.Context
 import android.os.Build
 import com.android.identity.android.legacy.Hkdf
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Algorithm
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
@@ -269,7 +270,7 @@ internal class GattClient(
                 return
             }
             if (Logger.isDebugEnabled) {
-                Logger.d(TAG, "Received identValue: ${identValue.toHex()}")
+                Logger.d(TAG, "Received identValue: ${ByteString(identValue).toHex()}")
             }
             // TODO: Don't even request IDENT since it cannot work w/ reverse engagement (there's
             //   no way the mdoc reader knows EDeviceKeyBytes at this point) and it's also optional.
@@ -277,8 +278,8 @@ internal class GattClient(
             if (expectedIdent == null || !Arrays.equals(identValue, expectedIdent)) {
                 reportError(
                     IllegalStateException(
-                        "Received ident '${identValue.toHex()}' does not match " +
-                            "expected ident '${expectedIdent?.toHex() ?: "<unset>"}'"
+                        "Received ident '${ByteString(identValue).toHex()}' does not match " +
+                            "expected ident '${expectedIdent?.let { ByteString(it).toHex() } ?: "<unset>"}'"
                     )
                 )
                 return
@@ -564,7 +565,7 @@ internal class GattClient(
             return
         }
         val isLast = chunk[0].toInt() == 0x00
-        Logger.dHex(TAG,"Sending chunk with ${chunk.size} bytes (last=$isLast)", chunk)
+        Logger.dHex(TAG,"Sending chunk with ${chunk.size} bytes (last=$isLast)", ByteString(chunk))
         charClient2Server.setValue(chunk)
         try {
             if (!currentGatt.writeCharacteristic(charClient2Server)) {

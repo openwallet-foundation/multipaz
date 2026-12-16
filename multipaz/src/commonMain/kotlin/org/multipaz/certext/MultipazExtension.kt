@@ -1,5 +1,8 @@
 package org.multipaz.certext
 
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.cbor.annotation.CborSerializable
 import org.multipaz.util.toHex
 
@@ -37,7 +40,7 @@ data class MultipazExtension(
     val cloudKeyAttestation: CloudKeyAttestation? = null,
     val googleAccount: GoogleAccount? = null
 ) {
-    private fun renderByteArray(data: ByteArray): String {
+    private fun renderByteString(data: ByteString): String {
         return if (data.isEmpty()) {
             "<empty>"
         } else {
@@ -61,7 +64,7 @@ data class MultipazExtension(
             sb.append(
                 """
                     Cloud Key Attestation:
-                        Challenge: ${renderByteArray(it.challenge.toByteArray())}
+                        Challenge: ${renderByteString(it.challenge)}
                         Passphrase Required: ${it.passphrase}
                         User Authentication Required: $userAuthRequired
                 """.trimIndent()

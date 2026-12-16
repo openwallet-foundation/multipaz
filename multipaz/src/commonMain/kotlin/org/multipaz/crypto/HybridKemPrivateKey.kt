@@ -12,8 +12,9 @@ import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
-import org.multipaz.util.fromBase64Url
+import org.multipaz.util.fromBase64UrlBytes
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 
 /**
  * A PQ/T hybrid key encapsulation mechanism (KEM) private key as specified in
@@ -206,8 +207,8 @@ class HybridKemPrivateKey private constructor(
         return buildJsonObject {
             put("kty", "AKP")
             put("alg", joseAlgId)
-            put("pub", publicKey.encoded.toByteArray().toBase64Url())
-            put("priv", _encoded.toBase64Url())
+            put("pub", publicKey.encoded.toBase64Url())
+            put("priv", _encoded.toBase64UrlBytes())
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -297,9 +298,9 @@ class HybridKemPrivateKey private constructor(
             val pubKey = HybridKemPublicKey.fromJwk(jwk)
             val privBase64 = jwk["priv"]?.jsonPrimitive?.content
                 ?: throw IllegalArgumentException("Missing priv in JWK")
-            val privBytes = privBase64.fromBase64Url()
+            val privBytes = privBase64.fromBase64UrlBytes()
             return try {
-                HybridKemPrivateKey(pubKey.algorithm, ByteString(privBytes), pubKey)
+                HybridKemPrivateKey(pubKey.algorithm, privBytes.copyOf(), null, pubKey)
             } finally {
                 privBytes.secureZero()
             }

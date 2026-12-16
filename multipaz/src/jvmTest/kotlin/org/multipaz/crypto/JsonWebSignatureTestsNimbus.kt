@@ -146,7 +146,7 @@ class JsonWebSignatureTestsNimbus {
         )
         val builder = JWSHeader.Builder(JWSAlgorithm.ES256)
         builder.x509CertChain(
-            listOf(com.nimbusds.jose.util.Base64.from(signingKeyCert.encoded.toByteArray().toBase64()))
+            listOf(com.nimbusds.jose.util.Base64.from(signingKeyCert.encoded.toBase64()))
         )
         builder.type(JOSEObjectType("oauth-authz-req+jwt"))
         builder.keyID(ecKey.getKeyID())
@@ -322,7 +322,7 @@ class JsonWebSignatureTestsNimbus {
 
         val builder = JWSHeader.Builder(jwsAlgorithm)
         builder.x509CertChain(
-            listOf(com.nimbusds.jose.util.Base64.from(signingKeyCert.encoded.toByteArray().toBase64()))
+            listOf(com.nimbusds.jose.util.Base64.from(signingKeyCert.encoded.toBase64()))
         )
         builder.type(JOSEObjectType("oauth-authz-req+jwt"))
         builder.keyID("test-key-id")

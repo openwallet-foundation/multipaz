@@ -128,7 +128,7 @@ class RevocationProxyService(
                             "Upstream revocation response exceeds maximum allowed size ($maxResponseBytes bytes)",
                         )
                     }
-                    rawResponse.body.toByteArray().toBase64()
+                    rawResponse.body.toBase64()
                 } else {
                     null
                 }

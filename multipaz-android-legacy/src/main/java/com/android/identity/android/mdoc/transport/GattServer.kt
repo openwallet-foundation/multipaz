@@ -29,6 +29,7 @@ import android.content.Context
 import android.os.Build
 import com.android.identity.android.legacy.Hkdf
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Algorithm
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
@@ -397,7 +398,7 @@ internal class GattServer(
         Logger.d(
             TAG,
             "onCharacteristicWriteRequest: ${device.address} $requestId " +
-                "$offset ${characteristic.uuid} ${bytes.toHex()}"
+                "$offset ${characteristic.uuid} ${ByteString(bytes).toHex()}"
         )
 
         var rejectReason: String? = null
@@ -522,7 +523,7 @@ internal class GattServer(
                 TAG,
                 "Received chunk with ${bytes.size} bytes " +
                     "(last=$isLast), incomingMessage.length=${incomingMessage.size()}",
-                bytes
+                ByteString(bytes)
             )
             if (bytes[0].toInt() == 0x00) {
                 // Last message.
@@ -598,7 +599,7 @@ internal class GattServer(
         if (Logger.isDebugEnabled) {
             Logger.d(
                 TAG, "onDescriptorWriteRequest: ${device.address}" +
-                        "${descriptor.characteristic.uuid} $offset ${bytes.toHex()}"
+                        "${descriptor.characteristic.uuid} $offset ${ByteString(bytes).toHex()}"
             )
         }
         val rejectReason = synchronized(peerLock) {
@@ -755,7 +756,7 @@ internal class GattServer(
     }
 
     fun sendMessage(data: ByteArray) {
-        Logger.dHex(TAG, "sendMessage", data)
+        Logger.dHex(TAG, "sendMessage", ByteString(data))
 
         // Uses socket L2CAP when it is available
         if (l2capServer != null) {

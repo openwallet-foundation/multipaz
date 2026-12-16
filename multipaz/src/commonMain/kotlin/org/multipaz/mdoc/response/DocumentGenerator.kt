@@ -33,7 +33,7 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.Hkdf
 import org.multipaz.crypto.SecretKey
-import org.multipaz.util.withUnsafeByteArray
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.mdoc.issuersigned.IssuerNamespaces
 import org.multipaz.securearea.KeyLockedException
@@ -123,48 +123,42 @@ class DocumentGenerator
         var encodedDeviceSignature: ByteArray? = null
         var encodedDeviceMac: ByteArray? = null
         if (!useMac) {
-            encodedDeviceSignature = deviceAuthenticationBytes.withUnsafeByteArray { data ->
-                Cbor.encode(
-                    Cose.coseSign1Sign(
-                        secureArea,
-                        keyAlias,
-                        data,
-                        false,
-                        mapOf(),
-                        mapOf(),
-                        unlockReason
-                    ).toDataItem()
-                ).toByteArray()
-            }
+            encodedDeviceSignature = Cbor.encode(
+                Cose.coseSign1Sign(
+                    secureArea,
+                    keyAlias,
+                    deviceAuthenticationBytes,
+                    false,
+                    mapOf(),
+                    mapOf(),
+                    unlockReason
+                ).toDataItem()
+            ).toByteArray()
         } else {
             val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript.wrapAsByteStringUnsafe())))
-            val salt = sessionTranscriptBytes.withUnsafeByteArray {
-                Crypto.digest(Algorithm.SHA256, it)
-            }
-            val info = "EMacKey".encodeToByteArray()
+            val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
+            val info = "EMacKey".encodeToByteString()
             encodedDeviceMac = secureArea.keyAgreement(
                 keyAlias,
                 eReaderKey!!,
                 unlockReason
             ).use { sharedSecretKey ->
                 Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecretKey, salt, info, 32).use { eMacKey ->
-                    deviceAuthenticationBytes.withUnsafeByteArray { data ->
-                        Cbor.encode(
-                            Cose.coseMac0(
-                                Algorithm.HMAC_SHA256,
-                                eMacKey,
-                                data,
-                                false,
-                                mapOf(
-                                    Pair(
-                                        CoseNumberLabel(Cose.COSE_LABEL_ALG),
-                                        Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
-                                    )
-                                ),
-                                mapOf()
-                            ).toDataItem()
-                        ).toByteArray()
-                    }
+                    Cbor.encode(
+                        Cose.coseMac0(
+                            Algorithm.HMAC_SHA256,
+                            eMacKey,
+                            deviceAuthenticationBytes,
+                            false,
+                            mapOf(
+                                Pair(
+                                    CoseNumberLabel(Cose.COSE_LABEL_ALG),
+                                    Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
+                                )
+                            ),
+                            mapOf()
+                        ).toDataItem()
+                    ).toByteArray()
                 }
             }
         }

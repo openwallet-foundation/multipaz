@@ -16,6 +16,7 @@
 package com.android.identity.android.storage
 
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.storage.StorageEngine
 import org.multipaz.util.toHex
 import kotlinx.io.buffered
@@ -93,7 +94,7 @@ class AndroidStorageTest {
         storage.deleteAll()
         storage.put("foo", data)
         val fileContents = SystemFileSystem.source(storageFile).buffered().readByteArray()
-        Assert.assertEquals(-1, (fileContents.toHex()).indexOf(data.toHex()).toLong())
+        Assert.assertEquals(-1, (ByteString(fileContents).toHex()).indexOf(ByteString(data).toHex()).toLong())
 
         // Try again without encryption. The data should start at offset 20 which is
         // an implementation detail of how [GenericStorageEngine] stores the data.
@@ -103,7 +104,7 @@ class AndroidStorageTest {
         storageWithoutEncryption.deleteAll()
         storageWithoutEncryption.put("foo", data)
         val fileContentsWithoutEncryption = SystemFileSystem.source(storageFile).buffered().readByteArray()
-        val idx = (fileContentsWithoutEncryption.toHex()).indexOf(data.toHex())
+        val idx = (ByteString(fileContentsWithoutEncryption).toHex()).indexOf(ByteString(data).toHex())
         Assert.assertEquals(20, idx)
     }
 

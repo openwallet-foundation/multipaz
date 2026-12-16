@@ -239,13 +239,13 @@ class VerifierRuntime private constructor(
             val isHex = compact.length % 2 == 0 &&
                 compact.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
             return when {
-                isHex -> compact.fromHex()
-                '-' in compact || '_' in compact -> compact.fromBase64Url()
-                '+' in compact || '/' in compact -> compact.fromBase64()
+                isHex -> compact.fromHex().toByteArray()
+                '-' in compact || '_' in compact -> compact.fromBase64Url().toByteArray()
+                '+' in compact || '/' in compact -> compact.fromBase64().toByteArray()
                 else -> try {
-                    compact.fromBase64Url()
+                    compact.fromBase64Url().toByteArray()
                 } catch (_: Throwable) {
-                    compact.fromBase64()
+                    compact.fromBase64().toByteArray()
                 }
             }
         }
@@ -407,7 +407,7 @@ class VerifierRuntime private constructor(
             }
             return chainElems.mapIndexed { idx, chainElem ->
                 val certs = chainElem.jsonArray.map { certStr ->
-                    X509Cert(ByteString(certStr.jsonPrimitive.content.fromBase64Url()))
+                    X509Cert(certStr.jsonPrimitive.content.fromBase64Url())
                 }
                 require(certs.isNotEmpty()) {
                     "Server returned empty certificate chain at index $idx"
@@ -457,7 +457,7 @@ class VerifierRuntime private constructor(
             }
 
             val publicKeyBytesList = expectedPublicKeys.map {
-                Cbor.encode(it.toCoseKey().toDataItem()).toByteArray().toBase64Url()
+                Cbor.encode(it.toCoseKey().toDataItem()).toBase64Url()
             }
             val reqJson = Json.encodeToString(
                 JsonObject.serializer(),

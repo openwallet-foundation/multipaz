@@ -231,8 +231,8 @@ val DeviceRequestParserComponent: FC<Props> = FC {
         if (cleanInput.isEmpty()) return
         mainScope.launch {
             try {
-                val bytes = decodeInputToBytes(cleanInput)
-                val dataItem = Cbor.decode(ByteString(bytes))
+                val bytes = ByteString(decodeInputToBytes(cleanInput))
+                val dataItem = Cbor.decode(bytes)
                 val devReq = DeviceRequest.fromDataItem(dataItem)
                 parsedResult = ParsedRequestResult(devReq, dataItem, bytes.toHex())
                 parseError = ""
@@ -476,7 +476,7 @@ val DeviceRequestParserComponent: FC<Props> = FC {
                                     rawInput = if (text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
                                         text.trim()
                                     } else {
-                                        bytes.toHex()
+                                        ByteString(bytes).toHex()
                                     }
                                     fileName = name
                                 }

@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -18,6 +19,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -45,7 +47,7 @@ class HybridPublicKey(
     val traditionalPublicKey: EcPublicKey
 
     init {
-        val (pq, trad) = HybridSigning.deserializePublicKey(algorithm, encoded.toByteArray())
+        val (pq, trad) = HybridSigning.deserializePublicKey(algorithm, encoded)
         pqPublicKey = pq
         traditionalPublicKey = trad
     }
@@ -55,7 +57,7 @@ class HybridPublicKey(
      *
      * @return the DER-encoded `SubjectPublicKeyInfo` bytes.
      */
-    fun toSubjectPublicKeyInfo(): ByteArray {
+    fun toSubjectPublicKeyInfo(): ByteString {
         val spec = HybridSigning.specFor(algorithm)
         return ASN1.encode(
             ASN1Sequence(
@@ -64,7 +66,7 @@ class HybridPublicKey(
                     ASN1BitString(0, encoded)
                 )
             )
-        ).toByteArray()
+        )
     }
 
     /**
@@ -76,7 +78,7 @@ class HybridPublicKey(
     override fun toPem(): String {
         val sb = StringBuilder()
         sb.append("-----BEGIN PUBLIC KEY-----\n")
-        sb.append(Base64.Mime.encode(toSubjectPublicKeyInfo()))
+        sb.append(toSubjectPublicKeyInfo().withUnsafeByteArray { Base64.Mime.encode(it) })
         sb.append("\n-----END PUBLIC KEY-----\n")
         return sb.toString()
     }
@@ -113,7 +115,7 @@ class HybridPublicKey(
         return buildJsonObject {
             put("kty", "AKP")
             put("alg", joseAlgId)
-            put("pub", encoded.toByteArray().toBase64Url())
+            put("pub", encoded.toBase64Url())
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -131,8 +133,8 @@ class HybridPublicKey(
     override suspend fun toJwkThumbprint(digestAlgorithm: Algorithm): ByteString {
         val joseAlgId = algorithm.joseAlgorithmIdentifier
             ?: throw IllegalStateException("No JOSE algorithm identifier for $algorithm")
-        val json = """{"alg":"$joseAlgId","kty":"AKP","pub":"${encoded.toByteArray().toBase64Url()}"}"""
-        return ByteString(Crypto.digest(digestAlgorithm, json.encodeToByteArray()))
+        val json = """{"alg":"$joseAlgId","kty":"AKP","pub":"${encoded.toBase64Url()}"}"""
+        return Crypto.digest(digestAlgorithm, json.encodeToByteString())
     }
 
     override suspend fun toJwkThumbprint(
@@ -170,8 +172,8 @@ class HybridPublicKey(
          * @throws IllegalArgumentException if [spkiBytes] is malformed or uses an unsupported OID.
          */
         @Throws(IllegalArgumentException::class)
-        fun fromSubjectPublicKeyInfo(spkiBytes: ByteArray): HybridPublicKey {
-            val spki = ASN1.decode(spkiBytes.wrapAsByteStringUnsafe()) as ASN1Sequence
+        fun fromSubjectPublicKeyInfo(spkiBytes: ByteString): HybridPublicKey {
+            val spki = ASN1.decode(spkiBytes) as ASN1Sequence
             val algId = spki.elements[0] as ASN1Sequence
             val oid = (algId.elements[0] as ASN1ObjectIdentifier).oid
             val spec = HybridSigning.specForOid(oid)
@@ -198,7 +200,7 @@ class HybridPublicKey(
                     .replace("-----END PUBLIC KEY-----", "")
                     .trim()
             )
-            return fromSubjectPublicKeyInfo(encoded)
+            return fromSubjectPublicKeyInfo(encoded.wrapAsByteStringUnsafe())
         }
 
         /**
@@ -246,7 +248,7 @@ class HybridPublicKey(
             require(algorithm.isHybridSigning) { "Not a composite signature algorithm: $algStr" }
             val pubBase64 = jwk["pub"]?.jsonPrimitive?.content
                 ?: throw IllegalArgumentException("Missing pub in JWK")
-            return HybridPublicKey(algorithm, ByteString(pubBase64.fromBase64Url()))
+            return HybridPublicKey(algorithm, pubBase64.fromBase64Url())
         }
 
         /**

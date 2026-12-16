@@ -42,6 +42,7 @@ import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.document.DocumentStore
 import org.multipaz.securearea.SecureAreaRepository
 import org.multipaz.storage.ephemeral.EphemeralStorage
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.util.DEFAULT_MAX_JSON_DEPTH
 import org.multipaz.util.fromBase64Url
@@ -2920,7 +2921,7 @@ class SdJwtTest {
             ).jsonObject,
         )
 
-        val nonce = Random.nextBytes(16).toHex()
+        val nonce = ByteString(Random.nextBytes(16)).toHex()
         val creationTime =
             Instant.fromEpochSeconds(Clock.System.now().toEpochMilliseconds() / 1000L)
         val sdJwtKb = sdJwt
@@ -2947,8 +2948,8 @@ class SdJwtTest {
                     "jwk": {
                       "crv": "P-256",
                       "kty": "EC",
-                      "x": "${(kbKey.publicKey as EcPublicKeyDoubleCoordinate).x.toByteArray().toBase64Url()}",
-                      "y": "${(kbKey.publicKey as EcPublicKeyDoubleCoordinate).y.toByteArray().toBase64Url()}"
+                      "x": "${(kbKey.publicKey as EcPublicKeyDoubleCoordinate).x.toBase64Url()}",
+                      "y": "${(kbKey.publicKey as EcPublicKeyDoubleCoordinate).y.toBase64Url()}"
                     }
                   },
                   "given_name": "Erika",
@@ -3016,7 +3017,7 @@ class SdJwtTest {
         assertEquals(kbKey.publicKey, sdJwt.kbKey)
         assertTrue(sdJwt.kbKey is RsaPublicKey)
 
-        val nonce = Random.nextBytes(16).toHex()
+        val nonce = ByteString(Random.nextBytes(16)).toHex()
         val creationTime =
             Instant.fromEpochSeconds(Clock.System.now().toEpochMilliseconds() / 1000L)
         val sdJwtKb = sdJwt
@@ -3041,9 +3042,9 @@ class SdJwtTest {
                   "iss": "https://pid-issuer.bund.de.example",
                   "cnf": {
                     "jwk": {
-                      "e": "${kbKey.publicKey.publicExponent.toByteArray().toBase64Url()}",
+                      "e": "${kbKey.publicKey.publicExponent.toBase64Url()}",
                       "kty": "RSA",
-                      "n": "${kbKey.publicKey.modulus.toByteArray().toBase64Url()}"
+                      "n": "${kbKey.publicKey.modulus.toBase64Url()}"
                     }
                   },
                   "given_name": "Erika",
@@ -3110,7 +3111,7 @@ class SdJwtTest {
     fun testRejectUnreferencedAndDuplicateDisclosures() = runTest {
         val sdJwt = SdJwt.fromCompactSerialization(sdJwtRfcSection51SdJwtCompactSerialization)
         val extraDisclosure = """["2GLC42sKQveCfGfryNRN9w","extra_claim","tampered"]"""
-            .encodeToByteArray()
+            .encodeToByteString()
             .toBase64Url()
         val withUnreferenced = sdJwt.compactSerialization + extraDisclosure + "~"
         assertFailsWith<IllegalArgumentException> {
@@ -3129,7 +3130,7 @@ class SdJwtTest {
         val issuerPrivKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val issuerKey = AsymmetricKey.anonymous(issuerPrivKey, Algorithm.ESP256)
         suspend fun digestOf(disc: String): String =
-            Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+            Crypto.digest(Algorithm.SHA256, disc.encodeToByteString()).toBase64Url()
         suspend fun signRawSdJwt(payload: JsonObject, disclosures: List<String>): SdJwt {
             val jws = buildJwt(
                 type = "dc+sd-jwt",
@@ -3144,8 +3145,8 @@ class SdJwtTest {
         }
 
         // 1. Two disclosures with the same claim name in the same _sd array must fail
-        val disc1 = """["salt_one_1234567890","given_name","Alice"]""".encodeToByteArray().toBase64Url()
-        val disc2 = """["salt_two_1234567890","given_name","Mallory"]""".encodeToByteArray().toBase64Url()
+        val disc1 = """["salt_one_1234567890","given_name","Alice"]""".encodeToByteString().toBase64Url()
+        val disc2 = """["salt_two_1234567890","given_name","Mallory"]""".encodeToByteString().toBase64Url()
         val disc1Digest = digestOf(disc1)
         val disc2Digest = digestOf(disc2)
         val collidingClaimsSdJwt = signRawSdJwt(
@@ -3179,7 +3180,7 @@ class SdJwtTest {
         }
 
         // 3. 2-element array disclosure referenced inside an object _sd array must fail
-        val arrDisc = """["salt_arr_1234567890","US"]""".encodeToByteArray().toBase64Url()
+        val arrDisc = """["salt_arr_1234567890","US"]""".encodeToByteString().toBase64Url()
         val arrDiscDigest = digestOf(arrDisc)
         val arrDiscInObject = signRawSdJwt(
             payload = buildJsonObject {
@@ -3213,7 +3214,7 @@ class SdJwtTest {
         }
 
         // 5. Selectively disclosed cnf/exp/iss must fail (RFC 9901 Section 9.7)
-        val cnfDisc = """["salt_cnf_1234567890","cnf",{"jwk":{}}]""".encodeToByteArray().toBase64Url()
+        val cnfDisc = """["salt_cnf_1234567890","cnf",{"jwk":{}}]""".encodeToByteString().toBase64Url()
         val cnfDiscDigest = digestOf(cnfDisc)
         val sdCnfSdJwt = signRawSdJwt(
             payload = buildJsonObject {
@@ -3244,7 +3245,7 @@ class SdJwtTest {
         )
         val sdHash = Crypto.digest(
             Algorithm.SHA256,
-            sdJwt.compactSerialization.encodeToByteArray()
+            sdJwt.compactSerialization.encodeToByteString()
         ).toBase64Url()
         val wrongTypKbJwt = buildJwt(
             type = "JWT",
@@ -3277,11 +3278,11 @@ class SdJwtTest {
         val audience = "https://verifier.example"
 
         val disclosure = """["salt_crit_1234567890","given_name","Erika"]"""
-            .encodeToByteArray()
+            .encodeToByteString()
             .toBase64Url()
         val disclosureDigest = Crypto.digest(
             Algorithm.SHA256,
-            disclosure.encodeToByteArray()
+            disclosure.encodeToByteString()
         ).toBase64Url()
 
         suspend fun buildIssuerSdJwt(includeCrit: Boolean): SdJwt {
@@ -3307,7 +3308,7 @@ class SdJwtTest {
         suspend fun buildKbPresentation(sdJwt: SdJwt, includeCritInKb: Boolean): SdJwtKb {
             val sdHash = Crypto.digest(
                 Algorithm.SHA256,
-                sdJwt.compactSerialization.encodeToByteArray()
+                sdJwt.compactSerialization.encodeToByteString()
             ).toBase64Url()
             val kbJwt = buildJwt(
                 type = "kb+jwt",
@@ -3373,14 +3374,14 @@ class SdJwtTest {
         headerJson: String,
         bodyJson: String,
     ): String {
-        val headerB64 = headerJson.encodeToByteArray().toBase64Url()
-        val bodyB64 = bodyJson.encodeToByteArray().toBase64Url()
+        val headerB64 = headerJson.encodeToByteString().toBase64Url()
+        val bodyB64 = bodyJson.encodeToByteString().toBase64Url()
         val sig = Crypto.sign(
             key = privKey,
             signatureAlgorithm = Algorithm.ES256,
-            message = "$headerB64.$bodyB64".encodeToByteArray(),
+            message = "$headerB64.$bodyB64".encodeToByteString(),
         )
-        return "$headerB64.$bodyB64.${sig.toCoseEncoded().toByteArray().toBase64Url()}"
+        return "$headerB64.$bodyB64.${sig.toCoseEncoded().toBase64Url()}"
     }
 
     private fun nestedObjectJsonString(depth: Int, leaf: String = "\"ok\""): String {
@@ -3409,33 +3410,33 @@ class SdJwtTest {
     }
 
     private suspend fun buildChainedObjectDisclosures(chainLength: Int): Pair<List<String>, String> {
-        val leafSalt = Crypto.secureRandom.nextBytes(16).toBase64Url()
-        val leafDisc = """["$leafSalt","leaf","ok"]""".encodeToByteArray().toBase64Url()
+        val leafSalt = ByteString(Crypto.secureRandom.nextBytes(16)).toBase64Url()
+        val leafDisc = """["$leafSalt","leaf","ok"]""".encodeToByteString().toBase64Url()
         val disclosures = mutableListOf(leafDisc)
-        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteArray()).toBase64Url()
+        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteString()).toBase64Url()
         for (i in 1 until chainLength) {
-            val salt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+            val salt = ByteString(Crypto.secureRandom.nextBytes(16)).toBase64Url()
             val disc = """["$salt","k$i",{"_sd":["$prevDigest"]}]"""
-                .encodeToByteArray()
+                .encodeToByteString()
                 .toBase64Url()
             disclosures.add(disc)
-            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteString()).toBase64Url()
         }
         return Pair(disclosures, prevDigest)
     }
 
     private suspend fun buildChainedArrayDisclosures(chainLength: Int): Pair<List<String>, String> {
-        val leafSalt = Crypto.secureRandom.nextBytes(16).toBase64Url()
-        val leafDisc = """["$leafSalt","ok"]""".encodeToByteArray().toBase64Url()
+        val leafSalt = ByteString(Crypto.secureRandom.nextBytes(16)).toBase64Url()
+        val leafDisc = """["$leafSalt","ok"]""".encodeToByteString().toBase64Url()
         val disclosures = mutableListOf(leafDisc)
-        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteArray()).toBase64Url()
+        var prevDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteString()).toBase64Url()
         for (i in 1 until chainLength) {
-            val salt = Crypto.secureRandom.nextBytes(16).toBase64Url()
+            val salt = ByteString(Crypto.secureRandom.nextBytes(16)).toBase64Url()
             val disc = """["$salt",[{"...":"$prevDigest"}]]"""
-                .encodeToByteArray()
+                .encodeToByteString()
                 .toBase64Url()
             disclosures.add(disc)
-            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+            prevDigest = Crypto.digest(Algorithm.SHA256, disc.encodeToByteString()).toBase64Url()
         }
         return Pair(disclosures, prevDigest)
     }
@@ -3584,9 +3585,9 @@ class SdJwtTest {
 
                 // Deep disclosure value
                 val deepDisc = """["salt_deep_1234567890","claim",$deepExpr]"""
-                    .encodeToByteArray()
+                    .encodeToByteString()
                     .toBase64Url()
-                val deepDiscDigest = Crypto.digest(Algorithm.SHA256, deepDisc.encodeToByteArray()).toBase64Url()
+                val deepDiscDigest = Crypto.digest(Algorithm.SHA256, deepDisc.encodeToByteString()).toBase64Url()
                 val sdJwtWithDeepDisc = SdJwt.fromCompactSerialization(
                     signRawEs256Jws(
                         issuerPrivKey,
@@ -3615,7 +3616,7 @@ class SdJwtTest {
                 )
                 val sdHash = Crypto.digest(
                     Algorithm.SHA256,
-                    baseSdJwt.compactSerialization.encodeToByteArray(),
+                    baseSdJwt.compactSerialization.encodeToByteString(),
                 ).toBase64Url()
                 val deepKbHeaderJws = signRawEs256Jws(
                     holderPrivKey,
@@ -3727,7 +3728,7 @@ class SdJwtTest {
         )
         val rootSdHash = Crypto.digest(
             Algorithm.SHA256,
-            rootDelegable.compactSerialization.encodeToByteArray(),
+            rootDelegable.compactSerialization.encodeToByteString(),
         ).toBase64Url()
         val deepHopJws = signRawEs256Jws(
             holderPrivKey,
@@ -3793,11 +3794,11 @@ class SdJwtTest {
 
         val senderEph = Crypto.createEcPrivateKey(EcCurve.P256)
         val deepJweHeaderB64 = """{"alg":"ECDH-ES","enc":"A128GCM","epk":${senderEph.publicKey.toJwk()},"d":$deepArr200}"""
-            .encodeToByteArray()
+            .encodeToByteString()
             .toBase64Url()
-        val fakeIv = ByteArray(12).toBase64Url()
-        val fakeCt = byteArrayOf(1).toBase64Url()
-        val fakeTag = ByteArray(16).toBase64Url()
+        val fakeIv = ByteString(ByteArray(12)).toBase64Url()
+        val fakeCt = ByteString(1).toBase64Url()
+        val fakeTag = ByteString(ByteArray(16)).toBase64Url()
         val recipientAnon = AsymmetricKey.anonymous(
             privateKey = holderPrivKey,
             algorithm = holderPrivKey.curve.defaultKeyAgreementAlgorithm,
@@ -4325,21 +4326,21 @@ class SdJwtTest {
             put("_sd_alg", "sha-256")
         }
         val manyDisclosures = (0..SdJwt.MAX_DISCLOSURES).joinToString("~") { idx ->
-            "[\"salt$idx\",\"k$idx\",\"v$idx\"]".encodeToByteArray().toBase64Url()
+            "[\"salt$idx\",\"k$idx\",\"v$idx\"]".encodeToByteString().toBase64Url()
         }
         assertFailsWith<IllegalArgumentException> {
             SdJwt.fromCompactSerialization("$baseJwt~$manyDisclosures~")
         }
 
         // 2. Repeated array disclosure references form a branching DAG of depth 30 (2^30 paths if unguarded)
-        val leafDisc = "[\"leaf\",\"terminal\"]".encodeToByteArray().toBase64Url()
-        var childDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteArray()).toBase64Url()
+        val leafDisc = "[\"leaf\",\"terminal\"]".encodeToByteString().toBase64Url()
+        var childDigest = Crypto.digest(Algorithm.SHA256, leafDisc.encodeToByteString()).toBase64Url()
         val dagDisclosures = mutableListOf(leafDisc)
         for (level in 1..30) {
             val discStr = """["salt$level",[{"...":"$childDigest"},{"...":"$childDigest"}]]"""
-                .encodeToByteArray().toBase64Url()
+                .encodeToByteString().toBase64Url()
             dagDisclosures.add(discStr)
-            childDigest = Crypto.digest(Algorithm.SHA256, discStr.encodeToByteArray()).toBase64Url()
+            childDigest = Crypto.digest(Algorithm.SHA256, discStr.encodeToByteString()).toBase64Url()
         }
         val dagJws = buildJwt(
             type = "dc+sd-jwt",
@@ -4544,7 +4545,7 @@ class SdJwtTest {
         // 4. Raw SD-JWTs with top-level disclosed vct/vct#integrity/status or _sd inside status/cnf fail
         // verify(), parseUnverifiedClaims(), and SdJwtKb.verify()
         suspend fun digestOf(disc: String): String =
-            Crypto.digest(Algorithm.SHA256, disc.encodeToByteArray()).toBase64Url()
+            Crypto.digest(Algorithm.SHA256, disc.encodeToByteString()).toBase64Url()
         suspend fun rawSdJwt(payload: JsonObject, disclosures: List<String>): SdJwt {
             val jws = buildJwt(
                 type = "dc+sd-jwt",
@@ -4565,7 +4566,7 @@ class SdJwtTest {
             """["s_sts_1","status",{"status_list":{"idx":1,"uri":"https://ex.invalid"}}]""",
         )
         for (rawDisc in forbiddenDisclosures) {
-            val encodedDisc = rawDisc.encodeToByteArray().toBase64Url()
+            val encodedDisc = rawDisc.encodeToByteString().toBase64Url()
             val dig = digestOf(encodedDisc)
             val sdJwt = rawSdJwt(
                 payload = buildJsonObject {
@@ -4597,7 +4598,7 @@ class SdJwtTest {
         }
 
         // Nested _sd inside top-level status / cnf
-        val nestedDisc = """["s_nest_1","idx",99]""".encodeToByteArray().toBase64Url()
+        val nestedDisc = """["s_nest_1","idx",99]""".encodeToByteString().toBase64Url()
         val nestedDig = digestOf(nestedDisc)
         val nestedStatusSdJwt = rawSdJwt(
             payload = buildJsonObject {

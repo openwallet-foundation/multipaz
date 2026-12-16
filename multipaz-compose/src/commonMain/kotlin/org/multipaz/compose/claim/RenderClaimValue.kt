@@ -52,7 +52,7 @@ fun RenderClaimValue(
             val img = try {
                 val bytes = when (claim) {
                     is MdocClaim -> claim.value.asBstr.toByteArray()
-                    is JsonClaim -> claim.value.jsonPrimitive.content.fromBase64Url()
+                    is JsonClaim -> claim.value.jsonPrimitive.content.fromBase64Url().toByteArray()
                 }
                 decodeImage(bytes)
             } catch (err: Exception) {

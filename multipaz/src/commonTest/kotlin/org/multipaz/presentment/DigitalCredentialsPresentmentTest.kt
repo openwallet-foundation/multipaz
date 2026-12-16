@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -513,7 +514,7 @@ class DigitalCredentialsPresentmentTest {
             domainsKeyBoundSdJwt = listOf("sdjwt"),
         )
 
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
 
         val readerAuthKey = if (signRequest) {
             val key: PrivateKey = if (signRequestWithRsa) {
@@ -598,7 +599,7 @@ class DigitalCredentialsPresentmentTest {
                 jweCompactSerialization.split('.')[0].fromBase64Url().decodeToString()
             )
             assertEquals(
-                encryptionKey.publicKey.toJwkThumbprint(Algorithm.SHA256).toByteArray().toBase64Url(),
+                encryptionKey.publicKey.toJwkThumbprint(Algorithm.SHA256).toBase64Url(),
                 protectedHeader["kid"]!!.jsonPrimitive.content
             )
 
@@ -666,18 +667,18 @@ class DigitalCredentialsPresentmentTest {
                 }
             }
         )
-        Logger.iCbor(TAG, "handoverInfo", handoverInfo.toByteArray())
-        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo.toByteArray())
+        Logger.iCbor(TAG, "handoverInfo", handoverInfo)
+        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
         val sessionTranscript = buildCborArray {
             add(Simple.NULL) // DeviceEngagementBytes
             add(Simple.NULL) // EReaderKeyBytes
             addCborArray {
                 add("OpenID4VPDCAPIHandover")
-                add(ByteString(handoverInfoDigest))
+                add(handoverInfoDigest)
             }
         }
 
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
         deviceResponse.verifySingleDoc(
             sessionTranscript = sessionTranscript,
             transactionData = if (transactionData.isEmpty()) {
@@ -685,7 +686,7 @@ class DigitalCredentialsPresentmentTest {
             } else {
                 documentStoreTestHarness.documentTypeRepository.parseJsonTransactions(
                     base64UrlEncodedJson = transactionData.map {
-                        it.encodeToByteArray().toBase64Url()
+                        it.encodeToByteString().toBase64Url()
                     }
                 ).values.first()
             }
@@ -734,7 +735,7 @@ class DigitalCredentialsPresentmentTest {
             } else {
                 documentStoreTestHarness.documentTypeRepository.parseJsonTransactions(
                     base64UrlEncodedJson = transactionData.map {
-                        it.encodeToByteArray().toBase64Url()
+                        it.encodeToByteString().toBase64Url()
                     }
                 ).values.first()
             }
@@ -1311,7 +1312,7 @@ class DigitalCredentialsPresentmentTest {
         checkCreationTime = { true },
         transactionData = documentStoreTestHarness.documentTypeRepository.parseJsonTransactions(
             base64UrlEncodedJson = response.jsonTransactionData.map {
-                it.encodeToByteArray().toBase64Url()
+                it.encodeToByteString().toBase64Url()
             }
         ).values.first(),
         allowOpenDelegation = allowOpenDelegation,
@@ -1627,7 +1628,7 @@ class DigitalCredentialsPresentmentTest {
         documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
         transactionData = documentStoreTestHarness.documentTypeRepository.parseJsonTransactions(
             base64UrlEncodedJson = response.jsonTransactionData.map {
-                it.encodeToByteArray().toBase64Url()
+                it.encodeToByteString().toBase64Url()
             }
         ).values.first(),
         expectedAudience = "origin:$ORIGIN",
@@ -1913,7 +1914,7 @@ class DigitalCredentialsPresentmentTest {
     )
 
     private suspend fun OtherDocument.delegatedSdJwt(): DelegatedSdJwt = DelegatedSdJwt.fromCompactSerialization(
-        data.toByteArray().zlibInflate().decodeToString()
+        data.zlibInflate().decodeToString()
     )
 
     private suspend fun IsoDelegationResponse.delegatedSdJwt(): DelegatedSdJwt =
@@ -2442,7 +2443,7 @@ class DigitalCredentialsPresentmentTest {
             zkSystemRepository = null,
             transactionDataMap = documentStoreTestHarness.documentTypeRepository.parseJsonTransactions(
                 base64UrlEncodedJson = response.jsonTransactionData.map {
-                    it.encodeToByteArray().toBase64Url()
+                    it.encodeToByteString().toBase64Url()
                 }
             ),
             queryData = QueryData.fromDcql(authRequest.dcqlQuery.toJson()).associateBy { it.id!! },
@@ -2938,7 +2939,7 @@ class DigitalCredentialsPresentmentTest {
         """.trimIndent()
         assertEquals(expectedResponseCdn, responseCdn.trim())
 
-        val decompressedData = otherDoc.data.toByteArray().zlibInflate()
+        val decompressedData = otherDoc.data.zlibInflate()
         val sdJwtKb = SdJwtKb.fromCompactSerialization(decompressedData.decodeToString())
         val prettyJson = Json { prettyPrint = true }
 
@@ -2998,7 +2999,7 @@ class DigitalCredentialsPresentmentTest {
             tagNumber = Tagged.ENCODED_CBOR,
             taggedItem = Bstr(Cbor.encode(sessionTranscript))
         )
-        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes).toByteArray()).toBase64Url()
+        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
 
         // Pretty-printed processed SD-JWT payload (JSON)
         val processedJwt = sdJwtKb.verify(
@@ -3155,7 +3156,7 @@ class DigitalCredentialsPresentmentTest {
         val kbJwtJson = prettyJson.encodeToString(sdJwtKb.jwtBody)
         val sdHash = sdJwtKb.jwtBody["sd_hash"]!!.jsonPrimitive.content
         val iat = sdJwtKb.jwtBody["iat"]!!.jsonPrimitive.content
-        val expectedHash = transactionData.first().computeHash(Algorithm.SHA256).toByteArray().toBase64Url()
+        val expectedHash = transactionData.first().computeHash(Algorithm.SHA256).toBase64Url()
         val expectedKbJwtJson = """
             {
                 "iat": $iat,
@@ -3285,7 +3286,7 @@ class DigitalCredentialsPresentmentTest {
         // 3. Verifier processes response
         val vpTokens = response.response["vp_token"]!!.jsonObject
         val encodedDeviceResponse = vpTokens["payment_credential"]!!.jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
 
         val handoverInfo = Cbor.encode(
             buildCborArray {
@@ -3294,13 +3295,13 @@ class DigitalCredentialsPresentmentTest {
                 add(Simple.NULL)
             }
         )
-        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo.toByteArray())
+        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
             addCborArray {
                 add("OpenID4VPDCAPIHandover")
-                add(ByteString(handoverInfoDigest))
+                add(handoverInfoDigest)
             }
         }
 
@@ -3405,7 +3406,7 @@ class DigitalCredentialsPresentmentTest {
                       "urn:eudi:sca:payment:1": {
                         "tipAmount": 24.65,
                         "transactionDataHashAlg": -16,
-                        "transactionDataHash": h'${expectedHash.toByteArray().toHex()}'
+                        "transactionDataHash": h'${expectedHash.toHex()}'
                       }
                     } >>)
                   }
@@ -3661,9 +3662,9 @@ class DigitalCredentialsPresentmentTest {
         // 3. Verifier processes and verifies responses
         val vpTokens = response.response["vp_token"]!!.jsonObject
         val encodedDeviceResponse1 = vpTokens["payment_credential_1"]!!.jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse1 = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse1)))
+        val deviceResponse1 = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse1))
         val encodedDeviceResponse2 = vpTokens["payment_credential_2"]!!.jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse2 = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse2)))
+        val deviceResponse2 = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse2))
 
         val handoverInfo = Cbor.encode(
             buildCborArray {
@@ -3672,13 +3673,13 @@ class DigitalCredentialsPresentmentTest {
                 add(Simple.NULL)
             }
         )
-        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo.toByteArray())
+        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
             addCborArray {
                 add("OpenID4VPDCAPIHandover")
-                add(ByteString(handoverInfoDigest))
+                add(handoverInfoDigest)
             }
         }
 
@@ -4085,15 +4086,15 @@ class DigitalCredentialsPresentmentTest {
                     }
                 )
             }
-        ).toByteArray().toBase64Url()
+        ).toBase64Url()
         val dcapiInfoDigest = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(buildCborArray { add(encryptionInfo); add(ORIGIN) }).toByteArray()
+            Cbor.encode(buildCborArray { add(encryptionInfo); add(ORIGIN) })
         )
         val annexCSessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            addCborArray { add("dcapi"); add(ByteString(dcapiInfoDigest)) }
+            addCborArray { add("dcapi"); add(dcapiInfoDigest) }
         }
         val annexCDeviceRequest = Cbor.encode(
             buildDeviceRequest(sessionTranscript = annexCSessionTranscript) {
@@ -4104,7 +4105,7 @@ class DigitalCredentialsPresentmentTest {
                     )
                 )
             }.toDataItem()
-        ).toByteArray().toBase64Url()
+        ).toBase64Url()
         val annexCRequestData = buildJsonObject {
             put("deviceRequest", annexCDeviceRequest)
             put("encryptionInfo", encryptionInfo)

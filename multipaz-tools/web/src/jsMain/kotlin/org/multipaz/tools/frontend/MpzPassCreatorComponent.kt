@@ -55,7 +55,6 @@ import org.multipaz.mpzpass.MpzPassIsoMdoc
 import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64
 import org.multipaz.util.toHex
 import org.multipaz.util.truncateToWholeSeconds
@@ -142,7 +141,7 @@ private fun buildCborDataItemFromElement(elem: EditableDataElement): DataItem {
             ld.toDataItemFullDate()
         }
         "cbor_hex" -> {
-            val bytes = cleanVal.replace(" ", "").fromHexByteString()
+            val bytes = cleanVal.replace(" ", "").fromHex()
             Cbor.decode(bytes)
         }
         "raw_file" -> {
@@ -296,7 +295,7 @@ internal suspend fun createMpzPassBytes(config: MpzPassCreationConfig): ByteArra
                 )
                 Cose.coseSign1Sign(
                     signingKey = dsCertifiedKey,
-                    message = taggedEncodedMso.toByteArray(),
+                    message = taggedEncodedMso,
                     includeMessageInPayload = true,
                     protectedHeaders = protectedHeaders,
                     unprotectedHeaders = unprotectedHeaders
@@ -377,7 +376,7 @@ internal suspend fun createMpzPassBytes(config: MpzPassCreationConfig): ByteArra
         // 5. Assemble and encode MpzPass
         val readerIdByteStrings = config.readerIdentifiersHex.mapNotNull { hex ->
             try {
-                ByteString(hex.fromHex())
+                hex.fromHex()
             } catch (_: Exception) {
                 null
             }
@@ -442,7 +441,7 @@ val MpzPassCreatorComponent = FC {
 
     // Card Art options: "auto" or "custom"
     var cardArtMode by useState("auto")
-    var customCardArtBytes by useState<ByteArray?>(null)
+    var customCardArtBytes by useState<ByteString?>(null)
     var customCardArtFileName by useState("")
 
     // Key & Certificate options: "auto" or "custom"
@@ -557,7 +556,7 @@ val MpzPassCreatorComponent = FC {
         populateSampleMdl()
     }
 
-    fun generateCanvasCardArt(title: String, subtitle: String): ByteArray {
+    fun generateCanvasCardArt(title: String, subtitle: String): ByteString {
         val canvas = document.createElement("canvas").unsafeCast<HTMLCanvasElement>()
         canvas.width = 600
         canvas.height = 380
@@ -620,13 +619,13 @@ val MpzPassCreatorComponent = FC {
             }
             "cbor_hex" -> {
                 try {
-                    Cbor.decode(cleanVal.fromHexByteString())
+                    Cbor.decode(cleanVal.fromHex())
                 } catch (e: Throwable) {
                     Tstr(cleanVal)
                 }
             }
             "raw_file" -> {
-                val bytes = elem.fileBytes ?: try { cleanVal.fromHexByteString() } catch (e: Throwable) { cleanVal.encodeToByteString() }
+                val bytes = elem.fileBytes ?: try { cleanVal.fromHex() } catch (e: Throwable) { cleanVal.encodeToByteString() }
                 Bstr(bytes)
             }
             else -> Tstr(cleanVal)
@@ -669,7 +668,7 @@ val MpzPassCreatorComponent = FC {
                         mdocKeyBound = mdocKeyBound,
                         deviceKeyAlgorithm = deviceKeyAlgorithm,
                         namespaces = namespaces,
-                        cardArtBytes = cardArtBytes?.let { ByteString(it) }
+                        cardArtBytes = cardArtBytes
                     )
                 )
                 createdPassBytes = passBytes
@@ -1165,7 +1164,7 @@ val MpzPassCreatorComponent = FC {
                                     val reader = FileReader()
                                     reader.asDynamic().onload = {
                                         val arrayBuffer = reader.result.unsafeCast<js.buffer.ArrayBuffer>()
-                                        customCardArtBytes = Int8Array(arrayBuffer).toByteArray()
+                                        customCardArtBytes = ByteString(Int8Array(arrayBuffer).toByteArray())
                                     }
                                     reader.readAsArrayBuffer(file)
                                 }

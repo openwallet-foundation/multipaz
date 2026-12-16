@@ -18,6 +18,7 @@ import kotlinx.io.IOException
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Hkdf
 import org.multipaz.crypto.SecretKey
@@ -28,6 +29,8 @@ import org.multipaz.util.appendByteArray
 import org.multipaz.util.appendUInt32
 import org.multipaz.util.getUInt32
 import org.multipaz.util.toHex
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -575,15 +578,15 @@ internal class BleCentralManagerImpl(
                         } else if (value != null && (value.isEmpty() || value.all { it == 0.toByte() })) {
                             Logger.w(
                                 TAG,
-                                "Peripheral returned unset Ident value (${value.toHex()}); continuing with warning"
+                                "Peripheral returned unset Ident value (${value.wrapAsByteStringUnsafe().toHex()}); continuing with warning"
                             )
                             addWarning(TransportWarning(TransportWarningCode.BLE_IDENT_NOT_SET))
                             continuation.resume(true)
                         } else {
                             continuation.resumeWithException(
                                 IllegalStateException(
-                                    "onCharacteristicRead: Expected ${expectedIdentValue?.toHex()} " +
-                                            "for ident, got ${value?.toHex()} instead"
+                                    "onCharacteristicRead: Expected ${expectedIdentValue?.wrapAsByteStringUnsafe()?.toHex()} " +
+                                            "for ident, got ${value?.wrapAsByteStringUnsafe()?.toHex()} instead"
                                 )
                             )
                         }
@@ -1265,8 +1268,8 @@ internal class BleCentralManagerImpl(
 internal class BleReconnectRequiredException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 internal suspend fun deriveBleIdent(eSenderKeyBytes: ByteString): ByteArray {
-    val info = "BLEIdent".encodeToByteArray()
-    return SecretKey(eSenderKeyBytes.toByteArray()).use {
+    val info = "BLEIdent".encodeToByteString()
+    return eSenderKeyBytes.withUnsafeByteArray { SecretKey(it) }.use {
         Hkdf.deriveKey(Algorithm.HMAC_SHA256, it, null, info, 16).use { key -> key.encoded }
     }
 }

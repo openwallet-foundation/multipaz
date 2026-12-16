@@ -48,7 +48,7 @@ import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.trustmanagement.TrustMetadata
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
 import org.multipaz.utopia.knowntypes.DigitalPaymentCredential
 import org.multipaz.utopia.knowntypes.DigitalPaymentCredentialSdJwt
@@ -416,7 +416,7 @@ class ConsentClassifierTest {
         val paymentAndAgeQuery = DcqlQuery.fromJson(Json.parseToJsonElement(paymentAndAgeReq.dcqlString).jsonObject)
         val paymentTxJson = PaymentTransaction.parseJson(
             PaymentTransaction.sampleData.getSerializedJson(listOf("payment"))
-                .encodeToByteArray().toBase64Url().encodeToByteString()
+                .encodeToByteString().toBase64Url().encodeToByteString()
         )
         val paymentAndAgeData = paymentAndAgeQuery.execute(
             presentmentSource = harness.presentmentSource,
@@ -1123,10 +1123,10 @@ class ConsentClassifierTest {
             7ad42648a62550efed16bb6c0e50071601ffa100189b
         """.trimIndent().replace("\n", "")
         val deviceRequest = DeviceRequest.fromDataItem(
-            Cbor.decode(requestHex.fromHexByteString())
+            Cbor.decode(requestHex.fromHex())
         )
         deviceRequest.verifyReaderAuthentication(
-            sessionTranscript = Cbor.decode(sessionTranscriptHex.fromHexByteString()),
+            sessionTranscript = Cbor.decode(sessionTranscriptHex.fromHex()),
             atTime = Instant.parse("2026-11-10T00:00:00Z"),
         )
         val presentmentData = deviceRequest.execute(presentmentSource = harness.presentmentSource)

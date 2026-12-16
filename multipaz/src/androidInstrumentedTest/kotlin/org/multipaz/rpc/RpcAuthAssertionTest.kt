@@ -4,7 +4,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import org.junit.Before
 import org.multipaz.context.initializeApplication
@@ -75,7 +74,7 @@ class RpcAuthAssertionTest {
         val clientTable = environment.storage.getTable(RpcAuthInspectorAssertion.rpcClientTableSpec)
         clientTable.insert(
             key = "clientId",
-            data = ByteString(deviceAttestation.deviceAttestation.toCbor())
+            data = deviceAttestation.deviceAttestation.toCbor()
         )
         return if (authClientId != null) {
             val rpcAuth = RpcAuthIssuerAssertion(authClientId, secureArea, deviceAttestationId)

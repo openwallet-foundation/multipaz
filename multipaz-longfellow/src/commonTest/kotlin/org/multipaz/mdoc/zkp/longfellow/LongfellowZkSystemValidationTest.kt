@@ -442,7 +442,7 @@ class LongfellowZkSystemValidationTest {
             val taggedMso = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso.toDataItem()))))
             val issuerAuth = Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso.toByteArray(),
+                message = taggedMso,
                 includeMessageInPayload = true,
                 protectedHeaders = issuerProtectedHeaders,
                 unprotectedHeaders = mapOf(

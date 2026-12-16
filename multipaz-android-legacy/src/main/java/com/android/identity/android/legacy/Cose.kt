@@ -237,7 +237,7 @@ object Cose {
             }
         )
         val toBeSigned = coseBuildToBeSigned(encodedProtectedHeaders, message)
-        val signature = signingKey.sign(toBeSigned)
+        val signature = signingKey.sign(ByteString(toBeSigned))
 
         return CoseSign1(
             protectedHeaders = adjustedProtectedHeaders.toMap(),
@@ -306,7 +306,7 @@ object Cose {
             }
         )
         val toBeSigned = coseBuildToBeSigned(encodedProtectedHeaders, message)
-        val signature = secureArea.sign(alias, toBeSigned, unlockReason)
+        val signature = secureArea.sign(alias, ByteString(toBeSigned), unlockReason)
 
         return CoseSign1(
             protectedHeaders = adjustedProtectedHeaders.toMap(),

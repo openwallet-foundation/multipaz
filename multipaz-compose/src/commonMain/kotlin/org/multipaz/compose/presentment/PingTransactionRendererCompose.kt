@@ -94,7 +94,7 @@ private fun PingSummary(context: TransactionDataContext) {
                     Text(
                         text = stringResource(
                             Res.string.credential_presentment_ping_tx_blob,
-                            it.toByteArray().toBase64Url()
+                            it.toBase64Url()
                         ),
                         style = MaterialTheme.typography.bodyMedium
                     )

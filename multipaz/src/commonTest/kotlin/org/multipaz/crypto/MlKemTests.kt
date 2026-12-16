@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.software.SoftwareSecureArea
@@ -47,19 +48,19 @@ class MlKemTests {
             assertEquals(expectedCiphertextSize, kemResult.ciphertext.size)
 
             // Decapsulate
-            val decapsulatedSecret = Crypto.kemDecapsulate(privKey, kemResult.ciphertext.toByteArray())
+            val decapsulatedSecret = Crypto.kemDecapsulate(privKey, kemResult.ciphertext)
             assertEquals(kemResult.sharedSecret, decapsulatedSecret)
 
             // Negative test 1: decapsulate with another private key (implicit rejection in ML-KEM)
             val otherPrivKey = Crypto.createMlKemPrivateKey(alg)
-            val otherDecapsulatedSecret = Crypto.kemDecapsulate(otherPrivKey, kemResult.ciphertext.toByteArray())
+            val otherDecapsulatedSecret = Crypto.kemDecapsulate(otherPrivKey, kemResult.ciphertext)
             assertNotEquals(kemResult.sharedSecret, otherDecapsulatedSecret)
 
             // Negative test 2: decapsulate tampered ciphertext (implicit rejection in ML-KEM)
             val tamperedCiphertext = kemResult.ciphertext.toByteArray().copyOf()
             tamperedCiphertext[tamperedCiphertext.size - 1] =
                 (tamperedCiphertext[tamperedCiphertext.size - 1].toInt() xor 0x01).toByte()
-            val tamperedDecapsulatedSecret = Crypto.kemDecapsulate(privKey, tamperedCiphertext)
+            val tamperedDecapsulatedSecret = Crypto.kemDecapsulate(privKey, ByteString(tamperedCiphertext))
             assertNotEquals(kemResult.sharedSecret, tamperedDecapsulatedSecret)
 
             kemResult.close()
@@ -212,7 +213,7 @@ class MlKemTests {
             val kemResult = Crypto.kemEncapsulate(keyInfo.publicKey as MlKemPublicKey)
             assertEquals(32, kemResult.sharedSecret.size)
 
-            val decapsulatedSecret = ks.kemDecapsulate(alias, kemResult.ciphertext.toByteArray())
+            val decapsulatedSecret = ks.kemDecapsulate(alias, kemResult.ciphertext)
             assertContentEquals(kemResult.sharedSecret.encoded, decapsulatedSecret.encoded)
             decapsulatedSecret.close()
             kemResult.close()

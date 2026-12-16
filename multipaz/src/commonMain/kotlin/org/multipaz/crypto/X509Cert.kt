@@ -139,7 +139,7 @@ data class X509Cert(
             }
             val keyMaterial = keyBitString.value
             if (algorithmOid == OID.RSA_ENCRYPTION.oid) {
-                return keyMaterial.withUnsafeByteArray { RsaPublicKey.fromPkcs1(it) }
+                return RsaPublicKey.fromPkcs1(keyMaterial)
             }
             when (algorithmOid) {
                 OID.ML_DSA_44.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_44, keyMaterial)
@@ -355,9 +355,7 @@ data class X509Cert(
      */
     suspend fun toCoseX5t(): DataItem = buildCborArray {
         add(Algorithm.SHA256.coseAlgorithmIdentifier!!)
-        encoded.withUnsafeByteArray {
-            add(Crypto.digest(Algorithm.SHA256, it).wrapAsByteStringUnsafe())
-        }
+        add(Crypto.digest(Algorithm.SHA256, encoded))
     }
 
     /**
@@ -386,11 +384,8 @@ data class X509Cert(
         }
         val hashValue = (items[1] as? Bstr)?.value
             ?: throw IllegalArgumentException("COSE x5t hashValue must be a byte string")
-        val matches = encoded.withUnsafeByteArray { encBytes ->
-            val expectedHash = Crypto.digest(Algorithm.SHA256, encBytes)
-            hashValue.withUnsafeByteArray { it.contentEquals(expectedHash) }
-        }
-        if (!matches) {
+        val expectedHash = Crypto.digest(Algorithm.SHA256, encoded)
+        if (hashValue != expectedHash) {
             throw IllegalArgumentException("COSE x5t hashValue does not match certificate")
         }
     }
@@ -570,7 +565,7 @@ data class X509Cert(
                                 ASN1Null()
                             )
                         ),
-                        publicKey.toPkcs1().wrapAsByteStringUnsafe()
+                        publicKey.toPkcs1()
                     )
                 }
                 is MlDsaPublicKey -> {
@@ -633,9 +628,7 @@ data class X509Cert(
 
             if (includeSubjectKeyIdentifierFlag) {
                 // https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.2
-                val ski = subjectPublicKey.withUnsafeByteArray {
-                    Crypto.digest(Algorithm.INSECURE_SHA1, it).wrapAsByteStringUnsafe()
-                }
+                val ski = Crypto.digest(Algorithm.INSECURE_SHA1, subjectPublicKey)
                 addExtension(
                     OID.X509_EXTENSION_SUBJECT_KEY_IDENTIFIER.oid,
                     false,
@@ -644,9 +637,7 @@ data class X509Cert(
             }
 
             if (includeAuthorityKeyIdentifierAsSubjectKeyIdentifierFlag) {
-                val aki = subjectPublicKey.withUnsafeByteArray {
-                    Crypto.digest(Algorithm.INSECURE_SHA1, it).wrapAsByteStringUnsafe()
-                }
+                val aki = Crypto.digest(Algorithm.INSECURE_SHA1, subjectPublicKey)
                 addExtension(
                     OID.X509_EXTENSION_AUTHORITY_KEY_IDENTIFIER.oid,
                     false,

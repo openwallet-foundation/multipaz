@@ -17,6 +17,7 @@ import io.ktor.http.parseUrlEncodedParameters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -395,7 +396,7 @@ class OpenID4VPClientMetadataTest {
         val harness = DocumentStoreTestHarness()
         val verifierId = createVerifierIdentity(harness)
         val encKey = Crypto.createEcPrivateKey(EcCurve.P256).publicKey
-        val expectedThumbprintKid = encKey.toJwkThumbprint(Algorithm.SHA256).toByteArray().toBase64Url()
+        val expectedThumbprintKid = encKey.toJwkThumbprint(Algorithm.SHA256).toBase64Url()
 
         // 1. mdoc-only DCQL emits only mso_mdoc
         val mdocReq = signedRequestClaims(
@@ -737,7 +738,7 @@ class OpenID4VPClientMetadataTest {
             recipientKey = AsymmetricKey.AnonymousExplicit(encP384Key),
         )
         val mdocB64 = decrypted["vp_token"]!!.jsonObject["mdl"]!!.jsonArray[0].jsonPrimitive.content
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(mdocB64.fromBase64Url())))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(mdocB64.fromBase64Url()))
         val expectedTranscript = VerificationUtil.vpSessionTranscript(
             encryptionPrivateKey = encP384Key,
             requestorId = CLIENT_ID,
@@ -1097,7 +1098,7 @@ class OpenID4VPClientMetadataTest {
             )
             val mdocB64 = resp.vpToken["vp_token"]!!.jsonObject.values.first()
                 .jsonArray[0].jsonPrimitive.content
-            val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(mdocB64.fromBase64Url())))
+            val dr = DeviceResponse.fromDataItem(Cbor.decode(mdocB64.fromBase64Url()))
             val transcript = VerificationUtil.vpSessionTranscript(
                 encryptionPrivateKey = null,
                 requestorId = ORIGIN,
@@ -1456,7 +1457,7 @@ class OpenID4VPClientMetadataTest {
             )
             val mdocB64 = resp.vpToken["vp_token"]!!.jsonObject.values.first()
                 .jsonArray[0].jsonPrimitive.content
-            val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(mdocB64.fromBase64Url())))
+            val dr = DeviceResponse.fromDataItem(Cbor.decode(mdocB64.fromBase64Url()))
             val transcript = VerificationUtil.vpSessionTranscript(
                 encryptionPrivateKey = null,
                 requestorId = ORIGIN,
@@ -1649,7 +1650,7 @@ class OpenID4VPClientMetadataTest {
 
         // 8. trusted_authorities AKI selects mdoc_mldsa44 on the same Document even with P-256 first in domains
         if (mlDsa44DsKey != null) {
-            val mlDsaAki = mlDsa44DsKey.certChain.certificates.first().authorityKeyIdentifier!!.toByteArray().toBase64Url()
+            val mlDsaAki = mlDsa44DsKey.certChain.certificates.first().authorityKeyIdentifier!!.toBase64Url()
             val akiMdlDcql = Json.parseToJsonElement(
                 """
                     {
@@ -1961,7 +1962,7 @@ class OpenID4VPClientMetadataTest {
 
         // Verifier negative JWE policy tests (VerificationUtil.decryptDcResponse AND VerificationSession)
         val nonce = ByteString(Random.nextBytes(16))
-        val nonceStr = nonce.toByteArray().toBase64Url()
+        val nonceStr = nonce.toBase64Url()
         val session = VerificationUtil.generateVerificationSessionForDcql(
             requestTypes = setOf(
                 VerificationSession.RequestType.DC_OPENID4VP,
@@ -2707,7 +2708,7 @@ class OpenID4VPClientMetadataTest {
         }
         val zkVpToken = buildJsonObject {
             putJsonArray("mdl") {
-                add(Cbor.encode(zkDeviceResponse.toDataItem()).toByteArray().toBase64Url())
+                add(Cbor.encode(zkDeviceResponse.toDataItem()).toBase64Url())
             }
         }
         val zkDcql = mdlDcql("mso_mdoc_zk")
@@ -3228,7 +3229,7 @@ class OpenID4VPClientMetadataTest {
         }
 
         val uriSessionNonce = ByteString(Random.nextBytes(16))
-        val uriSessionNonceStr = uriSessionNonce.toByteArray().toBase64Url()
+        val uriSessionNonceStr = uriSessionNonce.toBase64Url()
         val uriSession = VerificationUtil.generateVerificationSessionForDcql(
             requestTypes = setOf(VerificationSession.RequestType.OPENID4VP_URI_SCHEME),
             dcql = mdlDcql().toString(),

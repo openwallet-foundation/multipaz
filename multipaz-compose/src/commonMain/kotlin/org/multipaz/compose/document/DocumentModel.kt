@@ -317,12 +317,11 @@ class DocumentModel private constructor(
     private val cardArtCache = LruCache<ByteString, ImageBitmap>(5)
 
     private suspend fun Document.toDocumentInfo(): DocumentInfo {
-        cardArt?.let { it ->
-            val image = it.toByteArray()
-            val imageSha256 = ByteString(Crypto.digest(Algorithm.SHA256, image))
+        cardArt?.let { cardArtBytes ->
+            val imageSha256 = Crypto.digest(Algorithm.SHA256, cardArtBytes)
             var cardArt = cardArtCache.get(imageSha256)
             if (cardArt == null) {
-                cardArt = decodeImage(image)
+                cardArt = decodeImage(cardArtBytes.toByteArray())
                 cardArtCache.put(imageSha256, cardArt)
             }
             return DocumentInfo(

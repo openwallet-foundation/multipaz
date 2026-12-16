@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.mdoc.transport.BleCentralHal
 import org.multipaz.util.Logger
@@ -1345,7 +1346,7 @@ class BleCentralHalHci(
                         Logger.w(
                             TAG,
                             "Ignoring mismatched ATT response op=0x${opcode.toString(16)} while waiting " +
-                                "for reqOp=0x${expectedReqOp.toString(16)}: ${pdu.toHex()}"
+                                "for reqOp=0x${expectedReqOp.toString(16)}: ${ByteString(pdu).toHex()}"
                         )
                         null
                     }

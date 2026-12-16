@@ -21,8 +21,9 @@ import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
-import org.multipaz.util.fromBase64Url
+import org.multipaz.util.fromBase64UrlBytes
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -107,8 +108,8 @@ class MlDsaPrivateKey(
         return buildJsonObject {
             put("kty", "AKP")
             put("alg", algorithm.joseAlgorithmIdentifier!!)
-            put("pub", publicKey.encoded.toByteArray().toBase64Url())
-            put("priv", _encoded.toBase64Url())
+            put("pub", publicKey.encoded.toBase64Url())
+            put("priv", _encoded.toBase64UrlBytes())
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -291,7 +292,12 @@ class MlDsaPrivateKey(
             val pubKey = MlDsaPublicKey.fromJwk(jwk)
             val privBase64 = jwk["priv"]?.jsonPrimitive?.content
                 ?: throw IllegalArgumentException("Missing priv in JWK")
-            return MlDsaPrivateKey(pubKey.algorithm, ByteString(privBase64.fromBase64Url()), pubKey)
+            val privBytes = privBase64.fromBase64UrlBytes()
+            return try {
+                MlDsaPrivateKey(pubKey.algorithm, privBytes, pubKey)
+            } finally {
+                privBytes.secureZero()
+            }
         }
 
         /**

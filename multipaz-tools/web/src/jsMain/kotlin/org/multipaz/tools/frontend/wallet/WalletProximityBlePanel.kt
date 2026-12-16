@@ -99,7 +99,7 @@ internal fun createBleDeviceEngagementSession(
         addCapability(Capability.EXTENDED_REQUEST_SUPPORT, Simple.TRUE)
     }
     val deItem = engagement.toDataItem()
-    val qrUri = "${DeviceEngagement.QR_URI_PREFIX}${Cbor.encode(deItem).toByteArray().toBase64Url()}"
+    val qrUri = "${DeviceEngagement.QR_URI_PREFIX}${Cbor.encode(deItem).toBase64Url()}"
     return BleDeviceEngagementSession(
         serviceUuid = serviceUuid,
         eDeviceKey = eDeviceKey,
@@ -310,7 +310,7 @@ val WalletProximityBlePanel = FC<WalletProximityBlePanelProps> { props ->
         try {
             val payload = normalized.substring(ReaderEngagement.QR_URI_PREFIX.length).fromBase64Url()
             ReaderEngagement.fromDataItem(
-                dataItem = Cbor.decode(ByteString(payload)),
+                dataItem = Cbor.decode(payload),
                 engagementType = MdocEngagementType.READER_QR,
             )
         } catch (e: Exception) {

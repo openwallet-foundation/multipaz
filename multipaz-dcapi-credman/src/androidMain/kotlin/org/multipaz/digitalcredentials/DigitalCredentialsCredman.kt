@@ -131,11 +131,11 @@ private suspend fun updateCredmanUnlocked(
             "generated in ${(endTime - startTime).inWholeMilliseconds} ms")
 
     val matcher = loadMatcher(applicationContext)
-    val matcherSha256 = ByteString(Crypto.digest(Algorithm.SHA256, matcher))
+    val matcherSha256 = Crypto.digest(Algorithm.SHA256, ByteString(matcher))
     val lastMatcherSha256 = documentStore.getTags().get<ByteString>(CREDMAN_MATCHER_SHA256_KEY)
     val matcherNotChanged = lastMatcherSha256 != null && matcherSha256 == lastMatcherSha256
 
-    val credDbSha256 = ByteString(Crypto.digest(Algorithm.SHA256, credentialDatabaseCbor))
+    val credDbSha256 = Crypto.digest(Algorithm.SHA256, ByteString(credentialDatabaseCbor))
     val lastCredDbSha256 = documentStore.getTags().get<ByteString>(CREDMAN_DB_SHA256_KEY)
     val credDbNotChanged = lastCredDbSha256 != null && credDbSha256 == lastCredDbSha256
 
@@ -844,5 +844,5 @@ suspend fun DocumentStore.lookupForCredmanId(credManId: String): Document? {
  * @return the origin string of the form "android:apk-key-hash:<sha256_hash-of-apk-signing-cert>"
  */
 suspend fun getAppOrigin(appSigningInfo: ByteArray): String {
-    return "android:apk-key-hash:${Crypto.digest(Algorithm.SHA256, appSigningInfo).toBase64Url()}"
+    return "android:apk-key-hash:${Crypto.digest(Algorithm.SHA256, ByteString(appSigningInfo)).toBase64Url()}"
 }

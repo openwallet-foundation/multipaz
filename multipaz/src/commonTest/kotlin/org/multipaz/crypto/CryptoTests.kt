@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.multipaz.testUtilSetupCryptoProvider
@@ -12,7 +13,6 @@ import org.multipaz.util.fromHex
 import kotlin.experimental.xor
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
@@ -24,19 +24,19 @@ class CryptoTests {
     fun digests() = runTest {
         assertEquals(
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            Crypto.digest(Algorithm.SHA256, "".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA256, "".encodeToByteString()).toHex()
         )
         assertEquals(
             "a591a6d40bf420404a011733cfb7b190d62c65bf0bcda32b57b277d9ad9f146e",
-            Crypto.digest(Algorithm.SHA256, "Hello World".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA256, "Hello World".encodeToByteString()).toHex()
         )
         assertEquals(
             "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b",
-            Crypto.digest(Algorithm.SHA384, "".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA384, "".encodeToByteString()).toHex()
         )
         assertEquals(
             "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
-            Crypto.digest(Algorithm.SHA512, "".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA512, "".encodeToByteString()).toHex()
         )
         val b200Hex =
             "1374d53697f859ba1b7cdd3e9f0061c22384e546a70869ca2b8ced4eaf1071d2" +
@@ -49,15 +49,15 @@ class CryptoTests {
         val b200 = b200Hex.fromHex()
         assertEquals(
             "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a",
-            Crypto.digest(Algorithm.SHA3_256, "".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA3_256, "".encodeToByteString()).toHex()
         )
         assertEquals(
             "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532",
-            Crypto.digest(Algorithm.SHA3_256, "abc".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA3_256, "abc".encodeToByteString()).toHex()
         )
         assertEquals(
             "e167f68d6563d75bb25f3aa49c29ef612d41352dc00606de7cbd630bb2665f51",
-            Crypto.digest(Algorithm.SHA3_256, "Hello World".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA3_256, "Hello World".encodeToByteString()).toHex()
         )
         assertEquals(
             "cc2232b80618869478f737ce7a109b22edcdf7a8bdf86118eefa5e96f8ae79f5",
@@ -66,17 +66,17 @@ class CryptoTests {
         assertEquals(
             "0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2a" +
                 "c3713831264adb47fb6bd1e058d5f004",
-            Crypto.digest(Algorithm.SHA3_384, "".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA3_384, "".encodeToByteString()).toHex()
         )
         assertEquals(
             "ec01498288516fc926459f58e2c6ad8df9b473cb0fc08c2596da7cf0e49be4b2" +
                 "98d88cea927ac7f539f1edf228376d25",
-            Crypto.digest(Algorithm.SHA3_384, "abc".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA3_384, "abc".encodeToByteString()).toHex()
         )
         assertEquals(
             "a78ec2851e991638ce505d4a44efa606dd4056d3ab274ec6fdbac00cde164782" +
                 "63ef7213bad5a7db7044f58d637afdeb",
-            Crypto.digest(Algorithm.SHA3_384, "Hello World".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA3_384, "Hello World".encodeToByteString()).toHex()
         )
         assertEquals(
             "4262ec6971add00cdbdc882ac417b9e65890931d72d3517d7b457e82159b9f26" +
@@ -86,17 +86,17 @@ class CryptoTests {
         assertEquals(
             "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a6" +
                 "15b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26",
-            Crypto.digest(Algorithm.SHA3_512, "".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA3_512, "".encodeToByteString()).toHex()
         )
         assertEquals(
             "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e" +
                 "10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0",
-            Crypto.digest(Algorithm.SHA3_512, "abc".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA3_512, "abc".encodeToByteString()).toHex()
         )
         assertEquals(
             "3d58a719c6866b0214f96b0a67b37e51a91e233ce0be126a08f35fdf4c043c61" +
                 "26f40139bfbc338d44eb2a03de9f7bb8eff0ac260b3629811e389a5fbee8a894",
-            Crypto.digest(Algorithm.SHA3_512, "Hello World".encodeToByteArray()).toHex()
+            Crypto.digest(Algorithm.SHA3_512, "Hello World".encodeToByteString()).toHex()
         )
         assertEquals(
             "98f4a4b25f0326bf3c227968098678c5bef552a295541387436b881fb24f443b" +
@@ -118,7 +118,7 @@ class CryptoTests {
         // First item with L=32 and T=32
         assertEquals(
             "769f00d3e6a6cc1fb426a14a4f76c6462e6149726e0dee0ec0cf97a16605ac8b",
-            SecretKey("9779d9120642797f1747025d5b22b7ac607cab08e1758f2f3a46c8be1e25c53b8c6a8f58ffefa176".fromHex()).use { key ->
+            SecretKey("9779d9120642797f1747025d5b22b7ac607cab08e1758f2f3a46c8be1e25c53b8c6a8f58ffefa176".fromHex().toByteArray()).use { key ->
                 Crypto.mac(
                     Algorithm.HMAC_SHA256,
                     key,
@@ -130,7 +130,7 @@ class CryptoTests {
         // First item with L=48 and T=48
         assertEquals(
             "7cf5a06156ad3de5405a5d261de90275f9bb36de45667f84d08fbcb308ca8f53a419b07deab3b5f8ea231c5b036f8875",
-            SecretKey("5eab0dfa27311260d7bddcf77112b23d8b42eb7a5d72a5a318e1ba7e7927f0079dbb701317b87a3340e156dbcee28ec3a8d9".fromHex()).use { key ->
+            SecretKey("5eab0dfa27311260d7bddcf77112b23d8b42eb7a5d72a5a318e1ba7e7927f0079dbb701317b87a3340e156dbcee28ec3a8d9".fromHex().toByteArray()).use { key ->
                 Crypto.mac(
                     Algorithm.HMAC_SHA384,
                     key,
@@ -142,7 +142,7 @@ class CryptoTests {
         // First item with L=64 and T=64
         assertEquals(
             "33c511e9bc2307c62758df61125a980ee64cefebd90931cb91c13742d4714c06de4003faf3c41c06aefc638ad47b21906e6b104816b72de6269e045a1f4429d4",
-            SecretKey("57c2eb677b5093b9e829ea4babb50bde55d0ad59fec34a618973802b2ad9b78e26b2045dda784df3ff90ae0f2cc51ce39cf54867320ac6f3ba2c6f0d72360480c96614ae66581f266c35fb79fd28774afd113fa5187eff9206d7cbe90dd8bf67c844e202".fromHex()).use { key ->
+            SecretKey("57c2eb677b5093b9e829ea4babb50bde55d0ad59fec34a618973802b2ad9b78e26b2045dda784df3ff90ae0f2cc51ce39cf54867320ac6f3ba2c6f0d72360480c96614ae66581f266c35fb79fd28774afd113fa5187eff9206d7cbe90dd8bf67c844e202".fromHex().toByteArray()).use { key ->
                 Crypto.mac(
                     Algorithm.HMAC_SHA512,
                     key,
@@ -162,7 +162,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A128GCM)) {
             assertEquals(
                 "2ccda4a5415cb91e135c2a0f78c9b2fd" + "b36d1df9b9d5e596f83e8b7f52971cb3",
-                SecretKey("7fddb57453c241d03efbed3ac44e371c".fromHex()).use { key ->
+                SecretKey("7fddb57453c241d03efbed3ac44e371c".fromHex().toByteArray()).use { key ->
                     Crypto.encrypt(
                         algorithm = Algorithm.A128GCM,
                         key = key,
@@ -175,7 +175,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A192GCM)) {
             assertEquals(
                 "69482957e6be5c54882d00314e0259cf" + "191e9f29bef63a26860c1e020a21137e",
-                SecretKey("fbc0b4c56a714c83217b2d1bcadd2ed2e9efb0dcac6cc19f".fromHex()).use { key ->
+                SecretKey("fbc0b4c56a714c83217b2d1bcadd2ed2e9efb0dcac6cc19f".fromHex().toByteArray()).use { key ->
                     Crypto.encrypt(
                         algorithm = Algorithm.A192GCM,
                         key = key,
@@ -188,7 +188,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A256GCM)) {
             assertEquals(
                 "fa4362189661d163fcd6a56d8bf0405a" + "d636ac1bbedd5cc3ee727dc2ab4a9489",
-                SecretKey("31bdadd96698c204aa9ce1448ea94ae1fb4a9a0b3c9d773b51bb1822666b8f22".fromHex()).use { key ->
+                SecretKey("31bdadd96698c204aa9ce1448ea94ae1fb4a9a0b3c9d773b51bb1822666b8f22".fromHex().toByteArray()).use { key ->
                     Crypto.encrypt(
                         algorithm = Algorithm.A256GCM,
                         key = key,
@@ -209,7 +209,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A128GCM)) {
             assertEquals(
                 "93fe7d9e9bfd10348a5606e5cafa7354" + "0032a1dc85f1c9786925a2e71d8272dd",
-                SecretKey("c939cc13397c1d37de6ae0e1cb7c423c".fromHex()).use { key ->
+                SecretKey("c939cc13397c1d37de6ae0e1cb7c423c".fromHex().toByteArray()).use { key ->
                     Crypto.encrypt(
                         algorithm = Algorithm.A128GCM,
                         key = key,
@@ -223,7 +223,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A192GCM)) {
             assertEquals(
                 "a54b5da33fc1196a8ef31a5321bfcaeb" + "1c198086450ae1834dd6c2636796bce2",
-                SecretKey("6f44f52c2f62dae4e8684bd2bc7d16ee7c557330305a790d".fromHex()).use { key ->
+                SecretKey("6f44f52c2f62dae4e8684bd2bc7d16ee7c557330305a790d".fromHex().toByteArray()).use { key ->
                     Crypto.encrypt(
                         algorithm = Algorithm.A192GCM,
                         key = key,
@@ -237,7 +237,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A256GCM)) {
             assertEquals(
                 "8995ae2e6df3dbf96fac7b7137bae67f" + "eca5aa77d51d4a0a14d9c51e1da474ab",
-                SecretKey("92e11dcdaa866f5ce790fd24501f92509aacf4cb8b1339d50c9c1240935dd08b".fromHex()).use { key ->
+                SecretKey("92e11dcdaa866f5ce790fd24501f92509aacf4cb8b1339d50c9c1240935dd08b".fromHex().toByteArray()).use { key ->
                     Crypto.encrypt(
                         algorithm = Algorithm.A256GCM,
                         key = key,
@@ -259,7 +259,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A128GCM)) {
             assertEquals(
                 "28286a321293253c3e0aa2704a278032",
-                SecretKey("e98b72a9881a84ca6b76e0f43e68647a".fromHex()).use { key ->
+                SecretKey("e98b72a9881a84ca6b76e0f43e68647a".fromHex().toByteArray()).use { key ->
                     Crypto.decrypt(
                         algorithm = Algorithm.A128GCM,
                         key = key,
@@ -272,7 +272,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A192GCM)) {
             assertEquals(
                 "99ae6f479b3004354ff18cd86c0b6efb",
-                SecretKey("7a7c5b6a8a9ab5acae34a9f6e41f19a971f9c330023c0f0c".fromHex()).use { key ->
+                SecretKey("7a7c5b6a8a9ab5acae34a9f6e41f19a971f9c330023c0f0c".fromHex().toByteArray()).use { key ->
                     Crypto.decrypt(
                         algorithm = Algorithm.A192GCM,
                         key = key,
@@ -285,7 +285,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A256GCM)) {
             assertEquals(
                 "7789b41cb3ee548814ca0b388c10b343",
-                SecretKey("4c8ebfe1444ec1b2d503c6986659af2c94fafe945f72c1e8486a5acfedb8a0f8".fromHex()).use { key ->
+                SecretKey("4c8ebfe1444ec1b2d503c6986659af2c94fafe945f72c1e8486a5acfedb8a0f8".fromHex().toByteArray()).use { key ->
                     Crypto.decrypt(
                         algorithm = Algorithm.A256GCM,
                         key = key,
@@ -306,7 +306,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A128GCM)) {
             assertEquals(
                 "ecafe96c67a1646744f1c891f5e69427",
-                SecretKey("816e39070410cf2184904da03ea5075a".fromHex()).use { key ->
+                SecretKey("816e39070410cf2184904da03ea5075a".fromHex().toByteArray()).use { key ->
                     Crypto.decrypt(
                         algorithm = Algorithm.A128GCM,
                         key = key,
@@ -320,7 +320,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A192GCM)) {
             assertEquals(
                 "7e3a29d47de8668a74c249ed96f8f0d2a2d5e05359c116cbdcad74b8c5ddf72c503ee12824b4039b9bf8f2b6aea9b7105f351e",
-                SecretKey("497ac0078bdfa10c7db2d49f978b1ac0610bb40aa60b5b29".fromHex()).use { key ->
+                SecretKey("497ac0078bdfa10c7db2d49f978b1ac0610bb40aa60b5b29".fromHex().toByteArray()).use { key ->
                     Crypto.decrypt(
                         algorithm = Algorithm.A192GCM,
                         key = key,
@@ -334,7 +334,7 @@ class CryptoTests {
         if (Crypto.supportedEncryptionAlgorithms.contains(Algorithm.A256GCM)) {
             assertEquals(
                 "85fc3dfad9b5a8d3258e4fc44571bd3b",
-                SecretKey("54e352ea1d84bfe64a1011096111fbe7668ad2203d902a01458c3bbd85bfce14".fromHex()).use { key ->
+                SecretKey("54e352ea1d84bfe64a1011096111fbe7668ad2203d902a01458c3bbd85bfce14".fromHex().toByteArray()).use { key ->
                     Crypto.decrypt(
                         algorithm = Algorithm.A256GCM,
                         key = key,
@@ -349,25 +349,25 @@ class CryptoTests {
 
     @Test
     fun encryptDecrypt() = runTest {
-        SecretKey("00000000000000000000000000000000".fromHex()).use { key ->
+        SecretKey("00000000000000000000000000000000".fromHex().toByteArray()).use { key ->
             val nonce = "000000000000000000000000".fromHex()
-            val message = "Hello World".encodeToByteArray()
+            val message = "Hello World".encodeToByteString()
             val ciptherTextAndTag = Crypto.encrypt(Algorithm.A128GCM, key, nonce, message)
             val decryptedMessage = Crypto.decrypt(Algorithm.A128GCM, key, nonce, ciptherTextAndTag)
-            assertContentEquals(decryptedMessage, message)
+            assertEquals(message, decryptedMessage)
         }
     }
 
     @Test
     fun decryptionFailure() = runTest {
-        SecretKey("00000000000000000000000000000000".fromHex()).use { key ->
+        SecretKey("00000000000000000000000000000000".fromHex().toByteArray()).use { key ->
             val nonce = "000000000000000000000000".fromHex()
-            val message = "Hello World".encodeToByteArray()
-            val ciptherTextAndTag = Crypto.encrypt(Algorithm.A128GCM, key, nonce, message)
+            val message = "Hello World".encodeToByteString()
+            val ciptherTextAndTag = Crypto.encrypt(Algorithm.A128GCM, key, nonce, message).toByteArray()
             // Tamper with the cipher text to induce failure.
             ciptherTextAndTag[3] = ciptherTextAndTag[8].xor(0xff.toByte())
             assertFailsWith(IllegalStateException::class) {
-                Crypto.decrypt(Algorithm.A128GCM, key, nonce, ciptherTextAndTag)
+                Crypto.decrypt(Algorithm.A128GCM, key, nonce, ByteString(ciptherTextAndTag))
             }
         }
     }
@@ -410,13 +410,13 @@ class CryptoTests {
         val expectedJson = """
             {"crv":"P-256","kty":"EC","x":"$x","y":"$y"}
         """.trimIndent().trim()
-        val expectedSha256Thumbprint = Crypto.digest(Algorithm.SHA256, expectedJson.encodeToByteArray())
+        val expectedSha256Thumbprint = Crypto.digest(Algorithm.SHA256, expectedJson.encodeToByteString())
         val key = EcPublicKeyDoubleCoordinate(
             curve = EcCurve.P256,
-            x = ByteString(x.fromBase64Url()),
-            y = ByteString(y.fromBase64Url())
+            x = x.fromBase64Url(),
+            y = y.fromBase64Url()
         )
-        assertContentEquals(expectedSha256Thumbprint, key.toJwkThumbprint(Algorithm.SHA256).toByteArray())
+        assertEquals(expectedSha256Thumbprint, key.toJwkThumbprint(Algorithm.SHA256))
     }
 
     @Test
@@ -425,12 +425,12 @@ class CryptoTests {
         val expectedJson = """
             {"crv":"Ed25519","kty":"OKP","x":"$x"}
         """.trimIndent().trim()
-        val expectedSha256Thumbprint = Crypto.digest(Algorithm.SHA256, expectedJson.encodeToByteArray())
+        val expectedSha256Thumbprint = Crypto.digest(Algorithm.SHA256, expectedJson.encodeToByteString())
         val key = EcPublicKeyOkp(
             curve = EcCurve.ED25519,
-            x = ByteString(x.fromBase64Url()),
+            x = x.fromBase64Url(),
         )
-        assertContentEquals(expectedSha256Thumbprint, key.toJwkThumbprint(Algorithm.SHA256).toByteArray())
+        assertEquals(expectedSha256Thumbprint, key.toJwkThumbprint(Algorithm.SHA256))
     }
 
     suspend fun testPemEncodeDecode(curve: EcCurve) {
@@ -502,13 +502,13 @@ class CryptoTests {
             return@runTest
         }
         // RFC 8439 Section 2.8.2 Test Vector
-        val keyBytes = "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f".fromHex()
+        val keyBytes = "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f".fromHex().toByteArray()
         val nonce = "070000004041424344454647".fromHex()
         val aad = "50515253c0c1c2c3c4c5c6c7".fromHex()
         val plaintext = (
             "Ladies and Gentlemen of the class of '99: If I could offer you " +
                 "only one tip for the future, sunscreen would be it."
-            ).encodeToByteArray()
+            ).encodeToByteString()
         val expectedCiphertextAndTag = (
             "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d6" +
                 "3dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b36" +
@@ -519,36 +519,36 @@ class CryptoTests {
 
         SecretKey(keyBytes).use { key ->
             val ciphertext = Crypto.encrypt(Algorithm.CHACHA20_POLY1305, key, nonce, plaintext, aad)
-            assertContentEquals(expectedCiphertextAndTag, ciphertext)
+            assertEquals(expectedCiphertextAndTag, ciphertext)
             val decrypted = Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ciphertext, aad)
-            assertContentEquals(plaintext, decrypted)
+            assertEquals(plaintext, decrypted)
 
             // Round-trip without AAD and empty plaintext
             val ctNoAad = Crypto.encrypt(Algorithm.CHACHA20_POLY1305, key, nonce, plaintext, null)
-            assertContentEquals(plaintext, Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ctNoAad, null))
-            val ctEmpty = Crypto.encrypt(Algorithm.CHACHA20_POLY1305, key, nonce, byteArrayOf(), aad)
+            assertEquals(plaintext, Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ctNoAad, null))
+            val ctEmpty = Crypto.encrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ByteString(), aad)
             assertEquals(16, ctEmpty.size)
-            assertContentEquals(byteArrayOf(), Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ctEmpty, aad))
+            assertEquals(ByteString(), Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ctEmpty, aad))
 
             // Negative cases: tampered tag, tampered ciphertext, wrong AAD, truncated, bad nonce/key lengths
-            val badTag = ciphertext.copyOf()
+            val badTag = ciphertext.toByteArray()
             badTag[badTag.size - 1] = badTag[badTag.size - 1] xor 0x01
             assertFailsWith<IllegalStateException> {
-                Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, badTag, aad)
+                Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ByteString(badTag), aad)
             }
-            val badCt = ciphertext.copyOf()
+            val badCt = ciphertext.toByteArray()
             badCt[0] = badCt[0] xor 0x01
             assertFailsWith<IllegalStateException> {
-                Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, badCt, aad)
+                Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ByteString(badCt), aad)
             }
             assertFailsWith<IllegalStateException> {
-                Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ciphertext, "wrong".encodeToByteArray())
+                Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ciphertext, "wrong".encodeToByteString())
             }
             assertFailsWith<IllegalStateException> {
-                Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ciphertext.copyOf(15), aad)
+                Crypto.decrypt(Algorithm.CHACHA20_POLY1305, key, nonce, ByteString(ciphertext.toByteArray().copyOf(15)), aad)
             }
             assertFailsWith<IllegalArgumentException> {
-                Crypto.encrypt(Algorithm.CHACHA20_POLY1305, key, ByteArray(16), plaintext, aad)
+                Crypto.encrypt(Algorithm.CHACHA20_POLY1305, key, ByteString(ByteArray(16)), plaintext, aad)
             }
         }
         SecretKey(ByteArray(16)).use { shortKey ->
@@ -560,7 +560,7 @@ class CryptoTests {
 
     @Test
     fun ecSignatureLengthValidation() = runTest {
-        val message = "ec signature length test".encodeToByteArray()
+        val message = "ec signature length test".encodeToByteString()
         for (curve in listOf(EcCurve.P256, EcCurve.P384, EcCurve.P521, EcCurve.ED25519, EcCurve.ED448)) {
             if (!Crypto.supportedCurves.contains(curve)) {
                 continue
@@ -593,7 +593,7 @@ class CryptoTests {
 
     @Test
     fun ecAlgorithmCurveValidation() = runTest {
-        val message = "ec algorithm curve test".encodeToByteArray()
+        val message = "ec algorithm curve test".encodeToByteString()
         val p256Key = Crypto.createEcPrivateKey(EcCurve.P256)
         val p256Sig = Crypto.sign(p256Key, Algorithm.ES256, message)
         Crypto.checkSignature(p256Key.publicKey, message, Algorithm.ES256, p256Sig)
@@ -648,7 +648,7 @@ class CryptoTests {
 
     @Test
     fun offCurveEcPublicKeyRejection() = runTest {
-        val message = "off-curve key test".encodeToByteArray()
+        val message = "off-curve key test".encodeToByteString()
         val key = Crypto.createEcPrivateKey(EcCurve.P256)
         val sig = Crypto.sign(key, Algorithm.ES256, message)
 
@@ -667,8 +667,8 @@ class CryptoTests {
                 buildJsonObject {
                     put("kty", "EC")
                     put("crv", "P-256")
-                    put("x", zeroCoord.toBase64Url())
-                    put("y", zeroCoord.toBase64Url())
+                    put("x", ByteString(zeroCoord).toBase64Url())
+                    put("y", ByteString(zeroCoord).toBase64Url())
                 }
             )
         }
@@ -683,7 +683,7 @@ class CryptoTests {
 
     @Test
     fun aesGcmAndCbcBoundsValidation() = runTest {
-        val plaintext = "aes bounds test".encodeToByteArray()
+        val plaintext = "aes bounds test".encodeToByteString()
         val gcmSpecs = listOf(
             Algorithm.A128GCM to 16,
             Algorithm.A192GCM to 24,
@@ -693,13 +693,13 @@ class CryptoTests {
             if (alg !in Crypto.supportedEncryptionAlgorithms) {
                 continue
             }
-            val validIv = ByteArray(12) { 0x11 }
+            val validIv = ByteString(ByteArray(12) { 0x11 })
             SecretKey(ByteArray(keyBytes) { 0x22 }).use { key ->
                 val ct = Crypto.encrypt(alg, key, validIv, plaintext)
-                assertContentEquals(plaintext, Crypto.decrypt(alg, key, validIv, ct))
+                assertEquals(plaintext, Crypto.decrypt(alg, key, validIv, ct))
 
                 for (badIvLen in listOf(0, 8, 11, 13, 16)) {
-                    val badIv = ByteArray(badIvLen)
+                    val badIv = ByteString(ByteArray(badIvLen))
                     assertFailsWith<IllegalArgumentException> {
                         Crypto.encrypt(alg, key, badIv, plaintext)
                     }
@@ -709,7 +709,7 @@ class CryptoTests {
                 }
                 for (badCtLen in listOf(0, 1, 15)) {
                     assertFailsWith<IllegalStateException> {
-                        Crypto.decrypt(alg, key, validIv, ct.copyOf(badCtLen))
+                        Crypto.decrypt(alg, key, validIv, ByteString(ct.toByteArray().copyOf(badCtLen)))
                     }
                 }
             }
@@ -718,7 +718,7 @@ class CryptoTests {
                     Crypto.encrypt(alg, badKey, validIv, plaintext)
                 }
                 assertFailsWith<IllegalArgumentException> {
-                    Crypto.decrypt(alg, badKey, validIv, ByteArray(32))
+                    Crypto.decrypt(alg, badKey, validIv, ByteString(ByteArray(32)))
                 }
             }
         }
@@ -732,13 +732,13 @@ class CryptoTests {
             if (alg !in Crypto.supportedEncryptionAlgorithms) {
                 continue
             }
-            val validIv = ByteArray(16) { 0x33 }
+            val validIv = ByteString(ByteArray(16) { 0x33 })
             SecretKey(ByteArray(keyBytes) { 0x44 }).use { key ->
                 val ct = Crypto.encrypt(alg, key, validIv, plaintext)
-                assertContentEquals(plaintext, Crypto.decrypt(alg, key, validIv, ct))
+                assertEquals(plaintext, Crypto.decrypt(alg, key, validIv, ct))
 
                 for (badIvLen in listOf(0, 8, 15, 17)) {
-                    val badIv = ByteArray(badIvLen)
+                    val badIv = ByteString(ByteArray(badIvLen))
                     assertFailsWith<IllegalArgumentException> {
                         Crypto.encrypt(alg, key, badIv, plaintext)
                     }
@@ -752,7 +752,7 @@ class CryptoTests {
                     Crypto.encrypt(alg, badKey, validIv, plaintext)
                 }
                 assertFailsWith<IllegalArgumentException> {
-                    Crypto.decrypt(alg, badKey, validIv, ByteArray(32))
+                    Crypto.decrypt(alg, badKey, validIv, ByteString(ByteArray(32)))
                 }
             }
         }

@@ -21,12 +21,14 @@ import com.google.crypto.tink.proto.OutputPrefixType
 import com.google.crypto.tink.shaded.protobuf.ByteString as TinkByteString
 import com.google.crypto.tink.subtle.EllipticCurves
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.testUtilSetupCryptoProvider
 import java.security.interfaces.ECPrivateKey
 import java.security.interfaces.ECPublicKey
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 
 class HpkeTestsAgainstTink {
     @BeforeTest
@@ -39,9 +41,9 @@ class HpkeTestsAgainstTink {
     @Test
     fun testHpkeEncryptAgainstTink() = runTest {
         val receiver = Crypto.createEcPrivateKey(EcCurve.P256)
-        val plaintext = "Hello World".encodeToByteArray()
-        val aad = "".encodeToByteArray()  // Tink doesn't seem to support AAD
-        val info = "abc".encodeToByteArray()
+        val plaintext = "Hello World".encodeToByteString()
+        val aad = ByteString()  // Tink doesn't seem to support AAD
+        val info = "abc".encodeToByteString()
 
         val encrypter = Hpke.getEncrypter(
             cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
@@ -56,42 +58,42 @@ class HpkeTestsAgainstTink {
         val decryptedText = tinkHpkeDecrypt(
             cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
             receiverPrivateKey = receiver,
-            cipherText = cipherText,
+            cipherText = cipherText.toByteArray(),
             enc = encrypter.encapsulatedKey.toByteArray(),
-            aad = aad,
-            info = info,
+            aad = aad.toByteArray(),
+            info = info.toByteArray(),
         )
 
-        assertContentEquals(decryptedText, plaintext)
+        assertEquals(plaintext, ByteString(decryptedText))
     }
 
     @Test
     fun testHpkeDecryptAgainstTink() = runTest {
         val receiver = Crypto.createEcPrivateKey(EcCurve.P256)
-        val plaintext = "Hello World".encodeToByteArray()
-        val aad = "".encodeToByteArray()  // Tink doesn't seem to support AAD
-        val info = "abc".encodeToByteArray()
+        val plaintext = "Hello World".encodeToByteString()
+        val aad = ByteString()  // Tink doesn't seem to support AAD
+        val info = "abc".encodeToByteString()
 
         val (ciphertext, enc) = tinkHpkeEncrypt(
             cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
             receiverPublicKey = receiver.publicKey,
-            plainText = plaintext,
-            aad = aad,
-            info = info
+            plainText = plaintext.toByteArray(),
+            aad = aad.toByteArray(),
+            info = info.toByteArray()
         )
 
         val decrypter = Hpke.getDecrypter(
             cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
             receiverPrivateKey = AsymmetricKey.AnonymousExplicit(receiver),
-            encapsulatedKey = enc,
+            encapsulatedKey = ByteString(enc),
             info = info
         )
         val decryptedtext = decrypter.decrypt(
-            ciphertext = ciphertext,
+            ciphertext = ByteString(ciphertext),
             aad = aad,
         )
 
-        assertContentEquals(decryptedtext, plaintext)
+        assertEquals(plaintext, decryptedtext)
     }
 
     companion object {

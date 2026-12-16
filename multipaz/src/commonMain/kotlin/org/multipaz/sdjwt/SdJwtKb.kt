@@ -1,7 +1,8 @@
 package org.multipaz.sdjwt
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlin.time.Instant
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -122,7 +123,7 @@ class SdJwtKb private constructor(
         }
 
         val compactSerializationWithoutKB = compactSerialization.substringBeforeLast("~") + "~"
-        val expectedSdHash = Crypto.digest(sdJwt.digestAlg, compactSerializationWithoutKB.encodeToByteArray()).toBase64Url()
+        val expectedSdHash = Crypto.digest(sdJwt.digestAlg, compactSerializationWithoutKB.encodeToByteString()).toBase64Url()
         val sdHash = (jwtBody["sd_hash"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: throw IllegalStateException("Missing or invalid 'sd_hash' claim in KB-JWT")
         if (expectedSdHash != sdHash) {
@@ -280,7 +281,7 @@ internal suspend fun verifySdJwtTransactionData(
             throw IllegalStateException("Invalid transaction data hash value")
         }
         val responseHash = try {
-            ByteString(hash.content.fromBase64Url())
+            hash.content.fromBase64Url()
         } catch (err: IllegalArgumentException) {
             throw IllegalStateException("Invalid transaction data hash value", err)
         }
