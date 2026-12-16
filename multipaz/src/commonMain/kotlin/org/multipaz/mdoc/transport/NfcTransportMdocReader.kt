@@ -18,6 +18,7 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.nfc.CommandApdu
@@ -149,7 +150,7 @@ class NfcTransportMdocReader(
     private val writingQueue = Channel<ByteString>(MAX_NFC_INCOMING_MESSAGES)
     private val incomingMessages = Channel<ByteString>(MAX_NFC_INCOMING_MESSAGES)
 
-    override suspend fun sendMessage(message: ByteArray) {
+    override suspend fun sendMessage(message: ByteString) {
         mutex.withLock {
             check(_state.value == State.CONNECTED) { "Expected state CONNECTED, got ${_state.value}" }
             Logger.i(TAG, "sendMessage")
@@ -158,7 +159,7 @@ class NfcTransportMdocReader(
                 _numMessagesSent += 1
             }
         }
-        writingQueue.send(ByteString(message))
+        writingQueue.send(message)
     }
 
     private suspend fun nfcTransceive(message: ByteString): ByteString =
@@ -169,7 +170,7 @@ class NfcTransportMdocReader(
             responseDataFieldMaxLength = responseDataFieldMaxLength,
         )
 
-    override suspend fun waitForMessage(): ByteArray {
+    override suspend fun waitForMessage(): ByteString {
         mutex.withLock {
             if (_state.value == State.FAILED) {
                 throw MdocTransportException("Transport already failed")
@@ -178,7 +179,7 @@ class NfcTransportMdocReader(
             Logger.i(TAG, "waitForMessage")
         }
         try {
-            val msg = incomingMessages.receive().toByteArray()
+            val msg = incomingMessages.receive()
             if (msg.isNotEmpty()) {
                 _bytesReceived += msg.size
                 _numMessagesReceived += 1
@@ -273,7 +274,7 @@ internal suspend fun NfcIsoTag.transceiveDo53Message(
                 ins = Nfc.INS_ENVELOPE,
                 p1 = 0x00,
                 p2 = 0x00,
-                payload = ByteString(encMessage.toByteArray(), offset, offset + size),
+                payload = encMessage.substring(offset, offset + size),
                 le = le
             )
         )

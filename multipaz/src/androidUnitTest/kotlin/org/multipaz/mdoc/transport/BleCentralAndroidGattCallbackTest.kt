@@ -3,11 +3,11 @@ package org.multipaz.mdoc.transport
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.UUID
 import org.multipaz.util.fromJavaUuid
 import java.util.UUID as JavaUuid
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -35,8 +35,8 @@ class BleCentralAndroidGattCallbackTest {
     }
 
     private class RecordingCallback : BleCentralHal.Callback {
-        val readEvents = mutableListOf<Triple<UUID, ByteArray?, Throwable?>>()
-        val changedEvents = mutableListOf<Pair<UUID, ByteArray>>()
+        val readEvents = mutableListOf<Triple<UUID, ByteString?, Throwable?>>()
+        val changedEvents = mutableListOf<Pair<UUID, ByteString>>()
         val writeEvents = mutableListOf<Pair<UUID, Throwable?>>()
         val descriptorWriteEvents = mutableListOf<Pair<UUID, Throwable?>>()
         val errors = mutableListOf<Throwable>()
@@ -56,7 +56,7 @@ class BleCentralAndroidGattCallbackTest {
             hasIdentCharacteristic: Boolean,
         ) {}
 
-        override fun onCharacteristicRead(uuid: UUID, value: ByteArray?, error: Throwable?) {
+        override fun onCharacteristicRead(uuid: UUID, value: ByteString?, error: Throwable?) {
             readEvents.add(Triple(uuid, value, error))
         }
 
@@ -68,7 +68,7 @@ class BleCentralAndroidGattCallbackTest {
             descriptorWriteEvents.add(characteristicUuid to error)
         }
 
-        override fun onCharacteristicChanged(uuid: UUID, value: ByteArray) {
+        override fun onCharacteristicChanged(uuid: UUID, value: ByteString) {
             changedEvents.add(uuid to value)
         }
 
@@ -127,7 +127,7 @@ class BleCentralAndroidGattCallbackTest {
         )
         assertEquals(3, recording.readEvents.size)
         assertEquals(multipazUuid, recording.readEvents[2].first)
-        assertContentEquals(byteArrayOf(0x01, 0x02), recording.readEvents[2].second)
+        assertEquals(ByteString(0x01, 0x02), recording.readEvents[2].second)
         assertNull(recording.readEvents[2].third)
 
         // Null characteristic -> ignored safely without throwing NPE
@@ -145,17 +145,17 @@ class BleCentralAndroidGattCallbackTest {
         val recording = RecordingCallback()
         val gattCallback = newGattCallback(recording)
 
-        // Notification with null characteristic.value -> coalesced to empty ByteArray
+        // Notification with null characteristic.value -> coalesced to empty ByteString
         gattCallback.onCharacteristicChanged(null, FakeCharacteristic(javaUuid, null))
         assertEquals(1, recording.changedEvents.size)
         assertEquals(multipazUuid, recording.changedEvents[0].first)
-        assertContentEquals(ByteArray(0), recording.changedEvents[0].second)
+        assertEquals(ByteString(), recording.changedEvents[0].second)
 
         // Positive control: non-null notification delivered cleanly
         gattCallback.onCharacteristicChanged(null, FakeCharacteristic(javaUuid, byteArrayOf(0x02)))
         assertEquals(2, recording.changedEvents.size)
         assertEquals(multipazUuid, recording.changedEvents[1].first)
-        assertContentEquals(byteArrayOf(0x02), recording.changedEvents[1].second)
+        assertEquals(ByteString(0x02), recording.changedEvents[1].second)
 
         // Null characteristic in onCharacteristicChanged -> ignored safely
         gattCallback.onCharacteristicChanged(null, null)

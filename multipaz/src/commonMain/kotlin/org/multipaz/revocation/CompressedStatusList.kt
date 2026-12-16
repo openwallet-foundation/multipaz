@@ -29,7 +29,6 @@ import org.multipaz.webtoken.buildJwt
 import org.multipaz.webtoken.validateJwt
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.fromBase64Url
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toNumericDateInstant
@@ -113,7 +112,7 @@ class CompressedStatusList(
     suspend fun serializeAsCwt(
         key: AsymmetricKey,
         subject: String
-    ): ByteArray = buildCwt(
+    ): ByteString = buildCwt(
         key = key,
         type = "application/statuslist+cwt",
         creationTime = creationTime,
@@ -126,7 +125,7 @@ class CompressedStatusList(
             aggregationUri?.let { put("aggregation_uri", it) }
         }
         put(TTL_CLAIM, (expirationTime - creationTime).inWholeSeconds)
-    }.toByteArray()
+    }
 
     /**
      * Creates decompressed form of this status list.
@@ -138,7 +137,7 @@ class CompressedStatusList(
      *   or the decompressed status list exceeds [maxSize] bytes.
      */
     suspend fun decompress(maxSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE): StatusList {
-        return StatusList(bitsPerItem, compressedStatusList.zlibInflate(maxSize = maxSize).toByteArray())
+        return StatusList(bitsPerItem, compressedStatusList.zlibInflate(maxSize = maxSize))
     }
 
     companion object {
@@ -280,7 +279,7 @@ class CompressedStatusList(
          * @throws InvalidRequestException when CWT validation fails
          */
         suspend fun fromCwt(
-            cwt: ByteArray,
+            cwt: ByteString,
             trustedRootCert: X509Cert,
             checks: Map<WebTokenCheck, String> = mapOf(),
             atTime: Instant = Clock.System.now(),
@@ -288,7 +287,7 @@ class CompressedStatusList(
             fetchedAt: Instant = atTime,
         ): CompressedStatusList {
             val body = validateCwt(
-                cwt = ByteString(cwt),
+                cwt = cwt,
                 cwtName = "Status List",
                 checks = buildMap {
                     put(WebTokenCheck.TYP, "application/statuslist+cwt")
@@ -311,10 +310,10 @@ class CompressedStatusList(
          * @throws IllegalArgumentException when [cwt] cannot be parsed as CWT status list
          */
         fun fromCwtNoTrust(
-            cwt: ByteArray,
+            cwt: ByteString,
             fetchedAt: Instant = Clock.System.now(),
         ): CompressedStatusList {
-            val cbor = Cbor.decode(cwt.wrapAsByteStringUnsafe())
+            val cbor = Cbor.decode(cwt)
             val unwrapped = if (cbor is Tagged && cbor.tagNumber == Tagged.COSE_SIGN1) {
                 cbor.taggedItem
             } else {

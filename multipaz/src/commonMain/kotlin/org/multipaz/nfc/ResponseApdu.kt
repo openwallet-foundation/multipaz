@@ -40,12 +40,12 @@ data class ResponseApdu(
      *
      * @return the bytes of the APDU.
      */
-    fun encode(): ByteArray {
+    fun encode(): ByteString {
         return buildByteString {
             appendByteString(payload)
             appendUInt8(sw1)
             appendUInt8(sw2)
-        }.toByteArray()
+        }
     }
 
     companion object {
@@ -55,9 +55,9 @@ data class ResponseApdu(
          * @param encoded the bytes of the APDU
          * @return an object with the decoded fields.
          */
-        fun decode(encoded: ByteArray): ResponseApdu {
+        fun decode(encoded: ByteString): ResponseApdu {
             require(encoded.size >= 2)
-            val reader = ByteDataReader(ByteString(encoded))
+            val reader = ByteDataReader(encoded)
             val payload = reader.getByteString(encoded.size - 2)
             val sw1 = reader.getUInt8().toInt()
             val sw2 = reader.getUInt8().toInt()

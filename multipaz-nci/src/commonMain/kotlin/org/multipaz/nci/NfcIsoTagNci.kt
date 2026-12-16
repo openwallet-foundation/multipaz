@@ -1,6 +1,7 @@
 package org.multipaz.nci
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.nfc.CommandApdu
 import org.multipaz.nfc.NfcIsoTag
 import org.multipaz.nfc.NfcTagLostException
@@ -36,7 +37,7 @@ class NfcIsoTagNci internal constructor(
         if (isClosed) {
             throw NfcTagLostException("Tag is already closed")
         }
-        val encodedCommand = command.encode()
+        val encodedCommand = command.encode().toByteArray()
         val encodedResponse = try {
             engine.transceiveApdu(encodedCommand)
         } catch (e: NfcTagLostException) {
@@ -47,7 +48,7 @@ class NfcIsoTagNci internal constructor(
             throw NfcTagLostException("NCI APDU transceive failed", e)
         }
         return try {
-            ResponseApdu.decode(encodedResponse)
+            ResponseApdu.decode(ByteString(encodedResponse))
         } catch (e: Exception) {
             throw NfcTagLostException("Invalid ResponseApdu from tag", e)
         }

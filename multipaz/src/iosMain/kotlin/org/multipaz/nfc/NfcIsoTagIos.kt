@@ -1,8 +1,8 @@
 package org.multipaz.nfc
 
-import org.multipaz.util.toByteArray
+import kotlinx.io.bytestring.toByteString
+import kotlinx.io.bytestring.toNSData
 import org.multipaz.util.toKotlinError
-import org.multipaz.util.toNSData
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.multipaz.util.Logger
@@ -80,8 +80,8 @@ internal class NfcIsoTagIos(
                     }
                     continuation.resumeWithException(kotlinError)
                 } else {
-                    val responseApduData = responseData!!.toByteArray() + byteArrayOf(sw1.toByte(), sw2.toByte())
-                    val responseApdu = ResponseApdu.decode(responseApduData)
+                    val status = ((sw1.toInt() and 0xff) shl 8) + (sw2.toInt() and 0xff)
+                    val responseApdu = ResponseApdu(status = status, payload = responseData!!.toByteString())
                     continuation.resume(responseApdu, null)
                 }
             })

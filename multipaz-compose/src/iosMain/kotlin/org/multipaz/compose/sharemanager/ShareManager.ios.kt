@@ -1,15 +1,15 @@
 package org.multipaz.compose.sharemanager
 
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.toNSData
 import platform.Foundation.*
 import platform.UIKit.*
-import kotlinx.cinterop.*
 
 actual class ShareManager {
     @OptIn(ExperimentalForeignApi::class)
-    actual suspend fun shareDocument(content: ByteArray, filename: String, mimeType: String, title: String?) {
-        val nsData = content.usePinned { pinned ->
-            NSData.dataWithBytes(pinned.addressOf(0), content.size.toULong())
-        }
+    actual suspend fun shareDocument(content: ByteString, filename: String, mimeType: String, title: String?) {
+        val nsData = content.toNSData()
 
         val tempDir = NSTemporaryDirectory()
         val filePath = tempDir + filename

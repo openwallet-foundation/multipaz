@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -114,7 +115,7 @@ val WalletAddDocumentModal = FC<WalletAddDocumentModalProps> { props ->
     var deviceKeyAlgorithm by useState(defaultDeviceAlg)
     var displayNameOverride by useState("")
     var fields by useState<List<EditableClaimField>>(emptyList())
-    var portraitBytes by useState<ByteArray?>(WebWalletCredentialIssuer.defaultPortraitBytes())
+    var portraitBytes by useState<ByteString?>(WebWalletCredentialIssuer.defaultPortraitBytes())
     var portraitMime by useState("image/jpeg")
     var errorMsg by useState<String?>(null)
     var issuing by useState(false)
@@ -194,7 +195,7 @@ val WalletAddDocumentModal = FC<WalletAddDocumentModalProps> { props ->
         reader.asDynamic().onload = {
             try {
                 val buf = reader.result.unsafeCast<js.buffer.ArrayBuffer>()
-                portraitBytes = Int8Array(buf).toByteArray()
+                portraitBytes = ByteString(Int8Array(buf).toByteArray())
                 portraitMime = if (mime.isNotBlank()) mime else "image/jpeg"
                 errorMsg = null
             } catch (e: Exception) {
@@ -454,7 +455,7 @@ val WalletAddDocumentModal = FC<WalletAddDocumentModalProps> { props ->
                 }
                 portraitBytes?.takeIf { it.isNotEmpty() }?.let { bytes ->
                     img {
-                        src = "data:$portraitMime;base64,${ByteString(bytes).toBase64()}"
+                        src = "data:$portraitMime;base64,${bytes.toBase64()}"
                         alt = "Holder portrait"
                         css {
                             width = 48.px

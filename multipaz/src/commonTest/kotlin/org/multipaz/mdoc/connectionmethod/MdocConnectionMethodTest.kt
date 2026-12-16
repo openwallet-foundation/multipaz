@@ -54,7 +54,7 @@ class MdocConnectionMethodTest {
     1: 32768
   }
 ]""",
-            Cbor.toDiagnostics(ByteString(cm.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(cm.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
         )
 
         val ndefList = MdocConnectionMethod.encodeNdefHandoverCarriers(
@@ -127,7 +127,7 @@ class MdocConnectionMethodTest {
                   }
                 ]
             """.trimIndent(),
-            Cbor.toDiagnostics(ByteString(cm.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(cm.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
         )
     }
 
@@ -152,26 +152,26 @@ class MdocConnectionMethodTest {
     3: h'0102'
   }
 ]""",
-            Cbor.toDiagnostics(ByteString(cm.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(cm.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
         )
     }
 
     @Test
     fun testBlePeripheralAddressEncodingAndValidation() {
         // Annex D.3.2 reader random address: wire = 28078080bf2801 -> big-endian BD_ADDR = 28:bf:80:80:07:28, RANDOM (0x01)
-        val readerAddrWire = "28078080bf2801".fromHex().toByteArray()
+        val readerAddrWire = "28078080bf2801".fromHex()
         val decodedReaderAddr = BlePeripheralAddress.fromEncoded(readerAddrWire)
         assertEquals(ByteString(0x28, 0xbf.toByte(), 0x80.toByte(), 0x80.toByte(), 0x07, 0x28), decodedReaderAddr.address)
         assertEquals(BleAddressType.RANDOM, decodedReaderAddr.addressType)
         assertEquals("28-bf-80-80-07-28/random", decodedReaderAddr.toString())
-        assertEquals("28078080bf2801", ByteString(decodedReaderAddr.toEncoded()).toHex())
+        assertEquals("28078080bf2801", decodedReaderAddr.toEncoded().toHex())
 
         // Public address round-trip
         val publicAddr = BlePeripheralAddress(
             address = ByteString(0x11, 0x22, 0x33, 0x44, 0x55, 0x66),
             addressType = BleAddressType.PUBLIC,
         )
-        assertEquals("66554433221100", ByteString(publicAddr.toEncoded()).toHex())
+        assertEquals("66554433221100", publicAddr.toEncoded().toHex())
         assertEquals("11-22-33-44-55-66/public", publicAddr.toString())
         assertEquals(publicAddr, BlePeripheralAddress.fromEncoded(publicAddr.toEncoded()))
 
@@ -180,10 +180,10 @@ class MdocConnectionMethodTest {
             BlePeripheralAddress(ByteString(1, 2, 3, 4, 5), BleAddressType.PUBLIC)
         }
         assertFailsWith<IllegalArgumentException> {
-            BlePeripheralAddress.fromEncoded(ByteArray(6))
+            BlePeripheralAddress.fromEncoded(ByteString(0, 0, 0, 0, 0, 0))
         }
         assertFailsWith<IllegalArgumentException> {
-            BlePeripheralAddress.fromEncoded("66554433221102".fromHex().toByteArray())
+            BlePeripheralAddress.fromEncoded("66554433221102".fromHex())
         }
     }
 
@@ -191,7 +191,7 @@ class MdocConnectionMethodTest {
     fun testBleModeSubtypesPropertiesWithUuidAndToString() {
         val uuid1 = UUID(0U, 1U)
         val uuid2 = UUID(0U, 2U)
-        val addr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex().toByteArray())
+        val addr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
 
         val gp = MdocConnectionMethod.Ble.GattPeripheral(uuid = uuid1, peripheralAddress = addr)
         assertTrue(gp.isMdocPeripheral)
@@ -251,7 +251,7 @@ class MdocConnectionMethodTest {
     11: h'00000000075bcd15000000003ade68b1'
   }
 ]""",
-            Cbor.toDiagnostics(ByteString(cmCentral.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(cmCentral.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
         )
 
         // Single GattPeripheral
@@ -270,7 +270,7 @@ class MdocConnectionMethodTest {
     10: h'00000000000000000000000000000001'
   }
 ]""",
-            Cbor.toDiagnostics(ByteString(cmPeripheral.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(cmPeripheral.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
         )
 
         // Coalescing GattCentral + GattPeripheral with distinct UUIDs in DeviceRetrievalMethods
@@ -390,8 +390,8 @@ class MdocConnectionMethodTest {
     fun testBleEngagementTypeContextRulesAndValidation() {
         val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
         val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
-        val readerAddr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex().toByteArray())
-        val mdocAddr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
+        val readerAddr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
+        val mdocAddr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
 
         // 1. DEVICE_QR: rejects DirectL2capCentral; allows DirectL2capPeripheral with PSM
         assertFailsWith<IllegalArgumentException> {
@@ -519,7 +519,7 @@ class MdocConnectionMethodTest {
     3: true
   }
 ]""",
-            Cbor.toDiagnostics(ByteString(cceSelCentralL2cap), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(cceSelCentralL2cap, setOf(DiagnosticOption.PRETTY_PRINT))
         )
     }
 
@@ -527,8 +527,8 @@ class MdocConnectionMethodTest {
     fun testNdefChBleOptionsAndLeRoleAndPeripheralAddressRoundTrips() {
         val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
         val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
-        val readerAddr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex().toByteArray())
-        val mdocAddr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
+        val readerAddr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
+        val mdocAddr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
 
         // 1. Reader Negotiated Handover Hr with all 4 modes + ChBleOptions + peripheralAddress -> LE Role 0x02
         val readerAllModes = listOf(

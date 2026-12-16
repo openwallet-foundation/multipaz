@@ -67,7 +67,7 @@ fun FakeIssuerApprovalScreen(
     val decodedBitmaps: List<Pair<FacePose, ImageBitmap?>> = remember(entries) {
         entries.map { (pose, bytes) ->
             val bmp = try {
-                decodeImage(bytes.toByteArray())
+                decodeImage(bytes)
             } catch (_: Throwable) {
                 null
             }

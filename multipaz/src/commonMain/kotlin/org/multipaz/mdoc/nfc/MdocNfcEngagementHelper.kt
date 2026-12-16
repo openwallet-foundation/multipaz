@@ -33,7 +33,6 @@ import org.multipaz.mdoc.engagement.Capability
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.util.UUID
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.util.getUInt16
 
 /**
@@ -170,7 +169,7 @@ class MdocNfcEngagementHelper(
                             ).generateNdefRecord()
                         )
                     )
-                    val initialNdefMessagePayload = initialNdefMessage.encode().wrapAsByteStringUnsafe()
+                    val initialNdefMessagePayload = initialNdefMessage.encode()
                     Logger.dHex(TAG, "Prepared NDEF message", initialNdefMessagePayload)
                     val bsb = ByteStringBuilder()
                     bsb.append((initialNdefMessagePayload.size/0x100).and(0xff).toByte())
@@ -192,7 +191,7 @@ class MdocNfcEngagementHelper(
                         encodedDeviceEngagement = encodedDeviceEngagement,
                         handoverType = MdocNfcHandoverType.STATIC_HS,
                     )
-                    val hsPayload = handoverSelectMessage.encode().wrapAsByteStringUnsafe()
+                    val hsPayload = handoverSelectMessage.encode()
                     Logger.dHex(TAG, "Prepared Handover Select message", hsPayload)
 
                     val handover = buildCborArray {
@@ -347,8 +346,8 @@ class MdocNfcEngagementHelper(
         )
 
         val handover = buildCborArray {
-            add(handoverSelectMessage.encode().wrapAsByteStringUnsafe())  // Handover Select message
-            add(message.encode().wrapAsByteStringUnsafe())                // Handover Request message
+            add(handoverSelectMessage.encode())  // Handover Select message
+            add(message.encode())                // Handover Request message
         }
 
         negotiatedHandoverState = NegotiatedHandoverState.EXPECT_HANDOVER_SELECT_MESSAGE
@@ -400,7 +399,7 @@ class MdocNfcEngagementHelper(
 
     private suspend fun ndefTransact(message: NdefMessage): NdefMessage {
         if (Logger.isDebugEnabled) {
-            Logger.dHex(TAG, "Received NDEF message", message.encode().wrapAsByteStringUnsafe())
+            Logger.dHex(TAG, "Received NDEF message", message.encode())
         }
         val response = when (negotiatedHandoverState) {
             NegotiatedHandoverState.NOT_STARTED -> throw IllegalStateException("Unexpected message - Negotiated Handover not started")
@@ -409,7 +408,7 @@ class MdocNfcEngagementHelper(
             NegotiatedHandoverState.EXPECT_HANDOVER_SELECT_MESSAGE -> throw IllegalStateException("Negotiated Handover is complete")
         }
         if (Logger.isDebugEnabled) {
-            Logger.dHex(TAG, "Responding with NDEF message", response.encode().wrapAsByteStringUnsafe())
+            Logger.dHex(TAG, "Responding with NDEF message", response.encode())
         }
         return response
     }
@@ -459,7 +458,7 @@ class MdocNfcEngagementHelper(
                     }
 
                     // At this point we got the whole NDEF message that the reader wanted to send.
-                    val ndefMessage = NdefMessage.fromEncoded(updateBinaryData!!.toByteString().toByteArray())
+                    val ndefMessage = NdefMessage.fromEncoded(updateBinaryData!!.toByteString())
                     updateBinaryData = null
                     return processUpdateBinaryNdefMessage(ndefMessage)
                 }
@@ -468,7 +467,7 @@ class MdocNfcEngagementHelper(
                     raiseError("Got data in single UPDATE_BINARY but we are already active")
                     return ResponseApdu(Nfc.RESPONSE_STATUS_ERROR_FILE_OR_APPLICATION_NOT_FOUND)
                 }
-                val ndefMessage = NdefMessage.fromEncoded(data.toByteArray(2))
+                val ndefMessage = NdefMessage.fromEncoded(data.substring(2))
                 return processUpdateBinaryNdefMessage(ndefMessage)
             }
         } else if (offset == 1) {
@@ -498,7 +497,7 @@ class MdocNfcEngagementHelper(
      */
     suspend fun processApdu(command: CommandApdu): ResponseApdu {
         if (Logger.isDebugEnabled) {
-            Logger.dHex(TAG, "Command APDU", command.encode().wrapAsByteStringUnsafe())
+            Logger.dHex(TAG, "Command APDU", command.encode())
         }
         val response = if (raisedError) {
             Logger.w(TAG, "processApdu: Already in error state, responding to APDU with status 6f00")
@@ -530,7 +529,7 @@ class MdocNfcEngagementHelper(
             }
         }
         if (Logger.isDebugEnabled) {
-            Logger.dHex(TAG, "Response APDU", response.encode().wrapAsByteStringUnsafe())
+            Logger.dHex(TAG, "Response APDU", response.encode())
         }
         return response
     }

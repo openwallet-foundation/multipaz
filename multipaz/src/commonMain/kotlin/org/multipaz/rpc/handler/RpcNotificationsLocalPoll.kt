@@ -70,9 +70,7 @@ class RpcNotificationsLocalPoll(
                 for ((index, pollKey) in pollKeys.withIndex()) {
                     val flowRef = RpcNotificationKey(
                         pollKey.target,
-                        Cbor.decode(
-                            ByteString(cipher.decrypt(pollKey.opaqueState.asBstr.toByteArray()))
-                        )
+                        Cbor.decode(cipher.decrypt(pollKey.opaqueState.asBstr))
                     )
                     val currentList = current[flowRef]
                     val lastList = last[flowRef]

@@ -218,7 +218,7 @@ val TrustedIssuersModal: FC<TrustedIssuersModalProps> = FC { props ->
             try {
                 val now = Clock.System.now()
                 val parsed = SignedVical.parse(
-                    encodedSignedVical = rawBytes,
+                    encodedSignedVical = ByteString(rawBytes),
                     disableSignatureVerification = false,
                 )
                 val effectiveName = overrideName.trim().ifEmpty { parsed.vical.vicalProvider }
@@ -324,7 +324,7 @@ val TrustedIssuersModal: FC<TrustedIssuersModalProps> = FC { props ->
         mainScope.launch {
             val preview = try {
                 val parsed = SignedVical.parse(
-                    encodedSignedVical = entry.encodedSignedVical.toByteArray(),
+                    encodedSignedVical = entry.encodedSignedVical,
                     disableSignatureVerification = false,
                 )
                 DecodedVicalPreview(

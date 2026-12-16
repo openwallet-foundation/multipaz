@@ -39,8 +39,8 @@ import org.multipaz.compose.pickers.rememberImagePicker
 
 @Composable
 fun PickersScreen() {
-    var importedTextFiles by remember{ mutableStateOf(listOf<Pair<String, ByteArray>>())}
-    var importedImageFiles by remember{ mutableStateOf(listOf<Pair<String, ByteArray>>())}
+    var importedTextFiles by remember{ mutableStateOf(listOf<Pair<String, ByteString>>())}
+    var importedImageFiles by remember{ mutableStateOf(listOf<Pair<String, ByteString>>())}
     var importedImages by remember{ mutableStateOf(listOf<ByteString>())}
 
     val textFilePicker = rememberFilePicker(
@@ -48,7 +48,7 @@ fun PickersScreen() {
         allowMultiple = false,
         onResult = {files ->
             if(files.isNotEmpty()){
-                val fileBytes = files.first().toByteArray()
+                val fileBytes = files.first()
                 val displayName = "Text File ${importedTextFiles.size + 1}"
                 importedTextFiles = importedTextFiles + (displayName to fileBytes)
             }
@@ -61,7 +61,7 @@ fun PickersScreen() {
         allowMultiple = true,
         onResult = {files ->
             if(files.isNotEmpty()){
-                val fileBytes = files.first().toByteArray()
+                val fileBytes = files.first()
                 val displayName = "Text File ${importedTextFiles.size + 1}"
                 importedTextFiles = importedTextFiles + (displayName to fileBytes)
             }
@@ -74,7 +74,7 @@ fun PickersScreen() {
         allowMultiple = false,
         onResult = {files ->
             if(files.isNotEmpty()){
-                val fileBytes = files.first().toByteArray()
+                val fileBytes = files.first()
                 val displayName = "Image File ${importedImageFiles.size + 1}"
                 importedImageFiles = importedImageFiles + (displayName to fileBytes)
             }
@@ -87,7 +87,7 @@ fun PickersScreen() {
         allowMultiple = true,
         onResult = {files ->
             if(files.isNotEmpty()){
-                val fileBytes = files.first().toByteArray()
+                val fileBytes = files.first()
                 val displayName = "Image File ${importedImageFiles.size + 1}"
                 importedImageFiles = importedImageFiles + (displayName to fileBytes)
             }
@@ -270,7 +270,7 @@ fun PickersScreen() {
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
-                            bitmap = decodeImage(imageBytes.toByteArray()),
+                            bitmap = decodeImage(imageBytes),
                             contentDescription = null
                         )
 

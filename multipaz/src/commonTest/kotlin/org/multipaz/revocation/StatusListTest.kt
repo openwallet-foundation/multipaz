@@ -1,6 +1,7 @@
 package org.multipaz.revocation
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.jsonObject
@@ -677,7 +678,7 @@ class StatusListTest {
                 put("lst", compressed.compressedStatusList)
             }
         }
-        assertEquals(1, CompressedStatusList.fromCwt(validCwt.toByteArray(), iacaCert, atTime = now).decompress()[0])
+        assertEquals(1, CompressedStatusList.fromCwt(validCwt, iacaCert, atTime = now).decompress()[0])
 
         // Future nbf in JWT status list is rejected
         val futureNbfJwt = buildJwt(
@@ -713,7 +714,7 @@ class StatusListTest {
             }
         }
         val cwtNbfErr = assertFailsWith<InvalidRequestException> {
-            CompressedStatusList.fromCwt(futureNbfCwt.toByteArray(), iacaCert, atTime = now)
+            CompressedStatusList.fromCwt(futureNbfCwt, iacaCert, atTime = now)
         }
         assertTrue(cwtNbfErr.message!!.contains("nbf"))
 
@@ -735,13 +736,13 @@ class StatusListTest {
             }
         }
         val cwtCritErr = assertFailsWith<InvalidRequestException> {
-            CompressedStatusList.fromCwt(critCwt.toByteArray(), iacaCert, atTime = now)
+            CompressedStatusList.fromCwt(critCwt, iacaCert, atTime = now)
         }
         assertTrue(cwtCritErr.message!!.contains("crit"))
 
         // Positive controls and unsupported crit rejection on NoTrust paths
         assertEquals(1, CompressedStatusList.fromJwtNoTrust(validJwt, fetchedAt = now).decompress()[0])
-        assertEquals(1, CompressedStatusList.fromCwtNoTrust(validCwt.toByteArray(), fetchedAt = now).decompress()[0])
+        assertEquals(1, CompressedStatusList.fromCwtNoTrust(validCwt, fetchedAt = now).decompress()[0])
 
         val critJwt = buildJwt(
             type = "statuslist+jwt",
@@ -766,7 +767,7 @@ class StatusListTest {
             CompressedStatusList.fromJwtNoTrust(critJwt, fetchedAt = now)
         }
         assertFailsWith<IllegalArgumentException> {
-            CompressedStatusList.fromCwtNoTrust(critCwt.toByteArray(), fetchedAt = now)
+            CompressedStatusList.fromCwtNoTrust(critCwt, fetchedAt = now)
         }
     }
 
@@ -859,10 +860,10 @@ class StatusListTest {
                 put("aggregation_uri", 42L)
             }
         }
-        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwt(badCwtBlank.toByteArray(), iacaCert, atTime = now) }
-        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwtNoTrust(badCwtBlank.toByteArray(), fetchedAt = now) }
-        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwt(badCwtType.toByteArray(), iacaCert, atTime = now) }
-        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwtNoTrust(badCwtType.toByteArray(), fetchedAt = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwt(badCwtBlank, iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwtNoTrust(badCwtBlank, fetchedAt = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwt(badCwtType, iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwtNoTrust(badCwtType, fetchedAt = now) }
     }
 
     suspend fun testRoundtrip(size: Int, bits: Int, useJwt: Boolean) {
@@ -908,7 +909,7 @@ class StatusListTest {
     }
 
     companion object {
-        val testCwtStatusList = Base64.Mime.decode("""
+        val testCwtStatusList = ByteString(Base64.Mime.decode("""
             0oRZAyOjASYQeBphcHBsaWNhdGlvbi9zdGF0dXNsaXN0K2N3dBghWQL+MIIC+jCCAqGgAwIBAgIQDTtk
             40HHu09NJhVKiQJCrDAKBggqhkjOPQQDAjB7MTUwMwYDVQQDEyxJQUNBIENlcnRpZmljYXRlIERlZmF1
             bHQgSXNzdWVyIEJhbmdrb2sgMjAyNjELMAkGA1UEBhMCVEgxFTATBgNVBAoTDEJhbmdrb2sgMjAyNjEe
@@ -929,7 +930,7 @@ class StatusListTest {
             b25fdXJpeGdodHRwczovL2Jhbmdrb2syMDI2Lm1kb2Mub25saW5lL1Jldm9jYXRpb25MaXN0cy8zQkQy
             REVCNjBFNjUzM0NCNUY3MTIyNzA0QUNDMkNFRTUyM0FDRUVCL3N0YXR1c2xpc3QuY3d0WEDPdczqCYdy
             IoFYpM32GiQBcfq7HzDwidSKiFQeudpxG45HYwPGaIHH48jlqahvtH9DoKVs+LtyN6Kppv3lXtkL
-        """.trimIndent())
+        """.trimIndent()))
 
         val testIacaCert = X509Cert.fromPem("""
             -----BEGIN CERTIFICATE-----

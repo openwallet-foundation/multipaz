@@ -117,8 +117,8 @@ class CommandApduTest {
             )
             assertEquals(
                 commandApdu,
-                CommandApdu.decode(hexEncoding.fromHex().toByteArray()),
-                "Decoding of $hexEncoding is ${CommandApdu.decode(hexEncoding.fromHex().toByteArray())} which wasn't expected"
+                CommandApdu.decode(hexEncoding.fromHex()),
+                "Decoding of $hexEncoding is ${CommandApdu.decode(hexEncoding.fromHex())} which wasn't expected"
             )
         }
     }

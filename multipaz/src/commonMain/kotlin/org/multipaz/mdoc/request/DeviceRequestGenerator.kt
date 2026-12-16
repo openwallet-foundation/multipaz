@@ -15,6 +15,7 @@
  */
 package org.multipaz.mdoc.request
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -38,7 +39,6 @@ import org.multipaz.mdoc.zkp.ZkSystemSpec
 import org.multipaz.securearea.KeyUnlockData
 import org.multipaz.prompt.Reason
 import org.multipaz.securearea.SecureArea
-import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for building `DeviceRequest` [CBOR](http://cbor.io/)
@@ -50,7 +50,7 @@ import org.multipaz.util.wrapAsByteStringUnsafe
  */
 @Deprecated(message = "This class is deprecated, use DeviceRequest instead.")
 class DeviceRequestGenerator(
-    val encodedSessionTranscript: ByteArray
+    val encodedSessionTranscript: ByteString
 ) {
     private val docRequestsBuilder = CborArray.builder()
 
@@ -73,7 +73,7 @@ class DeviceRequestGenerator(
     suspend fun addDocumentRequest(
         docType: String,
         itemsToRequest: Map<String, Map<String, Boolean>>,
-        requestInfo: Map<String, ByteArray>?,
+        requestInfo: Map<String, ByteString>?,
         readerKeySecureArea: SecureArea,
         readerKeyAlias: String,
         readerKeyCertificateChain: X509CertChain,
@@ -94,7 +94,7 @@ class DeviceRequestGenerator(
                 if (requestInfo != null) {
                     putCborMap("requestInfo") {
                         for ((key, value) in requestInfo) {
-                            put(key, RawCbor(value.wrapAsByteStringUnsafe()))
+                            put(key, RawCbor(value))
                         }
                     }
                 }
@@ -107,7 +107,7 @@ class DeviceRequestGenerator(
         val encodedReaderAuthentication = Cbor.encode(
             buildCborArray {
                 add("ReaderAuthentication")
-                add(RawCbor(encodedSessionTranscript.wrapAsByteStringUnsafe()))
+                add(RawCbor(encodedSessionTranscript))
                 add(itemsRequestBytesDataItem)
             }
         )
@@ -162,7 +162,7 @@ class DeviceRequestGenerator(
     suspend fun addDocumentRequest(
         docType: String,
         itemsToRequest: Map<String, Map<String, Boolean>>,
-        requestInfo: Map<String, ByteArray>?,
+        requestInfo: Map<String, ByteString>?,
         readerKey: PrivateKey?,
         signatureAlgorithm: Algorithm,
         readerKeyCertificateChain: X509CertChain?,
@@ -188,7 +188,7 @@ class DeviceRequestGenerator(
                         }
                     }
                 }
-            ).toByteArray()
+            )
         }
 
         val encodedItemsRequest = Cbor.encode(
@@ -206,7 +206,7 @@ class DeviceRequestGenerator(
                 if (requestInfoMutableMap.isNotEmpty()) {
                     putCborMap("requestInfo") {
                         for ((key, value) in requestInfoMutableMap) {
-                            put(key, RawCbor(value.wrapAsByteStringUnsafe()))
+                            put(key, RawCbor(value))
                         }
                     }
                 }
@@ -220,7 +220,7 @@ class DeviceRequestGenerator(
             val encodedReaderAuthentication = Cbor.encode(
                 buildCborArray {
                     add("ReaderAuthentication")
-                    add(RawCbor(encodedSessionTranscript.wrapAsByteStringUnsafe()))
+                    add(RawCbor(encodedSessionTranscript))
                     add(itemsRequestBytesDataItem)
                 }
             )
@@ -263,10 +263,10 @@ class DeviceRequestGenerator(
      *
      * @return the bytes of `DeviceRequest` CBOR.
      */
-    fun generate(): ByteArray = Cbor.encode(
+    fun generate(): ByteString = Cbor.encode(
         buildCborMap {
             put("version", "1.0")
             put("docRequests", docRequestsBuilder.end().build())
         }
-    ).toByteArray()
+    )
 }

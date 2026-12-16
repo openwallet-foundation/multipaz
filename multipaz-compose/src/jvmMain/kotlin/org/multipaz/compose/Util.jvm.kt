@@ -26,9 +26,9 @@ actual fun getApplicationInfo(appId: String): ApplicationInfo {
     throw NotImplementedError("ApplicationInfo is not available on JVM Desktop")
 }
 
-actual fun decodeImage(encodedData: ByteArray): ImageBitmap {
+actual fun decodeImage(encodedData: ByteString): ImageBitmap {
     try {
-        return Image.makeFromEncoded(encodedData).use { image ->
+        return Image.makeFromEncoded(encodedData.toByteArray()).use { image ->
             val pixels = image.width.toLong() * image.height.toLong()
             if (image.width <= 0 || image.height <= 0 || pixels > MAX_DECODED_IMAGE_PIXELS) {
                 Logger.e(

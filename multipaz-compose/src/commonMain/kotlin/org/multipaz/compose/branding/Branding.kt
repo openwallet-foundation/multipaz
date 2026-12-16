@@ -84,7 +84,7 @@ interface Branding {
     fun AvatarIcon(
         size: Dp,
         name: String,
-        additionalData: ByteArray? = null,
+        additionalData: ByteString? = null,
         modifier: Modifier = Modifier
     )
 
@@ -128,7 +128,7 @@ private object DefaultBranding: Branding {
         defaultRenderFallbackCardArt(document)
 
     @Composable
-    override fun AvatarIcon(size: Dp, name: String, additionalData: ByteArray?, modifier: Modifier) =
+    override fun AvatarIcon(size: Dp, name: String, additionalData: ByteString?, modifier: Modifier) =
         defaultAvatarIcon(size, name, additionalData, modifier)
 }
 
@@ -156,7 +156,7 @@ private suspend fun getFallbackBaseImage(): ImageBitmap {
         return fallbackBaseImage!!
     }
     val baseImageBytes = Res.readBytes("drawable/default_card_art.png")
-    fallbackBaseImage = decodeImage(baseImageBytes)
+    fallbackBaseImage = decodeImage(ByteString(baseImageBytes))
     return fallbackBaseImage!!
 }
 
@@ -203,7 +203,7 @@ private suspend fun defaultRenderFallbackCardArt(
 private fun defaultAvatarIcon(
     size: Dp,
     name: String,
-    additionalData: ByteArray?,
+    additionalData: ByteString?,
     modifier: Modifier
 ) {
     val initials = name
@@ -214,7 +214,7 @@ private fun defaultAvatarIcon(
 
     var colorRgb = name.hashCode()
     additionalData?.let {
-        colorRgb = colorRgb.xor(it.contentHashCode())
+        colorRgb = colorRgb.xor(it.hashCode())
     }
     val color = Color(colorRgb.toLong() or 0xFF000000) // Ensure alpha is not zero
 

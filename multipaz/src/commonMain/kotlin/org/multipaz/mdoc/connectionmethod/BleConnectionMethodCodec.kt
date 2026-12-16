@@ -17,11 +17,9 @@ import org.multipaz.nfc.Nfc
 import org.multipaz.util.ByteDataReader
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
-import org.multipaz.util.appendByteArray
+import org.multipaz.util.appendByteString
 import org.multipaz.util.appendUInt64Le
 import org.multipaz.util.appendUInt8
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 
 private const val TAG = "BleConnectionMethodCodec"
 
@@ -268,7 +266,7 @@ internal fun encodeBleDeviceRetrievalMethod(
                 put(OPTION_KEY_CENTRAL_MODE_UUID, coalesced.centralModeUuid!!.toByteString())
             }
             if (addressToEmit != null) {
-                put(OPTION_KEY_PERIPHERAL_ADDRESS, addressToEmit.toEncoded().wrapAsByteStringUnsafe())
+                put(OPTION_KEY_PERIPHERAL_ADDRESS, addressToEmit.toEncoded())
             }
             if (psmToEmit != null) {
                 put(OPTION_KEY_DIRECT_L2CAP_PSM, psmToEmit)
@@ -358,7 +356,7 @@ internal fun decodeBleDeviceRetrievalMethod(
         "At least one mode in BleOptions must be true"
     }
     val peripheralAddress = map.getOrNull(OPTION_KEY_PERIPHERAL_ADDRESS)?.let {
-        it.asBstr.withUnsafeByteArray { arr -> BlePeripheralAddress.fromEncoded(arr) }
+        BlePeripheralAddress.fromEncoded(it.asBstr)
     }
     val peripheralModeUuid = map.getOrNull(OPTION_KEY_PERIPHERAL_MODE_UUID)?.let {
         UUID.fromByteString(it.asBstr)
@@ -483,7 +481,7 @@ internal fun encodeBleNdefHandoverCarrier(
             val encodedAddress = addressToEmit.toEncoded()
             appendUInt8(1 + encodedAddress.size) // 0x08
             appendUInt8(BLE_LE_BLUETOOTH_DEVICE_ADDRESS)
-            appendByteArray(encodedAddress)
+            appendByteString(encodedAddress)
         }
     }
 
@@ -604,7 +602,7 @@ internal fun decodeBleNdefHandoverCarrier(
             val msb = reader.getUInt64Le()
             uuid = UUID(msb, lsb)
         } else if (type == BLE_LE_BLUETOOTH_DEVICE_ADDRESS && len == 8u.toUByte()) {
-            val encodedAddr = reader.getByteString(7).toByteArray()
+            val encodedAddr = reader.getByteString(7)
             peripheralAddress = try {
                 BlePeripheralAddress.fromEncoded(encodedAddr)
             } catch (e: IllegalArgumentException) {

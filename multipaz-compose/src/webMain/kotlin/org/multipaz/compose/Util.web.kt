@@ -24,9 +24,9 @@ actual fun getApplicationInfo(appId: String): ApplicationInfo {
     throw NotImplementedError("This information is not available not implemented on Js or WasmJS")
 }
 
-actual fun decodeImage(encodedData: ByteArray): ImageBitmap {
+actual fun decodeImage(encodedData: ByteString): ImageBitmap {
     return try {
-        val image = Image.makeFromEncoded(encodedData)
+        val image = Image.makeFromEncoded(encodedData.toByteArray())
         try {
             val pixels = image.width.toLong() * image.height.toLong()
             if (image.width <= 0 || image.height <= 0 || pixels > MAX_DECODED_IMAGE_PIXELS) {

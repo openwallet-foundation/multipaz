@@ -631,7 +631,7 @@ private fun RenderImage(
 ) {
     val image = remember { mutableStateOf<ImageBitmap?>(null)}
     LaunchedEffect(bytes) {
-        image.value = bytes?.let { decodeImage(it.toByteArray()) }
+        image.value = bytes?.let { decodeImage(it) }
     }
     image.value?.let { bitmap ->
         Image(

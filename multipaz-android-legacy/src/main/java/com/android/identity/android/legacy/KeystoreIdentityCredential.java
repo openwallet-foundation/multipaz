@@ -29,6 +29,8 @@ import org.multipaz.document.DocumentStore;
 import org.multipaz.document.NameSpacedData;
 import org.multipaz.util.Logger;
 
+import kotlinx.io.bytestring.ByteString;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -858,7 +860,8 @@ public class KeystoreIdentityCredential extends IdentityCredential {
         for (PersonalizationData.NamespaceData namespaceData : mData.getNamespaceDatas()) {
             for (String entryName : namespaceData.getEntryNames()) {
                 byte[] value = namespaceData.getEntryValue(entryName);
-                nsBuilder.putEntry(namespaceData.mNamespace, entryName, value);
+                nsBuilder.putEntry(namespaceData.mNamespace, entryName,
+                        new ByteString(value, 0, value.length));
             }
         }
         return nsBuilder.build();

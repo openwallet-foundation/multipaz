@@ -41,7 +41,7 @@ internal interface BlePeripheralManager {
 
     suspend fun writeToStateCharacteristic(value: Int)
 
-    suspend fun sendMessage(message: ByteArray)
+    suspend fun sendMessage(message: ByteString)
 
     suspend fun shutdown() {}
 

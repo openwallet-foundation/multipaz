@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.nfc.nfcCceTransact
 import org.multipaz.mdoc.role.MdocRole
@@ -321,7 +322,7 @@ class NfcCceTransportMdocReader(
                                     "${pendingMessages.size} pending messages"
                         )
                         pendingMessages.forEachIndexed { idx, message ->
-                            negotiatedTransport.sendMessage(message.toByteArray())
+                            negotiatedTransport.sendMessage(message)
                             Logger.i(
                                 TAG,
                                 "Sending message over Transport of length ${message.size} (backlog index $idx)"
@@ -333,7 +334,7 @@ class NfcCceTransportMdocReader(
                     while (true) {
                         val message = negotiatedTransport.waitForMessage()
                         Logger.i(TAG, "Received message over Transport of length ${message.size}")
-                        conveyMessage(ByteString(message), false)
+                        conveyMessage(message, false)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -387,9 +388,8 @@ class NfcCceTransportMdocReader(
         }
     }
 
-    override suspend fun sendMessage(message: ByteArray) {
-        val messageBs = ByteString(message)
-        val info = parseCceSessionMessageInfo(messageBs)
+    override suspend fun sendMessage(message: ByteString) {
+        val info = parseCceSessionMessageInfo(message)
         val sendDirectlyOnTransport = mutex.withLock {
             check(_state.value == State.CONNECTED) { "Expected state CONNECTED, got ${_state.value}" }
             if (negotiatedTransport != null) {
@@ -404,7 +404,7 @@ class NfcCceTransportMdocReader(
                             failTransport(err)
                             throw err
                         }
-                        negotiatedTransportPendingOutgoingMessages.add(messageBs)
+                        negotiatedTransportPendingOutgoingMessages.add(message)
                     }
                     false
                 }
@@ -417,7 +417,7 @@ class NfcCceTransportMdocReader(
             disconnectNfcSent = true
         }
         if (canSendViaNfc) {
-            writingQueue.send(messageBs)
+            writingQueue.send(message)
         }
 
         if (sendDirectlyOnTransport && negotiatedTransport != null) {
@@ -440,7 +440,7 @@ class NfcCceTransportMdocReader(
         numSent += 1
     }
 
-    override suspend fun waitForMessage(): ByteArray {
+    override suspend fun waitForMessage(): ByteString {
         mutex.withLock {
             if (_state.value == State.FAILED) {
                 throw MdocTransportException("Transport already failed")
@@ -448,7 +448,7 @@ class NfcCceTransportMdocReader(
             check(_state.value == State.CONNECTED) { "Expected state CONNECTED, got ${_state.value}" }
         }
         try {
-            return incomingMessages.receive().toByteArray()
+            return incomingMessages.receive()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {

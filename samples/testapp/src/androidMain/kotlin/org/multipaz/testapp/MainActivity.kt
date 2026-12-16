@@ -21,6 +21,7 @@ import io.ktor.client.engine.android.Android
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.applinks.AppLinksCheck
 import org.multipaz.bthci.AndroidUsbHciPacketIo
 import org.multipaz.context.initializeApplication
@@ -105,7 +106,7 @@ class MainActivity : FragmentActivity() {
                     CoroutineScope(Dispatchers.IO).launch {
                         try {
                             contentResolver.openInputStream(uri)?.use { inputStream ->
-                                val fileContent: ByteArray = inputStream.readBytes()
+                                val fileContent = ByteString(inputStream.readBytes())
                                 val app = App.getInstance()
                                 app.importMpzPass(fileContent)
                             }

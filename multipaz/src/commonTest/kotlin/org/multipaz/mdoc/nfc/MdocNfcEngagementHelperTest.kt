@@ -30,7 +30,6 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
 import kotlin.random.Random
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -487,7 +486,7 @@ class MdocNfcEngagementHelperTest {
             onHandoverComplete = { connectionMethods, _, handover ->
                 assertEquals(1, connectionMethods.size)
                 val hrBytes = handover.asArray[1].asBstr
-                val hrMessage = NdefMessage.fromEncoded(hrBytes.toByteArray())
+                val hrMessage = NdefMessage.fromEncoded(hrBytes)
                 assertTrue(
                     hrMessage.records.any {
                         it.type.decodeToString() == Nfc.EXTERNAL_TYPE_ISO_18013_5_READER_ENGAGEMENT &&
@@ -694,7 +693,7 @@ class MdocNfcEngagementHelperTest {
         tag.selectFile(0xe104)
         val secondLengthBytes = tag.readBinary(0, 2)
         assertEquals(1, handoverCompleteCalls)
-        assertContentEquals(firstLengthBytes, secondLengthBytes)
+        assertEquals(firstLengthBytes, secondLengthBytes)
     }
 
     @Test
@@ -749,7 +748,7 @@ class MdocNfcEngagementHelperTest {
         val engagementHelper = MdocNfcEngagementHelper(
             eDeviceKey = getEDeviceKeyPub(),
             onHandoverComplete = { _, _, handover ->
-                val hrMessage = NdefMessage.fromEncoded(handover.asArray[1].asBstr.toByteArray())
+                val hrMessage = NdefMessage.fromEncoded(handover.asArray[1].asBstr)
                 capturedHrRecord = HandoverRequestRecord.fromNdefRecord(hrMessage.records.first())
             },
             onError = { error -> fail("Unexpected error: $error") },

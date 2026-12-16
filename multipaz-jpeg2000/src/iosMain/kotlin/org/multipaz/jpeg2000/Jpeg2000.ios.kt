@@ -6,6 +6,7 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.get
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
+import kotlinx.io.bytestring.ByteString
 import platform.CoreFoundation.CFDataCreate
 import platform.CoreFoundation.CFDictionaryGetValue
 import platform.CoreFoundation.CFRelease
@@ -33,15 +34,16 @@ import platform.ImageIO.kCGImagePropertyPixelWidth
 private const val MAX_IMAGE_PIXELS: Long = 16_777_216L
 
 @OptIn(ExperimentalForeignApi::class)
-actual fun decodeJpeg2000(encodedData: ByteArray): DecodedJpeg2000Image? {
+actual fun decodeJpeg2000(encodedData: ByteString): DecodedJpeg2000Image? {
     if (!isJpeg2000(encodedData)) {
         return null
     }
-    val cfData = encodedData.usePinned { pinned ->
+    val bytes = encodedData.toByteArray()
+    val cfData = bytes.usePinned { pinned ->
         CFDataCreate(
             allocator = kCFAllocatorDefault,
             bytes = pinned.addressOf(0).reinterpret(),
-            length = encodedData.size.toLong()
+            length = bytes.size.toLong()
         )
     } ?: return null
     val source = CGImageSourceCreateWithData(data = cfData, options = null)

@@ -2,7 +2,7 @@ package org.multipaz.revocation
 
 import kotlinx.io.Buffer
 import kotlinx.io.bytestring.ByteString
-import kotlinx.io.readByteArray
+import kotlinx.io.readByteString
 import kotlinx.serialization.json.JsonObject
 import org.multipaz.cbor.DataItem
 import org.multipaz.crypto.X509Cert
@@ -32,7 +32,7 @@ import kotlin.time.Instant
  */
 class StatusList(
     val bitsPerItem: Int,
-    private val statusList: ByteArray
+    private val statusList: ByteString
 ) {
     private val itemsPerByte = 8 / bitsPerItem
     private val mask = (-1 shl bitsPerItem).inv()
@@ -78,7 +78,7 @@ class StatusList(
         val creationTime = Clock.System.now()
         return CompressedStatusList(
             bitsPerItem = bitsPerItem,
-            compressedStatusList = ByteString(statusList).zlibDeflate(9),
+            compressedStatusList = statusList.zlibDeflate(9),
             creationTime = creationTime,
             expirationTime = creationTime + timeToLive,
             aggregationUri = aggregationUri,
@@ -155,7 +155,7 @@ class StatusList(
             buffer.writeByte(currentByte.toByte())
             return StatusList(
                 bitsPerItem = bitsPerItem,
-                statusList = buffer.readByteArray()
+                statusList = buffer.readByteString()
             )
         }
     }
@@ -203,7 +203,7 @@ class StatusList(
          * @throws InvalidRequestException when CWT validation fails
          */
         suspend fun fromCwt(
-            cwt: ByteArray,
+            cwt: ByteString,
             trustedRootCert: X509Cert,
             checks: Map<WebTokenCheck, String> = mapOf(),
             atTime: Instant = Clock.System.now(),

@@ -1,5 +1,6 @@
 package org.multipaz.compose
 
+import kotlinx.io.bytestring.ByteString
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.zip.CRC32
@@ -61,13 +62,13 @@ class DecodeImageBoundsTest {
 
     @Test
     fun decodeImageAcceptsSmallPngAndRejectsOversizedPng() {
-        val validPng = buildMinimalPng(width = 2, height = 2)
+        val validPng = ByteString(buildMinimalPng(width = 2, height = 2))
         val decoded = decodeImage(validPng)
         assertEquals(2, decoded.width)
         assertEquals(2, decoded.height)
 
         // 5000 x 5000 = 25 MP exceeds MAX_DECODED_IMAGE_PIXELS (16 MP)
-        val oversizedPng = buildMinimalPng(width = 5000, height = 5000)
+        val oversizedPng = ByteString(buildMinimalPng(width = 5000, height = 5000))
         val rejected = decodeImage(oversizedPng)
         assertEquals(1, rejected.width)
         assertEquals(1, rejected.height)

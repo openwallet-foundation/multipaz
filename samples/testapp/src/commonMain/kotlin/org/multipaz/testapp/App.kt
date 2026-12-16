@@ -1106,9 +1106,9 @@ class App private constructor (val promptModel: PromptModel) {
         }
     }
 
-    fun importMpzPass(encodedMpzPass: ByteArray) {
+    fun importMpzPass(encodedMpzPass: ByteString) {
         CoroutineScope(Dispatchers.Default).launch {
-            mpzPassesToImport.send(ByteString(encodedMpzPass))
+            mpzPassesToImport.send(encodedMpzPass)
         }
     }
 

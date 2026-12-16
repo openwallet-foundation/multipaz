@@ -11,6 +11,7 @@ import com.android.identity.android.util.IsoDepTransceiver
 import com.android.identity.android.util.NfcUtil
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodNfc
+import kotlinx.io.bytestring.ByteString
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -157,7 +158,7 @@ class LegacyTransportBoundsTest {
                     isConnected = false
                 }
                 override fun transceive(data: ByteArray): ByteArray {
-                    val cmd = CommandApdu.decode(data)
+                    val cmd = CommandApdu.decode(ByteString(data))
                     return when (cmd.ins) {
                         Nfc.INS_SELECT -> byteArrayOf(0x90.toByte(), 0x00)
                         Nfc.INS_ENVELOPE -> byteArrayOf(0x53, 0x05, 0x01, 0x02, 0x61, 0x00)

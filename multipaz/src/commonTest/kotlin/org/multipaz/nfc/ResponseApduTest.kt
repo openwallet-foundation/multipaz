@@ -43,13 +43,13 @@ class ResponseApduTest {
             )
             assertEquals(
                 responseApdu,
-                ResponseApdu.decode(hexEncoding.fromHex().toByteArray()),
-                "Decoding of $hexEncoding is ${ResponseApdu.decode(hexEncoding.fromHex().toByteArray())} which wasn't expected"
+                ResponseApdu.decode(hexEncoding.fromHex()),
+                "Decoding of $hexEncoding is ${ResponseApdu.decode(hexEncoding.fromHex())} which wasn't expected"
             )
         }
 
-        assertEquals(0x6a, ResponseApdu.decode("6a82".fromHex().toByteArray()).sw1)
-        assertEquals(0x82, ResponseApdu.decode("6a82".fromHex().toByteArray()).sw2)
+        assertEquals(0x6a, ResponseApdu.decode("6a82".fromHex()).sw1)
+        assertEquals(0x82, ResponseApdu.decode("6a82".fromHex()).sw2)
 
     }
 }

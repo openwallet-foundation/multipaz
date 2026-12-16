@@ -40,7 +40,7 @@ private func processMpzpassFile(_ url: URL) {
     
     do {
         let fileData = try Data(contentsOf: url)
-        MainViewControllerKt.processMpzPassPayload(encodedMpzPass: fileData.toByteArray())
+        MainViewControllerKt.processMpzPassPayload(encodedMpzPass: fileData.toByteString())
     } catch {
         print("Error reading mpzpass file: \(error.localizedDescription)")
     }

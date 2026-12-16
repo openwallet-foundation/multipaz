@@ -19,6 +19,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
+import kotlinx.io.bytestring.isNotEmpty
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -234,7 +236,7 @@ internal class BleTransportPeripheralMdoc(
         }
     }
 
-    override suspend fun waitForMessage(): ByteArray {
+    override suspend fun waitForMessage(): ByteString {
         mutex.withLock {
             if (_state.value == State.FAILED) {
                 throw MdocTransportException("Transport already failed")
@@ -262,7 +264,7 @@ internal class BleTransportPeripheralMdoc(
         }
     }
 
-    override suspend fun sendMessage(message: ByteArray) {
+    override suspend fun sendMessage(message: ByteString) {
         var sendStarted = false
         var statsRecorded = false
         try {

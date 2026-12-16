@@ -41,7 +41,6 @@ import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -82,10 +81,10 @@ class DeviceRequestGeneratorTest {
             validUntil = validUntil
         ).build()
         val readerCertChain = X509CertChain(listOf(readerCert))
-        val mdlRequestInfo = mutableMapOf<String, ByteArray>()
-        mdlRequestInfo["foo"] = Cbor.encode(Tstr("bar")).toByteArray()
-        mdlRequestInfo["bar"] = Cbor.encode(42.toDataItem()).toByteArray()
-        val encodedDeviceRequest = DeviceRequestGenerator(encodedSessionTranscript.toByteArray())
+        val mdlRequestInfo = mutableMapOf<String, ByteString>()
+        mdlRequestInfo["foo"] = Cbor.encode(Tstr("bar"))
+        mdlRequestInfo["bar"] = Cbor.encode(42.toDataItem())
+        val encodedDeviceRequest = DeviceRequestGenerator(encodedSessionTranscript)
             .addDocumentRequest(
                 MDL_DOCTYPE,
                 mdlItemsToRequest,
@@ -105,7 +104,7 @@ class DeviceRequestGeneratorTest {
             .generate()
         val deviceRequest = DeviceRequestParser(
             encodedDeviceRequest,
-            encodedSessionTranscript.toByteArray()
+            encodedSessionTranscript
         )
             .parse()
         assertEquals("1.0", deviceRequest.version)
@@ -135,8 +134,8 @@ class DeviceRequestGeneratorTest {
         val requestInfo = docRequest.requestInfo
         assertNotNull(requestInfo)
         assertEquals(2, requestInfo.keys.size.toLong())
-        assertContentEquals(Cbor.encode(Tstr("bar")).toByteArray(), requestInfo["foo"])
-        assertContentEquals(Cbor.encode(42.toDataItem()).toByteArray(), requestInfo["bar"])
+        assertEquals(Cbor.encode(Tstr("bar")), requestInfo["foo"])
+        assertEquals(Cbor.encode(42.toDataItem()), requestInfo["bar"])
         docRequest = it.next()
         assertTrue(docRequest.readerAuthenticated)
         assertEquals(MVR_DOCTYPE, docRequest.docType)
@@ -148,7 +147,7 @@ class DeviceRequestGeneratorTest {
         assertEquals(0, docRequest.requestInfo.size.toLong())
 
         // Check that we use the right COSE algorithm identifier...
-        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(ByteString(encodedDeviceRequest)))
+        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest))
         newDeviceRequest.verifyReaderAuthentication(Cbor.decode(encodedSessionTranscript))
         assertEquals(
             Algorithm.ES256.coseAlgorithmIdentifier!!,
@@ -197,7 +196,7 @@ class DeviceRequestGeneratorTest {
         )
         val readerCertChain = X509CertChain(listOf(readerCert, readerRootCert))
 
-        val encodedDeviceRequest = DeviceRequestGenerator(encodedSessionTranscript.toByteArray())
+        val encodedDeviceRequest = DeviceRequestGenerator(encodedSessionTranscript)
             .addDocumentRequest(
                 docType = MDL_DOCTYPE,
                 itemsToRequest = mdlItemsToRequest,
@@ -209,7 +208,7 @@ class DeviceRequestGeneratorTest {
             .generate()
         val deviceRequest = DeviceRequestParser(
             encodedDeviceRequest,
-            encodedSessionTranscript.toByteArray()
+            encodedSessionTranscript
         )
             .parse()
         val docRequest = deviceRequest.docRequests[0]
@@ -217,7 +216,7 @@ class DeviceRequestGeneratorTest {
         assertEquals(readerCertChain, docRequest.readerCertificateChain)
 
         // Check that we use the right COSE algorithm identifier...
-        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(ByteString(encodedDeviceRequest)))
+        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest))
         newDeviceRequest.verifyReaderAuthentication(Cbor.decode(encodedSessionTranscript))
         assertEquals(
             Algorithm.ES256.coseAlgorithmIdentifier!!,

@@ -1,5 +1,6 @@
 package org.multipaz.jpeg2000
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.Logger
 
 private const val TAG = "OpenJpegJni"
@@ -13,14 +14,14 @@ internal object OpenJpegJni {
     external fun decodeNative(encodedData: ByteArray, outDimensions: IntArray): IntArray?
 }
 
-actual fun decodeJpeg2000(encodedData: ByteArray): DecodedJpeg2000Image? {
+actual fun decodeJpeg2000(encodedData: ByteString): DecodedJpeg2000Image? {
     if (!isJpeg2000(encodedData)) {
         return null
     }
     return try {
         NativeLoader.ensureLoaded()
         val dimensions = IntArray(2)
-        val pixels = OpenJpegJni.decodeNative(encodedData, dimensions) ?: return null
+        val pixels = OpenJpegJni.decodeNative(encodedData.toByteArray(), dimensions) ?: return null
         val width = dimensions[0]
         val height = dimensions[1]
         if (width <= 0 || height <= 0 || pixels.size != width * height) {

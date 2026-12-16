@@ -15,6 +15,7 @@
  */
 package org.multipaz.mdoc.response
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -25,7 +26,6 @@ import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
 import org.multipaz.cbor.putCborMap
 import org.multipaz.mdoc.zkp.ZkDocument
-import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for building `DeviceResponse` [CBOR](http://cbor.io/)
@@ -88,28 +88,28 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
      */
     fun addDocument(
         docType: String,
-        encodedDeviceNamespaces: ByteArray,
-        encodedDeviceSignature: ByteArray?,
-        encodedDeviceMac: ByteArray?,
-        issuerNameSpaces: Map<String?, List<ByteArray?>>,
+        encodedDeviceNamespaces: ByteString,
+        encodedDeviceSignature: ByteString?,
+        encodedDeviceMac: ByteString?,
+        issuerNameSpaces: Map<String?, List<ByteString?>>,
         errors: Map<String?, Map<String?, Long?>>?,
-        encodedIssuerAuth: ByteArray
+        encodedIssuerAuth: ByteString
     ) = apply {
         val issuerSigned = buildCborMap {
             putCborMap("nameSpaces") {
                 for ((ns, encodedIssuerSignedItemBytesList) in issuerNameSpaces) {
                     putCborArray(ns!!) {
                         for (encodedIssuerSignedItemBytes in encodedIssuerSignedItemBytesList) {
-                            add(RawCbor(encodedIssuerSignedItemBytes!!.wrapAsByteStringUnsafe()))
+                            add(RawCbor(encodedIssuerSignedItemBytes!!))
                         }
                     }
                 }
             }
-            put("issuerAuth", RawCbor(encodedIssuerAuth.wrapAsByteStringUnsafe()))
+            put("issuerAuth", RawCbor(encodedIssuerAuth))
         }
 
         val deviceAuthType: String
-        val deviceAuth: ByteArray?
+        val deviceAuth: ByteString?
         require(!(encodedDeviceSignature != null && encodedDeviceMac != null)) {
             "Cannot specify both Signature and MAC"
         }
@@ -123,9 +123,9 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
             throw IllegalArgumentException("No authentication mechanism used")
         }
         val deviceSigned = buildCborMap {
-            put("nameSpaces", Tagged(Tagged.ENCODED_CBOR, Bstr(encodedDeviceNamespaces.wrapAsByteStringUnsafe())))
+            put("nameSpaces", Tagged(Tagged.ENCODED_CBOR, Bstr(encodedDeviceNamespaces)))
             putCborMap("deviceAuth") {
-                put(deviceAuthType, RawCbor(deviceAuth.wrapAsByteStringUnsafe()))
+                put(deviceAuthType, RawCbor(deviceAuth))
             }
         }
 
@@ -160,8 +160,8 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
      * @return the generator.
      * @throws IllegalStateException if ZK documents have already been added.
      */
-    fun addDocument(encodedDocument: ByteArray) = apply {
-        mDocumentsBuilder.add(Cbor.decode(encodedDocument.wrapAsByteStringUnsafe()))
+    fun addDocument(encodedDocument: ByteString) = apply {
+        mDocumentsBuilder.add(Cbor.decode(encodedDocument))
         mDocumentsAdded = true
     }
 
@@ -185,7 +185,7 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
      *
      * @return the bytes of `DeviceResponse` CBOR.
      */
-    fun generate(): ByteArray = Cbor.encode(
+    fun generate(): ByteString = Cbor.encode(
         buildCborMap {
             put("version", "1.0")
             if (mDocumentsAdded) {
@@ -203,5 +203,5 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
 
             put("status", mStatusCode)
         }
-    ).toByteArray()
+    )
 }

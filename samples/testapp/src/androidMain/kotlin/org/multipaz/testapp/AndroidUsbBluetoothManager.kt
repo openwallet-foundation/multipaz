@@ -22,6 +22,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.bthci.AndroidUsbHciPacketIo
 import org.multipaz.bthci.BtHciMdocTransportFactory
 import org.multipaz.bthci.HciPacketIo
@@ -280,8 +282,8 @@ internal object AndroidUsbBluetoothManager {
         }
     }
 
-    private suspend fun executeProbeCommand(io: HciPacketIo, opcode: Int): ByteArray {
-        val cmd = byteArrayOf(
+    private suspend fun executeProbeCommand(io: HciPacketIo, opcode: Int): ByteString {
+        val cmd = ByteString(
             0x01,
             (opcode and 0xFF).toByte(),
             ((opcode ushr 8) and 0xFF).toByte(),
@@ -298,7 +300,7 @@ internal object AndroidUsbBluetoothManager {
                 if (pkt.size < 3 + paramLen || paramLen < 3) continue
                 val evtOpcode = (pkt[4].toInt() and 0xFF) or ((pkt[5].toInt() and 0xFF) shl 8)
                 if (evtOpcode == opcode) {
-                    return pkt.copyOfRange(6, 3 + paramLen)
+                    return pkt.substring(6, 3 + paramLen)
                 }
             }
         }

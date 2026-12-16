@@ -3,6 +3,7 @@ package org.multipaz.nfc
 import android.nfc.tech.IsoDep
 import kotlinx.coroutines.withContext
 import org.multipaz.util.Logger
+import org.multipaz.util.wrapAsByteStringUnsafe
 import java.io.IOException
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
@@ -28,7 +29,7 @@ class NfcIsoTagAndroid(
     }
 
     override suspend fun transceive(command: CommandApdu): ResponseApdu {
-        val encodedCommand = command.encode()
+        val encodedCommand = command.encode().toByteArray()
         check(encodedCommand.size <= maxTransceiveLength) {
             "APDU is ${encodedCommand.size} bytes which exceeds maxTransceiveLength of $maxTransceiveLength bytes"
         }
@@ -58,6 +59,6 @@ class NfcIsoTagAndroid(
         val duration = Clock.System.now() - t0
         Logger.i(TAG, "Sent APDU of ${encodedCommand.size} and received APDU of ${responseApduData.size} bytes " +
         "in ${duration.inWholeMilliseconds} msec")
-        return ResponseApdu.decode(responseApduData)
+        return ResponseApdu.decode(responseApduData.wrapAsByteStringUnsafe())
     }
 }

@@ -26,13 +26,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.context.applicationContext
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
 import org.multipaz.util.fromJavaUuid
 import org.multipaz.util.toHex
 import org.multipaz.util.toJavaUuid
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -266,10 +266,10 @@ internal class GattServerCloseCoordinator<S : Any>(
  */
 internal class AndroidBlePeripheralGattSession<D : Any>(
     private val addressOf: (D) -> String,
-    private val sendResponse: (peer: D, requestId: Int, status: Int, value: ByteArray?) -> Unit,
+    private val sendResponse: (peer: D, requestId: Int, status: Int, value: ByteString?) -> Unit,
     private val onMtuChangedCallback: (mtu: Int) -> Unit,
     private val onCharacteristicReadRequestCallback: (requestId: Int, uuid: UUID) -> Unit,
-    private val onCharacteristicWriteRequestCallback: (uuid: UUID, value: ByteArray) -> Unit,
+    private val onCharacteristicWriteRequestCallback: (uuid: UUID, value: ByteString) -> Unit,
     private val onNotificationSentCallback: (error: Throwable?) -> Unit,
     private val onCentralDisconnectedCallback: () -> Unit,
     private val onPeerMtuForCloseCoordinator: (peerAddress: String) -> Unit = {},
@@ -397,7 +397,7 @@ internal class AndroidBlePeripheralGattSession<D : Any>(
         }
     }
 
-    fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteArray) {
+    fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString) {
         val peer = synchronized(lock) {
             pendingReadDevices.remove(requestId)
         } ?: return
@@ -438,7 +438,7 @@ internal class AndroidBlePeripheralGattSession<D : Any>(
         requestId: Int,
         characteristicUuid: UUID,
         responseNeeded: Boolean,
-        value: ByteArray,
+        value: ByteString,
     ) {
         val peerAddress = addressOf(peer)
         onPeerActivityForCloseCoordinator(peerAddress)
@@ -545,7 +545,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
     private val gattSession = AndroidBlePeripheralGattSession<BluetoothDevice>(
         addressOf = { it.address },
         sendResponse = { peer, requestId, status, value ->
-            gattServer?.sendResponse(peer, requestId, status, 0, value)
+            gattServer?.sendResponse(peer, requestId, status, 0, value?.toByteArray())
         },
         onMtuChangedCallback = { mtu -> callback.onMtuChanged(mtu) },
         onCharacteristicReadRequestCallback = { requestId, uuid ->
@@ -635,11 +635,11 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             offset: Int,
             value: ByteArray?
         ) {
-            val bytes = value ?: ByteArray(0)
+            val bytes = value?.let { ByteString(it) } ?: ByteString()
             Logger.d(
                 TAG,
                 "onCharacteristicWriteRequest: ${device.address} $requestId $offset " +
-                        "${characteristic.uuid} ${bytes.wrapAsByteStringUnsafe().toHex()}"
+                        "${characteristic.uuid} ${bytes.toHex()}"
             )
             val srv = server ?: return
             if (srv !== gattServer) return
@@ -661,12 +661,12 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             offset: Int,
             value: ByteArray?
         ) {
-            val bytes = value ?: ByteArray(0)
+            val bytes = value?.let { ByteString(it) } ?: ByteString()
             if (Logger.isDebugEnabled) {
                 Logger.d(
                     TAG,
                     "onDescriptorWriteRequest: ${device.address} ${descriptor.characteristic.uuid} " +
-                            "$offset ${bytes.wrapAsByteStringUnsafe().toHex()}"
+                            "$offset ${bytes.toHex()}"
                 )
             }
             val srv = server ?: return
@@ -800,7 +800,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
         server2ClientCharacteristicUuid: UUID,
         identCharacteristicUuid: UUID?,
         l2capCharacteristicUuid: UUID?,
-        encodedL2capPsm: ByteArray?
+        encodedL2capPsm: ByteString?
     ) {
         // Defensively release any previous BluetoothGattServer instance before opening a new one
         // so we never leak a serverIf registration or orphan HandleMap entries in Android's
@@ -892,17 +892,18 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
         advertiser?.stopAdvertising(advertiseCallback)
     }
 
-    override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteArray) {
+    override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString) {
         gattSession.sendReadResponse(requestId, statusSuccess, value)
     }
 
-    override fun notifyCharacteristicChanged(uuid: UUID, value: ByteArray) {
+    override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
         val gServer = checkNotNull(gattServer) { "gattServer is null" }
         val device = checkNotNull(gattSession.connectedPeer) { "connectedDevice is null" }
         val characteristic = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
+        val valueBytes = value.toByteArray()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val rc = gServer.notifyCharacteristicChanged(device, characteristic, false, value)
+            val rc = gServer.notifyCharacteristicChanged(device, characteristic, false, valueBytes)
             if (rc != BluetoothStatusCodes.SUCCESS) {
                 callback.onNotificationSent(
                     uuid,
@@ -911,7 +912,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             }
         } else {
             @Suppress("DEPRECATION")
-            characteristic.setValue(value)
+            characteristic.setValue(valueBytes)
             @Suppress("DEPRECATION")
             if (!gServer.notifyCharacteristicChanged(device, characteristic, false)) {
                 callback.onNotificationSent(

@@ -89,13 +89,13 @@ class ConfigurableTrustManager(
                     }
                     is TrustEntryVical -> {
                         val signedVical = SignedVical.parse(
-                            encodedSignedVical = entry.encodedSignedVical.toByteArray()
+                            encodedSignedVical = entry.encodedSignedVical
                         )
                         loadedVicalTrustManagers.add(VicalTrustManager(signedVical) to entry.metadata.testOnly)
                     }
                     is TrustEntryRical -> {
                         val signedRical = SignedRical.parse(
-                            encodedSignedRical = entry.encodedSignedRical.toByteArray()
+                            encodedSignedRical = entry.encodedSignedRical
                         )
                         loadedRicalTrustManagers.add(RicalTrustManager(signedRical) to entry.metadata.testOnly)
                     }

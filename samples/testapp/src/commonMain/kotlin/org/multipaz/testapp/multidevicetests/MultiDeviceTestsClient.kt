@@ -20,6 +20,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.cbor.Cbor
 import org.multipaz.mdoc.engagement.DeviceEngagement
 import kotlin.time.Clock
@@ -98,14 +100,14 @@ class MultiDeviceTestsClient(
                         transport.open(deviceEngagement.eDeviceKeyBytes)
 
                         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
-                        val encodedSessionTranscript = byteArrayOf(0x01, 0x02)
+                        val encodedSessionTranscript = ByteString(0x01, 0x02)
                         val sessionEncryption = SessionEncryption(
                             role = MdocRole.MDOC_READER,
                             eSelfKey = eReaderKey,
                             remotePublicKey = eDeviceKey,
                             encodedSessionTranscript = encodedSessionTranscript
                         )
-                        val deviceRequest = ByteArray(2 * 1024)
+                        val deviceRequest = ByteString(ByteArray(2 * 1024))
                         transport.sendMessage(
                             sessionEncryption.encryptMessage(
                                 messagePlaintext = deviceRequest,
@@ -173,7 +175,7 @@ class MultiDeviceTestsClient(
                                     throw IllegalStateException("Expected status to be unset got $statusCode")
                                 }
                                 // Expects reader to terminate via BLE
-                                transport.sendMessage(byteArrayOf())
+                                transport.sendMessage(ByteString())
                             }
                         }
 

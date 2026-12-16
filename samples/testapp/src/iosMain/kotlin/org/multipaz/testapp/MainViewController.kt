@@ -2,6 +2,7 @@ package org.multipaz.testapp
 
 import androidx.compose.ui.window.ComposeUIViewController
 import kotlinx.coroutines.runBlocking
+import kotlinx.io.bytestring.ByteString
 
 private val app = App.getInstance()
 
@@ -11,4 +12,4 @@ fun MainViewController() = ComposeUIViewController {
 
 fun HandleUrl(url: String) = app.handleUrl(url)
 
-fun processMpzPassPayload(encodedMpzPass: ByteArray) = app.importMpzPass(encodedMpzPass)
+fun processMpzPassPayload(encodedMpzPass: ByteString) = app.importMpzPass(encodedMpzPass)

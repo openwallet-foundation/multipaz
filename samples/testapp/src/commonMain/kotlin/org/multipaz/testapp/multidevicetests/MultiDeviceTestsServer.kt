@@ -24,6 +24,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.cbor.Cbor
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
@@ -199,7 +201,7 @@ class MultiDeviceTestsServer(
                 transport.open(deviceEngagement.eDeviceKeyBytes)
                 val sessionEstablishmentMessage = transport.waitForMessage()
                 val eReaderKey = SessionEncryption.getEReaderKey(sessionEstablishmentMessage)
-                val encodedSessionTranscript = byteArrayOf(0x01, 0x02)
+                val encodedSessionTranscript = ByteString(0x01, 0x02)
                 val sessionEncryption = SessionEncryption(
                     role = MdocRole.MDOC,
                     eSelfKey = eDeviceKey,
@@ -207,7 +209,7 @@ class MultiDeviceTestsServer(
                     encodedSessionTranscript = encodedSessionTranscript
                 )
                 val (deviceRequest, statusCode) = sessionEncryption.decryptMessage(sessionEstablishmentMessage)
-                val deviceResponse = ByteArray(20 * 1024)
+                val deviceResponse = ByteString(ByteArray(20 * 1024))
 
                 when (test) {
                     Test.MDOC_CENTRAL_CLIENT_MODE,
@@ -251,7 +253,7 @@ class MultiDeviceTestsServer(
                                 statusCode = null
                             )
                         )
-                        transport.sendMessage(byteArrayOf())
+                        transport.sendMessage(ByteString())
                     }
                     Test.MDOC_CENTRAL_CLIENT_MODE_READER_TERMINATION_MSG,
                     Test.MDOC_PERIPHERAL_SERVER_MODE_READER_TERMINATION_MSG,

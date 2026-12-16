@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborMap
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
@@ -217,7 +218,7 @@ class NfcCceTransportMdoc(
                     transportReady = true
                     null
                 } else {
-                    val list = transportMessageBacklog.map { it.toByteArray() }
+                    val list = transportMessageBacklog.toList()
                     transportMessageBacklog.clear()
                     list
                 }
@@ -235,7 +236,7 @@ class NfcCceTransportMdoc(
                 while (true) {
                     val message = transport.waitForMessage()
                     Logger.i(TAG, "Received message over Transport of length ${message.size}")
-                    conveyMessage(ByteString(message), false)
+                    conveyMessage(message, false)
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -459,11 +460,10 @@ class NfcCceTransportMdoc(
         }
     }
 
-    override suspend fun sendMessage(message: ByteArray) {
+    override suspend fun sendMessage(message: ByteString) {
         isResponsePending = false
         lastRetapMessage = null
-        val messageBs = ByteString(message)
-        val info = parseCceSessionMessageInfo(messageBs)
+        val info = parseCceSessionMessageInfo(message)
         val activeTransport = mutex.withLock {
             check(_state.value == State.CONNECTED) { "Expected state CONNECTED, got ${_state.value}" }
             val readyTransport = if (transportReady) transport else null
@@ -473,7 +473,7 @@ class NfcCceTransportMdoc(
                     failTransport(err)
                     throw err
                 }
-                transportMessageBacklog.add(messageBs)
+                transportMessageBacklog.add(message)
             }
             readyTransport
         }
@@ -486,12 +486,12 @@ class NfcCceTransportMdoc(
             bytesSent += message.size
         }
         if (canSendViaNfc) {
-            if (sendMessageViaNfc(messageBs)) {
-                Logger.i(TAG, "Sending message over NFC of length ${messageBs.size}")
+            if (sendMessageViaNfc(message)) {
+                Logger.i(TAG, "Sending message over NFC of length ${message.size}")
                 numSentViaNfc += 1
             } else {
                 if (expectTransport) {
-                    Logger.i(TAG, "Error sending message over NFC of length ${messageBs.size} - " +
+                    Logger.i(TAG, "Error sending message over NFC of length ${message.size} - " +
                             "NFC is disconnected, continuing on non-NFC transport")
                     nfcDisconnected = true
                 } else {
@@ -499,8 +499,8 @@ class NfcCceTransportMdoc(
                     addWarning(TransportWarning(TransportWarningCode.NFC_DISCONNECTED_WAITING_FOR_RETAP))
                     _isNfcConnected.value = false
                     _isNfcConnected.first { it }
-                    if (sendMessageViaNfc(messageBs)) {
-                        Logger.i(TAG, "Successfully sent message over NFC after re-tap of length ${messageBs.size}")
+                    if (sendMessageViaNfc(message)) {
+                        Logger.i(TAG, "Successfully sent message over NFC after re-tap of length ${message.size}")
                         numSentViaNfc += 1
                     } else {
                         val e = MdocTransportException(
@@ -516,7 +516,7 @@ class NfcCceTransportMdoc(
         } else {
             Logger.i(
                 TAG,
-                "Not sending message of length ${messageBs.size} over NFC because disconnectNfc was sent or received"
+                "Not sending message of length ${message.size} over NFC because disconnectNfc was sent or received"
             )
         }
 
@@ -527,7 +527,7 @@ class NfcCceTransportMdoc(
         }
     }
 
-    override suspend fun waitForMessage(): ByteArray {
+    override suspend fun waitForMessage(): ByteString {
         mutex.withLock {
             if (_state.value == State.FAILED) {
                 throw MdocTransportException("Transport already failed")
@@ -535,7 +535,7 @@ class NfcCceTransportMdoc(
             check(_state.value == State.CONNECTED) { "Expected state CONNECTED, got ${_state.value}" }
         }
         try {
-            return incomingMessages.receive().toByteArray()
+            return incomingMessages.receive()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {

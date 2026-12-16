@@ -18,9 +18,7 @@ package org.multipaz.storage
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
-import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.buildCborMap
-import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * An storage engine implementing by storing data in memory.
@@ -28,11 +26,11 @@ import org.multipaz.util.wrapAsByteStringUnsafe
  * Data is not persisted anywhere.
  */
 class EphemeralStorageEngine : StorageEngine {
-    private val data = mutableMapOf<String, ByteArray>()
+    private val data = mutableMapOf<String, ByteString>()
 
-    override fun get(key: String): ByteArray? = data[key]
+    override fun get(key: String): ByteString? = data[key]
 
-    override fun put(key: String, data: ByteArray) {
+    override fun put(key: String, data: ByteString) {
         this.data[key] = data
     }
 
@@ -46,20 +44,31 @@ class EphemeralStorageEngine : StorageEngine {
 
     override fun enumerate(): Collection<String> = data.keys
 
-    fun toCbor(): ByteArray {
+    /**
+     * Serializes the contents of this storage engine as CBOR.
+     *
+     * @return CBOR-encoded map from keys to stored values.
+     */
+    fun toCbor(): ByteString {
         return Cbor.encode(
             buildCborMap {
-                data.forEach { (key, value) -> put(key, Bstr(ByteString(value))) }
+                data.forEach { (key, value) -> put(key, Bstr(value)) }
             }
-        ).toByteArray()
+        )
     }
 
     companion object {
-        fun fromCbor(encodedData: ByteArray): EphemeralStorageEngine {
+        /**
+         * Deserializes an [EphemeralStorageEngine] from CBOR encoded by [toCbor].
+         *
+         * @param encodedData the CBOR-encoded storage contents.
+         * @return a new [EphemeralStorageEngine] populated with the decoded entries.
+         */
+        fun fromCbor(encodedData: ByteString): EphemeralStorageEngine {
             val engine = EphemeralStorageEngine()
-            val map = Cbor.decode(encodedData.wrapAsByteStringUnsafe())
-            map.asMap.forEach() { (keyDataItem, valueDataItem) ->
-                engine.data.put(keyDataItem.asTstr, valueDataItem.asBstr.toByteArray())
+            val map = Cbor.decode(encodedData)
+            map.asMap.forEach { (keyDataItem, valueDataItem) ->
+                engine.data[keyDataItem.asTstr] = valueDataItem.asBstr
             }
             return engine
         }

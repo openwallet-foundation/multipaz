@@ -58,11 +58,12 @@ actual fun getApplicationInfo(appId: String): ApplicationInfo {
     }
 }
 
-actual fun decodeImage(encodedData: ByteArray): ImageBitmap {
+actual fun decodeImage(encodedData: ByteString): ImageBitmap {
+    val encodedBytes = encodedData.toByteArray()
     val boundsOptions = BitmapFactory.Options().apply {
         inJustDecodeBounds = true
     }
-    BitmapFactory.decodeByteArray(encodedData, 0, encodedData.size, boundsOptions)
+    BitmapFactory.decodeByteArray(encodedBytes, 0, encodedBytes.size, boundsOptions)
     if (boundsOptions.outWidth > 0 && boundsOptions.outHeight > 0) {
         val pixels = boundsOptions.outWidth.toLong() * boundsOptions.outHeight.toLong()
         if (pixels > MAX_DECODED_IMAGE_PIXELS) {
@@ -73,7 +74,7 @@ actual fun decodeImage(encodedData: ByteArray): ImageBitmap {
             )
             return ImageBitmap(1, 1)
         }
-        val bitmap = BitmapFactory.decodeByteArray(encodedData, 0, encodedData.size)
+        val bitmap = BitmapFactory.decodeByteArray(encodedBytes, 0, encodedBytes.size)
         if (bitmap != null) {
             if (bitmap.width.toLong() * bitmap.height.toLong() > MAX_DECODED_IMAGE_PIXELS) {
                 bitmap.recycle()

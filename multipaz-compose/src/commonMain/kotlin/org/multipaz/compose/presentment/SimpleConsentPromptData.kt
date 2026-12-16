@@ -149,7 +149,7 @@ suspend fun resolveSimpleConsentPromptData(
 
     val document = simpleConsent.credential.document
     val cardArt = if (document.cardArt != null) {
-        decodeImage(document.cardArt!!.toByteArray())
+        decodeImage(document.cardArt!!)
     } else {
         Branding.Current.value.renderFallbackCardArt(document)
     }
@@ -162,7 +162,7 @@ suspend fun resolveSimpleConsentPromptData(
     if (trustedRequesterIdentity != null) {
         requesterName = trustMetadata?.displayName
             ?: trustedRequesterIdentity.identity.certChain.certificates.lastOrNull()?.subject?.name
-        requesterIcon = trustMetadata?.displayIcon?.let { decodeImage(it.toByteArray()) }
+        requesterIcon = trustMetadata?.displayIcon?.let { decodeImage(it) }
         requesterIconUrl = trustMetadata?.displayIconUrl
     } else if (requester.isWebOrigin) {
         requesterName = requester.origin?.takeIf { it.isNotEmpty() }

@@ -15,10 +15,10 @@
  */
 package org.multipaz.document
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DiagnosticOption
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -33,7 +33,7 @@ class NameSpacedDataTest {
             .putEntryString("ns2", "bar1", "foo1")
             .putEntryString("ns2", "bar2", "foo2")
             .putEntryString("test", "tstr", "a string")
-            .putEntryByteString("test", "bstr", byteArrayOf(1, 2))
+            .putEntryByteString("test", "bstr", ByteString(1, 2))
             .putEntryNumber("test", "pos", 42)
             .putEntryNumber("test", "neg", -42)
             .putEntryBoolean("test", "true", true)
@@ -66,7 +66,7 @@ class NameSpacedDataTest {
             )
         )
         checkNameSpaced(nameSpacedData)
-        val decoded = NameSpacedData.fromEncodedCbor(asCbor.toByteArray())
+        val decoded = NameSpacedData.fromEncodedCbor(asCbor)
         checkNameSpaced(decoded)
     }
 
@@ -118,8 +118,8 @@ class NameSpacedDataTest {
         assertEquals("foo1", nameSpacedData.getDataElementString("ns2", "bar1"))
         assertEquals("foo2", nameSpacedData.getDataElementString("ns2", "bar2"))
         assertEquals("a string", nameSpacedData.getDataElementString("test", "tstr"))
-        assertContentEquals(
-            byteArrayOf(1, 2),
+        assertEquals(
+            ByteString(1, 2),
             nameSpacedData.getDataElementByteString("test", "bstr")
         )
         assertEquals(42, nameSpacedData.getDataElementNumber("test", "pos"))

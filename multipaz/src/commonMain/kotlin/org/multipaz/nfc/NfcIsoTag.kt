@@ -8,8 +8,9 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.util.Logger
-import org.multipaz.util.wrapAsByteStringUnsafe
+import org.multipaz.util.appendByteString
 import kotlin.math.min
 import kotlin.time.Duration
 
@@ -169,7 +170,7 @@ abstract class NfcIsoTag {
      * @return the data which was read.
      * @throws NfcCommandFailedException if the command fails.
      */
-    suspend fun readBinary(offset: Int, length: Int): ByteArray {
+    suspend fun readBinary(offset: Int, length: Int): ByteString {
         require(length > 0) { "Length must be positive" }
         require(offset in 0..0xffff) { "Offset must be between 0 and 0x10000" }
         val response = transceive(
@@ -185,7 +186,7 @@ abstract class NfcIsoTag {
         if (response.status != Nfc.RESPONSE_STATUS_SUCCESS) {
             throw NfcCommandFailedException("Error READ BINARY, status ${response.statusHexString}", response.status)
         }
-        return response.payload.toByteArray()
+        return response.payload
     }
 
     /**
@@ -195,7 +196,7 @@ abstract class NfcIsoTag {
      * @param data the data to write, cannot be larger than 255 bytes.
      * @throws NfcCommandFailedException if the command fails.
      */
-    suspend fun updateBinary(offset: Int, data: ByteArray) {
+    suspend fun updateBinary(offset: Int, data: ByteString) {
         require(data.isNotEmpty()) { "Data to write must be non-empty" }
         require(data.size < 256) { "Data cannot be larger than 255 bytes" }
 
@@ -206,7 +207,7 @@ abstract class NfcIsoTag {
                 ins = 0xd6,
                 p1 = offset / 0x100,
                 p2 = offset.and(0xff),
-                payload = ByteString(data),
+                payload = data,
                 le = 0
             )
         )
@@ -268,11 +269,11 @@ abstract class NfcIsoTag {
             check(chunk.size <= remaining) {
                 "READ BINARY returned ${chunk.size} bytes, exceeding remaining $remaining bytes"
             }
-            builder.append(chunk)
+            builder.appendByteString(chunk)
             offset += chunk.size
             remaining -= chunk.size
         }
-        return NdefMessage.fromEncoded(builder.toByteString().toByteArray())
+        return NdefMessage.fromEncoded(builder.toByteString())
     }
 
     /**
@@ -318,7 +319,7 @@ abstract class NfcIsoTag {
         }
 
         val encodedNdefMessage = ndefMessage.encode()
-        Logger.dHex(TAG, "ndefTransact: Sending NDEF message", encodedNdefMessage.wrapAsByteStringUnsafe())
+        Logger.dHex(TAG, "ndefTransact: Sending NDEF message", encodedNdefMessage)
 
         // See Type 4 Tag Technical Specification Version 1.2 section 7.5.5 NDEF Write Procedure
         // for how this is done.
@@ -336,11 +337,11 @@ abstract class NfcIsoTag {
         // For debugging, this optimization can be turned off by setting this to |true|:
         if (!NDEF_TRANSACT_BYPASS_UPDATE_BINARY_OPTIMIZATION && encodedNdefMessage.size + 2 <= maxUpdateDataSize) {
             updateBinary(
-                0, buildByteString { appendUInt16(encodedNdefMessage.size).append(encodedNdefMessage) }.toByteArray()
+                0, buildByteString { appendUInt16(encodedNdefMessage.size).append(encodedNdefMessage) }
             )
         } else {
             // First command is UPDATE_BINARY to reset length
-            updateBinary(0, buildByteString { appendUInt16(0) }.toByteArray())
+            updateBinary(0, buildByteString { appendUInt16(0) })
 
             // Subsequent commands are UPDATE_BINARY with payload, chopped into bits no longer
             // than maxUpdateDataSize bytes each
@@ -348,7 +349,7 @@ abstract class NfcIsoTag {
             var remaining = encodedNdefMessage.size
             while (remaining > 0) {
                 val numBytesToWrite = remaining.coerceAtMost(maxUpdateDataSize)
-                val bytesToWrite = encodedNdefMessage.copyOfRange(offset, offset + numBytesToWrite)
+                val bytesToWrite = encodedNdefMessage.substring(offset, offset + numBytesToWrite)
                 updateBinary(offset + 2, bytesToWrite)
                 remaining -= numBytesToWrite
                 offset += numBytesToWrite
@@ -356,7 +357,7 @@ abstract class NfcIsoTag {
 
             // Final command is UPDATE_BINARY to write the length
             updateBinary(
-                0, buildByteString { appendUInt16(encodedNdefMessage.size) }.toByteArray()
+                0, buildByteString { appendUInt16(encodedNdefMessage.size) }
             )
         }
         val tWait = Duration.fromWtInt(wtInt)
@@ -369,7 +370,7 @@ abstract class NfcIsoTag {
         // Now read NDEF file...
         val responseMessage = ndefReadMessage(wtInt = wtInt, nWait = nWait, maxLe = maxLe)
         if (Logger.isDebugEnabled) {
-            Logger.dHex(TAG, "ndefTransact: Received NDEF message", responseMessage.encode().wrapAsByteStringUnsafe())
+            Logger.dHex(TAG, "ndefTransact: Received NDEF message", responseMessage.encode())
         }
         return responseMessage
     }

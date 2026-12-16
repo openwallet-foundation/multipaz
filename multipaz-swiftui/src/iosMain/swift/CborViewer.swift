@@ -345,25 +345,24 @@ public struct CborViewer: View {
         showSize: Bool = true,
         cdnOptions: CdnGeneratorOptions = CdnGeneratorOptions.companion.Pretty
     ) {
-        self.init(cborBytes: cborData.toByteArray(), showSize: showSize, cdnOptions: cdnOptions)
+        self.init(cborBytes: cborData.toByteString(), showSize: showSize, cdnOptions: cdnOptions)
     }
 
-    /// Creates a CBOR viewer from a `KotlinByteArray` of encoded CBOR.
+    /// Creates a CBOR viewer from a `ByteString` of encoded CBOR.
     ///
     /// - Parameters:
     ///   - cborBytes: The encoded CBOR bytes to decode and display.
     ///   - showSize: Whether to show the encoded CBOR byte size header above the container.
     ///   - cdnOptions: Options passed to `Cdn.shared.encode`. Defaults to `CdnGeneratorOptions.companion.Pretty`.
     public init(
-        cborBytes: KotlinByteArray,
+        cborBytes: ByteString,
         showSize: Bool = true,
         cdnOptions: CdnGeneratorOptions = CdnGeneratorOptions.companion.Pretty
     ) {
-        let cborByteString = ByteString(bytes: cborBytes)
         do {
-            self.cdnText = try Cdn.shared.encode(encodedCbor: cborByteString, options: cdnOptions)
+            self.cdnText = try Cdn.shared.encode(encodedCbor: cborBytes, options: cdnOptions)
         } catch {
-            let hex = cborByteString.toHex(upperCase: false, byteDivider: "", decodeAsString: false)
+            let hex = cborBytes.toHex(upperCase: false, byteDivider: "", decodeAsString: false)
             self.cdnText = "Error decoding CBOR into CDN: \(error.localizedDescription)\n\nHex:\n\(hex)"
         }
         self.byteCount = showSize ? Int(cborBytes.size) : 0

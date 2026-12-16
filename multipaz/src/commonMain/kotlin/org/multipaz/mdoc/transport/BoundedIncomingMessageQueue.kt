@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
 
 /**
  * Bounded incoming BLE message queue enforcing both a maximum message count and a maximum total
@@ -19,7 +20,7 @@ internal class BoundedIncomingMessageQueue(
         val closed: Boolean = false,
     )
 
-    private val channel = Channel<ByteArray>(maxMessages)
+    private val channel = Channel<ByteString>(maxMessages)
     private val state = MutableStateFlow(QueueState())
 
     /**
@@ -28,7 +29,7 @@ internal class BoundedIncomingMessageQueue(
      * Returns `false` if the queue is closed, the message count limit is reached, or adding
      * [message] would exceed [maxTotalBytes].
      */
-    fun tryEnqueue(message: ByteArray): Boolean {
+    fun tryEnqueue(message: ByteString): Boolean {
         val size = message.size.toLong()
         if (size > maxTotalBytes) {
             return false
@@ -80,12 +81,12 @@ internal class BoundedIncomingMessageQueue(
     }
 
     /** Sends [message] whose byte size was already reserved via [reserveForSend]. */
-    suspend fun sendReserved(message: ByteArray) {
+    suspend fun sendReserved(message: ByteString) {
         channel.send(message)
     }
 
     /** Receives the next queued message and releases its byte budget. */
-    suspend fun receive(): ByteArray {
+    suspend fun receive(): ByteString {
         val message = channel.receive()
         releaseReservation(message.size.toLong())
         return message
@@ -96,7 +97,7 @@ internal class BoundedIncomingMessageQueue(
         state.update { it.copy(closed = true) }
         channel.close()
         while (channel.tryReceive().isSuccess) {
-            // Drain buffered messages so byte arrays become eligible for GC immediately.
+            // Drain buffered messages so byte strings become eligible for GC immediately.
         }
         state.update { it.copy(queuedBytes = 0L, closed = true) }
     }

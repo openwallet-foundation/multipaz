@@ -1,5 +1,6 @@
 package org.multipaz.jpeg2000
 
+import kotlinx.io.bytestring.ByteString
 import java.awt.image.BufferedImage
 import java.io.File
 import kotlin.io.path.createTempDirectory
@@ -46,7 +47,7 @@ internal actual object NativeLoader {
  * Decodes JPEG 2000 encoded image data (either `.jp2` or `.j2k`) into a JVM [BufferedImage]
  * of type [BufferedImage.TYPE_INT_ARGB], or returns `null` if decoding fails.
  */
-fun decodeJpeg2000ToBufferedImage(encodedData: ByteArray): BufferedImage? {
+fun decodeJpeg2000ToBufferedImage(encodedData: ByteString): BufferedImage? {
     val decoded = decodeJpeg2000(encodedData) ?: return null
     val image = BufferedImage(decoded.width, decoded.height, BufferedImage.TYPE_INT_ARGB)
     image.setRGB(0, 0, decoded.width, decoded.height, decoded.argbPixels, 0, decoded.width)

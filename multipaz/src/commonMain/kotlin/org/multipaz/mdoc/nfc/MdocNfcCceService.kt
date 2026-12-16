@@ -33,7 +33,6 @@ import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.mdoc.transport.MdocTransport
 import org.multipaz.mdoc.transport.MdocTransportException
 import org.multipaz.mdoc.transport.MdocTransportFactory
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.mdoc.transport.MdocTransportOptions
 import org.multipaz.mdoc.transport.NfcCceTransportMdoc
 import org.multipaz.mdoc.transport.TransportWarning
@@ -331,7 +330,7 @@ abstract class MdocNfcCceService : MdocNfcPresentmentService() {
                             currentActiveRequest != null && cceTransport?.isResponsePending == true
                         try {
                             val readerPublicKey = current.eReaderKey
-                                ?: SessionEncryption.getEReaderKey(message.toByteArray()).publicKey
+                                ?: SessionEncryption.getEReaderKey(message).publicKey
                             val updatedParams = if (current.eReaderKey == null) {
                                 current.copy(eReaderKey = readerPublicKey)
                             } else {
@@ -349,12 +348,12 @@ abstract class MdocNfcCceService : MdocNfcPresentmentService() {
                                     role = MdocRole.MDOC,
                                     eSelfKey = updatedParams.eDeviceKey.duplicate(),
                                     remotePublicKey = readerPublicKey,
-                                    encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
+                                    encodedSessionTranscript = Cbor.encode(sessionTranscript),
                                     insertSequenceNumbers = true
                                 ).use { sessionEncryption ->
-                                    val (encodedDeviceRequest, _) = sessionEncryption.decryptMessage(message.toByteArray())
+                                    val (encodedDeviceRequest, _) = sessionEncryption.decryptMessage(message)
                                     if (encodedDeviceRequest != null) {
-                                        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest.wrapAsByteStringUnsafe()))
+                                        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest))
                                         newDeviceRequest.verifyReaderAuthentication(sessionTranscript)
                                         if (!newDeviceRequest.isSameAuthenticatedReader(currentActiveRequest, settings.source)) {
                                             Logger.dCbor(TAG, "Current active request", currentActiveRequest.toDataItem())
@@ -368,11 +367,9 @@ abstract class MdocNfcCceService : MdocNfcPresentmentService() {
                                             activeDeviceRequest = null
                                             cceTransport = null
                                             activeEngagement?.sendMessage(
-                                                ByteString(
-                                                    sessionEncryption.encryptMessage(
-                                                        messagePlaintext = null,
-                                                        statusCode = Constants.SESSION_DATA_STATUS_SESSION_TERMINATION
-                                                    )
+                                                sessionEncryption.encryptMessage(
+                                                    messagePlaintext = null,
+                                                    statusCode = Constants.SESSION_DATA_STATUS_SESSION_TERMINATION
                                                 )
                                             )
                                             return@MdocNfcCceEngagementHelper
@@ -389,11 +386,9 @@ abstract class MdocNfcCceService : MdocNfcPresentmentService() {
                                         activeDeviceRequest = null
                                         cceTransport = null
                                         activeEngagement?.sendMessage(
-                                            ByteString(
-                                                sessionEncryption.encryptMessage(
-                                                    messagePlaintext = null,
-                                                    statusCode = Constants.SESSION_DATA_STATUS_SESSION_TERMINATION
-                                                )
+                                            sessionEncryption.encryptMessage(
+                                                messagePlaintext = null,
+                                                statusCode = Constants.SESSION_DATA_STATUS_SESSION_TERMINATION
                                             )
                                         )
                                         return@MdocNfcCceEngagementHelper

@@ -11,6 +11,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Tagged
@@ -28,7 +31,6 @@ import org.multipaz.util.UUID
 import org.multipaz.util.getUInt32
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -70,7 +72,7 @@ import kotlin.time.Duration.Companion.milliseconds
 class BleTransportTest {
     private lateinit var rawSenderKey: EcPublicKey
     private lateinit var senderKey: ByteString
-    private lateinit var senderIdent: ByteArray
+    private lateinit var senderIdent: ByteString
     private val testUuid = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
 
     @BeforeTest
@@ -372,17 +374,17 @@ class BleTransportTest {
         assertNull(manager.identCharacteristicUuidValue)
 
         // Exchange messages over GATT via BlePeripheralManagerImpl chunking/reassembly
-        val incoming = byteArrayOf(1, 2, 3, 4)
+        val incoming = ByteString(1, 2, 3, 4)
         manager.simulateIncomingGattMessage(incoming)
-        assertContentEquals(incoming, transport.waitForMessage())
+        assertEquals(incoming, transport.waitForMessage())
 
-        val outgoing = byteArrayOf(5, 6, 7, 8)
+        val outgoing = ByteString(5, 6, 7, 8)
         transport.sendMessage(outgoing)
         assertEquals(1, manager.sentMessages.size)
-        assertContentEquals(outgoing, manager.sentMessages[0])
+        assertEquals(outgoing, manager.sentMessages[0])
 
         // Empty message sends transport-specific termination over GATT state characteristic
-        transport.sendMessage(byteArrayOf())
+        transport.sendMessage(ByteString())
         assertEquals(listOf(BleTransportConstants.STATE_CHARACTERISTIC_END), manager.stateCharacteristicWrites)
 
         transport.close()
@@ -452,7 +454,7 @@ class BleTransportTest {
             transport.open(senderKey)
         }
         // While waiting for a central to connect, Ident is readable with deriveBleIdent(senderKey).
-        assertContentEquals(senderIdent, manager.readIdentCharacteristic())
+        assertEquals(senderIdent, manager.readIdentCharacteristic())
 
         // Central connects via L2CAP; open() completes and subsequent GATT Ident reads are rejected.
         manager.simulateL2capClientConnected()
@@ -461,14 +463,14 @@ class BleTransportTest {
         assertEquals(1, manager.advertiseServiceCalls)
         assertNull(manager.readIdentCharacteristic())
 
-        val outgoing = byteArrayOf(9, 10)
+        val outgoing = ByteString(9, 10)
         transport.sendMessage(outgoing)
         assertEquals(1, manager.sentMessages.size)
-        assertContentEquals(outgoing, manager.sentMessages[0])
+        assertEquals(outgoing, manager.sentMessages[0])
 
         // Empty message over L2CAP throws MdocTransportException wrapping MdocTransportTerminationException
         val terminationError = assertFailsWith<MdocTransportException> {
-            transport.sendMessage(byteArrayOf())
+            transport.sendMessage(ByteString())
         }
         assertIs<MdocTransportTerminationException>(terminationError.cause)
         assertEquals(MdocTransport.State.FAILED, transport.state.value)
@@ -517,17 +519,17 @@ class BleTransportTest {
         assertEquals(listOf(BleTransportConstants.STATE_CHARACTERISTIC_START), manager.stateCharacteristicWrites)
         assertTrue(manager.connectedL2capPsms.isEmpty())
 
-        val incoming = byteArrayOf(11, 22, 33)
+        val incoming = ByteString(11, 22, 33)
         manager.simulateIncomingGattMessage(incoming)
-        assertContentEquals(incoming, transport.waitForMessage())
+        assertEquals(incoming, transport.waitForMessage())
 
-        val outgoing = byteArrayOf(44, 55, 66)
+        val outgoing = ByteString(44, 55, 66)
         transport.sendMessage(outgoing)
         assertEquals(1, manager.sentMessages.size)
-        assertContentEquals(outgoing, manager.sentMessages[0])
+        assertEquals(outgoing, manager.sentMessages[0])
 
         // Empty message writes STATE_CHARACTERISTIC_END over GATT
-        transport.sendMessage(byteArrayOf())
+        transport.sendMessage(ByteString())
         assertEquals(
             listOf(BleTransportConstants.STATE_CHARACTERISTIC_START, BleTransportConstants.STATE_CHARACTERISTIC_END),
             manager.stateCharacteristicWrites
@@ -579,7 +581,7 @@ class BleTransportTest {
         assertEquals(listOf(192), manager1.connectedL2capPsms)
 
         val termErr1 = assertFailsWith<MdocTransportException> {
-            centralMdoc.sendMessage(byteArrayOf())
+            centralMdoc.sendMessage(ByteString())
         }
         assertIs<MdocTransportTerminationException>(termErr1.cause)
         assertEquals(MdocTransport.State.FAILED, centralMdoc.state.value)
@@ -602,7 +604,7 @@ class BleTransportTest {
         assertEquals(listOf(200), manager2.connectedL2capPsms)
 
         val termErr2 = assertFailsWith<MdocTransportException> {
-            peripheralMdocReader.sendMessage(byteArrayOf())
+            peripheralMdocReader.sendMessage(ByteString())
         }
         assertIs<MdocTransportTerminationException>(termErr2.cause)
         assertEquals(MdocTransport.State.FAILED, peripheralMdocReader.state.value)
@@ -843,7 +845,7 @@ class BleTransportTest {
         )
         peripheralReader.open(senderKey)
         assertFailsWith<MdocTransportException> {
-            peripheralReader.sendMessage(byteArrayOf(1, 2, 3))
+            peripheralReader.sendMessage(ByteString(1, 2, 3))
         }
         assertEquals(MdocTransport.State.FAILED, peripheralReader.state.value)
         assertEquals(1, manager3.closeCalls)
@@ -878,7 +880,7 @@ class BleTransportTest {
 
         // sendMessage while IDLE fails transport and throws MdocTransportException wrapping IllegalStateException
         val sendErr = assertFailsWith<MdocTransportException> {
-            transport.sendMessage(byteArrayOf(1))
+            transport.sendMessage(ByteString(1))
         }
         assertIs<IllegalStateException>(sendErr.cause)
         assertEquals(MdocTransport.State.FAILED, transport.state.value)
@@ -980,7 +982,7 @@ class BleTransportTest {
         val rawESenderKeyBytes =
             Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(compressedCoseKey))))
         val rawIdent = deriveBleIdent(rawESenderKeyBytes)
-        assertFalse(rawIdent.contentEquals(senderIdent))
+        assertFalse(rawIdent == senderIdent)
 
         // Reader (peripheral) advertises Ident derived from rawESenderKeyBytes, and mdoc (central) verifies it
         val peripheralManager = FakeBlePeripheralManager()
@@ -991,7 +993,7 @@ class BleTransportTest {
             uuid = testUuid,
         )
         readerTransport.open(rawESenderKeyBytes)
-        assertContentEquals(rawIdent, peripheralManager.readIdentCharacteristic())
+        assertEquals(rawIdent, peripheralManager.readIdentCharacteristic())
 
         val centralManager = FakeBleCentralManager(expectedIdent = rawIdent)
         val mdocTransport = BleTransportCentralMdoc(
@@ -1280,7 +1282,7 @@ class BleTransportTest {
         val l2capCharacteristicUuidValue: UUID? get() = hal.l2capCharacteristicUuid
         val startL2capServerValue: Boolean get() = hal.publishL2capCalled
         val stateCharacteristicWrites: List<Int> get() = hal.stateCharacteristicWrites
-        val sentMessages: List<ByteArray> get() = hal.sentMessages
+        val sentMessages: List<ByteString> get() = hal.sentMessages
 
         /** Simulates the remote BLE central unexpectedly disconnecting from our GATT server. */
         fun simulateCentralDisconnected() {
@@ -1291,16 +1293,23 @@ class BleTransportTest {
          * Simulates the remote BLE central writing a single-chunk (`0x00`-prefixed) GATT message to the
          * `Client2Server` characteristic.
          */
-        fun simulateIncomingGattMessage(message: ByteArray) {
+        fun simulateIncomingGattMessage(message: ByteString) {
             val uuid = checkNotNull(hal.client2ServerCharacteristicUuid)
-            hal.halCallback.onCharacteristicWriteRequest(uuid, byteArrayOf(0x00) + message, null)
+            hal.halCallback.onCharacteristicWriteRequest(
+                uuid,
+                buildByteString {
+                    append(0x00.toByte())
+                    append(message)
+                },
+                null
+            )
         }
 
         /**
          * Simulates the remote BLE central reading the `Ident` characteristic and returns the response
          * payload produced by [BlePeripheralManagerImpl].
          */
-        fun readIdentCharacteristic(): ByteArray? {
+        fun readIdentCharacteristic(): ByteString? {
             val uuid = checkNotNull(hal.identCharacteristicUuid)
             hal.lastReadResponse = null
             hal.halCallback.onCharacteristicReadRequest(requestId = 1, uuid = uuid)
@@ -1338,9 +1347,9 @@ class BleTransportTest {
         var server2ClientCharacteristicUuid: UUID? = null
         var identCharacteristicUuid: UUID? = null
         var l2capCharacteristicUuid: UUID? = null
-        var lastReadResponse: ByteArray? = null
+        var lastReadResponse: ByteString? = null
         val stateCharacteristicWrites = mutableListOf<Int>()
-        val sentMessages = mutableListOf<ByteArray>()
+        val sentMessages = mutableListOf<ByteString>()
         private var outgoingGattBuffer = ByteStringBuilder()
         private var activeL2capChannel: BleL2capChannel? = null
 
@@ -1372,7 +1381,7 @@ class BleTransportTest {
             server2ClientCharacteristicUuid: UUID,
             identCharacteristicUuid: UUID?,
             l2capCharacteristicUuid: UUID?,
-            encodedL2capPsm: ByteArray?
+            encodedL2capPsm: ByteString?
         ) {
             this.stateCharacteristicUuid = stateCharacteristicUuid
             this.client2ServerCharacteristicUuid = client2ServerCharacteristicUuid
@@ -1396,7 +1405,7 @@ class BleTransportTest {
             } else if (autoConnectGattClient) {
                 halCallback.onCharacteristicWriteRequest(
                     uuid = checkNotNull(stateCharacteristicUuid),
-                    value = byteArrayOf(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
+                    value = ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte()),
                     maxWriteSizeForCentral = 512
                 )
             }
@@ -1404,13 +1413,13 @@ class BleTransportTest {
 
         override fun stopAdvertising() {}
 
-        override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteArray) {
+        override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString) {
             if (statusSuccess) {
-                lastReadResponse = value.copyOf()
+                lastReadResponse = value
             }
         }
 
-        override fun notifyCharacteristicChanged(uuid: UUID, value: ByteArray) {
+        override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
             if (failSendMessage != null) {
                 halCallback.onNotificationSent(uuid, failSendMessage)
                 return
@@ -1418,9 +1427,9 @@ class BleTransportTest {
             if (uuid == stateCharacteristicUuid && value.size == 1) {
                 stateCharacteristicWrites.add(value[0].toInt())
             } else if (uuid == server2ClientCharacteristicUuid && value.isNotEmpty()) {
-                outgoingGattBuffer.append(value, 1, value.size)
+                outgoingGattBuffer.append(value.substring(1))
                 if (value[0].toInt() == 0x00) {
-                    sentMessages.add(outgoingGattBuffer.toByteString().toByteArray())
+                    sentMessages.add(outgoingGattBuffer.toByteString())
                     outgoingGattBuffer = ByteStringBuilder()
                 }
             }
@@ -1453,7 +1462,7 @@ class BleTransportTest {
     private class FakeBleCentralManager(
         autoDiscoverPeripheral: Boolean = true,
         scanError: Throwable? = null,
-        expectedIdent: ByteArray = ByteArray(16),
+        expectedIdent: ByteString = ByteString(ByteArray(16)),
         remoteL2capPsm: Int? = null,
         supportsPeripheralAddress: Boolean = false,
         requiresPeripheralConnectionBeforeL2cap: Boolean = false,
@@ -1482,7 +1491,7 @@ class BleTransportTest {
         val subscribeToCharacteristicsCalls: Int get() = hal.enableNotificationsCalls / 2
         val l2capUuidValue: UUID? get() = hal.l2capCharacteristicUuid
         val stateCharacteristicWrites: List<Int> get() = hal.stateCharacteristicWrites
-        val sentMessages: List<ByteArray> get() = hal.sentMessages
+        val sentMessages: List<ByteString> get() = hal.sentMessages
         val connectedL2capPsms: List<Int> get() = hal.connectedL2capPsms
 
         /** Simulates the remote BLE peripheral unexpectedly disconnecting from our GATT client. */
@@ -1494,9 +1503,15 @@ class BleTransportTest {
          * Simulates the remote BLE peripheral sending a single-chunk (`0x00`-prefixed) GATT notification
          * on the `Server2Client` characteristic.
          */
-        fun simulateIncomingGattMessage(message: ByteArray) {
+        fun simulateIncomingGattMessage(message: ByteString) {
             val uuid = checkNotNull(hal.server2ClientCharacteristicUuid)
-            hal.halCallback.onCharacteristicChanged(uuid, byteArrayOf(0x00) + message)
+            hal.halCallback.onCharacteristicChanged(
+                uuid,
+                buildByteString {
+                    append(0x00.toByte())
+                    append(message)
+                }
+            )
         }
     }
 
@@ -1507,7 +1522,7 @@ class BleTransportTest {
     private class FakeBleCentralHal(
         private val autoDiscoverPeripheral: Boolean = true,
         private val scanError: Throwable? = null,
-        private val expectedIdent: ByteArray = ByteArray(16),
+        private val expectedIdent: ByteString = ByteString(ByteArray(16)),
         private val remoteL2capPsm: Int? = null,
         private val supportsPeripheralAddress: Boolean = false,
         override val requiresPeripheralConnectionBeforeL2cap: Boolean = false,
@@ -1530,7 +1545,7 @@ class BleTransportTest {
         var identCharacteristicUuid: UUID? = null
         var l2capCharacteristicUuid: UUID? = null
         val stateCharacteristicWrites = mutableListOf<Int>()
-        val sentMessages = mutableListOf<ByteArray>()
+        val sentMessages = mutableListOf<ByteString>()
         val connectedL2capPsms = mutableListOf<Int>()
         private var outgoingGattBuffer = ByteStringBuilder()
         private var activeL2capChannel: BleL2capChannel? = null
@@ -1603,7 +1618,7 @@ class BleTransportTest {
             when (uuid) {
                 identCharacteristicUuid -> {
                     checkReaderIdentCalls += 1
-                    halCallback.onCharacteristicRead(uuid, expectedIdent.copyOf(), null)
+                    halCallback.onCharacteristicRead(uuid, expectedIdent, null)
                 }
                 l2capCharacteristicUuid -> {
                     val psm = checkNotNull(remoteL2capPsm)
@@ -1620,13 +1635,13 @@ class BleTransportTest {
             halCallback.onDescriptorWrite(characteristicUuid, null)
         }
 
-        override fun writeCharacteristic(uuid: UUID, value: ByteArray) {
+        override fun writeCharacteristic(uuid: UUID, value: ByteString) {
             if (uuid == stateCharacteristicUuid && value.size == 1) {
                 stateCharacteristicWrites.add(value[0].toInt())
             } else if (uuid == client2ServerCharacteristicUuid && value.isNotEmpty()) {
-                outgoingGattBuffer.append(value, 1, value.size)
+                outgoingGattBuffer.append(value.substring(1))
                 if (value[0].toInt() == 0x00) {
-                    sentMessages.add(outgoingGattBuffer.toByteString().toByteArray())
+                    sentMessages.add(outgoingGattBuffer.toByteString())
                     outgoingGattBuffer = ByteStringBuilder()
                 }
             }
@@ -1655,18 +1670,18 @@ class BleTransportTest {
      * into [sentMessages].
      */
     private class RecordingBleL2capChannel(
-        private val sentMessages: MutableList<ByteArray>
+        private val sentMessages: MutableList<ByteString>
     ) : BleL2capChannel {
-        private val incoming = Channel<ByteArray>(Channel.UNLIMITED)
+        private val incoming = Channel<ByteString>(Channel.UNLIMITED)
 
         override suspend fun read(buffer: ByteArray, offset: Int, length: Int): Int {
             incoming.receiveCatching().getOrNull() ?: return -1
             return 0
         }
 
-        override suspend fun write(data: ByteArray) {
+        override suspend fun write(data: ByteString) {
             val payloadLength = data.getUInt32(0).toInt()
-            sentMessages.add(data.copyOfRange(4, 4 + payloadLength))
+            sentMessages.add(data.substring(4, 4 + payloadLength))
         }
 
         override fun close() {

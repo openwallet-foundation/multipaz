@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.nfc.CommandApdu
 import org.multipaz.nfc.NfcApduRouter
 import org.multipaz.nfc.NfcApduRouterBackend
@@ -83,7 +84,7 @@ class NciNfcController(
     )
 
     private val controllerMutex = Mutex()
-    private val outboundListenResponseChannel = Channel<ByteArray>(Channel.UNLIMITED)
+    private val outboundListenResponseChannel = Channel<ByteString>(Channel.UNLIMITED)
     private var outboundListenSenderJob: Job? = null
 
     @Volatile
@@ -147,7 +148,7 @@ class NciNfcController(
                     for (encoded in outboundListenResponseChannel) {
                         if (closed) break
                         try {
-                            engine.sendDataMessage(encoded)
+                            engine.sendDataMessage(encoded.toByteArray())
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -580,7 +581,7 @@ class NciNfcController(
     private fun handleListenModeCommandApdu(data: ByteArray) {
         val router = activeRouter ?: return
         val commandApdu = try {
-            CommandApdu.decode(data)
+            CommandApdu.decode(ByteString(data))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Logger.w(TAG, "Failed to decode incoming Listen Mode CommandApdu", e)

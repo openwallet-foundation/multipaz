@@ -31,11 +31,11 @@ import kotlin.time.Duration
  */
 class BlePeripheralHalHci(
     private val gapDeviceName: String = "Multipaz",
-    randomAddress: ByteArray? = null,
+    randomAddress: ByteString? = null,
     private val faultConfig: BleHciFaultConfig = BleHciFaultConfig(),
     private val packetIoFactory: suspend () -> HciPacketIo = ::openDefaultHciPacketIo
 ) : BlePeripheralHal {
-    private val randomAddressBytes: ByteArray? = randomAddress?.copyOf()
+    private val randomAddressBytes: ByteArray? = randomAddress?.toByteArray()
 
     init {
         if (randomAddressBytes != null) {
@@ -212,7 +212,7 @@ class BlePeripheralHalHci(
         server2ClientCharacteristicUuid: UUID,
         identCharacteristicUuid: UUID?,
         l2capCharacteristicUuid: UUID?,
-        encodedL2capPsm: ByteArray?
+        encodedL2capPsm: ByteString?
     ) {
         enqueue {
             if (closed) return@enqueue
@@ -321,7 +321,7 @@ class BlePeripheralHalHci(
                         uuid = l2capCharacteristicUuid,
                         properties = BleHciConstants.GATT_PROP_READ,
                         includeCccd = false,
-                        initialValue = encodedL2capPsm ?: byteArrayOf()
+                        initialValue = encodedL2capPsm?.toByteArray() ?: byteArrayOf()
                     )
                 }
 
@@ -506,7 +506,7 @@ class BlePeripheralHalHci(
         }
     }
 
-    override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteArray) {
+    override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString) {
         enqueue {
             val hci = engine ?: return@enqueue
             val pending = pendingReadByRequestId.remove(requestId) ?: return@enqueue
@@ -517,7 +517,7 @@ class BlePeripheralHalHci(
                 val truncatedLen = min(value.size, maxLen)
                 val rsp = ByteArray(1 + truncatedLen)
                 rsp[0] = BleHciConstants.ATT_OP_READ_RSP.toByte()
-                value.copyInto(rsp, destinationOffset = 1, startIndex = 0, endIndex = truncatedLen)
+                value.toByteArray(0, truncatedLen).copyInto(rsp, destinationOffset = 1)
                 sendPduIfConnected(hci, handle, BleHciConstants.L2CAP_CID_ATT, rsp)
             } else {
                 sendAttError(
@@ -531,7 +531,7 @@ class BlePeripheralHalHci(
         }
     }
 
-    override fun notifyCharacteristicChanged(uuid: UUID, value: ByteArray) {
+    override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
         enqueue {
             if (closed) return@enqueue
             val hci = engine ?: run {
@@ -549,10 +549,11 @@ class BlePeripheralHalHci(
                 return@enqueue
             }
             try {
-                val pdu = ByteArray(3 + value.size)
+                val valueBytes = value.toByteArray()
+                val pdu = ByteArray(3 + valueBytes.size)
                 pdu[0] = BleHciConstants.ATT_OP_HANDLE_VALUE_NTF.toByte()
                 putU16le(pdu, 1, valHandle)
-                value.copyInto(pdu, destinationOffset = 3)
+                valueBytes.copyInto(pdu, destinationOffset = 3)
                 hci.sendL2capPdu(handle, BleHciConstants.L2CAP_CID_ATT, pdu)
                 if (!closed) {
                     callback.onNotificationSent(uuid, null)
@@ -996,7 +997,7 @@ class BlePeripheralHalHci(
                                 byteArrayOf(BleHciConstants.ATT_OP_WRITE_RSP.toByte())
                             ) && !closed
                         ) {
-                            callback.onCharacteristicWriteRequest(attr.characteristicUuid, value, null)
+                            callback.onCharacteristicWriteRequest(attr.characteristicUuid, ByteString(value), null)
                         }
                     } else {
                         sendAttError(hci, handle, opcode, attrHandle, BleHciConstants.ATT_ERR_WRITE_NOT_PERMITTED)
@@ -1005,7 +1006,7 @@ class BlePeripheralHalHci(
                 BleHciConstants.ATT_OP_WRITE_CMD -> {
                     if (pdu.size < 3 || activeL2capChannel != null) return@enqueue
                     val attrHandle = u16le(pdu, 1)
-                    val value = pdu.copyOfRange(3, pdu.size)
+                    val value = ByteString(pdu, 3, pdu.size)
                     val attr = attributesByHandle[attrHandle] ?: return@enqueue
                     val charUuid = attr.characteristicUuid ?: return@enqueue
                     if ((attr.properties and (BleHciConstants.GATT_PROP_WRITE_NO_RSP or BleHciConstants.GATT_PROP_WRITE)) == 0) {

@@ -5,8 +5,11 @@ package org.multipaz.mdoc.transport
 import js.typedarrays.Uint8Array
 import js.typedarrays.toByteArray
 import js.typedarrays.toUint8Array
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
 import kotlin.js.JsString
@@ -484,7 +487,7 @@ internal class BleCentralHalWeb(
                     callback.onCharacteristicRead(uuid, null, IllegalStateException("readValue($uuid) returned null"))
                     return@jsPromiseThen
                 }
-                val bytes = jsDataViewToUint8Array(resolved).toByteArray()
+                val bytes = jsDataViewToUint8Array(resolved).toByteArray().wrapAsByteStringUnsafe()
                 callback.onCharacteristicRead(uuid, bytes, null)
             },
             onRejected = { err ->
@@ -520,7 +523,7 @@ internal class BleCentralHalWeb(
         ) { event ->
             if (isClosed) return@jsAttachEventListener
             val valueView = jsGetEventTargetValue(event) ?: return@jsAttachEventListener
-            val bytes = jsDataViewToUint8Array(valueView).toByteArray()
+            val bytes = jsDataViewToUint8Array(valueView).toByteArray().wrapAsByteStringUnsafe()
             callback.onCharacteristicChanged(characteristicUuid, bytes)
         }
         notificationListenerTokens[characteristicUuid] = listenerToken
@@ -564,14 +567,14 @@ internal class BleCentralHalWeb(
         )
     }
 
-    override fun writeCharacteristic(uuid: UUID, value: ByteArray) {
+    override fun writeCharacteristic(uuid: UUID, value: ByteString) {
         if (isClosed) return
         val characteristic = characteristicsByUuid[uuid]
         if (characteristic == null) {
             callback.onCharacteristicWrite(uuid, IllegalStateException("Characteristic $uuid not discovered"))
             return
         }
-        val payload = value.toUint8Array()
+        val payload = value.withUnsafeByteArray { it.toUint8Array() }
         val props = characteristic.properties
         val promise = try {
             when {

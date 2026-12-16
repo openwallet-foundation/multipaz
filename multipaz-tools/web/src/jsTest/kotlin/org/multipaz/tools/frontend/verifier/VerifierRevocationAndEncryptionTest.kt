@@ -9,6 +9,7 @@ import io.ktor.client.HttpClient
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
@@ -559,14 +560,14 @@ class VerifierRevocationAndEncryptionTest {
         }.build().compress(aggregationUri = aggUri).serializeAsCwt(fix.dsKey, cwtStatusUri)
         val jwtStatusBytes = StatusList.Builder(2).apply {
             addStatus(0, 2)
-        }.build().compress(aggregationUri = aggUri).serializeAsJwt(fix.dsKey, jwtStatusUri).encodeToByteArray()
+        }.build().compress(aggregationUri = aggUri).serializeAsJwt(fix.dsKey, jwtStatusUri).encodeToByteString()
         val idListBytes = IdentifierList(
             identifiers = setOf(revokedId),
             creationTime = listCreation,
             expirationTime = listCreation + 2.hours,
             aggregationUri = aggUri,
         ).serializeAsCwt(fix.dsKey, idListUri)
-        val manifestJson = """{"status_lists":["$cwtStatusUri","$jwtStatusUri","$idListUri"]}""".encodeToByteArray()
+        val manifestJson = """{"status_lists":["$cwtStatusUri","$jwtStatusUri","$idListUri"]}""".encodeToByteString()
 
         var cwtCallCount = 0
         val engine = RevocationProxyHttpClientEngine(
@@ -581,24 +582,24 @@ class VerifierRevocationAndEncryptionTest {
                                 status = HttpStatusCode.OK.value,
                                 contentType = "application/statuslist+cwt",
                                 etag = "\"etag-1\"",
-                                bodyBase64 = ByteString(cwtStatusBytes).toBase64(),
+                                bodyBase64 = cwtStatusBytes.toBase64(),
                             )
                         }
                     }
                     jwtStatusUri -> RevocationProxyFetchResponse(
                         status = HttpStatusCode.OK.value,
                         contentType = "application/statuslist+jwt",
-                        bodyBase64 = ByteString(jwtStatusBytes).toBase64(),
+                        bodyBase64 = jwtStatusBytes.toBase64(),
                     )
                     idListUri -> RevocationProxyFetchResponse(
                         status = HttpStatusCode.OK.value,
                         contentType = "application/identifierlist+cwt",
-                        bodyBase64 = ByteString(idListBytes).toBase64(),
+                        bodyBase64 = idListBytes.toBase64(),
                     )
                     aggUri -> RevocationProxyFetchResponse(
                         status = HttpStatusCode.OK.value,
                         contentType = "application/json",
-                        bodyBase64 = ByteString(manifestJson).toBase64(),
+                        bodyBase64 = manifestJson.toBase64(),
                     )
                     else -> RevocationProxyFetchResponse(status = HttpStatusCode.NotFound.value)
                 }
@@ -872,14 +873,14 @@ class VerifierRevocationAndEncryptionTest {
         }.build().compress(aggregationUri = aggUri).serializeAsCwt(fix.dsKey, cwtStatusUri)
         val jwtStatusBytes = StatusList.Builder(2).apply {
             addStatus(0, 2)
-        }.build().compress(aggregationUri = aggUri).serializeAsJwt(fix.dsKey, jwtStatusUri).encodeToByteArray()
+        }.build().compress(aggregationUri = aggUri).serializeAsJwt(fix.dsKey, jwtStatusUri).encodeToByteString()
         val idListBytes = IdentifierList(
             identifiers = setOf(revokedId),
             creationTime = listCreation,
             expirationTime = listCreation + 2.hours,
             aggregationUri = aggUri,
         ).serializeAsCwt(fix.dsKey, idListUri)
-        val manifestBytes = """{"status_lists":["$cwtStatusUri","$jwtStatusUri","$idListUri"]}""".encodeToByteArray()
+        val manifestBytes = """{"status_lists":["$cwtStatusUri","$jwtStatusUri","$idListUri"]}""".encodeToByteString()
 
         var tick = listCreation
         val store = RevocationArtifactStore(maxEntries = 3, nowProvider = { tick })
@@ -893,7 +894,7 @@ class VerifierRevocationAndEncryptionTest {
                 contentType = "application/statuslist+cwt",
                 etag = "\"etag-1\"",
                 lastModified = "Mon, 01 Dec 2026 00:00:00 GMT",
-                bodyBase64 = ByteString(cwtStatusBytes).toBase64(),
+                bodyBase64 = cwtStatusBytes.toBase64(),
             ),
             decodedBody = cwtStatusBytes,
         )
@@ -909,7 +910,7 @@ class VerifierRevocationAndEncryptionTest {
                 status = 304,
                 etag = "\"etag-2\"",
             ),
-            decodedBody = ByteArray(0),
+            decodedBody = ByteString(),
         )
         assertEquals(304, notModifiedAfter200.statusCode)
         assertTrue(notModifiedAfter200.wasNotModified)
@@ -917,7 +918,7 @@ class VerifierRevocationAndEncryptionTest {
         assertEquals("application/statuslist+cwt", notModifiedAfter200.responseContentType)
         assertEquals("\"etag-2\"", notModifiedAfter200.etag)
         assertEquals("Mon, 01 Dec 2026 00:00:00 GMT", notModifiedAfter200.lastModified)
-        assertEquals(ByteString(cwtStatusBytes), notModifiedAfter200.bodyBytes)
+        assertEquals(cwtStatusBytes, notModifiedAfter200.bodyBytes)
         assertEquals(tick, notModifiedAfter200.fetchedAt)
 
         // 2. 304 without prior cached entry records empty body with actionable Bypass Cache warning
@@ -925,7 +926,7 @@ class VerifierRevocationAndEncryptionTest {
             uri = "https://issuer.example/status/uncached-304",
             acceptHeader = "application/statuslist+cwt",
             response = RevocationProxyFetchResponse(status = 304),
-            decodedBody = ByteArray(0),
+            decodedBody = ByteString(),
         )
         assertTrue(uncached304.wasNotModified)
         assertEquals(0, uncached304.bodyBytes.size)
@@ -933,14 +934,14 @@ class VerifierRevocationAndEncryptionTest {
         assertTrue(diag304.warningMessage.orEmpty().contains("Bypass Cache"))
 
         // 3. HTTP 404 error JSON body must remain UNKNOWN (never AGGREGATION_MANIFEST)
-        val errJson = """{"status_lists":["https://ignored.example/x"],"error":"not found"}""".encodeToByteArray()
+        val errJson = """{"status_lists":["https://ignored.example/x"],"error":"not found"}""".encodeToByteString()
         val errArtifact = store.record(
             uri = "https://issuer.example/status/missing",
             acceptHeader = "application/json",
             response = RevocationProxyFetchResponse(
                 status = 404,
                 contentType = "application/json",
-                bodyBase64 = ByteString(errJson).toBase64(),
+                bodyBase64 = errJson.toBase64(),
             ),
             decodedBody = errJson,
         )
@@ -953,7 +954,7 @@ class VerifierRevocationAndEncryptionTest {
             response = RevocationProxyFetchResponse(
                 status = 200,
                 contentType = "application/statuslist+cwt",
-                bodyBase64 = ByteString(cwtStatusBytes).toBase64(),
+                bodyBase64 = cwtStatusBytes.toBase64(),
             ),
             decodedBody = cwtStatusBytes,
         )
@@ -963,7 +964,7 @@ class VerifierRevocationAndEncryptionTest {
             response = RevocationProxyFetchResponse(
                 status = 200,
                 contentType = "application/statuslist+jwt",
-                bodyBase64 = ByteString(jwtStatusBytes).toBase64(),
+                bodyBase64 = jwtStatusBytes.toBase64(),
             ),
             decodedBody = jwtStatusBytes,
         )
@@ -975,21 +976,21 @@ class VerifierRevocationAndEncryptionTest {
         // 5. Generic application/octet-stream classification & > 2 MiB truncation guard
         assertEquals(
             RevocationArtifactKind.IDENTIFIER_LIST_CWT,
-            classifyRevocationArtifact("application/octet-stream", null, ByteString(idListBytes)),
+            classifyRevocationArtifact("application/octet-stream", null, idListBytes),
         )
         assertEquals(
             RevocationArtifactKind.STATUS_LIST_CWT,
-            classifyRevocationArtifact("application/octet-stream", null, ByteString(cwtStatusBytes)),
+            classifyRevocationArtifact("application/octet-stream", null, cwtStatusBytes),
         )
         assertEquals(
             RevocationArtifactKind.STATUS_LIST_JWT,
-            classifyRevocationArtifact("text/plain", null, ByteString(jwtStatusBytes)),
+            classifyRevocationArtifact("text/plain", null, jwtStatusBytes),
         )
         assertEquals(
             RevocationArtifactKind.AGGREGATION_MANIFEST,
-            classifyRevocationArtifact("text/plain", null, ByteString(manifestBytes)),
+            classifyRevocationArtifact("text/plain", null, manifestBytes),
         )
-        val hugeBytes = ByteArray(MAX_REVOCATION_ARTIFACT_BYTES + 128) { 0x41 }
+        val hugeBytes = ByteString(ByteArray(MAX_REVOCATION_ARTIFACT_BYTES + 128) { 0x41 })
         val truncatedArtifact = store.record(
             uri = "https://issuer.example/huge",
             acceptHeader = "application/statuslist+cwt",

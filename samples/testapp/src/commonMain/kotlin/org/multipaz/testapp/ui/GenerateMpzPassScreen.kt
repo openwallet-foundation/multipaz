@@ -71,7 +71,7 @@ fun GenerateMpzPassScreen(
                                     val epochSeconds = Clock.System.now().epochSeconds
                                     val typeStr = documentType.displayName.replace(" ", "-").lowercase()
                                     shareManager.shareDocument(
-                                        content = Cbor.encode(container.toDataItem()).toByteArray(),
+                                        content = Cbor.encode(container.toDataItem()),
                                         filename = "specimen-$typeStr-$epochSeconds.mpzpass",
                                         mimeType = "application/vnd.multipaz.mpzpass",
                                         title = "Share MpzPass for document type ${documentType.displayName} (ISO mdoc)"
@@ -105,7 +105,7 @@ fun GenerateMpzPassScreen(
                                     val epochSeconds = Clock.System.now().epochSeconds
                                     val typeStr = documentType.displayName.replace(" ", "-").lowercase()
                                     shareManager.shareDocument(
-                                        content = Cbor.encode(container.toDataItem()).toByteArray(),
+                                        content = Cbor.encode(container.toDataItem()),
                                         filename = "specimen-$typeStr-$epochSeconds.mpzpass",
                                         mimeType = "application/vnd.multipaz.mpzpass",
                                         title = "Share MpzPass for document type ${documentType.displayName} ($format)"

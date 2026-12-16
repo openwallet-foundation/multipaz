@@ -73,6 +73,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
 import kotlinx.serialization.json.JsonObject
 import org.multipaz.compose.permissions.rememberBluetoothEnabledState
 import org.multipaz.compose.permissions.rememberBluetoothPermissionState
@@ -206,8 +207,8 @@ fun IsoMdocProximityReadingScreen(
     val readerMostRecentTransportStats = remember { mutableStateOf<MdocTransportStats?>(null) }
     val readerSessionEncryption = remember { mutableStateOf<SessionEncryption?>(null) }
     val readerSession = remember { mutableStateOf<VerificationSession?>(null) }
-    val readerMostRecentDeviceRequest = remember { mutableStateOf<ByteArray?>(null) }
-    val readerMostRecentDeviceResponse = remember { mutableStateOf<ByteArray?>(null) }
+    val readerMostRecentDeviceRequest = remember { mutableStateOf<ByteString?>(null) }
+    val readerMostRecentDeviceResponse = remember { mutableStateOf<ByteString?>(null) }
     val connectionMethodPickerData = remember { mutableStateOf<ConnectionMethodPickerData?>(null) }
     val durationEngagementReceivedToRequestSent = remember { mutableStateOf<Duration?>(null) }
     val durationRequestSentToResponseReceived = remember { mutableStateOf<Duration?>(null) }
@@ -381,7 +382,7 @@ fun IsoMdocProximityReadingScreen(
                                 forceVersion10 = app.settingsModel.readerForceVersion10.value,
                             )
                             if (readerMostRecentDeviceResponse.value != null) {
-                                val deviceResponse = Cbor.decode(ByteString(readerMostRecentDeviceResponse.value!!))
+                                val deviceResponse = Cbor.decode(readerMostRecentDeviceResponse.value!!)
                                 val session = readerSession.value!!
                                 val presentmentRecord = session.processIso18013ProximityResponse(deviceResponse = deviceResponse)
                                 app.eventLogger.addEventAsync(
@@ -516,14 +517,14 @@ fun IsoMdocProximityReadingScreen(
                                         forceVersion10 = app.settingsModel.readerForceVersion10.value,
                                     )
                                     readerSession.value = session
-                                    readerMostRecentDeviceResponse.value = byteArrayOf()
+                                    readerMostRecentDeviceResponse.value = ByteString()
                                     val proximityRequest =
                                         session.find<VerificationSession.Iso18013ProximityRequest>()
                                     val encodedDeviceRequest =
                                         Cbor.encode(proximityRequest.deviceRequest)
                                     transport.sendMessage(
                                         sessionEncryption.encryptMessage(
-                                            messagePlaintext = encodedDeviceRequest.toByteArray(),
+                                            messagePlaintext = encodedDeviceRequest,
                                             statusCode = null
                                         )
                                     )
@@ -569,7 +570,7 @@ fun IsoMdocProximityReadingScreen(
                             coroutineScope.launch {
                                 try {
                                     val transport = readerTransport.value ?: return@launch
-                                    transport.sendMessage(byteArrayOf())
+                                    transport.sendMessage(ByteString())
                                     transport.close()
                                 } catch (error: Exception) {
                                     if (error is CancellationException) throw error
@@ -741,7 +742,7 @@ fun IsoMdocProximityReadingScreen(
                                     val encodedReaderEngagement = Cbor.encode(
                                         readerEngagement.toDataItem(MdocEngagementType.READER_QR)
                                     )
-                                    val handover = ReaderEngagement.computeHandover(encodedReaderEngagement.toByteArray())
+                                    val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
                                     readerQrUriToShow.value =
                                         ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
 
@@ -754,9 +755,7 @@ fun IsoMdocProximityReadingScreen(
 
                                     val transferProtocol = transport.connectionMethod.toString()
                                     val initialSessionMessage = transport.waitForMessage()
-                                    val encodedDe = ByteString(
-                                        SessionEncryption.getDeviceEngagementBytes(initialSessionMessage)
-                                    )
+                                    val encodedDe = SessionEncryption.getDeviceEngagementBytes(initialSessionMessage)
                                     Logger.dCbor(TAG, "DeviceEngagement (Reader QR)", encodedDe)
                                     val deviceEngagement = DeviceEngagement.fromDataItem(
                                         dataItem = Cbor.decode(encodedDe),
@@ -798,7 +797,7 @@ fun IsoMdocProximityReadingScreen(
                                     )
 
                                     if (readerMostRecentDeviceResponse.value != null) {
-                                        val deviceResponse = Cbor.decode(ByteString(readerMostRecentDeviceResponse.value!!))
+                                        val deviceResponse = Cbor.decode(readerMostRecentDeviceResponse.value!!)
                                         val session = readerSession.value!!
                                         val presentmentRecord = session.processIso18013ProximityResponse(
                                             deviceResponse = deviceResponse
@@ -995,7 +994,7 @@ fun IsoMdocProximityReadingScreen(
                                     MdocHandoverType.NEGOTIATED_HANDOVER -> "NFC Negotiated Handover"
                                     MdocHandoverType.CCE_HANDOVER -> "NFC Concurrent Channel Engagement"
                                 }
-                                val deviceResponse = Cbor.decode(ByteString(readerMostRecentDeviceResponse.value!!))
+                                val deviceResponse = Cbor.decode(readerMostRecentDeviceResponse.value!!)
                                 val session = readerSession.value!!
                                 val presentmentRecord = session.processIso18013ProximityResponse(deviceResponse = deviceResponse)
                                 app.eventLogger.addEventAsync(
@@ -1265,8 +1264,8 @@ private suspend fun doReaderFlow(
     readerMostRecentTransportStats: MutableState<MdocTransportStats?>,
     readerSessionEncryption: MutableState<SessionEncryption?>,
     readerSession: MutableState<VerificationSession?>,
-    readerMostRecentDeviceRequest: MutableState<ByteArray?>,
-    readerMostRecentDeviceResponse: MutableState<ByteArray?>,
+    readerMostRecentDeviceRequest: MutableState<ByteString?>,
+    readerMostRecentDeviceResponse: MutableState<ByteString?>,
     eReaderKey: MutableState<EcPrivateKey?>,
     existingEReaderKey: EcPrivateKey? = null,
     durationEngagementReceivedToRequestSent: MutableState<Duration?>,
@@ -1393,8 +1392,8 @@ private suspend fun doReaderFlowWithTransport(
     readerMostRecentTransportStats: MutableState<MdocTransportStats?>,
     readerSessionEncryption: MutableState<SessionEncryption?>,
     readerSession: MutableState<VerificationSession?>,
-    readerMostRecentDeviceRequest: MutableState<ByteArray?>,
-    readerMostRecentDeviceResponse: MutableState<ByteArray?>,
+    readerMostRecentDeviceRequest: MutableState<ByteString?>,
+    readerMostRecentDeviceResponse: MutableState<ByteString?>,
     durationEngagementReceivedToRequestSent: MutableState<Duration?>,
     durationRequestSentToResponseReceived: MutableState<Duration?>,
     selectedRequest: MutableState<RequestPickerEntry>,
@@ -1420,17 +1419,16 @@ private suspend fun doReaderFlowWithTransport(
         forceVersion10 = forceVersion10,
     )
     val proximityRequest = session.find<VerificationSession.Iso18013ProximityRequest>()
-    val encodedDeviceRequest = Cbor.encode(proximityRequest.deviceRequest)
-    val deviceRequest = encodedDeviceRequest.toByteArray()
+    val deviceRequest = Cbor.encode(proximityRequest.deviceRequest)
     val sessionEncryption = SessionEncryption(
         role = MdocRole.MDOC_READER,
         eSelfKey = eReaderKey,
         remotePublicKey = eDeviceKey,
-        encodedSessionTranscript = Cbor.encode(proximityRequest.sessionTranscript).toByteArray(),
+        encodedSessionTranscript = Cbor.encode(proximityRequest.sessionTranscript),
         insertSequenceNumbers = insertSequenceNumbers,
     )
     sessionEncryption.setSendSessionEstablishment(sendSessionEstablishment)
-    Logger.dCbor(TAG, "deviceRequest", encodedDeviceRequest)
+    Logger.dCbor(TAG, "deviceRequest", deviceRequest)
     try {
         readerTransport.value = transport
         val t0 = Clock.System.now()
@@ -1465,7 +1463,7 @@ private suspend fun doReaderFlowWithTransport(
             val (message, status) = sessionEncryption.decryptMessage(sessionData)
             Logger.i(TAG, "Holder sent ${message?.size} bytes status $status")
             if (message != null) {
-                Logger.dCbor(TAG, "deviceResponse", ByteString(message))
+                Logger.dCbor(TAG, "deviceResponse", message)
                 readerMostRecentDeviceResponse.value = message
             }
             if (status == Constants.SESSION_DATA_STATUS_SESSION_TERMINATION) {
@@ -1509,7 +1507,7 @@ private suspend fun doReaderFlowWithTransport(
 @Composable
 private fun ShowReaderResults(
     app: App,
-    readerMostRecentDeviceResponse: MutableState<ByteArray?>,
+    readerMostRecentDeviceResponse: MutableState<ByteString?>,
     readerSession: VerificationSession?,
     eReaderKey: EcPrivateKey?,
 ) {
@@ -1529,7 +1527,7 @@ private fun ShowReaderResults(
         ) {
             ShowResponse(
                 vpToken = null,
-                deviceResponse = Cbor.decode(ByteString(deviceResponse1)),
+                deviceResponse = Cbor.decode(deviceResponse1),
                 session = readerSession,
                 eReaderKey = eReaderKey,
                 metadata = null,

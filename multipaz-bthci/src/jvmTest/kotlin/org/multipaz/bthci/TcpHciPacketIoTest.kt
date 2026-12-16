@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
@@ -21,7 +22,6 @@ import org.multipaz.util.UUID
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -135,16 +135,16 @@ class TcpHciPacketIoTest {
                         centralOpen.await()
                     }
 
-                    val requestPayload = "tcp-h4-request-payload".encodeToByteArray()
-                    val responsePayload = "tcp-h4-response-payload".encodeToByteArray()
+                    val requestPayload = "tcp-h4-request-payload".encodeToByteString()
+                    val responsePayload = "tcp-h4-response-payload".encodeToByteString()
                     coroutineScope {
                         val recvReq = async { peripheral.waitForMessage() }
                         central.sendMessage(requestPayload)
-                        assertContentEquals(requestPayload, recvReq.await())
+                        assertEquals(requestPayload, recvReq.await())
 
                         val recvRsp = async { central.waitForMessage() }
                         peripheral.sendMessage(responsePayload)
-                        assertContentEquals(responsePayload, recvRsp.await())
+                        assertEquals(responsePayload, recvRsp.await())
                     }
 
                     val stats = central.stats

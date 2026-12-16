@@ -19,6 +19,7 @@ import org.multipaz.datetime.formatLocalized
 import multipazproject.samples.testapp.generated.resources.Res
 import multipazproject.samples.testapp.generated.resources.driving_license_card_art
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import kotlin.time.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -128,9 +129,11 @@ private suspend fun postNotification(includeImage: Boolean) {
     val nowStr = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).formatLocalized()
     val image = if (includeImage) {
         decodeImage(
-            getDrawableResourceBytes(
-                getSystemResourceEnvironment(),
-                Res.drawable.driving_license_card_art
+            ByteString(
+                getDrawableResourceBytes(
+                    getSystemResourceEnvironment(),
+                    Res.drawable.driving_license_card_art
+                )
             )
         )
     } else {
@@ -159,9 +162,11 @@ private suspend fun updateNotification(
     val nowStr = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).formatLocalized()
     val image = if (lastNotficationIncludedImage) {
         decodeImage(
-            getDrawableResourceBytes(
-                getSystemResourceEnvironment(),
-                Res.drawable.driving_license_card_art
+            ByteString(
+                getDrawableResourceBytes(
+                    getSystemResourceEnvironment(),
+                    Res.drawable.driving_license_card_art
+                )
             )
         )
     } else {

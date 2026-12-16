@@ -44,7 +44,7 @@ val NdefParserComponent = FC {
         mainScope.launch {
             try {
                 val bytes = decodeInputToBytes(cleanInput)
-                parsedMessage = NdefMessage.fromEncoded(bytes)
+                parsedMessage = NdefMessage.fromEncoded(ByteString(bytes))
                 parseError = ""
                 updateUrlHashPayload(cleanInput)
             } catch (e: Throwable) {

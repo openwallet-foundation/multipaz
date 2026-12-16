@@ -65,7 +65,7 @@ class TrustedIssuersServerTest {
         )
     }
 
-    private suspend fun createSampleSignedVical(cert: X509Cert): ByteArray {
+    private suspend fun createSampleSignedVical(cert: X509Cert): ByteString {
         val vicalPriv = Crypto.createEcPrivateKey(EcCurve.P256)
         val vicalCert = X509Cert.Builder(
             publicKey = vicalPriv.publicKey,
@@ -237,7 +237,7 @@ class TrustedIssuersServerTest {
     @Test
     fun supportsStandaloneWalletPublicDataBareArrayAndVicalEncodings() = runTest {
         val iacaCert = createSampleIacaCert()
-        val vicalBytes = ByteString(createSampleSignedVical(iacaCert))
+        val vicalBytes = createSampleSignedVical(iacaCert)
 
         val standalone = buildJsonObject {
             putJsonArray("trusted_issuers") {
@@ -392,7 +392,7 @@ class TrustedIssuersServerTest {
             .build()
 
         val validVical = createSampleSignedVical(validCert)
-        val tamperedVical = ByteString(validVical.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 0xFF).toByte() })
+        val tamperedVical = ByteString(validVical.toByteArray().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 0xFF).toByte() })
 
         val invalidPayloads = listOf(
             // Missing display_name
@@ -407,7 +407,7 @@ class TrustedIssuersServerTest {
                     addJsonObject {
                         put("display_name", "Both")
                         put("certificate", validCert.toPem())
-                        put("vical", ByteString(validVical).toBase64Url())
+                        put("vical", validVical.toBase64Url())
                     }
                 }
             }.toString(),

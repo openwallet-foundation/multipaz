@@ -18,7 +18,6 @@ import org.multipaz.nfc.NfcTagLostException
 import org.multipaz.nfc.ResponseApdu
 import org.multipaz.util.appendUInt8
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -135,19 +134,19 @@ class NfcTransportTests {
 
         // Do two ping-pongs, one where messages won't need chunking, one where they do.
 
-        val request0 = ByteArray(1*1024)
+        val request0 = ByteString(ByteArray(1*1024))
         mdocReader.sendMessage(request0)
-        assertContentEquals(request0, mdoc.waitForMessage())
-        val response0 = ByteArray(2*1024)
+        assertEquals(request0, mdoc.waitForMessage())
+        val response0 = ByteString(ByteArray(2*1024))
         mdoc.sendMessage(response0)
-        assertContentEquals(response0, mdocReader.waitForMessage())
+        assertEquals(response0, mdocReader.waitForMessage())
 
-        val request1 = ByteArray(100*1024)
+        val request1 = ByteString(ByteArray(100*1024))
         mdocReader.sendMessage(request1)
-        assertContentEquals(request1, mdoc.waitForMessage())
-        val response1 = ByteArray(200*1024)
+        assertEquals(request1, mdoc.waitForMessage())
+        val response1 = ByteString(ByteArray(200*1024))
         mdoc.sendMessage(response1)
-        assertContentEquals(response1, mdocReader.waitForMessage())
+        assertEquals(response1, mdocReader.waitForMessage())
 
         mdoc.close()
         mdocReader.close()
@@ -204,12 +203,12 @@ close
 
         // Check that maxTransceiveLength of 4 KiB is respected
 
-        val request0 = ByteArray(10*1024)
+        val request0 = ByteString(ByteArray(10*1024))
         mdocReader.sendMessage(request0)
-        assertContentEquals(request0, mdoc.waitForMessage())
-        val response0 = ByteArray(20*1024)
+        assertEquals(request0, mdoc.waitForMessage())
+        val response0 = ByteString(ByteArray(20*1024))
         mdoc.sendMessage(response0)
-        assertContentEquals(response0, mdocReader.waitForMessage())
+        assertEquals(response0, mdocReader.waitForMessage())
 
         mdoc.close()
         mdocReader.close()
@@ -268,7 +267,7 @@ close
         mdocReader.open(eSenderKeyBytes = buildDeviceEngagement(eDeviceKey.publicKey) {}.eDeviceKeyBytes)
 
         tag.failNextTransceive = true
-        mdocReader.sendMessage(ByteArray(64))
+        mdocReader.sendMessage(ByteString(ByteArray(64)))
 
         assertFailsWith<MdocTransportException> {
             mdocReader.waitForMessage()
@@ -432,7 +431,7 @@ close
         assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, mdoc3.processApdu(validSelect).status)
         assertEquals(MdocTransport.State.CONNECTED, mdoc3.state.value)
         assertFailsWith<IllegalStateException> {
-            mdoc3.sendMessage(byteArrayOf(1, 2, 3))
+            mdoc3.sendMessage(ByteString(1, 2, 3))
         }
         assertEquals(MdocTransport.State.FAILED, mdoc3.state.value)
         mdoc3.close()
@@ -493,7 +492,7 @@ close
         val envelopeDeferred = async { NfcTransportMdoc.processCommandApdu(envelopeCmd) }
         runCurrent()
         assertFalse(envelopeDeferred.isCompleted)
-        assertContentEquals(requestPayload.toByteArray(), mdoc.waitForMessage())
+        assertEquals(requestPayload, mdoc.waitForMessage())
 
         // Calling close() completes the deferred ENVELOPE with empty DO53 (53 00) and status 9000
         mdoc.close()
@@ -546,14 +545,14 @@ close
                 mdoc.open(eSenderKeyBytes = buildDeviceEngagement(eReaderKey.publicKey) {}.eDeviceKeyBytes)
                 mdocReader.open(eSenderKeyBytes = buildDeviceEngagement(eDeviceKey.publicKey) {}.eDeviceKeyBytes)
 
-                val request = ByteArray(targetDo53Size - 4) { (it and 0xff).toByte() }
-                assertEquals(targetDo53Size, encapsulateInDo53(ByteString(request)).size)
-                val response = ByteArray(targetDo53Size - 4) { ((it + 1) and 0xff).toByte() }
+                val request = ByteString(ByteArray(targetDo53Size - 4) { (it and 0xff).toByte() })
+                assertEquals(targetDo53Size, encapsulateInDo53(request).size)
+                val response = ByteString(ByteArray(targetDo53Size - 4) { ((it + 1) and 0xff).toByte() })
 
                 mdocReader.sendMessage(request)
-                assertContentEquals(request, mdoc.waitForMessage())
+                assertEquals(request, mdoc.waitForMessage())
                 mdoc.sendMessage(response)
-                assertContentEquals(response, mdocReader.waitForMessage())
+                assertEquals(response, mdocReader.waitForMessage())
 
                 mdoc.close()
                 mdocReader.close()
@@ -594,12 +593,12 @@ close
         mdoc.open(eSenderKeyBytes = buildDeviceEngagement(eReaderKey.publicKey) {}.eDeviceKeyBytes)
         mdocReader.open(eSenderKeyBytes = buildDeviceEngagement(eDeviceKey.publicKey) {}.eDeviceKeyBytes)
 
-        val request = ByteArray(600) { (it and 0xff).toByte() }
-        val response = ByteArray(600) { ((it + 1) and 0xff).toByte() }
+        val request = ByteString(ByteArray(600) { (it and 0xff).toByte() })
+        val response = ByteString(ByteArray(600) { ((it + 1) and 0xff).toByte() })
         mdocReader.sendMessage(request)
-        assertContentEquals(request, mdoc.waitForMessage())
+        assertEquals(request, mdoc.waitForMessage())
         mdoc.sendMessage(response)
-        assertContentEquals(response, mdocReader.waitForMessage())
+        assertEquals(response, mdocReader.waitForMessage())
 
         assertTrue(seenCommands.filter { it.ins == Nfc.INS_ENVELOPE || it.ins == Nfc.INS_GET_RESPONSE }
             .all { it.payload.size < 0x100 && it.le <= 0x100 })
@@ -727,7 +726,7 @@ close
         }
         emptyChainReader.setTag(emptyChainTag)
         emptyChainReader.open(buildDeviceEngagement(eDeviceKey.publicKey) {}.eDeviceKeyBytes)
-        emptyChainReader.sendMessage(byteArrayOf(1, 2, 3))
+        emptyChainReader.sendMessage(ByteString(1, 2, 3))
         assertFailsWith<MdocTransportException> {
             emptyChainReader.waitForMessage()
         }
@@ -762,7 +761,7 @@ close
         )
         oversizedDo53Reader.setTag(hugeDo53Tag)
         oversizedDo53Reader.open(buildDeviceEngagement(eDeviceKey.publicKey) {}.eDeviceKeyBytes)
-        oversizedDo53Reader.sendMessage(byteArrayOf(1, 2, 3))
+        oversizedDo53Reader.sendMessage(ByteString(1, 2, 3))
         assertFailsWith<MdocTransportException> {
             oversizedDo53Reader.waitForMessage()
         }

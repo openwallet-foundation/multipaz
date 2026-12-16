@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.decodeToString
 import org.multipaz.compose.items.SegmentedItemCenteredText
 import org.multipaz.compose.pickers.FilePicker
 import org.multipaz.compose.pickers.rememberFilePicker
@@ -163,7 +164,7 @@ fun TrustManagerScreen(
             if (files.isNotEmpty()) {
                 coroutineScope.launch {
                     try {
-                        val cert = X509Cert.fromPem(pemEncoding = files[0].toByteArray().decodeToString())
+                        val cert = X509Cert.fromPem(pemEncoding = files[0].decodeToString())
                         val entry = (user.trustManager as TrustManager).addX509Cert(
                             certificate = cert,
                             metadata = TrustMetadata()
@@ -194,7 +195,7 @@ fun TrustManagerScreen(
                         val encodedSignedVical = files[0]
                         // Parse it once, to check the signature is good
                         val signedVical = SignedVical.parse(
-                            encodedSignedVical = encodedSignedVical.toByteArray(),
+                            encodedSignedVical = encodedSignedVical,
                             disableSignatureVerification = false
                         )
                         val entry = (user.trustManager as TrustManager).addVical(
@@ -225,7 +226,7 @@ fun TrustManagerScreen(
                         val encodedSignedRical = files[0]
                         // Parse it once, to check the signature is good
                         val signedRical = SignedRical.parse(
-                            encodedSignedRical = encodedSignedRical.toByteArray(),
+                            encodedSignedRical = encodedSignedRical,
                             disableSignatureVerification = false
                         )
                         val entry = (user.trustManager as TrustManager).addRical(

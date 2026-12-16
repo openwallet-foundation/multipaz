@@ -19,7 +19,7 @@ class TestDocumentMetadata(
             val nameSpacedData = if (serializedData == null || serializedData.isEmpty()) {
                 NameSpacedData.Builder().build()
             } else {
-                NameSpacedData.fromEncodedCbor(serializedData.toByteArray())
+                NameSpacedData.fromEncodedCbor(serializedData)
             }
             return TestDocumentMetadata(nameSpacedData)
         }

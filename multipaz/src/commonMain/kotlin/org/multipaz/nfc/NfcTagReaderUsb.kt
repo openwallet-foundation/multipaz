@@ -15,6 +15,7 @@ import org.multipaz.prompt.PromptDismissedException
 import org.multipaz.util.Logger
 import org.multipaz.util.SynchronizedLock
 import org.multipaz.util.withLock
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
@@ -43,12 +44,12 @@ private class NfcIsoTagUsb(
         get() = driver.maxCommandLength
 
     override suspend fun transceive(command: CommandApdu): ResponseApdu {
-        val commandApduBytes = command.encode()
+        val commandApduBytes = command.encode().toByteArray()
         try {
             val responseApduBytes = withContext(ioDispatcher) {
                 driver.transceive(commandApduBytes)
             }
-            return ResponseApdu.decode(responseApduBytes)
+            return ResponseApdu.decode(responseApduBytes.wrapAsByteStringUnsafe())
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             throw NfcTagLostException("Tag was lost", e)

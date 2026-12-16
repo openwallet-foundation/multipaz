@@ -1,8 +1,12 @@
 package org.multipaz.rpc.handler
 
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.buildByteString
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.SecretKey
+import org.multipaz.util.appendByteString
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /** SimpleCipher implementation for AES/GCM with 128/192/256 bit keys. */
 class AesGcmCipher(
@@ -17,24 +21,23 @@ class AesGcmCipher(
         else -> throw IllegalArgumentException("key length must be 16, 24, or 32 bytes")
     }
 
-    override suspend fun encrypt(plaintext: ByteArray): ByteArray {
-        val iv = Crypto.secureRandom.nextBytes(12)
-        val encrypted = Crypto.encryptBytes(alg, secretKey, iv, plaintext)
-        return iv + encrypted
+    override suspend fun encrypt(plaintext: ByteString): ByteString {
+        val iv = Crypto.secureRandom.nextBytes(12).wrapAsByteStringUnsafe()
+        val encrypted = Crypto.encrypt(alg, secretKey, iv, plaintext)
+        return buildByteString(iv.size + encrypted.size) {
+            appendByteString(iv)
+            appendByteString(encrypted)
+        }
     }
 
-    override suspend fun decrypt(ciphertext: ByteArray): ByteArray {
+    override suspend fun decrypt(ciphertext: ByteString): ByteString {
         if (ciphertext.size <= 12) {
             // Cannot be valid.
             throw SimpleCipher.DataTamperedException()
         }
-        val iv = ByteArray(12)
-        ciphertext.copyInto(iv, endIndex = iv.size)
+        val iv = ciphertext.substring(0, 12)
         try {
-            return Crypto.decryptBytes(
-                alg, secretKey, iv,
-                ciphertext.sliceArray(iv.size..ciphertext.lastIndex)
-            )
+            return Crypto.decrypt(alg, secretKey, iv, ciphertext.substring(12))
         } catch (ex: IllegalStateException) {
             throw SimpleCipher.DataTamperedException()
         }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.nfc.MdocNfcPresentmentService
 import org.multipaz.mdoc.role.MdocRole
@@ -22,7 +23,6 @@ import org.multipaz.nfc.Nfc
 import org.multipaz.nfc.ResponseApdu
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -171,7 +171,7 @@ class NfcTransportMdoc(
         }
     }
 
-    override suspend fun sendMessage(message: ByteArray) {
+    override suspend fun sendMessage(message: ByteString) {
         mutex.withLock {
             check(_state.value == State.CONNECTED) { "Expected state CONNECTED, got ${_state.value}" }
             Logger.i(TAG, "sendMessage")
@@ -187,7 +187,7 @@ class NfcTransportMdoc(
                 _numMessagesSent += 1
             }
 
-            val encapsulatedMessage = encapsulateInDo53(message.wrapAsByteStringUnsafe())
+            val encapsulatedMessage = encapsulateInDo53(message)
             val maxChunkSize = leReceived
             val offsets = 0 until encapsulatedMessage.size step maxChunkSize
             for (offset in offsets) {
@@ -205,7 +205,7 @@ class NfcTransportMdoc(
         }
     }
 
-    override suspend fun waitForMessage(): ByteArray {
+    override suspend fun waitForMessage(): ByteString {
         mutex.withLock {
             if (_state.value == State.FAILED) {
                 throw MdocTransportException("Transport already failed")
@@ -214,7 +214,7 @@ class NfcTransportMdoc(
             Logger.i(TAG, "waitForMessage")
         }
         try {
-            val msg = incomingMessages.receive().toByteArray()
+            val msg = incomingMessages.receive()
             if (msg.isNotEmpty()) {
                 _bytesReceived += msg.size
                 _numMessagesReceived += 1

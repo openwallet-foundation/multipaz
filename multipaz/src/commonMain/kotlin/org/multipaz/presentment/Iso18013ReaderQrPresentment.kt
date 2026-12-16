@@ -171,7 +171,7 @@ suspend fun Iso18013ReaderQrPresentment(
                 addCapability(capability, value)
             }
         }.toDataItem(engagementType = MdocEngagementType.READER_QR)
-        val handover = ReaderEngagement.computeHandover(encodedReaderEngagement.toByteArray())
+        val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
 
         val createdTransport = transportFactory.createTransport(
             connectionMethod = selectedMethod,

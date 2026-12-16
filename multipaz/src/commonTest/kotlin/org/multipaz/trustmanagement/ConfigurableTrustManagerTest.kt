@@ -180,9 +180,7 @@ class ConfigurableTrustManagerTest {
         return TestIaca(
             elboniaIaca = elboniaIaca,
             atlantisIaca = atlantisIaca,
-            encodedSignedVical = ByteString(
-                signedVical.generate(AsymmetricKey.anonymous(vicalKey))
-            ),
+            encodedSignedVical = signedVical.generate(AsymmetricKey.anonymous(vicalKey)),
             elboniaDs = elboniaDs,
         )
     }
@@ -249,9 +247,7 @@ class ConfigurableTrustManagerTest {
         return TestRical(
             breweryReaderRootCert = breweryReaderRootCert,
             breweryReaderCert = breweryReaderCert,
-            encodedSignedRical = ByteString(
-                signedRical.generate(AsymmetricKey.anonymous(ricalKey))
-            ),
+            encodedSignedRical = signedRical.generate(AsymmetricKey.anonymous(ricalKey)),
         )
     }
 

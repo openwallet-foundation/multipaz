@@ -440,12 +440,14 @@ internal class NciEngine(
             if (payload.isEmpty()) {
                 acquireCredit()
                 packetIo.writePacket(
-                    NciConstants.buildDataPacket(
-                        connId = NciConstants.STATIC_RF_CONN_ID,
-                        payload = payload,
-                        offset = 0,
-                        length = 0,
-                        isComplete = true
+                    ByteString(
+                        NciConstants.buildDataPacket(
+                            connId = NciConstants.STATIC_RF_CONN_ID,
+                            payload = payload,
+                            offset = 0,
+                            length = 0,
+                            isComplete = true
+                        )
                     )
                 )
                 return
@@ -464,7 +466,7 @@ internal class NciEngine(
                     length = chunkLength,
                     isComplete = isLast
                 )
-                packetIo.writePacket(packet)
+                packetIo.writePacket(ByteString(packet))
                 offset += chunkLength
             }
         }
@@ -594,7 +596,7 @@ internal class NciEngine(
         }
         try {
             val packet = NciConstants.buildCommand(gid, oid, payload)
-            packetIo.writePacket(packet)
+            packetIo.writePacket(ByteString(packet))
             withRealTimeTimeoutOrNull(commandTimeout) {
                 deferred.await()
             } ?: throw IOException(
@@ -645,7 +647,7 @@ internal class NciEngine(
             var failure: Exception? = null
             try {
                 while (!closed) {
-                    val packet = packetIo.readPacket()
+                    val packet = packetIo.readPacket()?.toByteArray()
                     if (packet == null) {
                         if (!closed) {
                             failure = IOException("NCI packet stream closed unexpectedly")

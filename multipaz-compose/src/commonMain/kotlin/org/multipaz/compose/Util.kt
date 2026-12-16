@@ -34,7 +34,7 @@ expect fun getApplicationInfo(appId: String): ApplicationInfo
  * @param encodedData encoded data in PNG, JPEG, or other well-known file formats.
  * @return the decoded bitmap, as a [ImageBitmap].
  */
-expect fun decodeImage(encodedData: ByteArray): ImageBitmap
+expect fun decodeImage(encodedData: ByteString): ImageBitmap
 
 /**
  * Encodes a bitmap to PNG.

@@ -2,17 +2,18 @@ package org.multipaz.compose.sharemanager
 
 import android.content.Intent
 import androidx.core.content.FileProvider
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.context.AndroidUiContext
 import org.multipaz.context.applicationContext
 import java.io.File
 
 actual class ShareManager {
-    actual suspend fun shareDocument(content: ByteArray, filename: String, mimeType: String, title: String?) {
+    actual suspend fun shareDocument(content: ByteString, filename: String, mimeType: String, title: String?) {
         val context = AndroidUiContext.current()
 
         val sharedFolder = File(context.cacheDir, "shared_docs").apply { mkdirs() }
         val file = File(sharedFolder, filename)
-        file.writeBytes(content)
+        file.writeBytes(content.toByteArray())
 
         val authority = "${context.packageName}.multipaz.fileprovider"
         val uri = FileProvider.getUriForFile(applicationContext, authority, file)

@@ -13,7 +13,6 @@ import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.toDataItem
 import org.multipaz.rpc.backend.BackendEnvironment
-import org.multipaz.util.withUnsafeByteArray
 import kotlin.reflect.KClass
 import kotlin.reflect.cast
 
@@ -91,9 +90,7 @@ class RpcDispatcherLocal private constructor(
         val stateArray = stateParameter.asArray
         val item = targetMap[stateArray[0].asTstr]!!
         return (item.stateDeserializer)(
-            Cbor.decode(
-                ByteString(cipher.decrypt(stateArray[1].asBstr.toByteArray()))
-            )
+            Cbor.decode(cipher.decrypt(stateArray[1].asBstr))
         )
     }
 
@@ -102,11 +99,7 @@ class RpcDispatcherLocal private constructor(
             ?: throw IllegalStateException("${result::class.simpleName} was not registered")
         return CborArray(mutableListOf(
             Tstr(target),
-            Bstr(
-                ByteString(
-                    cipher.encrypt(Cbor.encode(targetMap[target]!!.serialize(result)).toByteArray())
-                )
-            )
+            Bstr(cipher.encrypt(Cbor.encode(targetMap[target]!!.serialize(result))))
         ))
     }
 
@@ -134,9 +127,9 @@ class RpcDispatcherLocal private constructor(
             val stateBlob = argList[0].asBstr
             val cipher = owner.cipher
             val decryptedState = if (stateBlob.isEmpty()) {
-                byteArrayOf()
+                ByteString()
             } else {
-                cipher.decrypt(stateBlob.toByteArray())
+                cipher.decrypt(stateBlob)
             }
             val state = stateDeserializer(
                 if (stateBlob.isEmpty()) {
@@ -146,7 +139,7 @@ class RpcDispatcherLocal private constructor(
                         throw IllegalStateException("endpoint '$target' is not creatable")
                     }
                 } else {
-                    Cbor.decode(ByteString(decryptedState))
+                    Cbor.decode(decryptedState)
                 })
             if (authCheckRequired) {
                 val authContext = try {
@@ -218,18 +211,15 @@ class RpcDispatcherLocal private constructor(
         private suspend fun stateDataItem(
             cipher: SimpleCipher,
             previous: DataItem,
-            previousDecryptedState: ByteArray,
+            previousDecryptedState: ByteString,
             newState: StateT
         ): DataItem {
             val newDecryptedState = Cbor.encode(stateSerializer(newState))
             // Don't re-encrypt if the state did not change
-            val unchanged = newDecryptedState.withUnsafeByteArray { newArr ->
-                newArr contentEquals previousDecryptedState
-            }
-            return if (unchanged) {
+            return if (newDecryptedState == previousDecryptedState) {
                 previous
             } else {
-                Bstr(ByteString(cipher.encrypt(newDecryptedState.toByteArray())))
+                Bstr(cipher.encrypt(newDecryptedState))
             }
         }
 

@@ -14,7 +14,6 @@ import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.X509Cert
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.toNumericDateInstant
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.webtoken.WebTokenCheck
 import org.multipaz.webtoken.WebTokenClaim
 import org.multipaz.webtoken.WebTokenClaim.Companion.put
@@ -63,7 +62,7 @@ class IdentifierList(
     suspend fun serializeAsCwt(
         key: AsymmetricKey,
         subject: String,
-    ): ByteArray = buildCwt(
+    ): ByteString = buildCwt(
         key = key,
         type = "application/identifierlist+cwt",
         creationTime = creationTime,
@@ -79,7 +78,7 @@ class IdentifierList(
             aggregationUri?.let { put("aggregation_uri", it) }
         }
         put(TTL_CLAIM, (expirationTime - creationTime).inWholeSeconds)
-    }.toByteArray()
+    }
 
     /**
      * Checks if this identifier list contains the given identifier
@@ -155,7 +154,7 @@ class IdentifierList(
          * @throws InvalidRequestException when CWT validation fails
          */
         suspend fun fromCwt(
-            cwt: ByteArray,
+            cwt: ByteString,
             trustedRootCert: X509Cert,
             checks: Map<WebTokenCheck, String> = mapOf(),
             atTime: Instant = Clock.System.now(),
@@ -163,7 +162,7 @@ class IdentifierList(
             fetchedAt: Instant = atTime,
         ): IdentifierList {
             val body = validateCwt(
-                cwt = ByteString(cwt),
+                cwt = cwt,
                 cwtName = "Identifier List",
                 checks = buildMap {
                     put(WebTokenCheck.TYP, "application/identifierlist+cwt")
@@ -186,10 +185,10 @@ class IdentifierList(
          * @throws IllegalArgumentException when [cwt] cannot be parsed as CWT identifier list
          */
         fun fromCwtNoTrust(
-            cwt: ByteArray,
+            cwt: ByteString,
             fetchedAt: Instant = Clock.System.now(),
         ): IdentifierList {
-            val cbor = Cbor.decode(cwt.wrapAsByteStringUnsafe())
+            val cbor = Cbor.decode(cwt)
             val unwrapped = if (cbor is Tagged && cbor.tagNumber == Tagged.COSE_SIGN1) {
                 cbor.taggedItem
             } else {

@@ -8,6 +8,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import multipazproject.samples.testapp.generated.resources.Res
 import org.multipaz.compose.rememberUiBoundCoroutineScope
 import org.multipaz.compose.sharemanager.ShareManager
@@ -32,7 +34,7 @@ fun ShareSheetScreen(
                         val now = Clock.System.now()
                         val shareManager = ShareManager()
                         shareManager.shareDocument(
-                            content = "Hello World, this is a test, time is ${now.toString()}".encodeToByteArray(),
+                            content = "Hello World, this is a test, time is ${now.toString()}".encodeToByteString(),
                             filename = "test-share.txt",
                             mimeType = "text/plain",
                             title = "Test sharing of text/plain"
@@ -50,7 +52,7 @@ fun ShareSheetScreen(
                         val now = Clock.System.now()
                         val shareManager = ShareManager()
                         shareManager.shareDocument(
-                            content = Res.readBytes("files/utopia-marketplace.png"),
+                            content = ByteString(Res.readBytes("files/utopia-marketplace.png")),
                             filename = "test-image.png",
                             mimeType = "image/png",
                             title = "Test sharing of image/png"

@@ -15,13 +15,13 @@
  */
 package org.multipaz.mdoc.mso
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.DataItem
 import org.multipaz.crypto.PublicKey
 import kotlin.time.Instant
 import org.multipaz.crypto.Algorithm
-import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for parsing the bytes of `MobileSecurityObject`
@@ -32,7 +32,7 @@ import org.multipaz.util.wrapAsByteStringUnsafe
  */
 @Deprecated(message = "Deprecated, use MobileSecurityObject instead")
 class MobileSecurityObjectParser(
-    private var encodedMobileSecurityObject: ByteArray
+    private var encodedMobileSecurityObject: ByteString
 ) {
     /**
      * Parses the mobile security object.
@@ -53,10 +53,10 @@ class MobileSecurityObjectParser(
      * as specified in *ISO/IEC 18013-5* section 9.1.2 *Issuer data authentication*
      */
     class MobileSecurityObject internal constructor() {
-        private lateinit var valueDigests: MutableMap<String, Map<Long, ByteArray>>
+        private lateinit var valueDigests: MutableMap<String, Map<Long, ByteString>>
         private var _authorizedNameSpaces: MutableList<String>? = null
         private var _authorizedDataElements: MutableMap<String, List<String>>? = null
-        private var _deviceKeyInfo: MutableMap<Long, ByteArray>? = null
+        private var _deviceKeyInfo: MutableMap<Long, ByteString>? = null
 
         /**
          * The version string set in the `MobileSecurityObject` CBOR.
@@ -118,7 +118,7 @@ class MobileSecurityObjectParser(
          * @return The mapping present for that namespace if it exists within the ValueDigests,
          * else null.
          */
-        fun getDigestIDs(namespace: String): Map<Long, ByteArray>? = valueDigests[namespace]
+        fun getDigestIDs(namespace: String): Map<Long, ByteString>? = valueDigests[namespace]
 
 
         /**
@@ -139,7 +139,7 @@ class MobileSecurityObjectParser(
          * Gets extra info for the mdoc authentication public key as part of the
          * `KeyInfo` portion of the `DeviceKeyInfo`. Is null if it does not exist in the MSO.
          */
-        val deviceKeyInfo: Map<Long, ByteArray>?
+        val deviceKeyInfo: Map<Long, ByteString>?
             get() = _deviceKeyInfo
 
         private fun parseValueDigests(valueDigests: DataItem) {
@@ -147,10 +147,10 @@ class MobileSecurityObjectParser(
             for (namespaceDataItem in valueDigests.asMap.keys) {
                 val namespace = namespaceDataItem.asTstr
                 val digestIDsDataItem = valueDigests.asMap[namespaceDataItem]
-                val digestIDs: MutableMap<Long, ByteArray> = HashMap()
+                val digestIDs: MutableMap<Long, ByteString> = HashMap()
                 for (digestIDDataItem in digestIDsDataItem!!.asMap.keys) {
                     val digestID = digestIDDataItem.asNumber
-                    digestIDs[digestID] = digestIDsDataItem[digestID].asBstr.toByteArray()
+                    digestIDs[digestID] = digestIDsDataItem[digestID].asBstr
                 }
                 this.valueDigests[namespace] = digestIDs
             }
@@ -188,7 +188,7 @@ class MobileSecurityObjectParser(
                 val keyInfo = deviceKeyInfo["keyInfo"]
                 for (keyInfoKeyDataItem in keyInfo.asMap.keys) {
                     val keyInfoKey = keyInfoKeyDataItem.asNumber
-                    _deviceKeyInfo!![keyInfoKey] = keyInfo[keyInfoKeyDataItem].asBstr.toByteArray()
+                    _deviceKeyInfo!![keyInfoKey] = keyInfo[keyInfoKeyDataItem].asBstr
                 }
             }
         }
@@ -219,8 +219,13 @@ class MobileSecurityObjectParser(
             }
         }
 
-        fun parse(encodedMobileSecurityObject: ByteArray) {
-            val mso = Cbor.decode(encodedMobileSecurityObject.wrapAsByteStringUnsafe())
+        /**
+         * Parses the encoded `MobileSecurityObject` CBOR.
+         *
+         * @param encodedMobileSecurityObject the bytes of `MobileSecurityObject`.
+         */
+        fun parse(encodedMobileSecurityObject: ByteString) {
+            val mso = Cbor.decode(encodedMobileSecurityObject)
             version = mso["version"].asTstr
             require(version.compareTo("1.0") >= 0) {
                 "Given version '$version' not >= '1.0'"

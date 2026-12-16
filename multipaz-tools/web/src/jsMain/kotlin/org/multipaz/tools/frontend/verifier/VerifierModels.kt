@@ -521,7 +521,7 @@ suspend fun collectTrustedAuthorityOptions(
             is TrustEntryVical -> {
                 try {
                     val parsed = SignedVical.parse(
-                        encodedSignedVical = entry.encodedSignedVical.toByteArray(),
+                        encodedSignedVical = entry.encodedSignedVical,
                         disableSignatureVerification = false,
                     )
                     val vicalNotAfter = parsed.vical.notAfter

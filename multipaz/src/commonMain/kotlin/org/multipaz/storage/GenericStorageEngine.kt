@@ -16,17 +16,18 @@
 package org.multipaz.storage
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.io.bytestring.ByteString
-import org.multipaz.cbor.Cbor
-import org.multipaz.cbor.CborMap
-import org.multipaz.util.Logger
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlinx.io.buffered
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.io.files.FileNotFoundException
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
+import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.buildCborMap
+import org.multipaz.util.Logger
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * An storage engine implemented by storing data in a file.
@@ -49,11 +50,11 @@ open class GenericStorageEngine(
      * @param data the data to transform.
      * @param isLoading set to `true` when loading data, `false` when saving data.
      */
-    open fun transform(data: ByteArray, isLoading: Boolean): ByteArray {
+    open fun transform(data: ByteString, isLoading: Boolean): ByteString {
         return data
     }
 
-    private var data: MutableMap<String, ByteArray>? = null
+    private var data: MutableMap<String, ByteString>? = null
 
     private fun ensureData() {
         if (data != null) {
@@ -61,14 +62,14 @@ open class GenericStorageEngine(
         }
         val path = Path(storageFile)
         try {
-            val nonTransformedData = SystemFileSystem.source(path).buffered().readByteArray()
+            val nonTransformedData = SystemFileSystem.source(path).buffered().readByteArray().wrapAsByteStringUnsafe()
             val encodedData = transform(nonTransformedData, true)
             data = mutableMapOf()
-            if (encodedData.size > 0) {
+            if (encodedData.isNotEmpty()) {
                 try {
-                    val map = Cbor.decode(encodedData.wrapAsByteStringUnsafe()).asMap
+                    val map = Cbor.decode(encodedData).asMap
                     for ((key, value) in map) {
-                        data!!.put(key.asTstr, value.asBstr.toByteArray())
+                        data!![key.asTstr] = value.asBstr
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
@@ -89,27 +90,27 @@ open class GenericStorageEngine(
         val nonTransformedData = Cbor.encode(
             buildCborMap {
                 for ((key, value) in data!!) {
-                    put(key, ByteString(value))
+                    put(key, value)
                 }
             }
-        ).toByteArray()
+        )
         val transformedData = transform(nonTransformedData, false)
         // TODO: would be better if something like mkstemp(3) was available... but it's not.
         val newPath = Path("$storageFile.tmp")
         val path = Path(storageFile)
         val sink = SystemFileSystem.sink(newPath).buffered()
-        sink.write(transformedData)
+        transformedData.withUnsafeByteArray { sink.write(it) }
         sink.flush()
         sink.close()
         SystemFileSystem.atomicMove(newPath, path)
     }
 
-    override fun get(key: String): ByteArray? {
+    override fun get(key: String): ByteString? {
         ensureData()
         return data!![key]
     }
 
-    override fun put(key: String, data: ByteArray) {
+    override fun put(key: String, data: ByteString) {
         ensureData()
         this.data!![key] = data
         saveData()

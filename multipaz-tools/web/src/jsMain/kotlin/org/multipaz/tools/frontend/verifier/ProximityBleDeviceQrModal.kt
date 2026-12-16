@@ -16,6 +16,7 @@ import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
@@ -588,12 +589,12 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                     role = MdocRole.MDOC_READER,
                     eSelfKey = createdEReaderKey,
                     remotePublicKey = parsed.deviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = encodedTranscript.toByteArray(),
+                    encodedSessionTranscript = encodedTranscript,
                 )
                 sessionEncryption = se
                 // Device QR keeps default sendSessionEstablishment = true so eReaderKey is sent.
                 val encryptedReq = se.encryptMessage(
-                    messagePlaintext = encodedDevReq.toByteArray(),
+                    messagePlaintext = encodedDevReq,
                     statusCode = null,
                 )
                 transport.sendMessage(encryptedReq)
@@ -642,7 +643,7 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
 
                 // Best-effort transport-specific BLE termination (0x02 on State characteristic).
                 try {
-                    transport.sendMessage(byteArrayOf())
+                    transport.sendMessage(ByteString())
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Error) {
@@ -689,7 +690,7 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                     return@launch
                 }
 
-                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(ByteString(decryptedRespBytes)))
+                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(decryptedRespBytes))
                 val evaluated = evaluateDeviceResponseVerification(
                     devResp = decodedDevResp,
                     sessionTranscript = sessionTranscript,
@@ -722,7 +723,7 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                         hasZkVerifyFailure = evaluated.hasZkVerifyFailure,
                         transportError = "",
                         rawRequestHex = rawRequestHex,
-                        rawResponseHex = ByteString(decryptedRespBytes).toHex(),
+                        rawResponseHex = decryptedRespBytes.toHex(),
                         rawSessionTranscriptHex = rawTranscriptHex,
                         rawEncryptionInfoHex = "",
                         rawW3cJson = "",

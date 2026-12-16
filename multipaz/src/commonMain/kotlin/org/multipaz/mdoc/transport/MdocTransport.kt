@@ -145,7 +145,7 @@ abstract class MdocTransport {
      * @throws MdocTransportException if an unrecoverable error occurs.
      * @throws MdocTransportTerminationException if the transport doesn't support transport-specific termination.
      */
-    abstract suspend fun sendMessage(message: ByteArray)
+    abstract suspend fun sendMessage(message: ByteString)
 
     /**
      * Waits for the other peer to send a message.
@@ -158,7 +158,7 @@ abstract class MdocTransport {
      * @throws MdocTransportClosedException if [close] was called from another coroutine while waiting.
      * @throws MdocTransportException if an unrecoverable error occurs.
      */
-    abstract suspend fun waitForMessage(): ByteArray
+    abstract suspend fun waitForMessage(): ByteString
 
     /**
      * Closes the connection.

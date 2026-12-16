@@ -865,7 +865,7 @@ internal suspend fun runAnnexARelaySession(
                 }
                 onPhaseChange(AnnexAPhase.SENDING_REQUEST)
                 val rawWalletStep1 = payloadB64.fromBase64Url()
-                val devEngagementBytes = ByteString(SessionEncryption.getDeviceEngagementBytes(rawWalletStep1.toByteArray()))
+                val devEngagementBytes = SessionEncryption.getDeviceEngagementBytes(rawWalletStep1)
                 val decodedDevEng = DeviceEngagement.fromDataItem(Cbor.decode(devEngagementBytes))
                 check(decodedDevEng.eDeviceKey.curve == eReaderKey.curve) {
                     "Holder EDeviceKey curve ${decodedDevEng.eDeviceKey.curve} does not match " +
@@ -875,14 +875,14 @@ internal suspend fun runAnnexARelaySession(
                 val transcript = buildCborArray {
                     add(Tagged(Tagged.ENCODED_CBOR, Bstr(devEngagementBytes)))
                     add(Cbor.decode(readerEngagement.eReaderKeyBytes!!))
-                    add(ReaderEngagement.computeHandover(encodedReaderEngagement.toByteArray()))
+                    add(ReaderEngagement.computeHandover(encodedReaderEngagement))
                 }
                 val encodedTranscript = Cbor.encode(transcript)
                 val se = SessionEncryption(
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = decodedDevEng.eDeviceKey,
-                    encodedSessionTranscript = encodedTranscript.toByteArray(),
+                    encodedSessionTranscript = encodedTranscript,
                 ).apply {
                     setSendSessionEstablishment(false)
                 }
@@ -896,13 +896,13 @@ internal suspend fun runAnnexARelaySession(
                 )
                 docEncryptionKeys = built.docEncryptionPrivateKeys
                 val devReqBytes = Cbor.encode(built.deviceRequest.toDataItem())
-                val encryptedReq = se.encryptMessage(messagePlaintext = devReqBytes.toByteArray(), statusCode = null)
+                val encryptedReq = se.encryptMessage(messagePlaintext = devReqBytes, statusCode = null)
 
                 val replyBody = Json.encodeToString(
                     JsonObject.serializer(),
                     buildJsonObject {
                         put("step", 1)
-                        put("payloadBase64Url", ByteString(encryptedReq).toBase64Url())
+                        put("payloadBase64Url", encryptedReq.toBase64Url())
                     },
                 )
                 val replyHeaders = Headers().apply {
@@ -933,7 +933,7 @@ internal suspend fun runAnnexARelaySession(
                 val transcript = activeTranscript
                     ?: throw IllegalStateException("Missing SessionTranscript")
 
-                val (decryptedRespBytes, sessionStatus) = se.decryptMessage(payloadB64.fromBase64Url().toByteArray())
+                val (decryptedRespBytes, sessionStatus) = se.decryptMessage(payloadB64.fromBase64Url())
 
                 // Best-effort session termination reply so the wallet HTTP POST completes cleanly.
                 try {
@@ -952,7 +952,7 @@ internal suspend fun runAnnexARelaySession(
                         JsonObject.serializer(),
                         buildJsonObject {
                             put("step", 2)
-                            put("payloadBase64Url", ByteString(termMsg).toBase64Url())
+                            put("payloadBase64Url", termMsg.toBase64Url())
                         },
                     )
                     window.fetch("/api/annex-a/sessions/$sessionId/reply", termInit).await()
@@ -991,7 +991,7 @@ internal suspend fun runAnnexARelaySession(
                     break
                 }
 
-                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(ByteString(decryptedRespBytes)))
+                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(decryptedRespBytes))
                 val evaluated = evaluateDeviceResponseVerification(
                     devResp = decodedDevResp,
                     sessionTranscript = transcript,
@@ -1025,7 +1025,7 @@ internal suspend fun runAnnexARelaySession(
                         hasZkVerifyFailure = evaluated.hasZkVerifyFailure,
                         transportError = "",
                         rawRequestHex = rawRequestHex,
-                        rawResponseHex = ByteString(decryptedRespBytes).toHex(),
+                        rawResponseHex = decryptedRespBytes.toHex(),
                         rawSessionTranscriptHex = rawTranscriptHex,
                         rawEncryptionInfoHex = "",
                         rawW3cJson = "",

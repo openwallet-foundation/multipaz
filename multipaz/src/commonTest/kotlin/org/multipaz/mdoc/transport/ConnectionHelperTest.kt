@@ -402,11 +402,11 @@ class ConnectionHelperTest {
             }
         }
 
-        override suspend fun sendMessage(message: ByteArray) {
+        override suspend fun sendMessage(message: ByteString) {
             throw UnsupportedOperationException()
         }
 
-        override suspend fun waitForMessage(): ByteArray {
+        override suspend fun waitForMessage(): ByteString {
             throw UnsupportedOperationException()
         }
     }
@@ -430,7 +430,7 @@ class ConnectionHelperTest {
         ) {}
         override fun readCharacteristic(uuid: UUID) {}
         override fun enableNotifications(characteristicUuid: UUID) {}
-        override fun writeCharacteristic(uuid: UUID, value: ByteArray) {}
+        override fun writeCharacteristic(uuid: UUID, value: ByteString) {}
         override fun connectL2cap(psm: Int) {}
         override fun closeConnectedL2capAttempt() {}
         override fun close() {}
@@ -462,7 +462,7 @@ class ConnectionHelperTest {
             server2ClientCharacteristicUuid: UUID,
             identCharacteristicUuid: UUID?,
             l2capCharacteristicUuid: UUID?,
-            encodedL2capPsm: ByteArray?,
+            encodedL2capPsm: ByteString?,
         ) {
             callback.onServiceAdded(null)
         }
@@ -472,8 +472,8 @@ class ConnectionHelperTest {
         }
 
         override fun stopAdvertising() {}
-        override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteArray) {}
-        override fun notifyCharacteristicChanged(uuid: UUID, value: ByteArray) {}
+        override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString) {}
+        override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {}
         override fun close() {}
     }
 }

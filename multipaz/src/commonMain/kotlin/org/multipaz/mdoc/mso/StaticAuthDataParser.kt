@@ -15,9 +15,9 @@
  */
 package org.multipaz.mdoc.mso
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
-import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for parsing the bytes of `StaticAuthData`
@@ -26,7 +26,7 @@ import org.multipaz.util.wrapAsByteStringUnsafe
  *
  * @param encodedStaticAuthData the bytes of `StaticAuthData` CBOR.
  */
-class StaticAuthDataParser(private val encodedStaticAuthData: ByteArray) {
+class StaticAuthDataParser(private val encodedStaticAuthData: ByteString) {
 
     /**
      * Parses the StaticAuthData.
@@ -49,31 +49,31 @@ class StaticAuthDataParser(private val encodedStaticAuthData: ByteArray) {
         /**
          * The IssuerAuth set in the `StaticAuthData` CBOR.
          */
-        lateinit var issuerAuth: ByteArray
+        lateinit var issuerAuth: ByteString
 
-        private val _digestIdMapping = mutableMapOf<String, List<ByteArray>>()
+        private val _digestIdMapping = mutableMapOf<String, List<ByteString>>()
 
         /**
          * The mapping between `Namespace`s and a list of
          * `IssuerSignedItemMetadataBytes` as set in the `StaticAuthData` CBOR.
          */
-        val digestIdMapping: Map<String, List<ByteArray>>
+        val digestIdMapping: Map<String, List<ByteString>>
             get() = _digestIdMapping
 
         private fun parseDigestIdMapping(digestIdMapping: DataItem) {
             for ((namespaceDataItemKey, namespaceDataItemValue) in digestIdMapping.asMap) {
                 val namespace = namespaceDataItemKey.asTstr
                 namespaceDataItemValue.asArray.let { namespaceList ->
-                    namespaceList.map { innerKey -> Cbor.encode(innerKey).toByteArray() }.also { innerList ->
+                    namespaceList.map { innerKey -> Cbor.encode(innerKey) }.also { innerList ->
                         _digestIdMapping[namespace] = innerList
                     }
                 }
             }
         }
 
-        internal fun parse(encodedStaticAuthData: ByteArray) =
-            Cbor.decode(encodedStaticAuthData.wrapAsByteStringUnsafe()).run {
-                issuerAuth = Cbor.encode(this["issuerAuth"]).toByteArray()
+        internal fun parse(encodedStaticAuthData: ByteString) =
+            Cbor.decode(encodedStaticAuthData).run {
+                issuerAuth = Cbor.encode(this["issuerAuth"])
                 if (this.hasKey("digestIdMapping")) {
                     parseDigestIdMapping(this["digestIdMapping"])
                 } else if (this.hasKey("nameSpaces")) {

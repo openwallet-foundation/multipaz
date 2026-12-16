@@ -109,25 +109,13 @@
     <ID>UndocumentedPublicClass:X509KeyUsage.kt$X509KeyUsage</ID>
     <ID>UndocumentedPublicClass:ZkRequest.kt$ZkRequest</ID>
     <ID>UndocumentedPublicFunction:ASN1BitString.kt$ASN1BitString$fun asBooleans(): BooleanArray</ID>
-    <ID>UndocumentedPublicFunction:ASN1BitString.kt$ASN1BitString.Companion$fun parse(content: ByteArray): ASN1BitString</ID>
-    <ID>UndocumentedPublicFunction:ASN1Integer.kt$ASN1Integer.Companion$fun parse(content: ByteArray, tag: Int): ASN1Integer</ID>
-    <ID>UndocumentedPublicFunction:ASN1Null.kt$ASN1Null.Companion$fun parse(content: ByteArray): ASN1Null</ID>
-    <ID>UndocumentedPublicFunction:ASN1ObjectIdentifier.kt$ASN1ObjectIdentifier.Companion$fun parse(content: ByteArray): ASN1ObjectIdentifier</ID>
-    <ID>UndocumentedPublicFunction:ASN1OctetString.kt$ASN1OctetString.Companion$fun parse(content: ByteArray): ASN1OctetString</ID>
-    <ID>UndocumentedPublicFunction:ASN1Sequence.kt$ASN1Sequence.Companion$fun parse(content: ByteArray): ASN1Sequence</ID>
-    <ID>UndocumentedPublicFunction:ASN1Set.kt$ASN1Set.Companion$fun parse(content: ByteArray): ASN1Set</ID>
-    <ID>UndocumentedPublicFunction:ASN1String.kt$ASN1String.Companion$fun parse(content: ByteArray, tag: Int): ASN1String</ID>
-    <ID>UndocumentedPublicFunction:ASN1TaggedObject.kt$ASN1TaggedObject.Companion$fun parse(cls: ASN1TagClass, enc: ASN1Encoding, tag: Int, content: ByteArray): ASN1TaggedObject</ID>
-    <ID>UndocumentedPublicFunction:ASN1Time.kt$ASN1Time.Companion$fun parse(content: ByteArray, tag: Int): ASN1Time</ID>
     <ID>UndocumentedPublicFunction:ASN1Time.kt$ASN1Time.Companion$fun pickDefaultTag(value: Instant): ASN1TimeTag</ID>
     <ID>UndocumentedPublicFunction:AbstractDocumentMetadata.kt$AbstractDocumentMetadata$fun serialize(): ByteString</ID>
     <ID>UndocumentedPublicFunction:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$fun getSoftwareAuthorizationBoolean(tag: Int): Boolean</ID>
-    <ID>UndocumentedPublicFunction:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$fun getSoftwareAuthorizationByteString(tag: Int): ByteArray?</ID>
     <ID>UndocumentedPublicFunction:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$fun getSoftwareAuthorizationInteger(tag: Int): Int?</ID>
     <ID>UndocumentedPublicFunction:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$fun getSoftwareAuthorizationLong(tag: Int): Long?</ID>
     <ID>UndocumentedPublicFunction:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$fun getSoftwareAuthorizationValue(tag: Int): ASN1Object</ID>
     <ID>UndocumentedPublicFunction:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$fun getTeeAuthorizationBoolean(tag: Int): Boolean</ID>
-    <ID>UndocumentedPublicFunction:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$fun getTeeAuthorizationByteString(tag: Int): ByteArray?</ID>
     <ID>UndocumentedPublicFunction:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$fun getTeeAuthorizationInteger(tag: Int): Int?</ID>
     <ID>UndocumentedPublicFunction:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$fun getTeeAuthorizationLong(tag: Int): Long?</ID>
     <ID>UndocumentedPublicFunction:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$fun getTeeAuthorizationValue(tag: Int): ASN1Object</ID>
@@ -144,7 +132,6 @@
     <ID>UndocumentedPublicFunction:ClientRegistrationImpl.kt$ClientRegistrationImpl.Companion$suspend fun getClientRequirements()</ID>
     <ID>UndocumentedPublicFunction:CloudKeyAttestation.kt$CloudKeyAttestation$fun toDataItem()</ID>
     <ID>UndocumentedPublicFunction:CloudKeyAttestation.kt$CloudKeyAttestation.Companion$fun fromDataItem(dataItem: DataItem)</ID>
-    <ID>UndocumentedPublicFunction:CloudSecureArea.kt$CloudSecureArea$open suspend fun communicateLowlevel( endpointUri: String, requestData: ByteArray ): Pair&lt;Int, ByteArray></ID>
     <ID>UndocumentedPublicFunction:CloudSecureArea.kt$CloudSecureArea$suspend fun unregister()</ID>
     <ID>UndocumentedPublicFunction:Configuration.kt$Configuration$fun getValue(key: String): String?</ID>
     <ID>UndocumentedPublicFunction:Credential.kt$Credential$suspend fun addToDocument()</ID>
@@ -157,13 +144,9 @@
     <ID>UndocumentedPublicFunction:EcCurve.kt$EcCurve.Companion$fun fromInt(coseCurveIdentifier: Int): EcCurve</ID>
     <ID>UndocumentedPublicFunction:EcPrivateKey.kt$EcPrivateKey.Companion$fun fromDataItem(dataItem: DataItem): EcPrivateKey</ID>
     <ID>UndocumentedPublicFunction:EcPublicKey.kt$EcPublicKey.Companion$fun fromDataItem(dataItem: DataItem): EcPublicKey</ID>
-    <ID>UndocumentedPublicFunction:EcSignature.kt$EcSignature.Companion$fun fromCoseEncoded(coseSignature: ByteArray): EcSignature</ID>
     <ID>UndocumentedPublicFunction:EcSignature.kt$EcSignature.Companion$fun fromDataItem(dataItem: DataItem): EcSignature</ID>
-    <ID>UndocumentedPublicFunction:EcSignature.kt$EcSignature.Companion$fun fromDerEncoded( keySizeBits: Int, derEncodedSignature: ByteArray ): EcSignature</ID>
     <ID>UndocumentedPublicFunction:EphemeralStorage.kt$EphemeralStorage$suspend fun serialize(): ByteString</ID>
     <ID>UndocumentedPublicFunction:EphemeralStorage.kt$EphemeralStorage.Companion$fun deserialize(data: ByteString, clock: Clock = Clock.System): EphemeralStorage</ID>
-    <ID>UndocumentedPublicFunction:EphemeralStorageEngine.kt$EphemeralStorageEngine$fun toCbor(): ByteArray</ID>
-    <ID>UndocumentedPublicFunction:EphemeralStorageEngine.kt$EphemeralStorageEngine.Companion$fun fromCbor(encodedData: ByteArray): EphemeralStorageEngine</ID>
     <ID>UndocumentedPublicFunction:EphemeralStorageItem.kt$EphemeralStorageItem$fun expired(now: Instant): Boolean</ID>
     <ID>UndocumentedPublicFunction:HandoverRequestRecord.kt$HandoverRequestRecord$fun generateNdefRecord(): NdefRecord</ID>
     <ID>UndocumentedPublicFunction:HandoverRequestRecord.kt$HandoverRequestRecord.Companion$fun fromNdefRecord(record: NdefRecord): HandoverRequestRecord?</ID>
@@ -177,35 +160,25 @@
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun d(tag: String, msg: String)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun d(tag: String, msg: String, throwable: Throwable)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun dCbor(tag: String, message: String, dataItem: DataItem)</ID>
-    <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun dCbor(tag: String, message: String, encodedCbor: ByteArray)</ID>
-    <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun dHex(tag: String, message: String, data: ByteArray)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun dJson(tag: String, message: String, json: JsonElement)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun e(tag: String, msg: String)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun e(tag: String, msg: String, throwable: Throwable)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun eCbor(tag: String, message: String, dataItem: DataItem)</ID>
-    <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun eCbor(tag: String, message: String, encodedCbor: ByteArray)</ID>
-    <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun eHex(tag: String, message: String, data: ByteArray)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun eJson(tag: String, message: String, json: JsonElement)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun i(tag: String, msg: String)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun i(tag: String, msg: String, throwable: Throwable)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun iCbor(tag: String, message: String, dataItem: DataItem)</ID>
-    <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun iCbor(tag: String, message: String, encodedCbor: ByteArray)</ID>
-    <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun iHex(tag: String, message: String, data: ByteArray)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun iJson(tag: String, message: String, json: JsonElement)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun startLoggingToFile(logPath: Path)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun stopLoggingToFile()</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun w(tag: String, msg: String)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun w(tag: String, msg: String, throwable: Throwable)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun wCbor(tag: String, message: String, dataItem: DataItem)</ID>
-    <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun wCbor(tag: String, message: String, encodedCbor: ByteArray)</ID>
-    <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun wHex(tag: String, message: String, data: ByteArray)</ID>
     <ID>UndocumentedPublicFunction:Logger.kt$Logger$fun wJson(tag: String, message: String, json: JsonElement)</ID>
     <ID>UndocumentedPublicFunction:MobileSecurityObjectGenerator.kt$MobileSecurityObjectGenerator$suspend fun addValueDigests( issuerNamespaces: IssuerNamespaces )</ID>
-    <ID>UndocumentedPublicFunction:MobileSecurityObjectParser.kt$MobileSecurityObjectParser.MobileSecurityObject$fun parse(encodedMobileSecurityObject: ByteArray)</ID>
     <ID>UndocumentedPublicFunction:NameSpacedData.kt$NameSpacedData$fun toDataItem(): DataItem</ID>
     <ID>UndocumentedPublicFunction:NameSpacedData.kt$NameSpacedData.Companion$fun fromDataItem(mapDataItem: DataItem): NameSpacedData</ID>
     <ID>UndocumentedPublicFunction:NfcTransportMdoc.kt$NfcTransportMdoc.Companion$fun onDeactivated()</ID>
-    <ID>UndocumentedPublicFunction:NfcTransportMdoc.kt$NfcTransportMdoc.Companion$fun processCommandApdu( commandApdu: ByteArray, sendResponse: (responseApdu: ByteArray) -> Unit, )</ID>
     <ID>UndocumentedPublicFunction:OriginInfo.kt$OriginInfo$abstract fun toDataItem(): DataItem</ID>
     <ID>UndocumentedPublicFunction:OriginInfo.kt$OriginInfo.Companion$fun fromDataItem(dataItem: DataItem): OriginInfo?</ID>
     <ID>UndocumentedPublicFunction:OriginInfoDomain.kt$OriginInfoDomain.Companion$fun fromDataItem(dataItem: DataItem): OriginInfoDomain?</ID>
@@ -233,21 +206,16 @@
     <ID>UndocumentedPublicFunction:RpcNotifier.kt$RpcNotifier$suspend fun unregister(target: String, opaqueState: DataItem)</ID>
     <ID>UndocumentedPublicFunction:RpcNotifier.kt$RpcNotifier$suspend fun&lt;NotificationT: Any> register( target: String, opaqueState: DataItem, notifications: MutableSharedFlow&lt;NotificationT>, deserializer: (DataItem) -> NotificationT )</ID>
     <ID>UndocumentedPublicFunction:RpcNotifierPoll.kt$RpcNotifierPoll$suspend fun loop()</ID>
-    <ID>UndocumentedPublicFunction:RpcStub.kt$RpcStub$fun toCbor(): ByteArray</ID>
     <ID>UndocumentedPublicFunction:RpcStub.kt$RpcStub$fun toDataItem(): DataItem</ID>
     <ID>UndocumentedPublicFunction:RpcStub.kt$RpcStub.Companion$fun rpcParameter(obj: Any)</ID>
     <ID>UndocumentedPublicFunction:SecureAreaProvider.kt$SecureAreaProvider$suspend fun get(): T</ID>
     <ID>UndocumentedPublicFunction:ServiceSelectRecord.kt$ServiceSelectRecord$fun toNdefRecord(): NdefRecord</ID>
     <ID>UndocumentedPublicFunction:ServiceSelectRecord.kt$ServiceSelectRecord.Companion$fun fromNdefRecord(record: NdefRecord): ServiceSelectRecord?</ID>
-    <ID>UndocumentedPublicFunction:SimpleCipher.kt$SimpleCipher$suspend fun decrypt(ciphertext: ByteArray): ByteArray</ID>
-    <ID>UndocumentedPublicFunction:SimpleCipher.kt$SimpleCipher$suspend fun encrypt(plaintext: ByteArray): ByteArray</ID>
     <ID>UndocumentedPublicFunction:SqlStatementMaker.kt$SqlStatementMaker$fun enumerateStatement(withData: Boolean)</ID>
     <ID>UndocumentedPublicFunction:SqlStatementMaker.kt$SqlStatementMaker$fun enumerateWithLimitStatement(withData: Boolean)</ID>
     <ID>UndocumentedPublicFunction:StorageTableSpec.kt$StorageTableSpec$open suspend fun schemaUpgrade(oldTable: BaseStorageTable)</ID>
     <ID>UndocumentedPublicFunction:TnepStatusRecord.kt$TnepStatusRecord$fun toNdefRecord(): NdefRecord</ID>
     <ID>UndocumentedPublicFunction:TnepStatusRecord.kt$TnepStatusRecord.Companion$fun fromNdefRecord(record: NdefRecord): TnepStatusRecord?</ID>
-    <ID>UndocumentedPublicFunction:UUID.kt$UUID$fun toByteArray(): ByteArray</ID>
-    <ID>UndocumentedPublicFunction:UUID.kt$UUID.Companion$fun fromByteArray(encodedUuid: ByteArray): UUID</ID>
     <ID>UndocumentedPublicFunction:UUID.kt$UUID.Companion$fun fromString(str: String): UUID</ID>
     <ID>UndocumentedPublicFunction:X509Crl.kt$X509Crl.Builder$fun addRevoked(serial: ASN1Integer, time: Instant): Builder</ID>
     <ID>UndocumentedPublicFunction:X509Crl.kt$X509Crl.Builder$suspend fun build(): X509Crl</ID>
@@ -260,23 +228,19 @@
     <ID>UndocumentedPublicFunction:validateCloudSecureAreaAttestation.kt$fun isCloudKeyAttestation(chain: X509CertChain): Boolean</ID>
     <ID>UndocumentedPublicFunction:validateCloudSecureAreaAttestation.kt$suspend fun validateCloudKeyAttestation( chain: X509CertChain, nonce: ByteString, trustedRootKeys: Set&lt;ByteString> )</ID>
     <ID>UndocumentedPublicProperty:ASN1BitString.kt$ASN1BitString$val numUnusedBits: Int</ID>
-    <ID>UndocumentedPublicProperty:ASN1BitString.kt$ASN1BitString$val value: ByteArray</ID>
     <ID>UndocumentedPublicProperty:ASN1BitString.kt$ASN1BitString.Companion$const val TAG_NUMBER = 0x03</ID>
     <ID>UndocumentedPublicProperty:ASN1Boolean.kt$ASN1Boolean$val value: Boolean</ID>
     <ID>UndocumentedPublicProperty:ASN1Boolean.kt$ASN1Boolean.Companion$const val TAG_NUMBER = 0x01</ID>
     <ID>UndocumentedPublicProperty:ASN1Encoding.kt$ASN1Encoding$CONSTRUCTED : ASN1Encoding</ID>
     <ID>UndocumentedPublicProperty:ASN1Encoding.kt$ASN1Encoding$PRIMITIVE : ASN1Encoding</ID>
     <ID>UndocumentedPublicProperty:ASN1Encoding.kt$ASN1Encoding$val value: Int</ID>
-    <ID>UndocumentedPublicProperty:ASN1Integer.kt$ASN1Integer$val value: ByteArray</ID>
     <ID>UndocumentedPublicProperty:ASN1IntegerTag.kt$ASN1IntegerTag$ENUMERATED : ASN1IntegerTag</ID>
     <ID>UndocumentedPublicProperty:ASN1IntegerTag.kt$ASN1IntegerTag$INTEGER : ASN1IntegerTag</ID>
     <ID>UndocumentedPublicProperty:ASN1IntegerTag.kt$ASN1IntegerTag$val tag: Int</ID>
     <ID>UndocumentedPublicProperty:ASN1Null.kt$ASN1Null.Companion$const val TAG_NUMBER = 0x05</ID>
     <ID>UndocumentedPublicProperty:ASN1ObjectIdentifier.kt$ASN1ObjectIdentifier$val oid: String</ID>
     <ID>UndocumentedPublicProperty:ASN1ObjectIdentifier.kt$ASN1ObjectIdentifier.Companion$const val TAG_NUMBER = 0x06</ID>
-    <ID>UndocumentedPublicProperty:ASN1OctetString.kt$ASN1OctetString$val value: ByteArray</ID>
     <ID>UndocumentedPublicProperty:ASN1OctetString.kt$ASN1OctetString.Companion$const val TAG_NUMBER = 0x04</ID>
-    <ID>UndocumentedPublicProperty:ASN1RawObject.kt$ASN1RawObject$val content: ByteArray</ID>
     <ID>UndocumentedPublicProperty:ASN1Sequence.kt$ASN1Sequence$val elements: List&lt;ASN1Object></ID>
     <ID>UndocumentedPublicProperty:ASN1Sequence.kt$ASN1Sequence.Companion$const val TAG_NUMBER = 0x10</ID>
     <ID>UndocumentedPublicProperty:ASN1Set.kt$ASN1Set$val elements: List&lt;ASN1Object></ID>
@@ -300,7 +264,6 @@
     <ID>UndocumentedPublicProperty:ASN1TagClass.kt$ASN1TagClass$PRIVATE : ASN1TagClass</ID>
     <ID>UndocumentedPublicProperty:ASN1TagClass.kt$ASN1TagClass$UNIVERSAL : ASN1TagClass</ID>
     <ID>UndocumentedPublicProperty:ASN1TagClass.kt$ASN1TagClass$val value: Int</ID>
-    <ID>UndocumentedPublicProperty:ASN1TaggedObject.kt$ASN1TaggedObject$val content: ByteArray</ID>
     <ID>UndocumentedPublicProperty:ASN1Time.kt$ASN1Time$val value: Instant</ID>
     <ID>UndocumentedPublicProperty:ASN1TimeTag.kt$ASN1TimeTag$GENERALIZED_TIME : ASN1TimeTag</ID>
     <ID>UndocumentedPublicProperty:ASN1TimeTag.kt$ASN1TimeTag$UTC_TIME : ASN1TimeTag</ID>
@@ -308,14 +271,12 @@
     <ID>UndocumentedPublicProperty:Algorithm.kt$Algorithm$ANDROID_KEYSTORE_ATTEST_KEY : Algorithm</ID>
     <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$val applicationPackages: List&lt;String></ID>
     <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$val applicationSignatureDigests: List&lt;ByteString></ID>
-    <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$val attestationChallenge: ByteArray</ID>
     <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$val attestationSecurityLevel: AndroidKeystoreSecurityLevel</ID>
     <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$val attestationVersion: Int</ID>
     <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$val keymasterSecurityLevel: AndroidKeystoreSecurityLevel</ID>
     <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$val keymasterVersion: Int</ID>
     <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$val softwareEnforcedAuthorizationTags: Set&lt;Int> get() = softwareEnforcedAuthorizations.keys</ID>
     <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$val teeEnforcedAuthorizationTags: Set&lt;Int> get() = teeEnforcedAuthorizations.keys</ID>
-    <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$val uniqueId: ByteArray</ID>
     <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser$val verifiedBootState: VerifiedBootState</ID>
     <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser.VerifiedBootState$GREEN</ID>
     <ID>UndocumentedPublicProperty:AndroidAttestationExtensionParser.kt$AndroidAttestationExtensionParser.VerifiedBootState$ORANGE</ID>
@@ -355,19 +316,14 @@
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol$const val RESULT_TOO_MANY_PASSPHRASE_ATTEMPTS = 2</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol$const val RESULT_WRONG_PASSPHRASE = 1</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.BatchCreateKeyRequest0$val algorithm: String</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.BatchCreateKeyRequest0$val challenge: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.BatchCreateKeyRequest0$val passphraseRequired: Boolean</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.BatchCreateKeyRequest0$val userAuthenticationRequired: Boolean</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.BatchCreateKeyRequest0$val userAuthenticationTypes: Long</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.BatchCreateKeyRequest0$val validFromMillis: Long</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.BatchCreateKeyRequest0$val validUntilMillis: Long</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.BatchCreateKeyRequest1$val serverState: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.BatchCreateKeyResponse0$val cloudChallenge: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.BatchCreateKeyResponse0$val serverState: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CheckPassphraseRequest$val passphrase: String</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CheckPassphraseResponse$val result: Int</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyRequest0$val algorithm: String</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyRequest0$val challenge: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyRequest0$val passphraseRequired: Boolean</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyRequest0$val userAuthenticationRequired: Boolean</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyRequest0$val userAuthenticationTypes: Long</ID>
@@ -375,49 +331,24 @@
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyRequest0$val validUntilMillis: Long</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyRequest1$val localKey: CoseKey</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyRequest1$val localKeyAttestation: X509CertChain?</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyRequest1$val serverState: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyResponse0$val cloudChallenge: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyResponse0$val serverState: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyResponse1$val remoteKeyAttestation: X509CertChain</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.CreateKeyResponse1$val serverState: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EERequest$val e2eeContext: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EERequest$val encryptedRequest: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EEResponse$val e2eeContext: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EEResponse$val encryptedResponse: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EESetupRequest1$val deviceAssertion: DeviceAssertion</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EESetupRequest1$val deviceNonce: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EESetupRequest1$val eDeviceKey: CoseKey</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EESetupRequest1$val serverState: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EESetupRequest1$val signature: EcSignature</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EESetupResponse1$val eCloudKey: CoseKey</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EESetupResponse1$val serverState: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.E2EESetupResponse1$val signature: EcSignature</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.KeyAgreementRequest0$val keyContext: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.KeyAgreementRequest0$val otherPublicKey: CoseKey</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.KeyAgreementRequest1$val passphrase: String?</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.KeyAgreementRequest1$val serverState: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.KeyAgreementRequest1$val signature: EcSignature</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.KeyAgreementResponse0$val cloudNonce: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.KeyAgreementResponse0$val serverState: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.KeyAgreementResponse1$val result: Int</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.KeyAgreementResponse1$val waitDurationMillis: Long</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.KeyAgreementResponse1$val zab: ByteArray?</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.RegisterRequest1$val deviceAttestation: DeviceAttestation</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.RegisterRequest1$val deviceBindingKey: CoseKey</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.RegisterRequest1$val deviceBindingKeyAttestation: X509CertChain?</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.RegisterRequest1$val deviceChallenge: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.RegisterRequest1$val serverState: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.RegisterResponse1$val cloudBindingKeyAttestation: X509CertChain</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.RegisterResponse1$val serverState: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.RegisterStage2Request0$val passphrase: String</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.RegisterStage2Response0$val serverState: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.SignRequest0$val dataToSign: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.SignRequest0$val keyContext: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.SignRequest1$val passphrase: String?</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.SignRequest1$val serverState: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.SignRequest1$val signature: EcSignature</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.SignResponse0$val cloudNonce: ByteArray</ID>
-    <ID>UndocumentedPublicProperty:CloudSecureAreaProtocol.kt$CloudSecureAreaProtocol.SignResponse0$val serverState: ByteArray</ID>
     <ID>UndocumentedPublicProperty:CloudUserAuthType.kt$CloudUserAuthType$val flagValue: Long</ID>
     <ID>UndocumentedPublicProperty:Credential.kt$Credential$@Volatile var replacementForIdentifier: String? = null private set</ID>
     <ID>UndocumentedPublicProperty:Credential.kt$Credential$val identifier: String get() = _identifier!!</ID>
@@ -427,7 +358,6 @@
     <ID>UndocumentedPublicProperty:CredentialKeyAttestation.kt$CredentialKeyAttestation$val credentialId: String</ID>
     <ID>UndocumentedPublicProperty:CredentialKeyAttestation.kt$CredentialKeyAttestation$val keyAttestation: KeyAttestation</ID>
     <ID>UndocumentedPublicProperty:DcqlCredentialQuery.kt$DcqlCredentialQuery$val meta: JsonObject</ID>
-    <ID>UndocumentedPublicProperty:DeviceAssertion.kt$DeviceAssertion$val assertion: Assertion get() = Assertion.fromCbor(assertionData.toByteArray())</ID>
     <ID>UndocumentedPublicProperty:DeviceAttestationIos.kt$DeviceAttestationIos.Companion$val APPLE_ROOT_CERTIFICATE = X509Cert.fromPem(""" -----BEGIN CERTIFICATE----- MIICITCCAaegAwIBAgIQC/O+DvHN0uD7jG5yH2IXmDAKBggqhkjOPQQDAzBSMSYw JAYDVQQDDB1BcHBsZSBBcHAgQXR0ZXN0YXRpb24gUm9vdCBDQTETMBEGA1UECgwK QXBwbGUgSW5jLjETMBEGA1UECAwKQ2FsaWZvcm5pYTAeFw0yMDAzMTgxODMyNTNa Fw00NTAzMTUwMDAwMDBaMFIxJjAkBgNVBAMMHUFwcGxlIEFwcCBBdHRlc3RhdGlv biBSb290IENBMRMwEQYDVQQKDApBcHBsZSBJbmMuMRMwEQYDVQQIDApDYWxpZm9y bmlhMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAERTHhmLW07ATaFQIEVwTtT4dyctdh NbJhFs/Ii2FdCgAHGbpphY3+d8qjuDngIN3WVhQUBHAoMeQ/cLiP1sOUtgjqK9au Yen1mMEvRq9Sk3Jm5X8U62H+xTD3FE9TgS41o0IwQDAPBgNVHRMBAf8EBTADAQH/ MB0GA1UdDgQWBBSskRBTM72+aEH/pwyp5frq5eWKoTAOBgNVHQ8BAf8EBAMCAQYw CgYIKoZIzj0EAwMDaAAwZQIwQgFGnByvsiVbpTKwSga0kP0e8EeDS4+sQmTvb7vn 53O5+FRXgeLhpJ06ysC5PrOyAjEAp5U4xDgEgllF7En3VcE3iexZZtKeYnpqtijV oyFraWVIyd/dganmrduC1bmTBGwD -----END CERTIFICATE----- """.trimIndent())</ID>
     <ID>UndocumentedPublicProperty:DeviceAttestationIos.kt$DeviceAttestationIos.Companion$val debugAaguid = "appattestdevelop".encodeToByteString()</ID>
     <ID>UndocumentedPublicProperty:DeviceAttestationIos.kt$DeviceAttestationIos.Companion$val releaseAaguid = ByteStringBuilder().apply { append("appattest".encodeToByteArray()) repeat(7) { append(0.toByte()) } }.toByteString()</ID>

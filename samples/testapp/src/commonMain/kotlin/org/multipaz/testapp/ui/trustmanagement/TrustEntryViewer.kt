@@ -340,7 +340,7 @@ internal fun VicalCertificateInfo.RenderIconWithFallback(
     Branding.Current.collectAsState().value.AvatarIcon(
         size = size,
         name = displayNameWithFallback,
-        additionalData = certificate.encoded.toByteArray(),
+        additionalData = certificate.encoded,
         modifier = modifier
     )
 }
@@ -371,7 +371,7 @@ internal fun RicalCertificateInfo.RenderIconWithFallback(
     Branding.Current.collectAsState().value.AvatarIcon(
         size = size,
         name = displayNameWithFallback,
-        additionalData = certificate.encoded.toByteArray(),
+        additionalData = certificate.encoded,
         modifier = modifier
     )
 }

@@ -130,7 +130,6 @@ import kotlin.experimental.xor
 import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -2789,8 +2788,8 @@ class DeviceResponseTest {
 
         @Suppress("DEPRECATION")
         val legacyDoc = DeviceResponseParser(
-            encodedDeviceResponse.toByteArray(),
-            Cbor.encode(sessionTranscript).toByteArray()
+            encodedDeviceResponse,
+            Cbor.encode(sessionTranscript)
         ).parse().documents.single()
         assertTrue(legacyDoc.deviceSignedAuthenticated)
         assertEquals("foo", legacyDoc.getDeviceEntryString("com.example.device", "device_element_1"))
@@ -2834,8 +2833,8 @@ class DeviceResponseTest {
         )
         @Suppress("DEPRECATION")
         val legacyDoc = DeviceResponseParser(
-            Cbor.encode(deviceResponse.toDataItem()).toByteArray(),
-            Cbor.encode(sessionTranscript).toByteArray()
+            Cbor.encode(deviceResponse.toDataItem()),
+            Cbor.encode(sessionTranscript)
         ).parse().documents.single()
         assertTrue(legacyDoc.deviceSignedAuthenticated)
         assertEquals("foo", legacyDoc.getDeviceEntryString("com.example.device", "device_element_1"))
@@ -2879,8 +2878,8 @@ class DeviceResponseTest {
         )
         @Suppress("DEPRECATION")
         val legacyDoc = DeviceResponseParser(
-            Cbor.encode(deviceResponse.toDataItem()).toByteArray(),
-            Cbor.encode(sessionTranscript).toByteArray()
+            Cbor.encode(deviceResponse.toDataItem()),
+            Cbor.encode(sessionTranscript)
         ).parse().documents.single()
         assertFalse(legacyDoc.deviceSignedAuthenticated)
         assertTrue(legacyDoc.deviceNamespaces.isEmpty())
@@ -2927,8 +2926,8 @@ class DeviceResponseTest {
         )
         @Suppress("DEPRECATION")
         val legacyDoc = DeviceResponseParser(
-            Cbor.encode(deviceResponse.toDataItem()).toByteArray(),
-            Cbor.encode(sessionTranscript).toByteArray()
+            Cbor.encode(deviceResponse.toDataItem()),
+            Cbor.encode(sessionTranscript)
         ).parse().documents.single()
         assertFalse(legacyDoc.deviceSignedAuthenticated)
         assertTrue(legacyDoc.deviceNamespaces.isEmpty())
@@ -2977,8 +2976,8 @@ class DeviceResponseTest {
         )
         @Suppress("DEPRECATION")
         val legacyDoc = DeviceResponseParser(
-            Cbor.encode(deviceResponse.toDataItem()).toByteArray(),
-            Cbor.encode(sessionTranscript).toByteArray()
+            Cbor.encode(deviceResponse.toDataItem()),
+            Cbor.encode(sessionTranscript)
         ).parse().documents.single()
         assertFalse(legacyDoc.deviceSignedAuthenticated)
         assertTrue(legacyDoc.deviceNamespaces.isEmpty())
@@ -5986,7 +5985,7 @@ class DeviceResponseTest {
 
             // 4. Verify via legacy DeviceResponseParser
             @Suppress("DEPRECATION")
-            val legacyDoc = DeviceResponseParser(encodedResponse.toByteArray(), encodedSessionTranscript.toByteArray())
+            val legacyDoc = DeviceResponseParser(encodedResponse, encodedSessionTranscript)
                 .parse().documents.single()
             assertTrue(legacyDoc.issuerSignedAuthenticated)
             assertTrue(legacyDoc.deviceSignedAuthenticated)
@@ -6056,7 +6055,7 @@ class DeviceResponseTest {
                 }
                 assertIs<SignatureVerificationException>(tamperedErr.cause)
                 @Suppress("DEPRECATION")
-                val legacyTampered = DeviceResponseParser(tamperedEncoded.toByteArray(), encodedSessionTranscript.toByteArray())
+                val legacyTampered = DeviceResponseParser(tamperedEncoded, encodedSessionTranscript)
                     .parse().documents.single()
                 assertFalse(legacyTampered.deviceSignedAuthenticated)
             }
@@ -6099,7 +6098,7 @@ class DeviceResponseTest {
             }
             assertIs<SignatureVerificationException>(issuerTamperedErr.cause)
             @Suppress("DEPRECATION")
-            val legacyBadIssuer = DeviceResponseParser(tamperedIssuerEncoded.toByteArray(), encodedSessionTranscript.toByteArray())
+            val legacyBadIssuer = DeviceResponseParser(tamperedIssuerEncoded, encodedSessionTranscript)
                 .parse().documents.single()
             assertFalse(legacyBadIssuer.issuerSignedAuthenticated)
 
@@ -6522,12 +6521,12 @@ class DeviceResponseTest {
         val expectedSessionAudience = transcriptAudience(sessionTranscript)
 
         // 1. Direct OtherDocument.decompressData() limit enforcement
-        val sampleBytes = "A".repeat(10_000).encodeToByteArray()
+        val sampleBytes = "A".repeat(10_000).encodeToByteString()
         val sampleOtherDoc = OtherDocument(
             docFormat = "dc+sd-jwt",
-            data = ByteString(sampleBytes).zlibDeflate()
+            data = sampleBytes.zlibDeflate()
         )
-        assertContentEquals(sampleBytes, sampleOtherDoc.decompressData(maxSize = sampleBytes.size))
+        assertEquals(sampleBytes, sampleOtherDoc.decompressData(maxSize = sampleBytes.size))
         val directErr = assertFailsWith<IllegalArgumentException> {
             sampleOtherDoc.decompressData(maxSize = sampleBytes.size - 1)
         }

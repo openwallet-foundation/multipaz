@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
 import java.io.EOFException
 import java.io.InputStream
 import java.net.InetSocketAddress
@@ -30,7 +31,7 @@ class TcpHciPacketIo private constructor(
     @Volatile
     private var closed = false
 
-    override suspend fun readPacket(): ByteArray? = withContext(Dispatchers.IO) {
+    override suspend fun readPacket(): ByteString? = withContext(Dispatchers.IO) {
         if (closed) return@withContext null
         try {
             val packetTypeByte = inputStream.read()
@@ -78,7 +79,7 @@ class TcpHciPacketIo private constructor(
             if (payloadLen > 0) {
                 readFully(inputStream, packet, 1 + headerLen, payloadLen)
             }
-            packet
+            ByteString(packet)
         } catch (e: SocketException) {
             if (closed) null else throw IOException("TCP HCI read failed", e)
         } catch (e: EOFException) {
@@ -88,13 +89,13 @@ class TcpHciPacketIo private constructor(
         }
     }
 
-    override suspend fun writePacket(packet: ByteArray): Unit = writeMutex.withLock {
+    override suspend fun writePacket(packet: ByteString): Unit = writeMutex.withLock {
         withContext(Dispatchers.IO) {
             if (closed) {
                 throw IOException("TcpHciPacketIo is closed")
             }
             try {
-                outputStream.write(packet)
+                outputStream.write(packet.toByteArray())
                 outputStream.flush()
             } catch (e: IOException) {
                 throw e

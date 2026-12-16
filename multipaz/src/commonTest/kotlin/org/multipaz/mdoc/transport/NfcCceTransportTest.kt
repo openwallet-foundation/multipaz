@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.crypto.Crypto
@@ -33,7 +34,6 @@ import org.multipaz.nfc.ResponseApdu
 import org.multipaz.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -91,25 +91,25 @@ class NfcCceTransportTest {
             // Message 1: arrives via NFC first, then via secondary transport
             val msg1 = ByteString(1, 2, 3)
             mdoc.onMessageReceivedViaNfc(msg1)
-            assertContentEquals(msg1.toByteArray(), mdoc.waitForMessage())
+            assertEquals(msg1, mdoc.waitForMessage())
 
-            secondary.incomingChannel.send(msg1.toByteArray())
+            secondary.incomingChannel.send(msg1)
             // Now send Message 2 via secondary transport first, then via NFC
             val msg2 = ByteString(4, 5, 6)
-            secondary.incomingChannel.send(msg2.toByteArray())
+            secondary.incomingChannel.send(msg2)
             val receivedMsg2 = withTimeout(5.seconds) { mdoc.waitForMessage() }
-            assertContentEquals(msg2.toByteArray(), receivedMsg2)
+            assertEquals(msg2, receivedMsg2)
 
             // Duplicate of msg2 over NFC should be ignored
             mdoc.onMessageReceivedViaNfc(msg2)
 
             // Send a message from mdoc: should go to both NFC and secondary transport
-            val outgoing = byteArrayOf(7, 8, 9)
+            val outgoing = ByteString(7, 8, 9)
             mdoc.sendMessage(outgoing)
             assertEquals(1, nfcSentMessages.size)
-            assertContentEquals(outgoing, nfcSentMessages[0].toByteArray())
+            assertEquals(outgoing, nfcSentMessages[0])
             assertEquals(1, secondary.sentMessages.size)
-            assertContentEquals(outgoing, secondary.sentMessages[0])
+            assertEquals(outgoing, secondary.sentMessages[0])
 
             val stats = mdoc.stats
             assertEquals(1, stats.nfcHybridNumSentViaNfc)
@@ -148,8 +148,8 @@ class NfcCceTransportTest {
         mdoc.open(senderKey)
 
         // Send two messages before secondary transport is attached; second one while NFC is down
-        val msg1 = byteArrayOf(10, 11)
-        val msg2 = byteArrayOf(12, 13)
+        val msg1 = ByteString(10, 11)
+        val msg2 = ByteString(12, 13)
         mdoc.sendMessage(msg1)
         nfcUp = false
         mdoc.sendMessage(msg2)
@@ -163,8 +163,8 @@ class NfcCceTransportTest {
         mdoc.setTransport(secondary)
 
         assertEquals(2, secondary.sentMessages.size)
-        assertContentEquals(msg1, secondary.sentMessages[0])
-        assertContentEquals(msg2, secondary.sentMessages[1])
+        assertEquals(msg1, secondary.sentMessages[0])
+        assertEquals(msg2, secondary.sentMessages[1])
         assertEquals(2, mdoc.stats.nfcHybridNumSentViaTransport)
 
         mdoc.close()
@@ -206,7 +206,7 @@ class NfcCceTransportTest {
         // Initial tap: reader sends request
         val req1 = ByteString(1, 1, 1)
         mdoc.onMessageReceivedViaNfc(req1)
-        assertContentEquals(req1.toByteArray(), mdoc.waitForMessage())
+        assertEquals(req1, mdoc.waitForMessage())
 
         // Mark response pending (holder is doing biometric/consent prompt) and NFC deactivates
         mdoc.markResponsePending()
@@ -214,7 +214,7 @@ class NfcCceTransportTest {
         assertFalse(mdoc.isNfcConnected.value)
 
         // Start sending response while NFC is disconnected; it should suspend waiting for re-tap
-        val responseBytes = byteArrayOf(2, 2, 2)
+        val responseBytes = ByteString(2, 2, 2)
         val sendDeferred = async { mdoc.sendMessage(responseBytes) }
         runCurrent()
         assertFalse(sendDeferred.isCompleted)
@@ -229,7 +229,7 @@ class NfcCceTransportTest {
             sendDeferred.await()
         }
         assertEquals(1, nfcSent.size)
-        assertContentEquals(responseBytes, nfcSent[0].toByteArray())
+        assertEquals(responseBytes, nfcSent[0])
 
         mdoc.close()
     }
@@ -247,7 +247,7 @@ class NfcCceTransportTest {
         mdoc.open(senderKey)
 
         supervisorScope {
-            val sendDeferred = async { mdoc.sendMessage(byteArrayOf(1, 2, 3)) }
+            val sendDeferred = async { mdoc.sendMessage(ByteString(1, 2, 3)) }
             runCurrent()
             assertFalse(mdoc.isNfcConnected.value)
             // Simulate re-tap via onMessageReceivedViaNfc, but sendMessageViaNfc still returns false
@@ -289,16 +289,16 @@ class NfcCceTransportTest {
             assertEquals(MdocTransport.State.CONNECTED, reader.state.value)
 
             // Queue a response on NFC tag for the first request
-            val request1 = byteArrayOf(10, 20, 30)
-            val response1 = byteArrayOf(40, 50, 60)
-            tag.responses.send(ByteString(response1))
+            val request1 = ByteString(10, 20, 30)
+            val response1 = ByteString(40, 50, 60)
+            tag.responses.send(response1)
 
             // Send request1 while secondary transport is still opening (not yet CONNECTED)
             reader.sendMessage(request1)
 
             // Receive response1 over NFC
             val got1 = withTimeout(5.seconds) { reader.waitForMessage() }
-            assertContentEquals(response1, got1)
+            assertEquals(response1, got1)
 
             // Now allow secondary transport to finish open(): it should flush request1 from pending backlog
             secondary.openGate!!.complete(Unit)
@@ -306,20 +306,20 @@ class NfcCceTransportTest {
                 secondary.firstMessageSent.await()
             }
             assertEquals(1, secondary.sentMessages.size)
-            assertContentEquals(request1, secondary.sentMessages[0])
+            assertEquals(request1, secondary.sentMessages[0])
 
             // If secondary transport also delivers response1, it is deduplicated
             secondary.incomingChannel.send(response1)
 
             // Now simulate NFC tag lost on next message; reader should seamlessly continue on secondary transport
             tag.failTransceive = true
-            val request2 = byteArrayOf(70, 80)
-            val response2 = byteArrayOf(90, 100)
+            val request2 = ByteString(70, 80)
+            val response2 = ByteString(90, 100)
             reader.sendMessage(request2)
             secondary.incomingChannel.send(response2)
 
             val got2 = withTimeout(5.seconds) { reader.waitForMessage() }
-            assertContentEquals(response2, got2)
+            assertEquals(response2, got2)
 
             val stats = reader.stats
             assertEquals(2, stats.numMessagesSent)
@@ -350,7 +350,7 @@ class NfcCceTransportTest {
             assertNull(reader.connectionMethod)
 
             reader.open(senderKey)
-            reader.sendMessage(byteArrayOf(1, 2, 3))
+            reader.sendMessage(ByteString(1, 2, 3))
 
             assertFailsWith<MdocTransportException> {
                 withTimeout(5.seconds) {
@@ -386,10 +386,10 @@ class NfcCceTransportTest {
                 put("seq", 1L)
             })
             mdoc.onMessageReceivedViaNfc(msgSeq1)
-            assertContentEquals(msgSeq1.toByteArray(), mdoc.waitForMessage())
+            assertEquals(msgSeq1, mdoc.waitForMessage())
 
             // Identical msgSeq1 on secondary transport is deduplicated without error
-            secondary.incomingChannel.send(msgSeq1.toByteArray())
+            secondary.incomingChannel.send(msgSeq1)
 
             // Now send msgSeq3 on NFC, then a DIFFERENT payload with seq = 3 on secondary transport
             val msgSeq3Nfc = Cbor.encode(buildCborMap {
@@ -401,9 +401,9 @@ class NfcCceTransportTest {
                 put("seq", 3L)
             })
             mdoc.onMessageReceivedViaNfc(msgSeq3Nfc)
-            assertContentEquals(msgSeq3Nfc.toByteArray(), mdoc.waitForMessage())
+            assertEquals(msgSeq3Nfc, mdoc.waitForMessage())
 
-            secondary.incomingChannel.send(msgSeq3BleTampered.toByteArray())
+            secondary.incomingChannel.send(msgSeq3BleTampered)
             assertFailsWith<MdocTransportException> {
                 withTimeout(5.seconds) {
                     mdoc.waitForMessage()
@@ -444,9 +444,9 @@ class NfcCceTransportTest {
             tag.responses.send(respSeq2)
 
             // Send reqSeq1 while BLE is still connecting; response respSeq2 arrives over NFC
-            reader.sendMessage(reqSeq1.toByteArray())
+            reader.sendMessage(reqSeq1)
             val gotResp = withTimeout(5.seconds) { reader.waitForMessage() }
-            assertContentEquals(respSeq2.toByteArray(), gotResp)
+            assertEquals(respSeq2, gotResp)
 
             // Now send reqSeq3 when NFC fails so reqSeq3 remains in the BLE backlog
             tag.failTransceive = true
@@ -454,7 +454,7 @@ class NfcCceTransportTest {
                 put("data", ByteString(7, 8, 9))
                 put("seq", 3L)
             })
-            reader.sendMessage(reqSeq3.toByteArray())
+            reader.sendMessage(reqSeq3)
 
             // Complete BLE open(): reqSeq1 was confirmed by respSeq2 so only reqSeq3 should be flushed!
             secondary.openGate!!.complete(Unit)
@@ -462,7 +462,7 @@ class NfcCceTransportTest {
                 secondary.firstMessageSent.await()
             }
             assertEquals(1, secondary.sentMessages.size)
-            assertContentEquals(reqSeq3.toByteArray(), secondary.sentMessages[0])
+            assertEquals(reqSeq3, secondary.sentMessages[0])
 
             reader.close()
         }
@@ -498,7 +498,7 @@ class NfcCceTransportTest {
                 put("seq", 2L)
                 put("disconnectNfc", true)
             })
-            mdoc.sendMessage(msgWithDisconnect.toByteArray())
+            mdoc.sendMessage(msgWithDisconnect)
             assertEquals(1, nfcSentMessages.size)
             assertEquals(1, secondary.sentMessages.size)
             assertFalse(mdoc.shouldSendDisconnectNfc)
@@ -508,10 +508,10 @@ class NfcCceTransportTest {
                 put("data", ByteString(4, 5, 6))
                 put("seq", 4L)
             })
-            mdoc.sendMessage(msgAfterDisconnect.toByteArray())
+            mdoc.sendMessage(msgAfterDisconnect)
             assertEquals(1, nfcSentMessages.size) // Still 1!
             assertEquals(2, secondary.sentMessages.size)
-            assertContentEquals(msgAfterDisconnect.toByteArray(), secondary.sentMessages[1])
+            assertEquals(msgAfterDisconnect, secondary.sentMessages[1])
 
             mdoc.close()
         }
@@ -534,8 +534,8 @@ class NfcCceTransportTest {
 
         var openGate: CompletableDeferred<Unit>? = null
         val firstMessageSent = CompletableDeferred<Unit>()
-        val sentMessages = mutableListOf<ByteArray>()
-        val incomingChannel = Channel<ByteArray>(Channel.UNLIMITED)
+        val sentMessages = mutableListOf<ByteString>()
+        val incomingChannel = Channel<ByteString>(Channel.UNLIMITED)
         var closed = false
 
         override suspend fun advertise() {}
@@ -546,12 +546,12 @@ class NfcCceTransportTest {
             _state.value = State.CONNECTED
         }
 
-        override suspend fun sendMessage(message: ByteArray) {
+        override suspend fun sendMessage(message: ByteString) {
             sentMessages.add(message)
             firstMessageSent.complete(Unit)
         }
 
-        override suspend fun waitForMessage(): ByteArray {
+        override suspend fun waitForMessage(): ByteString {
             return incomingChannel.receive()
         }
 
@@ -675,11 +675,11 @@ class NfcCceTransportTest {
                     put("data", ByteString(ByteArray(400) { ((it + 1) and 0xff).toByte() }))
                     put("seq", 1L)
                 })
-                mdocTransport.sendMessage(response.toByteArray())
-                reader.sendMessage(request.toByteArray())
+                mdocTransport.sendMessage(response)
+                reader.sendMessage(request)
 
-                assertContentEquals(request.toByteArray(), withTimeout(5.seconds) { mdocTransport.waitForMessage() })
-                assertContentEquals(response.toByteArray(), withTimeout(5.seconds) { reader.waitForMessage() })
+                assertEquals(request, withTimeout(5.seconds) { mdocTransport.waitForMessage() })
+                assertEquals(response, withTimeout(5.seconds) { reader.waitForMessage() })
 
                 val stats = reader.stats
                 assertEquals(false, stats.nfcDisconnectedDuringTransaction)
@@ -754,7 +754,7 @@ class NfcCceTransportTest {
                 apduResponseMaxSize = 65536,
             )
             reader.open(senderKey)
-            secondary.incomingChannel.send(Cbor.encode(buildCborMap { put("seq", -5L) }).toByteArray())
+            secondary.incomingChannel.send(Cbor.encode(buildCborMap { put("seq", -5L) }))
             assertFailsWith<MdocTransportException> {
                 withTimeout(5.seconds) { reader.waitForMessage() }
             }
@@ -787,7 +787,7 @@ class NfcCceTransportTest {
             val totalMessages = MAX_NFC_INCOMING_MESSAGES + 36
             withTimeout(5.seconds) {
                 for (i in 0 until totalMessages) {
-                    mdoc.sendMessage(byteArrayOf((i and 0xff).toByte(), ((i shr 8) and 0xff).toByte()))
+                    mdoc.sendMessage(ByteString((i and 0xff).toByte(), ((i shr 8) and 0xff).toByte()))
                 }
             }
             assertEquals(totalMessages, nfcSentMessages.size)

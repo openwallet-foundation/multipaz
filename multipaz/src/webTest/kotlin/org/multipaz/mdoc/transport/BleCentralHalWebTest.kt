@@ -327,11 +327,11 @@ class BleCentralHalWebTest {
         harness.emitServer2ClientNotification((byteArrayOf(0x01) + firstChunkPayload).toUint8Array())
         harness.emitServer2ClientNotification((byteArrayOf(0x00) + secondChunkPayload).toUint8Array())
         val received = transport.waitForMessage()
-        assertContentEquals(firstChunkPayload + secondChunkPayload, received)
+        assertEquals(ByteString(firstChunkPayload + secondChunkPayload), received)
 
         // Send a payload larger than maxWriteSize (20) so it splits across 3 GATT chunks (19 + 19 + 7).
         val outbound = ByteArray(45) { idx -> (idx + 1).toByte() }
-        transport.sendMessage(outbound)
+        transport.sendMessage(ByteString(outbound))
         assertEquals(3, harness.clientWriteCount)
         val reassembled = mutableListOf<Byte>()
         for (idx in 0 until harness.clientWriteCount) {
@@ -345,14 +345,14 @@ class BleCentralHalWebTest {
         }
         assertContentEquals(outbound, reassembled.toByteArray())
 
-        // Sending empty ByteArray triggers transport-specific termination 0x02 on State.
-        transport.sendMessage(byteArrayOf())
+        // Sending empty ByteString triggers transport-specific termination 0x02 on State.
+        transport.sendMessage(ByteString())
         assertEquals(2, harness.stateWriteCount)
         assertContentEquals(byteArrayOf(0x02), harness.getStateWriteAt(1).toByteArray())
 
-        // Receiving 0x02 on State yields empty ByteArray from waitForMessage().
+        // Receiving 0x02 on State yields empty ByteString from waitForMessage().
         harness.emitStateNotification(byteArrayOf(0x02).toUint8Array())
-        assertContentEquals(byteArrayOf(), transport.waitForMessage())
+        assertEquals(ByteString(), transport.waitForMessage())
 
         transport.close()
         assertEquals(MdocTransport.State.CLOSED, transport.state.value)
@@ -374,7 +374,7 @@ class BleCentralHalWebTest {
         val harness = jsCreateMockWebBleHarness(normalizedUuid.toJsString())
 
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
-        val peripheralAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
+        val peripheralAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
         val deItem = buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {
             addConnectionMethod(
                 MdocConnectionMethod.Ble.GattPeripheral(
@@ -440,7 +440,7 @@ class BleCentralHalWebTest {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedEReaderKey)))
             add(Simple.NULL)
         }
-        val encodedTranscript = Cbor.encode(sessionTranscript).toByteArray()
+        val encodedTranscript = Cbor.encode(sessionTranscript)
 
         val readerEncryption = SessionEncryption(
             role = MdocRole.MDOC_READER,
@@ -448,7 +448,7 @@ class BleCentralHalWebTest {
             remotePublicKey = parsedDe.eDeviceKey,
             encodedSessionTranscript = encodedTranscript,
         )
-        val reqPlaintext = ByteArray(50) { idx -> (idx + 33).toByte() }
+        val reqPlaintext = ByteString(ByteArray(50) { idx -> (idx + 33).toByte() })
         val sessionEstablishmentBytes = readerEncryption.encryptMessage(
             messagePlaintext = reqPlaintext,
             statusCode = null,
@@ -466,7 +466,7 @@ class BleCentralHalWebTest {
                 reassembledList.add(chunk[bIdx])
             }
         }
-        val reassembledReq = reassembledList.toByteArray()
+        val reassembledReq = ByteString(reassembledList.toByteArray())
         assertEquals(
             eReaderKey.publicKey,
             SessionEncryption.getEReaderKey(reassembledReq).publicKey,
@@ -481,9 +481,9 @@ class BleCentralHalWebTest {
         val (decryptedReq, reqStatus) = mdocEncryption.decryptMessage(reassembledReq)
         assertNull(reqStatus)
         assertNotNull(decryptedReq)
-        assertContentEquals(reqPlaintext, decryptedReq)
+        assertEquals(reqPlaintext, decryptedReq)
 
-        val respPlaintext = ByteArray(48) { idx -> (idx + 90).toByte() }
+        val respPlaintext = ByteString(ByteArray(48) { idx -> (idx + 90).toByte() })
         val encryptedResp = mdocEncryption.encryptMessage(
             messagePlaintext = respPlaintext,
             statusCode = null,
@@ -493,7 +493,7 @@ class BleCentralHalWebTest {
             val end = minOf(offset + 19, encryptedResp.size)
             val isLast = end == encryptedResp.size
             val header = byteArrayOf(if (isLast) 0x00 else 0x01)
-            harness.emitServer2ClientNotification((header + encryptedResp.copyOfRange(offset, end)).toUint8Array())
+            harness.emitServer2ClientNotification((header + encryptedResp.toByteArray(offset, end)).toUint8Array())
             offset = end
         }
 
@@ -501,9 +501,9 @@ class BleCentralHalWebTest {
         val (decryptedResp, respStatus) = readerEncryption.decryptMessage(receivedEncryptedResp)
         assertNull(respStatus)
         assertNotNull(decryptedResp)
-        assertContentEquals(respPlaintext, decryptedResp)
+        assertEquals(respPlaintext, decryptedResp)
 
-        transport.sendMessage(byteArrayOf())
+        transport.sendMessage(ByteString())
         assertEquals(2, harness.stateWriteCount)
         assertContentEquals(byteArrayOf(0x02), harness.getStateWriteAt(1).toByteArray())
 
@@ -528,7 +528,7 @@ class BleCentralHalWebTest {
         val harness = jsCreateMockWebBleHarness(
             serviceUuidLower = normalizedUuid.toJsString(),
             centralClientMode = true,
-            identBytes = expectedIdent.toUint8Array(),
+            identBytes = expectedIdent.toByteArray().toUint8Array(),
         )
 
         val coordinator = DeferredCloseCoordinator(
@@ -574,10 +574,10 @@ class BleCentralHalWebTest {
         val requestChunk2 = byteArrayOf(77, 88, 99)
         harness.emitServer2ClientNotification((byteArrayOf(0x01) + requestChunk1).toUint8Array())
         harness.emitServer2ClientNotification((byteArrayOf(0x00) + requestChunk2).toUint8Array())
-        assertContentEquals(requestChunk1 + requestChunk2, transport.waitForMessage())
+        assertEquals(ByteString(requestChunk1 + requestChunk2), transport.waitForMessage())
 
         val responsePayload = ByteArray(42) { idx -> (idx + 11).toByte() }
-        transport.sendMessage(responsePayload)
+        transport.sendMessage(ByteString(responsePayload))
         assertEquals(3, harness.clientWriteCount)
         val reassembled = mutableListOf<Byte>()
         for (idx in 0 until harness.clientWriteCount) {
@@ -590,7 +590,7 @@ class BleCentralHalWebTest {
         }
         assertContentEquals(responsePayload, reassembled.toByteArray())
 
-        transport.sendMessage(byteArrayOf())
+        transport.sendMessage(ByteString())
         assertContentEquals(byteArrayOf(0x02), harness.getStateWriteAt(1).toByteArray())
         transport.close()
         assertEquals(MdocTransport.State.CLOSED, transport.state.value)
@@ -753,7 +753,7 @@ class BleCentralHalWebTest {
             role = MdocRole.MDOC_READER,
         )
         transport1.open(senderKey)
-        transport1.sendMessage(byteArrayOf())
+        transport1.sendMessage(ByteString())
         transport1.close()
         assertEquals(0, harness1.disconnectCallCount)
         assertEquals(0, harness1.stopNotificationsCallCount)
@@ -777,7 +777,7 @@ class BleCentralHalWebTest {
             role = MdocRole.MDOC_READER,
         )
         transport2a.open(senderKey)
-        transport2a.sendMessage(byteArrayOf())
+        transport2a.sendMessage(ByteString())
         transport2a.close()
         assertEquals(0, harness2a.disconnectCallCount)
 

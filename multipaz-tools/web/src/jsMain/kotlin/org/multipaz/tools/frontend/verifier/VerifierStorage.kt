@@ -233,19 +233,19 @@ class VerifierRuntime private constructor(
             return trimmed
         }
 
-        private fun decodeBuiltInVicalBytes(raw: String): ByteArray {
+        private fun decodeBuiltInVicalBytes(raw: String): ByteString {
             val compact = raw.filterNot { it.isWhitespace() }
             require(compact.isNotEmpty()) { "Empty VICAL" }
             val isHex = compact.length % 2 == 0 &&
                 compact.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
             return when {
-                isHex -> compact.fromHex().toByteArray()
-                '-' in compact || '_' in compact -> compact.fromBase64Url().toByteArray()
-                '+' in compact || '/' in compact -> compact.fromBase64().toByteArray()
+                isHex -> compact.fromHex()
+                '-' in compact || '_' in compact -> compact.fromBase64Url()
+                '+' in compact || '/' in compact -> compact.fromBase64()
                 else -> try {
-                    compact.fromBase64Url().toByteArray()
+                    compact.fromBase64Url()
                 } catch (_: Throwable) {
-                    compact.fromBase64().toByteArray()
+                    compact.fromBase64()
                 }
             }
         }
@@ -338,7 +338,7 @@ class VerifierRuntime private constructor(
                             TrustEntryVical(
                                 identifier = "builtin_vical_$idx",
                                 metadata = metadata,
-                                encodedSignedVical = ByteString(vicalBytes),
+                                encodedSignedVical = vicalBytes,
                             )
                         }
                         else -> null

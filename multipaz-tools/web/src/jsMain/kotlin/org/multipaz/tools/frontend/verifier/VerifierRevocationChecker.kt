@@ -181,7 +181,7 @@ internal class RevocationArtifactStore(
         uri: String,
         acceptHeader: String?,
         response: RevocationProxyFetchResponse,
-        decodedBody: ByteArray,
+        decodedBody: ByteString,
     ): RevocationFetchedArtifact {
         val now = nowProvider()
         val prev = entries[uri]
@@ -232,9 +232,9 @@ internal class RevocationArtifactStore(
         } else {
             val truncated = decodedBody.size > MAX_REVOCATION_ARTIFACT_BYTES
             val storedBytes = if (truncated) {
-                ByteString(decodedBody, 0, MAX_REVOCATION_ARTIFACT_BYTES)
+                decodedBody.substring(0, MAX_REVOCATION_ARTIFACT_BYTES)
             } else {
-                ByteString(decodedBody)
+                decodedBody
             }
             val contentType = response.contentType?.takeIf { it.isNotBlank() }
             RevocationFetchedArtifact(
@@ -325,14 +325,14 @@ internal class RevocationProxyHttpClientEngine(
         } else {
             headersOf(*headerMap.entries.map { it.key to it.value }.toTypedArray())
         }
-        val bodyBytes = proxyResponse.bodyBase64?.takeIf { it.isNotEmpty() }?.fromBase64()?.toByteArray() ?: ByteArray(0)
+        val bodyBytes = proxyResponse.bodyBase64?.takeIf { it.isNotEmpty() }?.fromBase64() ?: ByteString()
         artifactStore?.record(
             uri = proxyRequest.url,
             acceptHeader = proxyRequest.accept,
             response = proxyResponse,
             decodedBody = bodyBytes,
         )
-        val bodyChannel = if (bodyBytes.isEmpty()) ByteReadChannel.Empty else ByteReadChannel(bodyBytes)
+        val bodyChannel = if (bodyBytes.isEmpty()) ByteReadChannel.Empty else ByteReadChannel(bodyBytes.toByteArray())
         return HttpResponseData(
             statusCode = HttpStatusCode.fromValue(proxyResponse.status),
             requestTime = GMTDate(),

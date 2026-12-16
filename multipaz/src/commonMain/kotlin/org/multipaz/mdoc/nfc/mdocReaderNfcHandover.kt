@@ -33,7 +33,6 @@ import org.multipaz.nfc.NfcCommandFailedException
 import org.multipaz.nfc.NfcIsoTag
 import org.multipaz.nfc.ServiceParameterRecord
 import org.multipaz.nfc.ServiceSelectRecord
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.nfc.TnepStatusRecord
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
@@ -253,7 +252,7 @@ suspend fun mdocReaderNfcHandover(
 
     val initialNdefMessage = tag.ndefReadMessage(maxLe = mle)
     if (Logger.isDebugEnabled) {
-        Logger.dHex(TAG, "Initial NDEF message", initialNdefMessage.encode().wrapAsByteStringUnsafe())
+        Logger.dHex(TAG, "Initial NDEF message", initialNdefMessage.encode())
     }
 
     // First see if we should use negotiated handover by looking for the Handover Service parameter record...
@@ -266,12 +265,12 @@ suspend fun mdocReaderNfcHandover(
         val (encodedDeviceEngagement, connectionMethods) = parseHandoverSelectMessage(initialNdefMessage, null)
         check(!connectionMethods.isEmpty()) { "No connection methods in Handover Select" }
         val handover = buildCborArray {
-            add(initialNdefMessage.encode().wrapAsByteStringUnsafe()) // Handover Select message
+            add(initialNdefMessage.encode()) // Handover Select message
             add(Simple.NULL)                 // Handover Request message
         }
         return MdocReaderNfcHandoverResult(
             connectionMethods = connectionMethods,
-            encodedDeviceEngagement = ByteString(encodedDeviceEngagement),
+            encodedDeviceEngagement = encodedDeviceEngagement,
             handover = handover,
             type = MdocHandoverType.STATIC_HANDOVER
         )
@@ -322,13 +321,13 @@ suspend fun mdocReaderNfcHandover(
     )
 
     val handover = buildCborArray {
-        add(hsMessage.encode().wrapAsByteStringUnsafe()) // Handover Select message
-        add(hrMessage.encode().wrapAsByteStringUnsafe()) // Handover Request message
+        add(hsMessage.encode()) // Handover Select message
+        add(hrMessage.encode()) // Handover Request message
     }
 
     return MdocReaderNfcHandoverResult(
         connectionMethods = supplementedConnectionMethods,
-        encodedDeviceEngagement = ByteString(encodedDeviceEngagement),
+        encodedDeviceEngagement = encodedDeviceEngagement,
         handover = handover,
         type = MdocHandoverType.NEGOTIATED_HANDOVER
     )
@@ -485,7 +484,7 @@ private fun generateHandoverRequestMessage(
 private fun parseHandoverSelectMessage(
     message: NdefMessage,
     uuid: UUID?,
-): Pair<ByteArray, List<MdocConnectionMethod>> {
+): Pair<ByteString, List<MdocConnectionMethod>> {
     var hasHandoverSelectRecord = false
     val recordsById = message.records.associateBy { it.id.decodeToString() }
     val auxRecordsByCarrierId = mutableMapOf<String, List<NdefRecord>>()
@@ -532,7 +531,7 @@ private fun parseHandoverSelectMessage(
     if (encodedDeviceEngagement == null) {
         throw IllegalStateException("DeviceEngagement record not found")
     }
-    return Pair(encodedDeviceEngagement.toByteArray(), connectionMethods)
+    return Pair(encodedDeviceEngagement, connectionMethods)
 }
 
 

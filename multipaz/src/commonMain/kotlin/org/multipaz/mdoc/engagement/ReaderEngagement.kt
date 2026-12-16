@@ -144,11 +144,11 @@ data class ReaderEngagement private constructor(
          * @param encodedReaderEngagement the exact raw CBOR-encoded `ReaderEngagement` bytes.
          * @return the `ReaderQrHandover` [Bstr] [DataItem].
          */
-        suspend fun computeHandover(encodedReaderEngagement: ByteArray): DataItem =
+        suspend fun computeHandover(encodedReaderEngagement: ByteString): DataItem =
             Bstr(
                 Crypto.digest(
                     Algorithm.SHA256,
-                    Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(ByteString(encodedReaderEngagement))))
+                    Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedReaderEngagement)))
                 )
             )
 

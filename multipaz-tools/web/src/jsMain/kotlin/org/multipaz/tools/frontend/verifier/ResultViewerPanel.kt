@@ -8,6 +8,7 @@ package org.multipaz.tools.frontend.verifier
 import emotion.react.css
 import kotlinx.browser.window
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive

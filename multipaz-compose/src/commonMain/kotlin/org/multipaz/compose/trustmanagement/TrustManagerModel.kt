@@ -64,7 +64,7 @@ class TrustManagerModel(
         trustManager.getEntries().forEach { entry ->
             val signedVical = if (entry is TrustEntryVical) {
                 SignedVical.parse(
-                    encodedSignedVical = entry.encodedSignedVical.toByteArray(),
+                    encodedSignedVical = entry.encodedSignedVical,
                     disableSignatureVerification = true
                 )
             } else {
@@ -72,7 +72,7 @@ class TrustManagerModel(
             }
             val signedRical = if (entry is TrustEntryRical) {
                 SignedRical.parse(
-                    encodedSignedRical = entry.encodedSignedRical.toByteArray(),
+                    encodedSignedRical = entry.encodedSignedRical,
                     disableSignatureVerification = true
                 )
             } else {

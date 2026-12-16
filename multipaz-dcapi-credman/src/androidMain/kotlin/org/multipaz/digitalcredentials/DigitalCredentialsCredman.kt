@@ -843,6 +843,6 @@ suspend fun DocumentStore.lookupForCredmanId(credManId: String): Document? {
  *   a [android.content.pm.Signature] object.
  * @return the origin string of the form "android:apk-key-hash:<sha256_hash-of-apk-signing-cert>"
  */
-suspend fun getAppOrigin(appSigningInfo: ByteArray): String {
-    return "android:apk-key-hash:${Crypto.digest(Algorithm.SHA256, ByteString(appSigningInfo)).toBase64Url()}"
+suspend fun getAppOrigin(appSigningInfo: ByteString): String {
+    return "android:apk-key-hash:${Crypto.digest(Algorithm.SHA256, appSigningInfo).toBase64Url()}"
 }

@@ -2,6 +2,7 @@ package org.multipaz.nci
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
 
 /**
  * Abstraction for reading and writing raw NFC Controller Interface (NCI) packets
@@ -26,7 +27,7 @@ interface NciPacketIo {
      * @throws CancellationException if the coroutine is cancelled.
      */
     @Throws(IOException::class, CancellationException::class)
-    suspend fun readPacket(): ByteArray?
+    suspend fun readPacket(): ByteString?
 
     /**
      * Writes a complete NCI packet to the controller.
@@ -35,7 +36,7 @@ interface NciPacketIo {
      * @throws CancellationException if the coroutine is cancelled.
      */
     @Throws(IOException::class, CancellationException::class)
-    suspend fun writePacket(packet: ByteArray)
+    suspend fun writePacket(packet: ByteString)
 
     /**
      * Closes the underlying transport, powers down the controller if applicable, and unblocks

@@ -27,12 +27,11 @@ import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class StaticAuthDataTest {
-    private fun createValidDigestIdMapping(): Map<String, List<ByteArray>> {
+    private fun createValidDigestIdMapping(): Map<String, List<ByteString>> {
         val issuerSignedItemMetadata = buildCborMap {
             put("random", ByteString(0x50, 0x51, 0x52))
             put("digestID", 42)
@@ -40,7 +39,7 @@ class StaticAuthDataTest {
             put("elementValue", Simple.NULL)
         }
         val isiMetadataBytes: DataItem = Tagged(24, Bstr(Cbor.encode(issuerSignedItemMetadata)))
-        val encodedIsiMetadataBytes = Cbor.encode(isiMetadataBytes).toByteArray()
+        val encodedIsiMetadataBytes = Cbor.encode(isiMetadataBytes)
         val issuerSignedItemMetadata2 = buildCborMap {
             put("digestID", 43)
             put("random", ByteString(0x53, 0x54, 0x55))
@@ -48,7 +47,7 @@ class StaticAuthDataTest {
             put("elementValue", Simple.NULL)
         }
         val isiMetadata2Bytes: DataItem = Tagged(24, Bstr(Cbor.encode(issuerSignedItemMetadata2)))
-        val encodedIsiMetadata2Bytes = Cbor.encode(isiMetadata2Bytes).toByteArray()
+        val encodedIsiMetadata2Bytes = Cbor.encode(isiMetadata2Bytes)
         val issuerSignedItemMetadata3 = buildCborMap {
             put("digestID", 44)
             put("random", ByteString(0x53, 0x54, 0x55))
@@ -56,8 +55,8 @@ class StaticAuthDataTest {
             put("elementValue", Cbor.encode(Bstr(ByteString(0x20, 0x21, 0x22, 0x23))))
         }
         val isiMetadata3Bytes: DataItem = Tagged(24, Bstr(Cbor.encode(issuerSignedItemMetadata3)))
-        val encodedIsiMetadata3Bytes = Cbor.encode(isiMetadata3Bytes).toByteArray()
-        val issuerSignedMapping = mutableMapOf<String, List<ByteArray>>()
+        val encodedIsiMetadata3Bytes = Cbor.encode(isiMetadata3Bytes)
+        val issuerSignedMapping = mutableMapOf<String, List<ByteString>>()
         issuerSignedMapping["org.namespace"] = listOf(
             encodedIsiMetadataBytes,
             encodedIsiMetadata2Bytes,
@@ -66,7 +65,7 @@ class StaticAuthDataTest {
         return issuerSignedMapping
     }
 
-    private fun createValidIssuerAuth(): ByteArray {
+    private fun createValidIssuerAuth(): ByteString {
         return Cbor.encode(
             buildCborArray {
                 addArray()
@@ -74,7 +73,7 @@ class StaticAuthDataTest {
                 add(Simple.NULL)
                 add(ByteString(0x01, 0x02))
             }
-        ).toByteArray()
+        )
     }
 
     @Test
@@ -115,7 +114,7 @@ class StaticAuthDataTest {
   ]
 }""",
             Cbor.toDiagnostics(
-                ByteString(staticAuthData),
+                staticAuthData,
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -137,7 +136,7 @@ class StaticAuthDataTest {
   "elementValue": null
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(list[0]),
+                list[0],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -149,12 +148,12 @@ class StaticAuthDataTest {
   "elementValue": null
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(list[1]),
+                list[1],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
         val issuerAuth = decodedStaticAuthData.issuerAuth
-        assertContentEquals(encodedIssuerAuth, issuerAuth)
+        assertEquals(encodedIssuerAuth, issuerAuth)
     }
 
     @Test

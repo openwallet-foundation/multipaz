@@ -81,7 +81,7 @@ class CredmanCredentialOfferTest {
                 buildCredmanCreationOptions(
                     title = "Wallet",
                     subtitle = "Save to Wallet",
-                    icon = byteArrayOf(1, 2, 3),
+                    icon = ByteString(1, 2, 3),
                     protocols = setOf("openid4vci-v1"),
                 )
             )

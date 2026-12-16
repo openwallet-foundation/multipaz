@@ -2,6 +2,7 @@ package org.multipaz.facenet
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import kotlinx.io.bytestring.ByteString
 
 private const val MAX_PORTRAIT_PIXELS: Long = 16_777_216L
 
@@ -31,4 +32,4 @@ internal fun decodePortraitBytesToBitmap(bytes: ByteArray): Bitmap? {
 }
 
 internal fun decodeJpeg2000ToBitmap(bytes: ByteArray): Bitmap? =
-    org.multipaz.jpeg2000.decodeJpeg2000ToBitmap(bytes)
+    org.multipaz.jpeg2000.decodeJpeg2000ToBitmap(ByteString(bytes))

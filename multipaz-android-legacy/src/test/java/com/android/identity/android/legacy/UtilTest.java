@@ -215,15 +215,16 @@ public class UtilTest {
             }
             Collections.shuffle(digestIds);
 
-            HashMap<String, List<byte[]>> issuerSignedMapping = new HashMap<>();
+            HashMap<String, List<kotlinx.io.bytestring.ByteString>> issuerSignedMapping =
+                    new HashMap<>();
 
             Iterator<Long> digestIt = digestIds.iterator();
             for (PersonalizationData.NamespaceData nsd : personalizationData.getNamespaceDatas()) {
                 String ns = nsd.getNamespaceName();
 
-                List<byte[]> innerArray = new ArrayList<>();
+                List<kotlinx.io.bytestring.ByteString> innerArray = new ArrayList<>();
 
-                Map<Long, byte[]> vdInner = new HashMap<>();
+                Map<Long, kotlinx.io.bytestring.ByteString> vdInner = new HashMap<>();
 
                 for (String entry : nsd.getEntryNames()) {
                     byte[] encodedValue = nsd.getEntryValue(entry);
@@ -258,9 +259,13 @@ public class UtilTest {
                     //
                     byte[] encodedIssuerSignedItemCleared =
                             Util.issuerSignedItemClearValue(encodedIssuerSignedItem);
-                    innerArray.add(Util.cborEncode(Util.cborBuildTaggedByteString(encodedIssuerSignedItemCleared)));
+                    byte[] clearedTagged = Util.cborEncode(
+                            Util.cborBuildTaggedByteString(encodedIssuerSignedItemCleared));
+                    innerArray.add(
+                            new kotlinx.io.bytestring.ByteString(clearedTagged, 0, clearedTagged.length));
 
-                    vdInner.put(digestId, digest);
+                    vdInner.put(digestId,
+                            new kotlinx.io.bytestring.ByteString(digest, 0, digest.length));
                 }
 
                 issuerSignedMapping.put(ns, innerArray);
@@ -268,7 +273,8 @@ public class UtilTest {
                 msoGenerator.addDigestIdsForNamespace(ns, vdInner);
             }
 
-            byte[] encodedMobileSecurityObject = msoGenerator.generate();
+            kotlinx.io.bytestring.ByteString encodedMsoBs = msoGenerator.generate();
+            byte[] encodedMobileSecurityObject = encodedMsoBs.toByteArray(0, encodedMsoBs.getSize());
 
             byte[] taggedEncodedMso = Util.cborEncode(
                     Util.cborBuildTaggedByteString(encodedMobileSecurityObject));
@@ -287,8 +293,11 @@ public class UtilTest {
 
             // Store issuerSignedMapping and issuerAuth (the MSO) in staticAuthData...
             //
-            byte[] staticAuthData =
-                    new StaticAuthDataGenerator(issuerSignedMapping, encodedIssuerAuth).generate();
+            kotlinx.io.bytestring.ByteString staticAuthDataBs = new StaticAuthDataGenerator(
+                    issuerSignedMapping,
+                    new kotlinx.io.bytestring.ByteString(encodedIssuerAuth, 0, encodedIssuerAuth.length))
+                    .generate();
+            byte[] staticAuthData = staticAuthDataBs.toByteArray(0, staticAuthDataBs.getSize());
             c.storeStaticAuthenticationData(authKeyCert,
                     validToCalendar,
                     staticAuthData);

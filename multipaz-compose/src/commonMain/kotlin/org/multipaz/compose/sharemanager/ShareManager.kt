@@ -1,5 +1,7 @@
 package org.multipaz.compose.sharemanager
 
+import kotlinx.io.bytestring.ByteString
+
 /**
  * A platform-neutral interface for invoking system share sheets.
  *
@@ -25,7 +27,7 @@ expect class ShareManager() {
      * subject line if the user selects an email client as the target app.
      */
     suspend fun shareDocument(
-        content: ByteArray,
+        content: ByteString,
         filename: String,
         mimeType: String,
         title: String? = null

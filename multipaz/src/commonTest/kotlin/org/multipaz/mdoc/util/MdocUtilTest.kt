@@ -47,7 +47,6 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.mdoc.mso.MobileSecurityObject
 import kotlin.random.Random
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -64,9 +63,9 @@ class MdocUtilTest {
             .putEntryString("ns2", "bar1", "foo1")
             .putEntryString("ns2", "bar2", "foo2")
             .build()
-        val overrides: MutableMap<String, Map<String, ByteArray>> = HashMap()
-        val overridesForNs1: MutableMap<String, ByteArray> = HashMap()
-        overridesForNs1["foo3"] = Cbor.encode(Tstr("bar3_override")).toByteArray()
+        val overrides: MutableMap<String, Map<String, ByteString>> = HashMap()
+        val overridesForNs1: MutableMap<String, ByteString> = HashMap()
+        overridesForNs1["foo3"] = Cbor.encode(Tstr("bar3_override"))
         overrides["ns1"] = overridesForNs1
         val exceptions: MutableMap<String, List<String>> = HashMap()
         exceptions["ns1"] = mutableListOf("foo3")
@@ -90,7 +89,7 @@ class MdocUtilTest {
   "elementValue": "bar1"
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(ns1Values[0]),
+                ns1Values[0],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -102,7 +101,7 @@ class MdocUtilTest {
   "elementValue": "bar2"
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(ns1Values[1]),
+                ns1Values[1],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -114,7 +113,7 @@ class MdocUtilTest {
   "elementValue": "bar3_override"
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(ns1Values[2]),
+                ns1Values[2],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -126,7 +125,7 @@ class MdocUtilTest {
   "elementValue": "foo1"
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(ns2Values[0]),
+                ns2Values[0],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -138,7 +137,7 @@ class MdocUtilTest {
   "elementValue": "foo2"
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(ns2Values[1]),
+                ns2Values[1],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -149,25 +148,25 @@ class MdocUtilTest {
         assertEquals(3, digests.size.toLong())
         assertEquals(
             "9f10afbca223fcfe0ee9f239e995cfe79e7f845b68981a4a0943706717c64efa",
-            ByteString(digests[0L]!!).toHex()
+            digests[0L]!!.toHex()
         )
         assertEquals(
             "a5e74b031ea380267d39905981ea80c68178229219556ffd72d312a0366a7d63",
-            ByteString(digests[4L]!!).toHex()
+            digests[4L]!!.toHex()
         )
         assertEquals(
             "03f0ac0623c2eaefd76bcbca00df782d84f544cf7ac1b1f9ed46144275e1d47c",
-            ByteString(digests[2L]!!).toHex()
+            digests[2L]!!.toHex()
         )
         digests = calculateDigestsForNameSpace("ns2", issuerNameSpaces, Algorithm.SHA256)
         assertEquals(2, digests.size.toLong())
         assertEquals(
             "fd69be5fcc0df04ae78e147bb3ad95ce4ecff51028322cccf02195f36612a212",
-            ByteString(digests[1L]!!).toHex()
+            digests[1L]!!.toHex()
         )
         assertEquals(
             "47083a3473ddfcf3c8cc00f2035ac41d0b791fc50106be416c068536c249c0dd",
-            ByteString(digests[3L]!!).toHex()
+            digests[3L]!!.toHex()
         )
 
         // Check stripping
@@ -184,7 +183,7 @@ class MdocUtilTest {
   "elementValue": null
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(ns1Values[0]),
+                ns1Values[0],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -196,7 +195,7 @@ class MdocUtilTest {
   "elementValue": null
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(ns1Values[1]),
+                ns1Values[1],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -208,7 +207,7 @@ class MdocUtilTest {
   "elementValue": "bar3_override"
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(ns1Values[2]),
+                ns1Values[2],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -220,7 +219,7 @@ class MdocUtilTest {
   "elementValue": null
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(ns2Values[0]),
+                ns2Values[0],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -232,7 +231,7 @@ class MdocUtilTest {
   "elementValue": "foo2"
 } >>)""",
             Cbor.toDiagnostics(
-                ByteString(ns2Values[1]),
+                ns2Values[1],
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -251,11 +250,11 @@ class MdocUtilTest {
         val mso = MobileSecurityObject.fromDataItem(mobileSecurityObject)
         val nameSpaces = issuerSigned["nameSpaces"]
         val arrayOfIssuerSignedItemBytes = nameSpaces["org.iso.18013.5.1"].asArray
-        val issuerNamespacesForMdlNamespace: MutableList<ByteArray> = ArrayList()
+        val issuerNamespacesForMdlNamespace: MutableList<ByteString> = ArrayList()
         for (di in arrayOfIssuerSignedItemBytes) {
-            issuerNamespacesForMdlNamespace.add(Cbor.encode(di).toByteArray())
+            issuerNamespacesForMdlNamespace.add(Cbor.encode(di))
         }
-        val issuerNameSpacesFromTestVector: MutableMap<String, List<ByteArray>> = LinkedHashMap()
+        val issuerNameSpacesFromTestVector: MutableMap<String, List<ByteString>> = LinkedHashMap()
         issuerNameSpacesFromTestVector["org.iso.18013.5.1"] = issuerNamespacesForMdlNamespace
         val digestsCalculatedFromResponseInTestVector = calculateDigestsForNameSpace(
             "org.iso.18013.5.1",
@@ -270,8 +269,8 @@ class MdocUtilTest {
         //
         for (digestId in digestsCalculatedFromResponseInTestVector.keys) {
             val calculatedDigest = digestsCalculatedFromResponseInTestVector[digestId]
-            val digestInMso = digestsListedInMsoInTestVector[digestId]!!.toByteArray()
-            assertContentEquals(calculatedDigest, digestInMso)
+            val digestInMso = digestsListedInMsoInTestVector[digestId]!!
+            assertEquals(calculatedDigest, digestInMso)
         }
     }
 
@@ -283,8 +282,8 @@ class MdocUtilTest {
             Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
         )
         val parser = DeviceRequestParser(
-            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex().toByteArray(),
-            encodedSessionTranscript.toByteArray()
+            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex(),
+            encodedSessionTranscript
         )
         val request = parser.parse()
         val elementsInRequest = arrayOf(

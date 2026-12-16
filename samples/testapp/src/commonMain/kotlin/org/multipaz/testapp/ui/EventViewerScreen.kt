@@ -189,7 +189,7 @@ fun EventViewerScreen(
                                     )
                                     val eventDataItem = event.toDataItem()
                                     val type = eventDataItem["type"].asTstr
-                                    val eventBytes = Cbor.encode(eventDataItem).toByteArray()
+                                    val eventBytes = Cbor.encode(eventDataItem)
                                     val shareManager = ShareManager()
                                     shareManager.shareDocument(
                                         content = eventBytes,
@@ -317,7 +317,7 @@ private fun EventViewerProvisioning(
 
     val imageSize = 80.dp
     event.issuerData.display.logo?.let {
-        val bitmap = remember { decodeImage(it.toByteArray()) }
+        val bitmap = remember { decodeImage(it) }
         Image(
             modifier = Modifier.size(imageSize),
             bitmap = bitmap,
@@ -419,7 +419,7 @@ private fun EventViewerPresentment(
         val imageSize = 80.dp
         val presentmentData = event.presentmentData
         presentmentData?.trustMetadata?.displayIcon?.let {
-            val bitmap = remember { decodeImage(it.toByteArray()) }
+            val bitmap = remember { decodeImage(it) }
             Image(
                 modifier = Modifier.size(imageSize),
                 bitmap = bitmap,

@@ -95,7 +95,7 @@ object WebWalletCredentialIssuer {
     /**
      * Returns the default sample JPEG portrait bytes bundled in `multipaz-doctypes`.
      */
-    fun defaultPortraitBytes(): ByteArray = SampleData.PORTRAIT_BASE64URL.fromBase64Url().toByteArray()
+    fun defaultPortraitBytes(): ByteString = SampleData.PORTRAIT_BASE64URL.fromBase64Url()
 
     /**
      * Returns the top-level JSON claim name used for a holder portrait image, if any.
@@ -402,7 +402,7 @@ object WebWalletCredentialIssuer {
         documentType: DocumentType,
         issueMdoc: Boolean = documentType.mdocDocumentType != null,
         issueSdJwt: Boolean = documentType.jsonDocumentType != null,
-        portraitBytes: ByteArray? = defaultPortraitBytes(),
+        portraitBytes: ByteString? = defaultPortraitBytes(),
         mdocDataElements: Map<Pair<String, String>, DataItem> = buildDefaultMdocDataElements(documentType),
         jsonClaims: JsonObject = buildDefaultJsonClaims(documentType),
         authorizedNamespaces: List<String> = emptyList(),
@@ -443,7 +443,7 @@ object WebWalletCredentialIssuer {
 
         val finalMdocDataElements = mdocDataElements.toMutableMap()
         if (peData != null && portraitBytes != null) {
-            finalMdocDataElements[Pair(peData.namespace, peData.dataElementName)] = ByteString(portraitBytes).toDataItem()
+            finalMdocDataElements[Pair(peData.namespace, peData.dataElementName)] = portraitBytes.toDataItem()
         }
 
         val jsonPortraitClaim = findJsonPortraitClaimName(jsonDocType)
@@ -452,7 +452,7 @@ object WebWalletCredentialIssuer {
                 put(k, v)
             }
             if (jsonPortraitClaim != null && portraitBytes != null) {
-                put(jsonPortraitClaim, JsonPrimitive(ByteString(portraitBytes).toBase64Url()))
+                put(jsonPortraitClaim, JsonPrimitive(portraitBytes.toBase64Url()))
             }
         }
 

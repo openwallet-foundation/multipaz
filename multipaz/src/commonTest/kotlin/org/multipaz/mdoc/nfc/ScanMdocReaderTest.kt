@@ -38,7 +38,6 @@ import org.multipaz.prompt.PromptDismissedException
 import org.multipaz.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -105,9 +104,9 @@ class ScanMdocReaderTest {
             _state.value = State.CONNECTED
         }
 
-        override suspend fun sendMessage(message: ByteArray) {}
+        override suspend fun sendMessage(message: ByteString) {}
 
-        override suspend fun waitForMessage(): ByteArray = byteArrayOf()
+        override suspend fun waitForMessage(): ByteString = ByteString()
 
         override suspend fun close() {
             closed = true
@@ -685,12 +684,12 @@ class ScanMdocReaderTest {
                     buildCborMap {
                         put("request", Bstr(ByteString(0x01, 0x02)))
                     }
-                ).toByteArray()
+                )
                 val response = Cbor.encode(
                     buildCborMap {
                         put("response", Bstr(ByteString(0x03, 0x04)))
                     }
-                ).toByteArray()
+                )
 
                 scanResult.transport.open(buildDeviceEngagement(eReaderKey.publicKey) {}.eDeviceKeyBytes)
                 if (onHandoverAttempts == 2) {
@@ -702,8 +701,8 @@ class ScanMdocReaderTest {
                 // scanMdocReader() catches this via isTagLostOrTransportClosed(), closes Tap 1's transport,
                 // and keeps scanning for Tap 2.
                 val receivedResponse = scanResult.transport.waitForMessage()
-                assertContentEquals(request, mdocTransportTap2.waitForMessage())
-                assertContentEquals(response, receivedResponse)
+                assertEquals(request, mdocTransportTap2.waitForMessage())
+                assertEquals(response, receivedResponse)
                 scanResult.transport.close()
                 "nfccce-retry-succeeded"
             }
@@ -1137,7 +1136,7 @@ class ScanMdocReaderTest {
         )
         assertNotNull(ndefFallbackResult)
         assertEquals(MdocHandoverType.NEGOTIATED_HANDOVER, ndefFallbackResult.type)
-        val hrMessage = NdefMessage.fromEncoded(ndefFallbackResult.handover.asArray[1].asBstr.toByteArray())
+        val hrMessage = NdefMessage.fromEncoded(ndefFallbackResult.handover.asArray[1].asBstr)
         val mdocReaderRecord = hrMessage.records.single {
             it.type.decodeToString() == Nfc.EXTERNAL_TYPE_ISO_18013_5_READER_ENGAGEMENT &&
                 it.id.decodeToString() == "mdocreader"
@@ -1193,17 +1192,17 @@ class ScanMdocReaderTest {
                     buildCborMap {
                         put("request", Bstr(ByteString(ByteArray(250) { (it and 0xff).toByte() })))
                     }
-                ).toByteArray()
+                )
                 val response = Cbor.encode(
                     buildCborMap {
                         put("response", Bstr(ByteString(ByteArray(320) { ((it * 3) and 0xff).toByte() })))
                     }
-                ).toByteArray()
+                )
                 scanResult.transport.open(buildDeviceEngagement(eReaderKey.publicKey) {}.eDeviceKeyBytes)
                 mdocTransport.sendMessage(response)
                 scanResult.transport.sendMessage(request)
-                assertContentEquals(request, mdocTransport.waitForMessage())
-                assertContentEquals(response, scanResult.transport.waitForMessage())
+                assertEquals(request, mdocTransport.waitForMessage())
+                assertEquals(response, scanResult.transport.waitForMessage())
                 scanResult.transport.close()
                 assertEquals(MdocTransport.State.CLOSED, scanResult.transport.state.value)
                 "cce-small-tag-ok"
@@ -1248,9 +1247,9 @@ class ScanMdocReaderTest {
             val reader = FakeNfcTagReader(tags = listOf(tag))
 
             // DO'53' header is 4 bytes (0x53 0x82 len_hi len_lo) for payloads in 256..65535.
-            val request = ByteArray(targetDo53Size - 4) { (it and 0xff).toByte() }
-            assertEquals(targetDo53Size, encapsulateInDo53(ByteString(request)).size)
-            val response = ByteArray(targetDo53Size - 4) { ((it + 1) and 0xff).toByte() }
+            val request = ByteString(ByteArray(targetDo53Size - 4) { (it and 0xff).toByte() })
+            assertEquals(targetDo53Size, encapsulateInDo53(request).size)
+            val response = ByteString(ByteArray(targetDo53Size - 4) { ((it + 1) and 0xff).toByte() })
 
             val ok = reader.scanMdocReader(
                 message = null,
@@ -1264,8 +1263,8 @@ class ScanMdocReaderTest {
                     scanResult.transport.open(buildDeviceEngagement(eReaderKey.publicKey) {}.eDeviceKeyBytes)
                     mdocTransport.sendMessage(response)
                     scanResult.transport.sendMessage(request)
-                    assertContentEquals(request, mdocTransport.waitForMessage())
-                    assertContentEquals(response, scanResult.transport.waitForMessage())
+                    assertEquals(request, mdocTransport.waitForMessage())
+                    assertEquals(response, scanResult.transport.waitForMessage())
                     scanResult.transport.close()
                     true
                 }

@@ -8,7 +8,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.UUID
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -35,7 +34,7 @@ class BlePeripheralAndroidGattSessionTest {
         val responses = mutableListOf<ResponseRecord>()
         val mtuEvents = mutableListOf<Int>()
         val readRequests = mutableListOf<Pair<Int, UUID>>()
-        val writeRequests = mutableListOf<Pair<UUID, ByteArray>>()
+        val writeRequests = mutableListOf<Pair<UUID, ByteString>>()
         val notificationSentErrors = mutableListOf<Throwable?>()
         var disconnectCount = 0
         val closeCoordinatorMtus = mutableListOf<String>()
@@ -45,7 +44,7 @@ class BlePeripheralAndroidGattSessionTest {
         val session = AndroidBlePeripheralGattSession<FakePeer>(
             addressOf = { it.address },
             sendResponse = { peer, requestId, status, value ->
-                responses.add(ResponseRecord(peer, requestId, status, value?.let { ByteString(it) }))
+                responses.add(ResponseRecord(peer, requestId, status, value))
             },
             onMtuChangedCallback = { mtu -> mtuEvents.add(mtu) },
             onCharacteristicReadRequestCallback = { requestId, uuid ->
@@ -106,16 +105,16 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 3,
             characteristicUuid = harness.stateUuid,
             responseNeeded = false,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
         assertEquals(reader, harness.session.connectedPeer)
         assertEquals(listOf(517), harness.mtuEvents)
         assertEquals(1, harness.writeRequests.size)
         assertEquals(harness.stateUuid, harness.writeRequests[0].first)
-        assertContentEquals(byteArrayOf(0x01), harness.writeRequests[0].second)
+        assertEquals(ByteString(0x01), harness.writeRequests[0].second)
 
         // 5. Reader writes request chunks on Client2Server.
-        val requestChunk = byteArrayOf(0x00, 0x01, 0x02)
+        val requestChunk = ByteString(0x00, 0x01, 0x02)
         harness.session.onCharacteristicWriteRequest(
             peer = reader,
             requestId = 4,
@@ -125,7 +124,7 @@ class BlePeripheralAndroidGattSessionTest {
         )
         assertEquals(2, harness.writeRequests.size)
         assertEquals(harness.c2sUuid, harness.writeRequests[1].first)
-        assertContentEquals(requestChunk, harness.writeRequests[1].second)
+        assertEquals(requestChunk, harness.writeRequests[1].second)
 
         // 6. Unrelated onNotificationSent for smartwatch is ignored; reader's onNotificationSent succeeds.
         harness.session.onNotificationSent(smartwatch, BluetoothGatt.GATT_SUCCESS)
@@ -159,7 +158,7 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 1,
             characteristicUuid = harness.stateUuid,
             responseNeeded = false,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
         assertEquals(reader, harness.session.connectedPeer)
         assertEquals(listOf(517), harness.mtuEvents)
@@ -202,7 +201,7 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 10,
             characteristicUuid = harnessNoMtu.identUuid
         )
-        harnessNoMtu.session.sendReadResponse(requestId = 10, statusSuccess = true, value = byteArrayOf(0xAA.toByte()))
+        harnessNoMtu.session.sendReadResponse(requestId = 10, statusSuccess = true, value = ByteString(0xAA.toByte()))
         harnessNoMtu.session.onDescriptorWriteRequest(peerA, requestId = 11, responseNeeded = true)
         assertNull(harnessNoMtu.session.connectedPeer)
         assertEquals(peerA, harnessNoMtu.responses[0].peer)
@@ -214,14 +213,14 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 12,
             characteristicUuid = harnessNoMtu.identUuid
         )
-        harnessNoMtu.session.sendReadResponse(requestId = 12, statusSuccess = true, value = byteArrayOf(0xBB.toByte()))
+        harnessNoMtu.session.sendReadResponse(requestId = 12, statusSuccess = true, value = ByteString(0xBB.toByte()))
         harnessNoMtu.session.onDescriptorWriteRequest(peerB, requestId = 13, responseNeeded = true)
         harnessNoMtu.session.onCharacteristicWriteRequest(
             peer = peerB,
             requestId = 14,
             characteristicUuid = harnessNoMtu.stateUuid,
             responseNeeded = false,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
 
         assertEquals(peerB, harnessNoMtu.session.connectedPeer)
@@ -241,7 +240,7 @@ class BlePeripheralAndroidGattSessionTest {
         harnessWithMtu.session.sendReadResponse(
             requestId = 20,
             statusSuccess = true,
-            value = byteArrayOf(0xAA.toByte())
+            value = ByteString(0xAA.toByte())
         )
         harnessWithMtu.session.onDescriptorWriteRequest(peerA, requestId = 21, responseNeeded = true)
 
@@ -254,7 +253,7 @@ class BlePeripheralAndroidGattSessionTest {
         harnessWithMtu.session.sendReadResponse(
             requestId = 22,
             statusSuccess = true,
-            value = byteArrayOf(0xBB.toByte())
+            value = ByteString(0xBB.toByte())
         )
         harnessWithMtu.session.onDescriptorWriteRequest(peerB, requestId = 23, responseNeeded = true)
         harnessWithMtu.session.onCharacteristicWriteRequest(
@@ -262,7 +261,7 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 24,
             characteristicUuid = harnessWithMtu.stateUuid,
             responseNeeded = false,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
 
         assertEquals(peerB, harnessWithMtu.session.connectedPeer)
@@ -283,7 +282,7 @@ class BlePeripheralAndroidGattSessionTest {
         )
 
         // Stale read response after disconnect must be dropped rather than sent.
-        harness.session.sendReadResponse(requestId = 20, statusSuccess = true, value = byteArrayOf(0x01, 0x02))
+        harness.session.sendReadResponse(requestId = 20, statusSuccess = true, value = ByteString(0x01, 0x02))
         assertTrue(harness.responses.isEmpty())
 
         // Reconnect without MTU negotiation: stale 517 MTU must not be delivered on bind.
@@ -297,7 +296,7 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 21,
             characteristicUuid = harness.stateUuid,
             responseNeeded = false,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
         assertEquals(reader, harness.session.connectedPeer)
         assertTrue(harness.mtuEvents.isEmpty())
@@ -314,21 +313,21 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 30,
             characteristicUuid = harness.stateUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x02)
+            value = ByteString(0x02)
         )
         harness.session.onCharacteristicWriteRequest(
             peer = strayPeer,
             requestId = 31,
             characteristicUuid = harness.stateUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x7F)
+            value = ByteString(0x7F)
         )
         harness.session.onCharacteristicWriteRequest(
             peer = strayPeer,
             requestId = 32,
             characteristicUuid = harness.c2sUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x00, 0x01)
+            value = ByteString(0x00, 0x01)
         )
 
         assertNull(harness.session.connectedPeer)
@@ -348,7 +347,7 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 1,
             characteristicUuid = harness.stateUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
         assertEquals(peerA, harness.session.connectedPeer)
         assertEquals(BluetoothGatt.GATT_SUCCESS, harness.responses.last().status)
@@ -359,24 +358,24 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 2,
             characteristicUuid = harness.stateUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
         harness.session.onCharacteristicWriteRequest(
             peer = peerB,
             requestId = 3,
             characteristicUuid = harness.stateUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x02)
+            value = ByteString(0x02)
         )
         harness.session.onCharacteristicWriteRequest(
             peer = peerB,
             requestId = 4,
             characteristicUuid = harness.c2sUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x00, 0x42)
+            value = ByteString(0x00, 0x42)
         )
         harness.session.onCharacteristicReadRequest(peerB, requestId = 5, characteristicUuid = harness.identUuid)
-        harness.session.sendReadResponse(requestId = 5, statusSuccess = true, value = byteArrayOf(0x01))
+        harness.session.sendReadResponse(requestId = 5, statusSuccess = true, value = ByteString(0x01))
         harness.session.onDescriptorWriteRequest(peerB, requestId = 6, responseNeeded = true)
         harness.session.onNotificationSent(peerB, BluetoothGatt.GATT_SUCCESS)
         assertFalse(harness.session.bindL2capPeer(peerB))
@@ -409,7 +408,7 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 3,
             characteristicUuid = harness.stateUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
         harness.session.onNotificationSent(peerA, BluetoothGatt.GATT_SUCCESS)
         assertTrue(harness.readRequests.isEmpty())
@@ -448,7 +447,7 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 1,
             characteristicUuid = gattHarness.stateUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
         assertEquals(peerA, gattHarness.session.connectedPeer)
         assertEquals(1, gattHarness.writeRequests.size)
@@ -467,21 +466,21 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 2,
             characteristicUuid = gattHarness.stateUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
         gattHarness.session.onCharacteristicWriteRequest(
             peer = peerB,
             requestId = 3,
             characteristicUuid = gattHarness.c2sUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x00, 0x01)
+            value = ByteString(0x00, 0x01)
         )
         gattHarness.session.onCharacteristicWriteRequest(
             peer = peerA,
             requestId = 4,
             characteristicUuid = gattHarness.stateUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
         gattHarness.session.onCharacteristicReadRequest(
             peer = peerB,
@@ -506,7 +505,7 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 7,
             characteristicUuid = gattHarness.stateUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
         assertEquals(peerB, gattHarness.session.connectedPeer)
         assertEquals(2, gattHarness.writeRequests.size)
@@ -525,7 +524,7 @@ class BlePeripheralAndroidGattSessionTest {
             requestId = 1,
             characteristicUuid = l2capHarness.stateUuid,
             responseNeeded = true,
-            value = byteArrayOf(0x01)
+            value = ByteString(0x01)
         )
         assertFalse(l2capHarness.session.bindL2capPeer(peerB))
         assertNull(l2capHarness.session.connectedPeer)
@@ -543,7 +542,7 @@ class BlePeripheralAndroidGattSessionTest {
         val c2sUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
         val s2cUuid = UUID.fromString("00000003-a123-48ce-896b-4c76973373e6")
 
-        val sentNotifications = mutableListOf<Triple<FakePeer, UUID, ByteArray>>()
+        val sentNotifications = mutableListOf<Triple<FakePeer, UUID, ByteString>>()
         lateinit var halCallback: BlePeripheralHal.Callback
         lateinit var gattSession: AndroidBlePeripheralGattSession<FakePeer>
 
@@ -590,7 +589,7 @@ class BlePeripheralAndroidGattSessionTest {
                 server2ClientCharacteristicUuid: UUID,
                 identCharacteristicUuid: UUID?,
                 l2capCharacteristicUuid: UUID?,
-                encodedL2capPsm: ByteArray?
+                encodedL2capPsm: ByteString?
             ) {
                 gattSession.reset(stateCharacteristicUuid = stateCharacteristicUuid)
                 halCallback.onServiceAdded(null)
@@ -602,13 +601,13 @@ class BlePeripheralAndroidGattSessionTest {
 
             override fun stopAdvertising() {}
 
-            override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteArray) {
+            override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString) {
                 gattSession.sendReadResponse(requestId, statusSuccess, value)
             }
 
-            override fun notifyCharacteristicChanged(uuid: UUID, value: ByteArray) {
+            override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
                 val peer = checkNotNull(gattSession.connectedPeer) { "connectedPeer is null" }
-                sentNotifications.add(Triple(peer, uuid, value.copyOf()))
+                sentNotifications.add(Triple(peer, uuid, value))
                 gattSession.onNotificationSent(peer, BluetoothGatt.GATT_SUCCESS)
             }
 
@@ -643,17 +642,17 @@ class BlePeripheralAndroidGattSessionTest {
         gattSession.onMtuChanged(reader, 517)
         gattSession.onDescriptorWriteRequest(reader, requestId = 1, responseNeeded = true)
         gattSession.onDescriptorWriteRequest(reader, requestId = 2, responseNeeded = true)
-        gattSession.onCharacteristicWriteRequest(reader, 3, stateUuid, false, byteArrayOf(0x01))
+        gattSession.onCharacteristicWriteRequest(reader, 3, stateUuid, false, ByteString(0x01))
         waitJob.await()
 
         val requestPayload = ByteArray(128) { (it + 1).toByte() }
-        gattSession.onCharacteristicWriteRequest(reader, 4, c2sUuid, false, byteArrayOf(0x00) + requestPayload)
+        gattSession.onCharacteristicWriteRequest(reader, 4, c2sUuid, false, ByteString(byteArrayOf(0x00) + requestPayload))
         val received = manager.incomingMessages.receive()
         assertNotNull(received)
-        assertContentEquals(requestPayload, received)
+        assertEquals(ByteString(requestPayload), received)
 
         // Send 9002-byte response like in Issue #2315 (511 payload bytes per chunk -> 18 chunks).
-        val responsePayload = ByteArray(9002) { (it * 3).toByte() }
+        val responsePayload = ByteString(ByteArray(9002) { (it * 3).toByte() })
         manager.sendMessage(responsePayload)
 
         assertNull(managerError)
