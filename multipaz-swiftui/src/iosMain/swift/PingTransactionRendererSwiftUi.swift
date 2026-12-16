@@ -44,11 +44,10 @@ private struct PingSummary: View {
                         }
                     }
                     if let blob = payload.blob {
-                        let byteArray = blob.toByteArray(startIndex: 0, endIndex: blob.size)
                         HStack(spacing: 8) {
                             Image(systemName: "info.circle")
                                 .imageScale(.small)
-                            Text("Blob: \(byteArray.toBase64Url())")
+                            Text("Blob: \(blob.toBase64Url())")
                                 .font(.subheadline)
                         }
                     }

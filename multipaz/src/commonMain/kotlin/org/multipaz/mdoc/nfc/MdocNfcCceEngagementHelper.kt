@@ -104,7 +104,7 @@ class MdocNfcCceEngagementHelper(
         if (requestedApplicationId != Nfc.ISO_MDOC_NFC_CCE_APPLICATION_ID) {
             raiseError(
                 "SelectApplication: Expected CCE AID but got " +
-                        requestedApplicationId.toByteArray().toHex()
+                        requestedApplicationId.toHex()
             )
             return ResponseApdu(Nfc.RESPONSE_STATUS_ERROR_FILE_OR_APPLICATION_NOT_FOUND)
         }

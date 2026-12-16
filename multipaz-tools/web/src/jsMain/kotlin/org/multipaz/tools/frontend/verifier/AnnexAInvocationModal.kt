@@ -808,7 +808,7 @@ internal suspend fun runAnnexARelaySession(
         }
         val reItem = readerEngagement.toDataItem()
         val encodedReaderEngagement = Cbor.encode(reItem)
-        val computedUri = "$cleanScheme://${encodedReaderEngagement.toByteArray().toBase64Url()}"
+        val computedUri = "$cleanScheme://${encodedReaderEngagement.toBase64Url()}"
         onReaderEngagementReady(reItem, encodedReaderEngagement.toHex(), computedUri)
         onPhaseChange(AnnexAPhase.WAITING_ENGAGEMENT)
 
@@ -865,7 +865,7 @@ internal suspend fun runAnnexARelaySession(
                 }
                 onPhaseChange(AnnexAPhase.SENDING_REQUEST)
                 val rawWalletStep1 = payloadB64.fromBase64Url()
-                val devEngagementBytes = ByteString(SessionEncryption.getDeviceEngagementBytes(rawWalletStep1))
+                val devEngagementBytes = ByteString(SessionEncryption.getDeviceEngagementBytes(rawWalletStep1.toByteArray()))
                 val decodedDevEng = DeviceEngagement.fromDataItem(Cbor.decode(devEngagementBytes))
                 check(decodedDevEng.eDeviceKey.curve == eReaderKey.curve) {
                     "Holder EDeviceKey curve ${decodedDevEng.eDeviceKey.curve} does not match " +
@@ -902,7 +902,7 @@ internal suspend fun runAnnexARelaySession(
                     JsonObject.serializer(),
                     buildJsonObject {
                         put("step", 1)
-                        put("payloadBase64Url", encryptedReq.toBase64Url())
+                        put("payloadBase64Url", ByteString(encryptedReq).toBase64Url())
                     },
                 )
                 val replyHeaders = Headers().apply {
@@ -933,7 +933,7 @@ internal suspend fun runAnnexARelaySession(
                 val transcript = activeTranscript
                     ?: throw IllegalStateException("Missing SessionTranscript")
 
-                val (decryptedRespBytes, sessionStatus) = se.decryptMessage(payloadB64.fromBase64Url())
+                val (decryptedRespBytes, sessionStatus) = se.decryptMessage(payloadB64.fromBase64Url().toByteArray())
 
                 // Best-effort session termination reply so the wallet HTTP POST completes cleanly.
                 try {
@@ -952,7 +952,7 @@ internal suspend fun runAnnexARelaySession(
                         JsonObject.serializer(),
                         buildJsonObject {
                             put("step", 2)
-                            put("payloadBase64Url", termMsg.toBase64Url())
+                            put("payloadBase64Url", ByteString(termMsg).toBase64Url())
                         },
                     )
                     window.fetch("/api/annex-a/sessions/$sessionId/reply", termInit).await()
@@ -1025,7 +1025,7 @@ internal suspend fun runAnnexARelaySession(
                         hasZkVerifyFailure = evaluated.hasZkVerifyFailure,
                         transportError = "",
                         rawRequestHex = rawRequestHex,
-                        rawResponseHex = decryptedRespBytes.toHex(),
+                        rawResponseHex = ByteString(decryptedRespBytes).toHex(),
                         rawSessionTranscriptHex = rawTranscriptHex,
                         rawEncryptionInfoHex = "",
                         rawW3cJson = "",

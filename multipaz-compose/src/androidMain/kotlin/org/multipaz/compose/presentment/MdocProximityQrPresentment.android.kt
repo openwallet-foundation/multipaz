@@ -154,7 +154,7 @@ private fun MdocProximityQrPresentmentAndroid(
                             val deviceEngagement = deviceEngagementObj.toDataItem()
                             val encodedDeviceEngagement = Cbor.encode(deviceEngagement)
                             qrCodeToShow = DeviceEngagement.QR_URI_PREFIX +
-                                encodedDeviceEngagement.toByteArray().toBase64Url()
+                                encodedDeviceEngagement.toBase64Url()
 
                             state = StateAndroid.SHOW_QR_CODE
 

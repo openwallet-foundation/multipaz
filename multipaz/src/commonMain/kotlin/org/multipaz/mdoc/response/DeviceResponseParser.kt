@@ -33,10 +33,10 @@ import org.multipaz.crypto.PublicKey
 import org.multipaz.mdoc.mso.MobileSecurityObjectParser
 import org.multipaz.util.Constants
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.util.Logger
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.crypto.AsymmetricKey
@@ -224,9 +224,7 @@ class DeviceResponseParser(
 
                         // We need the encoded representation with the tag.
                         val encodedIssuerSignedItemBytes = Cbor.encode(elem)
-                        val expectedDigest = encodedIssuerSignedItemBytes.withUnsafeByteArray {
-                            Crypto.digest(parsedMso.digestAlgorithm, it)
-                        }
+                        val expectedDigest = Crypto.digest(parsedMso.digestAlgorithm, encodedIssuerSignedItemBytes)
                         val issuerSignedItem = Cbor.decode(elem.asTagged.asBstr)
                         val elementName = issuerSignedItem["elementIdentifier"].asTstr
                         require(seenElements.add(elementName)) {
@@ -238,7 +236,7 @@ class DeviceResponseParser(
                             ?: throw IllegalArgumentException(
                                 "No digestID MSO entry for ID $digestId in namespace $nameSpace"
                             )
-                        val digestMatch = expectedDigest contentEquals digest
+                        val digestMatch = expectedDigest.withUnsafeByteArray { it.contentEquals(digest) }
                         if (!digestMatch) {
                             Logger.w(TAG, "hash mismatch for data element $nameSpace $elementName")
                         }
@@ -295,14 +293,12 @@ class DeviceResponseParser(
                         val signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
                             signatureAlgorithmDataItem.asNumber.toInt()
                         )
-                        deviceAuthenticationBytes.withUnsafeByteArray { data ->
-                            Cose.coseSign1Check(
-                                deviceKey,
-                                data,
-                                deviceSignatureCoseSign1,
-                                signatureAlgorithm
-                            )
-                        }
+                        Cose.coseSign1Check(
+                            deviceKey,
+                            deviceAuthenticationBytes,
+                            deviceSignatureCoseSign1,
+                            signatureAlgorithm
+                        )
                         true
                     } catch (_: SignatureVerificationException) {
                         false
@@ -327,23 +323,19 @@ class DeviceResponseParser(
                     deviceSignedAuthenticated = false
                 } else {
                     val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript.wrapAsByteStringUnsafe())))
-                    val salt = sessionTranscriptBytes.withUnsafeByteArray {
-                        Crypto.digest(Algorithm.SHA256, it)
-                    }
-                    val info = "EMacKey".encodeToByteArray()
+                    val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
+                    val info = "EMacKey".encodeToByteString()
                     val ecDeviceKey = deviceKey as? EcPublicKey
                         ?: throw IllegalArgumentException("Device authentication MAC requires an EC deviceKey")
                     deviceSignedAuthenticated = try {
                         eReaderKey!!.keyAgreement(ecDeviceKey).use { sharedSecret ->
                             Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, info, 32).use { eMacKey ->
-                                deviceAuthenticationBytes.withUnsafeByteArray { data ->
-                                    Cose.coseMac0Check(
-                                        algorithm = Algorithm.HMAC_SHA256,
-                                        key = eMacKey,
-                                        detachedData = data,
-                                        mac = deviceMac,
-                                    )
-                                }
+                                Cose.coseMac0Check(
+                                    algorithm = Algorithm.HMAC_SHA256,
+                                    key = eMacKey,
+                                    detachedData = deviceAuthenticationBytes,
+                                    mac = deviceMac,
+                                )
                             }
                         }
                         Logger.d(TAG, "Verified DeviceSigned using MAC")

@@ -11,8 +11,8 @@ import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 import org.multipaz.util.toHex
-import org.multipaz.util.withUnsafeByteArray
 
 /**
  * EC Private Key with Octet Key Pairs.
@@ -46,8 +46,8 @@ class EcPrivateKeyOkp(
         return buildJsonObject {
             put("kty", "OKP")
             put("crv", curve.jwkName)
-            put("d", d.toBase64Url())
-            put("x", x.withUnsafeByteArray { it.toBase64Url() })
+            put("d", d.toBase64UrlBytes())
+            put("x", x.toBase64Url())
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)

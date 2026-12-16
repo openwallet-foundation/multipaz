@@ -259,7 +259,7 @@ class ReaderCaService private constructor(
         ): RootEntry {
             val envB64 = envProvider("${profile.envPrefix}_PKCS12_B64")?.trim()?.takeIf { it.isNotEmpty() }
             val pkcs12: Pkcs12 = if (envB64 != null) {
-                val derBytes = ByteString(envB64.replace(Regex("[\\s\\r\\n\\t]"), "").fromBase64())
+                val derBytes = envB64.replace(Regex("[\\s\\r\\n\\t]"), "").fromBase64()
                 val passphrase = envProvider("${profile.envPrefix}_PKCS12_PASSPHRASE")?.ifEmpty { null }
                 val decoded = Pkcs12.fromDer(derBytes, passphrase)
                 try {
@@ -315,7 +315,7 @@ class ReaderCaService private constructor(
                 privateKey = pkcs12.privateKey,
                 algorithm = profile.algorithm,
             )
-            val digest = Crypto.digest(Algorithm.SHA256, rootCert.encoded.toByteArray())
+            val digest = Crypto.digest(Algorithm.SHA256, rootCert.encoded)
             val fingerprint = digest.toHex().uppercase().chunked(2).joinToString(":")
             val summary = ReaderRootSummary(
                 id = profile.id,

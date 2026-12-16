@@ -24,12 +24,12 @@ import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.crypto.EcPublicKey
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.crypto.Hkdf
 import org.multipaz.crypto.SecretKey
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.util.Logger
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 
 private const val TAG = "SessionEncryption"
@@ -98,15 +98,13 @@ class SessionEncryption(
         }
         val sharedSecret = Crypto.keyAgreement(eSelfKey, remotePublicKey)
         val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript.wrapAsByteStringUnsafe())))
-        val salt = sessionTranscriptBytes.withUnsafeByteArray {
-            Crypto.digest(Algorithm.SHA256, it)
-        }
+        val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
         val deviceSK: SecretKey
         val readerSK: SecretKey
         try {
-            var info = "SKDevice".encodeToByteArray()
+            var info = "SKDevice".encodeToByteString()
             deviceSK = Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, info, 32)
-            info = "SKReader".encodeToByteArray()
+            info = "SKReader".encodeToByteString()
             readerSK = Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, info, 32)
         } finally {
             sharedSecret.close()
@@ -193,7 +191,7 @@ class SessionEncryption(
             val ivIdentifier = if (role == MdocRole.MDOC) 0x00000001U else 0x00000000U
             iv.append(ivIdentifier)
             iv.append(encryptedCounter.toUInt())
-            messageCiphertext = Crypto.encrypt(
+            messageCiphertext = Crypto.encryptBytes(
                 Algorithm.A256GCM,
                 skSelf,
                 iv.toByteString().toByteArray(),
@@ -272,7 +270,7 @@ class SessionEncryption(
             val ivIdentifier = if (role == MdocRole.MDOC) 0x00000000U else 0x00000001U
             iv.append(ivIdentifier)
             iv.append(decryptedCounter.toUInt())
-            plainText = Crypto.decrypt(
+            plainText = Crypto.decryptBytes(
                 Algorithm.A256GCM,
                 skRemote,
                 iv.toByteString().toByteArray(),

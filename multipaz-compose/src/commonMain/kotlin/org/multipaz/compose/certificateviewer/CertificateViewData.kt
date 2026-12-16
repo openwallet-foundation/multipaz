@@ -55,7 +55,7 @@ internal data class CertificateViewData(
                 if (value.size <= 8) {
                     toLong().toString()
                 } else {
-                    value.toByteArray().unsignedBigIntToString()
+                    value.unsignedBigIntToString()
                 }
             }
 

@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
 import org.multipaz.cose.toCoseLabel
@@ -50,20 +51,20 @@ class HybridKemTests {
             assertEquals(32, kemResult.sharedSecret.size)
             assertEquals(expectedCtSize, kemResult.ciphertext.size)
 
-            val decapsulated = Crypto.kemDecapsulate(privKey, kemResult.ciphertext.toByteArray())
+            val decapsulated = Crypto.kemDecapsulate(privKey, kemResult.ciphertext)
             assertContentEquals(kemResult.sharedSecret.encoded, decapsulated.encoded)
 
             val dup = privKey.duplicate()
             if (privKey.hasSeed) {
                 // Reconstruct from raw seed and verify identical decapsulation
                 val copyFromSeed = HybridKemPrivateKey(alg, privKey.encoded, pubKey)
-                val decapsSeed = Crypto.kemDecapsulate(copyFromSeed, kemResult.ciphertext.toByteArray())
+                val decapsSeed = Crypto.kemDecapsulate(copyFromSeed, kemResult.ciphertext)
                 assertContentEquals(kemResult.sharedSecret.encoded, decapsSeed.encoded)
                 decapsSeed.close()
                 copyFromSeed.close()
             }
             privKey.close()
-            val decapsDup = Crypto.kemDecapsulate(dup, kemResult.ciphertext.toByteArray())
+            val decapsDup = Crypto.kemDecapsulate(dup, kemResult.ciphertext)
             assertContentEquals(kemResult.sharedSecret.encoded, decapsDup.encoded)
 
             kemResult.close()
@@ -98,10 +99,10 @@ class HybridKemTests {
             assertEquals(pubKey, PublicKey.fromJwk(pubJwk))
             val canonicalThumbJson =
                 """{"alg":"${alg.joseAlgorithmIdentifier}","kty":"AKP",""" +
-                    """"pub":"${pubKey.encoded.toByteArray().toBase64Url()}"}"""
-            assertContentEquals(
-                Crypto.digest(Algorithm.SHA256, canonicalThumbJson.encodeToByteArray()),
-                pubKey.toJwkThumbprint(Algorithm.SHA256).toByteArray()
+                    """"pub":"${pubKey.encoded.toBase64Url()}"}"""
+            assertEquals(
+                Crypto.digest(Algorithm.SHA256, canonicalThumbJson.encodeToByteString()),
+                pubKey.toJwkThumbprint(Algorithm.SHA256)
             )
 
             // Public DataItem roundtrip
@@ -151,10 +152,10 @@ class HybridKemTests {
 
                 val asymSaKey = AsymmetricKey.AnonymousSecureAreaBased(alias, ks, keyInfo)
                 val res1 = Crypto.kemEncapsulate(keyInfo.publicKey as HybridKemPublicKey)
-                ks.kemDecapsulate(alias, res1.ciphertext.toByteArray()).use { ss1 ->
+                ks.kemDecapsulate(alias, res1.ciphertext).use { ss1 ->
                     assertContentEquals(res1.sharedSecret.encoded, ss1.encoded)
                 }
-                asymSaKey.kemDecapsulate(res1.ciphertext.toByteArray()).use { ss2 ->
+                asymSaKey.kemDecapsulate(res1.ciphertext).use { ss2 ->
                     assertContentEquals(res1.sharedSecret.encoded, ss2.encoded)
                 }
                 res1.close()
@@ -162,7 +163,7 @@ class HybridKemTests {
 
             val ephKey = AsymmetricKey.ephemeral(alg)
             val res2 = Crypto.kemEncapsulate(ephKey.hybridKemPublicKey)
-            ephKey.kemDecapsulate(res2.ciphertext.toByteArray()).use { ss3 ->
+            ephKey.kemDecapsulate(res2.ciphertext).use { ss3 ->
                 assertContentEquals(res2.sharedSecret.encoded, ss3.encoded)
             }
             res2.close()
@@ -170,7 +171,7 @@ class HybridKemTests {
         }
         val ecKey = AsymmetricKey.ephemeral(Algorithm.ESP256)
         assertFailsWith<UnsupportedOperationException> {
-            ecKey.kemDecapsulate(ByteArray(32))
+            ecKey.kemDecapsulate(ByteString(ByteArray(32)))
         }
         ecKey.close()
     }
@@ -481,12 +482,22 @@ class HybridKemTests {
             if (v.algorithm !in Crypto.supportedHybridKemAlgorithms) {
                 continue
             }
-            val privKey = HybridKem.createPrivateKeyFromSeed(v.algorithm, v.seedHex.fromHex())
-            assertEquals(v.decapsulationKeyHex.lowercase(), privKey.encoded.toByteArray().toHex())
-            assertEquals(v.encapsulationKeyHex.lowercase(), privKey.publicKey.encoded.toByteArray().toHex())
+            val seedBytes = v.seedHex.fromHex().toByteArray()
+            val privKey = try {
+                HybridKem.createPrivateKeyFromSeed(v.algorithm, seedBytes)
+            } finally {
+                seedBytes.secureZero()
+            }
+            assertEquals(v.decapsulationKeyHex.lowercase(), privKey.encoded.toHex())
+            assertEquals(v.encapsulationKeyHex.lowercase(), privKey.publicKey.encoded.toHex())
 
             val encap = try {
-                HybridKem.encapsulateDerand(privKey.publicKey, v.randomnessHex.fromHex())
+                val randBytes = v.randomnessHex.fromHex().toByteArray()
+                try {
+                    HybridKem.encapsulateDerand(privKey.publicKey, randBytes)
+                } finally {
+                    randBytes.secureZero()
+                }
             } catch (e: UnsupportedOperationException) {
                 if (Crypto.provider.startsWith("JCA:")) {
                     throw e
@@ -495,12 +506,22 @@ class HybridKemTests {
             }
             if (encap != null) {
                 assertEquals(v.ciphertextHex.lowercase(), encap.ciphertext.toHex())
-                assertEquals(v.sharedSecretHex.lowercase(), encap.sharedSecret.encoded.toHex())
+                val encapSs = encap.sharedSecret.encoded
+                try {
+                    assertContentEquals(v.sharedSecretHex.fromHex().toByteArray(), encapSs)
+                } finally {
+                    encapSs.secureZero()
+                }
                 encap.close()
             }
 
             val decapsulated = HybridKem.decapsulate(privKey, v.ciphertextHex.fromHex())
-            assertEquals(v.sharedSecretHex.lowercase(), decapsulated.encoded.toHex())
+            val decapSs = decapsulated.encoded
+            try {
+                assertContentEquals(v.sharedSecretHex.fromHex().toByteArray(), decapSs)
+            } finally {
+                decapSs.secureZero()
+            }
 
             decapsulated.close()
             privKey.close()
@@ -516,23 +537,23 @@ class HybridKemTests {
 
             // Wrong ciphertext sizes
             assertFailsWith<IllegalArgumentException> {
-                Crypto.kemDecapsulate(privKey, valid.ciphertext.toByteArray().copyOf(valid.ciphertext.size - 1))
+                Crypto.kemDecapsulate(privKey, ByteString(valid.ciphertext.toByteArray().copyOf(valid.ciphertext.size - 1)))
             }
             assertFailsWith<IllegalArgumentException> {
-                Crypto.kemDecapsulate(privKey, valid.ciphertext.toByteArray() + byteArrayOf(0))
+                Crypto.kemDecapsulate(privKey, ByteString(valid.ciphertext.toByteArray() + byteArrayOf(0)))
             }
 
             // Tampered PQ ciphertext -> implicit rejection yields different secret
             val badPq = valid.ciphertext.toByteArray().copyOf()
             badPq[10] = (badPq[10].toInt() xor 0x01).toByte()
-            Crypto.kemDecapsulate(privKey, badPq).use { ssBadPq ->
+            Crypto.kemDecapsulate(privKey, ByteString(badPq)).use { ssBadPq ->
                 assertNotEquals(valid.sharedSecret, ssBadPq)
             }
 
             // Tampered traditional ciphertext -> different secret
             val badTrad = valid.ciphertext.toByteArray().copyOf()
             badTrad[badTrad.size - 1] = (badTrad[badTrad.size - 1].toInt() xor 0x01).toByte()
-            Crypto.kemDecapsulate(privKey, badTrad).use { ssBadTrad ->
+            Crypto.kemDecapsulate(privKey, ByteString(badTrad)).use { ssBadTrad ->
                 assertNotEquals(valid.sharedSecret, ssBadTrad)
             }
 
@@ -540,20 +561,20 @@ class HybridKemTests {
             val zeroX25519Ct = valid.ciphertext.toByteArray().copyOf()
             for (i in 1088 until 1120) zeroX25519Ct[i] = 0
             assertFailsWith<IllegalArgumentException> {
-                Crypto.kemDecapsulate(privKey, zeroX25519Ct)
+                Crypto.kemDecapsulate(privKey, ByteString(zeroX25519Ct))
             }
             val order2X25519Ct = valid.ciphertext.toByteArray().copyOf()
             for (i in 1088 until 1120) order2X25519Ct[i] = 0
             order2X25519Ct[1088] = 1
             assertFailsWith<IllegalArgumentException> {
-                Crypto.kemDecapsulate(privKey, order2X25519Ct)
+                Crypto.kemDecapsulate(privKey, ByteString(order2X25519Ct))
             }
 
             // Closed key rejects operations
             val hasSeed = privKey.hasSeed
             privKey.close()
             assertFailsWith<IllegalStateException> { privKey.duplicate() }
-            assertFailsWith<IllegalStateException> { Crypto.kemDecapsulate(privKey, valid.ciphertext.toByteArray()) }
+            assertFailsWith<IllegalStateException> { Crypto.kemDecapsulate(privKey, valid.ciphertext) }
             if (hasSeed) {
                 assertFailsWith<IllegalStateException> { privKey.encoded }
                 assertFailsWith<IllegalStateException> { privKey.toCoseKey() }
@@ -577,7 +598,7 @@ class HybridKemTests {
             val badCt = valid.ciphertext.toByteArray().copyOf()
             badCt[badCt.size - 1] = (badCt[badCt.size - 1].toInt() xor 0x01).toByte()
             assertFailsWith<IllegalArgumentException> {
-                Crypto.kemDecapsulate(privKey, badCt)
+                Crypto.kemDecapsulate(privKey, ByteString(badCt))
             }
             valid.close()
             privKey.close()

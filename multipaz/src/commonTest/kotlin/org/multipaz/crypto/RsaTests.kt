@@ -2,6 +2,8 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -23,7 +25,6 @@ import org.multipaz.webtoken.validateCwt
 import org.multipaz.webtoken.validateJwt
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -48,9 +49,9 @@ class RsaTests {
         val eB64Url = "AQAB"
         val expectedThumbprintB64Url = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"
 
-        val pubKey = RsaPublicKey(ByteString(nB64Url.fromBase64Url()), ByteString(eB64Url.fromBase64Url()))
+        val pubKey = RsaPublicKey(nB64Url.fromBase64Url(), eB64Url.fromBase64Url())
         val thumbprint = pubKey.toJwkThumbprint(Algorithm.SHA256)
-        assertEquals(expectedThumbprintB64Url, thumbprint.toByteArray().toBase64Url())
+        assertEquals(expectedThumbprintB64Url, thumbprint.toBase64Url())
     }
 
     @Test
@@ -65,7 +66,7 @@ class RsaTests {
         assertNotNull(privKey.dq)
         assertNotNull(privKey.qInv)
 
-        val message = "Hello RSA World!".encodeToByteArray()
+        val message = "Hello RSA World!".encodeToByteString()
 
         for (alg in listOf(
             Algorithm.RS256, Algorithm.RS384, Algorithm.RS512,
@@ -84,7 +85,7 @@ class RsaTests {
             Crypto.checkSignature(genericPubKey, message, alg, genericSignature)
 
             // Negative test 1: tampered message
-            val tamperedMessage = "Hello RSA World?".encodeToByteArray()
+            val tamperedMessage = "Hello RSA World?".encodeToByteString()
             assertFailsWith<SignatureVerificationException> {
                 Crypto.checkSignature(pubKey, tamperedMessage, alg, signature)
             }
@@ -235,13 +236,13 @@ class RsaTests {
             assertTrue(key.publicKey is RsaPublicKey)
             assertEquals(key.publicKey, key.rsaPublicKey)
             assertFailsWith<IllegalStateException> { key.ecPublicKey }
-            assertFailsWith<IllegalStateException> { key.signEc("test".encodeToByteArray()) }
+            assertFailsWith<IllegalStateException> { key.signEc("test".encodeToByteString()) }
             assertFailsWith<UnsupportedOperationException> {
                 key.keyAgreement(Crypto.createEcPrivateKey(EcCurve.P256).publicKey)
             }
 
             // Test signing
-            val message = "Hello AsymmetricKey RSA".encodeToByteArray()
+            val message = "Hello AsymmetricKey RSA".encodeToByteString()
             val signature = key.sign(message)
             assertTrue(signature is RsaSignature)
             Crypto.checkSignature(key.rsaPublicKey, message, alg, signature)
@@ -360,7 +361,7 @@ class RsaTests {
         val privKey = Crypto.createRsaPrivateKey(2048)
         for (alg in listOf(Algorithm.RS256, Algorithm.PS256)) {
             val signingKey = AsymmetricKey.AnonymousExplicit(privKey, alg)
-            val message = "Hello COSE with RSA!".encodeToByteArray()
+            val message = "Hello COSE with RSA!".encodeToByteString()
 
             val sign1 = Cose.coseSign1Sign(
                 signingKey = signingKey,
@@ -380,7 +381,7 @@ class RsaTests {
             assertFailsWith<SignatureVerificationException> {
                 Cose.coseSign1Check(
                     publicKey = signingKey.publicKey,
-                    detachedData = "Tampered message".encodeToByteArray(),
+                    detachedData = "Tampered message".encodeToByteString(),
                     signature = CoseSign1(
                         protectedHeaders = sign1.protectedHeaders,
                         unprotectedHeaders = sign1.unprotectedHeaders,
@@ -417,7 +418,7 @@ class RsaTests {
 
             // Negative test: tampered JWT
             val parts = jwt.split(".")
-            val tamperedPayload = (parts[1].fromBase64Url().decodeToString() + " ").encodeToByteArray().toBase64Url()
+            val tamperedPayload = (parts[1].fromBase64Url().decodeToString() + " ").encodeToByteString().toBase64Url()
             val tamperedJwt = "${parts[0]}.$tamperedPayload.${parts[2]}"
             assertFailsWith<IllegalArgumentException> {
                 validateJwt(

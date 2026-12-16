@@ -1,6 +1,8 @@
 package org.multipaz.sdjwt
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import org.multipaz.crypto.Algorithm
@@ -13,7 +15,7 @@ import kotlin.test.assertTrue
 
 class DisclosureValidationTest {
 
-    private fun createValidSalt(): String = Crypto.secureRandom.nextBytes(16).toBase64Url()
+    private fun createValidSalt(): String = ByteString(Crypto.secureRandom.nextBytes(16)).toBase64Url()
 
     @Test
     fun testValidClaimDisclosure() {
@@ -46,7 +48,7 @@ class DisclosureValidationTest {
     @Test
     fun testSaltEntropyTooSmall() {
         val disclosure = Disclosure(
-            salt = "short".encodeToByteArray().toBase64Url(),
+            salt = "short".encodeToByteString().toBase64Url(),
             claimName = "given_name",
             claimValue = JsonPrimitive("John"),
             disclosureString = "placeholder"
@@ -119,7 +121,7 @@ class DisclosureValidationTest {
             add(JsonPrimitive("family_name"))
             add(JsonPrimitive("Doe"))
         }
-        val validStr = validJson.toString().encodeToByteArray().toBase64Url()
+        val validStr = validJson.toString().encodeToByteString().toBase64Url()
         val validResult = Disclosure.validate(validStr)
         assertFalse(validResult.hasErrors)
 
@@ -127,7 +129,7 @@ class DisclosureValidationTest {
         val invalidJson = buildJsonArray {
             add(JsonPrimitive(createValidSalt()))
         }
-        val invalidStr = invalidJson.toString().encodeToByteArray().toBase64Url()
+        val invalidStr = invalidJson.toString().encodeToByteString().toBase64Url()
         val invalidResult = Disclosure.validate(invalidStr)
         assertTrue(invalidResult.hasErrors)
         assertTrue(invalidResult.errors.any { it.message.contains("Disclosure array must have 2 or 3 elements") })
@@ -141,10 +143,10 @@ class DisclosureValidationTest {
             add(JsonPrimitive("given_name"))
             add(JsonPrimitive("John"))
         }
-        val discStr = json.toString().encodeToByteArray().toBase64Url()
+        val discStr = json.toString().encodeToByteString().toBase64Url()
         val disclosure = Disclosure.fromDisclosureString(discStr)
         val digest = disclosure.calculateDigest(Algorithm.SHA256)
-        val expectedDigest = Crypto.digest(Algorithm.SHA256, discStr.encodeToByteArray()).toBase64Url()
+        val expectedDigest = Crypto.digest(Algorithm.SHA256, discStr.encodeToByteString()).toBase64Url()
         assertEquals(expectedDigest, digest)
     }
 }

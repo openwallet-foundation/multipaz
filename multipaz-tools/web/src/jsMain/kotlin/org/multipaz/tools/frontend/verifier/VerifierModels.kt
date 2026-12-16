@@ -99,7 +99,6 @@ import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
 import org.multipaz.utopia.knowntypes.addUtopiaTypes
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import kotlinx.coroutines.CancellationException
@@ -515,7 +514,7 @@ suspend fun collectTrustedAuthorityOptions(
                     ?: "Trusted Issuer X.509"
                 addOption(
                     akiHex = akiBytes.toHex().lowercase(),
-                    akiBase64Url = akiBytes.toByteArray().toBase64Url(),
+                    akiBase64Url = akiBytes.toBase64Url(),
                     label = label,
                 )
             }
@@ -531,7 +530,7 @@ suspend fun collectTrustedAuthorityOptions(
                     }
                     val vicalLabel = entry.metadata.displayName ?: parsed.vical.vicalProvider
                     parsed.vical.certificateInfos.forEach { info ->
-                        val akiBytes = info.ski.toByteArray()
+                        val akiBytes = info.ski
                             .takeIf { it.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES }
                             ?: return@forEach
                         val issuerName = info.issuingAuthority
@@ -651,7 +650,7 @@ fun collectJsonClaimPaths(attributes: Collection<DocumentAttribute>): List<List<
 fun sdJwtIsoElementId(path: List<String>): String =
     "sdjwtkb_" + path.joinToString("_")
 
-fun newUiId(prefix: String): String = "$prefix-${Crypto.secureRandom.nextBytes(6).toHex()}"
+fun newUiId(prefix: String): String = "$prefix-${ByteString(Crypto.secureRandom.nextBytes(6)).toHex()}"
 
 fun createVerifierDocTypeRepository(): DocumentTypeRepository =
     DocumentTypeRepository().apply {
@@ -913,7 +912,7 @@ fun configFromDeviceRequest(
                 customCertChainPem = enc.recipientCertificates.joinToString("\n---\n") { chain ->
                     chain.certificates.joinToString("\n") { it.toPem() }
                 },
-                nonceHex = enc.nonce?.toByteArray()?.toHex() ?: "",
+                nonceHex = enc.nonce?.toHex() ?: "",
                 matchSameDocuments = enc.matchSameDocuments?.toString() ?: "",
                 otherInfo = enc.otherInfo.map { (k, v) ->
                     OtherInfoEntryConfig(k, Cdn.encode(v, CdnGeneratorOptions.Default))
@@ -981,7 +980,7 @@ fun configFromDeviceRequest(
                     require(bs.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES) {
                         "Decoded AKI must be between 1 and $MAX_ISSUER_IDENTIFIER_AKI_BYTES bytes"
                     }
-                    bs.toByteArray().toHex().lowercase()
+                    bs.toHex().lowercase()
                 }.distinct().joinToString("\n")
             } ?: "",
             encryption = encConfig,
@@ -1051,7 +1050,7 @@ fun parseEncodedDeviceRequestInput(input: String): DeviceRequest {
             obj.containsKey("deviceRequest") -> obj["deviceRequest"]!!.jsonPrimitive.content
             else -> throw IllegalArgumentException("JSON must contain 'deviceRequest'")
         }
-        b64Url.fromBase64Url()
+        b64Url.fromBase64Url().toByteArray()
     } else {
         decodeInputToBytes(trimmed)
     }
@@ -1306,7 +1305,7 @@ private fun buildDocRequestInfoFromConfig(
     docEncryption: EncryptionParameters?,
 ): DocRequestInfo? {
     val issuerIds = parseIssuerIdentifiersHexList(docReq.issuerIdentifiersHex)
-        .map { hex -> ByteString(hex.fromHex()) }
+        .map { hex -> hex.fromHex() }
 
     val uniqueDoc = when (docReq.uniqueDocSetRequired) {
         "true" -> true
@@ -1451,7 +1450,7 @@ private suspend fun buildSignedDeviceRequestFromRawCdn(
             }
             val readerAuthenticationAllBytes = Cbor.encode(
                 Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(readerAuthenticationAll)))
-            ).toByteArray()
+            )
             val signatures = config.readerAuthAllKeyRefs.map { keyRef ->
                 val (signingKey, isPlaceholder) = resolveSigningKey(keyRef)
                 if (isPlaceholder) previewPlaceholderUsed = true
@@ -1635,7 +1634,7 @@ private suspend fun buildSelfSignedRecipientCertChain(recipientPrivKey: EcPrivat
  */
 suspend fun resolveDocEncryption(enc: DocEncryptionConfig): Pair<EncryptionParameters, EcPrivateKey?> {
     val nonceBytes = enc.nonceHex.trim().takeIf { it.isNotEmpty() }?.let { hexStr ->
-        ByteString(hexStr.fromHex()).also { bytes ->
+        hexStr.fromHex().also { bytes ->
             require(bytes.size >= 16) {
                 "Response encryption nonce must be at least 16 bytes (${bytes.size} given)"
             }
@@ -2045,7 +2044,7 @@ fun deviceRequestConfigFromJsonString(raw: String): DeviceRequestConfig {
                 val parsed = Cdn.parse(rawCdnText.trim())
                 rawCdnText to Cbor.encode(parsed).toHex()
             } else if (rawCborHex.isNotBlank()) {
-                val parsed = Cbor.decode(rawCborHex.trim().fromHexByteString())
+                val parsed = Cbor.decode(rawCborHex.trim().fromHex())
                 Cdn.encode(parsed, CdnGeneratorOptions.Pretty) to Cbor.encode(parsed).toHex()
             } else {
                 "" to ""
@@ -2218,7 +2217,7 @@ fun buildPingTransactionCbor(
 ): DataItem = PingTransaction.serializeIso18013Request(
     PingTransaction.Payload(
         string = text.takeIf { it.isNotEmpty() },
-        blob = blobHex.trim().takeIf { it.isNotEmpty() }?.let { ByteString(it.fromHex()) },
+        blob = blobHex.trim().takeIf { it.isNotEmpty() }?.let { it.fromHex() },
     )
 )
 

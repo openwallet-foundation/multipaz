@@ -247,9 +247,7 @@ fileprivate struct CertificateViewData {
         // Since I cannot see the SharedModule code, I am assuming properties exist.
 
         self.version = String(cert.version) // Example access
-        self.serialNumber = cert.serialNumber.value
-            .toByteArray(startIndex: 0, endIndex: cert.serialNumber.value.size)
-            .unsignedBigIntToString(base: 10)
+        self.serialNumber = cert.serialNumber.value.unsignedBigIntToString(base: 10)
         self.validFrom = cert.validityNotBefore.toNSDate()
         self.validUntil = cert.validityNotAfter .toNSDate()
         self.pem = cert.toPem()

@@ -1,6 +1,7 @@
 package org.multipaz.sdjwt
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -312,7 +313,7 @@ class DelegatedSdJwt private constructor(
         }
         val sdHash = Crypto.digest(
             lastHop.digestAlg,
-            lastHop.compactSerialization.encodeToByteArray(),
+            lastHop.compactSerialization.encodeToByteString(),
         ).toBase64Url()
         val kbJwt = buildJwt(
             type = "kb+jwt",
@@ -902,7 +903,7 @@ class DelegatedSdJwt private constructor(
                             random.getRandomSalt(saltSizeNumBits)
                         )
                         val arrayDisclosureStr = arrayDisclosureJson.toString()
-                            .encodeToByteArray()
+                            .encodeToByteString()
                             .toBase64Url()
                         digestObjects.add(arrayDisclosureJson.toArrayDigestElement(digestAlgorithm))
                         if (!seenDisclosures.add(arrayDisclosureStr)) {
@@ -910,7 +911,7 @@ class DelegatedSdJwt private constructor(
                         }
                         allDisclosures.add(arrayDisclosureStr)
                         for (disc in generatedDisclosures) {
-                            val discStr = disc.toString().encodeToByteArray().toBase64Url()
+                            val discStr = disc.toString().encodeToByteString().toBase64Url()
                             if (!seenDisclosures.add(discStr)) {
                                 throw IllegalArgumentException("Duplicate disclosure in delegation hop")
                             }
@@ -947,7 +948,7 @@ class DelegatedSdJwt private constructor(
                         }
                         val digest = Crypto.digest(
                             digestAlgorithm,
-                            arrayDiscStr.encodeToByteArray(),
+                            arrayDiscStr.encodeToByteString(),
                         ).toBase64Url()
                         digestObjects.add(buildJsonObject { put("...", digest) })
                         if (!seenDisclosures.add(arrayDiscStr)) {
@@ -991,7 +992,7 @@ class DelegatedSdJwt private constructor(
             }
             val bindingHash = Crypto.digest(
                 precedingSdJwt.digestAlg,
-                bindingInput.encodeToByteArray(),
+                bindingInput.encodeToByteString(),
             ).toBase64Url()
 
             val kbSdJwtToken = buildJwt(
@@ -1226,7 +1227,7 @@ class DelegatedSdJwt private constructor(
                     ?: throw IllegalStateException("Invalid 'sd_hash' claim in KB-SD-JWT hop $hopIndex")
                 val expected = Crypto.digest(
                     prevSdJwt.digestAlg,
-                    prevSdJwt.compactSerialization.encodeToByteArray(),
+                    prevSdJwt.compactSerialization.encodeToByteString(),
                 ).toBase64Url()
                 check(actual == expected) {
                     "Chain 'sd_hash' mismatch at KB-SD-JWT hop $hopIndex"
@@ -1238,7 +1239,7 @@ class DelegatedSdJwt private constructor(
                     )
                 val expected = Crypto.digest(
                     prevSdJwt.digestAlg,
-                    prevSdJwt.issuerJwt.encodeToByteArray(),
+                    prevSdJwt.issuerJwt.encodeToByteString(),
                 ).toBase64Url()
                 check(actual == expected) {
                     "Chain 'issuer_jwt_hash' mismatch at KB-SD-JWT hop $hopIndex"

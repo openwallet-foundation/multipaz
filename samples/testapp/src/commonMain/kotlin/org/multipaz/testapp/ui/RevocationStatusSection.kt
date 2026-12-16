@@ -99,7 +99,7 @@ private fun RevocationCheckSection(
             }
             is RevocationStatus.IdentifierList -> {
                 Text(
-                    text = "Identifier: ${status.id.toByteArray().toHex()}",
+                    text = "Identifier: ${status.id.toHex()}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.secondary
                 )

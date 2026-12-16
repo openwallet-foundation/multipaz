@@ -62,7 +62,7 @@ class NfcObserveModeHelperService : HostApduService() {
         NfcObserveModeHelper.onPollingFramesReceived(frames)
         var foundIdentityReader = false
         for (frame in frames) {
-            val hex = frame.data.toHex()
+            val hex = ByteString(frame.data).toHex()
             if (hex.startsWith("6a028103") || hex.startsWith("6a020103")) {
                 foundIdentityReader = true
             }

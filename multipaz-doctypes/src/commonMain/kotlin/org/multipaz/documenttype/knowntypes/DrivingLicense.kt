@@ -17,7 +17,6 @@
 package org.multipaz.documenttype.knowntypes
 
 import kotlinx.datetime.LocalDate
-import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.Tstr
@@ -220,7 +219,7 @@ object DrivingLicense {
                 mdocNamespace = MDL_NAMESPACE,
                 sensitivity = DocumentAttributeSensitivity.PORTRAIT_IMAGE,
                 icon = Icon.ACCOUNT_BOX,
-                sampleValue = ByteString(SampleData.PORTRAIT_BASE64URL.fromBase64Url()).toDataItem()
+                sampleValue = SampleData.PORTRAIT_BASE64URL.fromBase64Url().toDataItem()
             )
             .addMdocAttribute(
                 type = DocumentAttributeType.ComplexType,
@@ -576,7 +575,7 @@ object DrivingLicense {
                 mandatory = false,
                 mdocNamespace = MDL_NAMESPACE,
                 icon = Icon.SIGNATURE,
-                sampleValue = ByteString(SampleData.SIGNATURE_OR_USUAL_MARK_BASE64URL.fromBase64Url()).toDataItem()
+                sampleValue = SampleData.SIGNATURE_OR_USUAL_MARK_BASE64URL.fromBase64Url().toDataItem()
             )
             .addMdocAttribute(
                 type = DocumentAttributeType.Boolean,

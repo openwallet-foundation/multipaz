@@ -151,8 +151,8 @@ class MdocNfcEngagementHelperTest {
         // Use static key to ensure we get the same transcripts every time.
         return EcPublicKeyDoubleCoordinate(
             curve = EcCurve.P256,
-            x = ByteString("7104f7e2c2e95ca76482c0c963d454b7e5d053c5b59ce89d00ff7c7d7ab6ff7d".fromHex()),
-            y = ByteString("f442821292c2453ec67c75233ea56e1734c211ae26b259fdf232b5b3d82b1ba2".fromHex())
+            x = "7104f7e2c2e95ca76482c0c963d454b7e5d053c5b59ce89d00ff7c7d7ab6ff7d".fromHex(),
+            y = "f442821292c2453ec67c75233ea56e1734c211ae26b259fdf232b5b3d82b1ba2".fromHex()
         )
     }
 
@@ -548,7 +548,7 @@ class MdocNfcEngagementHelperTest {
         var (handoverSuccess, handoverError) = testNfcEngagementHelper { tag ->
             // Off by one from the NDEF AID
             assertFailsWith(NfcCommandFailedException::class) {
-                tag.selectApplication(ByteString("D2760000850102".fromHex()))
+                tag.selectApplication("D2760000850102".fromHex())
             }
         }
         assertFalse(handoverSuccess)
@@ -704,7 +704,7 @@ class MdocNfcEngagementHelperTest {
         val crNdef = cr.generateNdefRecord()
         assertEquals(NdefRecord.Tnf.WELL_KNOWN, crNdef.tnf)
         assertEquals(Nfc.RTD_COLLISION_RESOLUTION, crNdef.type)
-        assertEquals("0102", crNdef.payload.toByteArray().toHex())
+        assertEquals("0102", crNdef.payload.toHex())
         assertEquals(cr, CollisionResolutionRecord.fromNdefRecord(crNdef))
 
         val acNdef = AlternativeCarrierRecord(
@@ -716,7 +716,7 @@ class MdocNfcEngagementHelperTest {
             embeddedMessage = NdefMessage(listOf(crNdef, acNdef)),
         ).generateNdefRecord()
         assertTrue(
-            hrWithCr.payload.toByteArray().toHex().startsWith("1591020263720102"),
+            hrWithCr.payload.toHex().startsWith("1591020263720102"),
             "Expected Hr payload to start with version 0x15 + 'cr' record 91020263720102"
         )
 

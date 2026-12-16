@@ -415,7 +415,7 @@ private suspend fun parseResponse(
                     }
                     for (claim in claims) {
                         val line = if (claim.attribute != null && claim.attribute!!.type == DocumentAttributeType.Picture) {
-                            val image = decodeImage(claim.value.jsonPrimitive.content.fromBase64Url())
+                            val image = decodeImage(claim.value.jsonPrimitive.content.fromBase64Url().toByteArray())
                             Line(claim.displayName + trailer, ValueImage(claim.render(), image))
                         } else {
                             Line(claim.displayName + trailer, ValueText(claim.render()))

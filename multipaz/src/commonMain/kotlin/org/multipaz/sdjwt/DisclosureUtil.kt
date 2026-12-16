@@ -1,5 +1,6 @@
 package org.multipaz.sdjwt
 
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -24,9 +25,9 @@ object DisclosureUtil {
     suspend fun JsonArray.toDigest(digestAlgorithm: Algorithm) = Crypto.digest(
         digestAlgorithm,
         toString()
-            .encodeToByteArray()
+            .encodeToByteString()
             .toBase64Url()
-            .encodeToByteArray()
+            .encodeToByteString()
     ).toBase64Url()
 
     /**

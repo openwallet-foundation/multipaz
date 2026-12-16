@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -42,7 +43,7 @@ class HybridKemPublicKey(
         require(algorithm.isHybridKem) {
             "Algorithm $algorithm is not a hybrid KEM algorithm"
         }
-        val (pq, trad) = HybridKem.deserializePublicKey(algorithm, encoded.toByteArray())
+        val (pq, trad) = HybridKem.deserializePublicKey(algorithm, encoded)
         pqPublicKey = pq
         traditionalPublicKey = trad
     }
@@ -85,7 +86,7 @@ class HybridKemPublicKey(
         return buildJsonObject {
             put("kty", "AKP")
             put("alg", joseAlgId)
-            put("pub", encoded.toByteArray().toBase64Url())
+            put("pub", encoded.toBase64Url())
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -112,8 +113,8 @@ class HybridKemPublicKey(
         }
         val joseAlgId = alg.joseAlgorithmIdentifier
             ?: throw IllegalArgumentException("No JOSE algorithm identifier for $alg")
-        val json = """{"alg":"$joseAlgId","kty":"AKP","pub":"${encoded.toByteArray().toBase64Url()}"}"""
-        return ByteString(Crypto.digest(digestAlgorithm, json.encodeToByteArray()))
+        val json = """{"alg":"$joseAlgId","kty":"AKP","pub":"${encoded.toBase64Url()}"}"""
+        return Crypto.digest(digestAlgorithm, json.encodeToByteString())
     }
 
     override fun equals(other: Any?): Boolean {
@@ -187,7 +188,7 @@ class HybridKemPublicKey(
             }
             val pubBase64 = jwk["pub"]?.jsonPrimitive?.content
                 ?: throw IllegalArgumentException("Missing pub in JWK")
-            return HybridKemPublicKey(resolvedAlg, ByteString(pubBase64.fromBase64Url()))
+            return HybridKemPublicKey(resolvedAlg, pubBase64.fromBase64Url())
         }
 
         /**

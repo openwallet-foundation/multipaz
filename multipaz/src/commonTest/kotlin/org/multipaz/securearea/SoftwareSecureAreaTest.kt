@@ -66,7 +66,7 @@ class SoftwareSecureAreaTest {
 
         // Now that we know the key doesn't exist, check that ecKeySign() throws
         try {
-            ks.sign("testKey", byteArrayOf(1, 2))
+            ks.sign("testKey", ByteString(1, 2))
             fail()
         } catch (e: IllegalArgumentException) {
             // Expected path.
@@ -92,7 +92,7 @@ class SoftwareSecureAreaTest {
         assertEquals(EcCurve.P256, keyInfo.publicKey.curve)
         assertFalse(keyInfo.isPassphraseProtected)
         assertNull(keyInfo.passphraseConstraints)
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         val signature = try {
             ks.sign("testKey", dataToSign)
         } catch (e: KeyLockedException) {
@@ -155,7 +155,7 @@ class SoftwareSecureAreaTest {
                 .setAlgorithm(Algorithm.ECDH_P256)
                 .build()
         )
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         try {
             ks.sign("testKey", dataToSign)
             fail("Signing shouldn't work with a key w/o purpose SIGN")
@@ -248,7 +248,7 @@ class SoftwareSecureAreaTest {
         assertTrue(keyInfo.isPassphraseProtected)
         assertNotNull(keyInfo.passphraseConstraints)
         assertEquals(keyInfo.passphraseConstraints, passphraseConstraints)
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         try {
             ks.sign("testKey", dataToSign)
             fail()
@@ -303,7 +303,7 @@ class SoftwareSecureAreaTest {
         )
         val keyInfo = ks.getKeyInfo("testKey")
         val certChain = keyInfo.attestation
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         val signature = try {
             ks.sign("testKey", dataToSign)
         } catch (e: KeyLockedException) {
@@ -344,7 +344,7 @@ class SoftwareSecureAreaTest {
             assertFalse(keyInfo.isPassphraseProtected)
             assertNull(keyInfo.passphraseConstraints)
             assertEquals(algorithm, keyInfo.algorithm)
-            val dataToSign = byteArrayOf(4, 5, 6)
+            val dataToSign = ByteString(4, 5, 6)
             val derSignature = try {
                 ks.sign("testKey", dataToSign)
             } catch (e: KeyLockedException) {
@@ -384,7 +384,7 @@ class SoftwareSecureAreaTest {
             assertEquals(algorithm.keySizeBits, rsaPublicKey.modulus.size * 8)
             assertFalse(keyInfo.isPassphraseProtected)
             assertNull(keyInfo.passphraseConstraints)
-            val dataToSign = byteArrayOf(4, 5, 6)
+            val dataToSign = ByteString(4, 5, 6)
             val signature = try {
                 ks.sign(keyAlias, dataToSign)
             } catch (e: KeyLockedException) {
@@ -416,7 +416,7 @@ class SoftwareSecureAreaTest {
         assertNotNull(keyInfo)
         assertTrue(keyInfo.isPassphraseProtected)
 
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         try {
             ks.sign("testKey", dataToSign)
             fail("Should have thrown KeyLockedException")
@@ -459,7 +459,7 @@ class SoftwareSecureAreaTest {
         assertNotNull(keyInfo)
         assertEquals(Algorithm.RS256_2048, keyInfo.algorithm)
         assertTrue(keyInfo.publicKey is RsaPublicKey)
-        val dataToSign = byteArrayOf(1, 2, 3)
+        val dataToSign = ByteString(1, 2, 3)
         val signature = ks2.sign("testKey", dataToSign)
         Crypto.checkSignature(
             keyInfo.publicKey,
@@ -524,7 +524,7 @@ class SoftwareSecureAreaTest {
         assertNull(batchCreateKeyResult.openid4vciKeyAttestationJws)
         for (n in 0..9) {
             val keyInfo = batchCreateKeyResult.keyInfos[n]
-            val dataToSign = byteArrayOf(4, 5, 6)
+            val dataToSign = ByteString(4, 5, 6)
             val signature = sa.sign(keyInfo.alias, dataToSign)
             Crypto.checkSignature(
                 keyInfo.publicKey,
@@ -748,7 +748,7 @@ class SoftwareSecureAreaTest {
         assertEquals(Algorithm.ESP256, keyInfo.algorithm)
         assertTrue(keyInfo.isUserAuthenticationRequired)
         assertEquals(setOf(SoftwareUserAuthType.PASSCODE, SoftwareUserAuthType.BIOMETRIC), keyInfo.userAuthenticationTypes)
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
 
         // Try without unlocking. This should fail.
         try {
@@ -801,7 +801,7 @@ class SoftwareSecureAreaTest {
         assertTrue(keyInfo.isPassphraseProtected)
         assertTrue(keyInfo.isUserAuthenticationRequired)
         assertEquals(setOf(SoftwareUserAuthType.BIOMETRIC), keyInfo.userAuthenticationTypes)
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
 
         // Wrong passphrase, userAuthenticated = true -> fails
         try {

@@ -2,6 +2,7 @@ package org.multipaz.verification
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -174,7 +175,7 @@ class VerificationSessionTest {
             validUntil = harness.validUntil,
             extensions = emptyList()
         )
-        val certHash = Crypto.digest(Algorithm.SHA256, secondaryCert.encoded.toByteArray())
+        val certHash = Crypto.digest(Algorithm.SHA256, secondaryCert.encoded)
         secondaryIdentity = VerifierIdentity(
             key = AsymmetricKey.X509CertifiedExplicit(
                 certChain = X509CertChain(listOf(secondaryCert, secondaryRootCert)),
@@ -814,7 +815,7 @@ class VerificationSessionTest {
             tagNumber = Tagged.ENCODED_CBOR,
             taggedItem = Bstr(Cbor.encode(sessionTranscript))
         )
-        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes).toByteArray()).toBase64Url()
+        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
 
         val holderPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val holderKey = AsymmetricKey.anonymous(holderPrivateKey, Algorithm.ESP256)
@@ -845,7 +846,7 @@ class VerificationSessionTest {
             addOtherDocument(
                 OtherDocument(
                     docFormat = "dc+sd-jwt",
-                    data = ByteString(legacyAudPresentation.encodeToByteArray().zlibDeflate())
+                    data = legacyAudPresentation.encodeToByteString().zlibDeflate()
                 )
             )
         }
@@ -1495,7 +1496,7 @@ class VerificationSessionTest {
                     )
                 )
             }.toDataItem()
-        ).toByteArray().toBase64Url()
+        ).toBase64Url()
 
         fun buildMdocRequest(docType: String, namespace: String, claim: String, extraFields: String = ""): String = """
             {
@@ -1582,7 +1583,7 @@ class VerificationSessionTest {
                 put("documents", buildCborArray { add(strippedDocumentItem) })
                 put("status", 0L)
             }
-        ).toByteArray().toBase64Url()
+        ).toBase64Url()
 
         assertFailsWith<IllegalStateException> {
             OpenID4VPPresentmentRecord(

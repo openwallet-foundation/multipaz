@@ -102,13 +102,13 @@ internal object HybridKem {
             is EcPublicKeyDoubleCoordinate -> publicKey.asUncompressedPointEncoding.toByteArray()
         }
 
-    fun deserializeTraditionalPublicKey(curve: EcCurve, encoded: ByteArray): EcPublicKey {
+    fun deserializeTraditionalPublicKey(curve: EcCurve, encoded: ByteString): EcPublicKey {
         return when (curve) {
             EcCurve.X25519 -> {
                 require(encoded.size == 32) {
                     "Expected 32 bytes for X25519 public key, got ${encoded.size}"
                 }
-                EcPublicKeyOkp(EcCurve.X25519, ByteString(encoded))
+                EcPublicKeyOkp(EcCurve.X25519, encoded)
             }
             EcCurve.P256, EcCurve.P384 -> {
                 val coordSize = (curve.bitSize + 7) / 8
@@ -116,10 +116,10 @@ internal object HybridKem {
                 require(encoded.size == expectedSize && encoded[0] == 0x04.toByte()) {
                     "Expected uncompressed X9.62 point of size $expectedSize for $curve"
                 }
-                val x = encoded.copyOfRange(1, 1 + coordSize)
-                val y = encoded.copyOfRange(1 + coordSize, encoded.size)
+                val x = encoded.substring(1, 1 + coordSize)
+                val y = encoded.substring(1 + coordSize, encoded.size)
                 EcPointDecompression.checkPointOnCurve(curve, x, y)
-                EcPublicKeyDoubleCoordinate(curve, x.wrapAsByteStringUnsafe(), y.wrapAsByteStringUnsafe())
+                EcPublicKeyDoubleCoordinate(curve, x, y)
             }
             else -> throw IllegalArgumentException("Unsupported traditional curve $curve")
         }
@@ -127,15 +127,15 @@ internal object HybridKem {
 
     fun deserializePublicKey(
         algorithm: Algorithm,
-        encoded: ByteArray
+        encoded: ByteString
     ): Pair<MlKemPublicKey, EcPublicKey> {
         val spec = specFor(algorithm)
         require(encoded.size == spec.totalPublicKeySize) {
             "Expected ${spec.totalPublicKeySize} bytes for $algorithm public key, got ${encoded.size}"
         }
-        val pqBytes = encoded.copyOfRange(0, spec.pqPublicKeySize)
-        val tradBytes = encoded.copyOfRange(spec.pqPublicKeySize, encoded.size)
-        val pqKey = MlKemPublicKey(spec.pqAlgorithm, ByteString(pqBytes))
+        val pqBytes = encoded.substring(0, spec.pqPublicKeySize)
+        val tradBytes = encoded.substring(spec.pqPublicKeySize, encoded.size)
+        val pqKey = MlKemPublicKey(spec.pqAlgorithm, pqBytes)
         val tradKey = deserializeTraditionalPublicKey(spec.traditionalCurve, tradBytes)
         return pqKey to tradKey
     }
@@ -168,7 +168,7 @@ internal object HybridKem {
         }
     }
 
-    private fun isValidEcScalar(scalar: ByteArray, order: ByteArray): Boolean {
+    private fun isValidEcScalar(scalar: ByteArray, order: ByteString): Boolean {
         if (scalar.size != order.size) {
             return false
         }
@@ -295,7 +295,7 @@ internal object HybridKem {
             ekT.copyInto(input, destinationOffset = offset)
             offset += ekT.size
             labelBytes.copyInto(input, destinationOffset = offset)
-            return Crypto.digest(Algorithm.SHA3_256, input)
+            return Crypto.digestBytes(Algorithm.SHA3_256, input)
         } finally {
             input.secureZero()
         }
@@ -406,15 +406,15 @@ internal object HybridKem {
 
     suspend fun decapsulate(
         key: HybridKemPrivateKey,
-        ciphertext: ByteArray
+        ciphertext: ByteString
     ): SecureByteString {
         key.ensureNotDestroyed()
         val spec = specFor(key.algorithm)
         require(ciphertext.size == spec.totalCiphertextSize) {
             "Expected ${spec.totalCiphertextSize}-byte ciphertext for ${key.algorithm}, got ${ciphertext.size}"
         }
-        val ctPq = ciphertext.copyOfRange(0, spec.pqCiphertextSize)
-        val ctTBytes = ciphertext.copyOfRange(spec.pqCiphertextSize, ciphertext.size)
+        val ctPq = ciphertext.substring(0, spec.pqCiphertextSize)
+        val ctTBytes = ciphertext.substring(spec.pqCiphertextSize, ciphertext.size)
         val ctT = deserializeTraditionalPublicKey(spec.traditionalCurve, ctTBytes)
 
         val components = key.componentKeys
@@ -445,14 +445,16 @@ internal object HybridKem {
                     val ssTBytes = ssT.encoded
                     var ssH: ByteArray? = null
                     try {
-                        ssH = spec.labelBytes.withUnsafeByteArray { labelBytes ->
-                            c2priCombiner(
-                                ssPq = ssPqBytes,
-                                ssT = ssTBytes,
-                                ctT = ctTBytes,
-                                ekT = ekT,
-                                labelBytes = labelBytes
-                            )
+                        ssH = ctTBytes.withUnsafeByteArray { ctTArr ->
+                            spec.labelBytes.withUnsafeByteArray { labelBytes ->
+                                c2priCombiner(
+                                    ssPq = ssPqBytes,
+                                    ssT = ssTBytes,
+                                    ctT = ctTArr,
+                                    ekT = ekT,
+                                    labelBytes = labelBytes
+                                )
+                            }
                         }
                         SecureByteString(ssH)
                     } finally {

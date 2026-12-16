@@ -69,14 +69,14 @@ DK+pCMrWxNz63+qbAFu4ant+3Vvr2A0CjUSj2wjgnOg=
     fun testIsoSc17Wg10WellingtonRical() = runTest {
         // Pre-FDIS Nov 2025 Wellington WG10 test event RICAL omits mandatory 'notAfter' and 'id'.
         assertFailsWith<IllegalArgumentException> {
-            SignedRical.parse(RICAL_BASE64_ISO_SC17WG10_TEST_EVENT_WELLINGTON_NZ_NOV_2025.fromBase64())
+            SignedRical.parse(RICAL_BASE64_ISO_SC17WG10_TEST_EVENT_WELLINGTON_NZ_NOV_2025.fromBase64().toByteArray())
         }
     }
 
     @Test
     fun testIsoSc17Wg10BangkokRical() = runTest {
         val signedRical = SignedRical.parse(
-            encodedSignedRical = RICAL_BASE64_ISO_SC17WG10_TEST_EVENT_BANGKOK_TH_AUG_2026.fromBase64(),
+            encodedSignedRical = RICAL_BASE64_ISO_SC17WG10_TEST_EVENT_BANGKOK_TH_AUG_2026.fromBase64().toByteArray(),
             disableSignatureVerification = !Crypto.supportedCurves.contains(EcCurve.BRAINPOOLP256R1)
         )
 
@@ -205,7 +205,7 @@ DK+pCMrWxNz63+qbAFu4ant+3Vvr2A0CjUSj2wjgnOg=
         val origSign1 = CoseSign1.fromDataItem(Cbor.decode(ByteString(encodedNonCrit)))
         val critSign1 = Cose.coseSign1Sign(
             signingKey = providerSigner,
-            message = origSign1.payload!!.toByteArray(),
+            message = origSign1.payload!!,
             includeMessageInPayload = true,
             protectedHeaders = origSign1.protectedHeaders + mapOf(
                 CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },

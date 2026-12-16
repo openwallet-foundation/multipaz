@@ -59,7 +59,7 @@ internal class EphemeralStorageTable(
             var keyToUse = key
             if (keyToUse == null) {
                 do {
-                    keyToUse = Crypto.secureRandom.nextBytes(9).toBase64Url()
+                    keyToUse = Crypto.secureRandom.nextBytes(9).wrapAsByteStringUnsafe().toBase64Url()
                     index = storedData.binarySearch(EphemeralStorageItem(partitionId, keyToUse))
                 } while (index >= 0)
             } else {

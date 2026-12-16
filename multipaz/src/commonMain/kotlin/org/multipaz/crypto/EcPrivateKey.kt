@@ -21,6 +21,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.X509SignedBuilder.Companion.getCurveAlgorithmSeq
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.fromBase64UrlBytes
 import org.multipaz.util.toHex
 import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
@@ -282,19 +283,29 @@ sealed class EcPrivateKey(
         fun fromJwk(jwk: JsonObject): EcPrivateKey {
             return when (val kty = jwk["kty"]!!.jsonPrimitive.content) {
                 "OKP" -> {
-                    EcPrivateKeyOkp(
-                        EcCurve.fromJwkName(jwk["crv"]!!.jsonPrimitive.content),
-                        jwk["d"]!!.jsonPrimitive.content.fromBase64Url(),
-                        jwk["x"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe()
-                    )
+                    val d = jwk["d"]!!.jsonPrimitive.content.fromBase64UrlBytes()
+                    try {
+                        EcPrivateKeyOkp(
+                            EcCurve.fromJwkName(jwk["crv"]!!.jsonPrimitive.content),
+                            d,
+                            jwk["x"]!!.jsonPrimitive.content.fromBase64Url()
+                        )
+                    } finally {
+                        d.secureZero()
+                    }
                 }
                 "EC" -> {
-                    EcPrivateKeyDoubleCoordinate(
-                        EcCurve.fromJwkName(jwk["crv"]!!.jsonPrimitive.content),
-                        jwk["d"]!!.jsonPrimitive.content.fromBase64Url(),
-                        jwk["x"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe(),
-                        jwk["y"]!!.jsonPrimitive.content.fromBase64Url().wrapAsByteStringUnsafe()
-                    )
+                    val d = jwk["d"]!!.jsonPrimitive.content.fromBase64UrlBytes()
+                    try {
+                        EcPrivateKeyDoubleCoordinate(
+                            EcCurve.fromJwkName(jwk["crv"]!!.jsonPrimitive.content),
+                            d,
+                            jwk["x"]!!.jsonPrimitive.content.fromBase64Url(),
+                            jwk["y"]!!.jsonPrimitive.content.fromBase64Url()
+                        )
+                    } finally {
+                        d.secureZero()
+                    }
                 }
                 else -> throw IllegalArgumentException("Unsupported key type $kty")
             }

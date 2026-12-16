@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.testUtilSetupCryptoProvider
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -31,7 +32,7 @@ class PrivateKeyZeroingTest {
         val dReference = key.d
         assertTrue(dReference.any { it != 0.toByte() })
 
-        val message = "Hello, world!".encodeToByteArray()
+        val message = "Hello, world!".encodeToByteString()
         val signature = Crypto.sign(key, Algorithm.ES256, message)
         Crypto.checkSignature(key.publicKey, message, Algorithm.ES256, signature)
 
@@ -191,7 +192,7 @@ class PrivateKeyZeroingTest {
         key.close()
 
         // Duplicate remains usable after original is closed
-        val msg = "Hybrid duplicate sign test".encodeToByteArray()
+        val msg = "Hybrid duplicate sign test".encodeToByteString()
         val sig = Crypto.sign(dup, alg, msg)
         Crypto.checkSignature(dup.publicKey, msg, alg, sig)
         dup.close()
@@ -272,7 +273,7 @@ class PrivateKeyZeroingTest {
         assertFalse(ecDup.isDestroyed)
 
         // Duplicate must still be usable for operations
-        val message = "Test message".encodeToByteArray()
+        val message = "Test message".encodeToByteString()
         val signature = Crypto.sign(ecDup, Algorithm.ES256, message)
         Crypto.checkSignature(ecDup.publicKey, message, Algorithm.ES256, signature)
 

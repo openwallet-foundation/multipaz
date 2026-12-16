@@ -2,13 +2,15 @@ package org.multipaz.asn1
 
 import org.multipaz.crypto.X509Cert
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toHex
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -25,16 +27,16 @@ class ASN1Tests {
         enc: ASN1Encoding,
         tag: Int,
         length: Int
-    ): ByteArray {
+    ): ByteString {
         val bsb = ByteStringBuilder()
         ASN1.appendIdentifierAndLength(bsb, cls, enc, tag, length)
-        return bsb.toByteString().toByteArray()
+        return bsb.toByteString()
     }
 
     private fun decodeTagFromTLV(
-        encoded: ByteArray
+        encoded: ByteString
     ): Int {
-        val (offset, identifierOctects) = ASN1.decodeIdentifierOctets(encoded, 0)
+        val (offset, identifierOctects) = ASN1.decodeIdentifierOctets(encoded.toByteArray(), 0)
         return identifierOctects.tag
     }
 
@@ -57,25 +59,25 @@ class ASN1Tests {
 
     @Test
     fun testBoolean() {
-        assertEquals("010100".fromHexByteString(), ASN1.encode(ASN1Boolean(false)))
-        assertEquals("0101ff".fromHexByteString(), ASN1.encode(ASN1Boolean(true)))
+        assertEquals("010100".fromHex(), ASN1.encode(ASN1Boolean(false)))
+        assertEquals("0101ff".fromHex(), ASN1.encode(ASN1Boolean(true)))
 
-        assertEquals(ASN1Boolean(false), ASN1.decode("010100".fromHexByteString()))
-        assertEquals(ASN1Boolean(true), ASN1.decode("0101ff".fromHexByteString()))
+        assertEquals(ASN1Boolean(false), ASN1.decode("010100".fromHex()))
+        assertEquals(ASN1Boolean(true), ASN1.decode("0101ff".fromHex()))
 
         // X.690 8.2.2 makes any non-zero octet TRUE, and Android KeyMint emits 0x01 in the
         // `critical` flag of X.509 extensions, so decoding has to accept it. Note that equality
         // is semantic and ignores the octet, so it cannot catch the octet being dropped — the
         // re-encoding below is what pins that.
-        assertEquals(ASN1Boolean(true), ASN1.decode("010101".fromHexByteString()))
+        assertEquals(ASN1Boolean(true), ASN1.decode("010101".fromHex()))
 
         // The octet is preserved rather than normalized to 0xff, keeping decode/encode
         // byte-exact as testCertificate() requires.
-        assertEquals("010101".fromHexByteString(), ASN1.encode(ASN1.decode("010101".fromHexByteString())!!))
+        assertEquals("010101".fromHex(), ASN1.encode(ASN1.decode("010101".fromHex())!!))
 
         // Well-formedness is still enforced: the contents are exactly one octet (X.690 8.2.1).
         assertFailsWith(IllegalArgumentException::class) {
-            ASN1.decode("01020000".fromHexByteString())
+            ASN1.decode("01020000".fromHex())
         }
 
         assertEquals(
@@ -98,7 +100,7 @@ class ASN1Tests {
         // This nested form is the one that actually failed: a certificate's extensions live in a
         // CONTEXT_SPECIFIC [3] whose content ASN1.decode passes through untouched, so they are
         // only decoded when accessed, via X509Signed.getExtensionsSeq().
-        val extension = "300e0603551d0f010101040403020780".fromHexByteString()
+        val extension = "300e0603551d0f010101040403020780".fromHex()
 
         val decoded = ASN1.decode(extension) as ASN1Sequence
 
@@ -118,12 +120,12 @@ class ASN1Tests {
         assertEquals("0202ff01", ASN1.encode(ASN1Integer(-255L)).toHex())
         assertEquals("0202ff00", ASN1.encode(ASN1Integer(-256L)).toHex())
 
-        assertEquals(ASN1Integer(0L), ASN1.decode("020100".fromHexByteString()))
-        assertEquals(ASN1Integer(1L), ASN1.decode("020101".fromHexByteString()))
-        assertEquals(ASN1Integer(128L), ASN1.decode("02020080".fromHexByteString()))
-        assertEquals(ASN1Integer(-1L), ASN1.decode("0201ff".fromHexByteString()))
-        assertEquals(ASN1Integer(-255L), ASN1.decode("0202ff01".fromHexByteString()))
-        assertEquals(ASN1Integer(-256L), ASN1.decode("0202ff00".fromHexByteString()))
+        assertEquals(ASN1Integer(0L), ASN1.decode("020100".fromHex()))
+        assertEquals(ASN1Integer(1L), ASN1.decode("020101".fromHex()))
+        assertEquals(ASN1Integer(128L), ASN1.decode("02020080".fromHex()))
+        assertEquals(ASN1Integer(-1L), ASN1.decode("0201ff".fromHex()))
+        assertEquals(ASN1Integer(-255L), ASN1.decode("0202ff01".fromHex()))
+        assertEquals(ASN1Integer(-256L), ASN1.decode("0202ff00".fromHex()))
 
         assertEquals(
             """
@@ -155,12 +157,12 @@ class ASN1Tests {
         assertEquals("0a02ff01", ASN1.encode(ASN1Integer(-255L, ASN1IntegerTag.ENUMERATED.tag)).toHex())
         assertEquals("0a02ff00", ASN1.encode(ASN1Integer(-256L, ASN1IntegerTag.ENUMERATED.tag)).toHex())
 
-        assertEquals(ASN1Integer(0L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a0100".fromHexByteString()))
-        assertEquals(ASN1Integer(1L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a0101".fromHexByteString()))
-        assertEquals(ASN1Integer(128L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a020080".fromHexByteString()))
-        assertEquals(ASN1Integer(-1L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a01ff".fromHexByteString()))
-        assertEquals(ASN1Integer(-255L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a02ff01".fromHexByteString()))
-        assertEquals(ASN1Integer(-256L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a02ff00".fromHexByteString()))
+        assertEquals(ASN1Integer(0L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a0100".fromHex()))
+        assertEquals(ASN1Integer(1L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a0101".fromHex()))
+        assertEquals(ASN1Integer(128L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a020080".fromHex()))
+        assertEquals(ASN1Integer(-1L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a01ff".fromHex()))
+        assertEquals(ASN1Integer(-255L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a02ff01".fromHex()))
+        assertEquals(ASN1Integer(-256L, ASN1IntegerTag.ENUMERATED.tag), ASN1.decode("0a02ff00".fromHex()))
 
         assertEquals(
             """
@@ -185,9 +187,9 @@ class ASN1Tests {
 
     @Test
     fun testNull() {
-        assertEquals("0500".fromHexByteString(), ASN1.encode(ASN1Null()))
+        assertEquals("0500".fromHex(), ASN1.encode(ASN1Null()))
 
-        assertEquals(ASN1Null(), ASN1.decode("0500".fromHexByteString()))
+        assertEquals(ASN1Null(), ASN1.decode("0500".fromHex()))
 
         assertEquals(
             """
@@ -225,7 +227,7 @@ class ASN1Tests {
                     ASN1Integer(2),
                 )
             ),
-            ASN1.decode("3009020100020101020102".fromHexByteString())
+            ASN1.decode("3009020100020101020102".fromHex())
         )
 
         assertEquals(
@@ -266,7 +268,7 @@ class ASN1Tests {
                     ASN1Integer(2),
                 )
             ),
-            ASN1.decode("3109020100020101020102".fromHexByteString())
+            ASN1.decode("3109020100020101020102".fromHex())
         )
 
         assertEquals(
@@ -301,15 +303,15 @@ class ASN1Tests {
 
         assertEquals(
             ASN1ObjectIdentifier("1.2.840.10045.4.3.3"),
-            ASN1.decode("06082a8648ce3d040303".fromHexByteString())
+            ASN1.decode("06082a8648ce3d040303".fromHex())
         )
         assertEquals(
             ASN1ObjectIdentifier("2.5.29.14"),
-            ASN1.decode("0603551d0e".fromHexByteString())
+            ASN1.decode("0603551d0e".fromHex())
         )
         assertEquals(
             ASN1ObjectIdentifier("1.3.132.0.34"),
-            ASN1.decode("06052b81040022".fromHexByteString())
+            ASN1.decode("06052b81040022".fromHex())
         )
 
         assertEquals(
@@ -391,7 +393,10 @@ class ASN1Tests {
     @Test
     fun testStrings() {
         val pairs = mutableMapOf<ASN1Object, ByteString>(
-            ASN1String("foobar") to ByteString("0c06".fromHex() + "foobar".encodeToByteArray())
+            ASN1String("foobar") to buildByteString {
+                append("0c06".fromHex())
+                append("foobar".encodeToByteString())
+            }
         )
         // Tests for all string tags
         for (tag in ASN1StringTag.entries) {
@@ -430,11 +435,11 @@ class ASN1Tests {
     @Test
     fun testBitString() {
         val pairs = mapOf<ASN1Object, Pair<ByteString, String>>(
-            ASN1BitString(numUnusedBits = 0, value = "4401".fromHexByteString()) to
-                    Pair("0303004401".fromHexByteString(), "0100010000000001"),
+            ASN1BitString(numUnusedBits = 0, value = "4401".fromHex()) to
+                    Pair("0303004401".fromHex(), "0100010000000001"),
 
-            ASN1BitString(numUnusedBits = 2, value = "44f8".fromHexByteString()) to
-                    Pair("03030244f8".fromHexByteString(), "01000100111110")
+            ASN1BitString(numUnusedBits = 2, value = "44f8".fromHex()) to
+                    Pair("03030244f8".fromHex(), "01000100111110")
         )
         for ((obj, encodedAndTextual) in pairs) {
             assertEquals(obj, ASN1.decode(encodedAndTextual.first))
@@ -453,12 +458,12 @@ class ASN1Tests {
               BIT STRING (17 bit) 11111111000000001
             """.trimIndent(),
             ASN1.print(ASN1Sequence(listOf(
-                ASN1BitString(5, "e0".fromHexByteString()),
-                ASN1BitString(3, "c0".fromHexByteString()),
-                ASN1BitString(3, "f8".fromHexByteString()),
-                ASN1BitString(0, "ff".fromHexByteString()),
-                ASN1BitString(0, "ff00".fromHexByteString()),
-                ASN1BitString(7, "ff0080".fromHexByteString()),
+                ASN1BitString(5, "e0".fromHex()),
+                ASN1BitString(3, "c0".fromHex()),
+                ASN1BitString(3, "f8".fromHex()),
+                ASN1BitString(0, "ff".fromHex()),
+                ASN1BitString(0, "ff00".fromHex()),
+                ASN1BitString(7, "ff0080".fromHex()),
             ))).trim()
         )
 
@@ -502,8 +507,8 @@ class ASN1Tests {
     @Test
     fun testOctetString() {
         val pairs = mapOf<ASN1Object, ByteString>(
-            ASN1OctetString(value = "fffe".fromHexByteString()) to "0402fffe".fromHexByteString(),
-            ASN1OctetString(value = "".fromHexByteString()) to "0400".fromHexByteString(),
+            ASN1OctetString(value = "fffe".fromHex()) to "0402fffe".fromHex(),
+            ASN1OctetString(value = "".fromHex()) to "0400".fromHex(),
         )
         for ((obj, encoded) in pairs) {
             assertEquals(obj, ASN1.decode(encoded))
@@ -521,12 +526,12 @@ class ASN1Tests {
                   OCTET STRING (3 byte) ff 00 80 ("�.�")
             """.trimIndent(),
             ASN1.print(ASN1Sequence(listOf(
-                ASN1OctetString("e0".fromHexByteString()),
-                ASN1OctetString("c0".fromHexByteString()),
-                ASN1OctetString("f8".fromHexByteString()),
-                ASN1OctetString("ff".fromHexByteString()),
-                ASN1OctetString("ff00".fromHexByteString()),
-                ASN1OctetString("ff0080".fromHexByteString()),
+                ASN1OctetString("e0".fromHex()),
+                ASN1OctetString("c0".fromHex()),
+                ASN1OctetString("f8".fromHex()),
+                ASN1OctetString("ff".fromHex()),
+                ASN1OctetString("ff00".fromHex()),
+                ASN1OctetString("ff0080".fromHex()),
             ))).trim()
         )
     }
@@ -543,7 +548,7 @@ class ASN1Tests {
                 ASN1Integer(2),
             )
         )
-        val encoded = "300d02010002010109021011020102".fromHexByteString()
+        val encoded = "300d02010002010109021011020102".fromHex()
 
         assertEquals(obj, ASN1.decode(encoded))
         assertEquals(encoded.toHex(), ASN1.encode(obj).toHex())
@@ -745,7 +750,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
         // 18 bytes) would look like a valid ASN.1 TLV ([APPLICATION 14] of length 18) if decoded.
         // An IMPLICIT primitive [0] tag (such as keyIdentifier in AuthorityKeyIdentifier) must
         // print its raw octets rather than attempting to decode them as nested ASN.1.
-        val keyIdBytes = "4e12cf67d07c206a79c1ffa418abd3c5715270d8".fromHexByteString()
+        val keyIdBytes = "4e12cf67d07c206a79c1ffa418abd3c5715270d8".fromHex()
         val authorityKeyIdentifier = ASN1Sequence(
             listOf(
                 ASN1TaggedObject(
@@ -783,7 +788,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
             "04847fffffff",     // Top-level OCTET STRING len=Int.MAX_VALUE
         )
         for (hex in malformedInputs) {
-            val bytes = hex.fromHexByteString()
+            val bytes = hex.fromHex()
             assertFailsWith<IllegalArgumentException>("Expected ASN1.decode to reject $hex") {
                 ASN1.decode(bytes)
             }
@@ -794,7 +799,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
 
         // Certificate entry point from GHSA-4426-vj7r-m9qq
         assertFailsWith<IllegalArgumentException> {
-            X509Cert("30060484fffffffa".fromHexByteString()).subject
+            X509Cert("30060484fffffffa".fromHex()).subject
         }
     }
 
@@ -816,7 +821,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
             "1f8fffffff7f00",   // High-tag-number overflowing 31-bit signed Int
         )
         for (hex in malformedInputs) {
-            val bytes = hex.fromHexByteString()
+            val bytes = hex.fromHex()
             assertFailsWith<IllegalArgumentException>("Expected ASN1.decode to reject $hex") {
                 ASN1.decode(bytes)
             }
@@ -887,7 +892,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
             "1f80810000",                 // high-tag-number with leading 0x80
         )
         for (hex in nonMinimalInputs) {
-            val bytes = hex.fromHexByteString()
+            val bytes = hex.fromHex()
             assertFailsWith<IllegalArgumentException>("Expected ASN1.decode to reject $hex") {
                 ASN1.decode(bytes)
             }
@@ -909,7 +914,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
         )
         for (hex in malformed) {
             assertFailsWith<IllegalArgumentException>("Expected BIT STRING rejection for $hex") {
-                ASN1.decode(hex.fromHexByteString())
+                ASN1.decode(hex.fromHex())
             }
         }
 
@@ -934,15 +939,15 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
         )
         for (hex in malformed) {
             assertFailsWith<IllegalArgumentException>("Expected INTEGER rejection for $hex") {
-                ASN1.decode(hex.fromHexByteString())
+                ASN1.decode(hex.fromHex())
             }
         }
 
         // Minimal two's-complement boundary encodings still succeed.
-        assertEquals(ASN1Integer(0L), ASN1.decode("020100".fromHexByteString()))
-        assertEquals(ASN1Integer(128L), ASN1.decode("02020080".fromHexByteString()))
-        assertEquals(ASN1Integer(-1L), ASN1.decode("0201ff".fromHexByteString()))
-        assertEquals(ASN1Integer(-129L), ASN1.decode("0202ff7f".fromHexByteString()))
+        assertEquals(ASN1Integer(0L), ASN1.decode("020100".fromHex()))
+        assertEquals(ASN1Integer(128L), ASN1.decode("02020080".fromHex()))
+        assertEquals(ASN1Integer(-1L), ASN1.decode("0201ff".fromHex()))
+        assertEquals(ASN1Integer(-129L), ASN1.decode("0202ff7f".fromHex()))
     }
 
     @Test
@@ -995,13 +1000,22 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
         )
         for (contentHex in invalidOidContents) {
             assertFailsWith<IllegalArgumentException>("ASN1ObjectIdentifier.parse should reject $contentHex") {
-                ASN1ObjectIdentifier.parse(contentHex.fromHexByteString())
+                ASN1ObjectIdentifier.parse(contentHex.fromHex())
             }
             val contentBytes = contentHex.fromHex()
-            val tlv = encodeTLV(ASN1TagClass.UNIVERSAL, ASN1Encoding.PRIMITIVE, ASN1ObjectIdentifier.TAG_NUMBER, contentBytes.size) +
-                contentBytes
+            val tlv = buildByteString {
+                append(
+                    encodeTLV(
+                        ASN1TagClass.UNIVERSAL,
+                        ASN1Encoding.PRIMITIVE,
+                        ASN1ObjectIdentifier.TAG_NUMBER,
+                        contentBytes.size
+                    )
+                )
+                append(contentBytes)
+            }
             assertFailsWith<IllegalArgumentException>("ASN1.decode should reject OID content $contentHex") {
-                ASN1.decode(ByteString(tlv))
+                ASN1.decode(tlv)
             }
         }
 

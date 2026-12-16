@@ -24,7 +24,7 @@ class Jpeg2000Test {
             "352e34ff90000a00000000004c0001ff93df80881769662d5c26ed9824684c07" +
             "bb4e16a176df80a011f186279e38ef018637ebc31972f7d5f4a921b7df808012" +
             "5c074b597d96665366bcef74c36b6effd9"
-        ).fromHex()
+        ).fromHex().toByteArray()
 
         // Same 4x4 lossless sRGB image encoded as a raw J2K codestream
         private val RGB_J2K = (
@@ -34,7 +34,7 @@ class Jpeg2000Test {
             "2076657273696f6e20322e352e34ff90000a00000000004c0001ff93df808817" +
             "69662d5c26ed9824684c07bb4e16a176df80a011f186279e38ef018637ebc31" +
             "972f7d5f4a921b7df8080125c074b597d96665366bcef74c36b6effd9"
-        ).fromHex()
+        ).fromHex().toByteArray()
 
         private fun withPatchedJ2kDimensions(width: Int, height: Int): ByteArray {
             val patched = RGB_J2K.copyOf()
@@ -61,7 +61,7 @@ class Jpeg2000Test {
             "0101ff52000c00000001000004040001ff5c00044040ff640025000143726561" +
             "746564206279204f70656e4a5045472076657273696f6e20322e352e34ff9000" +
             "0a00000000001d0001ff93df8060120f849642e1ba6df1cfbd07ffd9"
-        ).fromHex()
+        ).fromHex().toByteArray()
     }
 
     @Test

@@ -13,6 +13,8 @@ import react.dom.html.ReactHTML.option
 import react.useState
 import web.cssom.*
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.util.toBase64
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
@@ -289,7 +291,7 @@ val ConverterComponent = FC {
                         try {
                             val cleanInput = rawInput.trim()
                             val inputBytes = when (inputFormat) {
-                                "utf8" -> cleanInput.encodeToByteArray()
+                                "utf8" -> cleanInput.encodeToByteString()
                                 "base64" -> cleanInput.fromBase64()
                                 "base64url" -> cleanInput.fromBase64Url()
                                 else -> {

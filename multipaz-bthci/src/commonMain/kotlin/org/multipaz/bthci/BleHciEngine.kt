@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Crypto
 import org.multipaz.mdoc.transport.BleL2capChannel
 import org.multipaz.util.Logger
@@ -178,14 +179,14 @@ internal fun nextNonZeroL2capIdentifier(counter: HciAtomicInt): Int {
     }
 }
 
-internal fun UUID.toLittleEndianBytes(): ByteArray = toByteArray().reversedArray()
+internal fun UUID.toLittleEndianBytes(): ByteArray = toByteString().toByteArray().reversedArray()
 
 internal fun uuidFromLittleEndianBytes(bytes: ByteArray, offset: Int = 0): UUID {
     val be = ByteArray(16)
     for (i in 0 until 16) {
         be[i] = bytes[offset + 15 - i]
     }
-    return UUID.fromByteArray(be)
+    return UUID.fromByteString(ByteString(be))
 }
 
 /**

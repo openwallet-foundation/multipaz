@@ -33,7 +33,6 @@ import org.multipaz.nfc.NfcCommandFailedException
 import org.multipaz.nfc.NfcIsoTag
 import org.multipaz.nfc.ServiceParameterRecord
 import org.multipaz.nfc.ServiceSelectRecord
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.nfc.TnepStatusRecord
 import org.multipaz.util.Logger
@@ -194,7 +193,7 @@ suspend fun mdocReaderNfcHandover(
         }
         if (selectApplicationResponse != null) {
             Logger.i(TAG, "Successfully selected NFC CCE AID")
-            Logger.d(TAG, "payload: ${selectApplicationResponse.payload.toByteArray().toHex()}")
+            Logger.d(TAG, "payload: ${selectApplicationResponse.payload.toHex()}")
             val payload = Cbor.decode(selectApplicationResponse.payload)
             val apduCommandMaxSizeLong = payload[0].asNumber
             require(apduCommandMaxSizeLong in 1L..CommandApdu.MAX_COMMAND_DATA_FIELD_LENGTH.toLong()) {
@@ -254,7 +253,7 @@ suspend fun mdocReaderNfcHandover(
 
     val initialNdefMessage = tag.ndefReadMessage(maxLe = mle)
     if (Logger.isDebugEnabled) {
-        Logger.dHex(TAG, "Initial NDEF message", initialNdefMessage.encode())
+        Logger.dHex(TAG, "Initial NDEF message", initialNdefMessage.encode().wrapAsByteStringUnsafe())
     }
 
     // First see if we should use negotiated handover by looking for the Handover Service parameter record...
@@ -404,9 +403,7 @@ private suspend fun mdocReaderNfcCceHandover(
         commandDataFieldMaxLength = tag.effectiveCommandDataFieldMaxLength(apduCommandMaxSize.toLong()),
         responseDataFieldMaxLength = tag.effectiveResponseDataFieldMaxLength(apduResponseMaxSize.toLong()),
     )
-    encodedCceHandoverSelect.withUnsafeByteArray {
-        Logger.dCbor(TAG, "CCE Handover Select", it)
-    }
+    Logger.dCbor(TAG, "CCE Handover Select", encodedCceHandoverSelect)
 
     Logger.i(TAG, "Handover complete")
 

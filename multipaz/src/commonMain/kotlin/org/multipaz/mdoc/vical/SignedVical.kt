@@ -24,7 +24,6 @@ import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 
@@ -110,21 +109,19 @@ data class SignedVical(
                 }
             }
         )
-        val signature = encodedVical.withUnsafeByteArray { msg ->
-            Cose.coseSign1Sign(
-                signingKey = signingKey,
-                message = msg,
-                includeMessageInPayload = true,
-                protectedHeaders = mapOf(
-                    CoseNumberLabel(Cose.COSE_LABEL_ALG) to
-                        signingKey.algorithm.coseAlgorithmIdentifier!!.toDataItem()
-                ),
-                unprotectedHeaders = mapOf(
-                    CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to
-                        vicalProviderCertificateChain.toDataItem()
-                )
+        val signature = Cose.coseSign1Sign(
+            signingKey = signingKey,
+            message = encodedVical,
+            includeMessageInPayload = true,
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to
+                    signingKey.algorithm.coseAlgorithmIdentifier!!.toDataItem()
+            ),
+            unprotectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to
+                    vicalProviderCertificateChain.toDataItem()
             )
-        }
+        )
         return Cbor.encode(signature.toDataItem()).toByteArray()
     }
 

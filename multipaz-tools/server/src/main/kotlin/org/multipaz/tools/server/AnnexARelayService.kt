@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.crypto.Crypto
@@ -198,9 +199,9 @@ class AnnexARelayService(
 
         var sessionId: String
         do {
-            sessionId = random.nextBytes(SESSION_ID_BYTES).toBase64Url()
+            sessionId = ByteString(random.nextBytes(SESSION_ID_BYTES)).toBase64Url()
         } while (sessions.containsKey(sessionId))
-        val browserToken = random.nextBytes(BROWSER_TOKEN_BYTES).toBase64Url()
+        val browserToken = ByteString(random.nextBytes(BROWSER_TOKEN_BYTES)).toBase64Url()
 
         val session = RelaySession(
             sessionId = sessionId,
@@ -333,7 +334,7 @@ class AnnexARelayService(
 
         val msg = AnnexAWalletMessageResponse(
             step = step,
-            payloadBase64Url = walletPayload.toBase64Url(),
+            payloadBase64Url = ByteString(walletPayload).toBase64Url(),
         )
         val msgBytes = msg.payloadBase64Url.length
 
@@ -512,7 +513,7 @@ class AnnexARelayService(
     fun decodeReplyPayload(payloadBase64Url: String): ByteArray {
         val clean = payloadBase64Url.trim()
         require(clean.isNotEmpty()) { "payloadBase64Url must not be empty" }
-        return clean.fromBase64Url()
+        return clean.fromBase64Url().toByteArray()
     }
 
     /**

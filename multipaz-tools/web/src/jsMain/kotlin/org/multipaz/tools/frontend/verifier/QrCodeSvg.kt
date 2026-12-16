@@ -3,6 +3,7 @@
 package org.multipaz.tools.frontend.verifier
 
 import emotion.react.css
+import kotlinx.io.bytestring.encodeToByteString
 import react.FC
 import react.Props
 import react.dom.html.ReactHTML.div
@@ -51,7 +52,7 @@ val QrCodeSvg: FC<QrCodeSvgProps> = FC { props ->
         }
     } else {
         img {
-            src = "data:image/svg+xml;base64,${svgMarkup.encodeToByteArray().toBase64()}"
+            src = "data:image/svg+xml;base64,${svgMarkup.encodeToByteString().toBase64()}"
             alt = "ISO 18013-7 Annex A QR Code"
             css {
                 width = size.px

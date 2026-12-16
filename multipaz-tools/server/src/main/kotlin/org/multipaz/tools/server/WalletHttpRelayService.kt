@@ -155,7 +155,7 @@ class WalletHttpRelayService(
                         it.all(SsrfSafeHttpFetcher::isSingleLineAscii)
                 }
             val responseBodyBase64 = if (rawResponse.status !in 300..399 && rawResponse.body.isNotEmpty()) {
-                rawResponse.body.toByteArray().toBase64()
+                rawResponse.body.toBase64()
             } else {
                 null
             }

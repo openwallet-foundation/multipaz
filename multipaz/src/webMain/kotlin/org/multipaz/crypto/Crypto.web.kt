@@ -14,8 +14,10 @@ import js.typedarrays.toUint8Array
 import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
-import org.multipaz.util.fromBase64Url
+import kotlinx.io.bytestring.isEmpty
+import org.multipaz.util.fromBase64UrlBytes
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 import org.multipaz.util.toBufferSource
 import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
@@ -138,8 +140,8 @@ private fun EcPublicKey.toJsonWebKey(keyOp: String): JsonWebKey {
             return unsafeJso<JsonWebKey> {
                 crv = curve.jwkName
                 kty = "EC"
-                x = this@toJsonWebKey.x.withUnsafeByteArray { it.toBase64Url() }
-                y = this@toJsonWebKey.y.withUnsafeByteArray { it.toBase64Url() }
+                x = this@toJsonWebKey.x.toBase64Url()
+                y = this@toJsonWebKey.y.toBase64Url()
                 ext = true
                 key_ops = jsArrayOf(keyOp.toJsString())
             }
@@ -148,7 +150,7 @@ private fun EcPublicKey.toJsonWebKey(keyOp: String): JsonWebKey {
             return unsafeJso<JsonWebKey> {
                 crv = curve.jwkName
                 kty = "OKP"
-                x = this@toJsonWebKey.x.withUnsafeByteArray { it.toBase64Url() }
+                x = this@toJsonWebKey.x.toBase64Url()
                 ext = true
                 key_ops = jsArrayOf(keyOp.toJsString())
             }
@@ -161,10 +163,10 @@ private fun EcPrivateKey.toJsonWebKey(keyOp: String): JsonWebKey {
         is EcPrivateKeyDoubleCoordinate -> {
             return unsafeJso<JsonWebKey> {
                 crv = curve.jwkName
-                d = this@toJsonWebKey.d.toBase64Url()
+                d = this@toJsonWebKey.d.toBase64UrlBytes()
                 kty = "EC"
-                x = this@toJsonWebKey.x.withUnsafeByteArray { it.toBase64Url() }
-                y = this@toJsonWebKey.y.withUnsafeByteArray { it.toBase64Url() }
+                x = this@toJsonWebKey.x.toBase64Url()
+                y = this@toJsonWebKey.y.toBase64Url()
                 ext = true
                 key_ops = jsArrayOf(keyOp.toJsString())
             }
@@ -172,9 +174,9 @@ private fun EcPrivateKey.toJsonWebKey(keyOp: String): JsonWebKey {
         is EcPrivateKeyOkp -> {
             return unsafeJso<JsonWebKey> {
                 crv = curve.jwkName
-                d = this@toJsonWebKey.d.toBase64Url()
+                d = this@toJsonWebKey.d.toBase64UrlBytes()
                 kty = "OKP"
-                x = this@toJsonWebKey.x.withUnsafeByteArray { it.toBase64Url() }
+                x = this@toJsonWebKey.x.toBase64Url()
                 ext = true
                 key_ops = jsArrayOf(keyOp.toJsString())
             }
@@ -255,7 +257,7 @@ actual object Crypto {
     actual val secureRandom: Random = WebSecureRandom()
 
     @OptIn(ExperimentalWasmJsInterop::class)
-    actual suspend fun digest(
+    internal actual suspend fun digestBytes(
         algorithm: Algorithm,
         message: ByteArray
     ): ByteArray {
@@ -281,7 +283,12 @@ actual object Crypto {
         }
     }
 
-    actual suspend fun mac(
+    actual suspend fun digest(
+        algorithm: Algorithm,
+        message: ByteString
+    ): ByteString = cryptoDigest(algorithm, message)
+
+    internal actual suspend fun macBytes(
         algorithm: Algorithm,
         key: SecretKey,
         message: ByteArray
@@ -315,7 +322,13 @@ actual object Crypto {
         return signature.toByteArray()
     }
 
-    actual suspend fun encrypt(
+    actual suspend fun mac(
+        algorithm: Algorithm,
+        key: SecretKey,
+        message: ByteString
+    ): ByteString = cryptoMac(algorithm, key, message)
+
+    internal actual suspend fun encryptBytes(
         algorithm: Algorithm,
         key: SecretKey,
         nonce: ByteArray,
@@ -369,8 +382,16 @@ actual object Crypto {
         ).toByteArray()
     }
 
+    actual suspend fun encrypt(
+        algorithm: Algorithm,
+        key: SecretKey,
+        nonce: ByteString,
+        messagePlaintext: ByteString,
+        aad: ByteString?
+    ): ByteString = cryptoEncrypt(algorithm, key, nonce, messagePlaintext, aad)
+
     @OptIn(ExperimentalWasmJsInterop::class)
-    actual suspend fun decrypt(
+    internal actual suspend fun decryptBytes(
         algorithm: Algorithm,
         key: SecretKey,
         nonce: ByteArray,
@@ -431,10 +452,18 @@ actual object Crypto {
         }
     }
 
+    actual suspend fun decrypt(
+        algorithm: Algorithm,
+        key: SecretKey,
+        nonce: ByteString,
+        messageCiphertext: ByteString,
+        aad: ByteString?
+    ): ByteString = cryptoDecrypt(algorithm, key, nonce, messageCiphertext, aad)
+
     @OptIn(ExperimentalWasmJsInterop::class)
     actual suspend fun checkSignature(
         publicKey: EcPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: EcSignature
     ) {
@@ -468,15 +497,17 @@ actual object Crypto {
                         )
                     }
                 val verified = signature.toCoseEncoded().withUnsafeByteArray { sigArr ->
-                    crypto.subtle.verify(
-                        algorithm = unsafeJso<EcdsaParams> {
-                            name = "ECDSA"
-                            hash = hashAlgorithmName.toJsString()
-                        },
-                        key = importedKey,
-                        signature = sigArr.toBufferSource(),
-                        data = message.toBufferSource(),
-                    )
+                    message.withUnsafeByteArray { msgArr ->
+                        crypto.subtle.verify(
+                            algorithm = unsafeJso<EcdsaParams> {
+                                name = "ECDSA"
+                                hash = hashAlgorithmName.toJsString()
+                            },
+                            key = importedKey,
+                            signature = sigArr.toBufferSource(),
+                            data = msgArr.toBufferSource(),
+                        )
+                    }
                 }
                 if (!verified) {
                     throw SignatureVerificationException("Signature verification failed")
@@ -493,12 +524,14 @@ actual object Crypto {
                     keyUsages = jsArrayOf(KeyUsage.verify)
                 )
                 val verified = signature.toCoseEncoded().withUnsafeByteArray { sigArr ->
-                    crypto.subtle.verify(
-                        algorithm = publicKey.curve.jwkName,
-                        key = importedKey,
-                        signature = sigArr.toBufferSource(),
-                        data = message.toBufferSource(),
-                    )
+                    message.withUnsafeByteArray { msgArr ->
+                        crypto.subtle.verify(
+                            algorithm = publicKey.curve.jwkName,
+                            key = importedKey,
+                            signature = sigArr.toBufferSource(),
+                            data = msgArr.toBufferSource(),
+                        )
+                    }
                 }
                 if (!verified) {
                     throw SignatureVerificationException("Signature verification failed")
@@ -513,7 +546,7 @@ actual object Crypto {
     @OptIn(ExperimentalWasmJsInterop::class)
     actual suspend fun checkSignature(
         publicKey: RsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: RsaSignature
     ) {
@@ -526,16 +559,18 @@ actual object Crypto {
             "PS512" -> Triple("RSA-PSS", "SHA-512", 64)
             else -> throw IllegalArgumentException("Unsupported RSA algorithm $algorithm")
         }
-        val importedKey = crypto.subtle.importKey(
-            format = KeyFormat.Companion.spki,
-            keyData = publicKey.toSubjectPublicKeyInfo().toBufferSource(),
-            algorithm = unsafeJso<RsaHashedImportParams> {
-                this.name = name
-                hash = hashName.toJsString()
-            },
-            extractable = false,
-            keyUsages = jsArrayOf(KeyUsage.verify)
-        )
+        val importedKey = publicKey.toSubjectPublicKeyInfo().withUnsafeByteArray { spkiArr ->
+            crypto.subtle.importKey(
+                format = KeyFormat.Companion.spki,
+                keyData = spkiArr.toBufferSource(),
+                algorithm = unsafeJso<RsaHashedImportParams> {
+                    this.name = name
+                    hash = hashName.toJsString()
+                },
+                extractable = false,
+                keyUsages = jsArrayOf(KeyUsage.verify)
+            )
+        }
         val verificationAlgorithm: web.crypto.Algorithm = if (name == "RSA-PSS") {
             unsafeJso<RsaPssParams> {
                 this.name = name
@@ -547,12 +582,14 @@ actual object Crypto {
             }
         }
         val verified = signature.signature.withUnsafeByteArray { sigArr ->
-            crypto.subtle.verify(
-                algorithm = verificationAlgorithm,
-                key = importedKey,
-                signature = sigArr.toBufferSource(),
-                data = message.toBufferSource(),
-            )
+            message.withUnsafeByteArray { msgArr ->
+                crypto.subtle.verify(
+                    algorithm = verificationAlgorithm,
+                    key = importedKey,
+                    signature = sigArr.toBufferSource(),
+                    data = msgArr.toBufferSource(),
+                )
+            }
         }
         if (!verified) {
             throw SignatureVerificationException("Signature verification failed")
@@ -562,20 +599,20 @@ actual object Crypto {
     @OptIn(ExperimentalWasmJsInterop::class)
     actual suspend fun checkSignature(
         publicKey: MlDsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: MlDsaSignature
     ) {
-        checkSignature(publicKey, message, algorithm, signature, byteArrayOf())
+        checkSignature(publicKey, message, algorithm, signature, ByteString())
     }
 
     @OptIn(ExperimentalWasmJsInterop::class)
     actual suspend fun checkSignature(
         publicKey: MlDsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: MlDsaSignature,
-        context: ByteArray
+        context: ByteString
     ) {
         require(algorithm == publicKey.algorithm) {
             "Signature algorithm $algorithm doesn't match key algorithm ${publicKey.algorithm}"
@@ -590,37 +627,45 @@ actual object Crypto {
             else -> throw IllegalArgumentException("Unsupported ML-DSA algorithm ${publicKey.algorithm}")
         }
         val importedKey = try {
-            crypto.subtle.importKey(
-                format = KeyFormat.Companion.spki,
-                keyData = publicKey.toSubjectPublicKeyInfo().toBufferSource(),
-                algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
-                extractable = false,
-                keyUsages = jsArrayOf(KeyUsage.verify)
-            )
+            publicKey.toSubjectPublicKeyInfo().withUnsafeByteArray { spkiArr ->
+                crypto.subtle.importKey(
+                    format = KeyFormat.Companion.spki,
+                    keyData = spkiArr.toBufferSource(),
+                    algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+                    extractable = false,
+                    keyUsages = jsArrayOf(KeyUsage.verify)
+                )
+            }
         } catch (_: Throwable) {
-            crypto.subtle.importKey(
-                format = KeyFormat.Companion.raw,
-                keyData = publicKey.encoded.toByteArray().toBufferSource(),
-                algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
-                extractable = false,
-                keyUsages = jsArrayOf(KeyUsage.verify)
-            )
-        }
-        val verifyAlgorithm: web.crypto.Algorithm = if (context.isEmpty()) {
-            unsafeJso<web.crypto.Algorithm> { this.name = algName }
-        } else {
-            unsafeJso<ContextParams> {
-                this.name = algName
-                this.context = context.toBufferSource()
+            publicKey.encoded.withUnsafeByteArray { rawArr ->
+                crypto.subtle.importKey(
+                    format = KeyFormat.Companion.raw,
+                    keyData = rawArr.toBufferSource(),
+                    algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+                    extractable = false,
+                    keyUsages = jsArrayOf(KeyUsage.verify)
+                )
             }
         }
         val verified = signature.signature.withUnsafeByteArray { sigArr ->
-            crypto.subtle.verify(
-                algorithm = verifyAlgorithm,
-                key = importedKey,
-                signature = sigArr.toBufferSource(),
-                data = message.toBufferSource()
-            )
+            message.withUnsafeByteArray { msgArr ->
+                context.withUnsafeByteArray { ctxArr ->
+                    val verifyAlgorithm: web.crypto.Algorithm = if (context.isEmpty()) {
+                        unsafeJso<web.crypto.Algorithm> { this.name = algName }
+                    } else {
+                        unsafeJso<ContextParams> {
+                            this.name = algName
+                            this.context = ctxArr.toBufferSource()
+                        }
+                    }
+                    crypto.subtle.verify(
+                        algorithm = verifyAlgorithm,
+                        key = importedKey,
+                        signature = sigArr.toBufferSource(),
+                        data = msgArr.toBufferSource()
+                    )
+                }
+            }
         }
         if (!verified) {
             throw SignatureVerificationException("ML-DSA signature verification failed")
@@ -629,7 +674,7 @@ actual object Crypto {
 
     actual suspend fun checkSignature(
         publicKey: HybridPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: HybridSignature
     ) {
@@ -668,7 +713,7 @@ actual object Crypto {
                 )
                 return EcPrivateKeyDoubleCoordinate(
                     curve = curve,
-                    d = privateKeyJwk.d!!.fromBase64Url(),
+                    d = privateKeyJwk.d!!.fromBase64UrlBytes(),
                     x = publicKey.x,
                     y = publicKey.y
                 )
@@ -690,7 +735,7 @@ actual object Crypto {
                 )
                 return EcPrivateKeyOkp(
                     curve = curve,
-                    d = privateKeyJwk.d!!.fromBase64Url(),
+                    d = privateKeyJwk.d!!.fromBase64UrlBytes(),
                     x = x.wrapAsByteStringUnsafe(),
                 )
             }
@@ -711,7 +756,7 @@ actual object Crypto {
                 )
                 return EcPrivateKeyOkp(
                     curve = curve,
-                    d = privateKeyJwk.d!!.fromBase64Url(),
+                    d = privateKeyJwk.d!!.fromBase64UrlBytes(),
                     x = x.wrapAsByteStringUnsafe(),
                 )
             }
@@ -738,7 +783,7 @@ actual object Crypto {
             format = KeyFormat.Companion.spki,
             key = key.publicKey
         ).toByteArray()
-        val pubKey = RsaPublicKey.fromSubjectPublicKeyInfo(spkiBytes)
+        val pubKey = RsaPublicKey.fromSubjectPublicKeyInfo(spkiBytes.wrapAsByteStringUnsafe())
         return RsaPrivateKey.fromPrivateKeyInfo(pkcs8Bytes, pubKey)
     }
 
@@ -762,7 +807,7 @@ actual object Crypto {
                 format = KeyFormat.Companion.spki,
                 key = key.publicKey
             ).toByteArray()
-            MlDsaPublicKey.fromSubjectPublicKeyInfo(spkiBytes)
+            MlDsaPublicKey.fromSubjectPublicKeyInfo(spkiBytes.wrapAsByteStringUnsafe())
         } catch (_: Throwable) {
             val rawBytes = crypto.subtle.exportKey(
                 format = KeyFormat.Companion.raw,
@@ -844,7 +889,7 @@ actual object Crypto {
                 format = KeyFormat.Companion.spki,
                 key = key.publicKey
             ).toByteArray()
-            MlKemPublicKey.fromSubjectPublicKeyInfo(spkiBytes)
+            MlKemPublicKey.fromSubjectPublicKeyInfo(spkiBytes.wrapAsByteStringUnsafe())
         } catch (_: Throwable) {
             val rawBytes = crypto.subtle.exportKey(
                 format = KeyFormat.Companion.raw,
@@ -871,7 +916,7 @@ actual object Crypto {
     actual suspend fun sign(
         key: EcPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): EcSignature {
         if (key.curve == EcCurve.X25519 || key.curve == EcCurve.X448) {
             throw IllegalStateException("Key with curve ${key.curve} does not support signing")
@@ -901,14 +946,16 @@ actual object Crypto {
                     extractable = false,
                     keyUsages = jsArrayOf(KeyUsage.sign)
                 )
-                crypto.subtle.sign(
-                    algorithm = unsafeJso<EcdsaParams> {
-                        name = "ECDSA"
-                        hash = hashAlgorithmName.toJsString()
-                    },
-                    key = importedKey,
-                    data = message.toBufferSource(),
-                ).toByteArray()
+                message.withUnsafeByteArray { msgArr ->
+                    crypto.subtle.sign(
+                        algorithm = unsafeJso<EcdsaParams> {
+                            name = "ECDSA"
+                            hash = hashAlgorithmName.toJsString()
+                        },
+                        key = importedKey,
+                        data = msgArr.toBufferSource(),
+                    ).toByteArray()
+                }
             }
             EcCurve.ED448,
             EcCurve.ED25519 -> {
@@ -919,11 +966,13 @@ actual object Crypto {
                     extractable = false,
                     keyUsages = jsArrayOf(KeyUsage.sign)
                 )
-                crypto.subtle.sign(
-                    algorithm = key.curve.jwkName,
-                    key = importedKey,
-                    data = message.toBufferSource(),
-                ).toByteArray()
+                message.withUnsafeByteArray { msgArr ->
+                    crypto.subtle.sign(
+                        algorithm = key.curve.jwkName,
+                        key = importedKey,
+                        data = msgArr.toBufferSource(),
+                    ).toByteArray()
+                }
             }
             EcCurve.X25519,
             EcCurve.X448 -> {
@@ -941,7 +990,7 @@ actual object Crypto {
     actual suspend fun sign(
         key: RsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): RsaSignature {
         val (name, hashName, saltLength) = when (signatureAlgorithm.joseAlgorithmIdentifier) {
             "RS256" -> Triple("RSASSA-PKCS1-v1_5", "SHA-256", 0)
@@ -973,11 +1022,13 @@ actual object Crypto {
             }
         }
         return RsaSignature(
-            crypto.subtle.sign(
-                algorithm = signingAlgorithm,
-                key = importedKey,
-                data = message.toBufferSource()
-            ).toByteArray().wrapAsByteStringUnsafe()
+            message.withUnsafeByteArray { msgArr ->
+                crypto.subtle.sign(
+                    algorithm = signingAlgorithm,
+                    key = importedKey,
+                    data = msgArr.toBufferSource()
+                ).toByteArray().wrapAsByteStringUnsafe()
+            }
         )
     }
 
@@ -985,17 +1036,17 @@ actual object Crypto {
     actual suspend fun sign(
         key: MlDsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): MlDsaSignature {
-        return sign(key, signatureAlgorithm, message, byteArrayOf())
+        return sign(key, signatureAlgorithm, message, ByteString())
     }
 
     @OptIn(ExperimentalWasmJsInterop::class)
     actual suspend fun sign(
         key: MlDsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray,
-        context: ByteArray
+        message: ByteString,
+        context: ByteString
     ): MlDsaSignature {
         require(signatureAlgorithm == key.algorithm) {
             "Signature algorithm $signatureAlgorithm doesn't match key algorithm ${key.algorithm}"
@@ -1036,26 +1087,30 @@ actual object Crypto {
                 )
             }
         }
-        val signAlgorithm: web.crypto.Algorithm = if (context.isEmpty()) {
-            unsafeJso<web.crypto.Algorithm> { this.name = algName }
-        } else {
-            unsafeJso<ContextParams> {
-                this.name = algName
-                this.context = context.toBufferSource()
+        val sig = message.withUnsafeByteArray { msgArr ->
+            context.withUnsafeByteArray { ctxArr ->
+                val signAlgorithm: web.crypto.Algorithm = if (context.isEmpty()) {
+                    unsafeJso<web.crypto.Algorithm> { this.name = algName }
+                } else {
+                    unsafeJso<ContextParams> {
+                        this.name = algName
+                        this.context = ctxArr.toBufferSource()
+                    }
+                }
+                crypto.subtle.sign(
+                    algorithm = signAlgorithm,
+                    key = importedKey,
+                    data = msgArr.toBufferSource()
+                ).toByteArray()
             }
         }
-        val sig = crypto.subtle.sign(
-            algorithm = signAlgorithm,
-            key = importedKey,
-            data = message.toBufferSource()
-        ).toByteArray()
         return MlDsaSignature(sig.wrapAsByteStringUnsafe())
     }
 
     actual suspend fun sign(
         key: HybridPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): HybridSignature {
         return HybridSigning.sign(key, signatureAlgorithm, message)
     }
@@ -1072,40 +1127,48 @@ actual object Crypto {
         }
         val encUsage = "encapsulateBits".toJsString().unsafeCast<KeyUsage>()
         val importedKey = try {
-            crypto.subtle.importKey(
-                format = KeyFormat.Companion.spki,
-                keyData = recipientPublicKey.toSubjectPublicKeyInfo().toBufferSource(),
-                algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
-                extractable = false,
-                keyUsages = jsArrayOf(encUsage)
-            )
-        } catch (_: Throwable) {
-            try {
+            recipientPublicKey.toSubjectPublicKeyInfo().withUnsafeByteArray { spkiArr ->
                 crypto.subtle.importKey(
-                    format = KeyFormat.Companion.raw,
-                    keyData = recipientPublicKey.encoded.toByteArray().toBufferSource(),
+                    format = KeyFormat.Companion.spki,
+                    keyData = spkiArr.toBufferSource(),
                     algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
                     extractable = false,
                     keyUsages = jsArrayOf(encUsage)
                 )
+            }
+        } catch (_: Throwable) {
+            try {
+                recipientPublicKey.encoded.withUnsafeByteArray { rawArr ->
+                    crypto.subtle.importKey(
+                        format = KeyFormat.Companion.raw,
+                        keyData = rawArr.toBufferSource(),
+                        algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+                        extractable = false,
+                        keyUsages = jsArrayOf(encUsage)
+                    )
+                }
             } catch (_: Throwable) {
                 val encKeyUsage = "encapsulateKey".toJsString().unsafeCast<KeyUsage>()
                 try {
-                    crypto.subtle.importKey(
-                        format = KeyFormat.Companion.spki,
-                        keyData = recipientPublicKey.toSubjectPublicKeyInfo().toBufferSource(),
-                        algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
-                        extractable = false,
-                        keyUsages = jsArrayOf(encKeyUsage)
-                    )
+                    recipientPublicKey.toSubjectPublicKeyInfo().withUnsafeByteArray { spkiArr ->
+                        crypto.subtle.importKey(
+                            format = KeyFormat.Companion.spki,
+                            keyData = spkiArr.toBufferSource(),
+                            algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+                            extractable = false,
+                            keyUsages = jsArrayOf(encKeyUsage)
+                        )
+                    }
                 } catch (_: Throwable) {
-                    crypto.subtle.importKey(
-                        format = KeyFormat.Companion.raw,
-                        keyData = recipientPublicKey.encoded.toByteArray().toBufferSource(),
-                        algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
-                        extractable = false,
-                        keyUsages = jsArrayOf(encKeyUsage)
-                    )
+                    recipientPublicKey.encoded.withUnsafeByteArray { rawArr ->
+                        crypto.subtle.importKey(
+                            format = KeyFormat.Companion.raw,
+                            keyData = rawArr.toBufferSource(),
+                            algorithm = unsafeJso<web.crypto.Algorithm> { this.name = algName },
+                            extractable = false,
+                            keyUsages = jsArrayOf(encKeyUsage)
+                        )
+                    }
                 }
             }
         }
@@ -1123,7 +1186,7 @@ actual object Crypto {
     @OptIn(ExperimentalWasmJsInterop::class)
     actual suspend fun kemDecapsulate(
         key: MlKemPrivateKey,
-        ciphertext: ByteArray
+        ciphertext: ByteString
     ): SecureByteString {
         val algName = when (key.algorithm) {
             Algorithm.ML_KEM_512 -> "ML-KEM-512"
@@ -1171,7 +1234,9 @@ actual object Crypto {
             }
         }
         val alg = unsafeJso<web.crypto.Algorithm> { this.name = algName }
-        val sharedKeyBuf = subtleDecapsulateBitsAsync(crypto.subtle, alg, importedKey, ciphertext.toBufferSource()).await()
+        val sharedKeyBuf = ciphertext.withUnsafeByteArray { ctArr ->
+            subtleDecapsulateBitsAsync(crypto.subtle, alg, importedKey, ctArr.toBufferSource()).await()
+        }
         val sharedKeyBytes = sharedKeyBuf.toByteArray()
         val sharedSecret = SecureByteString(sharedKeyBytes)
         sharedKeyBytes.secureZero()
@@ -1189,7 +1254,7 @@ actual object Crypto {
 
     actual suspend fun kemDecapsulate(
         key: HybridKemPrivateKey,
-        ciphertext: ByteArray
+        ciphertext: ByteString
     ): SecureByteString {
         require(key.algorithm in supportedHybridKemAlgorithms) {
             "Hybrid KEM algorithm ${key.algorithm} is not supported in the current environment"

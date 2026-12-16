@@ -165,17 +165,7 @@ actual object Crypto {
     init {
     }
 
-    /**
-     * Message digest function.
-     *
-     * @param algorithm must be one of [Algorithm.INSECURE_SHA1], [Algorithm.SHA256],
-     *   [Algorithm.SHA384], [Algorithm.SHA512], [Algorithm.SHA3_256], [Algorithm.SHA3_384],
-     *   or [Algorithm.SHA3_512].
-     * @param message the message to get a digest of.
-     * @return the digest.
-     * @throws IllegalArgumentException if the given algorithm is not supported.
-     */
-    actual suspend fun digest(
+    internal actual suspend fun digestBytes(
         algorithm: Algorithm,
         message: ByteArray
     ): ByteArray {
@@ -206,16 +196,21 @@ actual object Crypto {
     }
 
     /**
-     * Message authentication code function.
+     * Message digest function.
      *
-     * @param algorithm must be one of [Algorithm.HMAC_INSECURE_SHA1], [Algorithm.HMAC_SHA256],
-     *   [Algorithm.HMAC_SHA384], [Algorithm.HMAC_SHA512].
-     * @param key the secret key.
-     * @param message the message to authenticate.
-     * @return the message authentication code.
+     * @param algorithm must be one of [Algorithm.INSECURE_SHA1], [Algorithm.SHA256],
+     *   [Algorithm.SHA384], [Algorithm.SHA512], [Algorithm.SHA3_256], [Algorithm.SHA3_384],
+     *   or [Algorithm.SHA3_512].
+     * @param message the message to get a digest of.
+     * @return the digest.
      * @throws IllegalArgumentException if the given algorithm is not supported.
      */
-    actual suspend fun mac(
+    actual suspend fun digest(
+        algorithm: Algorithm,
+        message: ByteString
+    ): ByteString = cryptoDigest(algorithm, message)
+
+    internal actual suspend fun macBytes(
         algorithm: Algorithm,
         key: SecretKey,
         message: ByteArray
@@ -241,18 +236,22 @@ actual object Crypto {
     }
 
     /**
-     * Message encryption.
+     * Message authentication code function.
      *
-     * @param algorithm must be one of [Algorithm.A128GCM], [Algorithm.A192GCM], [Algorithm.A256GCM],
-     *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], or
-     *   [Algorithm.CHACHA20_POLY1305].
-     * @param key the encryption key.
-     * @param nonce the nonce/IV.
-     * @param messagePlaintext the message to encrypt.
-     * @return the cipher text with the tag appended to it (for AEAD modes) or padded (for CBC).
-     * @throws IllegalArgumentException if the given algorithm is not supported or key/nonce sizes are invalid.
+     * @param algorithm must be one of [Algorithm.HMAC_INSECURE_SHA1], [Algorithm.HMAC_SHA256],
+     *   [Algorithm.HMAC_SHA384], [Algorithm.HMAC_SHA512].
+     * @param key the secret key.
+     * @param message the message to authenticate.
+     * @return the message authentication code.
+     * @throws IllegalArgumentException if the given algorithm is not supported.
      */
-    actual suspend fun encrypt(
+    actual suspend fun mac(
+        algorithm: Algorithm,
+        key: SecretKey,
+        message: ByteString
+    ): ByteString = cryptoMac(algorithm, key, message)
+
+    internal actual suspend fun encryptBytes(
         algorithm: Algorithm,
         key: SecretKey,
         nonce: ByteArray,
@@ -290,19 +289,26 @@ actual object Crypto {
     }
 
     /**
-     * Message decryption.
+     * Message encryption.
      *
      * @param algorithm must be one of [Algorithm.A128GCM], [Algorithm.A192GCM], [Algorithm.A256GCM],
      *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], or
      *   [Algorithm.CHACHA20_POLY1305].
      * @param key the encryption key.
      * @param nonce the nonce/IV.
-     * @param messageCiphertext the message to decrypt with the tag at the end (for AEAD modes) or padded (for CBC).
-     * @return the plaintext.
+     * @param messagePlaintext the message to encrypt.
+     * @return the cipher text with the tag appended to it (for AEAD modes) or padded (for CBC).
      * @throws IllegalArgumentException if the given algorithm is not supported or key/nonce sizes are invalid.
-     * @throws IllegalStateException if decryption fails
      */
-    actual suspend fun decrypt(
+    actual suspend fun encrypt(
+        algorithm: Algorithm,
+        key: SecretKey,
+        nonce: ByteString,
+        messagePlaintext: ByteString,
+        aad: ByteString?
+    ): ByteString = cryptoEncrypt(algorithm, key, nonce, messagePlaintext, aad)
+
+    internal actual suspend fun decryptBytes(
         algorithm: Algorithm,
         key: SecretKey,
         nonce: ByteArray,
@@ -359,6 +365,27 @@ actual object Crypto {
     }
 
     /**
+     * Message decryption.
+     *
+     * @param algorithm must be one of [Algorithm.A128GCM], [Algorithm.A192GCM], [Algorithm.A256GCM],
+     *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], or
+     *   [Algorithm.CHACHA20_POLY1305].
+     * @param key the encryption key.
+     * @param nonce the nonce/IV.
+     * @param messageCiphertext the message to decrypt with the tag at the end (for AEAD modes) or padded (for CBC).
+     * @return the plaintext.
+     * @throws IllegalArgumentException if the given algorithm is not supported or key/nonce sizes are invalid.
+     * @throws IllegalStateException if decryption fails
+     */
+    actual suspend fun decrypt(
+        algorithm: Algorithm,
+        key: SecretKey,
+        nonce: ByteString,
+        messageCiphertext: ByteString,
+        aad: ByteString?
+    ): ByteString = cryptoDecrypt(algorithm, key, nonce, messageCiphertext, aad)
+
+    /**
      * Checks signature validity.
      *
      * @param publicKey the public key the signature was made with.
@@ -368,7 +395,7 @@ actual object Crypto {
      */
     actual suspend fun checkSignature(
         publicKey: EcPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: EcSignature
     ) {
@@ -394,7 +421,7 @@ actual object Crypto {
             }
             Signature.getInstance(signatureAlgorithm).run {
                 initVerify(publicKey.javaPublicKey)
-                update(message)
+                message.withUnsafeByteArray { update(it) }
                 rawSignature.withUnsafeByteArray { verify(it) }
             }
         } catch (e: Exception) {
@@ -408,7 +435,7 @@ actual object Crypto {
 
     actual suspend fun checkSignature(
         publicKey: RsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: RsaSignature
     ) {
@@ -428,7 +455,7 @@ actual object Crypto {
                 if (pssParameterSpec != null) {
                     setParameter(pssParameterSpec)
                 }
-                update(message)
+                message.withUnsafeByteArray { update(it) }
                 signature.signature.withUnsafeByteArray { verify(it) }
             }
         } catch (e: Exception) {
@@ -442,19 +469,19 @@ actual object Crypto {
 
     actual suspend fun checkSignature(
         publicKey: MlDsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: MlDsaSignature
     ) {
-        checkSignature(publicKey, message, algorithm, signature, byteArrayOf())
+        checkSignature(publicKey, message, algorithm, signature, ByteString())
     }
 
     actual suspend fun checkSignature(
         publicKey: MlDsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: MlDsaSignature,
-        context: ByteArray
+        context: ByteString
     ) {
         require(algorithm == publicKey.algorithm) {
             "Signature algorithm $algorithm doesn't match key algorithm ${publicKey.algorithm}"
@@ -467,7 +494,7 @@ actual object Crypto {
 
     actual suspend fun checkSignature(
         publicKey: HybridPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: HybridSignature
     ) {
@@ -627,7 +654,7 @@ actual object Crypto {
     actual suspend fun sign(
         key: EcPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): EcSignature {
         if (key.curve == EcCurve.X25519 || key.curve == EcCurve.X448) {
             throw IllegalStateException("Key with curve ${key.curve} does not support signing")
@@ -652,7 +679,7 @@ actual object Crypto {
                 try {
                     val derEncodedSignature = Signature.getInstance(signatureAlgorithmName).run {
                         initSign(key.javaPrivateKey)
-                        update(message)
+                        message.withUnsafeByteArray { update(it) }
                         sign()
                     }
                     EcSignature.fromDerEncoded(key.curve.bitSize, derEncodedSignature.wrapAsByteStringUnsafe())
@@ -666,7 +693,7 @@ actual object Crypto {
                 try {
                     val rawSignature = Signature.getInstance("Ed25519").run {
                         initSign(key.javaPrivateKey)
-                        update(message)
+                        message.withUnsafeByteArray { update(it) }
                         sign()
                     }
                     EcSignature(
@@ -683,7 +710,7 @@ actual object Crypto {
                 try {
                     val rawSignature = Signature.getInstance("Ed448").run {
                         initSign(key.javaPrivateKey)
-                        update(message)
+                        message.withUnsafeByteArray { update(it) }
                         sign()
                     }
                     EcSignature(
@@ -706,7 +733,7 @@ actual object Crypto {
     actual suspend fun sign(
         key: RsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): RsaSignature {
         val (signatureAlgorithmName, pssParameterSpec) = when (signatureAlgorithm.joseAlgorithmIdentifier) {
             "RS256" -> Pair("SHA256withRSA", null)
@@ -723,7 +750,7 @@ actual object Crypto {
                 if (pssParameterSpec != null) {
                     setParameter(pssParameterSpec)
                 }
-                update(message)
+                message.withUnsafeByteArray { update(it) }
                 sign()
             }
         } catch (e: Exception) {
@@ -736,16 +763,16 @@ actual object Crypto {
     actual suspend fun sign(
         key: MlDsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): MlDsaSignature {
-        return sign(key, signatureAlgorithm, message, byteArrayOf())
+        return sign(key, signatureAlgorithm, message, ByteString())
     }
 
     actual suspend fun sign(
         key: MlDsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray,
-        context: ByteArray
+        message: ByteString,
+        context: ByteString
     ): MlDsaSignature {
         require(signatureAlgorithm == key.algorithm) {
             "Signature algorithm $signatureAlgorithm doesn't match key algorithm ${key.algorithm}"
@@ -759,7 +786,7 @@ actual object Crypto {
     actual suspend fun sign(
         key: HybridPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): HybridSignature {
         return HybridSigning.sign(key, signatureAlgorithm, message)
     }
@@ -775,7 +802,7 @@ actual object Crypto {
 
     actual suspend fun kemDecapsulate(
         key: MlKemPrivateKey,
-        ciphertext: ByteArray
+        ciphertext: ByteString
     ): SecureByteString {
         if (!BouncyCastlePqc.isAvailable) {
             throw UnsupportedOperationException("ML-KEM is not supported in the current environment")
@@ -794,7 +821,7 @@ actual object Crypto {
 
     actual suspend fun kemDecapsulate(
         key: HybridKemPrivateKey,
-        ciphertext: ByteArray
+        ciphertext: ByteString
     ): SecureByteString {
         require(key.algorithm in supportedHybridKemAlgorithms) {
             "Hybrid KEM algorithm ${key.algorithm} is not supported in the current environment"

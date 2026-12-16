@@ -25,7 +25,7 @@ import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.testUtilSetupCryptoProvider
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -47,8 +47,8 @@ class CoseTests {
         //
         //   https://datatracker.ietf.org/doc/html/rfc9052#name-public-keys
         //
-        val x = "65eda5a12577c2bae829437fe338701a10aaa375e1bb5b5de108de439c08551d".fromHexByteString()
-        val y = "1e52ed75701163f7f9e40ddf9f341b3dc9ba860af7e0ca7ca7e9eecd0084d19c".fromHexByteString()
+        val x = "65eda5a12577c2bae829437fe338701a10aaa375e1bb5b5de108de439c08551d".fromHex()
+        val y = "1e52ed75701163f7f9e40ddf9f341b3dc9ba860af7e0ca7ca7e9eecd0084d19c".fromHex()
         val id = "meriadoc.brandybuck@buckland.example".encodeToByteString()
         val item = buildCborMap {
             put(-1, 1)
@@ -73,7 +73,7 @@ class CoseTests {
     @Test
     fun coseSign1() = runTest {
         val key = Crypto.createEcPrivateKey(EcCurve.P256)
-        val dataToSign = "This is the data to sign.".encodeToByteArray()
+        val dataToSign = "This is the data to sign.".encodeToByteString()
         val coseSignature = Cose.coseSign1Sign(
             key,
             dataToSign,
@@ -101,8 +101,8 @@ class CoseTests {
         //
         //  https://datatracker.ietf.org/doc/html/rfc9052#name-public-keys
         //
-        val x = "bac5b11cad8f99f9c72b05cf4b9e26d244dc189f745228255a219a86d6a09eff".fromHexByteString()
-        val y = "20138bf82dc1b6d562be0fa54ab7804a3a64b6d72ccfed6b6fb6ed28bbfc117e".fromHexByteString()
+        val x = "bac5b11cad8f99f9c72b05cf4b9e26d244dc189f745228255a219a86d6a09eff".fromHex()
+        val y = "20138bf82dc1b6d562be0fa54ab7804a3a64b6d72ccfed6b6fb6ed28bbfc117e".fromHex()
         val coseKey = buildCborMap {
             put(-1, 1)
             put(-2, x)
@@ -118,8 +118,8 @@ class CoseTests {
             ),
             ("8eb33e4ca31d1c465ab05aac34cc6b23d58fef5c083106c4" +
                     "d25a91aef0b0117e2af9a291aa32e14ab834dc56ed2a223444547e01f11d3b0916e5" +
-                    "a4c345cacb36").fromHexByteString(),
-            ByteString("This is the content.".encodeToByteArray())
+                    "a4c345cacb36").fromHex(),
+            "This is the content.".encodeToByteString()
         )
 
         Cose.coseSign1Check(
@@ -145,7 +145,7 @@ class CoseTests {
                 signatureAlgorithm.coseAlgorithmIdentifier!!.toDataItem()
             )
         )
-        val message = "Hello World".encodeToByteArray()
+        val message = "Hello World".encodeToByteString()
         val coseSignature = Cose.coseSign1Sign(
             privateKey,
             message,
@@ -186,7 +186,7 @@ class CoseTests {
         val sa = SoftwareSecureArea.create(storage)
 
         sa.createKey("testKey", CreateKeySettings(algorithm, ByteString()))
-        val message = "Hello World".encodeToByteArray()
+        val message = "Hello World".encodeToByteString()
 
         // First check that coseSign1Sign() puts the EcCurve.defaultSigningAlgorithm in
         // the protected headed as COSE_LABEL_ALG
@@ -258,7 +258,7 @@ class CoseTests {
         val sa = SoftwareSecureArea.create(storage)
 
         sa.createKey("testKey", CreateKeySettings(algorithm, ByteString()))
-        val message = "Hello World".encodeToByteArray()
+        val message = "Hello World".encodeToByteString()
 
         // First check that coseSign1Sign() puts the EcCurve.defaultSigningAlgorithm in
         // the protected headed as COSE_LABEL_ALG
@@ -323,7 +323,7 @@ class CoseTests {
         val sa = SoftwareSecureArea.create(storage)
 
         sa.createKey("testKey", CreateKeySettings(algorithm, ByteString()))
-        val message = "Hello World".encodeToByteArray()
+        val message = "Hello World".encodeToByteString()
 
         // First check that coseSign1Sign() puts the algorithm's coseAlgorithmIdentifier in
         // the protected header as COSE_LABEL_ALG
@@ -371,7 +371,7 @@ class CoseTests {
     @Test
     fun coseSign1_Rsa_Direct() = runTest {
         val rsaKey = Crypto.createRsaPrivateKey(2048)
-        val message = "Hello RSA in COSE".encodeToByteArray()
+        val message = "Hello RSA in COSE".encodeToByteString()
 
         for (alg in listOf(Algorithm.RS256, Algorithm.PS256)) {
             val signingKey = AsymmetricKey.anonymous(rsaKey, alg)
@@ -401,7 +401,7 @@ class CoseTests {
         val sa = SoftwareSecureArea.create(storage)
 
         sa.createKey("testKey", CreateKeySettings(algorithm))
-        val message = "Hello ML-DSA in COSE".encodeToByteArray()
+        val message = "Hello ML-DSA in COSE".encodeToByteString()
 
         val coseSignNoExplicitHeaderSet = Cose.coseSign1Sign(
             signingKey = AsymmetricKey.anonymous(
@@ -490,7 +490,7 @@ class CoseTests {
                     "23032312d31302d30315431333a33303a30325a584059e64205df1e2f708dd6db0847aed7" +
                     "9fc7c0201d80fa55badcaf2e1bcf5902e1e5a62e4832044b890ad85aa53f129134775d733" +
                     "754d7cb7a413766aeff13cb2e"
-        val coseSign1 = Cbor.decode(issuerAuth.fromHexByteString()).asCoseSign1
+        val coseSign1 = Cbor.decode(issuerAuth.fromHex()).asCoseSign1
 
         val signatureAlgorithm = coseSign1.protectedHeaders[Cose.COSE_LABEL_ALG.toCoseLabel]!!.asNumber
         assertEquals(signatureAlgorithm, Algorithm.ES256.coseAlgorithmIdentifier!!.toLong())
@@ -502,8 +502,8 @@ class CoseTests {
         assertEquals("C=US,CN=utopia iaca", cert.issuer.name)
         assertEquals("C=US,CN=utopia ds", cert.subject.name)
 
-        val x = "ace7ab7340e5d9648c5a72a9a6f56745c7aad436a03a43efea77b5fa7b88f019".fromHexByteString()
-        val y = "7d57d8983e1b37d3a539f4d588365e38cbbf5b94d68c547b5bc8731dcd2f146b".fromHexByteString()
+        val x = "ace7ab7340e5d9648c5a72a9a6f56745c7aad436a03a43efea77b5fa7b88f019".fromHex()
+        val y = "7d57d8983e1b37d3a539f4d588365e38cbbf5b94d68c547b5bc8731dcd2f146b".fromHex()
         val publicKey = EcPublicKeyDoubleCoordinate(EcCurve.P256, x, y)
         assertEquals(publicKey, cert.ecPublicKey)
     }
@@ -540,7 +540,7 @@ class CoseTests {
             algorithm = Algorithm.ES256,
         )
 
-        val leafSha256Hex = Crypto.digest(Algorithm.SHA256, leafCert.encoded.toByteArray()).toHex()
+        val leafSha256Hex = Crypto.digest(Algorithm.SHA256, leafCert.encoded).toHex()
         // Expected protected header map CBOR (41 bytes = 0x29):
         //   a2                   # map(2)
         //      01                # unsigned(1) = alg
@@ -553,7 +553,7 @@ class CoseTests {
         // COSE_Sign1 starts with array(4) = 0x84 followed by bstr(41) = 0x58 0x29 <protectedMap>
         val expectedCoseSign1PrefixHex = "845829$expectedProtectedMapHex"
 
-        val payload = "COSE_Sign1 x5t test payload".encodeToByteArray()
+        val payload = "COSE_Sign1 x5t test payload".encodeToByteString()
 
         // 1. Explicit {1: -7, 34: x5t} in canonical order
         val sigExplicit = Cose.coseSign1Sign(
@@ -612,7 +612,7 @@ class CoseTests {
     @Test
     fun coseSign1MalformedSignatureRejection() = runTest {
         val key = Crypto.createEcPrivateKey(EcCurve.P256)
-        val message = "COSE malformed signature test".encodeToByteArray()
+        val message = "COSE malformed signature test".encodeToByteString()
         val signed = Cose.coseSign1Sign(
             key = key,
             dataToSign = message,
@@ -645,7 +645,7 @@ class CoseTests {
         val signingKey = AsymmetricKey.anonymous(ecKey, Algorithm.ES256)
         val macKeyBytes = ByteArray(32) { (it + 1).toByte() }
         val macKey = SecretKey(macKeyBytes)
-        val payload = "cose crit test payload".encodeToByteArray()
+        val payload = "cose crit test payload".encodeToByteString()
 
         // Positive control: non-critical unknown header passes Sign1, Mac0, and validateCriticalHeaders
         val customLabel = (-65537L).toCoseLabel
@@ -828,7 +828,7 @@ class CoseTests {
     @Test
     fun coseMac0CheckVerification() = runTest {
         val macKey = SecretKey(ByteArray(32) { (it + 7).toByte() })
-        val message = "mac0 verification test".encodeToByteArray()
+        val message = "mac0 verification test".encodeToByteString()
         val prot: Map<CoseLabel, DataItem> = mapOf(
             CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
         )

@@ -24,24 +24,29 @@ class HkdfTests {
     )
 
     private suspend fun testAgainstTestVector(t: TestVector) {
-        SecretKey(t.ikmHex.fromHex()).use { ikm ->
-            Hkdf.extract(
-                algorithm = t.alg,
-                ikm = ikm,
-                salt = t.saltHex?.fromHex()
-            ).use { prk ->
-                assertContentEquals(t.prkHex.fromHex(), prk.encoded)
-            }
+        val ikmBytes = t.ikmHex.fromHex().toByteArray()
+        try {
+            SecretKey(ikmBytes).use { ikm ->
+                Hkdf.extract(
+                    algorithm = t.alg,
+                    ikm = ikm,
+                    salt = t.saltHex?.fromHex()
+                ).use { prk ->
+                    assertContentEquals(t.prkHex.fromHex().toByteArray(), prk.encoded)
+                }
 
-            Hkdf.deriveKey(
-                algorithm = t.alg,
-                ikm = ikm,
-                salt = t.saltHex?.fromHex(),
-                info = t.infoHex.fromHex(),
-                length = t.length
-            ).use { okm ->
-                assertContentEquals(t.okmHex.fromHex(), okm.encoded)
+                Hkdf.deriveKey(
+                    algorithm = t.alg,
+                    ikm = ikm,
+                    salt = t.saltHex?.fromHex(),
+                    info = t.infoHex.fromHex(),
+                    length = t.length
+                ).use { okm ->
+                    assertContentEquals(t.okmHex.fromHex().toByteArray(), okm.encoded)
+                }
             }
+        } finally {
+            ikmBytes.secureZero()
         }
     }
 

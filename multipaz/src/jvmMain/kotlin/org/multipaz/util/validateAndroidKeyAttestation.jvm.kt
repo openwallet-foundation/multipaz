@@ -176,10 +176,10 @@ internal actual suspend fun validateAndroidKeyAttestationPlatform(
                 "Accepting Android client with ${signatures.size} signing certificates digests"
             )
             signatures.forEachIndexed { n, digest ->
-                Logger.d(TAG, "Digest $n: ${digest.toByteArray().toBase64Url()}")
+                Logger.d(TAG, "Digest $n: ${digest.toByteArray().toBase64UrlBytes()}")
             }
 
-            return ByteString(result.challenge.toByteArray())
+            return result.challenge.toByteArray().wrapAsByteStringUnsafe()
         }
         is VerificationResult.ChallengeMismatch -> {
             throw IllegalStateException("Challenge didn't match what was expected")

@@ -15,6 +15,7 @@ import org.multipaz.crypto.EcPublicKey
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod.Companion.disambiguate
 import com.android.identity.mdoc.engagement.EngagementGenerator
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.util.Logger
 import java.util.concurrent.Executor
@@ -141,8 +142,8 @@ class QrEngagementHelper internal constructor(
         engagementGenerator.addConnectionMethods(connectionMethodsSetup)
         deviceEngagement = engagementGenerator.generate()
         handover = Cbor.encode(Simple.NULL).toByteArray()
-        Logger.dCbor(TAG, "QR DE", deviceEngagement)
-        Logger.dCbor(TAG, "QR handover", handover)
+        Logger.dCbor(TAG, "QR DE", ByteString(deviceEngagement))
+        Logger.dCbor(TAG, "QR handover", ByteString(handover))
     }
 
     /**

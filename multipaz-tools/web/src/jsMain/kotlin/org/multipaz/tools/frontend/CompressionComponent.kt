@@ -20,6 +20,10 @@ import web.file.FileReader
 import web.cssom.*
 import web.html.InputType
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.util.toBase64
 import org.multipaz.util.toHex
 import org.multipaz.util.fromBase64
@@ -44,13 +48,13 @@ val CompressionComponent = FC {
         mainScope.launch {
             try {
                 val inputBytes = when (inputFormat) {
-                    "utf8" -> cleanInput.encodeToByteArray()
+                    "utf8" -> cleanInput.encodeToByteString()
                     "base64" -> cleanInput.fromBase64()
                     else -> {
                         try {
-                            decodeInputToBytes(cleanInput)
+                            ByteString(decodeInputToBytes(cleanInput))
                         } catch (e: Exception) {
-                            cleanInput.encodeToByteArray()
+                            cleanInput.encodeToByteString()
                         }
                     }
                 }
@@ -278,7 +282,7 @@ val CompressionComponent = FC {
                                         if (text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
                                             rawInput = text.trim()
                                         } else {
-                                            rawInput = bytes.toHex()
+                                            rawInput = ByteString(bytes).toHex()
                                         }
                                     }
                                     reader.readAsArrayBuffer(file)

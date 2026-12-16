@@ -83,13 +83,13 @@ data class MdocConnectionMethodBle(
                     if (peripheralServerModeUuid != null) {
                         put(
                             OPTION_KEY_PERIPHERAL_SERVER_MODE_UUID,
-                            ByteString(peripheralServerModeUuid.toByteArray())
+                            peripheralServerModeUuid.toByteString()
                         )
                     }
                     if (centralClientModeUuid != null) {
                         put(
                             OPTION_KEY_CENTRAL_CLIENT_MODE_UUID,
-                            ByteString(centralClientModeUuid.toByteArray())
+                            centralClientModeUuid.toByteString()
                         )
                     }
                     if (peripheralServerModePsm != null) {
@@ -159,10 +159,10 @@ data class MdocConnectionMethodBle(
                 supportsPeripheralServerMode = gattPeripheral || directL2capPeripheral,
                 supportsCentralClientMode = gattCentral || directL2capCentral,
                 peripheralServerModeUuid = map.getOrNull(OPTION_KEY_PERIPHERAL_SERVER_MODE_UUID)?.let {
-                    UUID.fromByteArray(it.asBstr.toByteArray())
+                    UUID.fromByteString(it.asBstr)
                 },
                 centralClientModeUuid = map.getOrNull(OPTION_KEY_CENTRAL_CLIENT_MODE_UUID)?.let {
-                    UUID.fromByteArray(it.asBstr.toByteArray())
+                    UUID.fromByteString(it.asBstr)
                 },
                 peripheralServerModePsm = map.getOrNull(OPTION_KEY_PERIPHERAL_SERVER_MODE_PSM)?.asNumber?.toInt(),
                 peripheralServerModeMacAddress =

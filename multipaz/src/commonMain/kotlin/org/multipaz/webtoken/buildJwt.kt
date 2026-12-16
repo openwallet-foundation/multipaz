@@ -1,5 +1,6 @@
 package org.multipaz.webtoken
 
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -8,7 +9,6 @@ import kotlinx.serialization.json.put
 import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.withUnsafeByteArray
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -41,9 +41,7 @@ suspend fun buildJwt(
     val payload = buildPayload(creationTime, expiresIn, builderAction)
 
     val message = "$head.$payload"
-    val signature = key.sign(message.encodeToByteArray()).toCoseEncoded().withUnsafeByteArray {
-        it.toBase64Url()
-    }
+    val signature = key.sign(message.encodeToByteString()).toCoseEncoded().toBase64Url()
 
     return "$message.$signature"
 }
@@ -78,10 +76,10 @@ suspend fun buildMultisignedJwt(
     val signatures = keys.withIndex().map { (index, key) ->
         val head = buildHeader(type, key) { header.invoke(this, index) }
         val message = "$head.$payload"
-        val signature = key.sign(message.encodeToByteArray())
+        val signature = key.sign(message.encodeToByteString())
         buildJsonObject {
             put("protected", head)
-            put("signature", signature.toCoseEncoded().withUnsafeByteArray { it.toBase64Url() })
+            put("signature", signature.toCoseEncoded().toBase64Url())
         }
     }
 
@@ -99,7 +97,7 @@ private suspend fun buildHeader(
     put("typ", type)
     key.addToJwtHeader(this)
     builderAction.invoke(this)
-}.toString().encodeToByteArray().toBase64Url()
+}.toString().encodeToByteString().toBase64Url()
 
 private suspend fun buildPayload(
     creationTime: Instant,
@@ -113,7 +111,7 @@ private suspend fun buildPayload(
         put("iat", creationTime.epochSeconds)
     }
     builderAction.invoke(this)
-}.toString().encodeToByteArray().toBase64Url()
+}.toString().encodeToByteString().toBase64Url()
 
 private fun AsymmetricKey.addToJwtHeader(header: JsonObjectBuilder) {
     val alg = algorithm.joseAlgorithmIdentifier

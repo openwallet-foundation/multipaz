@@ -405,7 +405,7 @@ val MsoNamespacesViewerComponent = FC {
                                                 if (text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
                                                     rawInput = text.trim()
                                                 } else {
-                                                    rawInput = bytes.toHex()
+                                                    rawInput = ByteString(bytes).toHex()
                                                 }
                                             }
                                             reader.readAsArrayBuffer(file)
@@ -471,7 +471,7 @@ val MsoNamespacesViewerComponent = FC {
     }
 }
 
-fun react.ChildrenBuilder.renderMsoDetails(mso: MobileSecurityObject, rawMsoBytes: ByteArray? = null) {
+fun react.ChildrenBuilder.renderMsoDetails(mso: MobileSecurityObject, rawMsoBytes: ByteString? = null) {
     div {
         css {
             background = Color("#0f172a")
@@ -688,7 +688,7 @@ fun react.ChildrenBuilder.renderMsoDetails(mso: MobileSecurityObject, rawMsoByte
                         digests.entries.sortedBy { it.key }.forEach { (digestId, digest) ->
                             tr {
                                 td { css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontFamily = FontFamily.monospace; width = 120.px }; +digestId.toString() }
-                                td { css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontFamily = FontFamily.monospace; color = Color("#34d399"); wordBreak = WordBreak.breakAll }; +digest.toByteArray().toHex() }
+                                td { css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontFamily = FontFamily.monospace; color = Color("#34d399"); wordBreak = WordBreak.breakAll }; +digest.toHex() }
                             }
                         }
                     }
@@ -849,7 +849,7 @@ fun react.ChildrenBuilder.renderNamespacesDetails(
                                         }
                                     }
                                 }
-                                td { css { padding = 8.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontFamily = FontFamily.monospace; fontSize = 12.px; wordBreak = WordBreak.breakAll }; +item.random.toByteArray().toHex() }
+                                td { css { padding = 8.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontFamily = FontFamily.monospace; fontSize = 12.px; wordBreak = WordBreak.breakAll }; +item.random.toHex() }
                                 td {
                                     css { padding = 8.px; borderBottom = Border(1.px, LineStyle.solid, Color("#1e293b")); fontFamily = FontFamily.monospace; color = Color("#34d399") }
                                     
@@ -870,7 +870,7 @@ fun react.ChildrenBuilder.renderNamespacesDetails(
 
                                     if (isImage != null) {
                                         img {
-                                            src = "data:image/jpeg;base64,${isImage.toByteArray().toBase64()}"
+                                            src = "data:image/jpeg;base64,${isImage.toBase64()}"
                                             css {
                                                 maxWidth = 150.px
                                                 maxHeight = 200.px
@@ -1020,9 +1020,9 @@ fun react.ChildrenBuilder.renderIssuerSignedDetails(
             if (payload != null) {
                 val decodedPayload = Cbor.decode(payload)
                 if (decodedPayload.majorType == MajorType.TAG) {
-                    decodedPayload.asTagged.asBstr.toByteArray()
+                    decodedPayload.asTagged.asBstr
                 } else {
-                    decodedPayload.asBstr.toByteArray()
+                    decodedPayload.asBstr
                 }
             } else null
         } catch (e: Throwable) {

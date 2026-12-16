@@ -262,10 +262,10 @@ internal fun encodeBleDeviceRetrievalMethod(
                 put(OPTION_KEY_DIRECT_L2CAP_CENTRAL, coalesced.directL2capCentral)
             }
             if (includePeripheralUuid) {
-                put(OPTION_KEY_PERIPHERAL_MODE_UUID, coalesced.peripheralModeUuid!!.toByteArray().wrapAsByteStringUnsafe())
+                put(OPTION_KEY_PERIPHERAL_MODE_UUID, coalesced.peripheralModeUuid!!.toByteString())
             }
             if (includeCentralUuid) {
-                put(OPTION_KEY_CENTRAL_MODE_UUID, coalesced.centralModeUuid!!.toByteArray().wrapAsByteStringUnsafe())
+                put(OPTION_KEY_CENTRAL_MODE_UUID, coalesced.centralModeUuid!!.toByteString())
             }
             if (addressToEmit != null) {
                 put(OPTION_KEY_PERIPHERAL_ADDRESS, addressToEmit.toEncoded().wrapAsByteStringUnsafe())
@@ -361,10 +361,10 @@ internal fun decodeBleDeviceRetrievalMethod(
         it.asBstr.withUnsafeByteArray { arr -> BlePeripheralAddress.fromEncoded(arr) }
     }
     val peripheralModeUuid = map.getOrNull(OPTION_KEY_PERIPHERAL_MODE_UUID)?.let {
-        it.asBstr.withUnsafeByteArray { arr -> UUID.fromByteArray(arr) }
+        UUID.fromByteString(it.asBstr)
     }
     val centralModeUuid = map.getOrNull(OPTION_KEY_CENTRAL_MODE_UUID)?.let {
-        it.asBstr.withUnsafeByteArray { arr -> UUID.fromByteArray(arr) }
+        UUID.fromByteString(it.asBstr)
     }
     val directL2capPsm = map.getOrNull(OPTION_KEY_DIRECT_L2CAP_PSM)?.asNumber?.toInt()
 

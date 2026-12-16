@@ -177,7 +177,7 @@ class WebWalletRuntime private constructor(
     private suspend fun rebuildIacaSummary(): WalletIacaSummary {
         val leaf = activeIacaAsymmetricKey.certChain.certificates.first()
         val skiHex = leaf.subjectKeyIdentifier?.toHex() ?: ""
-        val digestHex = Crypto.digest(Algorithm.SHA256, leaf.encoded.toByteArray()).toHex()
+        val digestHex = Crypto.digest(Algorithm.SHA256, leaf.encoded).toHex()
         val summary = WalletIacaSummary(
             mode = activeIacaMode,
             displayName = activeIacaDisplayName,
@@ -762,7 +762,7 @@ class WebWalletRuntime private constructor(
             subjectName = cert.subject.name,
             algorithmLabel = keyDisplayLabel(cert.publicKey),
             certPem = cert.toPem(),
-            sha256FingerprintHex = Crypto.digest(Algorithm.SHA256, cert.encoded.toByteArray()).toHex(),
+            sha256FingerprintHex = Crypto.digest(Algorithm.SHA256, cert.encoded).toHex(),
             builtIn = builtIn,
             testOnly = testOnly,
         )

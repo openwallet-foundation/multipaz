@@ -66,7 +66,7 @@ sealed class EcPublicKey(
         ))
         val sb = StringBuilder()
         sb.append("-----BEGIN PUBLIC KEY-----\n")
-        sb.append(Base64.Mime.encode(ASN1.encode(subjectPublicKeyInfoSeq).toByteArray()))
+        sb.append(ASN1.encode(subjectPublicKeyInfoSeq).withUnsafeByteArray { Base64.Mime.encode(it) })
         sb.append("\n-----END PUBLIC KEY-----\n")
         return sb.toString()
     }
@@ -190,19 +190,11 @@ sealed class EcPublicKey(
                             require(yItem.value.size == keySizeOctets) {
                                 "Expected $keySizeOctets-byte y coordinate for $curve, got ${yItem.value.size}"
                             }
-                            x.withUnsafeByteArray { xArr ->
-                                yItem.value.withUnsafeByteArray { yArr ->
-                                    EcPointDecompression.checkPointOnCurve(curve, xArr, yArr)
-                                }
-                            }
+                            EcPointDecompression.checkPointOnCurve(curve, x, yItem.value)
                             yItem.value
                         }
-                        Simple.TRUE -> x.withUnsafeByteArray { xArr ->
-                            EcPointDecompression.decompressY(curve, xArr, yParity = true).wrapAsByteStringUnsafe()
-                        }
-                        Simple.FALSE -> x.withUnsafeByteArray { xArr ->
-                            EcPointDecompression.decompressY(curve, xArr, yParity = false).wrapAsByteStringUnsafe()
-                        }
+                        Simple.TRUE -> EcPointDecompression.decompressY(curve, x, yParity = true)
+                        Simple.FALSE -> EcPointDecompression.decompressY(curve, x, yParity = false)
                         else -> throw IllegalArgumentException(
                             "Expected bstr or bool for EC2 COSE_Key y (-3), got $yItem"
                         )
@@ -263,7 +255,7 @@ sealed class EcPublicKey(
                     require(x.size == expectedSize) {
                         "Expected $expectedSize-byte x coordinate for $curve, got ${x.size}"
                     }
-                    EcPublicKeyOkp(curve, x.wrapAsByteStringUnsafe())
+                    EcPublicKeyOkp(curve, x)
                 }
                 "EC" -> {
                     requireDoubleCoordinateCurve(curve)
@@ -273,7 +265,7 @@ sealed class EcPublicKey(
                     }
                     val y = yElement.content.fromBase64Url()
                     EcPointDecompression.checkPointOnCurve(curve, x, y)
-                    EcPublicKeyDoubleCoordinate(curve, x.wrapAsByteStringUnsafe(), y.wrapAsByteStringUnsafe())
+                    EcPublicKeyDoubleCoordinate(curve, x, y)
                 }
                 else -> throw IllegalArgumentException("Unsupported key type $kty")
             }

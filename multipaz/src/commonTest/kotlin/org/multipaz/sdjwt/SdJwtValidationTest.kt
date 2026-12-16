@@ -2,6 +2,7 @@ package org.multipaz.sdjwt
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -176,12 +177,12 @@ class SdJwtValidationTest {
             }
         )
         val orphanDisclosure = Disclosure(
-            salt = Crypto.secureRandom.nextBytes(16).toBase64Url(),
+            salt = ByteString(Crypto.secureRandom.nextBytes(16)).toBase64Url(),
             claimName = "unreferenced_claim",
             claimValue = JsonPrimitive("value"),
             disclosureString = ""
         )
-        val orphanStr = "[\"${orphanDisclosure.salt}\",\"unreferenced_claim\",\"value\"]".encodeToByteArray().toBase64Url()
+        val orphanStr = "[\"${orphanDisclosure.salt}\",\"unreferenced_claim\",\"value\"]".encodeToByteString().toBase64Url()
         val tamperedCompact = sdJwt.compactSerialization + orphanStr + "~"
         val result = SdJwt.validate(tamperedCompact, now = now)
         assertTrue(result.hasErrors)
@@ -330,8 +331,8 @@ class SdJwtValidationTest {
 
         // Selectively disclosing 'vct' is allowed in generic RFC 9901, but forbidden in SD-JWT VC
         val vctDisclosureStr =
-            """["salt_vct_1234567890abcde","vct","https://example.com/pid"]""".encodeToByteArray().toBase64Url()
-        val vctDigest = Crypto.digest(Algorithm.SHA256, vctDisclosureStr.encodeToByteArray()).toBase64Url()
+            """["salt_vct_1234567890abcde","vct","https://example.com/pid"]""".encodeToByteString().toBase64Url()
+        val vctDigest = Crypto.digest(Algorithm.SHA256, vctDisclosureStr.encodeToByteString()).toBase64Url()
         val jwsWithDisclosedVct = buildJwt(
             type = "vc+sd-jwt",
             key = issuerKey,
@@ -497,8 +498,8 @@ class SdJwtValidationTest {
 
         // Top-level disclosed 'status'
         val statusDisc = """["salt_status_1234567890ab","status",{"status_list":{"idx":0,"uri":"https://ex.invalid/s"}}]"""
-            .encodeToByteArray().toBase64Url()
-        val statusDigest = Crypto.digest(Algorithm.SHA256, statusDisc.encodeToByteArray()).toBase64Url()
+            .encodeToByteString().toBase64Url()
+        val statusDigest = Crypto.digest(Algorithm.SHA256, statusDisc.encodeToByteString()).toBase64Url()
         val sdJwtWithDisclosedStatus = makeRawVc(
             extraBody = { putJsonArray("_sd") { add(statusDigest) } },
             disclosures = listOf(statusDisc),
@@ -514,8 +515,8 @@ class SdJwtValidationTest {
         }
 
         // Top-level disclosed 'vct#integrity'
-        val integrityDisc = """["salt_int_1234567890abcde","vct#integrity","sha256-abc"]""".encodeToByteArray().toBase64Url()
-        val integrityDigest = Crypto.digest(Algorithm.SHA256, integrityDisc.encodeToByteArray()).toBase64Url()
+        val integrityDisc = """["salt_int_1234567890abcde","vct#integrity","sha256-abc"]""".encodeToByteString().toBase64Url()
+        val integrityDigest = Crypto.digest(Algorithm.SHA256, integrityDisc.encodeToByteString()).toBase64Url()
         val sdJwtWithDisclosedIntegrity = makeRawVc(
             extraBody = { putJsonArray("_sd") { add(integrityDigest) } },
             disclosures = listOf(integrityDisc),
@@ -533,8 +534,8 @@ class SdJwtValidationTest {
         }
 
         // Selective disclosure nested inside top-level 'status'
-        val nestedStatusDisc = """["salt_nested_1234567890ab","idx",7]""".encodeToByteArray().toBase64Url()
-        val nestedStatusDigest = Crypto.digest(Algorithm.SHA256, nestedStatusDisc.encodeToByteArray()).toBase64Url()
+        val nestedStatusDisc = """["salt_nested_1234567890ab","idx",7]""".encodeToByteString().toBase64Url()
+        val nestedStatusDigest = Crypto.digest(Algorithm.SHA256, nestedStatusDisc.encodeToByteString()).toBase64Url()
         val sdJwtWithNestedStatusSd = makeRawVc(
             extraBody = {
                 putJsonObject("status") {

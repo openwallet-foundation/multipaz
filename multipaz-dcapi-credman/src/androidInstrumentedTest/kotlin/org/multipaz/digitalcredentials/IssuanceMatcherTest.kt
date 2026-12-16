@@ -150,18 +150,18 @@ class IssuanceMatcherTest {
         // No protocols
         assertEquals("", run(request, Cbor.encode(buildCborMap { put("title", "Multipaz") }).toByteArray()))
         // Tag followed by break, odd indefinite map, break inside definite map, overflowing lengths
-        assertEquals("", run(request, "d818ff".fromHex()))
-        assertEquals("", run(request, "a1657469746c65d818ff".fromHex()))
-        assertEquals("", run(request, "bf657469746c65ff".fromHex()))
-        assertEquals("", run(request, "a1657469746c65ff".fromHex()))
-        assertEquals("", run(request, "ba80000000".fromHex()))
-        assertEquals("", run(request, "7b0000000100000000".fromHex()))
+        assertEquals("", run(request, "d818ff".fromHex().toByteArray()))
+        assertEquals("", run(request, "a1657469746c65d818ff".fromHex().toByteArray()))
+        assertEquals("", run(request, "bf657469746c65ff".fromHex().toByteArray()))
+        assertEquals("", run(request, "a1657469746c65ff".fromHex().toByteArray()))
+        assertEquals("", run(request, "ba80000000".fromHex().toByteArray()))
+        assertEquals("", run(request, "7b0000000100000000".fromHex().toByteArray()))
         // Positive control: valid indefinite-length CBOR creation options
         assertEquals(
             expectedEntry,
             run(
                 request,
-                "bf657469746c65684d756c746970617a687375627469746c65705361766520746f204d756c746970617a6469636f6e44010203046970726f746f636f6c739f6d6f70656e6964347663692d7631ffff".fromHex(),
+                "bf657469746c65684d756c746970617a687375627469746c65705361766520746f204d756c746970617a6469636f6e44010203046970726f746f636f6c739f6d6f70656e6964347663692d7631ffff".fromHex().toByteArray(),
             ),
         )
     }

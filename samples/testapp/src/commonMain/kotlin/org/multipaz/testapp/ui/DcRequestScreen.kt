@@ -36,7 +36,7 @@ import org.multipaz.documenttype.SingleDocumentCannedRequest
 import org.multipaz.testapp.App
 import org.multipaz.testapp.TestAppUtils
 import org.multipaz.util.Logger
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
 import org.multipaz.testapp.ShowResponseMetadata
 import org.multipaz.testapp.TestAppConfiguration
@@ -56,7 +56,7 @@ private fun parseIssuerIdentifiers(input: String?): List<ByteString> {
     return input.split(",")
         .map { it.filterNot { c -> c.isWhitespace() } }
         .filter { it.isNotEmpty() }
-        .map { it.fromHexByteString() }
+        .map { it.fromHex() }
 }
 
 private data class RequestEntry(
@@ -357,7 +357,7 @@ private suspend fun doDcRequestFlow(
     val clientId = if (protocol.signRequest) {
         val cert = app.readerKey.certChain.certificates.getOrNull(0)
             ?: throw IllegalArgumentException("Certificate chain is missing or empty")
-        val certHash = Crypto.digest(Algorithm.SHA256, cert.encoded.toByteArray()).toBase64Url()
+        val certHash = Crypto.digest(Algorithm.SHA256, cert.encoded).toBase64Url()
         "x509_hash:$certHash"
     } else {
         null

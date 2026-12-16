@@ -1,6 +1,7 @@
 package org.multipaz.revocation
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -96,7 +97,7 @@ class CompressedStatusList(
         put("sub", subject)
         putJsonObject("status_list") {
             put("bits", bitsPerItem)
-            put("lst", compressedStatusList.toByteArray().toBase64Url())
+            put("lst", compressedStatusList.toBase64Url())
             aggregationUri?.let { put("aggregation_uri", it) }
         }
         put("ttl", (expirationTime - creationTime).inWholeSeconds)
@@ -112,7 +113,7 @@ class CompressedStatusList(
     suspend fun serializeAsCwt(
         key: AsymmetricKey,
         subject: String
-    ) = buildCwt(
+    ): ByteArray = buildCwt(
         key = key,
         type = "application/statuslist+cwt",
         creationTime = creationTime,
@@ -125,7 +126,7 @@ class CompressedStatusList(
             aggregationUri?.let { put("aggregation_uri", it) }
         }
         put(TTL_CLAIM, (expirationTime - creationTime).inWholeSeconds)
-    }
+    }.toByteArray()
 
     /**
      * Creates decompressed form of this status list.
@@ -137,7 +138,7 @@ class CompressedStatusList(
      *   or the decompressed status list exceeds [maxSize] bytes.
      */
     suspend fun decompress(maxSize: Int = DEFAULT_MAX_DECOMPRESSED_SIZE): StatusList {
-        return StatusList(bitsPerItem, compressedStatusList.toByteArray().zlibInflate(maxSize = maxSize))
+        return StatusList(bitsPerItem, compressedStatusList.zlibInflate(maxSize = maxSize).toByteArray())
     }
 
     companion object {
@@ -259,7 +260,7 @@ class CompressedStatusList(
             return CompressedStatusList(
                 bitsPerItem = json["bits"]?.jsonPrimitive?.intOrNull
                     ?: throw IllegalArgumentException("missing 'bits' in 'status_list' claim"),
-                compressedStatusList = ByteString(lst.jsonPrimitive.content.fromBase64Url()),
+                compressedStatusList = lst.jsonPrimitive.content.fromBase64Url(),
                 expirationTime = expirationTime,
                 aggregationUri = aggregationUri,
             )
@@ -287,7 +288,7 @@ class CompressedStatusList(
             fetchedAt: Instant = atTime,
         ): CompressedStatusList {
             val body = validateCwt(
-                cwt = cwt,
+                cwt = ByteString(cwt),
                 cwtName = "Status List",
                 checks = buildMap {
                     put(WebTokenCheck.TYP, "application/statuslist+cwt")

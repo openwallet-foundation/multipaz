@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -27,6 +28,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -639,7 +641,7 @@ class JsonWebEncryptionHpkeTests {
 
     @Test
     fun testRoundTripAllIntegratedAlgorithms() = runTest {
-        val binaryPayload = byteArrayOf(0x00, 0x01, 0x02, 0x7F, 0x80.toByte(), 0xFF.toByte())
+        val binaryPayload = ByteString(0x00, 0x01, 0x02, 0x7F, 0x80.toByte(), 0xFF.toByte())
         val claims = buildJsonObject {
             put("sub", "alice")
             put("count", 42)
@@ -672,7 +674,7 @@ class JsonWebEncryptionHpkeTests {
                     expectedKid = "k-int",
                     info = info,
                 )
-                assertContentEquals(binaryPayload, decBin.plaintext)
+                assertEquals(binaryPayload, decBin.plaintext)
                 assertNull(decBin.joseHeader["enc"])
                 assertNull(decBin.joseHeader["ek"])
 
@@ -732,7 +734,7 @@ class JsonWebEncryptionHpkeTests {
                     info = info,
                     psk = psk,
                 )
-                assertContentEquals(binaryPayload, decFlat.plaintext)
+                assertEquals(binaryPayload, decFlat.plaintext)
                 assertEquals(aad, decFlat.aad)
                 assertEquals("v1", decFlat.joseHeader["custom_unprot"]!!.jsonPrimitive.content)
 
@@ -821,7 +823,7 @@ class JsonWebEncryptionHpkeTests {
         val x25519Key = AsymmetricKey.anonymous(x25519Priv, Algorithm.ECDH_X25519)
         val extraInfo = "shared-extra-info".encodeToByteString()
         val aad = "multi-recipient-aad".encodeToByteString()
-        val payload = "Multi-recipient secret message!".encodeToByteArray()
+        val payload = "Multi-recipient secret message!".encodeToByteString()
 
         try {
             val generalJwe = JsonWebEncryption.encryptGeneralJson(
@@ -858,7 +860,7 @@ class JsonWebEncryptionHpkeTests {
                 recipientKey = p384Key,
                 info = extraInfo,
             )
-            assertContentEquals(payload, bobResult.plaintext)
+            assertEquals(payload, bobResult.plaintext)
             assertEquals(aad, bobResult.aad)
             assertEquals(1, bobResult.recipientIndex)
             assertEquals(3, bobResult.recipientStatuses.size)
@@ -872,7 +874,7 @@ class JsonWebEncryptionHpkeTests {
                 recipientKeys = listOf(p256Key, x25519Key),
                 info = extraInfo,
             )
-            assertContentEquals(payload, multiResult.plaintext)
+            assertEquals(payload, multiResult.plaintext)
             assertEquals(0, multiResult.recipientIndex)
             assertTrue(multiResult.recipientStatuses[0].succeeded)
             assertFalse(multiResult.recipientStatuses[1].succeeded)
@@ -893,7 +895,7 @@ class JsonWebEncryptionHpkeTests {
                                     put("alg", "RSA-OAEP-256")
                                     put("kid", "rsa-recipient")
                                 })
-                                put("encrypted_key", ByteArray(256) { 7 }.toBase64Url())
+                                put("encrypted_key", ByteString(ByteArray(256) { 7 }).toBase64Url())
                             }
                         )
                         existingRecipients.forEach { add(it) }
@@ -905,7 +907,7 @@ class JsonWebEncryptionHpkeTests {
                 recipientKey = p256Key,
                 info = extraInfo,
             )
-            assertContentEquals(payload, mixedResult.plaintext)
+            assertEquals(payload, mixedResult.plaintext)
             assertEquals(1, mixedResult.recipientIndex)
             assertFalse(mixedResult.recipientStatuses[0].succeeded)
             assertTrue(mixedResult.recipientStatuses[1].succeeded)
@@ -1163,7 +1165,7 @@ class JsonWebEncryptionHpkeTests {
     fun testStrictWireParsingAndStructuralRejections() = runTest {
         val priv = Crypto.createEcPrivateKey(EcCurve.P256)
         val key = AsymmetricKey.anonymous(priv, Algorithm.ECDH_P256)
-        val payload = "hello".encodeToByteArray()
+        val payload = "hello".encodeToByteString()
 
         try {
             val validIntegrated = JsonWebEncryption.encryptHpke(
@@ -1186,14 +1188,14 @@ class JsonWebEncryptionHpkeTests {
             assertFailsWith<IllegalArgumentException> { JsonWebEncryption.decryptRaw(whitespaceCompact, key) }
 
             // Invalid UTF-8 in protected header rejected
-            val badUtf8Prot = byteArrayOf(0xFF.toByte(), 0xFE.toByte()).toBase64Url()
+            val badUtf8Prot = ByteString(0xFF.toByte(), 0xFE.toByte()).toBase64Url()
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.decryptRaw("$badUtf8Prot.${validIntParts[1]}..${validIntParts[3]}.", key)
             }
 
             // Duplicate JSON keys in protected header (plain & unicode-escaped \u0061lg) rejected
-            val dupProt1 = """{"alg":"HPKE-0","alg":"HPKE-7"}""".encodeToByteArray().toBase64Url()
-            val dupProt2 = """{"alg":"HPKE-0","\u0061lg":"HPKE-0"}""".encodeToByteArray().toBase64Url()
+            val dupProt1 = """{"alg":"HPKE-0","alg":"HPKE-7"}""".encodeToByteString().toBase64Url()
+            val dupProt2 = """{"alg":"HPKE-0","\u0061lg":"HPKE-0"}""".encodeToByteString().toBase64Url()
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.decryptRaw("$dupProt1.${validIntParts[1]}..${validIntParts[3]}.", key)
             }
@@ -1202,8 +1204,8 @@ class JsonWebEncryptionHpkeTests {
             }
 
             // Integrated Encryption with 'enc' or 'ek' present rejected
-            val intWithEnc = """{"alg":"HPKE-0","enc":"A128GCM"}""".encodeToByteArray().toBase64Url()
-            val intWithEk = """{"alg":"HPKE-0","ek":"${validIntParts[1]}"}""".encodeToByteArray().toBase64Url()
+            val intWithEnc = """{"alg":"HPKE-0","enc":"A128GCM"}""".encodeToByteString().toBase64Url()
+            val intWithEk = """{"alg":"HPKE-0","ek":"${validIntParts[1]}"}""".encodeToByteString().toBase64Url()
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.decryptRaw("$intWithEnc.${validIntParts[1]}..${validIntParts[3]}.", key)
             }
@@ -1255,7 +1257,7 @@ class JsonWebEncryptionHpkeTests {
 
             val overlapHeaderJson = """
                 {
-                  "protected": "${"""{"alg":"HPKE-0","kid":"k1"}""".encodeToByteArray().toBase64Url()}",
+                  "protected": "${"""{"alg":"HPKE-0","kid":"k1"}""".encodeToByteString().toBase64Url()}",
                   "unprotected": {"kid": "k2"},
                   "encrypted_key": "${validIntParts[1]}",
                   "ciphertext": "${validIntParts[3]}"
@@ -1316,10 +1318,10 @@ class JsonWebEncryptionHpkeTests {
             // ECDH-ES with multiple recipients rejected
             val ecdhMultiJson = """
                 {
-                  "protected": "${"""{"alg":"ECDH-ES","enc":"A128GCM"}""".encodeToByteArray().toBase64Url()}",
-                  "iv": "${ByteArray(12).toBase64Url()}",
-                  "ciphertext": "${ByteArray(16).toBase64Url()}",
-                  "tag": "${ByteArray(16).toBase64Url()}",
+                  "protected": "${"""{"alg":"ECDH-ES","enc":"A128GCM"}""".encodeToByteString().toBase64Url()}",
+                  "iv": "${ByteString(ByteArray(12)).toBase64Url()}",
+                  "ciphertext": "${ByteString(ByteArray(16)).toBase64Url()}",
+                  "tag": "${ByteString(ByteArray(16)).toBase64Url()}",
                   "recipients": [{}, {}]
                 }
             """.trimIndent()
@@ -1348,7 +1350,7 @@ class JsonWebEncryptionHpkeTests {
             )
             val tamperedAad = buildJsonObject {
                 flatWithAad.forEach { (k, v) ->
-                    if (k == "aad") put("aad", "fake-aad".encodeToByteArray().toBase64Url()) else put(k, v)
+                    if (k == "aad") put("aad", "fake-aad".encodeToByteString().toBase64Url()) else put(k, v)
                 }
             }
             assertFailsWith<IllegalStateException> {
@@ -1405,24 +1407,24 @@ class JsonWebEncryptionHpkeTests {
                 Hpke.getEncrypter(
                     cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
                     receiverPublicKey = priv.publicKey,
-                    info = byteArrayOf(),
+                    info = ByteString(),
                     psk = byteArrayOf(),
-                    pskId = "id".encodeToByteArray(),
+                    pskId = "id".encodeToByteString(),
                 )
             }
             assertFailsWith<IllegalArgumentException> {
                 Hpke.getEncrypter(
                     cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
                     receiverPublicKey = priv.publicKey,
-                    info = byteArrayOf(),
+                    info = ByteString(),
                     psk = ByteArray(32) { 1 },
-                    pskId = byteArrayOf(),
+                    pskId = ByteString(),
                 )
             }
 
             // crit=["psk_id"] accepted on HPKE Integrated mode_psk; crit=["ek","psk_id"] accepted on HPKE-KE mode_psk
             val intCritPsk = JsonWebEncryption.encryptHpke(
-                plaintext = "crit-int".encodeToByteArray(),
+                plaintext = "crit-int".encodeToByteString(),
                 recipientPublicKey = priv.publicKey,
                 alg = Algorithm.HPKE_0,
                 psk = psk,
@@ -1436,7 +1438,7 @@ class JsonWebEncryptionHpkeTests {
             )
 
             val keCrit = JsonWebEncryption.encryptHpke(
-                plaintext = "crit-ke".encodeToByteArray(),
+                plaintext = "crit-ke".encodeToByteString(),
                 recipientPublicKey = priv.publicKey,
                 alg = Algorithm.HPKE_0_KE,
                 encAlg = Algorithm.A128GCM,
@@ -1455,7 +1457,7 @@ class JsonWebEncryptionHpkeTests {
 
             // Unsupported crit extension rejected
             val badCrit = JsonWebEncryption.encryptHpke(
-                plaintext = "x".encodeToByteArray(),
+                plaintext = "x".encodeToByteString(),
                 recipientPublicKey = priv.publicKey,
                 alg = Algorithm.HPKE_0,
                 protectedHeaderAdditionalClaims = buildJsonObject {
@@ -1467,7 +1469,7 @@ class JsonWebEncryptionHpkeTests {
 
             // crit=["ek"] rejected on ECDH-ES
             val ecdhCritEk = JsonWebEncryption.encryptFlattenedJson(
-                plaintext = "x".encodeToByteArray(),
+                plaintext = "x".encodeToByteString(),
                 recipientPublicKey = priv.publicKey,
                 alg = Algorithm.ECDH_ES,
                 encAlg = Algorithm.A128GCM,
@@ -1479,7 +1481,7 @@ class JsonWebEncryptionHpkeTests {
             assertFailsWith<IllegalArgumentException> { JsonWebEncryption.decryptJson(ecdhCritEk, key) }
 
             // Decompression bomb limits enforced across Compact, Flattened JSON, and General JSON
-            val bigPayload = "A".repeat(4096).encodeToByteArray()
+            val bigPayload = "A".repeat(4096).encodeToByteString()
             val compCompact = JsonWebEncryption.encryptHpke(
                 plaintext = bigPayload,
                 recipientPublicKey = priv.publicKey,
@@ -1518,7 +1520,7 @@ class JsonWebEncryptionHpkeTests {
             // Encrypt header collision guards (including always-forbidden zip / psk_id / apu / apv)
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.encryptHpke(
-                    plaintext = "x".encodeToByteArray(),
+                    plaintext = "x".encodeToByteString(),
                     recipientPublicKey = priv.publicKey,
                     alg = Algorithm.HPKE_0,
                     protectedHeaderAdditionalClaims = buildJsonObject { put("enc", "A128GCM") },
@@ -1526,7 +1528,7 @@ class JsonWebEncryptionHpkeTests {
             }
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.encryptHpke(
-                    plaintext = "x".encodeToByteArray(),
+                    plaintext = "x".encodeToByteString(),
                     recipientPublicKey = priv.publicKey,
                     alg = Algorithm.HPKE_0,
                     protectedHeaderAdditionalClaims = buildJsonObject { put("zip", "DEF") },
@@ -1534,7 +1536,7 @@ class JsonWebEncryptionHpkeTests {
             }
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.encryptHpke(
-                    plaintext = "x".encodeToByteArray(),
+                    plaintext = "x".encodeToByteString(),
                     recipientPublicKey = priv.publicKey,
                     alg = Algorithm.HPKE_0,
                     protectedHeaderAdditionalClaims = buildJsonObject { put("psk_id", "YWJj") },
@@ -1542,7 +1544,7 @@ class JsonWebEncryptionHpkeTests {
             }
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.encryptFlattenedJson(
-                    plaintext = "x".encodeToByteArray(),
+                    plaintext = "x".encodeToByteString(),
                     recipientPublicKey = priv.publicKey,
                     alg = Algorithm.ECDH_ES,
                     encAlg = Algorithm.A128GCM,
@@ -1551,7 +1553,7 @@ class JsonWebEncryptionHpkeTests {
             }
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.encryptHpke(
-                    plaintext = "x".encodeToByteArray(),
+                    plaintext = "x".encodeToByteString(),
                     recipientPublicKey = priv.publicKey,
                     alg = Algorithm.HPKE_0,
                     encAlg = Algorithm.A128GCM,
@@ -1559,7 +1561,7 @@ class JsonWebEncryptionHpkeTests {
             }
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.encryptHpke(
-                    plaintext = "x".encodeToByteArray(),
+                    plaintext = "x".encodeToByteString(),
                     recipientPublicKey = priv.publicKey,
                     alg = Algorithm.HPKE_0_KE,
                     encAlg = null,
@@ -1568,7 +1570,7 @@ class JsonWebEncryptionHpkeTests {
 
             // Prepare a valid mode_psk JWE before closing pskKey so we can test destroyed PSK on decrypt too
             val pskJweForDestroyedTest = JsonWebEncryption.encryptHpke(
-                plaintext = "x".encodeToByteArray(),
+                plaintext = "x".encodeToByteString(),
                 recipientPublicKey = priv.publicKey,
                 alg = Algorithm.HPKE_0,
                 psk = psk,
@@ -1578,7 +1580,7 @@ class JsonWebEncryptionHpkeTests {
             // Destroyed PSK SecretKey rejected on encrypt and decrypt (fixed psk & pskResolver)
             assertFailsWith<IllegalStateException> {
                 JsonWebEncryption.encryptHpke(
-                    plaintext = "x".encodeToByteArray(),
+                    plaintext = "x".encodeToByteString(),
                     recipientPublicKey = priv.publicKey,
                     alg = Algorithm.HPKE_0,
                     psk = psk,
@@ -1601,7 +1603,7 @@ class JsonWebEncryptionHpkeTests {
         val priv = Crypto.createEcPrivateKey(EcCurve.P256)
         val key = AsymmetricKey.anonymous(priv, Algorithm.ECDH_P256)
         val expectedApv = "verifier-nonce-123".encodeToByteString()
-        val payload = "hello".encodeToByteArray()
+        val payload = "hello".encodeToByteString()
 
         try {
             // 1. Unprotected 'apv' injection on HPKE Integrated Flattened JSON rejected
@@ -1614,7 +1616,7 @@ class JsonWebEncryptionHpkeTests {
             val injectedUnprotFlat = """
                 {
                   "protected": "${intParts[0]}",
-                  "unprotected": {"apv": "${expectedApv.toByteArray().toBase64Url()}"},
+                  "unprotected": {"apv": "${expectedApv.toBase64Url()}"},
                   "encrypted_key": "${intParts[1]}",
                   "ciphertext": "${intParts[3]}"
                 }
@@ -1622,7 +1624,7 @@ class JsonWebEncryptionHpkeTests {
             val injectedRcptFlat = """
                 {
                   "protected": "${intParts[0]}",
-                  "header": {"apv": "${expectedApv.toByteArray().toBase64Url()}"},
+                  "header": {"apv": "${expectedApv.toBase64Url()}"},
                   "encrypted_key": "${intParts[1]}",
                   "ciphertext": "${intParts[3]}"
                 }
@@ -1655,7 +1657,7 @@ class JsonWebEncryptionHpkeTests {
             )
             val generalWithUnprotApv = buildJsonObject {
                 general.forEach { (k, v) -> put(k, v) }
-                put("unprotected", buildJsonObject { put("apv", expectedApv.toByteArray().toBase64Url()) })
+                put("unprotected", buildJsonObject { put("apv", expectedApv.toBase64Url()) })
             }
             assertFailsWith<IllegalArgumentException> {
                 JsonWebEncryption.decryptJson(
@@ -1676,7 +1678,7 @@ class JsonWebEncryptionHpkeTests {
                         add(buildJsonObject {
                             put("header", buildJsonObject {
                                 hdr.forEach { (hk, hv) -> put(hk, hv) }
-                                put("apv", expectedApv.toByteArray().toBase64Url())
+                                put("apv", expectedApv.toBase64Url())
                             })
                             put("encrypted_key", obj["encrypted_key"]!!)
                         })
@@ -1733,7 +1735,7 @@ class JsonWebEncryptionHpkeTests {
         val key = AsymmetricKey.anonymous(priv, Algorithm.ECDH_P256)
         try {
             val general = JsonWebEncryption.encryptGeneralJson(
-                plaintext = "hello".encodeToByteArray(),
+                plaintext = "hello".encodeToByteString(),
                 encAlg = Algorithm.A128GCM,
                 recipients = listOf(JsonWebEncryption.Recipient(Algorithm.HPKE_0_KE, priv.publicKey)),
             )
@@ -1766,10 +1768,10 @@ class JsonWebEncryptionHpkeTests {
 
         val cek1Bytes = ByteArray(16) { (it + 1).toByte() }
         val cek2Bytes = ByteArray(16) { (it + 0x51).toByte() }
-        val iv = ByteArray(12) { (it + 7).toByte() }
+        val iv = ByteString(ByteArray(12) { (it + 7).toByte() })
         val protectedHeader = buildJsonObject { put("enc", "A128GCM") }
-        val protectedB64 = Json.encodeToString(protectedHeader).encodeToByteArray().toBase64Url()
-        val jweAad = protectedB64.encodeToByteArray()
+        val protectedB64 = Json.encodeToString(protectedHeader).encodeToByteString().toBase64Url()
+        val jweAad = protectedB64.encodeToByteString()
 
         try {
             val (ciphertext, tag) = SecretKey(cek1Bytes).use { k1 ->
@@ -1781,25 +1783,26 @@ class JsonWebEncryptionHpkeTests {
                     val deltaH2 = xorBytes(h1Sq, h2Sq)
 
                     // Recover AES-CTR keystream blocks S0 || S1 for each key by encrypting 32 zero bytes
-                    val ks1 = Crypto.encrypt(Algorithm.A128GCM, k1, iv, ByteArray(32), jweAad).copyOfRange(0, 32)
-                    val ks2 = Crypto.encrypt(Algorithm.A128GCM, k2, iv, ByteArray(32), jweAad).copyOfRange(0, 32)
+                    val zero32 = ByteString(ByteArray(32))
+                    val ks1 = Crypto.encrypt(Algorithm.A128GCM, k1, iv, zero32, jweAad).substring(0, 32).toByteArray()
+                    val ks2 = Crypto.encrypt(Algorithm.A128GCM, k2, iv, zero32, jweAad).substring(0, 32).toByteArray()
 
                     val c0 = ByteArray(16) { 0x42 }
                     val cWithZeroC1 = c0 + ByteArray(16)
-                    val ctTag1Zero = Crypto.encrypt(Algorithm.A128GCM, k1, iv, xorBytes(cWithZeroC1, ks1), jweAad)
-                    val ctTag2Zero = Crypto.encrypt(Algorithm.A128GCM, k2, iv, xorBytes(cWithZeroC1, ks2), jweAad)
-                    val t1Zero = ctTag1Zero.copyOfRange(32, 48)
-                    val t2Zero = ctTag2Zero.copyOfRange(32, 48)
+                    val ctTag1Zero = Crypto.encrypt(Algorithm.A128GCM, k1, iv, ByteString(xorBytes(cWithZeroC1, ks1)), jweAad)
+                    val ctTag2Zero = Crypto.encrypt(Algorithm.A128GCM, k2, iv, ByteString(xorBytes(cWithZeroC1, ks2)), jweAad)
+                    val t1Zero = ctTag1Zero.substring(32, 48).toByteArray()
+                    val t2Zero = ctTag2Zero.substring(32, 48).toByteArray()
 
                     // Solve C1 * (H1^2 + H2^2) = T1(C0||0) + T2(C0||0) in GF(2^128)
                     val c1 = gf128Mul(xorBytes(t1Zero, t2Zero), gf128Inv(deltaH2))
                     val forgedCt = c0 + c1
-                    val out1 = Crypto.encrypt(Algorithm.A128GCM, k1, iv, xorBytes(forgedCt, ks1), jweAad)
-                    val out2 = Crypto.encrypt(Algorithm.A128GCM, k2, iv, xorBytes(forgedCt, ks2), jweAad)
-                    val forgedTag1 = out1.copyOfRange(32, 48)
-                    val forgedTag2 = out2.copyOfRange(32, 48)
+                    val out1 = Crypto.encrypt(Algorithm.A128GCM, k1, iv, ByteString(xorBytes(forgedCt, ks1)), jweAad)
+                    val out2 = Crypto.encrypt(Algorithm.A128GCM, k2, iv, ByteString(xorBytes(forgedCt, ks2)), jweAad)
+                    val forgedTag1 = out1.substring(32, 48).toByteArray()
+                    val forgedTag2 = out2.substring(32, 48).toByteArray()
                     assertContentEquals(forgedTag1, forgedTag2, "GCM collision tag must match under both CEKs")
-                    Pair(forgedCt, forgedTag1)
+                    Pair(ByteString(forgedCt), ByteString(forgedTag1))
                 }
             }
 
@@ -1809,12 +1812,12 @@ class JsonWebEncryptionHpkeTests {
                 cipherSuite = Algorithm.HPKE_0_KE.hpkeCipherSuite!!,
                 receiverPublicKey = alicePriv.publicKey,
                 info = rcptInfo,
-            ).use { enc -> Pair(enc.encapsulatedKey, enc.encrypt(cek1Bytes, byteArrayOf())) }
+            ).use { enc -> Pair(enc.encapsulatedKey, ByteString(enc.encryptBytes(cek1Bytes, byteArrayOf()))) }
             val (ekBob, encCekBob) = Hpke.getEncrypter(
                 cipherSuite = Algorithm.HPKE_1_KE.hpkeCipherSuite!!,
                 receiverPublicKey = bobPriv.publicKey,
                 info = rcptInfo,
-            ).use { enc -> Pair(enc.encapsulatedKey, enc.encrypt(cek2Bytes, byteArrayOf())) }
+            ).use { enc -> Pair(enc.encapsulatedKey, ByteString(enc.encryptBytes(cek2Bytes, byteArrayOf()))) }
 
             val salamanderJwe = buildJsonObject {
                 put("protected", protectedB64)
@@ -1825,14 +1828,14 @@ class JsonWebEncryptionHpkeTests {
                     add(buildJsonObject {
                         put("header", buildJsonObject {
                             put("alg", "HPKE-0-KE")
-                            put("ek", ekAlice.toByteArray().toBase64Url())
+                            put("ek", ekAlice.toBase64Url())
                         })
                         put("encrypted_key", encCekAlice.toBase64Url())
                     })
                     add(buildJsonObject {
                         put("header", buildJsonObject {
                             put("alg", "HPKE-1-KE")
-                            put("ek", ekBob.toByteArray().toBase64Url())
+                            put("ek", ekBob.toBase64Url())
                         })
                         put("encrypted_key", encCekBob.toBase64Url())
                     })
@@ -1842,13 +1845,15 @@ class JsonWebEncryptionHpkeTests {
             // Sanity: each key alone succeeds and yields a different plaintext
             val alicePt = JsonWebEncryption.decryptJson(salamanderJwe, aliceKey).plaintext
             val bobPt = JsonWebEncryption.decryptJson(salamanderJwe, bobKey).plaintext
-            assertFalse(alicePt.contentEquals(bobPt))
+            assertNotEquals(alicePt, bobPt)
 
             // Together, decryptJson MUST reject the inconsistent multi-recipient JWE
             assertFailsWith<IllegalStateException> {
                 JsonWebEncryption.decryptJson(salamanderJwe, listOf(aliceKey, bobKey))
             }
         } finally {
+            cek1Bytes.secureZero()
+            cek2Bytes.secureZero()
             alicePriv.close()
             bobPriv.close()
         }
@@ -1858,10 +1863,10 @@ class JsonWebEncryptionHpkeTests {
         Crypto.encrypt(
             algorithm = Algorithm.A128CBC,
             key = key,
-            nonce = ByteArray(16),
-            messagePlaintext = ByteArray(16),
+            nonce = ByteString(ByteArray(16)),
+            messagePlaintext = ByteString(ByteArray(16)),
             aad = null,
-        ).copyOfRange(0, 16)
+        ).substring(0, 16).toByteArray()
 
     private fun xorBytes(a: ByteArray, b: ByteArray): ByteArray =
         ByteArray(a.size) { i -> (a[i].toInt() xor b[i].toInt()).toByte() }

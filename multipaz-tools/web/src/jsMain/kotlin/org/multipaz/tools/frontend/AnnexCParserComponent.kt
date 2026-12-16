@@ -77,8 +77,8 @@ private suspend fun createSampleRequestJson(): String {
                 )
             )
         }
-        val b64DevReq = Cbor.encode(devReq.toDataItem()).toByteArray().toBase64Url()
-        val b64EncInfo = Cbor.encode(encInfo).toByteArray().toBase64Url()
+        val b64DevReq = Cbor.encode(devReq.toDataItem()).toBase64Url()
+        val b64EncInfo = Cbor.encode(encInfo).toBase64Url()
         "{\n  \"deviceRequest\": \"$b64DevReq\",\n  \"encryptionInfo\": \"$b64EncInfo\"\n}"
     } catch (e: Throwable) {
         ""
@@ -94,7 +94,7 @@ private fun createSampleResponseJson(): String {
                 put("enc", encBytes)
             }
         }
-        val b64Response = Cbor.encode(encResponse).toByteArray().toBase64Url()
+        val b64Response = Cbor.encode(encResponse).toBase64Url()
         "{\n  \"response\": \"$b64Response\"\n}"
     } catch (e: Throwable) {
         ""
@@ -146,11 +146,11 @@ val AnnexCParserComponent: FC<Props> = FC {
                     val encInfoB64 = jsonObj["encryptionInfo"]?.jsonPrimitive?.content
                         ?: error("Missing 'encryptionInfo' field in JSON")
 
-                    val devReqBytes = ByteString(devReqB64.fromBase64Url())
+                    val devReqBytes = devReqB64.fromBase64Url()
                     val devReqDataItem = Cbor.decode(devReqBytes)
                     val devReq = DeviceRequest.fromDataItem(devReqDataItem)
 
-                    val encInfoBytes = ByteString(encInfoB64.fromBase64Url())
+                    val encInfoBytes = encInfoB64.fromBase64Url()
                     val encInfoDataItem = Cbor.decode(encInfoBytes)
 
                     var nonceHex: String? = null
@@ -187,7 +187,7 @@ val AnnexCParserComponent: FC<Props> = FC {
                     val respB64 = jsonObj["response"]?.jsonPrimitive?.content
                         ?: error("Missing 'response' field in JSON")
 
-                    val respBytes = ByteString(respB64.fromBase64Url())
+                    val respBytes = respB64.fromBase64Url()
                     val respDataItem = Cbor.decode(respBytes)
 
                     var encryptedPayloadHex: String? = null

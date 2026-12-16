@@ -22,6 +22,8 @@ import react.useState
 import web.dom.Element
 import kotlin.js.Promise
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -213,7 +215,7 @@ class OpenId4VpVerifierTest {
         val encodedIssuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedEncodedMso.toByteArray(),
+                message = taggedEncodedMso,
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -459,7 +461,7 @@ class OpenId4VpVerifierTest {
                 // Negative: tampered JWE -> FAILED
                 val jweStr = dcApiData["response"]!!.let { (it as JsonPrimitive).content }
                 val parts = jweStr.split('.').toMutableList()
-                parts[3] = flipByte(parts[3].encodeToByteArray()).toBase64Url()
+                parts[3] = ByteString(flipByte(parts[3].encodeToByteArray())).toBase64Url()
                 val tamperedRes = verifyOpenId4VpDcApiResponse(
                     protocol = req.dcApiProtocol,
                     responseData = buildJsonObject { put("response", parts.joinToString(".")) },
@@ -708,7 +710,7 @@ class OpenId4VpVerifierTest {
                 signerIdentities = listOf(idHash),
                 creationTime = now,
             )
-            val txDigest = Crypto.digest(Algorithm.SHA256, req.transactionData.single().encodeToByteArray()).toBase64Url()
+            val txDigest = Crypto.digest(Algorithm.SHA256, req.transactionData.single().encodeToByteString()).toBase64Url()
             val kbWithTx = issuedSdJwt.present(
                 signingKey = AsymmetricKey.anonymous(sdKey, Algorithm.ESP256),
                 nonce = req.nonce,
@@ -1099,9 +1101,9 @@ class OpenId4VpVerifierTest {
 
         val deepJson = "{\"a\":".repeat(45) + "1" + "}".repeat(45)
         assertFailsWith<IllegalArgumentException> { importOpenId4VpInputToDraft(deepJson) }
-        val headerB64 = "{\"alg\":\"ES256\"}".encodeToByteArray().toBase64Url()
-        val deepPayloadB64 = deepJson.encodeToByteArray().toBase64Url()
-        val fakeSigB64 = "sig".encodeToByteArray().toBase64Url()
+        val headerB64 = "{\"alg\":\"ES256\"}".encodeToByteString().toBase64Url()
+        val deepPayloadB64 = deepJson.encodeToByteString().toBase64Url()
+        val fakeSigB64 = "sig".encodeToByteString().toBase64Url()
         assertFailsWith<IllegalArgumentException> {
             importOpenId4VpInputToDraft("$headerB64.$deepPayloadB64.$fakeSigB64")
         }
@@ -2055,7 +2057,7 @@ class OpenId4VpVerifierTest {
         assertFailsWith<IllegalArgumentException> { draftToDcqlQuery(emptyDraft) }
 
         val legacyTitledTemplate = """{"v":1,"title":"Legacy Title","credentials":[]}"""
-            .encodeToByteArray()
+            .encodeToByteString()
             .toBase64Url()
         val decodedLegacyDraft = decodeOpenId4VpTemplateFromBase64Url(legacyTitledTemplate)
         assertTrue(decodedLegacyDraft.credentials.isEmpty())
@@ -3105,7 +3107,7 @@ class OpenId4VpVerifierTest {
 
             // Legacy share template compatibility
             val legacyTpl = """{"v":1,"credentials":[],"responseEncryptionCurve":"P384","responseEncryptionEncAlg":"A128GCM"}"""
-                .encodeToByteArray()
+                .encodeToByteString()
                 .toBase64Url()
             val decodedLegacy = decodeOpenId4VpTemplateFromBase64Url(legacyTpl)
             assertEquals(listOf(EcCurve.P384), decodedLegacy.responseEncryptionKeys.map { it.curve })
@@ -3222,7 +3224,7 @@ class OpenId4VpVerifierTest {
             // Negative 5: deeply nested JWE protected header JSON must fail cleanly without stack overflow
             val deepHeaderJson = """{"alg":"ECDH-ES","enc":"A256GCM","extra":""" +
                 "[".repeat(64) + "1" + "]".repeat(64) + "}"
-            val deepJwe = "${deepHeaderJson.encodeToByteArray().toBase64Url()}.e.i.c.t"
+            val deepJwe = "${deepHeaderJson.encodeToByteString().toBase64Url()}.e.i.c.t"
             val deepDcApiFail = verifyOpenId4VpDcApiResponse(
                 protocol = keylessReq.dcApiProtocol,
                 responseData = buildJsonObject { put("response", deepJwe) },
@@ -3282,7 +3284,7 @@ class OpenId4VpVerifierTest {
 
             // Null rawDcqlOverride in template JSON must stay null (not literal "null")
             val nullOverrideTpl = """{"v":1,"credentials":[],"rawDcqlOverride":null}"""
-                .encodeToByteArray()
+                .encodeToByteString()
                 .toBase64Url()
             assertNull(decodeOpenId4VpTemplateFromBase64Url(nullOverrideTpl).rawDcqlOverride)
 
@@ -3837,10 +3839,10 @@ class OpenId4VpVerifierTest {
             assertTrue(unexpectedStateRes.errorMessage.orEmpty().contains("Unexpected 'state'"))
 
             // Safe raster image decoding: accept PNG/JPEG/GIF/WebP; reject SVG/HTML/non-image
-            val minPng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
-            val minJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10)
-            val minGif = "GIF89a123456".encodeToByteArray()
-            val minWebp = "RIFF1234WEBP".encodeToByteArray()
+            val minPng = ByteString(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+            val minJpeg = ByteString(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10)
+            val minGif = "GIF89a123456".encodeToByteString()
+            val minWebp = "RIFF1234WEBP".encodeToByteString()
             assertTrue(decodeSafeRasterImageDataUri(minPng.toBase64()).orEmpty().startsWith("data:image/png;base64,"))
             assertTrue(decodeSafeRasterImageDataUri(minPng.toBase64Url()).orEmpty().startsWith("data:image/png;base64,"))
             assertTrue(decodeSafeRasterImageDataUri("data:image/png;base64,${minPng.toBase64()}").orEmpty().startsWith("data:image/png;base64,"))
@@ -3848,10 +3850,10 @@ class OpenId4VpVerifierTest {
             assertTrue(decodeSafeRasterImageDataUri(minGif.toBase64()).orEmpty().startsWith("data:image/gif;base64,"))
             assertTrue(decodeSafeRasterImageDataUri(minWebp.toBase64()).orEmpty().startsWith("data:image/webp;base64,"))
 
-            assertNull(decodeSafeRasterImageDataUri("data:image/svg+xml;base64," + "<svg></svg>".encodeToByteArray().toBase64()))
-            assertNull(decodeSafeRasterImageDataUri("data:text/html;base64," + "<script>1</script>".encodeToByteArray().toBase64()))
+            assertNull(decodeSafeRasterImageDataUri("data:image/svg+xml;base64," + "<svg></svg>".encodeToByteString().toBase64()))
+            assertNull(decodeSafeRasterImageDataUri("data:text/html;base64," + "<script>1</script>".encodeToByteString().toBase64()))
             assertNull(decodeSafeRasterImageDataUri("plain non image string"))
-            assertNull(decodeSafeRasterImageDataUri("<html>not a raster image</html>".encodeToByteArray().toBase64()))
+            assertNull(decodeSafeRasterImageDataUri("<html>not a raster image</html>".encodeToByteString().toBase64()))
 
             // Negotiation trace handles deeply nested wallet_metadata fail-safe without throwing
             val deepTrace = buildOpenId4VpNegotiationTrace(
@@ -3884,7 +3886,7 @@ class OpenId4VpVerifierTest {
             key = AsymmetricKey.X509CertifiedExplicit(readerKey.certChain, readerKey.privateKey),
             clientId = "x509_san_dns:verifier.example.org",
         )
-        val sampleAki = byteArrayOf(10, 20, 30, 40, 50, 60, 70, 80).toBase64Url()
+        val sampleAki = ByteString(10, 20, 30, 40, 50, 60, 70, 80).toBase64Url()
 
         try {
             val draft = OpenId4VpRequestDraft(
@@ -3999,7 +4001,7 @@ class OpenId4VpVerifierTest {
             assertEquals(draft.additionalClaims, decodedTpl.additionalClaims)
             assertEquals(draft.credentials[0].claims[0].values, decodedTpl.credentials[0].claims[0].values)
 
-            val legacyTpl = """{"v":1,"credentials":[]}""".encodeToByteArray().toBase64Url()
+            val legacyTpl = """{"v":1,"credentials":[]}""".encodeToByteString().toBase64Url()
             val legacyDecoded = decodeOpenId4VpTemplateFromBase64Url(legacyTpl)
             assertTrue(isDefaultOpenId4VpAdvancedRequestParams(legacyDecoded))
 
@@ -4033,11 +4035,11 @@ class OpenId4VpVerifierTest {
             }
 
             val badNullValuesTpl = """{"v":1,"credentials":[{"id":"c1","format":"MSO_MDOC","docType":"org.iso.18013.5.1.mDL","claims":[{"id":"x","path":["ns","el"],"values":[null]}]}]}"""
-                .encodeToByteArray().toBase64Url()
+                .encodeToByteString().toBase64Url()
             assertFailsWith<IllegalArgumentException> { decodeOpenId4VpTemplateFromBase64Url(badNullValuesTpl) }
 
             val badStdClaimTpl = """{"v":1,"credentials":[],"additionalClaims":{"nonce":"injected"}}"""
-                .encodeToByteArray().toBase64Url()
+                .encodeToByteString().toBase64Url()
             assertFailsWith<IllegalArgumentException> { decodeOpenId4VpTemplateFromBase64Url(badStdClaimTpl) }
         } finally {
             encPriv.close()
@@ -4187,7 +4189,7 @@ class OpenId4VpVerifierTest {
                 }
             }
             assertNotNull(akiInput)
-            val testAki = byteArrayOf(1, 2, 3, 4, 5, 6).toBase64Url()
+            val testAki = ByteString(1, 2, 3, 4, 5, 6).toBase64Url()
             setControlledInput(akiInput!!, testAki)
             awaitBrowserTick(50)
 
@@ -4294,14 +4296,14 @@ class OpenId4VpVerifierTest {
                     attribute = null,
                     vct = EUPersonalID.EUPID_VCT,
                     claimPath = buildJsonArray { add("portrait") },
-                    value = JsonPrimitive(pngBytes.toBase64Url()),
+                    value = JsonPrimitive(ByteString(pngBytes).toBase64Url()),
                 ),
                 JsonClaim(
                     displayName = "Unsafe SVG",
                     attribute = null,
                     vct = EUPersonalID.EUPID_VCT,
                     claimPath = buildJsonArray { add("note") },
-                    value = JsonPrimitive("data:image/svg+xml;base64," + "<svg></svg>".encodeToByteArray().toBase64()),
+                    value = JsonPrimitive("data:image/svg+xml;base64," + "<svg></svg>".encodeToByteString().toBase64()),
                 ),
             ),
             deviceSignedClaims = emptyList(),
@@ -5105,17 +5107,17 @@ class OpenId4VpVerifierTest {
             .setBasicConstraints(ca = true, pathLenConstraint = null)
             .includeSubjectKeyIdentifier()
             .build()
-        val certSkiB64 = caCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
+        val certSkiB64 = caCert.subjectKeyIdentifier!!.toBase64Url()
 
         val optA = TrustedAuthorityOption(
             akiHex = "01020304",
-            akiBase64Url = byteArrayOf(1, 2, 3, 4).toBase64Url(),
+            akiBase64Url = ByteString(1, 2, 3, 4).toBase64Url(),
             label = "Utopia DMV (VICAL)",
             docTypes = listOf(DrivingLicense.MDL_DOCTYPE),
         )
         val optB = TrustedAuthorityOption(
             akiHex = "05060708",
-            akiBase64Url = byteArrayOf(5, 6, 7, 8).toBase64Url(),
+            akiBase64Url = ByteString(5, 6, 7, 8).toBase64Url(),
             label = "EU PID Issuer",
             docTypes = listOf(EUPersonalID.EUPID_VCT),
         )
@@ -5211,7 +5213,7 @@ class OpenId4VpVerifierTest {
             awaitBrowserTick(50)
             findButton(wbContainer) { it.textContent?.trim() == "+ Add AKI" }!!.click()
             awaitBrowserTick(50)
-            val expectedHexB64 = byteArrayOf(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte()).toBase64Url()
+            val expectedHexB64 = ByteString(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte()).toBase64Url()
             assertEquals(listOf(expectedHexB64), latestDraft.credentials[0].trustedAuthorityAkis)
 
             // Extract from X.509 Cert PEM
@@ -5420,7 +5422,7 @@ class OpenId4VpVerifierTest {
             assertTrue(rawText.contains("// JWT Claims Payload"))
             assertTrue(rawText.contains("# CWT Claims Payload (decoded)"))
             assertTrue(rawText.contains("identifier_list: 1 revoked identifier(s)"))
-            assertTrue(rawText.contains(idListBytes.toHex()))
+            assertTrue(rawText.contains(ByteString(idListBytes).toHex()))
             assertTrue(rawText.contains("Embedded Status Signing Certificate"))
             assertNotNull(findButton(container) { it.textContent?.trim() == "Open in CBOR Decoder ↗" })
             assertNotNull(findButton(container) { it.textContent?.trim() == "Open in JWT / SD-JWT Inspector ↗" })
@@ -5598,7 +5600,7 @@ class OpenId4VpVerifierTest {
                 }
             }
             val legacyDecoded = decodeOpenId4VpTemplateFromBase64Url(
-                Json.encodeToString(JsonObject.serializer(), legacyJson).encodeToByteArray().toBase64Url()
+                Json.encodeToString(JsonObject.serializer(), legacyJson).encodeToByteString().toBase64Url()
             )
             assertEquals(Algorithm.ECDH_ES, legacyDecoded.responseEncryptionKeys.single().alg)
             assertEquals("legacy-1", legacyDecoded.responseEncryptionKeys.single().kid)

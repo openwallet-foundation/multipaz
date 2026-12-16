@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -217,7 +218,7 @@ class VerifierSecurityHardeningTest {
 
     private suspend fun transcriptDigestB64(sessionTranscript: DataItem): String {
         val tagged = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))
-        return Crypto.digest(Algorithm.SHA256, Cbor.encode(tagged).toByteArray()).toBase64Url()
+        return Crypto.digest(Algorithm.SHA256, Cbor.encode(tagged)).toBase64Url()
     }
 
     private fun mdlClaim(element: String): MdocRequestedClaim = MdocRequestedClaim(
@@ -627,7 +628,7 @@ class VerifierSecurityHardeningTest {
                     }
                 }
             }
-            return ByteString(presented.compactSerialization.encodeToByteArray().zlibDeflate())
+            return presented.compactSerialization.encodeToByteString().zlibDeflate()
         }
 
         val fullPaths = listOf(
@@ -848,7 +849,7 @@ class VerifierSecurityHardeningTest {
                 put("profile", profile)
                 putJsonArray("certChains") {
                     addJsonArray {
-                        certs.forEach { add(JsonPrimitive(it.encoded.toByteArray().toBase64Url())) }
+                        certs.forEach { add(JsonPrimitive(it.encoded.toBase64Url())) }
                     }
                 }
             }.toString()
@@ -1134,7 +1135,7 @@ class VerifierSecurityHardeningTest {
                     put("privacy_policy_url", "http://insecure.example/policy")
                     put("test_only", true)
                     put("certificate", JsonNull)
-                    put("vical", vicalBytes.toBase64())
+                    put("vical", ByteString(vicalBytes).toBase64())
                 }
                 addJsonObject {
                     put("display_name", "Broken Entry")
@@ -1540,7 +1541,7 @@ class VerifierSecurityHardeningTest {
         val keylessSdJwtStr = SdJwt.fromCompactSerialization(keylessSdJwtCred.issuerProvidedData.decodeToString())
             .filter { path, _ -> path.first().jsonPrimitive.content == "ticket_id" }
             .compactSerialization
-        val keylessSdJwtBytes = ByteString(keylessSdJwtStr.encodeToByteArray().zlibDeflate())
+        val keylessSdJwtBytes = keylessSdJwtStr.encodeToByteString().zlibDeflate()
         val movieMapping = mapOf("c0" to buildJsonArray { add(JsonPrimitive("ticket_id")) })
         fun sdJwtKeylessDowngradeReq(enc: EncryptionParameters? = null) = buildDeviceRequest(
             sessionTranscript = st,
@@ -1664,7 +1665,7 @@ class VerifierSecurityHardeningTest {
                 audience = h,
                 creationTime = signedAt,
             ) {}
-            return ByteString(presented.compactSerialization.encodeToByteArray().zlibDeflate())
+            return presented.compactSerialization.encodeToByteString().zlibDeflate()
         }
         fun sdJwtIssuerReq(enc: EncryptionParameters? = null) = buildDeviceRequest(
             sessionTranscript = st,
@@ -1842,7 +1843,7 @@ class VerifierSecurityHardeningTest {
             ) {
                 claimBuilder()
             }
-            return ByteString(presented.compactSerialization.encodeToByteArray().zlibDeflate())
+            return presented.compactSerialization.encodeToByteString().zlibDeflate()
         }
         val badTxPayloads = listOf<Pair<String, kotlinx.serialization.json.JsonObjectBuilder.() -> Unit>>(
             "missing doc_request_id" to { putJsonObject("custom_tx") { put("ok", true) } },
@@ -2009,7 +2010,7 @@ class VerifierSecurityHardeningTest {
                 audience = h,
                 creationTime = signedAt,
             ) {}
-            return ByteString(presented.compactSerialization.encodeToByteArray().zlibDeflate())
+            return presented.compactSerialization.encodeToByteString().zlibDeflate()
         }
         fun twoPidReq(enc: EncryptionParameters? = null) = buildDeviceRequest(
             sessionTranscript = st,

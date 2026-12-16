@@ -6,6 +6,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
@@ -16,6 +18,7 @@ import org.multipaz.crypto.HybridSignature
 import org.multipaz.crypto.MlDsaPublicKey
 import org.multipaz.crypto.MlDsaSignature
 import org.multipaz.crypto.MlKemPublicKey
+import org.multipaz.crypto.secureZero
 import org.multipaz.prompt.PromptModel
 import org.multipaz.prompt.Reason
 import org.multipaz.securearea.SecureAreaProvider
@@ -216,7 +219,7 @@ private suspend fun seTestUnguarded(
 
     if (algorithm.isSigning) {
         val keyInfo = secureEnclaveSecureArea.getKeyInfo("testKey")
-        val dataToSign = "data".encodeToByteArray()
+        val dataToSign = "data".encodeToByteString()
         val t0 = Clock.System.now()
         val signature = secureEnclaveSecureArea.sign(
             alias = "testKey",
@@ -231,9 +234,9 @@ private suspend fun seTestUnguarded(
             else -> throw IllegalStateException("Unexpected public key $pubKey")
         }
         val signatureDesc = when (signature) {
-            is EcSignature -> "r=${signature.r.toByteArray().toHex()} s=${signature.s.toByteArray().toHex()}"
-            is MlDsaSignature -> "signature=${signature.signature.toByteArray().toHex()}"
-            is HybridSignature -> "signature=${signature.signature.toByteArray().toHex()}"
+            is EcSignature -> "r=${signature.r.toHex()} s=${signature.s.toHex()}"
+            is MlDsaSignature -> "signature=${signature.signature.toHex()}"
+            is HybridSignature -> "signature=${signature.signature.toHex()}"
             else -> "signature=$signature"
         }
         Logger.d(TAG, "Made signature with key $signatureDesc")
@@ -244,13 +247,20 @@ private suspend fun seTestUnguarded(
         val t0 = Clock.System.now()
         val sharedSecret = secureEnclaveSecureArea.kemDecapsulate(
             alias = "testKey",
-            ciphertext = kemResult.ciphertext.toByteArray(),
+            ciphertext = kemResult.ciphertext,
             unlockReason = unlockReason
         )
         val t1 = Clock.System.now()
         sharedSecret.use {
-            check(it.encoded.contentEquals(kemResult.sharedSecret.encoded))
-            Logger.dHex(TAG, "Decapsulated shared secret ", it.encoded)
+            check(it == kemResult.sharedSecret)
+            if (Logger.isDebugEnabled) {
+                val encoded = it.encoded
+                try {
+                    Logger.dHex(TAG, "Decapsulated shared secret ", ByteString(encoded))
+                } finally {
+                    encoded.secureZero()
+                }
+            }
         }
         kemResult.close()
         showToast("Decapsulated (${t1 - t0})")
@@ -264,11 +274,18 @@ private suspend fun seTestUnguarded(
             )
             val t1 = Clock.System.now()
             Zab.use {
-                Logger.dHex(
-                    TAG,
-                    "Calculated ECDH ",
-                    it.encoded
-                )
+                if (Logger.isDebugEnabled) {
+                    val encoded = it.encoded
+                    try {
+                        Logger.dHex(
+                            TAG,
+                            "Calculated ECDH ",
+                            ByteString(encoded)
+                        )
+                    } finally {
+                        encoded.secureZero()
+                    }
+                }
             }
             showToast("ECDH (${t1 - t0})")
         }

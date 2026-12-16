@@ -305,7 +305,7 @@ class RicalGeneratorTest {
         suspend fun signPayload(modifiedMap: org.multipaz.cbor.DataItem): ByteArray {
             val signed = Cose.coseSign1Sign(
                 signingKey = signingKey,
-                message = Cbor.encode(modifiedMap).toByteArray(),
+                message = Cbor.encode(modifiedMap),
                 includeMessageInPayload = true,
                 protectedHeaders = coseSign1.protectedHeaders,
                 unprotectedHeaders = coseSign1.unprotectedHeaders,

@@ -220,7 +220,7 @@ class NfcEngagementHelper private constructor(
      */
     fun nfcProcessCommandApdu(apdu: ByteArray): ByteArray {
         if (Logger.isDebugEnabled) {
-            Logger.dHex(TAG, "nfcProcessCommandApdu: apdu", apdu)
+            Logger.dHex(TAG, "nfcProcessCommandApdu: apdu", ByteString(apdu))
         }
         val commandType = NfcUtil.nfcGetCommandType(apdu)
         return when (commandType) {
@@ -249,7 +249,7 @@ class NfcEngagementHelper private constructor(
             updateBinaryData = null
             return NfcUtil.STATUS_WORD_OK
         }
-        Logger.dHex(TAG, "handleSelectByAid: Unexpected AID selected in APDU", apdu)
+        Logger.dHex(TAG, "handleSelectByAid: Unexpected AID selected in APDU", ByteString(apdu))
         return NfcUtil.STATUS_WORD_FILE_NOT_FOUND
     }
 
@@ -329,7 +329,7 @@ class NfcEngagementHelper private constructor(
             if (mUsingNegotiatedHandover) {
                 Logger.d(TAG, "handleSelectFile: NDEF file selected and using negotiated handover")
                 val message = calculateNegotiatedHandoverInitialNdefMessage()
-                Logger.dHex(TAG, "handleSelectFile: Initial NDEF message", message)
+                Logger.dHex(TAG, "handleSelectFile: Initial NDEF message", ByteString(message))
                 val fileContents = ByteArray(message.size + 2)
                 fileContents[0] = (message.size / 256).toByte()
                 fileContents[1] = (message.size and 0xff).toByte()
@@ -354,7 +354,7 @@ class NfcEngagementHelper private constructor(
                     deviceEngagement,
                     options
                 )
-                Logger.dHex(TAG, "handleSelectFile: Handover Select", hsMessage)
+                Logger.dHex(TAG, "handleSelectFile: Handover Select", ByteString(hsMessage))
                 val fileContents = ByteArray(hsMessage.size + 2)
                 fileContents[0] = (hsMessage.size / 256).toByte()
                 fileContents[1] = (hsMessage.size and 0xff).toByte()
@@ -369,8 +369,8 @@ class NfcEngagementHelper private constructor(
                         .end()
                         .build()
                 ).toByteArray()
-                Logger.dCbor(TAG, "NFC static DeviceEngagement", deviceEngagement)
-                Logger.dCbor(TAG, "NFC static Handover", handover)
+                Logger.dCbor(TAG, "NFC static DeviceEngagement", ByteString(deviceEngagement))
+                Logger.dCbor(TAG, "NFC static Handover", ByteString(handover))
 
                 // TODO: We're reporting this just a bit early, we should move this
                 //  to handleReadBinary() instead and emit it once all bytes from
@@ -435,7 +435,7 @@ class NfcEngagementHelper private constructor(
             eDeviceKey,
             EngagementGenerator.ENGAGEMENT_VERSION_1_0
         ).generate()
-        Logger.dCbor(TAG, "NFC DeviceEngagement", deviceEngagement)
+        Logger.dCbor(TAG, "NFC DeviceEngagement", ByteString(deviceEngagement))
         Logger.d(TAG, "Starting")
     }
 
@@ -456,7 +456,7 @@ class NfcEngagementHelper private constructor(
         //  Type 4 Tag Technical Specification Version 1.2 section 7.5.5 NDEF Write Procedure
         val payload = ByteArray(dataSize)
         System.arraycopy(apdu, 5, payload, 0, dataSize)
-        Logger.dHex(TAG, "handleUpdateBinary: payload", payload)
+        Logger.dHex(TAG, "handleUpdateBinary: payload", ByteString(payload))
         return if (offset == 0) {
             if (payload.size == 2) {
                 if (payload[0].toInt() == 0x00 && payload[1].toInt() == 0x00) {
@@ -500,7 +500,7 @@ class NfcEngagementHelper private constructor(
                     return NfcUtil.STATUS_WORD_FILE_NOT_FOUND
                 }
                 Logger.dHex(TAG, "handleUpdateBinary: single UPDATE_BINARY message " +
-                        "with payload: ", payload)
+                        "with payload: ", ByteString(payload))
                 val ndefMessage = payload.copyOfRange(2, payload.size)
                 handleUpdateBinaryNdefMessage(ndefMessage)
             }
@@ -516,7 +516,7 @@ class NfcEngagementHelper private constructor(
             Logger.dHex(
                 TAG,
                 "handleUpdateBinary: Data message offset $offset with payload: ",
-                payload
+                ByteString(payload)
             )
             val newLength = offset - 2 + payload.size
             if (updateBinaryData!!.size < newLength) {
@@ -540,7 +540,7 @@ class NfcEngagementHelper private constructor(
     }
 
     private fun handleServiceSelect(ndefMessagePayload: ByteArray): ByteArray {
-        Logger.dHex(TAG, "handleServiceSelect: payload", ndefMessagePayload)
+        Logger.dHex(TAG, "handleServiceSelect: payload", ByteString(ndefMessagePayload))
         // NDEF message specified in NDEF Exchange Protocol 1.0: 4.2.2 Service Select Record
         val message = try {
             NdefMessage(ndefMessagePayload)
@@ -575,7 +575,7 @@ class NfcEngagementHelper private constructor(
         // Service, it will return a TNEP Status Message to confirm a successful
         // Service selection.
         val statusMessage = calculateStatusMessage(0x00)
-        Logger.dHex(TAG, "handleServiceSelect: Status message", statusMessage)
+        Logger.dHex(TAG, "handleServiceSelect: Status message", ByteString(statusMessage))
         val fileContents = ByteArray(statusMessage.size + 2)
         fileContents[0] = (statusMessage.size / 256).toByte()
         fileContents[1] = (statusMessage.size and 0xff).toByte()
@@ -586,7 +586,7 @@ class NfcEngagementHelper private constructor(
     }
 
     private fun handleHandoverRequest(ndefMessagePayload: ByteArray): ByteArray {
-        Logger.dHex(TAG, "handleHandoverRequest: payload", ndefMessagePayload)
+        Logger.dHex(TAG, "handleHandoverRequest: payload", ByteString(ndefMessagePayload))
         val  message = try {
             NdefMessage(ndefMessagePayload)
         } catch (e: FormatException) {
@@ -697,8 +697,8 @@ class NfcEngagementHelper private constructor(
                 .end()
                 .build()
         ).toByteArray()
-        Logger.dCbor(TAG, "NFC negotiated DeviceEngagement", deviceEngagement)
-        Logger.dCbor(TAG, "NFC negotiated Handover", handover)
+        Logger.dCbor(TAG, "NFC negotiated DeviceEngagement", ByteString(deviceEngagement))
+        Logger.dCbor(TAG, "NFC negotiated Handover", ByteString(handover))
 
         // TODO: We're reporting this just a bit early, we should move this
         //  to handleReadBinary() instead and emit it once all bytes from

@@ -12,7 +12,7 @@ import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.cose.CoseSign1
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.rpc.handler.InvalidRequestException
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.webtoken.WebTokenClaim
 import org.multipaz.webtoken.WebTokenClaim.Companion.put
 import org.multipaz.webtoken.buildCwt
@@ -32,9 +32,9 @@ class IdentifierListTest {
         val dsKey = createTestDsKey()
         val iacaCert = dsKey.certChain.certificates.last()
         val dsCert = dsKey.certChain.certificates.first()
-        val id1 = "1122334455667788990011223344556677889900112233445566778899001122".fromHexByteString()
-        val id2 = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899".fromHexByteString()
-        val absentId = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff".fromHexByteString()
+        val id1 = "1122334455667788990011223344556677889900112233445566778899001122".fromHex()
+        val id2 = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899".fromHex()
+        val absentId = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff".fromHex()
 
         val creationTime = dsCert.validityNotBefore
         val expirationTime = dsCert.validityNotAfter
@@ -95,7 +95,7 @@ class IdentifierListTest {
         val iacaCert = dsKey.certChain.certificates.last()
         val dsCert = dsKey.certChain.certificates.first()
         val now = dsCert.validityNotBefore + 1.hours
-        val id = "1122334455667788990011223344556677889900112233445566778899001122".fromHexByteString()
+        val id = "1122334455667788990011223344556677889900112233445566778899001122".fromHex()
 
         // Positive control: valid nbf in the past is accepted
         val validCwt = buildCwt(
@@ -112,7 +112,7 @@ class IdentifierListTest {
                 }
             }
         }
-        assertTrue(IdentifierList.fromCwt(validCwt, iacaCert, atTime = now).contains(id))
+        assertTrue(IdentifierList.fromCwt(validCwt.toByteArray(), iacaCert, atTime = now).contains(id))
 
         // Future nbf is rejected
         val futureNbfCwt = buildCwt(
@@ -130,7 +130,7 @@ class IdentifierListTest {
             }
         }
         val nbfErr = assertFailsWith<InvalidRequestException> {
-            IdentifierList.fromCwt(futureNbfCwt, iacaCert, atTime = now)
+            IdentifierList.fromCwt(futureNbfCwt.toByteArray(), iacaCert, atTime = now)
         }
         assertTrue(nbfErr.message!!.contains("nbf"))
 
@@ -153,14 +153,14 @@ class IdentifierListTest {
             }
         }
         val critErr = assertFailsWith<InvalidRequestException> {
-            IdentifierList.fromCwt(critCwt, iacaCert, atTime = now)
+            IdentifierList.fromCwt(critCwt.toByteArray(), iacaCert, atTime = now)
         }
         assertTrue(critErr.message!!.contains("crit"))
 
         // NoTrust path: positive control & unsupported crit rejection
-        assertTrue(IdentifierList.fromCwtNoTrust(validCwt, fetchedAt = now).contains(id))
+        assertTrue(IdentifierList.fromCwtNoTrust(validCwt.toByteArray(), fetchedAt = now).contains(id))
         val noTrustCritErr = assertFailsWith<IllegalArgumentException> {
-            IdentifierList.fromCwtNoTrust(critCwt, fetchedAt = now)
+            IdentifierList.fromCwtNoTrust(critCwt.toByteArray(), fetchedAt = now)
         }
         assertTrue(noTrustCritErr.message!!.contains("crit"))
     }
@@ -170,7 +170,7 @@ class IdentifierListTest {
         val dsKey = createTestDsKey()
         val iacaCert = dsKey.certChain.certificates.last()
         val dsCert = dsKey.certChain.certificates.first()
-        val id1 = "1122334455667788990011223344556677889900112233445566778899001122".fromHexByteString()
+        val id1 = "1122334455667788990011223344556677889900112233445566778899001122".fromHex()
         val creationTime = dsCert.validityNotBefore
         val expirationTime = dsCert.validityNotAfter
         val aggregationUri = "https://example.com/status-aggregation/1"
@@ -248,9 +248,9 @@ class IdentifierListTest {
                 }
             }
         }
-        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwt(badBlankCwt, iacaCert, atTime = now) }
-        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwtNoTrust(badBlankCwt, fetchedAt = now) }
-        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwt(badTypeCwt, iacaCert, atTime = now) }
-        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwtNoTrust(badTypeCwt, fetchedAt = now) }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwt(badBlankCwt.toByteArray(), iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwtNoTrust(badBlankCwt.toByteArray(), fetchedAt = now) }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwt(badTypeCwt.toByteArray(), iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { IdentifierList.fromCwtNoTrust(badTypeCwt.toByteArray(), fetchedAt = now) }
     }
 }

@@ -34,7 +34,7 @@ class ValidateAndroidKeyAttestationJvmTest {
                 requireVerifiedBootGreen = true,
                 requireKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.TRUSTED_ENVIRONMENT,
                 requireAppSignatureCertificateDigests = setOf(
-                    ByteString("VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url())
+                    "VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url()
                 ),
                 requireAppPackages = setOf("org.multipaz_credential.wallet"),
                 validateAt = Instant.parse("2026-06-01T00:00:00Z")
@@ -59,7 +59,7 @@ class ValidateAndroidKeyAttestationJvmTest {
                 requireVerifiedBootGreen = true,
                 requireKeyMintSecurityLevel = AndroidKeystoreSecurityLevel.TRUSTED_ENVIRONMENT,
                 requireAppSignatureCertificateDigests = setOf(
-                    ByteString("VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url())
+                    "VEpxrWMf2GFLy2_HHTuN7xlW5fy6mKhVAmRADo4aLh0".fromBase64Url()
                 ),
                 requireAppPackages = setOf("org.multipaz_credential.wallet"),
                 validateAt = Instant.parse("2025-03-24T22:27:35Z"),

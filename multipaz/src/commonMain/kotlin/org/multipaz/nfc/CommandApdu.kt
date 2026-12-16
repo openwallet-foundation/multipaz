@@ -5,6 +5,7 @@ import org.multipaz.util.appendUInt16
 import org.multipaz.util.appendUInt8
 import org.multipaz.util.getUInt16
 import org.multipaz.util.getUInt8
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
@@ -117,12 +118,12 @@ data class CommandApdu(
         @OptIn(ExperimentalStdlibApi::class)
         fun decode(encoded: ByteArray): CommandApdu {
             require(encoded.size >= 4)
-            val reader = ByteDataReader(encoded)
+            val reader = ByteDataReader(encoded.wrapAsByteStringUnsafe())
             val cla = reader.getUInt8()
             val ins = reader.getUInt8()
             val p1 = reader.getUInt8()
             val p2 = reader.getUInt8()
-            var payload = ByteString(byteArrayOf())
+            var payload = ByteString()
             var lc = 0
             var le = 0
             if (encoded.size == 5) {
@@ -136,9 +137,7 @@ data class CommandApdu(
                     lcEndsAt = 7
                 }
                 if (lc > 0 && lcEndsAt + lc <= encoded.size) {
-                    val payloadArray = ByteArray(lc)
-                    encoded.copyInto(payloadArray, 0, lcEndsAt, lcEndsAt + lc)
-                    payload = ByteString(payloadArray)
+                    payload = ByteString(encoded, lcEndsAt, lcEndsAt + lc)
                 } else {
                     lc = 0
                     lcEndsAt = 4

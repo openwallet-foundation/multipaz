@@ -325,7 +325,7 @@ internal class RevocationProxyHttpClientEngine(
         } else {
             headersOf(*headerMap.entries.map { it.key to it.value }.toTypedArray())
         }
-        val bodyBytes = proxyResponse.bodyBase64?.takeIf { it.isNotEmpty() }?.fromBase64() ?: ByteArray(0)
+        val bodyBytes = proxyResponse.bodyBase64?.takeIf { it.isNotEmpty() }?.fromBase64()?.toByteArray() ?: ByteArray(0)
         artifactStore?.record(
             uri = proxyRequest.url,
             acceptHeader = proxyRequest.accept,
@@ -549,13 +549,13 @@ internal fun extractRawArtifactText(artifact: RevocationFetchedArtifact): String
         RevocationArtifactKind.AGGREGATION_MANIFEST -> artifact.bodyBytes.decodeToString().trim()
         RevocationArtifactKind.STATUS_LIST_CWT,
         RevocationArtifactKind.IDENTIFIER_LIST_CWT,
-        RevocationArtifactKind.EMBEDDED_CERTIFICATE -> artifact.bodyBytes.toByteArray().toHex()
+        RevocationArtifactKind.EMBEDDED_CERTIFICATE -> artifact.bodyBytes.toHex()
         RevocationArtifactKind.UNKNOWN -> {
             val mediaLower = artifact.responseContentType?.lowercase().orEmpty()
             if ("json" in mediaLower || "jwt" in mediaLower || "text/" in mediaLower) {
                 artifact.bodyBytes.decodeToString().trim()
             } else {
-                artifact.bodyBytes.toByteArray().toHex()
+                artifact.bodyBytes.toHex()
             }
         }
     }
@@ -1026,7 +1026,7 @@ internal fun collectRevocationArtifactsForDisplay(
             }
         }
         ref.embeddedCertificate?.let { cert ->
-            val certKey = "embedded-cert:${cert.encoded.toByteArray().toHex()}"
+            val certKey = "embedded-cert:${cert.encoded.toHex()}"
             val existing = itemsByKey[certKey]
             if (existing != null) {
                 existing.second.add(ref.sourceLabel)

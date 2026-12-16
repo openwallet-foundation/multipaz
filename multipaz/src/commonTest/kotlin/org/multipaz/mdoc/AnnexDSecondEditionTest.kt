@@ -14,6 +14,7 @@ import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
 import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
@@ -111,7 +112,6 @@ import org.multipaz.trustmanagement.VicalTrustManager
 import org.multipaz.util.appendUInt16
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.getUInt16
 import org.multipaz.util.truncateToWholeSeconds
 import org.multipaz.verification.JsonVerifiedPresentation
@@ -249,10 +249,10 @@ class AnnexDSecondEditionTest {
     }
 
     private fun p256Key(dHex: String, xHex: String, yHex: String): EcPrivateKey =
-        EcPrivateKeyDoubleCoordinate(EcCurve.P256, dHex.fromHex(), ByteString(xHex.fromHex()), ByteString(yHex.fromHex()))
+        EcPrivateKeyDoubleCoordinate(EcCurve.P256, dHex.fromHex().toByteArray(), xHex.fromHex(), yHex.fromHex())
 
     private fun okpKey(curve: EcCurve, dHex: String, xHex: String): EcPrivateKey =
-        EcPrivateKeyOkp(curve, dHex.fromHex(), ByteString(xHex.fromHex()))
+        EcPrivateKeyOkp(curve, dHex.fromHex().toByteArray(), xHex.fromHex())
 
     private fun keyBySpec(curve: String, dHex: String, xHex: String, yHex: String?): EcPrivateKey =
         when (curve) {
@@ -263,7 +263,7 @@ class AnnexDSecondEditionTest {
         }
 
     private suspend fun parseAndVerifyIssuerAuth(encodedHex: String): MobileSecurityObject {
-        val sign1 = CoseSign1.fromDataItem(Cbor.decode(encodedHex.fromHexByteString()))
+        val sign1 = CoseSign1.fromDataItem(Cbor.decode(encodedHex.fromHex()))
         val chain = sign1.unprotectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)]?.asX509CertChain
         assertNotNull(chain)
         val leafKey = chain.certificates.first().publicKey
@@ -353,7 +353,7 @@ class AnnexDSecondEditionTest {
         )
         assertEquals(30, allD2Keys.size)
         // Verify P-256 signing round-trip using K-IACA and K-DEV-MDL-A
-        val samplePayload = "annex-d-key-check".encodeToByteArray()
+        val samplePayload = "annex-d-key-check".encodeToByteString()
         for (p256 in listOf(allD2Keys[0], allD2Keys[18])) {
             val sig = Crypto.sign(p256, Algorithm.ES256, samplePayload)
             Crypto.checkSignature(p256.publicKey, samplePayload, Algorithm.ES256, sig)
@@ -418,20 +418,20 @@ class AnnexDSecondEditionTest {
         )
 
         val readerEngagement = ReaderEngagement.fromDataItem(
-            dataItem = Cbor.decode(TV.D4_READER_ENGAGEMENT.fromHexByteString()),
+            dataItem = Cbor.decode(TV.D4_READER_ENGAGEMENT.fromHex()),
             engagementType = MdocEngagementType.CCE_REQUEST
         )
         assertEquals("1.1", readerEngagement.version)
         assertEquals(kEr.publicKey, readerEngagement.eReaderKey)
 
-        val cceReq = Cbor.decode(TV.D4_CCE_HANDOVER_REQUEST.fromHexByteString())
+        val cceReq = Cbor.decode(TV.D4_CCE_HANDOVER_REQUEST.fromHex())
         assertEquals(
-            TV.D4_READER_ENGAGEMENT.fromHexByteString(),
+            TV.D4_READER_ENGAGEMENT.fromHex(),
             Cbor.encode(cceReq[0])
         )
 
         val deviceEngagement = DeviceEngagement.fromDataItem(
-            dataItem = Cbor.decode(TV.D4_DEVICE_ENGAGEMENT.fromHexByteString()),
+            dataItem = Cbor.decode(TV.D4_DEVICE_ENGAGEMENT.fromHex()),
             engagementType = MdocEngagementType.CCE_SELECT
         )
         assertEquals("1.1", deviceEngagement.version)
@@ -439,7 +439,7 @@ class AnnexDSecondEditionTest {
         assertTrue(deviceEngagement.capabilities.containsKey(Capability.READER_AUTH_ALL_SUPPORT))
         assertTrue(deviceEngagement.capabilities.containsKey(Capability.EXTENDED_REQUEST_SUPPORT))
 
-        val sessionTranscriptBytes = TV.D4_SESSION_TRANSCRIPT.fromHexByteString()
+        val sessionTranscriptBytes = TV.D4_SESSION_TRANSCRIPT.fromHex()
         val sessionTranscript = Cbor.decode(sessionTranscriptBytes)
 
         val readerSession = SessionEncryption(
@@ -451,9 +451,9 @@ class AnnexDSecondEditionTest {
         )
         readerSession.setSendSessionEstablishment(false)
         val encryptedSm1 = Cbor.decode(
-            ByteString(readerSession.encryptMessage(TV.D4_DEVICE_REQUEST.fromHex(), null))
+            ByteString(readerSession.encryptMessage(TV.D4_DEVICE_REQUEST.fromHex().toByteArray(), null))
         )
-        val expectedSm1 = Cbor.decode(TV.D4_SESSION_MESSAGE_1.fromHexByteString())
+        val expectedSm1 = Cbor.decode(TV.D4_SESSION_MESSAGE_1.fromHex())
         assertEquals(0L, encryptedSm1["seq"].asNumber)
         assertFalse(encryptedSm1.hasKey("eReaderKey"))
         assertFalse(encryptedSm1.hasKey("status"))
@@ -468,15 +468,15 @@ class AnnexDSecondEditionTest {
         )
         // Verify SessionMessage 1 decrypts to exact D.4 DeviceRequest
         val (decryptedReqBytes, status1) = mdocSession.decryptMessage(
-            TV.D4_SESSION_MESSAGE_1.fromHex()
+            TV.D4_SESSION_MESSAGE_1.fromHex().toByteArray()
         )
         assertNull(status1)
-        assertContentEquals(TV.D4_DEVICE_REQUEST.fromHex(), decryptedReqBytes)
+        assertContentEquals(TV.D4_DEVICE_REQUEST.fromHex().toByteArray(), decryptedReqBytes)
 
         val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(ByteString(decryptedReqBytes!!)))
         assertEquals("1.1", deviceRequest.version)
 
-        val rspItem = Cbor.decode(TV.D4_DEVICE_RESPONSE.fromHexByteString())
+        val rspItem = Cbor.decode(TV.D4_DEVICE_RESPONSE.fromHex())
         val deviceResponse = DeviceResponse.fromDataItem(rspItem)
         assertEquals("1.1", deviceResponse.version)
         deviceResponse.verify(
@@ -508,7 +508,7 @@ class AnnexDSecondEditionTest {
                 )
             )
         )
-        assertEquals(TV.D4_DEVICE_AUTHENTICATION_BYTES.fromHexByteString(), Cbor.encode(reconstructedDab))
+        assertEquals(TV.D4_DEVICE_AUTHENTICATION_BYTES.fromHex(), Cbor.encode(reconstructedDab))
         val deviceAuthSig = assertIs<DeviceAuth.Signature>(doc.deviceAuth)
         Cose.coseSign1Check(
             doc.mso.deviceKey!!,
@@ -546,12 +546,12 @@ class AnnexDSecondEditionTest {
 
         // Verify SessionTranscript + Handover match CCEHandoverSelect / CCEHandoverRequest
         val reconstructedTranscript = buildCborArray {
-            add(Tagged(Tagged.ENCODED_CBOR, Bstr(TV.D4_DEVICE_ENGAGEMENT.fromHexByteString())))
+            add(Tagged(Tagged.ENCODED_CBOR, Bstr(TV.D4_DEVICE_ENGAGEMENT.fromHex())))
             add(Cbor.decode(readerEngagement.eReaderKeyBytes!!))
             add(
                 buildCborArray {
-                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(TV.D4_CCE_HANDOVER_SELECT.fromHexByteString())))
-                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(TV.D4_CCE_HANDOVER_REQUEST.fromHexByteString())))
+                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(TV.D4_CCE_HANDOVER_SELECT.fromHex())))
+                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(TV.D4_CCE_HANDOVER_REQUEST.fromHex())))
                 }
             )
         }
@@ -560,15 +560,15 @@ class AnnexDSecondEditionTest {
         // Verify derived SKReader / SKDevice keys match D.4 constants
         val salt = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(sessionTranscriptBytes))).toByteArray()
+            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(sessionTranscriptBytes)))
         )
         val zab = Crypto.keyAgreement(kEr, kEd.publicKey)
         try {
-            Hkdf.deriveKey(Algorithm.HMAC_SHA256, zab, salt, "SKReader".encodeToByteArray(), 32).use { skReader ->
-                assertContentEquals(TV.D4_SK_READER.fromHex(), skReader.encoded)
+            Hkdf.deriveKey(Algorithm.HMAC_SHA256, zab, salt, "SKReader".encodeToByteString(), 32).use { skReader ->
+                assertContentEquals(TV.D4_SK_READER.fromHex().toByteArray(), skReader.encoded)
             }
-            Hkdf.deriveKey(Algorithm.HMAC_SHA256, zab, salt, "SKDevice".encodeToByteArray(), 32).use { skDevice ->
-                assertContentEquals(TV.D4_SK_DEVICE.fromHex(), skDevice.encoded)
+            Hkdf.deriveKey(Algorithm.HMAC_SHA256, zab, salt, "SKDevice".encodeToByteString(), 32).use { skDevice ->
+                assertContentEquals(TV.D4_SK_DEVICE.fromHex().toByteArray(), skDevice.encoded)
             }
         } finally {
             zab.close()
@@ -581,11 +581,11 @@ class AnnexDSecondEditionTest {
         assertEquals(20L, encryptedSm3["status"].asNumber)
         assertFalse(encryptedSm3.hasKey("data"))
 
-        val sm3 = Cbor.decode(TV.D4_SESSION_MESSAGE_3.fromHexByteString())
+        val sm3 = Cbor.decode(TV.D4_SESSION_MESSAGE_3.fromHex())
         assertEquals(2L, sm3["seq"].asNumber)
         assertEquals(20L, sm3["status"].asNumber)
         readerSession.setEncryptionCounters(decryptedCounter = 2, encryptedCounter = 2, nextSequenceNumber = 2)
-        val (sm3Data, sm3Status) = readerSession.decryptMessage(TV.D4_SESSION_MESSAGE_3.fromHex())
+        val (sm3Data, sm3Status) = readerSession.decryptMessage(TV.D4_SESSION_MESSAGE_3.fromHex().toByteArray())
         assertNull(sm3Data)
         assertEquals(20L, sm3Status)
     }
@@ -612,17 +612,17 @@ class AnnexDSecondEditionTest {
         val qr = TV.D5_1_QR_CODE_CONTENT
         assertTrue(qr.startsWith("mdoc:"))
         val deBytes = qr.removePrefix("mdoc:").fromBase64Url()
-        assertContentEquals(TV.D5_1_DEVICE_ENGAGEMENT.fromHex(), deBytes)
+        assertEquals(TV.D5_1_DEVICE_ENGAGEMENT.fromHex(), deBytes)
 
-        val de = DeviceEngagement.fromDataItem(Cbor.decode(ByteString(deBytes)), MdocEngagementType.DEVICE_QR)
+        val de = DeviceEngagement.fromDataItem(Cbor.decode(deBytes), MdocEngagementType.DEVICE_QR)
         assertEquals("1.0", de.version)
         assertContentEquals(
-            TV.D5_1_BLE_IDENT.fromHex(),
+            TV.D5_1_BLE_IDENT.fromHex().toByteArray(),
             deriveBleIdent(de.eDeviceKeyBytes)
         )
 
-        val stBytes = TV.D5_1_SESSION_TRANSCRIPT.fromHex()
-        val extractedEReaderKey = SessionEncryption.getEReaderKey(TV.D5_1_SESSION_MESSAGE_1.fromHex())
+        val stBytes = TV.D5_1_SESSION_TRANSCRIPT.fromHex().toByteArray()
+        val extractedEReaderKey = SessionEncryption.getEReaderKey(TV.D5_1_SESSION_MESSAGE_1.fromHex().toByteArray())
         assertEquals(kEr.publicKey, extractedEReaderKey.publicKey)
 
         val readerSession = SessionEncryption(
@@ -632,9 +632,9 @@ class AnnexDSecondEditionTest {
             encodedSessionTranscript = stBytes,
             insertSequenceNumbers = false
         )
-        val encryptedSm1Bytes = readerSession.encryptMessage(TV.D5_1_DEVICE_REQUEST.fromHex(), null)
+        val encryptedSm1Bytes = readerSession.encryptMessage(TV.D5_1_DEVICE_REQUEST.fromHex().toByteArray(), null)
         val encryptedSm1 = Cbor.decode(ByteString(encryptedSm1Bytes))
-        val expectedSm1 = Cbor.decode(TV.D5_1_SESSION_MESSAGE_1.fromHexByteString())
+        val expectedSm1 = Cbor.decode(TV.D5_1_SESSION_MESSAGE_1.fromHex())
         assertEquals(kEr.publicKey, SessionEncryption.getEReaderKey(encryptedSm1Bytes).publicKey)
         assertEquals(expectedSm1["data"].asBstr, encryptedSm1["data"].asBstr)
 
@@ -646,16 +646,16 @@ class AnnexDSecondEditionTest {
             insertSequenceNumbers = false
         )
         val (decryptedReqBytes, status1) = mdocSession.decryptMessage(
-            TV.D5_1_SESSION_MESSAGE_1.fromHex()
+            TV.D5_1_SESSION_MESSAGE_1.fromHex().toByteArray()
         )
         assertNull(status1)
-        assertContentEquals(TV.D5_1_DEVICE_REQUEST.fromHex(), decryptedReqBytes)
+        assertContentEquals(TV.D5_1_DEVICE_REQUEST.fromHex().toByteArray(), decryptedReqBytes)
         val req = DeviceRequest.fromDataItem(Cbor.decode(ByteString(decryptedReqBytes!!)))
         assertEquals("1.0", req.version)
 
         val encryptedSm3 = readerSession.encryptMessage(null, 20L)
-        assertContentEquals(TV.D5_1_SESSION_MESSAGE_3.fromHex(), encryptedSm3)
-        val sm3 = Cbor.decode(TV.D5_1_SESSION_MESSAGE_3.fromHexByteString())
+        assertContentEquals(TV.D5_1_SESSION_MESSAGE_3.fromHex().toByteArray(), encryptedSm3)
+        val sm3 = Cbor.decode(TV.D5_1_SESSION_MESSAGE_3.fromHex())
         assertEquals(20L, sm3["status"].asNumber)
         assertFalse(sm3.hasKey("seq"))
     }
@@ -672,37 +672,37 @@ class AnnexDSecondEditionTest {
         val qr = TV.D5_2_QR_CODE_CONTENT
         assertTrue(qr.startsWith("mdocreader:"))
         val reBytes = qr.removePrefix("mdocreader:").fromBase64Url()
-        assertContentEquals(TV.D5_2_READER_ENGAGEMENT.fromHex(), reBytes)
+        assertEquals(TV.D5_2_READER_ENGAGEMENT.fromHex(), reBytes)
 
-        val re = ReaderEngagement.fromDataItem(Cbor.decode(ByteString(reBytes)), MdocEngagementType.READER_QR)
+        val re = ReaderEngagement.fromDataItem(Cbor.decode(reBytes), MdocEngagementType.READER_QR)
         assertEquals("1.1", re.version)
         assertEquals(EcCurve.X25519, re.eReaderKey!!.curve)
         val l2capMethod = re.connectionMethods.filterIsInstance<MdocConnectionMethod.Ble.DirectL2capCentral>().single()
         assertEquals(133, l2capMethod.psm)
 
-        val handover = ReaderEngagement.computeHandover(reBytes)
-        val stBytes = TV.D5_2_SESSION_TRANSCRIPT.fromHex()
+        val handover = ReaderEngagement.computeHandover(reBytes.toByteArray())
+        val stBytes = TV.D5_2_SESSION_TRANSCRIPT.fromHex().toByteArray()
         val st = Cbor.decode(ByteString(stBytes))
         assertEquals(handover.asBstr, st[2].asBstr)
 
         assertContentEquals(
-            TV.D5_2_BLE_IDENT.fromHex(),
+            TV.D5_2_BLE_IDENT.fromHex().toByteArray(),
             deriveBleIdent(re.eReaderKeyBytes!!)
         )
 
         val deBytes = SessionEncryption.getDeviceEngagementBytes(
-            TV.D5_2_SESSION_MESSAGE_1.fromHex()
+            TV.D5_2_SESSION_MESSAGE_1.fromHex().toByteArray()
         )
-        assertContentEquals(TV.D5_2_DEVICE_ENGAGEMENT.fromHex(), deBytes)
+        assertContentEquals(TV.D5_2_DEVICE_ENGAGEMENT.fromHex().toByteArray(), deBytes)
         assertContentEquals(
-            TV.D5_2_SESSION_MESSAGE_1.fromHex(),
+            TV.D5_2_SESSION_MESSAGE_1.fromHex().toByteArray(),
             SessionEncryption.encodeDeviceEngagementMessage(deBytes)
         )
         val de = DeviceEngagement.fromDataItem(Cbor.decode(ByteString(deBytes)), MdocEngagementType.READER_QR)
         assertEquals("1.1", de.version)
         assertEquals(EcCurve.X25519, de.eDeviceKey.curve)
 
-        val sm4 = Cbor.decode(TV.D5_2_SESSION_MESSAGE_4.fromHexByteString())
+        val sm4 = Cbor.decode(TV.D5_2_SESSION_MESSAGE_4.fromHex())
         assertEquals(20L, sm4["status"].asNumber)
 
         if (EcCurve.X25519 in Crypto.supportedCurves) {
@@ -731,11 +731,11 @@ class AnnexDSecondEditionTest {
                 encodedSessionTranscript = stBytes,
                 insertSequenceNumbers = false
             )
-            val ct = readerSession.encryptMessage(TV.D4_DEVICE_REQUEST.fromHex(), null)
+            val ct = readerSession.encryptMessage(TV.D4_DEVICE_REQUEST.fromHex().toByteArray(), null)
             val (pt, _) = mdocSession.decryptMessage(ct)
-            assertContentEquals(TV.D4_DEVICE_REQUEST.fromHex(), pt)
+            assertContentEquals(TV.D4_DEVICE_REQUEST.fromHex().toByteArray(), pt)
             val encodedSm4 = readerSession.encryptMessage(null, 20L)
-            assertContentEquals(TV.D5_2_SESSION_MESSAGE_4.fromHex(), encodedSm4)
+            assertContentEquals(TV.D5_2_SESSION_MESSAGE_4.fromHex().toByteArray(), encodedSm4)
         }
 
         if (EcCurve.ED25519 in Crypto.supportedCurves) {
@@ -767,7 +767,7 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD53NfcStaticHandover() = runTest {
-        val ccApdu = ResponseApdu.decode(TV.D5_3_CC_FILE_RESPONSE_APDU.fromHex())
+        val ccApdu = ResponseApdu.decode(TV.D5_3_CC_FILE_RESPONSE_APDU.fromHex().toByteArray())
         assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, ccApdu.status)
         assertEquals(15, ccApdu.payload.size)
         // Mapping version 2.0 (0x20), write=FF (read-only)
@@ -775,7 +775,7 @@ class AnnexDSecondEditionTest {
         assertEquals(0xff.toByte(), ccApdu.payload[14])
 
         val hsBytes = TV.D5_3_HANDOVER_SELECT.fromHex()
-        val hsMsg = NdefMessage.fromEncoded(hsBytes)
+        val hsMsg = NdefMessage.fromEncoded(hsBytes.toByteArray())
         val hsRec = assertNotNull(HandoverSelectRecord.fromNdefRecord(hsMsg.records[0]))
         assertEquals(0x15, hsRec.version)
         val ac = assertNotNull(
@@ -802,20 +802,20 @@ class AnnexDSecondEditionTest {
         assertEquals("1.0", de.version)
 
         val d4Re = ReaderEngagement.fromDataItem(
-            Cbor.decode(TV.D4_READER_ENGAGEMENT.fromHexByteString())
+            Cbor.decode(TV.D4_READER_ENGAGEMENT.fromHex())
         )
         val reconstructedTranscript = buildCborArray {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(deRecord.payload)))
             add(Cbor.decode(d4Re.eReaderKeyBytes!!))
             add(
                 buildCborArray {
-                    add(Bstr(ByteString(hsBytes)))
+                    add(Bstr(hsBytes))
                     add(Simple.NULL)
                 }
             )
         }
         assertEquals(
-            TV.D5_3_SESSION_TRANSCRIPT.fromHexByteString(),
+            TV.D5_3_SESSION_TRANSCRIPT.fromHex(),
             Cbor.encode(reconstructedTranscript)
         )
     }
@@ -829,12 +829,12 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD54NfcNegotiatedHandover() = runTest {
-        val ccApdu = ResponseApdu.decode(TV.D5_4_CC_FILE_RESPONSE_APDU.fromHex())
+        val ccApdu = ResponseApdu.decode(TV.D5_4_CC_FILE_RESPONSE_APDU.fromHex().toByteArray())
         assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, ccApdu.status)
         assertEquals(15, ccApdu.payload.size)
         assertEquals(0x00.toByte(), ccApdu.payload[14]) // writable
 
-        val tnepMsg = NdefMessage.fromEncoded(TV.D5_4_TNEP_SERVICE_PARAMETER.fromHex())
+        val tnepMsg = NdefMessage.fromEncoded(TV.D5_4_TNEP_SERVICE_PARAMETER.fromHex().toByteArray())
         val sp = assertNotNull(ServiceParameterRecord.fromNdefRecord(tnepMsg.records.single()))
         assertEquals(0x10, sp.tnepVersion)
         assertEquals("urn:nfc:sn:handover", sp.serviceNameUri)
@@ -845,8 +845,8 @@ class AnnexDSecondEditionTest {
 
         val hrBytes = TV.D5_4_HANDOVER_REQUEST.fromHex()
         val hsBytes = TV.D5_4_HANDOVER_SELECT.fromHex()
-        val hrMsg = NdefMessage.fromEncoded(hrBytes)
-        val hsMsg = NdefMessage.fromEncoded(hsBytes)
+        val hrMsg = NdefMessage.fromEncoded(hrBytes.toByteArray())
+        val hsMsg = NdefMessage.fromEncoded(hsBytes.toByteArray())
 
         val hrRec = assertNotNull(HandoverRequestRecord.fromNdefRecord(hrMsg.records[0]))
         assertEquals(0x15, hrRec.version)
@@ -902,13 +902,13 @@ class AnnexDSecondEditionTest {
             add(Cbor.decode(re.eReaderKeyBytes!!))
             add(
                 buildCborArray {
-                    add(Bstr(ByteString(hsBytes)))
-                    add(Bstr(ByteString(hrBytes)))
+                    add(Bstr(hsBytes))
+                    add(Bstr(hrBytes))
                 }
             )
         }
         assertEquals(
-            TV.D5_4_SESSION_TRANSCRIPT.fromHexByteString(),
+            TV.D5_4_SESSION_TRANSCRIPT.fromHex(),
             Cbor.encode(reconstructedTranscript)
         )
     }
@@ -921,33 +921,33 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD55CceWithoutSecondaryChannel() = runTest {
-        val cceSelect = Cbor.decode(TV.D5_5_CCE_SELECT_RESPONSE.fromHexByteString())
+        val cceSelect = Cbor.decode(TV.D5_5_CCE_SELECT_RESPONSE.fromHex())
         assertEquals(255L, cceSelect[0].asNumber)
         assertEquals(256L, cceSelect[1].asNumber)
 
-        val stBytes = TV.D5_5_SESSION_TRANSCRIPT.fromHex()
-        val cmd1 = CommandApdu.decode(TV.D5_5_SM1_COMMAND_APDU_1.fromHex())
+        val stBytes = TV.D5_5_SESSION_TRANSCRIPT.fromHex().toByteArray()
+        val cmd1 = CommandApdu.decode(TV.D5_5_SM1_COMMAND_APDU_1.fromHex().toByteArray())
         assertEquals(Nfc.CLA_CHAIN_NOT_LAST, cmd1.cla)
         assertEquals(Nfc.INS_ENVELOPE, cmd1.ins)
         assertEquals(255, cmd1.payload.size)
         assertEquals(0, cmd1.le)
 
-        val rsp1 = ResponseApdu.decode(TV.D5_5_SM1_RESPONSE_APDU_1.fromHex())
+        val rsp1 = ResponseApdu.decode(TV.D5_5_SM1_RESPONSE_APDU_1.fromHex().toByteArray())
         assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, rsp1.status)
         assertEquals(0, rsp1.payload.size)
 
-        val cmd2 = CommandApdu.decode(TV.D5_5_SM1_COMMAND_APDU_2.fromHex())
+        val cmd2 = CommandApdu.decode(TV.D5_5_SM1_COMMAND_APDU_2.fromHex().toByteArray())
         assertEquals(Nfc.CLA_CHAIN_LAST, cmd2.cla)
         assertEquals(Nfc.INS_ENVELOPE, cmd2.ins)
         assertEquals(81, cmd2.payload.size)
         assertEquals(0x100, cmd2.le)
 
         val reassembledDo53 = cmd1.payload.toByteArray() + cmd2.payload.toByteArray()
-        val extractedSm1 = extractFromDo53(ByteString(reassembledDo53)).toByteArray()
-        assertContentEquals(TV.D5_5_SESSION_MESSAGE_1.fromHex(), extractedSm1)
+        val extractedSm1 = extractFromDo53(ByteString(reassembledDo53))
+        assertEquals(TV.D5_5_SESSION_MESSAGE_1.fromHex(), extractedSm1)
         assertContentEquals(
             reassembledDo53,
-            encapsulateInDo53(ByteString(extractedSm1)).toByteArray()
+            encapsulateInDo53(extractedSm1).toByteArray()
         )
 
         val kEr = p256Key(
@@ -967,7 +967,7 @@ class AnnexDSecondEditionTest {
             encodedSessionTranscript = stBytes,
             insertSequenceNumbers = true
         )
-        val (decryptedReqBytes, _) = mdocSession.decryptMessage(extractedSm1)
+        val (decryptedReqBytes, _) = mdocSession.decryptMessage(extractedSm1.toByteArray())
         assertNotNull(decryptedReqBytes)
         val req = DeviceRequest.fromDataItem(Cbor.decode(ByteString(decryptedReqBytes)))
         assertEquals("org.iso.18013.5.1.mDL", req.docRequests.single().docType)
@@ -981,16 +981,16 @@ class AnnexDSecondEditionTest {
         )
         readerSession.setSendSessionEstablishment(false)
         val encryptedSm1 = Cbor.decode(ByteString(readerSession.encryptMessage(decryptedReqBytes, null)))
-        val expectedSm1 = Cbor.decode(TV.D5_5_SESSION_MESSAGE_1.fromHexByteString())
+        val expectedSm1 = Cbor.decode(TV.D5_5_SESSION_MESSAGE_1.fromHex())
         assertEquals(0L, encryptedSm1["seq"].asNumber)
         assertEquals(expectedSm1["data"].asBstr, encryptedSm1["data"].asBstr)
 
-        val sm2Rsp1 = ResponseApdu.decode(TV.D5_5_SM2_RESPONSE_APDU_1.fromHex())
+        val sm2Rsp1 = ResponseApdu.decode(TV.D5_5_SM2_RESPONSE_APDU_1.fromHex().toByteArray())
         assertEquals(Nfc.RESPONSE_STATUS_CHAINING_RESPONSE_BYTES_STILL_AVAILABLE, sm2Rsp1.status)
         assertEquals(256, sm2Rsp1.payload.size)
         assertEquals(0x53.toByte(), sm2Rsp1.payload[0])
 
-        val sm2Cmd1 = CommandApdu.decode(TV.D5_5_SM2_COMMAND_APDU_1.fromHex())
+        val sm2Cmd1 = CommandApdu.decode(TV.D5_5_SM2_COMMAND_APDU_1.fromHex().toByteArray())
         assertEquals(Nfc.CLA_CHAIN_LAST, sm2Cmd1.cla)
         assertEquals(Nfc.INS_GET_RESPONSE, sm2Cmd1.ins)
         assertEquals(0, sm2Cmd1.payload.size)
@@ -1002,7 +1002,7 @@ class AnnexDSecondEditionTest {
         assertEquals(20L, encryptedSm3["status"].asNumber)
 
         mdocSession.setEncryptionCounters(decryptedCounter = 2, encryptedCounter = 2, nextSequenceNumber = 2)
-        val (sm3Data, sm3Status) = mdocSession.decryptMessage(TV.D5_5_SESSION_MESSAGE_3.fromHex())
+        val (sm3Data, sm3Status) = mdocSession.decryptMessage(TV.D5_5_SESSION_MESSAGE_3.fromHex().toByteArray())
         assertNull(sm3Data)
         assertEquals(20L, sm3Status)
     }
@@ -1015,14 +1015,14 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD61IdentityAndAgeVerification() = runTest {
-        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHexByteString())
-        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_1_DEVICE_REQUEST.fromHexByteString()))
+        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHex())
+        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_1_DEVICE_REQUEST.fromHex()))
         assertEquals(2, req.docRequests.size)
         val alts0 = req.docRequests[0].docRequestInfo!!.alternativeDataElements
         assertEquals(1, alts0.size)
         assertEquals("age_over_18", alts0.single().requestedElement.dataElement)
 
-        val rspItem = Cbor.decode(TV.D6_1_DEVICE_RESPONSE.fromHexByteString())
+        val rspItem = Cbor.decode(TV.D6_1_DEVICE_RESPONSE.fromHex())
         val rsp = DeviceResponse.fromDataItem(rspItem)
         rsp.verify(
             sessionTranscript = sessionTranscript,
@@ -1055,8 +1055,8 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD62ReaderAuthPerRequest() = runTest {
-        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHexByteString())
-        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_2_DEVICE_REQUEST.fromHexByteString()))
+        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHex())
+        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_2_DEVICE_REQUEST.fromHex()))
         req.verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = ANNEX_D_TIME)
 
         val expectedRab0 = Cbor.encode(
@@ -1066,11 +1066,11 @@ class AnnexDSecondEditionTest {
                 add(req.docRequests[0].itemsRequestBytes)
             }
         )
-        val actualRab0 = Cbor.decode(TV.D6_2_READER_AUTHENTICATION_BYTES_0.fromHexByteString())
+        val actualRab0 = Cbor.decode(TV.D6_2_READER_AUTHENTICATION_BYTES_0.fromHex())
             .asTaggedEncodedCbor
         assertEquals(expectedRab0, Cbor.encode(actualRab0))
 
-        val signedRical = SignedRical.parse(TV.D7_2_SIGNED_RICAL.fromHex())
+        val signedRical = SignedRical.parse(TV.D7_2_SIGNED_RICAL.fromHex().toByteArray())
         val ricalTrustManager = RicalTrustManager(signedRical)
         for (docReq in req.docRequests) {
             val chain = assertNotNull(docReq.readerAuthCertChain).certificates
@@ -1085,15 +1085,15 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD63ReaderAuthAll() = runTest {
-        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHexByteString())
-        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_3_DEVICE_REQUEST.fromHexByteString()))
+        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHex())
+        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_3_DEVICE_REQUEST.fromHex()))
         req.verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = ANNEX_D_TIME)
 
-        val readerAuthAllBytes = Cbor.decode(TV.D6_3_READER_AUTHENTICATION_ALL_BYTES.fromHexByteString())
+        val readerAuthAllBytes = Cbor.decode(TV.D6_3_READER_AUTHENTICATION_ALL_BYTES.fromHex())
             .asTaggedEncodedCbor
         assertEquals("ReaderAuthenticationAll", readerAuthAllBytes[0].asTstr)
 
-        val signedRical = SignedRical.parse(TV.D7_2_SIGNED_RICAL.fromHex())
+        val signedRical = SignedRical.parse(TV.D7_2_SIGNED_RICAL.fromHex().toByteArray())
         val ricalTrustManager = RicalTrustManager(signedRical)
         val chain = assertNotNull(
             req.readerAuthAll.single().unprotectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)]?.asX509CertChain
@@ -1119,25 +1119,25 @@ class AnnexDSecondEditionTest {
             TV.D2_K_DEV_MDL_A_MAC_X,
             TV.D2_K_DEV_MDL_A_MAC_Y
         )
-        val stBytes = TV.D4_SESSION_TRANSCRIPT.fromHexByteString()
+        val stBytes = TV.D4_SESSION_TRANSCRIPT.fromHex()
         val sessionTranscript = Cbor.decode(stBytes)
 
         val zab = Crypto.keyAgreement(kEr, kDevMac.publicKey)
         try {
-            assertContentEquals(TV.D6_4_ZAB.fromHex(), zab.encoded)
+            assertContentEquals(TV.D6_4_ZAB.fromHex().toByteArray(), zab.encoded)
             val salt = Crypto.digest(
                 Algorithm.SHA256,
-                Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(stBytes))).toByteArray()
+                Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(stBytes)))
             )
-            Hkdf.deriveKey(Algorithm.HMAC_SHA256, zab, salt, "EMacKey".encodeToByteArray(), 32).use { eMacKey ->
-                assertContentEquals(TV.D6_4_E_MAC_KEY.fromHex(), eMacKey.encoded)
+            Hkdf.deriveKey(Algorithm.HMAC_SHA256, zab, salt, "EMacKey".encodeToByteString(), 32).use { eMacKey ->
+                assertContentEquals(TV.D6_4_E_MAC_KEY.fromHex().toByteArray(), eMacKey.encoded)
             }
         } finally {
             zab.close()
         }
 
-        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_1_DEVICE_REQUEST.fromHexByteString()))
-        val rspItem = Cbor.decode(TV.D6_4_DEVICE_RESPONSE.fromHexByteString())
+        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_1_DEVICE_REQUEST.fromHex()))
+        val rspItem = Cbor.decode(TV.D6_4_DEVICE_RESPONSE.fromHex())
         val rsp = DeviceResponse.fromDataItem(rspItem)
         rsp.verify(
             sessionTranscript = sessionTranscript,
@@ -1184,18 +1184,18 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD65EncryptedDocuments() = runTest {
-        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHexByteString())
+        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHex())
         val kHpkeR = p256Key(
             TV.D2_K_HPKE_R_D,
             TV.D2_K_HPKE_R_X,
             TV.D2_K_HPKE_R_Y
         )
-        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_5_DEVICE_REQUEST.fromHexByteString()))
+        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_5_DEVICE_REQUEST.fromHex()))
         val encParams = assertNotNull(req.docRequests[1].docRequestInfo?.docResponseEncryption)
         assertEquals(0, encParams.matchSameDocuments)
         assertTrue(encParams.otherInfo.isEmpty())
         assertEquals(
-            TV.D6_5_ENCRYPTION_PARAMETERS.fromHexByteString(),
+            TV.D6_5_ENCRYPTION_PARAMETERS.fromHex(),
             Cbor.encode(encParams.dataItem)
         )
 
@@ -1204,15 +1204,15 @@ class AnnexDSecondEditionTest {
             encryptionParameters = encParams
         )
         assertEquals(
-            TV.D6_5_ENCRYPTED_DOCUMENTS_HANDOVER.fromHexByteString(),
+            TV.D6_5_ENCRYPTED_DOCUMENTS_HANDOVER.fromHex(),
             Cbor.encode(builtEncSessionTranscript[2])
         )
         assertEquals(
-            TV.D6_5_SESSION_TRANSCRIPT.fromHexByteString(),
+            TV.D6_5_SESSION_TRANSCRIPT.fromHex(),
             Cbor.encode(builtEncSessionTranscript)
         )
 
-        val rsp = DeviceResponse.fromDataItem(Cbor.decode(TV.D6_5_DEVICE_RESPONSE.fromHexByteString()))
+        val rsp = DeviceResponse.fromDataItem(Cbor.decode(TV.D6_5_DEVICE_RESPONSE.fromHex()))
         rsp.verify(
             sessionTranscript = sessionTranscript,
             deviceRequest = req,
@@ -1223,7 +1223,7 @@ class AnnexDSecondEditionTest {
         assertValidIssuerNamespaces(clearDoc)
         val encDocs = rsp.encryptedDocuments.single()
         assertEquals(listOf(1), encDocs.docRequestIds)
-        assertContentEquals(TV.D6_5_HPKE_ENC.fromHex(), encDocs.enc.toByteArray())
+        assertEquals(TV.D6_5_HPKE_ENC.fromHex(), encDocs.enc)
 
         val plaintext = encDocs.decrypt(
             recipientPrivateKey = AsymmetricKey.AnonymousExplicit(kHpkeR),
@@ -1233,7 +1233,7 @@ class AnnexDSecondEditionTest {
             deviceRequest = req
         )
         val expectedPlaintext = EncryptedDocumentsPlaintext.fromDataItem(
-            Cbor.decode(TV.D6_5_ENCRYPTED_DOCUMENTS_PLAINTEXT.fromHexByteString())
+            Cbor.decode(TV.D6_5_ENCRYPTED_DOCUMENTS_PLAINTEXT.fromHex())
         )
         val decryptedDoc = plaintext.documents.single()
         assertEquals(listOf(1), decryptedDoc.docRequestIds)
@@ -1253,9 +1253,9 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD66TransactionDataPayment() = runTest {
-        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHexByteString())
-        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_6_DEVICE_REQUEST.fromHexByteString()))
-        val rspItem = Cbor.decode(TV.D6_6_DEVICE_RESPONSE.fromHexByteString())
+        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHex())
+        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_6_DEVICE_REQUEST.fromHex()))
+        val rspItem = Cbor.decode(TV.D6_6_DEVICE_RESPONSE.fromHex())
         val rsp = DeviceResponse.fromDataItem(rspItem)
 
         val repo = DocumentTypeRepository().apply {
@@ -1315,14 +1315,14 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD67ZeroKnowledgeProofStructure() = runTest {
-        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHexByteString())
-        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_7_DEVICE_REQUEST.fromHexByteString()))
+        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHex())
+        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_7_DEVICE_REQUEST.fromHex()))
         val zkReq = assertNotNull(req.docRequests.single().docRequestInfo?.zkRequest)
         assertFalse(zkReq.zkRequired)
         assertEquals("zk1", zkReq.systemSpecs.single().id)
         assertEquals("com.example.zk", zkReq.systemSpecs.single().system)
 
-        val rspItem = Cbor.decode(TV.D6_7_DEVICE_RESPONSE.fromHexByteString())
+        val rspItem = Cbor.decode(TV.D6_7_DEVICE_RESPONSE.fromHex())
         val rsp = DeviceResponse.fromDataItem(rspItem)
         val zkDoc = rsp.zkDocuments.single()
         assertEquals(listOf(0), zkDoc.docRequestIds)
@@ -1361,7 +1361,7 @@ class AnnexDSecondEditionTest {
             vp.issuerSignedClaims.single { it.dataElementName == "age_over_18" }.value.asBoolean
         )
 
-        val vicalTrustManager = VicalTrustManager(SignedVical.parse(TV.D7_1_SIGNED_VICAL.fromHex()))
+        val vicalTrustManager = VicalTrustManager(SignedVical.parse(TV.D7_1_SIGNED_VICAL.fromHex().toByteArray()))
         val vicalResult = vicalTrustManager.verify(
             chain = vp.documentSignerCertChain.certificates,
             atTime = ANNEX_D_TIME,
@@ -1414,9 +1414,9 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD68SdJwtVc() = runTest {
-        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHexByteString())
-        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_8_DEVICE_REQUEST.fromHexByteString()))
-        val rspItem = Cbor.decode(TV.D6_8_DEVICE_RESPONSE.fromHexByteString())
+        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHex())
+        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_8_DEVICE_REQUEST.fromHex()))
+        val rspItem = Cbor.decode(TV.D6_8_DEVICE_RESPONSE.fromHex())
         val rsp = DeviceResponse.fromDataItem(rspItem)
 
         val otherDoc = rsp.otherDocuments.single()
@@ -1432,7 +1432,7 @@ class AnnexDSecondEditionTest {
         assertFalse(sdJwtValidation.hasErrors, "SD-JWT validation errors: ${sdJwtValidation.errors}")
         assertTrue(sdJwt.validate(now = Instant.parse("2027-04-16T00:00:00Z")).hasErrors)
 
-        val vicalTrustManager = VicalTrustManager(SignedVical.parse(TV.D7_1_SIGNED_VICAL.fromHex()))
+        val vicalTrustManager = VicalTrustManager(SignedVical.parse(TV.D7_1_SIGNED_VICAL.fromHex().toByteArray()))
         val x5cChain = assertNotNull(sdJwt.x5c).certificates
         assertTrue(vicalTrustManager.verify(chain = x5cChain, atTime = ANNEX_D_TIME).isTrusted)
         assertTrue(
@@ -1490,11 +1490,11 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD69MultiplePhotoIds() = runTest {
-        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHexByteString())
-        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_9_DEVICE_REQUEST.fromHexByteString()))
+        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHex())
+        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_9_DEVICE_REQUEST.fromHex()))
         assertEquals(false, req.docRequests.single().docRequestInfo?.uniqueDocSetRequired)
 
-        val rspItem = Cbor.decode(TV.D6_9_DEVICE_RESPONSE.fromHexByteString())
+        val rspItem = Cbor.decode(TV.D6_9_DEVICE_RESPONSE.fromHex())
         val rsp = DeviceResponse.fromDataItem(rspItem)
         rsp.verify(
             sessionTranscript = sessionTranscript,
@@ -1531,10 +1531,10 @@ class AnnexDSecondEditionTest {
         val revMso = parseAndVerifyIssuerAuth(TV.D3_C_MDL_A_REV_ISSUER_AUTH)
         val revStatus = assertIs<RevocationStatus.IdentifierList>(revMso.revocationStatus)
         val trustedRevCa = assertNotNull(revStatus.certificate)
-        val revokedId = ByteString("4eb8cf7d856c456f6b9d58b44b5f5a5d".fromHex())
+        val revokedId = "4eb8cf7d856c456f6b9d58b44b5f5a5d".fromHex()
 
         val identifierList = IdentifierList.fromCwt(
-            cwt = TV.D6_10_IDENTIFIER_LIST_CWT.fromHex(),
+            cwt = TV.D6_10_IDENTIFIER_LIST_CWT.fromHex().toByteArray(),
             trustedRootCert = trustedRevCa,
             atTime = ANNEX_D_TIME
         )
@@ -1544,8 +1544,8 @@ class AnnexDSecondEditionTest {
         assertNull(trustedRevCa.revocationAggregationUri)
         assertFalse(identifierList.contains(revStatus.id))
         assertTrue(identifierList.contains(revokedId))
-        assertTrue(identifierList.contains(ByteString("9609545d7e37e31656cc9476fd87d910".fromHex())))
-        assertTrue(identifierList.contains(ByteString("a8268a3bdec907bc57b36b34e5dec4b0".fromHex())))
+        assertTrue(identifierList.contains("9609545d7e37e31656cc9476fd87d910".fromHex()))
+        assertTrue(identifierList.contains("a8268a3bdec907bc57b36b34e5dec4b0".fromHex()))
 
         var fetchCount = 0
         val client = HttpClient(
@@ -1553,7 +1553,7 @@ class AnnexDSecondEditionTest {
                 fetchCount++
                 assertEquals(revStatus.uri, request.url.toString())
                 respond(
-                    content = TV.D6_10_IDENTIFIER_LIST_CWT.fromHex(),
+                    content = TV.D6_10_IDENTIFIER_LIST_CWT.fromHex().toByteArray(),
                     status = HttpStatusCode.OK,
                     headers = headersOf(HttpHeaders.ContentType, "application/identifierlist+cwt")
                 )
@@ -1625,7 +1625,7 @@ class AnnexDSecondEditionTest {
                             headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
                         )
                         revStatus.uri -> respond(
-                            content = TV.D6_10_IDENTIFIER_LIST_CWT.fromHex(),
+                            content = TV.D6_10_IDENTIFIER_LIST_CWT.fromHex().toByteArray(),
                             status = HttpStatusCode.OK,
                             headers = headersOf(HttpHeaders.ContentType, "application/identifierlist+cwt")
                         )
@@ -1687,11 +1687,11 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD611NonKeyBoundMdoc() = runTest {
-        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHexByteString())
-        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_11_DEVICE_REQUEST.fromHexByteString()))
+        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHex())
+        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_11_DEVICE_REQUEST.fromHex()))
         assertEquals(true, req.docRequests.single().docRequestInfo?.nonKeyBoundSupported)
 
-        val rspItem = Cbor.decode(TV.D6_11_DEVICE_RESPONSE.fromHexByteString())
+        val rspItem = Cbor.decode(TV.D6_11_DEVICE_RESPONSE.fromHex())
         val rsp = DeviceResponse.fromDataItem(rspItem)
         rsp.verify(
             sessionTranscript = sessionTranscript,
@@ -1748,9 +1748,9 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testD7TrustListsVicalAndRical() = runTest {
-        val vicalCose = CoseSign1.fromDataItem(Cbor.decode(TV.D7_1_SIGNED_VICAL.fromHexByteString()))
-        assertEquals(TV.D7_1_VICAL.fromHexByteString(), vicalCose.payload)
-        val signedVical = SignedVical.parse(TV.D7_1_SIGNED_VICAL.fromHex())
+        val vicalCose = CoseSign1.fromDataItem(Cbor.decode(TV.D7_1_SIGNED_VICAL.fromHex()))
+        assertEquals(TV.D7_1_VICAL.fromHex(), vicalCose.payload)
+        val signedVical = SignedVical.parse(TV.D7_1_SIGNED_VICAL.fromHex().toByteArray())
         assertEquals("Example VICAL Provider", signedVical.vical.vicalProvider)
         assertEquals(Instant.parse("2027-01-15T00:00:00Z"), signedVical.vical.date)
         assertEquals(Instant.parse("2027-07-15T00:00:00Z"), signedVical.vical.notAfter)
@@ -1765,7 +1765,7 @@ class AnnexDSecondEditionTest {
             TV.D3_C_DPC_ISSUER_AUTH,
             TV.D3_C_NKB_ISSUER_AUTH,
         )) {
-            val sign1 = CoseSign1.fromDataItem(Cbor.decode(issuerAuthHex.fromHexByteString()))
+            val sign1 = CoseSign1.fromDataItem(Cbor.decode(issuerAuthHex.fromHex()))
             val chain = assertNotNull(
                 sign1.unprotectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)]?.asX509CertChain
             )
@@ -1781,16 +1781,16 @@ class AnnexDSecondEditionTest {
             assertTrue(trustResult.isTrusted, "Expected VICAL trust for ${mso.docType}: ${trustResult.error}")
         }
 
-        val ricalCose = CoseSign1.fromDataItem(Cbor.decode(TV.D7_2_SIGNED_RICAL.fromHexByteString()))
-        assertEquals(TV.D7_2_RICAL.fromHexByteString(), ricalCose.payload)
-        val signedRical = SignedRical.parse(TV.D7_2_SIGNED_RICAL.fromHex())
+        val ricalCose = CoseSign1.fromDataItem(Cbor.decode(TV.D7_2_SIGNED_RICAL.fromHex()))
+        assertEquals(TV.D7_2_RICAL.fromHex(), ricalCose.payload)
+        val signedRical = SignedRical.parse(TV.D7_2_SIGNED_RICAL.fromHex().toByteArray())
         assertEquals("Example RICAL Provider", signedRical.rical.provider)
         assertEquals(1L, signedRical.rical.id)
         assertEquals(Instant.parse("2027-07-15T00:00:00Z"), signedRical.rical.notAfter)
         assertEquals(Instant.parse("2027-04-15T00:00:00Z"), signedRical.rical.nextUpdate)
 
         val ricalTrustManager = RicalTrustManager(signedRical)
-        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_2_DEVICE_REQUEST.fromHexByteString()))
+        val req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_2_DEVICE_REQUEST.fromHex()))
         val readerChain = assertNotNull(req.docRequests[0].readerAuthCertChain).certificates
         val readerTrustResult = ricalTrustManager.verify(chain = readerChain, atTime = ANNEX_D_TIME)
         assertTrue(readerTrustResult.isTrusted, "Expected RICAL trust: ${readerTrustResult.error}")
@@ -1875,7 +1875,7 @@ class AnnexDSecondEditionTest {
         val kEr = p256Key(TV.D2_K_ER_D, TV.D2_K_ER_X, TV.D2_K_ER_Y)
         val kEd = p256Key(TV.D2_K_ED_D, TV.D2_K_ED_X, TV.D2_K_ED_Y)
         val d4Re = ReaderEngagement.fromDataItem(
-            dataItem = Cbor.decode(TV.D4_READER_ENGAGEMENT.fromHexByteString()),
+            dataItem = Cbor.decode(TV.D4_READER_ENGAGEMENT.fromHex()),
             engagementType = MdocEngagementType.CCE_REQUEST
         )
 
@@ -1897,7 +1897,7 @@ class AnnexDSecondEditionTest {
                         cceSelected = true
                         ResponseApdu(
                             status = Nfc.RESPONSE_STATUS_SUCCESS,
-                            payload = ByteString(TV.D5_5_CCE_SELECT_RESPONSE.fromHex())
+                            payload = TV.D5_5_CCE_SELECT_RESPONSE.fromHex()
                         )
                     }
                     Nfc.INS_ENVELOPE -> {
@@ -1908,7 +1908,7 @@ class AnnexDSecondEditionTest {
                         } else {
                             capturedCceReq = extractFromDo53(inBuf.toByteString())
                             inBuf = ByteStringBuilder()
-                            val reply = encapsulateInDo53(ByteString(TV.D4_CCE_HANDOVER_SELECT.fromHex()))
+                            val reply = encapsulateInDo53(TV.D4_CCE_HANDOVER_SELECT.fromHex())
                             val chunkLen = minOf(command.le.takeIf { it > 0 } ?: 256, 256)
                             for (off in 0 until reply.size step chunkLen) {
                                 outChunks.add(reply.substring(off, minOf(off + chunkLen, reply.size)))
@@ -1947,9 +1947,9 @@ class AnnexDSecondEditionTest {
         assertEquals(255, readerResult.apduCommandMaxSize)
         assertEquals(256, readerResult.apduResponseMaxSize)
         assertEquals(kEr, readerResult.eReaderKey)
-        assertContentEquals(TV.D4_DEVICE_ENGAGEMENT.fromHex(), readerResult.encodedDeviceEngagement.toByteArray())
+        assertEquals(TV.D4_DEVICE_ENGAGEMENT.fromHex(), readerResult.encodedDeviceEngagement)
         assertEquals(
-            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(TV.D4_CCE_HANDOVER_SELECT.fromHexByteString()))),
+            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(TV.D4_CCE_HANDOVER_SELECT.fromHex()))),
             Cbor.encode(readerResult.handover[0])
         )
         val l2capMethod = readerResult.connectionMethods
@@ -1982,7 +1982,7 @@ class AnnexDSecondEditionTest {
             },
             onMessageReceived = { msg ->
                 receivedSm1 = msg
-                helper.sendMessage(ByteString(largeReply))
+                helper.sendMessage(largeReply)
             },
             onError = { err -> fail("Unexpected MdocNfcCceEngagementHelper error: $err") },
             handoverPicker = { null },
@@ -2000,7 +2000,7 @@ class AnnexDSecondEditionTest {
             )
         )
         assertEquals(Nfc.RESPONSE_STATUS_SUCCESS, selectRsp.status)
-        assertContentEquals(TV.D5_5_CCE_SELECT_RESPONSE.fromHex(), selectRsp.payload.toByteArray())
+        assertEquals(TV.D5_5_CCE_SELECT_RESPONSE.fromHex(), selectRsp.payload)
 
         val hsRsp = helper.processApdu(
             CommandApdu(
@@ -2008,7 +2008,7 @@ class AnnexDSecondEditionTest {
                 ins = Nfc.INS_ENVELOPE,
                 p1 = 0,
                 p2 = 0,
-                payload = encapsulateInDo53(ByteString(TV.D4_CCE_HANDOVER_REQUEST.fromHex())),
+                payload = encapsulateInDo53(TV.D4_CCE_HANDOVER_REQUEST.fromHex()),
                 le = 0x100
             )
         )
@@ -2016,7 +2016,7 @@ class AnnexDSecondEditionTest {
         assertNull(handoverMethod)
         assertEquals(kEr.publicKey, handoverEReaderKey)
         assertEquals(
-            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(TV.D4_CCE_HANDOVER_REQUEST.fromHexByteString()))),
+            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(TV.D4_CCE_HANDOVER_REQUEST.fromHex()))),
             Cbor.encode(assertNotNull(handoverItem)[1])
         )
         val hsCbor = Cbor.decode(extractFromDo53(hsRsp.payload))
@@ -2026,23 +2026,23 @@ class AnnexDSecondEditionTest {
         )
         assertEquals(Cbor.encode(hsCbor[0]), assertNotNull(handoverDe))
 
-        val sm1Rsp1 = helper.processApdu(CommandApdu.decode(TV.D5_5_SM1_COMMAND_APDU_1.fromHex()))
-        assertContentEquals(TV.D5_5_SM1_RESPONSE_APDU_1.fromHex(), sm1Rsp1.encode())
+        val sm1Rsp1 = helper.processApdu(CommandApdu.decode(TV.D5_5_SM1_COMMAND_APDU_1.fromHex().toByteArray()))
+        assertContentEquals(TV.D5_5_SM1_RESPONSE_APDU_1.fromHex().toByteArray(), sm1Rsp1.encode())
 
-        var chunkRsp = helper.processApdu(CommandApdu.decode(TV.D5_5_SM1_COMMAND_APDU_2.fromHex()))
-        assertEquals(TV.D5_5_SESSION_MESSAGE_1.fromHex().toList(), assertNotNull(receivedSm1).toByteArray().toList())
+        var chunkRsp = helper.processApdu(CommandApdu.decode(TV.D5_5_SM1_COMMAND_APDU_2.fromHex().toByteArray()))
+        assertEquals(TV.D5_5_SESSION_MESSAGE_1.fromHex(), assertNotNull(receivedSm1))
         assertEquals(Nfc.RESPONSE_STATUS_CHAINING_RESPONSE_BYTES_STILL_AVAILABLE, chunkRsp.status)
         assertEquals(256, chunkRsp.payload.size)
         assertEquals(0x53.toByte(), chunkRsp.payload[0])
 
         val assembledReply = ByteStringBuilder()
         assembledReply.append(chunkRsp.payload)
-        val getResponseCmd = CommandApdu.decode(TV.D5_5_SM2_COMMAND_APDU_1.fromHex())
+        val getResponseCmd = CommandApdu.decode(TV.D5_5_SM2_COMMAND_APDU_1.fromHex().toByteArray())
         while (chunkRsp.status != Nfc.RESPONSE_STATUS_SUCCESS) {
             chunkRsp = helper.processApdu(getResponseCmd)
             assembledReply.append(chunkRsp.payload)
         }
-        assertContentEquals(largeReply, extractFromDo53(assembledReply.toByteString()).toByteArray())
+        assertEquals(largeReply, extractFromDo53(assembledReply.toByteString()))
 
         // Also confirm MdocNfcCceEngagementHelper negotiates D.4's BLE L2CAP method when picked
         var pickedBleMethod: MdocConnectionMethod? = null
@@ -2076,7 +2076,7 @@ class AnnexDSecondEditionTest {
                     ins = Nfc.INS_ENVELOPE,
                     p1 = 0,
                     p2 = 0,
-                    payload = encapsulateInDo53(ByteString(TV.D4_CCE_HANDOVER_REQUEST.fromHex())),
+                    payload = encapsulateInDo53(TV.D4_CCE_HANDOVER_REQUEST.fromHex()),
                     le = 0x100
                 )
             ).status
@@ -2099,8 +2099,8 @@ class AnnexDSecondEditionTest {
         }
 
         // 1. D.5.3 Static Handover via mdocReaderNfcHandover (CCE AID -> 0x6a82 fallback)
-        val ccStatic = ResponseApdu.decode(TV.D5_3_CC_FILE_RESPONSE_APDU.fromHex()).payload
-        val ndefStatic = wrapNdefFile(TV.D5_3_HANDOVER_SELECT.fromHex())
+        val ccStatic = ResponseApdu.decode(TV.D5_3_CC_FILE_RESPONSE_APDU.fromHex().toByteArray()).payload
+        val ndefStatic = wrapNdefFile(TV.D5_3_HANDOVER_SELECT.fromHex().toByteArray())
         val staticTag = object : NfcIsoTag() {
             override val maxTransceiveLength: Int = 1024
             private var selectedFileId: Int = 0
@@ -2146,7 +2146,7 @@ class AnnexDSecondEditionTest {
                 .psm
         )
         val d4Re = ReaderEngagement.fromDataItem(
-            Cbor.decode(TV.D4_READER_ENGAGEMENT.fromHexByteString()),
+            Cbor.decode(TV.D4_READER_ENGAGEMENT.fromHex()),
             MdocEngagementType.CCE_REQUEST
         )
         val d53Reconstructed = buildCborArray {
@@ -2154,13 +2154,13 @@ class AnnexDSecondEditionTest {
             add(Cbor.decode(d4Re.eReaderKeyBytes!!))
             add(staticResult.handover)
         }
-        assertEquals(TV.D5_3_SESSION_TRANSCRIPT.fromHexByteString(), Cbor.encode(d53Reconstructed))
+        assertEquals(TV.D5_3_SESSION_TRANSCRIPT.fromHex(), Cbor.encode(d53Reconstructed))
 
         // 2. D.5.4 Negotiated Handover via mdocReaderNfcHandover
         val kEr = p256Key(TV.D2_K_ER_D, TV.D2_K_ER_X, TV.D2_K_ER_Y)
         val hrBytes = TV.D5_4_HANDOVER_REQUEST.fromHex()
         val hsBytes = TV.D5_4_HANDOVER_SELECT.fromHex()
-        val hrMsg = NdefMessage.fromEncoded(hrBytes)
+        val hrMsg = NdefMessage.fromEncoded(hrBytes.toByteArray())
         val d54ReRecord = hrMsg.records.single {
             it.type.decodeToString() == Nfc.EXTERNAL_TYPE_ISO_18013_5_READER_ENGAGEMENT
         }
@@ -2174,12 +2174,12 @@ class AnnexDSecondEditionTest {
             )
         }
         val expectedBleUuid = d54ReaderMethods.filterIsInstance<MdocConnectionMethod.Ble>().first().uuid
-        val ccNegotiated = ResponseApdu.decode(TV.D5_4_CC_FILE_RESPONSE_APDU.fromHex()).payload
+        val ccNegotiated = ResponseApdu.decode(TV.D5_4_CC_FILE_RESPONSE_APDU.fromHex().toByteArray()).payload
         var capturedHrMessage: NdefMessage? = null
         val negotiatedTag = object : NfcIsoTag() {
             override val maxTransceiveLength: Int = 1024
             private var selectedFileId: Int = 0
-            private var currentNdefFile = wrapNdefFile(TV.D5_4_TNEP_SERVICE_PARAMETER.fromHex())
+            private var currentNdefFile = wrapNdefFile(TV.D5_4_TNEP_SERVICE_PARAMETER.fromHex().toByteArray())
             private var writeBuffer: ByteStringBuilder? = null
             private var writeStep = 0
 
@@ -2238,7 +2238,7 @@ class AnnexDSecondEditionTest {
                             )
                         } else {
                             capturedHrMessage = completedMessage
-                            currentNdefFile = wrapNdefFile(hsBytes)
+                            currentNdefFile = wrapNdefFile(hsBytes.toByteArray())
                         }
                         writeStep++
                     }
@@ -2263,11 +2263,11 @@ class AnnexDSecondEditionTest {
             )
         )
         assertEquals(MdocHandoverType.NEGOTIATED_HANDOVER, negResult.type)
-        val d54DePayload = NdefMessage.fromEncoded(hsBytes).records
+        val d54DePayload = NdefMessage.fromEncoded(hsBytes.toByteArray()).records
             .single { it.type.decodeToString() == Nfc.EXTERNAL_TYPE_ISO_18013_5_DEVICE_ENGAGEMENT }
             .payload
         assertContentEquals(d54DePayload.toByteArray(), negResult.encodedDeviceEngagement.toByteArray())
-        assertEquals(ByteString(hsBytes), negResult.handover[0].asBstr)
+        assertEquals(hsBytes, negResult.handover[0].asBstr)
         val gattCentral = negResult.connectionMethods
             .filterIsInstance<MdocConnectionMethod.Ble.GattCentral>()
             .single()
@@ -2401,7 +2401,7 @@ class AnnexDSecondEditionTest {
         val teMsg = readNdefFile()
         assertEquals(0, TnepStatusRecord.fromNdefRecord(teMsg.records.single())?.status)
 
-        writeNdefFile(hrBytes)
+        writeNdefFile(hrBytes.toByteArray())
         val helperHsMsg = readNdefFile()
         assertNotNull(HandoverSelectRecord.fromNdefRecord(helperHsMsg.records[0]))
         val helperDeRecord = helperHsMsg.records.single {
@@ -2409,7 +2409,7 @@ class AnnexDSecondEditionTest {
         }
         assertContentEquals(assertNotNull(helperDe).toByteArray(), helperDeRecord.payload.toByteArray())
         assertTrue(assertNotNull(helperMethods).single() is MdocConnectionMethod.Ble)
-        assertEquals(ByteString(hrBytes), assertNotNull(helperHandover)[1].asBstr)
+        assertEquals(hrBytes, assertNotNull(helperHandover)[1].asBstr)
         assertEquals(ByteString(helperHsMsg.encode()), assertNotNull(helperHandover)[0].asBstr)
     }
 
@@ -2421,7 +2421,7 @@ class AnnexDSecondEditionTest {
      */
     @Test
     fun testAnnexDSerializationRoundTrips() = runTest {
-        val d4SessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHexByteString())
+        val d4SessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHex())
         val kEr = p256Key(TV.D2_K_ER_D, TV.D2_K_ER_X, TV.D2_K_ER_Y)
         val kHpkeR = p256Key(TV.D2_K_HPKE_R_D, TV.D2_K_HPKE_R_X, TV.D2_K_HPKE_R_Y)
 
@@ -2431,7 +2431,7 @@ class AnnexDSecondEditionTest {
             TV.D5_1_DEVICE_ENGAGEMENT to MdocEngagementType.DEVICE_QR,
             TV.D5_2_DEVICE_ENGAGEMENT to MdocEngagementType.READER_QR,
         )) {
-            val original = DeviceEngagement.fromDataItem(Cbor.decode(hex.fromHexByteString()), type)
+            val original = DeviceEngagement.fromDataItem(Cbor.decode(hex.fromHex()), type)
             val reEncoded = Cbor.encode(original.toDataItem(type))
             val reparsed = DeviceEngagement.fromDataItem(Cbor.decode(reEncoded), type)
             assertEquals(original.version, reparsed.version)
@@ -2445,7 +2445,7 @@ class AnnexDSecondEditionTest {
             TV.D4_READER_ENGAGEMENT to MdocEngagementType.CCE_REQUEST,
             TV.D5_2_READER_ENGAGEMENT to MdocEngagementType.READER_QR,
         )) {
-            val original = ReaderEngagement.fromDataItem(Cbor.decode(hex.fromHexByteString()), type)
+            val original = ReaderEngagement.fromDataItem(Cbor.decode(hex.fromHex()), type)
             val reEncoded = Cbor.encode(original.toDataItem(type))
             val reparsed = ReaderEngagement.fromDataItem(Cbor.decode(reEncoded), type)
             assertEquals(original.version, reparsed.version)
@@ -2490,7 +2490,7 @@ class AnnexDSecondEditionTest {
             TV.D6_9_DEVICE_REQUEST,
             TV.D6_11_DEVICE_REQUEST,
         )) {
-            val original = DeviceRequest.fromDataItem(Cbor.decode(reqHex.fromHexByteString()))
+            val original = DeviceRequest.fromDataItem(Cbor.decode(reqHex.fromHex()))
             val reparsed = DeviceRequest.fromDataItem(Cbor.decode(Cbor.encode(original.toDataItem())))
             original.verifyReaderAuthentication(sessionTranscript = d4SessionTranscript, atTime = ANNEX_D_TIME)
             reparsed.verifyReaderAuthentication(sessionTranscript = d4SessionTranscript, atTime = ANNEX_D_TIME)
@@ -2504,30 +2504,30 @@ class AnnexDSecondEditionTest {
         val paymentRepo = DocumentTypeRepository().apply {
             addTransactionType(AnnexDPaymentTransactionType())
         }
-        val d4Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D4_DEVICE_REQUEST.fromHexByteString()))
-        val d61Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_1_DEVICE_REQUEST.fromHexByteString()))
-        val d65Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_5_DEVICE_REQUEST.fromHexByteString()))
-        val d66Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_6_DEVICE_REQUEST.fromHexByteString()))
-        val d67Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_7_DEVICE_REQUEST.fromHexByteString()))
-        val d68Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_8_DEVICE_REQUEST.fromHexByteString()))
-        val d69Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_9_DEVICE_REQUEST.fromHexByteString()))
-        val d611Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_11_DEVICE_REQUEST.fromHexByteString()))
+        val d4Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D4_DEVICE_REQUEST.fromHex()))
+        val d61Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_1_DEVICE_REQUEST.fromHex()))
+        val d65Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_5_DEVICE_REQUEST.fromHex()))
+        val d66Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_6_DEVICE_REQUEST.fromHex()))
+        val d67Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_7_DEVICE_REQUEST.fromHex()))
+        val d68Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_8_DEVICE_REQUEST.fromHex()))
+        val d69Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_9_DEVICE_REQUEST.fromHex()))
+        val d611Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_11_DEVICE_REQUEST.fromHex()))
 
-        val d4Rsp = DeviceResponse.fromDataItem(Cbor.decode(TV.D4_DEVICE_RESPONSE.fromHexByteString()))
+        val d4Rsp = DeviceResponse.fromDataItem(Cbor.decode(TV.D4_DEVICE_RESPONSE.fromHex()))
         DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(d4Rsp.toDataItem()))).verify(
             sessionTranscript = d4SessionTranscript,
             eReaderKey = AsymmetricKey.AnonymousExplicit(kEr),
             deviceRequest = d4Req,
             atTime = ANNEX_D_TIME
         )
-        val d64Rsp = DeviceResponse.fromDataItem(Cbor.decode(TV.D6_4_DEVICE_RESPONSE.fromHexByteString()))
+        val d64Rsp = DeviceResponse.fromDataItem(Cbor.decode(TV.D6_4_DEVICE_RESPONSE.fromHex()))
         DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(d64Rsp.toDataItem()))).verify(
             sessionTranscript = d4SessionTranscript,
             eReaderKey = AsymmetricKey.AnonymousExplicit(kEr),
             deviceRequest = d61Req,
             atTime = ANNEX_D_TIME
         )
-        val d66Rsp = DeviceResponse.fromDataItem(Cbor.decode(TV.D6_6_DEVICE_RESPONSE.fromHexByteString()))
+        val d66Rsp = DeviceResponse.fromDataItem(Cbor.decode(TV.D6_6_DEVICE_RESPONSE.fromHex()))
         DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(d66Rsp.toDataItem()))).verify(
             sessionTranscript = d4SessionTranscript,
             deviceRequest = d66Req,
@@ -2541,14 +2541,14 @@ class AnnexDSecondEditionTest {
             TV.D6_9_DEVICE_RESPONSE to d69Req,
             TV.D6_11_DEVICE_RESPONSE to d611Req,
         )) {
-            val original = DeviceResponse.fromDataItem(Cbor.decode(rspHex.fromHexByteString()))
+            val original = DeviceResponse.fromDataItem(Cbor.decode(rspHex.fromHex()))
             val reparsed = DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(original.toDataItem())))
             assertEquals(original.version, reparsed.version)
             reparsed.verify(sessionTranscript = d4SessionTranscript, deviceRequest = req, atTime = ANNEX_D_TIME)
         }
 
         // D.6.5 EncryptedDocuments + EncryptedDocumentsPlaintext round-trip
-        val d65Rsp = DeviceResponse.fromDataItem(Cbor.decode(TV.D6_5_DEVICE_RESPONSE.fromHexByteString()))
+        val d65Rsp = DeviceResponse.fromDataItem(Cbor.decode(TV.D6_5_DEVICE_RESPONSE.fromHex()))
         val reparsedD65 = DeviceResponse.fromDataItem(Cbor.decode(Cbor.encode(d65Rsp.toDataItem())))
         reparsedD65.verify(sessionTranscript = d4SessionTranscript, deviceRequest = d65Req, atTime = ANNEX_D_TIME)
         val encParams = assertNotNull(d65Req.docRequests[1].docRequestInfo?.docResponseEncryption)
@@ -2577,7 +2577,7 @@ class AnnexDSecondEditionTest {
     @Test
     fun testAnnexDWalletPresentmentEndToEnd() = runTest {
         val now = Clock.System.now().truncateToWholeSeconds()
-        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHexByteString())
+        val sessionTranscript = Cbor.decode(TV.D4_SESSION_TRANSCRIPT.fromHex())
 
         suspend fun runPresentment(
             harness: DocumentStoreTestHarness,
@@ -2613,7 +2613,7 @@ class AnnexDSecondEditionTest {
                     )
                 )
             )
-            val d4Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D4_DEVICE_REQUEST.fromHexByteString()))
+            val d4Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D4_DEVICE_REQUEST.fromHex()))
             val rsp = runPresentment(harness, d4Req)
             assertEquals("1.1", rsp.version)
             val verified = VerificationUtil.verifyMdocDeviceResponse(
@@ -2631,7 +2631,7 @@ class AnnexDSecondEditionTest {
         }
 
         // D.6.1 alternativeDataElements: prefers age_over_18 when present, falls back to birth_date when absent
-        val d61Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_1_DEVICE_REQUEST.fromHexByteString()))
+        val d61Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_1_DEVICE_REQUEST.fromHex()))
         run {
             val primaryHarness = DocumentStoreTestHarness().apply { initialize() }
             primaryHarness.provisionMdoc(
@@ -2694,7 +2694,7 @@ class AnnexDSecondEditionTest {
         // D.6.5 docResponseEncryption + matchSameDocuments = 0
         run {
             val kHpkeR = p256Key(TV.D2_K_HPKE_R_D, TV.D2_K_HPKE_R_X, TV.D2_K_HPKE_R_Y)
-            val d65Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_5_DEVICE_REQUEST.fromHexByteString()))
+            val d65Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_5_DEVICE_REQUEST.fromHex()))
             val encParams = assertNotNull(d65Req.docRequests[1].docRequestInfo?.docResponseEncryption)
             val harness = DocumentStoreTestHarness().apply { initialize() }
             harness.provisionMdoc(
@@ -2745,7 +2745,7 @@ class AnnexDSecondEditionTest {
 
         // D.6.6 payment transaction data signing
         run {
-            val d66Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_6_DEVICE_REQUEST.fromHexByteString()))
+            val d66Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_6_DEVICE_REQUEST.fromHex()))
             val harness = DocumentStoreTestHarness().apply {
                 initialize()
                 documentTypeRepository.addTransactionType(AnnexDPaymentTransactionType())
@@ -2782,7 +2782,7 @@ class AnnexDSecondEditionTest {
 
         // D.6.8 dc+sd-jwt + dataElementIdentifierMapping
         run {
-            val d68Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_8_DEVICE_REQUEST.fromHexByteString()))
+            val d68Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_8_DEVICE_REQUEST.fromHex()))
             val harness = DocumentStoreTestHarness().apply { initialize() }
             harness.provisionSdJwtVc(
                 displayName = "AnnexD-D68-SdJwt",
@@ -2828,7 +2828,7 @@ class AnnexDSecondEditionTest {
 
         // D.6.9 uniqueDocSetRequired = false returning 2 PhotoID documents
         run {
-            val d69Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_9_DEVICE_REQUEST.fromHexByteString()))
+            val d69Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_9_DEVICE_REQUEST.fromHex()))
             val harness = DocumentStoreTestHarness().apply { initialize() }
             for (givenName in listOf("Alex", "Robin")) {
                 harness.provisionMdoc(
@@ -2866,7 +2866,7 @@ class AnnexDSecondEditionTest {
 
         // D.6.11 nonKeyBoundSupported = true returning keyless EventTicket mdoc
         run {
-            val d611Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_11_DEVICE_REQUEST.fromHexByteString()))
+            val d611Req = DeviceRequest.fromDataItem(Cbor.decode(TV.D6_11_DEVICE_REQUEST.fromHex()))
             val harness = DocumentStoreTestHarness().apply { initialize() }
             harness.provisionKeylessMdoc(
                 displayName = "AnnexD-D611-Ticket",

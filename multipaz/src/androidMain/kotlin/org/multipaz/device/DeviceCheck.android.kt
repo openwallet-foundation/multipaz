@@ -5,7 +5,6 @@ import kotlinx.io.bytestring.isEmpty
 import org.multipaz.securearea.AndroidKeystoreCreateKeySettings
 import org.multipaz.securearea.SecureArea
 import org.multipaz.util.Logger
-import org.multipaz.util.withUnsafeByteArray
 
 /**
  * Generates statements validating device/app/OS integrity. Details of these
@@ -39,12 +38,10 @@ actual object DeviceCheck {
         assertion: Assertion
     ): DeviceAssertion {
         val assertionData = assertion.toCbor()
-        val signature = assertionData.withUnsafeByteArray { data ->
-            secureArea.sign(
-                alias = deviceAttestationId,
-                dataToSign = data
-            )
-        }
+        val signature = secureArea.sign(
+            alias = deviceAttestationId,
+            dataToSign = assertionData
+        )
         return DeviceAssertion(
             assertionData = assertionData,
             platformAssertion = signature.toCoseEncoded()

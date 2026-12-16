@@ -144,18 +144,18 @@ class MdocNfcCceEngagementHelperTest {
     private suspend fun getEDeviceKey(): EcPrivateKey {
         return EcPrivateKeyDoubleCoordinate(
             curve = EcCurve.P256,
-            x = ByteString("711b420f708e686917b799e5991346c318a6bd89ac32d04e78cb537cd89dcaa9".fromHex()),
-            y = ByteString("1b99557fca9a63617246669eababc7a36068db058e9c98b067a5eba3233b451c".fromHex()),
-            d = "18c78253d73ceb03088a1b3a9a14317aef2af89ea0d6a435eaac3fc19d5fe02d".fromHex()
+            x = "711b420f708e686917b799e5991346c318a6bd89ac32d04e78cb537cd89dcaa9".fromHex(),
+            y = "1b99557fca9a63617246669eababc7a36068db058e9c98b067a5eba3233b451c".fromHex(),
+            d = "18c78253d73ceb03088a1b3a9a14317aef2af89ea0d6a435eaac3fc19d5fe02d".fromHex().toByteArray()
         )
     }
 
     private suspend fun getEReaderKey(): EcPrivateKey {
         return EcPrivateKeyDoubleCoordinate(
             curve = EcCurve.P256,
-            x = ByteString("db1b6d2cc5e6baebd12fb76d4fa40957659832e41cade15db9038f37ef5ba321".fromHex()),
-            y = ByteString("b0361e208471bb94a687089c4957fc4d9983abe04cdeeb155bcd690640137727".fromHex()),
-            d = "4e1238f4f265bf02e63af384690940ddf67a9d19577119a48e78fcc4a3fed971".fromHex()
+            x = "db1b6d2cc5e6baebd12fb76d4fa40957659832e41cade15db9038f37ef5ba321".fromHex(),
+            y = "b0361e208471bb94a687089c4957fc4d9983abe04cdeeb155bcd690640137727".fromHex(),
+            d = "4e1238f4f265bf02e63af384690940ddf67a9d19577119a48e78fcc4a3fed971".fromHex().toByteArray()
         )
     }
 

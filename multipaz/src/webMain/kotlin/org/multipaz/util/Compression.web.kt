@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.io.Buffer
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.readByteArray
 import js.array.jsArrayOf
 import js.buffer.ArrayBuffer
@@ -26,25 +27,23 @@ import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsException
 import kotlin.js.unsafeCast
 
-actual suspend fun ByteArray.deflate(compressionLevel: Int): ByteArray {
+actual suspend fun ByteString.deflate(compressionLevel: Int): ByteString {
     require(compressionLevel >= 0 && compressionLevel <= 9) {
         "Compression level $compressionLevel is invalid, must be between 0 and 9"
     }
-    val jsData = this.toUint8Array()
-    val blob = Blob(jsArrayOf(jsData))
+    val blob = withUnsafeByteArray { Blob(jsArrayOf(it.toUint8Array())) }
     val inputStream = blob.stream()
     val compressor = CompressionStream(CompressionFormat.deflateRaw)
     val transform = compressor.unsafeCast<ReadableWritablePair<Uint8Array<*>, Uint8Array<ArrayBuffer>>>()
     val outputStream = inputStream.pipeThrough(transform)
     val compressedBuffer = Response(outputStream as BodyInit?).arrayBuffer()
-    return Int8Array(compressedBuffer).toByteArray()
+    return Int8Array(compressedBuffer).toByteArray().wrapAsByteStringUnsafe()
 }
 
 @OptIn(ExperimentalWasmJsInterop::class)
-actual suspend fun ByteArray.inflate(maxSize: Int): ByteArray {
+actual suspend fun ByteString.inflate(maxSize: Int): ByteString {
     require(maxSize >= 0) { "maxSize must be non-negative, was $maxSize" }
-    val jsData = this.toUint8Array()
-    val blob = Blob(jsArrayOf(jsData))
+    val blob = withUnsafeByteArray { Blob(jsArrayOf(it.toUint8Array())) }
     val inputStream = blob.stream()
     val decompressor = DecompressionStream(CompressionFormat.deflateRaw)
     val transform = decompressor.unsafeCast<ReadableWritablePair<Uint8Array<*>, Uint8Array<ArrayBuffer>>>()
@@ -72,7 +71,7 @@ actual suspend fun ByteArray.inflate(maxSize: Int): ByteArray {
                 totalSize += chunkSize
             }
         }
-        return buffer.readByteArray()
+        return buffer.readByteArray().wrapAsByteStringUnsafe()
     } catch (e: CancellationException) {
         throw e
     } catch (e: IllegalArgumentException) {

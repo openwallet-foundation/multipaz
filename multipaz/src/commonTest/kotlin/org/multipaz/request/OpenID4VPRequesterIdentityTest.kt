@@ -137,7 +137,7 @@ class OpenID4VPRequesterIdentityTest {
         val chain = certChain(null)
         val leafHash = Crypto.digest(
             Algorithm.SHA256,
-            chain.certificates.first().encoded.toByteArray()
+            chain.certificates.first().encoded
         ).toBase64Url()
         val clientId = "x509_hash:$leafHash"
         val identity = OpenID4VPRequesterIdentity.fromSignedRequest(chain, clientId)
@@ -150,7 +150,7 @@ class OpenID4VPRequesterIdentityTest {
         val chain = certChain(null)
         val leafHash = Crypto.digest(
             Algorithm.SHA256,
-            chain.certificates.first().encoded.toByteArray()
+            chain.certificates.first().encoded
         ).toBase64Url()
         for (badClientId in listOf(
             "x509_hash:",

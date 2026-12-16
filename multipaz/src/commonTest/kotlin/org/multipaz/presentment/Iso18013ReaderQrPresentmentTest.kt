@@ -130,7 +130,7 @@ class Iso18013ReaderQrPresentmentTest {
         val encodedReaderEngagement = Cbor.encode(
             readerEngagement.toDataItem(MdocEngagementType.READER_QR)
         ).toByteArray()
-        val uri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
+        val uri = ReaderEngagement.QR_URI_PREFIX + ByteString(encodedReaderEngagement).toBase64Url()
         val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
         var verifiedResponse: DeviceResponse? = null
 
@@ -461,7 +461,7 @@ class Iso18013ReaderQrPresentmentTest {
             val encodedReaderEngagement = Cbor.encode(
                 readerEngagement.toDataItem(MdocEngagementType.READER_QR)
             ).toByteArray()
-            val uri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
+            val uri = ReaderEngagement.QR_URI_PREFIX + ByteString(encodedReaderEngagement).toBase64Url()
             val readerHandover = ReaderEngagement.computeHandover(encodedReaderEngagement)
 
             var holderTelemetry: PresentmentTelemetry? = null
@@ -589,7 +589,7 @@ class Iso18013ReaderQrPresentmentTest {
             val encodedReaderEngagement = Cbor.encode(
                 readerEngagement.toDataItem(MdocEngagementType.READER_QR)
             ).toByteArray()
-            val uri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
+            val uri = ReaderEngagement.QR_URI_PREFIX + ByteString(encodedReaderEngagement).toBase64Url()
             val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
 
             val readerJob = launch {
@@ -661,7 +661,7 @@ class Iso18013ReaderQrPresentmentTest {
             val encodedReaderEngagement = Cbor.encode(
                 readerEngagement.toDataItem(MdocEngagementType.READER_QR)
             ).toByteArray()
-            val uri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
+            val uri = ReaderEngagement.QR_URI_PREFIX + ByteString(encodedReaderEngagement).toBase64Url()
             val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
 
             val readerJob = launch {
@@ -773,7 +773,7 @@ class Iso18013ReaderQrPresentmentTest {
             canonicalReMap.copyOfRange(1, canonicalReMap.size) +
             byteArrayOf(0xFF.toByte())
 
-        val uri = ReaderEngagement.QR_URI_PREFIX + nonCanonicalReaderEngagement.toBase64Url()
+        val uri = ReaderEngagement.QR_URI_PREFIX + ByteString(nonCanonicalReaderEngagement).toBase64Url()
         val expectedHandover = ReaderEngagement.computeHandover(nonCanonicalReaderEngagement)
 
         val nonCanonicalEReaderKeyBytes = Cbor.encode(
@@ -842,7 +842,7 @@ class Iso18013ReaderQrPresentmentTest {
                 addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = bleUuid))
             }.toDataItem(MdocEngagementType.READER_QR)
         )
-        val validPayloadB64 = validEncodedRe.toByteArray().toBase64Url()
+        val validPayloadB64 = validEncodedRe.toBase64Url()
 
         // 1. Legacy "mdoc:", uppercase "MDOCREADER:", authority forms, empty payload, Annex A, and wrong scheme rejected
         val badUris = listOf(
@@ -905,7 +905,7 @@ class Iso18013ReaderQrPresentmentTest {
             },
         )
         for (badItem in invalidReaderEngagementItems) {
-            val badUri = ReaderEngagement.QR_URI_PREFIX + Cbor.encode(badItem).toByteArray().toBase64Url()
+            val badUri = ReaderEngagement.QR_URI_PREFIX + Cbor.encode(badItem).toBase64Url()
             assertFailsWith<IllegalArgumentException> {
                 Iso18013ReaderQrPresentment(
                     uri = badUri,
@@ -940,7 +940,7 @@ class Iso18013ReaderQrPresentmentTest {
             buildReaderEngagement(eReaderKey = p384Key, version = "1.1") {
                 addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = bleUuid))
             }.toDataItem(MdocEngagementType.READER_QR)
-        ).toByteArray().toBase64Url()
+        ).toBase64Url()
         var unsupportedCurveTelemetry: PresentmentTelemetry? = null
         assertFailsWith<IllegalArgumentException> {
             Iso18013ReaderQrPresentment(
@@ -1030,7 +1030,7 @@ class Iso18013ReaderQrPresentmentTest {
             buildReaderEngagement(eReaderKey = eReaderKey, version = "1.1") {
                 addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = UUID.randomUUID()))
             }.toDataItem(MdocEngagementType.READER_QR)
-        ).toByteArray().toBase64Url()
+        ).toBase64Url()
 
         var capturedTelemetry: PresentmentTelemetry? = null
         assertFailsWith<PresentmentTimeout> {

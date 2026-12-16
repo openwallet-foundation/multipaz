@@ -38,7 +38,6 @@ import org.multipaz.mdoc.util.MdocUtil.generateDocumentRequest
 import org.multipaz.mdoc.util.MdocUtil.generateIssuerNameSpaces
 import org.multipaz.mdoc.util.MdocUtil.stripIssuerNameSpaces
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toHex
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -150,25 +149,25 @@ class MdocUtilTest {
         assertEquals(3, digests.size.toLong())
         assertEquals(
             "9f10afbca223fcfe0ee9f239e995cfe79e7f845b68981a4a0943706717c64efa",
-            digests[0L]!!.toHex()
+            ByteString(digests[0L]!!).toHex()
         )
         assertEquals(
             "a5e74b031ea380267d39905981ea80c68178229219556ffd72d312a0366a7d63",
-            digests[4L]!!.toHex()
+            ByteString(digests[4L]!!).toHex()
         )
         assertEquals(
             "03f0ac0623c2eaefd76bcbca00df782d84f544cf7ac1b1f9ed46144275e1d47c",
-            digests[2L]!!.toHex()
+            ByteString(digests[2L]!!).toHex()
         )
         digests = calculateDigestsForNameSpace("ns2", issuerNameSpaces, Algorithm.SHA256)
         assertEquals(2, digests.size.toLong())
         assertEquals(
             "fd69be5fcc0df04ae78e147bb3ad95ce4ecff51028322cccf02195f36612a212",
-            digests[1L]!!.toHex()
+            ByteString(digests[1L]!!).toHex()
         )
         assertEquals(
             "47083a3473ddfcf3c8cc00f2035ac41d0b791fc50106be416c068536c249c0dd",
-            digests[3L]!!.toHex()
+            ByteString(digests[3L]!!).toHex()
         )
 
         // Check stripping
@@ -242,7 +241,7 @@ class MdocUtilTest {
     @Test
     fun testGetDigestsForNameSpaceInTestVectors() = runTest {
         val deviceResponse = Cbor.decode(
-            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString()
+            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex()
         )
         val documentDataItem = deviceResponse["documents"][0]
         val issuerSigned = documentDataItem["issuerSigned"]
@@ -279,12 +278,12 @@ class MdocUtilTest {
     @Test
     fun testGenerateDocumentRequest() = runTest {
         val encodedSessionTranscriptBytes =
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
         val encodedSessionTranscript = Cbor.encode(
             Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
         )
         val parser = DeviceRequestParser(
-            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex().toByteArray(),
             encodedSessionTranscript.toByteArray()
         )
         val request = parser.parse()

@@ -4,6 +4,7 @@ package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 
@@ -82,6 +83,33 @@ expect object Crypto {
      */
     val secureRandom: Random
 
+    internal suspend fun digestBytes(
+        algorithm: Algorithm,
+        message: ByteArray
+    ): ByteArray
+
+    internal suspend fun macBytes(
+        algorithm: Algorithm,
+        key: SecretKey,
+        message: ByteArray
+    ): ByteArray
+
+    internal suspend fun encryptBytes(
+        algorithm: Algorithm,
+        key: SecretKey,
+        nonce: ByteArray,
+        messagePlaintext: ByteArray,
+        aad: ByteArray? = null
+    ): ByteArray
+
+    internal suspend fun decryptBytes(
+        algorithm: Algorithm,
+        key: SecretKey,
+        nonce: ByteArray,
+        messageCiphertext: ByteArray,
+        aad: ByteArray? = null
+    ): ByteArray
+
     /**
      * Message digest function.
      *
@@ -93,8 +121,8 @@ expect object Crypto {
      */
     suspend fun digest(
         algorithm: Algorithm,
-        message: ByteArray
-    ): ByteArray
+        message: ByteString
+    ): ByteString
 
     /**
      * Message authentication code function.
@@ -109,11 +137,14 @@ expect object Crypto {
     suspend fun mac(
         algorithm: Algorithm,
         key: SecretKey,
-        message: ByteArray
-    ): ByteArray
+        message: ByteString
+    ): ByteString
 
     /**
      * Message encryption.
+     *
+     * Do not pass raw cryptographic keys or secret material in [ByteString] since it cannot be
+     * wiped from memory.
      *
      * @param algorithm must be one of [Algorithm.A128GCM], [Algorithm.A192GCM], [Algorithm.A256GCM],
      *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], or
@@ -128,13 +159,16 @@ expect object Crypto {
     suspend fun encrypt(
         algorithm: Algorithm,
         key: SecretKey,
-        nonce: ByteArray,
-        messagePlaintext: ByteArray,
-        aad: ByteArray? = null
-    ): ByteArray
+        nonce: ByteString,
+        messagePlaintext: ByteString,
+        aad: ByteString? = null
+    ): ByteString
 
     /**
      * Message decryption.
+     *
+     * Do not pass decrypted cryptographic keys or secrets out as [ByteString] when they need to
+     * be wiped from memory.
      *
      * @param algorithm must be one of [Algorithm.A128GCM], [Algorithm.A192GCM], [Algorithm.A256GCM],
      *   [Algorithm.A128CBC], [Algorithm.A192CBC], [Algorithm.A256CBC], or
@@ -150,10 +184,10 @@ expect object Crypto {
     suspend fun decrypt(
         algorithm: Algorithm,
         key: SecretKey,
-        nonce: ByteArray,
-        messageCiphertext: ByteArray,
-        aad: ByteArray? = null
-    ): ByteArray
+        nonce: ByteString,
+        messageCiphertext: ByteString,
+        aad: ByteString? = null
+    ): ByteString
 
     /**
      * Checks signature validity.
@@ -168,7 +202,7 @@ expect object Crypto {
      */
     suspend fun checkSignature(
         publicKey: EcPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: EcSignature
     )
@@ -185,7 +219,7 @@ expect object Crypto {
      */
     suspend fun checkSignature(
         publicKey: RsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: RsaSignature
     )
@@ -202,7 +236,7 @@ expect object Crypto {
      */
     suspend fun checkSignature(
         publicKey: MlDsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: MlDsaSignature
     )
@@ -220,10 +254,10 @@ expect object Crypto {
      */
     suspend fun checkSignature(
         publicKey: MlDsaPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: MlDsaSignature,
-        context: ByteArray
+        context: ByteString
     )
 
     /**
@@ -238,7 +272,7 @@ expect object Crypto {
      */
     suspend fun checkSignature(
         publicKey: HybridPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: HybridSignature
     )
@@ -315,7 +349,7 @@ expect object Crypto {
     suspend fun sign(
         key: EcPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): EcSignature
 
     /**
@@ -329,7 +363,7 @@ expect object Crypto {
     suspend fun sign(
         key: RsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): RsaSignature
 
     /**
@@ -343,7 +377,7 @@ expect object Crypto {
     suspend fun sign(
         key: MlDsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): MlDsaSignature
 
     /**
@@ -358,8 +392,8 @@ expect object Crypto {
     suspend fun sign(
         key: MlDsaPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray,
-        context: ByteArray
+        message: ByteString,
+        context: ByteString
     ): MlDsaSignature
 
     /**
@@ -373,7 +407,7 @@ expect object Crypto {
     suspend fun sign(
         key: HybridPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): HybridSignature
 
     /**
@@ -395,7 +429,7 @@ expect object Crypto {
      */
     suspend fun kemDecapsulate(
         key: MlKemPrivateKey,
-        ciphertext: ByteArray
+        ciphertext: ByteString
     ): SecureByteString
 
     /**
@@ -419,7 +453,7 @@ expect object Crypto {
      */
     suspend fun kemDecapsulate(
         key: HybridKemPrivateKey,
-        ciphertext: ByteArray
+        ciphertext: ByteString
     ): SecureByteString
 
     internal suspend fun createMlKemPrivateKeyFromSeed(
@@ -467,7 +501,7 @@ expect object Crypto {
 suspend fun Crypto.sign(
     key: PrivateKey,
     signatureAlgorithm: Algorithm,
-    message: ByteArray
+    message: ByteString
 ): Signature = when (key) {
     is EcPrivateKey -> sign(key, signatureAlgorithm, message)
     is RsaPrivateKey -> sign(key, signatureAlgorithm, message)
@@ -494,7 +528,7 @@ suspend fun Crypto.sign(
 )
 suspend fun Crypto.checkSignature(
     publicKey: PublicKey,
-    message: ByteArray,
+    message: ByteString,
     algorithm: Algorithm,
     signature: Signature
 ) {
@@ -507,6 +541,53 @@ suspend fun Crypto.checkSignature(
         is HybridKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with hybrid KEM key")
     }
 }
+
+internal suspend fun cryptoDigest(
+    algorithm: Algorithm,
+    message: ByteString
+): ByteString = message.withUnsafeByteArray { Crypto.digestBytes(algorithm, it) }.wrapAsByteStringUnsafe()
+
+internal suspend fun cryptoMac(
+    algorithm: Algorithm,
+    key: SecretKey,
+    message: ByteString
+): ByteString = message.withUnsafeByteArray { Crypto.macBytes(algorithm, key, it) }.wrapAsByteStringUnsafe()
+
+internal suspend fun cryptoEncrypt(
+    algorithm: Algorithm,
+    key: SecretKey,
+    nonce: ByteString,
+    messagePlaintext: ByteString,
+    aad: ByteString?
+): ByteString = nonce.withUnsafeByteArray { nonceArr ->
+    messagePlaintext.withUnsafeByteArray { plaintextArr ->
+        if (aad != null) {
+            aad.withUnsafeByteArray { aadArr ->
+                Crypto.encryptBytes(algorithm, key, nonceArr, plaintextArr, aadArr)
+            }
+        } else {
+            Crypto.encryptBytes(algorithm, key, nonceArr, plaintextArr, null)
+        }
+    }
+}.wrapAsByteStringUnsafe()
+
+internal suspend fun cryptoDecrypt(
+    algorithm: Algorithm,
+    key: SecretKey,
+    nonce: ByteString,
+    messageCiphertext: ByteString,
+    aad: ByteString?
+): ByteString = nonce.withUnsafeByteArray { nonceArr ->
+    messageCiphertext.withUnsafeByteArray { ciphertextArr ->
+        if (aad != null) {
+            aad.withUnsafeByteArray { aadArr ->
+                Crypto.decryptBytes(algorithm, key, nonceArr, ciphertextArr, aadArr)
+            }
+        } else {
+            Crypto.decryptBytes(algorithm, key, nonceArr, ciphertextArr, null)
+        }
+    }
+}.wrapAsByteStringUnsafe()
 
 internal fun ecSignatureComponentSize(curve: EcCurve): Int = when (curve) {
     EcCurve.ED448 -> 57
@@ -533,11 +614,7 @@ internal fun requireDoubleCoordinateCurve(curve: EcCurve) {
 internal fun validateEcPublicKey(publicKey: EcPublicKey) {
     when (publicKey) {
         is EcPublicKeyDoubleCoordinate ->
-            publicKey.x.withUnsafeByteArray { xArr ->
-                publicKey.y.withUnsafeByteArray { yArr ->
-                    EcPointDecompression.checkPointOnCurve(publicKey.curve, xArr, yArr)
-                }
-            }
+            EcPointDecompression.checkPointOnCurve(publicKey.curve, publicKey.x, publicKey.y)
         is EcPublicKeyOkp -> {
             val expectedSize = ecOkpPublicKeySize(publicKey.curve)
             require(publicKey.x.size == expectedSize) {

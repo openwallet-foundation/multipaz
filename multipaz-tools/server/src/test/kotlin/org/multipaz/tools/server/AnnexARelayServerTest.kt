@@ -100,7 +100,7 @@ class AnnexARelayServerTest {
 
         // 1. Reader prepares certified P-384 signing key and creates an Annex A session
         val readerAuthPrivKey = Crypto.createEcPrivateKey(EcCurve.P384)
-        val encodedPub = Cbor.encode(readerAuthPrivKey.publicKey.toCoseKey().toDataItem()).toByteArray().toBase64Url()
+        val encodedPub = Cbor.encode(readerAuthPrivKey.publicKey.toCoseKey().toDataItem()).toBase64Url()
         val certifyResp = client.post("/api/verifier/certify-keys") {
             contentTypeJson()
             setBody(
@@ -114,7 +114,7 @@ class AnnexARelayServerTest {
         val certifyParsed = Json.decodeFromString(CertifyKeysResponse.serializer(), certifyResp.bodyAsText())
         val readerAuthKey = AsymmetricKey.X509CertifiedExplicit(
             certChain = X509CertChain(
-                certifyParsed.certChains.single().map { X509Cert(ByteString(it.fromBase64Url())) }
+                certifyParsed.certChains.single().map { X509Cert(it.fromBase64Url()) }
             ),
             privateKey = readerAuthPrivKey,
             algorithm = Algorithm.ESP384,
@@ -130,13 +130,13 @@ class AnnexARelayServerTest {
             addConnectionMethod(MdocConnectionMethod.Http(uri = readerUrl))
         }
         val encodedReaderEngagement = Cbor.encode(readerEngagement.toDataItem())
-        val launchUri = "mdoc://${encodedReaderEngagement.toByteArray().toBase64Url()}"
+        val launchUri = "mdoc://${encodedReaderEngagement.toBase64Url()}"
 
         // 2. Concurrent wallet and browser coroutines (mirrors Multipaz uriSchemePresentment Annex A)
         coroutineScope {
             val walletJob = async {
                 val encodedPart = launchUri.removePrefix("mdoc://").fromBase64Url()
-                val walletParsedEngagement = DeviceEngagement.fromDataItem(Cbor.decode(ByteString(encodedPart)))
+                val walletParsedEngagement = DeviceEngagement.fromDataItem(Cbor.decode(encodedPart))
                 val httpMethod = walletParsedEngagement.connectionMethods
                     .filterIsInstance<MdocConnectionMethod.Http>()
                     .single()
@@ -152,7 +152,7 @@ class AnnexARelayServerTest {
                 val deviceEngagementMessage = SessionEncryption.encodeDeviceEngagementMessage(
                     Cbor.encode(deviceEngagement.toDataItem()).toByteArray()
                 )
-                val handover = ReaderEngagement.computeHandover(encodedPart)
+                val handover = ReaderEngagement.computeHandover(encodedPart.toByteArray())
                 val sessionTranscript = buildCborArray {
                     add(deviceEngagementBytesDataItem)
                     add(Cbor.decode(walletParsedEngagement.eDeviceKeyBytes))
@@ -204,7 +204,7 @@ class AnnexARelayServerTest {
             val poll1Msg = Json.decodeFromString(AnnexAWalletMessageResponse.serializer(), poll1Resp.bodyAsText())
             assertEquals(1, poll1Msg.step)
 
-            val devEngagementBytes = SessionEncryption.getDeviceEngagementBytes(poll1Msg.payloadBase64Url.fromBase64Url())
+            val devEngagementBytes = SessionEncryption.getDeviceEngagementBytes(poll1Msg.payloadBase64Url.fromBase64Url().toByteArray())
             val decodedDevEngagement = DeviceEngagement.fromDataItem(Cbor.decode(ByteString(devEngagementBytes)))
             val browserTranscript = buildCborArray {
                 add(Tagged(Tagged.ENCODED_CBOR, Bstr(ByteString(devEngagementBytes))))
@@ -248,7 +248,7 @@ class AnnexARelayServerTest {
                 setBody(
                     Json.encodeToString(
                         AnnexAReplyRequest.serializer(),
-                        AnnexAReplyRequest(step = 1, payloadBase64Url = encryptedReq.toBase64Url())
+                        AnnexAReplyRequest(step = 1, payloadBase64Url = ByteString(encryptedReq).toBase64Url())
                     )
                 )
             }
@@ -262,7 +262,7 @@ class AnnexARelayServerTest {
             assertEquals(2, poll2Msg.step)
 
             val (decryptedRespBytes, respStatus) = browserSessionEncryption.decryptMessage(
-                poll2Msg.payloadBase64Url.fromBase64Url()
+                poll2Msg.payloadBase64Url.fromBase64Url().toByteArray()
             )
             assertEquals(null, respStatus)
             assertNotNull(decryptedRespBytes)
@@ -280,7 +280,7 @@ class AnnexARelayServerTest {
                 setBody(
                     Json.encodeToString(
                         AnnexAReplyRequest.serializer(),
-                        AnnexAReplyRequest(step = 2, payloadBase64Url = termMsg.toBase64Url())
+                        AnnexAReplyRequest(step = 2, payloadBase64Url = ByteString(termMsg).toBase64Url())
                     )
                 )
             }
@@ -638,7 +638,7 @@ class AnnexARelayServerTest {
         val recovered = relayService.pollForWalletMessage(s1.sessionId, s1.browserToken)
         assertNotNull(recovered)
         assertEquals(1, recovered.step)
-        assertEquals(byteArrayOf(0x11, 0x22).toBase64Url(), recovered.payloadBase64Url)
+        assertEquals(ByteString(0x11, 0x22).toBase64Url(), recovered.payloadBase64Url)
 
         relayService.submitBrowserReply(s1.sessionId, s1.browserToken, 1, byteArrayOf(0x33))
         assertEquals(byteArrayOf(0x33).toList(), walletJob.await().toList())

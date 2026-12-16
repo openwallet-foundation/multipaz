@@ -27,7 +27,7 @@ class RicalTrustManager(
 
     init {
         for (certInfo in signedRical.rical.certificateInfos) {
-            val ski = certInfo.ski.toByteArray().toHex()
+            val ski = certInfo.ski.toHex()
             if (skiToTrustPoint.containsKey(ski)) {
                 Logger.w(TAG, "Ignoring certificate with SKI $ski which already exists in the RICAL")
                 continue

@@ -754,7 +754,7 @@ val Pkcs12DecoderComponent: FC<Props> = FC {
                                         resize = "none".unsafeCast<Resize>()
                                     }
                                     readOnly = true
-                                    value = currentCert.encoded.toByteArray().toHex()
+                                    value = currentCert.encoded.toHex()
                                 }
                             }
                         }
@@ -819,7 +819,7 @@ val Pkcs12DecoderComponent: FC<Props> = FC {
                                             try {
                                                 val arrayBuffer = reader.result.unsafeCast<js.buffer.ArrayBuffer>()
                                                 val bytes = Int8Array(arrayBuffer).toByteArray()
-                                                rawInput = bytes.toHex()
+                                                rawInput = ByteString(bytes).toHex()
                                                 decodeBytes(bytes, passphraseInput.ifEmpty { null })
                                             } catch (e: Throwable) {
                                                 parseError = "Failed to read file: ${e.message ?: e.toString()}"

@@ -18,6 +18,7 @@ package org.multipaz.securearea
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.SecretKey
@@ -173,7 +174,7 @@ interface SecureArea {
     )
     suspend fun sign(
         alias: String,
-        dataToSign: ByteArray,
+        dataToSign: ByteString,
         unlockReason: Reason = Reason.Unspecified
     ): Signature
 
@@ -237,7 +238,7 @@ interface SecureArea {
     )
     suspend fun kemDecapsulate(
         alias: String,
-        ciphertext: ByteArray,
+        ciphertext: ByteString,
         unlockReason: Reason = Reason.Unspecified
     ): SecureByteString {
         throw UnsupportedOperationException("Key decapsulation is not supported by this SecureArea")

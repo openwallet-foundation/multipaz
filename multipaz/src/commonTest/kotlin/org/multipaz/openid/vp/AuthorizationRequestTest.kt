@@ -2,6 +2,7 @@ package org.multipaz.openid.vp
 
 import io.ktor.http.parseUrlEncodedParameters
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -115,7 +116,7 @@ class AuthorizationRequestTest {
         )
         val certChain = X509CertChain(listOf(readerCert) + rootCerts)
         val clientId = if (useHashClientId) {
-            "x509_hash:" + Crypto.digest(Algorithm.SHA256, readerCert.encoded.toByteArray()).toBase64Url()
+            "x509_hash:" + Crypto.digest(Algorithm.SHA256, readerCert.encoded).toBase64Url()
         } else {
             "x509_san_dns:$dnsName"
         }
@@ -542,7 +543,7 @@ class AuthorizationRequestTest {
                 for ((k, v) in orig) {
                     if (k == "nonce") put(k, "tampered-nonce") else put(k, v)
                 }
-            }.toString().encodeToByteArray().toBase64Url()
+            }.toString().encodeToByteString().toBase64Url()
         }
         parts[1] = tamperedPayload
         val tamperedReq = AuthorizationRequest.fromJwt(parts.joinToString("."))

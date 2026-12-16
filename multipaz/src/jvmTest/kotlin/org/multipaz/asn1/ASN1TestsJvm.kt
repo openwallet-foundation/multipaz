@@ -1,5 +1,6 @@
 package org.multipaz.asn1
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.toHex
 import java.math.BigInteger
 import kotlin.test.Test
@@ -16,7 +17,7 @@ class ASN1TestsJvm {
                 listOf(-1, -2, -0xff, -0x100, -0x101, -0xffff, -0x10000, -0x10001)) {
             val bi = BigInteger.valueOf(n.toLong())
             val encoded = n.toLong().derEncodeToByteString()
-            assertEquals(bi.toByteArray().toHex(), encoded.toHex())
+            assertEquals(ByteString(bi.toByteArray()).toHex(), encoded.toHex())
             val decodedN = encoded.derDecodeAsLong()
             assertEquals(n.toLong(), decodedN)
         }

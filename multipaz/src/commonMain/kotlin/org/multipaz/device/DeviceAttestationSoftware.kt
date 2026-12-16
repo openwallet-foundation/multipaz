@@ -1,6 +1,7 @@
 package org.multipaz.device
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.io.bytestring.isEmpty
 import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.crypto.Algorithm
@@ -16,6 +17,7 @@ import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.SecureArea
 import org.multipaz.util.Logger
 import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 
 /**
@@ -69,7 +71,7 @@ data class DeviceAttestationSoftware(
         try {
             Crypto.checkSignature(
                 publicKey = publicKey,
-                message = assertion.assertionData.toByteArray(),
+                message = assertion.assertionData,
                 algorithm = Algorithm.ES256,
                 signature = signature
             )
@@ -85,31 +87,35 @@ data class DeviceAttestationSoftware(
             secret: String,
             challenge: ByteString
         ): ByteString {
-            val info = "MpzAttestationWithSecret1".encodeToByteArray()
+            val info = "MpzAttestationWithSecret1".encodeToByteString()
             if (challenge.isEmpty()) {
                 Logger.w(TAG, "Generating proofOfSecret with an empty challenge is not secure")
             }
             val secretBytes = secret.encodeToByteArray()
+            val message = ByteArray(challenge.size + secretBytes.size)
             val mac = try {
+                challenge.withUnsafeByteArray { it.copyInto(message, 0) }
+                secretBytes.copyInto(message, challenge.size)
                 SecretKey(secretBytes).use { ikmKey ->
                     Hkdf.deriveKey(
                         algorithm = Algorithm.HMAC_SHA256,
                         ikm = ikmKey,
-                        salt = if (challenge.isNotEmpty()) challenge.toByteArray() else null,
+                        salt = if (challenge.isNotEmpty()) challenge else null,
                         info = info,
                         length = 32
                     ).use { key ->
-                        Crypto.mac(
+                        Crypto.macBytes(
                             algorithm = Algorithm.HMAC_SHA256,
                             key = key,
-                            message = challenge.toByteArray() + secretBytes
+                            message = message
                         )
                     }
                 }
             } finally {
+                message.secureZero()
                 secretBytes.secureZero()
             }
-            return ByteString(mac)
+            return mac.wrapAsByteStringUnsafe()
         }
 
         internal suspend fun validateProofOfSecret(
@@ -181,12 +187,10 @@ data class DeviceAttestationSoftware(
             assertion: Assertion
         ): DeviceAssertion {
             val assertionData = assertion.toCbor()
-            val signature = assertionData.withUnsafeByteArray { data ->
-                secureArea.sign(
-                    alias = deviceAttestationId,
-                    dataToSign = data
-                )
-            }
+            val signature = secureArea.sign(
+                alias = deviceAttestationId,
+                dataToSign = assertionData
+            )
             return DeviceAssertion(
                 assertionData = assertionData,
                 platformAssertion = signature.toCoseEncoded()

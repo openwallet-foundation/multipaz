@@ -50,7 +50,7 @@ class NdefMessageTest {
                 IllegalArgumentException::class,
                 "Encoded message '$encodedHex' should fail decoding"
             ) {
-                val messsage = NdefMessage.fromEncoded(encodedHex.fromHex())
+                val messsage = NdefMessage.fromEncoded(encodedHex.fromHex().toByteArray())
             }
         }
     }
@@ -196,7 +196,7 @@ class NdefMessageTest {
         for ((hexEncoding, message) in testData) {
             assertEquals(
                 message,
-                NdefMessage.fromEncoded(hexEncoding.replace(" ", "").fromHex()),
+                NdefMessage.fromEncoded(hexEncoding.replace(" ", "").fromHex().toByteArray()),
                 "Decoding of $hexEncoding is not what was expected"
             )
         }
@@ -247,19 +247,19 @@ class NdefMessageTest {
 
             // from https://cs.android.com/android/platform/superproject/main/+/main:cts/tests/tests/ndef/src/android/ndef/cts/NdefTest.java;l=311;bpv=0;bpt=1
             Pair(
-                "d1 01 08 55 01" + "nfc.com".encodeToByteArray().toHex(),
+                "d1 01 08 55 01" + "nfc.com".encodeToByteString().toHex(),
                 NdefMessage(listOf(
                     NdefRecord.createUri("http://www.nfc.com"),
                 ))
             ),
             Pair(
-                "d1 01 0d 55 05" + "+35891234567".encodeToByteArray().toHex(),
+                "d1 01 0d 55 05" + "+35891234567".encodeToByteString().toHex(),
                 NdefMessage(listOf(
                     NdefRecord.createUri("tel:+35891234567"),
                 ))
             ),
             Pair(
-                "d1 01 04 55 00" + "foo".encodeToByteArray().toHex(),
+                "d1 01 04 55 00" + "foo".encodeToByteString().toHex(),
                 NdefMessage(listOf(
                     NdefRecord.createUri("foo"),
                 ))
@@ -269,13 +269,13 @@ class NdefMessageTest {
         for ((hexEncoding, message) in testData) {
             assertEquals(
                 hexEncoding.replace(" ", ""),
-                message.encode().toHex(),
+                ByteString(message.encode()).toHex(),
                 "Encoding of $message to ${message.encode()} is not what was expected"
             )
 
             assertEquals(
                 message,
-                NdefMessage.fromEncoded(hexEncoding.replace(" ", "").fromHex()),
+                NdefMessage.fromEncoded(hexEncoding.replace(" ", "").fromHex().toByteArray()),
                 "Decoding of $hexEncoding is not what was expected"
             )
         }

@@ -1,6 +1,8 @@
 package org.multipaz.sdjwt
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.serialization.SerializationException
@@ -48,6 +50,7 @@ import org.multipaz.util.checkJsonNestingDepth
 import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 import org.multipaz.util.toNumericDateInstant
 import kotlin.collections.iterator
 import kotlin.random.Random
@@ -943,7 +946,7 @@ class SdJwt private constructor(
         // array of hashes. Propagate parent requirements in linear time.
         while (queue.isNotEmpty()) {
             val disclosureString = queue.removeFirst()
-            val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteArray()).toBase64Url()
+            val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteString()).toBase64Url()
             val parentDisclosure = disclosureHashIncludedInDisclosureString[hash]
             if (parentDisclosure != null && includedSet.add(parentDisclosure)) {
                 disclosureStringsToInclude.add(parentDisclosure)
@@ -1026,7 +1029,7 @@ class SdJwt private constructor(
         ) {
             put("nonce", nonce)
             put("aud", audience)
-            put("sd_hash", Crypto.digest(digestAlg, compactSerialization.encodeToByteArray()).toBase64Url())
+            put("sd_hash", Crypto.digest(digestAlg, compactSerialization.encodeToByteString()).toBase64Url())
             additionalClaimBuilderAction.invoke(this)
         }
         return SdJwtKb.fromCompactSerialization(compactSerialization + kbJwt)
@@ -1160,7 +1163,7 @@ class SdJwt private constructor(
             val htds = mutableMapOf<String, String>()
             for (n in IntRange(1, splits.size - 2)) {
                 val disclosureString = splits[n]
-                val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteArray()).toBase64Url()
+                val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteString()).toBase64Url()
                 if (htds.put(hash, disclosureString) != null) {
                     throw IllegalArgumentException("Duplicate disclosure in SD-JWT")
                 }
@@ -1269,7 +1272,7 @@ class SdJwt private constructor(
             sb.append(jwt)
             sb.append('~')
             for (disclosure in disclosures) {
-                sb.append(disclosure.toString().encodeToByteArray().toBase64Url())
+                sb.append(disclosure.toString().encodeToByteString().toBase64Url())
                 sb.append('~')
             }
             return sb.toString()
@@ -1312,7 +1315,7 @@ class SdJwt private constructor(
                 require(disclosureString.isNotEmpty() && '~' !in disclosureString) {
                     "Disclosure cannot be empty or contain '~'"
                 }
-                val hash = Crypto.digest(digestAlgorithm, disclosureString.encodeToByteArray()).toBase64Url()
+                val hash = Crypto.digest(digestAlgorithm, disclosureString.encodeToByteString()).toBase64Url()
                 require(htds.put(hash, disclosureString) == null) {
                     "Duplicate disclosure in disclosure list"
                 }
@@ -1763,8 +1766,8 @@ private suspend fun insertClaim(
             claimName?.let { add(JsonPrimitive(it)) }
             add(claimValue)
         }
-        val disclosureString = disclosure.toString().encodeToByteArray().toBase64Url()
-        val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteArray()).toBase64Url()
+        val disclosureString = disclosure.toString().encodeToByteString().toBase64Url()
+        val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteString()).toBase64Url()
         disclosures.add(disclosure)
         hashes.add(hash)
     } else if (claimValue is JsonObject) {
@@ -1798,8 +1801,8 @@ private suspend fun insertClaim(
             claimName?.let { add(JsonPrimitive(it)) }
             add(mappedClaimValue)
         }
-        val disclosureString = disclosure.toString().encodeToByteArray().toBase64Url()
-        val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteArray()).toBase64Url()
+        val disclosureString = disclosure.toString().encodeToByteString().toBase64Url()
+        val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteString()).toBase64Url()
         disclosures.add(disclosure)
         hashes.add(hash)
     } else if (claimValue is JsonArray) {
@@ -1831,8 +1834,8 @@ private suspend fun insertClaim(
             claimName?.let { add(JsonPrimitive(it)) }
             add(mappedClaimValue)
         }
-        val disclosureString = disclosure.toString().encodeToByteArray().toBase64Url()
-        val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteArray()).toBase64Url()
+        val disclosureString = disclosure.toString().encodeToByteString().toBase64Url()
+        val hash = Crypto.digest(digestAlg, disclosureString.encodeToByteString()).toBase64Url()
         disclosures.add(disclosure)
         hashes.add(hash)
     }
@@ -1843,7 +1846,7 @@ internal fun Random.getRandomSalt(
 ): String {
     val bytes = ByteArray(saltSizeNumBits/8)
     this.nextBytes(bytes)
-    return bytes.toBase64Url()
+    return bytes.toBase64UrlBytes()
 }
 
 // From RFC 9901 Section 9.7 and draft-ietf-oauth-sd-jwt-vc Section 3.2.2.2

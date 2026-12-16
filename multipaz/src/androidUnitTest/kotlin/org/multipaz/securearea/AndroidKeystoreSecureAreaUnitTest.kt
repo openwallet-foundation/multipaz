@@ -395,7 +395,7 @@ class AndroidKeystoreSecureAreaUnitTest {
 
                 Crypto.checkSignature(
                     publicKey = privateKey.publicKey,
-                    message = message,
+                    message = ByteString(message),
                     algorithm = algorithm,
                     signature = ecSignature,
                 )

@@ -3,6 +3,7 @@ package org.multipaz.crypto
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -32,9 +33,7 @@ import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.toHex
 import org.multipaz.webtoken.WebTokenClaim
 import org.multipaz.webtoken.WebTokenClaim.Companion.get
 import org.multipaz.webtoken.WebTokenClaim.Companion.put
@@ -46,7 +45,6 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -108,23 +106,23 @@ class HybridSignatureTests {
                 )
                 assertTrue(pubKey is HybridPublicKey, vec.name)
                 assertEquals(privKey.publicKey, pubKey, vec.name)
-                assertContentEquals(vec.rawCompositePubHex.fromHex(), pubKey.encoded.toByteArray(), vec.name)
+                assertEquals(vec.rawCompositePubHex.fromHex(), pubKey.encoded, vec.name)
                 assertEquals(
                     vec.kid,
-                    pubKey.toJwkThumbprint(Algorithm.SHA256).toByteArray().toBase64Url(),
+                    pubKey.toJwkThumbprint(Algorithm.SHA256).toBase64Url(),
                     "kid mismatch for ${vec.name}"
                 )
 
                 val spec = HybridSigning.specFor(vec.algorithm)
                 val computedMPrime = HybridSigning.buildMPrime(spec, vec.rawToBeSignedHex.fromHex())
-                assertContentEquals(vec.rawMessageRepresentativeHex.fromHex(), computedMPrime, vec.name)
+                assertEquals(vec.rawMessageRepresentativeHex.fromHex(), computedMPrime, vec.name)
 
                 // Verify the raw signature bytes from the vector
                 Crypto.checkSignature(
                     pubKey,
                     vec.rawToBeSignedHex.fromHex(),
                     vec.algorithm,
-                    HybridSignature(ByteString(vec.rawCompositeSigHex.fromHex()))
+                    HybridSignature(vec.rawCompositeSigHex.fromHex())
                 )
 
                 // Verify the JWS string from the vector
@@ -151,9 +149,9 @@ class HybridSignatureTests {
                     CoseNumberLabel(Cose.COSE_KEY_KTY) to Cose.COSE_KEY_TYPE_AKP.toDataItem(),
                     CoseNumberLabel(Cose.COSE_KEY_ALG) to coseAlg.toDataItem(),
                     CoseNumberLabel(Cose.COSE_KEY_PARAM_PUB_KEY) to
-                        vec.pubHex.fromHexByteString().toDataItem(),
+                        vec.pubHex.fromHex().toDataItem(),
                     CoseNumberLabel(Cose.COSE_KEY_PARAM_PRIV_KEY) to
-                        vec.privHex.fromHexByteString().toDataItem(),
+                        vec.privHex.fromHex().toDataItem(),
                 )
             )
             val privKey = PrivateKey.fromCoseKey(coseKey)
@@ -165,11 +163,11 @@ class HybridSignatureTests {
                 val sign1 = CoseSign1(
                     protectedHeaders = mapOf(
                         CoseNumberLabel(Cose.COSE_LABEL_ALG) to coseAlg.toDataItem(),
-                        CoseNumberLabel(Cose.COSE_LABEL_KID) to vec.kidHex.fromHexByteString().toDataItem(),
+                        CoseNumberLabel(Cose.COSE_LABEL_KID) to vec.kidHex.fromHex().toDataItem(),
                     ),
                     unprotectedHeaders = emptyMap(),
-                    signature = ByteString(vec.signatureHex.fromHex()),
-                    payload = ByteString(vec.payloadHex.fromHex()),
+                    signature = vec.signatureHex.fromHex(),
+                    payload = vec.payloadHex.fromHex(),
                 )
                 Cose.coseSign1Check(pubKey, null, sign1, vec.algorithm)
 
@@ -192,7 +190,7 @@ class HybridSignatureTests {
 
     @Test
     fun testCreateKeySignVerifyAndTamper() = runTest {
-        val message = "PQ/T hybrid composite signature test message".encodeToByteArray()
+        val message = "PQ/T hybrid composite signature test message".encodeToByteString()
         for (alg in HybridSigning.specs.map { it.algorithm }) {
             if (alg !in Crypto.supportedHybridSigningAlgorithms) {
                 continue
@@ -209,7 +207,7 @@ class HybridSignatureTests {
 
                 // Wrong message
                 assertFailsWith<SignatureVerificationException> {
-                    Crypto.checkSignature(pubKey, "Tampered".encodeToByteArray(), alg, sig)
+                    Crypto.checkSignature(pubKey, "Tampered".encodeToByteString(), alg, sig)
                 }
 
                 // Tamper ML-DSA signature half (byte 0)
@@ -395,17 +393,17 @@ class HybridSignatureTests {
         val vec = joseVectors.first { it.algorithm == Algorithm.ML_DSA_44_ES256 }
         val pubBytes = vec.rawCompositePubHex.fromHex()
         val privBytes = vec.priv.fromBase64Url()
-        val pubKey = HybridPublicKey(Algorithm.ML_DSA_44_ES256, ByteString(pubBytes))
+        val pubKey = HybridPublicKey(Algorithm.ML_DSA_44_ES256, pubBytes)
 
         // Public key with compressed point prefix 0x02 instead of 0x04 must fail
-        val compressedPub = pubBytes.copyOf()
+        val compressedPub = pubBytes.toByteArray()
         compressedPub[1312] = 0x02
         assertFailsWith<IllegalArgumentException> {
             HybridPublicKey(Algorithm.ML_DSA_44_ES256, ByteString(compressedPub))
         }
 
         // Public key with off-curve EC point (flip last byte of y) must fail
-        val offCurvePub = pubBytes.copyOf()
+        val offCurvePub = pubBytes.toByteArray()
         offCurvePub[offCurvePub.size - 1] = (offCurvePub[offCurvePub.size - 1].toInt() xor 0x01).toByte()
         assertFailsWith<IllegalArgumentException> {
             HybridPublicKey(Algorithm.ML_DSA_44_ES256, ByteString(offCurvePub))
@@ -413,13 +411,13 @@ class HybridSignatureTests {
 
         // Non-Table-3 ECPrivateKey (e.g., extra trailing byte / wrong length) must fail
         assertFailsWith<IllegalArgumentException> {
-            HybridPrivateKey(Algorithm.ML_DSA_44_ES256, ByteString(privBytes + byteArrayOf(0x00)), pubKey)
+            HybridPrivateKey(Algorithm.ML_DSA_44_ES256, ByteString(privBytes.toByteArray() + byteArrayOf(0x00)), pubKey)
         }
 
         // Valid signature mutated to non-minimal DER ECDSA component must fail
         val msg = vec.rawToBeSignedHex.fromHex()
         val sigBytes = vec.rawCompositeSigHex.fromHex()
-        val pqHalf = sigBytes.copyOfRange(0, 2420)
+        val pqHalf = sigBytes.substring(0, 2420).toByteArray()
         // Non-minimal DER: r padded with extra unnecessary leading 0x00 and adjusted sequence length
         val nonMinimalDer = byteArrayOf(
             0x30, 0x08,
@@ -436,7 +434,7 @@ class HybridSignatureTests {
         }
 
         // Trailing garbage after DER SEQUENCE must fail
-        val trailingDerSig = sigBytes + byteArrayOf(0x00)
+        val trailingDerSig = sigBytes.toByteArray() + byteArrayOf(0x00)
         assertFailsWith<IllegalArgumentException> {
             Crypto.checkSignature(
                 pubKey,
@@ -558,7 +556,7 @@ class HybridSignatureTests {
 
             val aliasPlain = "hybrid_plain_${alg.name}"
             ssa.createKey(aliasPlain, CreateKeySettings(algorithm = alg))
-            val msg = "SoftwareSecureArea hybrid $alg".encodeToByteArray()
+            val msg = "SoftwareSecureArea hybrid $alg".encodeToByteString()
             val sigPlain = ssa.sign(aliasPlain, msg)
             assertTrue(sigPlain is HybridSignature)
             Crypto.checkSignature(ssa.getKeyInfo(aliasPlain).publicKey, msg, alg, sigPlain)
@@ -627,12 +625,12 @@ class HybridSignatureTests {
             }
 
             val spec = HybridSigning.specFor(Algorithm.ML_DSA_65_ES256)
-            val message = "combineSign hardware split test".encodeToByteArray()
+            val message = "combineSign hardware split test".encodeToByteString()
             var capturedPqAlg: Algorithm? = null
-            var capturedPqMPrime: ByteArray? = null
-            var capturedContext: ByteArray? = null
+            var capturedPqMPrime: ByteString? = null
+            var capturedContext: ByteString? = null
             var capturedTradAlg: Algorithm? = null
-            var capturedTradMPrime: ByteArray? = null
+            var capturedTradMPrime: ByteString? = null
 
             val hybridSig = HybridSigning.combineSign(
                 algorithm = Algorithm.ML_DSA_65_ES256,
@@ -652,10 +650,10 @@ class HybridSignatureTests {
 
             assertEquals(Algorithm.ML_DSA_65, capturedPqAlg)
             assertEquals(Algorithm.ESP256, capturedTradAlg)
-            assertContentEquals("COMPSIG-MLDSA65-ECDSA-P256-SHA512".encodeToByteArray(), capturedContext)
+            assertEquals("COMPSIG-MLDSA65-ECDSA-P256-SHA512".encodeToByteString(), capturedContext)
             val expectedMPrime = HybridSigning.buildMPrime(spec, message)
-            assertContentEquals(expectedMPrime, capturedPqMPrime)
-            assertContentEquals(expectedMPrime, capturedTradMPrime)
+            assertEquals(expectedMPrime, capturedPqMPrime)
+            assertEquals(expectedMPrime, capturedTradMPrime)
             Crypto.checkSignature(pubKey, message, Algorithm.ML_DSA_65_ES256, hybridSig)
 
             // Also verify wrong-sized PQ signature is rejected

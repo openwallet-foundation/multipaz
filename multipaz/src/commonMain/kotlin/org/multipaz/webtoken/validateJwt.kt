@@ -4,6 +4,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -37,7 +39,6 @@ import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.fromBase64
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.webtoken.WebTokenClaim.Companion.get
 import kotlin.collections.iterator
 import kotlin.time.Clock
@@ -212,13 +213,14 @@ suspend fun validateJwt(
 
     try {
         val message = jwt.take(jwt.length - parts[2].length - 1)
-        val signatureBytes = parts[2].fromBase64Url().wrapAsByteStringUnsafe()
+        val messageBytes = message.encodeToByteString()
+        val signatureBytes = parts[2].fromBase64Url()
         when (key) {
             is EcPublicKey -> {
                 val signature = EcSignature.fromCoseEncoded(signatureBytes)
                 Crypto.checkSignature(
                     publicKey = key,
-                    message = message.encodeToByteArray(),
+                    message = messageBytes,
                     algorithm = algorithm ?: key.curve.defaultSigningAlgorithmFullySpecified,
                     signature = signature
                 )
@@ -226,7 +228,7 @@ suspend fun validateJwt(
             is RsaPublicKey -> {
                 Crypto.checkSignature(
                     publicKey = key,
-                    message = message.encodeToByteArray(),
+                    message = messageBytes,
                     algorithm = algorithm ?: Algorithm.RS256,
                     signature = RsaSignature(signatureBytes)
                 )
@@ -234,7 +236,7 @@ suspend fun validateJwt(
             is MlDsaPublicKey -> {
                 Crypto.checkSignature(
                     publicKey = key,
-                    message = message.encodeToByteArray(),
+                    message = messageBytes,
                     algorithm = algorithm ?: key.algorithm,
                     signature = MlDsaSignature(signatureBytes)
                 )
@@ -242,7 +244,7 @@ suspend fun validateJwt(
             is HybridPublicKey -> {
                 Crypto.checkSignature(
                     publicKey = key,
-                    message = message.encodeToByteArray(),
+                    message = messageBytes,
                     algorithm = algorithm ?: key.algorithm,
                     signature = HybridSignature(signatureBytes)
                 )
@@ -305,7 +307,7 @@ internal suspend fun caPublicKey(
             }
             when (ca) {
                 is JsonPrimitive ->
-                    X509Cert(ByteString(ca.jsonPrimitive.content.fromBase64())).publicKey
+                    X509Cert(ca.jsonPrimitive.content.fromBase64()).publicKey
                 is JsonObject ->
                     PublicKey.fromJwk(ca)
                 else -> {

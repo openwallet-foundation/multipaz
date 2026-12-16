@@ -550,7 +550,7 @@ open class CloudSecureArea protected constructor(
 
     override suspend fun sign(
         alias: String,
-        dataToSign: ByteArray,
+        dataToSign: ByteString,
         unlockReason: Reason
     ): Signature {
         return interactionHelper(
@@ -562,7 +562,7 @@ open class CloudSecureArea protected constructor(
 
     private suspend fun signNonInteractive(
         alias: String,
-        dataToSign: ByteArray,
+        dataToSign: ByteString,
         keyUnlockData: KeyUnlockData?
     ): Signature {
         val keyContext = storageTable.get(
@@ -582,7 +582,7 @@ open class CloudSecureArea protected constructor(
         }
 
         return withRpcStub { stub ->
-            val cloudNonce = stub.sign0(ByteString(dataToSign), keyContext)
+            val cloudNonce = stub.sign0(dataToSign, keyContext)
             val dataToSignLocally = Cbor.encode(
                 buildCborArray {
                     add(cloudNonce)
@@ -590,7 +590,7 @@ open class CloudSecureArea protected constructor(
             )
             val signatureLocal = platformSecureArea.sign(
                 alias = getLocalKeyAlias(alias),
-                dataToSign = dataToSignLocally.toByteArray(),
+                dataToSign = dataToSignLocally,
             ) as EcSignature
             val passphrase = (keyUnlockData as? CloudKeyUnlockData)?.passphrase
             var resultingSignature: Signature? = null
@@ -652,7 +652,7 @@ open class CloudSecureArea protected constructor(
             )
             val signatureLocal = platformSecureArea.sign(
                 alias = getLocalKeyAlias(alias),
-                dataToSign = dataToSignLocally.toByteArray(),
+                dataToSign = dataToSignLocally,
             ) as EcSignature
             val passphrase = (keyUnlockData as? CloudKeyUnlockData)?.passphrase
             var zab: ByteString? = null
@@ -681,7 +681,7 @@ open class CloudSecureArea protected constructor(
 
     override suspend fun kemDecapsulate(
         alias: String,
-        ciphertext: ByteArray,
+        ciphertext: ByteString,
         unlockReason: Reason
     ): SecureByteString {
         return interactionHelper(
@@ -693,7 +693,7 @@ open class CloudSecureArea protected constructor(
 
     private suspend fun kemDecapsulateNonInteractive(
         alias: String,
-        ciphertext: ByteArray,
+        ciphertext: ByteString,
         keyUnlockData: KeyUnlockData?
     ): SecureByteString {
         val keyContext = storageTable.get(key = alias, partitionId = identifier)
@@ -711,7 +711,7 @@ open class CloudSecureArea protected constructor(
         }
 
         return withRpcStub { stub ->
-            val cloudNonce = stub.kemDecapsulate0(ByteString(ciphertext), keyContext)
+            val cloudNonce = stub.kemDecapsulate0(ciphertext, keyContext)
             val dataToSignLocally = Cbor.encode(
                 buildCborArray {
                     add(cloudNonce)
@@ -719,7 +719,7 @@ open class CloudSecureArea protected constructor(
             )
             val signatureLocal = platformSecureArea.sign(
                 alias = getLocalKeyAlias(alias),
-                dataToSign = dataToSignLocally.toByteArray(),
+                dataToSign = dataToSignLocally,
             ) as EcSignature
             val passphrase = (keyUnlockData as? CloudKeyUnlockData)?.passphrase
             var sharedSecret: ByteString? = null

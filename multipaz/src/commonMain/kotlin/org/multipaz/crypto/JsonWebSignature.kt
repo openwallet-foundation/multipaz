@@ -1,5 +1,7 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -14,8 +16,6 @@ import org.multipaz.securearea.SecureArea
 import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -56,16 +56,16 @@ object JsonWebSignature {
             put("alg", JsonPrimitive(signatureAlgorithm.joseAlgorithmIdentifier!!))
             type?.let { put("typ", JsonPrimitive(it)) }
             x5c?.let { put("x5c", x5c.toX5c(excludeRoot = true)) }
-        }.toString().encodeToByteArray().toBase64Url()
-        val bodyStr = claimsSet.toString().encodeToByteArray().toBase64Url()
-        val toBeSigned = "$headerStr.$bodyStr".encodeToByteArray()
+        }.toString().encodeToByteString().toBase64Url()
+        val bodyStr = claimsSet.toString().encodeToByteString().toBase64Url()
+        val toBeSigned = "$headerStr.$bodyStr".encodeToByteString()
 
         val signature = Crypto.sign(
             key = key,
             signatureAlgorithm = signatureAlgorithm,
             message = toBeSigned
         )
-        val signatureStr = signature.toCoseEncoded().withUnsafeByteArray { it.toBase64Url() }
+        val signatureStr = signature.toCoseEncoded().toBase64Url()
         return "$headerStr.$bodyStr.$signatureStr"
     }
 
@@ -104,16 +104,16 @@ object JsonWebSignature {
             put("alg", JsonPrimitive(secureArea.getKeyInfo(alias).algorithm.joseAlgorithmIdentifier!!))
             type?.let { put("typ", JsonPrimitive(it)) }
             x5c?.let { put("x5c", x5c.toX5c(excludeRoot = true)) }
-        }.toString().encodeToByteArray().toBase64Url()
-        val bodyStr = claimsSet.toString().encodeToByteArray().toBase64Url()
-        val toBeSigned = "$headerStr.$bodyStr".encodeToByteArray()
+        }.toString().encodeToByteString().toBase64Url()
+        val bodyStr = claimsSet.toString().encodeToByteString().toBase64Url()
+        val toBeSigned = "$headerStr.$bodyStr".encodeToByteString()
 
         val signature = secureArea.sign(
             alias = alias,
             dataToSign = toBeSigned,
             unlockReason = unlockReason
         )
-        val signatureStr = signature.toCoseEncoded().withUnsafeByteArray { it.toBase64Url() }
+        val signatureStr = signature.toCoseEncoded().toBase64Url()
         return "$headerStr.$bodyStr.$signatureStr"
     }
 
@@ -144,7 +144,7 @@ object JsonWebSignature {
                 headerStr.fromBase64Url().decodeToString()
             )
             validateCriticalHeaders(headerObj)
-            val toBeVerified = "$headerStr.$bodyStr".encodeToByteArray()
+            val toBeVerified = "$headerStr.$bodyStr".encodeToByteString()
             val algElement = headerObj["alg"] as? JsonPrimitive
             require(algElement != null && algElement.isString) {
                 "JWS 'alg' header parameter must be a string"
@@ -152,9 +152,7 @@ object JsonWebSignature {
             val algorithm = Algorithm.fromJoseAlgorithmIdentifier(algElement.content)
             when (publicKey) {
                 is EcPublicKey -> {
-                    val signature = EcSignature.fromCoseEncoded(
-                        signatureStr.fromBase64Url().wrapAsByteStringUnsafe()
-                    )
+                    val signature = EcSignature.fromCoseEncoded(signatureStr.fromBase64Url())
                     Crypto.checkSignature(
                         publicKey = publicKey,
                         message = toBeVerified,
@@ -163,7 +161,7 @@ object JsonWebSignature {
                     )
                 }
                 is RsaPublicKey -> {
-                    val signature = RsaSignature(signatureStr.fromBase64Url().wrapAsByteStringUnsafe())
+                    val signature = RsaSignature(signatureStr.fromBase64Url())
                     Crypto.checkSignature(
                         publicKey = publicKey,
                         message = toBeVerified,
@@ -172,7 +170,7 @@ object JsonWebSignature {
                     )
                 }
                 is MlDsaPublicKey -> {
-                    val signature = MlDsaSignature(signatureStr.fromBase64Url().wrapAsByteStringUnsafe())
+                    val signature = MlDsaSignature(signatureStr.fromBase64Url())
                     Crypto.checkSignature(
                         publicKey = publicKey,
                         message = toBeVerified,
@@ -181,7 +179,7 @@ object JsonWebSignature {
                     )
                 }
                 is HybridPublicKey -> {
-                    val signature = HybridSignature(signatureStr.fromBase64Url().wrapAsByteStringUnsafe())
+                    val signature = HybridSignature(signatureStr.fromBase64Url())
                     Crypto.checkSignature(
                         publicKey = publicKey,
                         message = toBeVerified,

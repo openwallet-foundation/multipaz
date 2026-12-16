@@ -1,55 +1,60 @@
 package org.multipaz.util
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.Deflater
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
 
-actual suspend fun ByteArray.deflate(compressionLevel: Int): ByteArray {
+actual suspend fun ByteString.deflate(compressionLevel: Int): ByteString {
     require(compressionLevel >= 0 && compressionLevel <= 9) {
         "Compression level $compressionLevel is invalid, must be between 0 and 9"
     }
     val compresser = Deflater(compressionLevel, /* nowrap = */ true)
     try {
-        compresser.setInput(this)
-        compresser.finish()
-        val baos = ByteArrayOutputStream()
-        val buf = ByteArray(4096)
-        while (!compresser.finished()) {
-            val compressedSize = compresser.deflate(buf)
-            baos.write(buf, 0, compressedSize)
+        return withUnsafeByteArray { input ->
+            compresser.setInput(input)
+            compresser.finish()
+            val baos = ByteArrayOutputStream()
+            val buf = ByteArray(4096)
+            while (!compresser.finished()) {
+                val compressedSize = compresser.deflate(buf)
+                baos.write(buf, 0, compressedSize)
+            }
+            baos.toByteArray().wrapAsByteStringUnsafe()
         }
-        return baos.toByteArray()
     } finally {
         compresser.end()
     }
 }
 
-actual suspend fun ByteArray.inflate(maxSize: Int): ByteArray {
+actual suspend fun ByteString.inflate(maxSize: Int): ByteString {
     require(maxSize >= 0) { "maxSize must be non-negative, was $maxSize" }
-    val bais = ByteArrayInputStream(this)
     val decompresser = Inflater(/* nowrap = */ true)
-    val iis = InflaterInputStream(bais, decompresser)
     val baos = ByteArrayOutputStream()
     val buf = ByteArray(4096)
     try {
-        while (true) {
-            val length = iis.read(buf)
-            if (length == -1) {
-                break
-            }
-            if (length > 0) {
-                if (length > maxSize - baos.size()) {
-                    throw IllegalArgumentException(
-                        "Decompressed data exceeds maximum size of $maxSize bytes"
-                    )
+        withUnsafeByteArray { input ->
+            val bais = ByteArrayInputStream(input)
+            val iis = InflaterInputStream(bais, decompresser)
+            while (true) {
+                val length = iis.read(buf)
+                if (length == -1) {
+                    break
                 }
-                baos.write(buf, 0, length)
+                if (length > 0) {
+                    if (length > maxSize - baos.size()) {
+                        throw IllegalArgumentException(
+                            "Decompressed data exceeds maximum size of $maxSize bytes"
+                        )
+                    }
+                    baos.write(buf, 0, length)
+                }
             }
+            iis.close()
         }
-        iis.close()
     } catch (e: CancellationException) {
         throw e
     } catch (e: IllegalArgumentException) {
@@ -59,5 +64,5 @@ actual suspend fun ByteArray.inflate(maxSize: Int): ByteArray {
     } finally {
         decompresser.end()
     }
-    return baos.toByteArray()
+    return baos.toByteArray().wrapAsByteStringUnsafe()
 }

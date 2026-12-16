@@ -31,7 +31,6 @@ import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Constants
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import kotlin.test.BeforeTest
 import kotlin.test.assertFalse
 import kotlin.test.Test
@@ -49,14 +48,14 @@ class SessionEncryptionTest {
     fun testReaderAgainstVectors() = runTest {
         val eReaderKey: EcPrivateKey = EcPrivateKeyDoubleCoordinate(
             EcCurve.P256,
-            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex(),
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex()),
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex())
+            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex().toByteArray(),
+            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex()
         )
 
         // Strip the #6.24 tag since our APIs expects just the bytes of SessionTranscript.
         val encodedSessionTranscriptBytes = 
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
         val sessionTranscript = Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
         val deviceEngagementBytes = sessionTranscript[0]
         val encodedDeviceEngagement = deviceEngagementBytes.asTagged.asBstr
@@ -71,9 +70,9 @@ class SessionEncryptionTest {
 
         // Check that encryption works.
         assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_ESTABLISHMENT.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_ESTABLISHMENT.fromHex().toByteArray(),
             sessionEncryption.encryptMessage(
-                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex(),
+                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex().toByteArray(),
                 null
             )
         )
@@ -81,24 +80,24 @@ class SessionEncryptionTest {
 
         // Check that decryption works.
         var result = sessionEncryption.decryptMessage(
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_DATA.fromHex()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_DATA.fromHex().toByteArray()
         )
         assertNull(result.second)
         assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex().toByteArray(),
             result.first
         )
 
         // Check that we parse status correctly.
         result = sessionEncryption.decryptMessage(
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TERMINATION.fromHex()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TERMINATION.fromHex().toByteArray()
         )
         assertEquals(Constants.SESSION_DATA_STATUS_SESSION_TERMINATION, result.second)
         assertNull(result.first)
 
         // Check we can generate messages with status.
         assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TERMINATION.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TERMINATION.fromHex().toByteArray(),
             sessionEncryption.encryptMessage(
                 null,
                 Constants.SESSION_DATA_STATUS_SESSION_TERMINATION
@@ -110,17 +109,17 @@ class SessionEncryptionTest {
     fun testDeviceAgainstVectors() = runTest {
         val eDeviceKey: EcPrivateKey = EcPrivateKeyDoubleCoordinate(
             EcCurve.P256,
-            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_D.fromHex(),
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_X.fromHex()),
-            ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_Y.fromHex())
+            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_D.fromHex().toByteArray(),
+            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_X.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_Y.fromHex()
         )
 
         // Strip the #6.24 tag since our API expects just the bytes of SessionTranscript.
         val encodedSessionTranscriptBytes = 
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
         val sessionTranscript = Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
         val sessionEstablishment = TestVectors.ISO_18013_5_ANNEX_D_SESSION_ESTABLISHMENT.fromHex()
-        val eReaderKey = Cbor.decode(ByteString(sessionEstablishment))["eReaderKey"]
+        val eReaderKey = Cbor.decode(sessionEstablishment)["eReaderKey"]
             .asTaggedEncodedCbor.asCoseKey.ecPublicKey
         val sessionEncryptionDevice = SessionEncryption(
             MdocRole.MDOC,
@@ -131,26 +130,26 @@ class SessionEncryptionTest {
 
         // Check that decryption works.
         var result = sessionEncryptionDevice.decryptMessage(
-            sessionEstablishment
+            sessionEstablishment.toByteArray()
         )
         assertNull(result.second)
         assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex().toByteArray(),
             result.first
         )
 
         // Check that encryption works.
         assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_DATA.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_DATA.fromHex().toByteArray(),
             sessionEncryptionDevice.encryptMessage(
-                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex(),
+                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex().toByteArray(),
                 null
             )
         )
 
         // Check that we parse status correctly.
         result = sessionEncryptionDevice.decryptMessage(
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TERMINATION.fromHex()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TERMINATION.fromHex().toByteArray()
         )
         assertEquals(
             Constants.SESSION_DATA_STATUS_SESSION_TERMINATION,
@@ -160,7 +159,7 @@ class SessionEncryptionTest {
 
         // Check we can generate messages with status.
         assertContentEquals(
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TERMINATION.fromHex(),
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TERMINATION.fromHex().toByteArray(),
             sessionEncryptionDevice.encryptMessage(null, 20L)
         )
     }
@@ -191,7 +190,7 @@ class SessionEncryptionTest {
         for (i in 1..3) {
             // have reader generate sessionEstablishment and check holder decryption of sessionEstablishment
             val mdocRequest = sessionEncryptionReader.encryptMessage(
-                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex(),
+                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex().toByteArray(),
                 null
             )
             var result = sessionEncryptionHolder.decryptMessage(
@@ -199,7 +198,7 @@ class SessionEncryptionTest {
             )
             assertNull(result.second)
             assertContentEquals(
-                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex(),
+                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex().toByteArray(),
                 result.first
             )
             assertEquals(i.toLong(), sessionEncryptionReader.numMessagesEncrypted.toLong())
@@ -207,13 +206,13 @@ class SessionEncryptionTest {
 
             // have holder generate deviceResponse and check reader decryption of deviceResponse
             val deviceResponse = sessionEncryptionHolder.encryptMessage(
-                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex(),
+                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex().toByteArray(),
                 null
             )
             result = sessionEncryptionReader.decryptMessage(deviceResponse)
             assertNull(result.second)
             assertContentEquals(
-                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex(),
+                TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex().toByteArray(),
                 result.first
             )
             assertEquals(i.toLong(), sessionEncryptionHolder.numMessagesEncrypted.toLong())

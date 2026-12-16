@@ -1226,7 +1226,7 @@ class ProvisioningModelTest {
                 val encodedIssuerAuth = Cbor.encode(
                     Cose.coseSign1Sign(
                         dsKey,
-                        taggedEncodedMso.toByteArray(),
+                        taggedEncodedMso,
                         true,
                         Algorithm.ES256,
                         protectedHeaders,

@@ -85,7 +85,7 @@ class MatcherDcqlQueryExecuteTest {
         harness.initialize()
         harnessInitializer(harness)
 
-        val nonce = Random.nextBytes(16).toBase64Url()
+        val nonce = ByteString(Random.nextBytes(16)).toBase64Url()
 
         val readerAuthKey = if (signRequest) {
             val key = Crypto.createEcPrivateKey(EcCurve.P256)
@@ -1244,7 +1244,7 @@ class MatcherDcqlQueryExecuteTest {
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     p384DsKey,
-                    taggedMso.toByteArray(),
+                    taggedMso,
                     true,
                     protectedHeaders = mapOf<CoseLabel, DataItem>(
                         CoseNumberLabel(Cose.COSE_LABEL_ALG) to

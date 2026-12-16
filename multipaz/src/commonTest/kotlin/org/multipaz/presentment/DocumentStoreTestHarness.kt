@@ -647,7 +647,7 @@ class DocumentStoreTestHarness {
         val encodedIssuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 dsKey,
-                taggedEncodedMso.toByteArray(),
+                taggedEncodedMso,
                 true,
                 protectedHeaders,
                 unprotectedHeaders
@@ -747,7 +747,7 @@ class DocumentStoreTestHarness {
         val encodedIssuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 dsKey,
-                taggedEncodedMso.toByteArray(),
+                taggedEncodedMso,
                 true,
                 protectedHeaders,
                 unprotectedHeaders

@@ -78,7 +78,7 @@ class AndroidKeystoreSecureAreaTest {
 
         // Now that we know the key doesn't exist, check that ecKeySign() throws
         try {
-            ks.sign("testKey", byteArrayOf(1, 2))
+            ks.sign("testKey", ByteString(1, 2))
             Assert.fail()
         } catch (e: IllegalArgumentException) {
             // Expected path.
@@ -139,7 +139,7 @@ class AndroidKeystoreSecureAreaTest {
         Assert.assertNull(keyInfo.validFrom)
         Assert.assertNull(keyInfo.validUntil)
         Assert.assertFalse(ks.getKeyInvalidated("testKey"))
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         val signature = try {
             ks.sign("testKey", dataToSign)
         } catch (e: KeyLockedException) {
@@ -200,7 +200,7 @@ class AndroidKeystoreSecureAreaTest {
         Assert.assertNull(keyInfo.attestKeyAlias)
         Assert.assertNull(keyInfo.validFrom)
         Assert.assertNull(keyInfo.validUntil)
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         try {
             ks.sign("testKey", dataToSign)
             Assert.fail("Should not be reached")
@@ -234,7 +234,7 @@ class AndroidKeystoreSecureAreaTest {
         Assert.assertNull(keyInfo.attestKeyAlias)
         Assert.assertNull(keyInfo.validFrom)
         Assert.assertNull(keyInfo.validUntil)
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         try {
             ks.sign("testKey", dataToSign)
             Assert.fail("Should not be reached")
@@ -268,7 +268,7 @@ class AndroidKeystoreSecureAreaTest {
         Assert.assertNull(keyInfo.attestKeyAlias)
         Assert.assertNull(keyInfo.validFrom)
         Assert.assertNull(keyInfo.validUntil)
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         try {
             ks.sign("testKey", dataToSign)
             Assert.fail("Should not be reached")
@@ -321,7 +321,7 @@ class AndroidKeystoreSecureAreaTest {
         Assert.assertNull(keyInfo.attestKeyAlias)
         Assert.assertNull(keyInfo.validFrom)
         Assert.assertNull(keyInfo.validUntil)
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         val signature = try {
             ks.sign("testKey", dataToSign)
         } catch (e: KeyLockedException) {
@@ -376,7 +376,7 @@ class AndroidKeystoreSecureAreaTest {
                 .setAlgorithm(Algorithm.ECDH_P256)
                 .build()
         )
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         try {
             ks.sign("testKey", dataToSign)
             Assert.fail("Signing shouldn't work with a key w/o KEY_PURPOSE_SIGN")
@@ -569,7 +569,7 @@ class AndroidKeystoreSecureAreaTest {
         ks.createKey("testKey", settings)
         val keyInfo: KeyInfo = ks.getKeyInfo("testKey")
         Assert.assertTrue(keyInfo.attestation.certChain!!.certificates.size >= 1)
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         val signature = try {
             ks.sign("testKey", dataToSign)
         } catch (e: KeyLockedException) {
@@ -640,7 +640,7 @@ class AndroidKeystoreSecureAreaTest {
         val parser = AndroidAttestationExtensionParser(
             keyInfo.attestation.certChain!!.certificates[0]
         )
-        Assert.assertArrayEquals(challenge.toByteArray(), parser.attestationChallenge)
+        Assert.assertEquals(challenge, parser.attestationChallenge)
         val securityLevel = parser.keymasterSecurityLevel
         if (!TestUtil.isRunningOnEmulator) {
             Assert.assertEquals(
@@ -729,7 +729,7 @@ class AndroidKeystoreSecureAreaTest {
         val parser = AndroidAttestationExtensionParser(
             keyInfo.attestation.certChain!!.certificates[0]
         )
-        Assert.assertArrayEquals(challenge.toByteArray(), parser.attestationChallenge)
+        Assert.assertEquals(challenge, parser.attestationChallenge)
         val securityLevel = parser.keymasterSecurityLevel
         if (!TestUtil.isRunningOnEmulator) {
             Assert.assertEquals(
@@ -756,7 +756,7 @@ class AndroidKeystoreSecureAreaTest {
         val parser = AndroidAttestationExtensionParser(
             keyInfo.attestation.certChain!!.certificates[0]
         )
-        Assert.assertArrayEquals(challenge.toByteArray(), parser.attestationChallenge)
+        Assert.assertEquals(challenge, parser.attestationChallenge)
         ks.deleteKey("testKey")
     }
 
@@ -775,7 +775,7 @@ class AndroidKeystoreSecureAreaTest {
         Assert.assertSame(createdSignInfo, ks.getKeyInfo("cachedSignKey"))
         Assert.assertFalse(ks.getKeyInvalidated("cachedSignKey"))
 
-        val dataToSign = byteArrayOf(9, 8, 7)
+        val dataToSign = ByteString(9, 8, 7)
         val sig1 = ks.sign("cachedSignKey", dataToSign)
         val sig2 = ks.sign("cachedSignKey", dataToSign)
         Crypto.checkSignature(createdSignInfo.publicKey, dataToSign, Algorithm.ES256, sig1)
@@ -823,7 +823,7 @@ class AndroidKeystoreSecureAreaTest {
     @Test
     fun testCreateKeyForExistingAliasP384AndP521() = runTest {
         val ks = secureAreaProvider.get()
-        val dataToSign = byteArrayOf(1, 3, 5, 7)
+        val dataToSign = ByteString(1, 3, 5, 7)
 
         data class ExistingSigningCase(
             val alias: String,

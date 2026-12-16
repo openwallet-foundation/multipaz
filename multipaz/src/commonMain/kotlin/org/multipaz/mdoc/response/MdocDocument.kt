@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.asn1.OID
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
@@ -46,8 +47,6 @@ import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.TransactionProtocol
 import org.multipaz.presentment.PresentmentUnlockReason
 import org.multipaz.request.MdocRequestedClaim
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
@@ -277,16 +276,14 @@ class MdocDocument(
             when (deviceAuth) {
                 is DeviceAuth.Signature -> {
                     try {
-                        deviceAuthenticationBytes.withUnsafeByteArray { data ->
-                            Cose.coseSign1Check(
-                                publicKey = msoDeviceKey!!,
-                                detachedData = data,
-                                signature = deviceAuth.signature,
-                                signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
-                                    deviceAuth.signature.protectedHeaders[Cose.COSE_LABEL_ALG.toCoseLabel]!!.asNumber.toInt()
-                                )
+                        Cose.coseSign1Check(
+                            publicKey = msoDeviceKey!!,
+                            detachedData = deviceAuthenticationBytes,
+                            signature = deviceAuth.signature,
+                            signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
+                                deviceAuth.signature.protectedHeaders[Cose.COSE_LABEL_ALG.toCoseLabel]!!.asNumber.toInt()
                             )
-                        }
+                        )
                     } catch (e: SignatureVerificationException) {
                         throw IllegalStateException("Device authentication signature failed to verify", e)
                     } catch (e: IllegalArgumentException) {
@@ -323,21 +320,17 @@ class MdocDocument(
                         Tagged.ENCODED_CBOR,
                         Bstr(Cbor.encode(sessionTranscript)))
                     )
-                    val salt = sessionTranscriptBytes.withUnsafeByteArray {
-                        Crypto.digest(Algorithm.SHA256, it)
-                    }
-                    val info = "EMacKey".encodeToByteArray()
+                    val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
+                    val info = "EMacKey".encodeToByteString()
                     eReaderKey.keyAgreement(ecMsoDeviceKey).use { sharedSecretKey ->
                         Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecretKey, salt, info, 32).use { eMacKey ->
                             try {
-                                deviceAuthenticationBytes.withUnsafeByteArray { data ->
-                                    Cose.coseMac0Check(
-                                        algorithm = Algorithm.HMAC_SHA256,
-                                        key = eMacKey,
-                                        detachedData = data,
-                                        mac = deviceAuth.mac,
-                                    )
-                                }
+                                Cose.coseMac0Check(
+                                    algorithm = Algorithm.HMAC_SHA256,
+                                    key = eMacKey,
+                                    detachedData = deviceAuthenticationBytes,
+                                    mac = deviceAuth.mac,
+                                )
                             } catch (e: SignatureVerificationException) {
                                 throw IllegalStateException("Device authentication MAC failed to verify", e)
                             } catch (e: IllegalArgumentException) {
@@ -544,13 +537,11 @@ class MdocDocument(
                         require(!innerMap.containsKey(elementId)) {
                             "Duplicate elementIdentifier '$elementId' in namespace '$namespaceName'"
                         }
-                        val digest = Cbor.encode(issuerSignedItemBytes).withUnsafeByteArray { encoded ->
-                            Crypto.digest(
-                                algorithm = mso.digestAlgorithm,
-                                message = encoded
-                            )
-                        }
-                        innerMap[elementId] = digest.wrapAsByteStringUnsafe()
+                        val digest = Crypto.digest(
+                            algorithm = mso.digestAlgorithm,
+                            message = Cbor.encode(issuerSignedItemBytes)
+                        )
+                        innerMap[elementId] = digest
                     }
                     issuerNamespaceDigests[namespaceName] = innerMap
                 }
@@ -643,27 +634,23 @@ class MdocDocument(
                 val sessionTranscriptBytes = Cbor.encode(
                     Tagged(Tagged.ENCODED_CBOR, Bstr(encodedSessionTranscript))
                 )
-                val salt = sessionTranscriptBytes.withUnsafeByteArray {
-                    Crypto.digest(Algorithm.SHA256, it)
-                }
-                val info = "EMacKey".encodeToByteArray()
+                val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
+                val info = "EMacKey".encodeToByteString()
                 val deviceMac = deviceKey.keyAgreement(eReaderKey).use { sharedSecretKey ->
                     Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecretKey, salt, info, 32).use { eMacKey ->
-                        deviceAuthenticationBytes.withUnsafeByteArray { data ->
-                            Cose.coseMac0(
-                                algorithm = Algorithm.HMAC_SHA256,
-                                key = eMacKey,
-                                message = data,
-                                includeMessageInPayload = false,
-                                protectedHeaders = mapOf(
-                                    Pair(
-                                        CoseNumberLabel(Cose.COSE_LABEL_ALG),
-                                        Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
-                                    )
-                                ),
-                                unprotectedHeaders = mapOf()
-                            )
-                        }
+                        Cose.coseMac0(
+                            algorithm = Algorithm.HMAC_SHA256,
+                            key = eMacKey,
+                            message = deviceAuthenticationBytes,
+                            includeMessageInPayload = false,
+                            protectedHeaders = mapOf(
+                                Pair(
+                                    CoseNumberLabel(Cose.COSE_LABEL_ALG),
+                                    Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
+                                )
+                            ),
+                            unprotectedHeaders = mapOf()
+                        )
                     }
                 }
                 DeviceAuth.Mac(deviceMac)
@@ -697,17 +684,15 @@ class MdocDocument(
                     // Make sure we're not using fully-specified algorithms for EC curves (e.g. -7 instead of -9)
                     deviceKey.algorithm.curve?.defaultSigningAlgorithm ?: deviceKey.algorithm
                 }
-                val deviceSignature = deviceAuthenticationBytes.withUnsafeByteArray { data ->
-                    Cose.coseSign1Sign(
-                        signingKey = deviceKey,
-                        message = data,
-                        includeMessageInPayload = false,
-                        protectedHeaders = mapOf(
-                            Cose.COSE_LABEL_ALG.toCoseLabel to coseAlg.coseAlgorithmIdentifier!!.toDataItem()
-                        ),
-                        unprotectedHeaders = mapOf(),
-                    )
-                }
+                val deviceSignature = Cose.coseSign1Sign(
+                    signingKey = deviceKey,
+                    message = deviceAuthenticationBytes,
+                    includeMessageInPayload = false,
+                    protectedHeaders = mapOf(
+                        Cose.COSE_LABEL_ALG.toCoseLabel to coseAlg.coseAlgorithmIdentifier!!.toDataItem()
+                    ),
+                    unprotectedHeaders = mapOf(),
+                )
                 DeviceAuth.Signature(deviceSignature)
             }
             return MdocDocument(

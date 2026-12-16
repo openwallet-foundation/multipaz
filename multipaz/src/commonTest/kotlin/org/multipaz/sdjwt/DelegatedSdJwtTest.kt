@@ -2,6 +2,8 @@ package org.multipaz.sdjwt
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -176,7 +178,7 @@ class DelegatedSdJwtTest {
 
     private fun jwkCoords(key: EcPrivateKey): Pair<String, String> {
         val ecPub = key.publicKey as EcPublicKeyDoubleCoordinate
-        return ecPub.x.toByteArray().toBase64Url() to ecPub.y.toByteArray().toBase64Url()
+        return ecPub.x.toBase64Url() to ecPub.y.toBase64Url()
     }
 
     private suspend fun createCertifiedIssuerKey(now: Instant = FIXED_TIME): KeyPairWithCert {
@@ -298,17 +300,17 @@ class DelegatedSdJwtTest {
     }
 
     private fun arrayDisclosure(obj: JsonObject, salt: String = "salt-0123456789abcdef"): String =
-        JsonArray(listOf(JsonPrimitive(salt), obj)).toString().encodeToByteArray().toBase64Url()
+        JsonArray(listOf(JsonPrimitive(salt), obj)).toString().encodeToByteString().toBase64Url()
 
     private fun objectDisclosure(
         name: String,
         value: JsonObject,
         salt: String = "salt-obj-1234567890ab",
     ): String = JsonArray(listOf(JsonPrimitive(salt), JsonPrimitive(name), value))
-        .toString().encodeToByteArray().toBase64Url()
+        .toString().encodeToByteString().toBase64Url()
 
     private suspend fun digestOf(str: String, algorithm: Algorithm = Algorithm.SHA256): String =
-        Crypto.digest(algorithm, str.encodeToByteArray()).toBase64Url()
+        Crypto.digest(algorithm, str.encodeToByteString()).toBase64Url()
 
     /**
      * Builds a raw (potentially invalid or tampered) `KB-SD-JWT` compact JWS for adversarial tests,
@@ -709,7 +711,7 @@ class DelegatedSdJwtTest {
             protocol = TransactionProtocol.OPENID4VP,
             rawBytes = ByteString("""{"type":"delegate"}""".encodeToByteArray()),
         )
-        val walletTxHash = walletTx.computeHash(Algorithm.SHA256).toByteArray().toBase64Url()
+        val walletTxHash = walletTx.computeHash(Algorithm.SHA256).toBase64Url()
 
         // Step 1: Wallet delegates to Agent inside an OpenID4VP transaction-data exchange.
         val hop0 = actors.rootCredential.delegate(
@@ -870,7 +872,7 @@ class DelegatedSdJwtTest {
         )
 
         for ((alg, txData) in listOf(Algorithm.SHA256 to txDataSha256, Algorithm.SHA384 to txDataSha384)) {
-            val hash = txData.computeHash(alg).toByteArray().toBase64Url()
+            val hash = txData.computeHash(alg).toBase64Url()
             val delegated = actors.rootCredential.delegate(
                 signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
                 nonce = "nonce-tx",
@@ -2269,7 +2271,7 @@ class DelegatedSdJwtTest {
         }
 
         // 3. Disclosed non-object in `delegate_payload`
-        val nonObjDisc = """["salt-str-1234567890ab","not-an-object"]""".encodeToByteArray().toBase64Url()
+        val nonObjDisc = """["salt-str-1234567890ab","not-an-object"]""".encodeToByteString().toBase64Url()
         val nonObjDigest = digestOf(nonObjDisc)
         val nonObjJwt = buildRawKbSdJwt(
             type = DelegatedSdJwt.TYPE_KB_SD_JWT,
@@ -2850,8 +2852,8 @@ class DelegatedSdJwtTest {
             protocol = TransactionProtocol.OPENID4VP,
             rawBytes = ByteString("""{"type":"org.example.delegate","n":2}""".encodeToByteArray()),
         )
-        val tx1Hash = tx1.computeHash().toByteArray().toBase64Url()
-        val tx2Hash = tx2.computeHash().toByteArray().toBase64Url()
+        val tx1Hash = tx1.computeHash().toBase64Url()
+        val tx2Hash = tx2.computeHash().toBase64Url()
 
         // 1. Single-mandate OpenID4VP delegating transaction succeeds
         val singleHop = actors.rootCredential.delegate(
@@ -2962,7 +2964,7 @@ class DelegatedSdJwtTest {
             protocol = TransactionProtocol.OPENID4VP,
             rawBytes = ByteString("""{"type":"org.example.test"}""".encodeToByteArray()),
         )
-        val plainTxHash = plainTx.computeHash().toByteArray().toBase64Url()
+        val plainTxHash = plainTx.computeHash().toBase64Url()
         val combinedHop = actors.rootCredential.delegate(
             signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
             nonce = "n-comb",
@@ -3062,10 +3064,10 @@ class DelegatedSdJwtTest {
             rawBytes = ByteString("""{"type":"org.example.unimplemented_delegate"}""".encodeToByteArray()),
         )
 
-        val tx1Hash = tx1.computeHash().toByteArray().toBase64Url()
-        val tx2Hash = tx2.computeHash().toByteArray().toBase64Url()
-        val txSecondHash = txSecond.computeHash().toByteArray().toBase64Url()
-        val unimplHash = unimplTx.computeHash().toByteArray().toBase64Url()
+        val tx1Hash = tx1.computeHash().toBase64Url()
+        val tx2Hash = tx2.computeHash().toBase64Url()
+        val txSecondHash = txSecond.computeHash().toBase64Url()
+        val unimplHash = unimplTx.computeHash().toBase64Url()
 
         // 1. OpenID4VP mandate substitution: valid transaction_data_hashes, different mandate terms
         val openIdSwapped = actors.rootCredential.delegate(

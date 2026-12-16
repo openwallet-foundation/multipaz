@@ -219,8 +219,8 @@ class CachingRevocationCheckerTest {
     fun identifierListSubjectMismatch() = runTest {
         val dsKey = createTestDsKey()
         val iacaCert = dsKey.certChain.certificates.last()
-        val revokedId = ByteString("11223344".fromHex())
-        val validId = ByteString("55667788".fromHex())
+        val revokedId = "11223344".fromHex()
+        val validId = "55667788".fromHex()
         val identifierList = IdentifierList(setOf(revokedId))
         val uri = "https://issuer.example/identifierlists/1"
         val validCwt = identifierList.serializeAsCwt(dsKey, uri)
@@ -274,7 +274,7 @@ class CachingRevocationCheckerTest {
         val iacaCert = dsKey.certChain.certificates.last()
         val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
         val exp = now + 90.minutes
-        val revokedId = ByteString("deadbeef".fromHex())
+        val revokedId = "deadbeef".fromHex()
         val list = IdentifierList(
             identifiers = setOf(revokedId),
             creationTime = now,
@@ -494,7 +494,7 @@ class CachingRevocationCheckerTest {
         val iacaCert = dsKey.certChain.certificates.last()
         val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
         val uri = "https://issuer.example/statuslists/short-ttl"
-        val encodedList = StatusList.Builder(1).build().compress().compressedStatusList.toByteArray().toBase64Url()
+        val encodedList = StatusList.Builder(1).build().compress().compressedStatusList.toBase64Url()
 
         // exp is +2 hours, but ttl is 30 seconds -> expires at fetchedAt + 30s
         val jwt = buildJwt(
@@ -591,7 +591,7 @@ class CachingRevocationCheckerTest {
         val cwtBytes = StatusList.Builder(2).apply { addStatus(1, 2) }.build()
             .compress(aggregationUri = aggUri)
             .serializeAsCwt(dsKey, cwtUri)
-        val revokedId = ByteString("11223344".fromHex())
+        val revokedId = "11223344".fromHex()
         val idListBytes = IdentifierList(
             identifiers = setOf(revokedId),
             creationTime = now,
@@ -832,7 +832,7 @@ class CachingRevocationCheckerTest {
             .compress(aggregationUri = null)
             .serializeAsJwt(legitimateKey, trustedUri)
         val idListBytes = IdentifierList(
-            identifiers = setOf(ByteString("aa".fromHex())),
+            identifiers = setOf("aa".fromHex()),
             creationTime = now,
             expirationTime = now + 2.hours,
         ).serializeAsCwt(legitimateKey, sharedIdUri)

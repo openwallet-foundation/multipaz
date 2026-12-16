@@ -5,7 +5,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.io.bytestring.ByteString
 import org.multipaz.compose.prompt.PresentmentActivity
 import org.multipaz.document.Document
 import org.multipaz.documenttype.knowntypes.SampleData
@@ -93,7 +92,7 @@ actual suspend fun launchAndroidPresentmentActivity(
             }
             if (paData.requireFaceMatch) {
                 val portrait = paData.referencePortrait
-                    ?: ByteString(SampleData.PORTRAIT_BASE64URL.fromBase64Url())
+                    ?: SampleData.PORTRAIT_BASE64URL.fromBase64Url()
                 val faceMatcher = paData.faceMatcher
                     ?: throw IllegalStateException("No face matcher configured")
                 if (!PresentmentActivity.promptModel.showFaceMatcherPrompt(

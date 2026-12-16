@@ -24,8 +24,6 @@ import org.multipaz.util.Logger
 import org.multipaz.util.UUID
 import org.multipaz.util.deflate
 import org.multipaz.util.inflate
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Represents a Multipaz `.mpzpass` credential container.
@@ -164,9 +162,7 @@ data class MpzPass(
             }
         }
         val credentialDataBytes = Cbor.encode(credentialData)
-        val compressedCredentialDataBytes = credentialDataBytes.withUnsafeByteArray {
-            it.deflate(compressionLevel)
-        }
+        val compressedCredentialDataBytes = credentialDataBytes.deflate(compressionLevel)
         if (signingKey != null && issuerCertificateChain != null) {
             val cose = Cose.coseSign1Sign(
                 signingKey = signingKey,
@@ -182,7 +178,7 @@ data class MpzPass(
             )
             add(Tagged(Tagged.COSE_SIGN1, cose.toDataItem()))
         } else {
-            add(compressedCredentialDataBytes.wrapAsByteStringUnsafe())
+            add(compressedCredentialDataBytes)
         }
     }
 
@@ -258,10 +254,8 @@ data class MpzPass(
                 else -> throw IllegalArgumentException("Expected bstr or Tagged.COSE_SIGN1 in dataItem[1]")
             }
 
-            val credentialDataBytes = compressedCredentialDataBytes.withUnsafeByteArray {
-                it.inflate(maxSize = maxDecompressedSize)
-            }
-            val credentialData = Cbor.decode(credentialDataBytes.wrapAsByteStringUnsafe())
+            val credentialDataBytes = compressedCredentialDataBytes.inflate(maxSize = maxDecompressedSize)
+            val credentialData = Cbor.decode(credentialDataBytes)
 
             val uniqueId = credentialData["uniqueId"].asTstr
             val version = credentialData["version"].asNumber

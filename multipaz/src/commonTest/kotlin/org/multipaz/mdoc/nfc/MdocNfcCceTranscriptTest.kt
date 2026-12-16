@@ -85,7 +85,6 @@ import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Constants
 import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toHex
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
@@ -237,7 +236,7 @@ class MdocNfcCceTranscriptTest {
                     appendCborDiagnosticCommentLocked(messageByteString)
                 }
                 val prefix = if (fromReader) "BLE Reader->Mdoc" else "BLE Mdoc->Reader"
-                sb.appendLine("$prefix: ${messageBytes.toHex()}")
+                sb.appendLine("$prefix: ${messageByteString.toHex()}")
                 lastEntryWasCommandApdu = false
             }
         }
@@ -367,7 +366,7 @@ class MdocNfcCceTranscriptTest {
                 }
                 else -> error("Unexpected INS: ${command.ins}")
             }
-            transcript.appendCommandApdu(commandComment, commandCborBytes, command.encode().toHex())
+            transcript.appendCommandApdu(commandComment, commandCborBytes, ByteString(command.encode()).toHex())
 
             val response = try {
                 engagementHelper.processApdu(command)
@@ -440,7 +439,7 @@ class MdocNfcCceTranscriptTest {
             check(encodedResponse.size <= maxTransceiveLength) {
                 "Response APDU is ${encodedResponse.size} bytes which exceeds maxTransceiveLength of $maxTransceiveLength bytes"
             }
-            transcript.appendResponseApdu(responseComment, responseCborBytes, encodedResponse.toHex())
+            transcript.appendResponseApdu(responseComment, responseCborBytes, ByteString(encodedResponse).toHex())
             if (command.ins == Nfc.INS_ENVELOPE && command.cla == Nfc.CLA_CHAIN_LAST) {
                 onAfterEnvelopeResponse?.invoke(envelopeIndex, response)
             }
@@ -640,23 +639,23 @@ class MdocNfcCceTranscriptTest {
 
     private fun getAnnexDEDeviceKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_Y.fromHex()),
+        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_DEVICE_KEY_Y.fromHex(),
     )
 
     private fun getAnnexDEReaderKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex()),
+        d = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_EPHEMERAL_READER_KEY_Y.fromHex(),
     )
 
     private fun getAnnexDStaticDeviceKey(): EcPrivateKey = EcPrivateKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        d = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_D.fromHex(),
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()),
+        d = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_D.fromHex().toByteArray(),
+        x = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex(),
     )
 
     private fun getStaticBleConnectionMethods(): List<MdocConnectionMethod.Ble> = listOf(
@@ -712,7 +711,7 @@ class MdocNfcCceTranscriptTest {
                 .build()
         )
 
-        val annexDResponseItem = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
+        val annexDResponseItem = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex())
         val annexDIssuerSigned = annexDResponseItem["documents"].asArray.first()["issuerSigned"]
         val annexDMdlItems = annexDIssuerSigned["nameSpaces"][DrivingLicense.MDL_NAMESPACE].asArray
         // Keep only the simple mandatory elements (family_name, issue_date, expiry_date, document_number)
@@ -4889,8 +4888,8 @@ class MdocNfcCceTranscriptTest {
     fun testGoldenCceAllFourModesOffer() = runTest {
         val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
         val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
-        val readerAddress = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
-        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
+        val readerAddress = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex().toByteArray())
+        val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
         val expectedSelected = MdocConnectionMethod.Ble.DirectL2capPeripheral(
             uuid = peripheralUuid,
             psm = 129,

@@ -1,5 +1,6 @@
 package org.multipaz.presentment
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -28,8 +29,6 @@ import org.multipaz.util.Logger
 import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.time.Clock
@@ -279,7 +278,7 @@ private suspend fun digitalCredentialsMdocApiProtocol(
         val deviceRequestBase64 = data["deviceRequest"]!!.jsonPrimitive.content
         val encryptionInfoBase64 = data["encryptionInfo"]!!.jsonPrimitive.content
 
-        val encryptionInfo = Cbor.decode(encryptionInfoBase64.fromBase64Url().wrapAsByteStringUnsafe())
+        val encryptionInfo = Cbor.decode(encryptionInfoBase64.fromBase64Url())
         Logger.dCbor(TAG, "encryptionInfo", encryptionInfo)
         if (encryptionInfo.asArray[0].asTstr != "dcapi") {
             throw IllegalArgumentException("Malformed EncryptionInfo")
@@ -293,15 +292,13 @@ private suspend fun digitalCredentialsMdocApiProtocol(
         }
 
         Logger.dCbor(TAG, "dcapiInfo", dcapiInfo)
-        val dcapiInfoDigest = Cbor.encode(dcapiInfo).withUnsafeByteArray {
-            Crypto.digest(Algorithm.SHA256, it)
-        }
+        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
         val sessionTranscript = buildCborArray {
             add(Simple.NULL) // DeviceEngagementBytes
             add(Simple.NULL) // EReaderKeyBytes
             addCborArray {
                 add("dcapi")
-                add(dcapiInfoDigest.wrapAsByteStringUnsafe())
+                add(dcapiInfoDigest)
             }
         }
         Logger.dCbor(TAG, "SessionTranscript", sessionTranscript)
@@ -309,7 +306,7 @@ private suspend fun digitalCredentialsMdocApiProtocol(
         val encodedDeviceRequest = deviceRequestBase64.fromBase64Url()
         requestSizeBytes = encodedDeviceRequest.size
         Logger.dCbor(TAG, "DeviceRequest", encodedDeviceRequest)
-        val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest.wrapAsByteStringUnsafe()))
+        val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest))
         deviceRequest.verifyReaderAuthentication(sessionTranscript)
         val responseObject = mdocPresentment(
             deviceRequest = deviceRequest,
@@ -325,27 +322,23 @@ private suspend fun digitalCredentialsMdocApiProtocol(
         )
 
         val encryptStartTime = Clock.System.now()
-        val encrypter = Cbor.encode(sessionTranscript).withUnsafeByteArray { info ->
-            Hpke.getEncrypter(
-                cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
-                receiverPublicKey = recipientPublicKey,
-                info = info
-            )
-        }
+        val encrypter = Hpke.getEncrypter(
+            cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
+            receiverPublicKey = recipientPublicKey,
+            info = Cbor.encode(sessionTranscript)
+        )
         val encodedResponsePlaintext = Cbor.encode(responseObject.deviceResponse.toDataItem())
-        val ciphertext = encodedResponsePlaintext.withUnsafeByteArray { pt ->
-            encrypter.encrypt(
-                plaintext = pt,
-                aad = ByteArray(0),
-            )
-        }
+        val ciphertext = encrypter.encrypt(
+            plaintext = encodedResponsePlaintext,
+            aad = ByteString(),
+        )
         val encryptedResponse =
             Cbor.encode(
                 buildCborArray {
                     add("dcapi")
                     addCborMap {
                         put("enc", encrypter.encapsulatedKey)
-                        put("cipherText", ciphertext.wrapAsByteStringUnsafe())
+                        put("cipherText", ciphertext)
                     }
                 }
             )
@@ -353,7 +346,7 @@ private suspend fun digitalCredentialsMdocApiProtocol(
             responseObject.durationResponseGeneration + (Clock.System.now() - encryptStartTime)
 
         val responseData = buildJsonObject {
-            put("response", encryptedResponse.withUnsafeByteArray { it.toBase64Url() })
+            put("response", encryptedResponse.toBase64Url())
         }
         val responseJsonStr = Json.encodeToString(responseData)
 

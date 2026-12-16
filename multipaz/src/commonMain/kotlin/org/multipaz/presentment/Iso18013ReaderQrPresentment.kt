@@ -28,7 +28,6 @@ import org.multipaz.mdoc.transport.MdocTransportFactory
 import org.multipaz.mdoc.transport.MdocTransportOptions
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -132,7 +131,7 @@ suspend fun Iso18013ReaderQrPresentment(
         }
         val encodedReaderEngagement = encodedPayload.fromBase64Url()
         val readerEngagement = ReaderEngagement.fromDataItem(
-            dataItem = Cbor.decode(encodedReaderEngagement.wrapAsByteStringUnsafe()),
+            dataItem = Cbor.decode(encodedReaderEngagement),
             engagementType = MdocEngagementType.READER_QR,
         )
         val eReaderKey = requireNotNull(readerEngagement.eReaderKey) {
@@ -172,7 +171,7 @@ suspend fun Iso18013ReaderQrPresentment(
                 addCapability(capability, value)
             }
         }.toDataItem(engagementType = MdocEngagementType.READER_QR)
-        val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
+        val handover = ReaderEngagement.computeHandover(encodedReaderEngagement.toByteArray())
 
         val createdTransport = transportFactory.createTransport(
             connectionMethod = selectedMethod,

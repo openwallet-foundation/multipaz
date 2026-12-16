@@ -247,7 +247,7 @@ val Asn1DecoderComponent = FC {
                                         val loadedInput = if (text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
                                             text.trim()
                                         } else {
-                                            bytes.toHex()
+                                            ByteString(bytes).toHex()
                                         }
                                         rawInput = loadedInput
                                     }

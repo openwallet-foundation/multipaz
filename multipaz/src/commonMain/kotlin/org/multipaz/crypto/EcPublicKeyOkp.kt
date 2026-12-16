@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -13,7 +14,6 @@ import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.toBase64Url
-import org.multipaz.util.withUnsafeByteArray
 
 /**
  * EC Public Key with Octet Key Pairs.
@@ -41,7 +41,7 @@ data class EcPublicKeyOkp(
             // Keep in lexicographic order for toJwkThumbprint()
             put("crv", curve.jwkName)
             put("kty", "OKP")
-            put("x", x.withUnsafeByteArray { it.toBase64Url() })
+            put("x", x.toBase64Url())
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -55,11 +55,9 @@ data class EcPublicKeyOkp(
         val jsonStr = Json {
             prettyPrint = false
         }.encodeToString(toJwk(additionalClaims = null))
-        return ByteString(
-            Crypto.digest(
-                algorithm = digestAlgorithm,
-                message = jsonStr.encodeToByteArray()
-            )
+        return Crypto.digest(
+            algorithm = digestAlgorithm,
+            message = jsonStr.encodeToByteString()
         )
     }
 

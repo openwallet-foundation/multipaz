@@ -30,6 +30,7 @@ import org.multipaz.prompt.PromptModel
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.nfc.ExternalNfcReader
 import org.multipaz.nfc.ExternalNfcReaderState
 import org.multipaz.nfc.ExternalNfcReaderStore
@@ -168,7 +169,7 @@ fun NfcScreen(
                                 tagInteractionFunc = { tag ->
                                     tag.selectApplication(Nfc.NDEF_APPLICATION_ID)
                                     tag.selectFile(Nfc.NDEF_CAPABILITY_CONTAINER_FILE_ID)
-                                    val ccFile = tag.readBinary(0, 15)
+                                    val ccFile = ByteString(tag.readBinary(0, 15))
                                     check(ccFile.size == 15) { "CC file is ${ccFile.size} bytes, expected 15" }
                                     tag.updateDialogMessage("CC file: ${ccFile.toHex()}")
                                     tag.close()
@@ -208,7 +209,7 @@ fun NfcScreen(
                                 tagInteractionFunc = { tag ->
                                     tag.selectApplication(Nfc.NDEF_APPLICATION_ID)
                                     tag.selectFile(Nfc.NDEF_CAPABILITY_CONTAINER_FILE_ID)
-                                    val ccFile = tag.readBinary(0, 15)
+                                    val ccFile = ByteString(tag.readBinary(0, 15))
                                     check(ccFile.size == 15) { "CC file is ${ccFile.size} bytes, expected 15" }
                                     tag.updateDialogMessage("CC file: ${ccFile.toHex()}")
                                     tag.close()
@@ -254,7 +255,7 @@ fun NfcScreen(
                                 tagInteractionFunc = { tag ->
                                     tag.selectApplication(Nfc.NDEF_APPLICATION_ID)
                                     tag.selectFile(Nfc.NDEF_CAPABILITY_CONTAINER_FILE_ID)
-                                    val ccFile = tag.readBinary(0, 15)
+                                    val ccFile = ByteString(tag.readBinary(0, 15))
                                     check(ccFile.size == 15) { "CC file is ${ccFile.size} bytes, expected 15" }
                                     tag.updateDialogMessage("CC file: ${ccFile.toHex()}")
                                     tag.close()

@@ -123,7 +123,7 @@ class MdocNfcEngagementHelper(
     private suspend fun processSelectApplication(command: CommandApdu): ResponseApdu {
         val requestedApplicationId = command.payload
         if (requestedApplicationId != Nfc.NDEF_APPLICATION_ID) {
-            raiseError("SelectApplication: Expected NDEF AID but got ${requestedApplicationId.toByteArray().toHex()}")
+            raiseError("SelectApplication: Expected NDEF AID but got ${requestedApplicationId.toHex()}")
             return ResponseApdu(Nfc.RESPONSE_STATUS_ERROR_FILE_OR_APPLICATION_NOT_FOUND)
         }
         ndefApplicationSelected = true
@@ -170,7 +170,7 @@ class MdocNfcEngagementHelper(
                             ).generateNdefRecord()
                         )
                     )
-                    val initialNdefMessagePayload = initialNdefMessage.encode()
+                    val initialNdefMessagePayload = initialNdefMessage.encode().wrapAsByteStringUnsafe()
                     Logger.dHex(TAG, "Prepared NDEF message", initialNdefMessagePayload)
                     val bsb = ByteStringBuilder()
                     bsb.append((initialNdefMessagePayload.size/0x100).and(0xff).toByte())
@@ -192,11 +192,11 @@ class MdocNfcEngagementHelper(
                         encodedDeviceEngagement = encodedDeviceEngagement,
                         handoverType = MdocNfcHandoverType.STATIC_HS,
                     )
-                    val hsPayload = handoverSelectMessage.encode()
+                    val hsPayload = handoverSelectMessage.encode().wrapAsByteStringUnsafe()
                     Logger.dHex(TAG, "Prepared Handover Select message", hsPayload)
 
                     val handover = buildCborArray {
-                        add(hsPayload.wrapAsByteStringUnsafe())                      // Handover Select message
+                        add(hsPayload)                      // Handover Select message
                         add(Simple.NULL)                    // Handover Request message
                     }
 
@@ -254,7 +254,7 @@ class MdocNfcEngagementHelper(
         val hrRecord = HandoverRequestRecord.fromNdefRecord(message.records[0])
             ?: throw IllegalStateException("Handover Request Record not the first in message")
         check(hrRecord.version == 0x15) {
-            "Expected Connection Handover version 1.5, got ${byteArrayOf(hrRecord.version.toByte()).toHex()}"
+            "Expected Connection Handover version 1.5, got ${ByteString(hrRecord.version.toByte()).toHex()}"
         }
 
         val embeddedRecords = hrRecord.embeddedMessage.records
@@ -400,7 +400,7 @@ class MdocNfcEngagementHelper(
 
     private suspend fun ndefTransact(message: NdefMessage): NdefMessage {
         if (Logger.isDebugEnabled) {
-            Logger.dHex(TAG, "Received NDEF message", message.encode())
+            Logger.dHex(TAG, "Received NDEF message", message.encode().wrapAsByteStringUnsafe())
         }
         val response = when (negotiatedHandoverState) {
             NegotiatedHandoverState.NOT_STARTED -> throw IllegalStateException("Unexpected message - Negotiated Handover not started")
@@ -409,7 +409,7 @@ class MdocNfcEngagementHelper(
             NegotiatedHandoverState.EXPECT_HANDOVER_SELECT_MESSAGE -> throw IllegalStateException("Negotiated Handover is complete")
         }
         if (Logger.isDebugEnabled) {
-            Logger.dHex(TAG, "Responding with NDEF message", response.encode())
+            Logger.dHex(TAG, "Responding with NDEF message", response.encode().wrapAsByteStringUnsafe())
         }
         return response
     }
@@ -498,7 +498,7 @@ class MdocNfcEngagementHelper(
      */
     suspend fun processApdu(command: CommandApdu): ResponseApdu {
         if (Logger.isDebugEnabled) {
-            Logger.dHex(TAG, "Command APDU", command.encode())
+            Logger.dHex(TAG, "Command APDU", command.encode().wrapAsByteStringUnsafe())
         }
         val response = if (raisedError) {
             Logger.w(TAG, "processApdu: Already in error state, responding to APDU with status 6f00")
@@ -530,7 +530,7 @@ class MdocNfcEngagementHelper(
             }
         }
         if (Logger.isDebugEnabled) {
-            Logger.dHex(TAG, "Response APDU", response.encode())
+            Logger.dHex(TAG, "Response APDU", response.encode().wrapAsByteStringUnsafe())
         }
         return response
     }

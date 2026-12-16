@@ -138,7 +138,7 @@ object GenerateMpzPassExamples {
         )
         val issuerAuth = Cose.coseSign1Sign(
             signingKey = dsKey,
-            message = taggedEncodedMso.toByteArray(),
+            message = taggedEncodedMso,
             includeMessageInPayload = true,
             protectedHeaders = protectedHeaders,
             unprotectedHeaders = unprotectedHeaders

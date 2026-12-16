@@ -562,7 +562,7 @@ class AndroidKeystoreSecureArea private constructor(
 
     override suspend fun sign(
         alias: String,
-        dataToSign: ByteArray,
+        dataToSign: ByteString,
         unlockReason: Reason
     ): Signature =
         try {
@@ -581,7 +581,7 @@ class AndroidKeystoreSecureArea private constructor(
 
     private suspend fun signNonInteractive(
         alias: String,
-        dataToSign: ByteArray,
+        dataToSign: ByteString,
         keyUnlockData: KeyUnlockData?,
     ): Signature {
         val (privateKey, decodedData) = loadKey(alias)
@@ -593,7 +593,7 @@ class AndroidKeystoreSecureArea private constructor(
             }
             if (unlockData.signature != null) {
                 return try {
-                    unlockData.signature!!.update(dataToSign)
+                    dataToSign.withUnsafeByteArray { unlockData.signature!!.update(it) }
                     val signatureBytes = unlockData.signature!!.sign()
                     if (algorithm.curve != null) {
                         signatureFromDer(algorithm.curve!!, signatureBytes)
@@ -611,7 +611,7 @@ class AndroidKeystoreSecureArea private constructor(
         return try {
             val s = JavaSignature.getInstance(getSignatureAlgorithmName(algorithm))
             s.initSign(privateKey)
-            s.update(dataToSign)
+            dataToSign.withUnsafeByteArray { s.update(it) }
             val signatureBytes = s.sign()
             if (algorithm.curve != null) {
                 signatureFromDer(algorithm.curve!!, signatureBytes)
@@ -1078,7 +1078,7 @@ class AndroidKeystoreSecureArea private constructor(
                 }
                 signersToUse.forEach { signatureInfo ->
                     signatureCertificateDigests.add(
-                        ByteString(Crypto.digest(Algorithm.SHA256, signatureInfo.toByteArray()))
+                        Crypto.digest(Algorithm.SHA256, signatureInfo.toByteArray().wrapAsByteStringUnsafe())
                     )
                 }
 
@@ -1102,7 +1102,7 @@ class AndroidKeystoreSecureArea private constructor(
                 }
 
                 for (messageLen in listOf(16, 64, 256, 1024, 4*1024, 64*1024, 128*1024)) {
-                    val message = Random.Default.nextBytes(messageLen)
+                    val message = Random.Default.nextBytes(messageLen).wrapAsByteStringUnsafe()
                     val signature = try {
                         secureArea.sign(
                             alias = keyInfo.alias,
@@ -1184,7 +1184,7 @@ class AndroidKeystoreSecureArea private constructor(
                 }
                 signersToUse.forEach { signatureInfo ->
                     signatureCertificateDigests.add(
-                        ByteString(Crypto.digest(Algorithm.SHA256, signatureInfo.toByteArray()))
+                        Crypto.digest(Algorithm.SHA256, signatureInfo.toByteArray().wrapAsByteStringUnsafe())
                     )
                 }
 
@@ -1208,7 +1208,7 @@ class AndroidKeystoreSecureArea private constructor(
                 }
 
                 for (messageLen in listOf(16, 64, 256, 1024, 4 * 1024, 64 * 1024, 128 * 1024)) {
-                    val message = Random.Default.nextBytes(messageLen)
+                    val message = Random.Default.nextBytes(messageLen).wrapAsByteStringUnsafe()
                     val signature = try {
                         secureArea.sign(
                             alias = keyInfo.alias,

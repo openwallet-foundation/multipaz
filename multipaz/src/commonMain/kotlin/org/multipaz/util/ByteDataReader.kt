@@ -3,47 +3,40 @@ package org.multipaz.util
 import kotlinx.io.bytestring.ByteString
 
 /**
- * This class provides methods for reading various data types from a byte array [ByteArray].
+ * This class provides methods for reading various data types from a [ByteString].
  *
- * It maintains an internal cursor that indicates the current reading position within the byte array. The `peek...()`
+ * It maintains an internal cursor that indicates the current reading position within the byte string. The `peek...()`
  * methods allow reading data without moving the cursor, while the `get...()` methods read and advance the cursor.
  *
- * @constructor Creates a ByteDataReader with a given byte array.
+ * @constructor Creates a ByteDataReader with a given byte string.
  *
- * @param byteArray The byte array to read from.
+ * @param byteString The byte string to read from.
  */
-class ByteDataReader(val byteArray: ByteArray) {
+class ByteDataReader(val byteString: ByteString) {
 
     /**
-     * Creates a ByteDataReader with a given ByteString.
-     *
-     * @param byteString The ByteString to read from.
-     */
-    constructor(byteString: ByteString) : this(byteString.toByteArray())
-
-    /**
-     * Current position in the byte array.
+     * Current position in the byte string.
      */
     private var cursor: Int = 0
 
     /**
-     * Checks if the end of the byte array has been reached.
+     * Checks if the end of the byte string has been reached.
      *
-     * @return `true` if the cursor is at or beyond the end of the byte array, `false` otherwise.
+     * @return `true` if the cursor is at or beyond the end of the byte string, `false` otherwise.
      */
-    fun exhausted(): Boolean = cursor >= byteArray.size
+    fun exhausted(): Boolean = cursor >= byteString.size
 
     /**
-     * Skips a specified number of bytes in the byte array.
+     * Skips a specified number of bytes in the byte string.
      *
      * @param numBytes The number of bytes to skip.
      * @return This ByteDataReader instance to chain method calls.
      *
-     * @throws IllegalArgumentException If the `numBytes` is less than 1 or would extend beyond the end of the
-     *     byte array to indicate potential code error in calculating the skipping distance.
+     * @throws IllegalArgumentException If `numBytes` is negative or would extend beyond the end of the
+     *     byte string to indicate potential code error in calculating the skipping distance.
      */
     fun skip(numBytes: Int): ByteDataReader {
-        if (numBytes >= 0 && cursor <= byteArray.size - numBytes) cursor += numBytes
+        if (numBytes >= 0 && cursor <= byteString.size - numBytes) cursor += numBytes
         else throw IllegalArgumentException()
 
         return this
@@ -54,127 +47,133 @@ class ByteDataReader(val byteArray: ByteArray) {
      *
      * @return The number of remaining bytes.
      */
-    fun numBytesRemaining(): Int = byteArray.size - cursor
+    fun numBytesRemaining(): Int = byteString.size - cursor
 
     /**
-     * Reads an Int8 value from the byte array without advancing the cursor.
+     * Reads an Int8 value from the byte string without advancing the cursor.
      *
      * @return The Byte value at the current cursor position.
      */
-    fun peekInt8(): Byte = byteArray[cursor]
+    fun peekInt8(): Byte = byteString[cursor]
 
     /**
-     * Reads an Int16 value from the byte array without advancing the cursor.
+     * Reads an Int16 value from the byte string without advancing the cursor.
      *
      * @return The Int16 value at the current cursor position.
      */
-    fun peekInt16(): Short = byteArray.getInt16(cursor)
+    fun peekInt16(): Short = byteString.withUnsafeByteArray { it.getInt16(cursor) }
 
     /**
-     * Reads an Int16 value in little-endian order from the byte array without advancing the cursor.
+     * Reads an Int16 value in little-endian order from the byte string without advancing the cursor.
      *
      * @return The Int16 value at the current cursor position.
      */
-    fun peekInt16Le(): Short = byteArray.getInt16Le(cursor)
+    fun peekInt16Le(): Short = byteString.withUnsafeByteArray { it.getInt16Le(cursor) }
 
     /**
-     * Reads an Int32 value from the byte array without advancing the cursor.
+     * Reads an Int32 value from the byte string without advancing the cursor.
      *
      * @return The Int32 value at the current cursor position.
      */
-    fun peekInt32(): Int = byteArray.getInt32(cursor)
+    fun peekInt32(): Int = byteString.withUnsafeByteArray { it.getInt32(cursor) }
 
     /**
-     * Reads an Int32 value in little-endian order from the byte array without advancing the cursor.
+     * Reads an Int32 value in little-endian order from the byte string without advancing the cursor.
      *
      * @return The Int32 value at the current cursor position.
      */
-    fun peekInt32Le(): Int = byteArray.getInt32Le(cursor)
+    fun peekInt32Le(): Int = byteString.withUnsafeByteArray { it.getInt32Le(cursor) }
 
     /**
-     * Reads an Int64 value from the byte array without advancing the cursor.
+     * Reads an Int64 value from the byte string without advancing the cursor.
      *
      * @return The Int64 value at the current cursor position.
      */
-    fun peekInt64(): Long = byteArray.getInt64(cursor)
+    fun peekInt64(): Long = byteString.withUnsafeByteArray { it.getInt64(cursor) }
 
     /**
-     * Reads an Int64 value in little-endian order from the byte array without advancing the cursor.
+     * Reads an Int64 value in little-endian order from the byte string without advancing the cursor.
      *
      * @return The Int64 value at the current cursor position.
      */
-    fun peekInt64Le(): Long = byteArray.getInt64Le(cursor)
+    fun peekInt64Le(): Long = byteString.withUnsafeByteArray { it.getInt64Le(cursor) }
 
     /**
-     * Reads a UInt8 value from the byte array without advancing the cursor.
+     * Reads a UInt8 value from the byte string without advancing the cursor.
      *
      * @return The UInt8 value at the current cursor position.
      */
-    fun peekUInt8(): UByte = byteArray.getUInt8(cursor)
+    fun peekUInt8(): UByte = byteString.withUnsafeByteArray { it.getUInt8(cursor) }
 
     /**
-     * Reads a UInt16 value from the byte array without advancing the cursor.
+     * Reads a UInt16 value from the byte string without advancing the cursor.
      *
      * @return The UInt16 value at the current cursor position.
      */
-    fun peekUInt16(): UShort = byteArray.getUInt16(cursor)
+    fun peekUInt16(): UShort = byteString.withUnsafeByteArray { it.getUInt16(cursor) }
 
     /**
-     * Reads a UInt16 value in little-endian order from the byte array without advancing the cursor.
+     * Reads a UInt16 value in little-endian order from the byte string without advancing the cursor.
      *
      * @return The UInt16 value at the current cursor position.
      */
-    fun peekUInt16Le(): UShort = byteArray.getUInt16Le(cursor)
+    fun peekUInt16Le(): UShort = byteString.withUnsafeByteArray { it.getUInt16Le(cursor) }
 
     /**
-     * Reads a UInt32 value from the byte array without advancing the cursor.
+     * Reads a UInt32 value from the byte string without advancing the cursor.
      *
      * @return The UInt32 value at the current cursor position.
      */
-    fun peekUInt32(): UInt = byteArray.getUInt32(cursor)
+    fun peekUInt32(): UInt = byteString.withUnsafeByteArray { it.getUInt32(cursor) }
 
     /**
-     * Reads a UInt32 value in little-endian order from the byte array without advancing the cursor.
+     * Reads a UInt32 value in little-endian order from the byte string without advancing the cursor.
      *
      * @return The UInt32 value at the current cursor position.
      */
-    fun peekUInt32Le(): UInt = byteArray.getUInt32Le(cursor)
+    fun peekUInt32Le(): UInt = byteString.withUnsafeByteArray { it.getUInt32Le(cursor) }
 
     /**
-     * Reads a UInt64 value from the byte array without advancing the cursor.
+     * Reads a UInt64 value from the byte string without advancing the cursor.
      *
      * @return The UInt64 value at the current cursor position.
      */
-    fun peekUInt64(): ULong = byteArray.getUInt64(cursor)
+    fun peekUInt64(): ULong = byteString.withUnsafeByteArray { it.getUInt64(cursor) }
 
     /**
-     * Reads a UInt64 value in little-endian order from the byte array without advancing the cursor.
+     * Reads a UInt64 value in little-endian order from the byte string without advancing the cursor.
      *
      * @return The UInt64 value at the current cursor position.
      */
-    fun peekUInt64Le(): ULong = byteArray.getUInt64Le(cursor)
+    fun peekUInt64Le(): ULong = byteString.withUnsafeByteArray { it.getUInt64Le(cursor) }
 
     /**
-     * Reads a ByteString from the byte array without advancing the cursor.
+     * Reads a [ByteString] from the byte string without advancing the cursor.
      *
      * @param numBytes The number of bytes to read.
-     * @return A ByteString containing the bytes.
+     * @return A [ByteString] containing the bytes.
      *
-     * @throws IllegalArgumentException If the `numBytes` is negative or if the requested range (cursor + numBytes)
-     *    extends beyond the bounds of the `ByteArray`.
+     * @throws IllegalArgumentException If `numBytes` is negative or if the requested range (cursor + numBytes)
+     *    extends beyond the bounds of the [ByteString].
      */
-    fun peekByteString(numBytes: Int): ByteString = byteArray.getByteString(cursor, numBytes)
+    fun peekByteString(numBytes: Int): ByteString {
+        require(numBytes >= 0) { "Number of bytes must be non-negative" }
+        require(numBytes <= byteString.size - cursor) {
+            "Offset and number of bytes must be within the bounds of the byte string"
+        }
+        return byteString.substring(cursor, cursor + numBytes)
+    }
 
     /**
-     * Reads a String from the byte array without advancing the cursor.
+     * Reads a String from the byte string without advancing the cursor.
      *
      * @param numBytes The number of bytes to read.
      * @return A String containing the decoded characters.
      *
-     * @throws IllegalArgumentException If the `numBytes` is negative or if the requested range (cursor + numBytes)
-     *     extends beyond the bounds of the `ByteArray`.
+     * @throws IndexOutOfBoundsException If `numBytes` is negative or if the requested range (cursor + numBytes)
+     *     extends beyond the bounds of the [ByteString].
      */
-    fun peekString(numBytes: Int): String = byteArray.getString(cursor, numBytes)
+    fun peekString(numBytes: Int): String = byteString.withUnsafeByteArray { it.getString(cursor, numBytes) }
 
     /**
      * Reads an Int8 value from the byte array and advances the cursor.

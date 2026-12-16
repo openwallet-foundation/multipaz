@@ -2,7 +2,6 @@ package org.multipaz.nfc
 
 import org.multipaz.nfc.NdefRecord.Tnf
 import org.multipaz.util.fromHex
-import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 
 /**
@@ -14,21 +13,21 @@ object Nfc {
     /**
      * The Application ID for the Type 4 Tag NDEF application.
      */
-    val NDEF_APPLICATION_ID = ByteString("D2760000850101".fromHex())
+    val NDEF_APPLICATION_ID = "D2760000850101".fromHex()
 
     /**
      * The Application ID for ISO mdoc NFC Concurrent Channel Engagement (CCE).
      *
      * Reference: ISO/IEC 18013-5 Second Edition clause 8.5.2
      */
-    val ISO_MDOC_NFC_CCE_APPLICATION_ID = ByteString("A0000002480401".fromHex())
+    val ISO_MDOC_NFC_CCE_APPLICATION_ID = "A0000002480401".fromHex()
 
     /**
      * The Application ID for ISO mdoc NFC data transfer.
      *
      * Reference: ISO/IEC 18013-5:2021 clause 8.3.3.1.2
      */
-    val ISO_MDOC_NFC_DATA_TRANSFER_APPLICATION_ID = ByteString("A0000002480400".fromHex())
+    val ISO_MDOC_NFC_DATA_TRANSFER_APPLICATION_ID = "A0000002480400".fromHex()
 
     /**
      * The File Identifier for the NDEF Capability Container file.

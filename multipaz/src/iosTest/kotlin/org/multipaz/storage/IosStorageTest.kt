@@ -425,8 +425,8 @@ class IosStorageTest {
     @Test
     fun testKeyValidity() {
         withTable(supportPartitions = true) { table ->
-            val longKey = Random.nextBytes(512).toHex()
-            val longPartition = Random.nextBytes(512).toHex()
+            val longKey = ByteString(Random.nextBytes(512)).toHex()
+            val longPartition = ByteString(Random.nextBytes(512)).toHex()
             assertEquals(1024, longKey.length)
             // no error
             table.insert(

@@ -317,7 +317,7 @@ internal open class JsonParsing(
                     "$source: inline image exceeds maximum size ($MAX_OPENID4VCI_IMAGE_BYTES bytes)"
                 )
             }
-            return ByteString(decoded)
+            return decoded
         }
         validateExternalHttpsUrl(uri, "$source display image URI")
         // Display images are only cosmetic, so an image which cannot be fetched (e.g. its host does not resolve,

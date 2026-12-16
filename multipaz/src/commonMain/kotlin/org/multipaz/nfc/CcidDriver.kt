@@ -14,6 +14,7 @@ import org.multipaz.util.Logger
 import org.multipaz.util.SynchronizedLock
 import org.multipaz.util.toHex
 import org.multipaz.util.withLock
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.concurrent.Volatile
 import kotlin.math.min
 import kotlin.time.Duration
@@ -157,7 +158,7 @@ internal class CcidDriver(
             // forwards those bytes over RF directly to the presented ISO-DEP target as Command APDUs.
             Logger.i(TAG, "Skipping ACS E0 00 PICC polling escape commands on ACR122U")
             if (frame != null) {
-                Logger.i(TAG, "Reader does not support hardware polling frame ${frame.toHex()}")
+                Logger.i(TAG, "Reader does not support hardware polling frame ${frame.wrapAsByteStringUnsafe().toHex()}")
             }
         } else if (transport.vendorId == VENDOR_ID_ACS) {
             val ecpPayloadAccepted = tryConfigureAcsEcpPayload(frame)
@@ -184,17 +185,17 @@ internal class CcidDriver(
                 } else if (isAcsEscapeProtocolResponse(resp)) {
                     Logger.d(
                         TAG,
-                        "2-byte ACS PICC Polling Type returned ACS error response (${resp.toHex()}), trying 1-byte command"
+                        "2-byte ACS PICC Polling Type returned ACS error response (${resp.wrapAsByteStringUnsafe().toHex()}), trying 1-byte command"
                     )
                     tryConfigureAcsOneBytePollingType(frame)
                 } else {
                     Logger.w(
                         TAG,
-                        "Unexpected non-ACS response to 2-byte PICC Polling Type (${resp.toHex()}); " +
+                        "Unexpected non-ACS response to 2-byte PICC Polling Type (${resp.wrapAsByteStringUnsafe().toHex()}); " +
                             "skipping ACS escape polling configuration"
                     )
                     if (frame != null) {
-                        Logger.i(TAG, "Reader does not support hardware polling frame ${frame.toHex()}")
+                        Logger.i(TAG, "Reader does not support hardware polling frame ${frame.wrapAsByteStringUnsafe().toHex()}")
                     }
                 }
             } catch (e: Exception) {
@@ -213,9 +214,9 @@ internal class CcidDriver(
             val decoded = decodeFirmwareVersionString(resp)
             if (decoded != null) {
                 firmwareVersion = decoded
-                Logger.i(TAG, "ACR122U firmware version: $decoded (${resp.toHex()})")
+                Logger.i(TAG, "ACR122U firmware version: $decoded (${resp.wrapAsByteStringUnsafe().toHex()})")
             } else if (resp.isNotEmpty()) {
-                Logger.i(TAG, "ACR122U firmware version response (raw): ${resp.toHex()}")
+                Logger.i(TAG, "ACR122U firmware version response (raw): ${resp.wrapAsByteStringUnsafe().toHex()}")
             } else {
                 Logger.i(TAG, "ACR122U firmware version response was empty")
             }
@@ -279,7 +280,7 @@ internal class CcidDriver(
                 ecpResp[ecpResp.size - 2] == 0x90.toByte() &&
                 ecpResp[ecpResp.size - 1] == 0x00.toByte()
             ) {
-                Logger.d(TAG, "ACS 0x3B ECP payload response: ${ecpResp.toHex()}")
+                Logger.d(TAG, "ACS 0x3B ECP payload response: ${ecpResp.wrapAsByteStringUnsafe().toHex()}")
                 return true
             }
         } catch (e: Exception) {
@@ -296,19 +297,19 @@ internal class CcidDriver(
         resp: ByteArray,
     ): Boolean {
         if (frame == null) {
-            Logger.i(TAG, "Configured ACS 2-byte PICC Polling Type: ${resp.toHex()}")
+            Logger.i(TAG, "Configured ACS 2-byte PICC Polling Type: ${resp.wrapAsByteStringUnsafe().toHex()}")
             return false
         }
         return if (ecpPayloadAccepted && ecpBitActive) {
             Logger.i(
                 TAG,
-                "Reader enabled hardware polling frame ${frame.toHex()} (PICC polling type: ${resp.toHex()})"
+                "Reader enabled hardware polling frame ${frame.wrapAsByteStringUnsafe().toHex()} (PICC polling type: ${resp.wrapAsByteStringUnsafe().toHex()})"
             )
             true
         } else {
             Logger.i(
                 TAG,
-                "Reader does not support hardware polling frame ${frame.toHex()} (PICC polling type: ${resp.toHex()})"
+                "Reader does not support hardware polling frame ${frame.wrapAsByteStringUnsafe().toHex()} (PICC polling type: ${resp.wrapAsByteStringUnsafe().toHex()})"
             )
             false
         }
@@ -316,7 +317,7 @@ internal class CcidDriver(
 
     private fun tryConfigureAcsOneBytePollingType(frame: ByteArray?) {
         if (frame != null) {
-            Logger.i(TAG, "Reader does not support hardware polling frame ${frame.toHex()}")
+            Logger.i(TAG, "Reader does not support hardware polling frame ${frame.wrapAsByteStringUnsafe().toHex()}")
         }
         try {
             // Older ACS readers (e.g. ACR1252U) 1-byte Set PICC Operating Parameter / Polling Type:
@@ -324,7 +325,7 @@ internal class CcidDriver(
             val resp = sendEscapeCommand(
                 byteArrayOf(0xE0.toByte(), 0x00, 0x00, 0x20, 0x01, 0x03)
             )
-            Logger.i(TAG, "Configured ACS 1-byte PICC Polling Type: ${resp.toHex()}")
+            Logger.i(TAG, "Configured ACS 1-byte PICC Polling Type: ${resp.wrapAsByteStringUnsafe().toHex()}")
         } catch (e2: Exception) {
             if (e2 is CancellationException) throw e2
             Logger.d(TAG, "Failed to configure ACS PICC Polling Type: ${e2.message}")
@@ -413,7 +414,7 @@ internal class CcidDriver(
                     }
                     if (atr.size > 2) {
                         isCardPoweredOn = true
-                        Logger.i(TAG, "Re-powered card on attempt $attempt, ATR=${atr.toHex()}")
+                        Logger.i(TAG, "Re-powered card on attempt $attempt, ATR=${atr.wrapAsByteStringUnsafe().toHex()}")
                         return true
                     }
                 } catch (e: IOException) {
@@ -458,7 +459,7 @@ internal class CcidDriver(
                 if (wasTwoBytePollingType) {
                     try {
                         val resp = sendEscapeCommandInternal(CMD_ACS_POLLING_TYPE_NONE)
-                        Logger.i(TAG, "Disabled ACS PICC polling on disconnect: ${resp.toHex()}")
+                        Logger.i(TAG, "Disabled ACS PICC polling on disconnect: ${resp.wrapAsByteStringUnsafe().toHex()}")
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         Logger.d(TAG, "Ignored error disabling ACS PICC polling on disconnect: ${e.message}")
@@ -811,7 +812,11 @@ internal class CcidDriver(
                     -1
                 }
                 if (bytesRead > 0) {
-                    Logger.i(TAG, "USB interrupt received ($bytesRead bytes): ${buffer.copyOf(bytesRead).toHex()}")
+                    Logger.i(
+                        TAG,
+                        "USB interrupt received ($bytesRead bytes): " +
+                            buffer.wrapAsByteStringUnsafe().substring(0, bytesRead).toHex()
+                    )
                     handleInterrupt(buffer)
                 } else if (bytesRead < 0) {
                     if (!isConnected) break

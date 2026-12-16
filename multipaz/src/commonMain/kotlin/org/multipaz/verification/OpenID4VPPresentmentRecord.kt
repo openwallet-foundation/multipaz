@@ -54,7 +54,7 @@ class OpenID4VPPresentmentRecord(
     override suspend fun verifyNonce(nonce: ByteString) {
         val vpNonce = Json.parseToJsonElementBounded(vpRequest)
             .jsonObject["nonce"]!!.jsonPrimitive.content
-        if (nonce.toByteArray().toBase64Url() != vpNonce) {
+        if (nonce.toBase64Url() != vpNonce) {
             throw InvalidRequestException("Nonce mismatch")
         }
     }

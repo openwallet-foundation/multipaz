@@ -5,6 +5,7 @@ package org.multipaz.tools.frontend.wallet
 import emotion.react.css
 import kotlinx.browser.window
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.cbor.Bstr
 import org.multipaz.claim.Claim
 import org.multipaz.claim.JsonClaim
@@ -908,7 +909,7 @@ internal fun extractPortraitDataUri(claim: Claim): String? {
     if (claim.attribute?.type != DocumentAttributeType.Picture) return null
     val bytes = try {
         when (claim) {
-            is MdocClaim -> (claim.value as? Bstr)?.value?.toByteArray()
+            is MdocClaim -> (claim.value as? Bstr)?.value
             is JsonClaim -> {
                 val b64 = (claim.value as? JsonPrimitive)?.takeIf { it.isString }?.content
                 b64?.takeIf { it.isNotEmpty() }?.fromBase64Url()

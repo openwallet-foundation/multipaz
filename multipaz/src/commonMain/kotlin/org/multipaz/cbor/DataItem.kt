@@ -417,7 +417,7 @@ sealed class DataItem(
         return when (this) {
             // A byte string (major type 2) that is not embedded in a tag that specifies a proposed
             // encoding is encoded in base64url without padding and becomes a JSON string.
-            is Bstr -> JsonPrimitive(asBstr.withUnsafeByteArray { it.toBase64Url() })
+            is Bstr -> JsonPrimitive(asBstr.toBase64Url())
             // A UTF-8 string (major type 3) becomes a JSON string. Note that JSON requires escaping
             // certain characters ([RFC8259], Section 7): quotation mark (U+0022), reverse
             // solidus (U+005C), and the "C0 control characters" (U+0000 through U+001F). All other
@@ -468,7 +468,7 @@ sealed class DataItem(
             is IndefLengthBstr -> {
                 val combined = ByteStringBuilder()
                 chunks.forEach { combined.append(it) }
-                JsonPrimitive(combined.toByteString().withUnsafeByteArray { it.toBase64() })
+                JsonPrimitive(combined.toByteString().toBase64())
             }
             // Indefinite-length items are made definite before conversion.
             is IndefLengthTstr -> {
@@ -500,14 +500,14 @@ sealed class DataItem(
                             // conversion to a binary blob instead of a number is to prevent a likely numeric
                             // overflow for the JSON decoder.)
                             if (tagNumber == Tagged.NEGATIVE_BIGNUM) {
-                                JsonPrimitive("~" + taggedItem.value.withUnsafeByteArray { it.toBase64Url() })
+                                JsonPrimitive("~" + taggedItem.value.toBase64Url())
                             } else {
-                                JsonPrimitive(taggedItem.value.withUnsafeByteArray { it.toBase64Url() })
+                                JsonPrimitive(taggedItem.value.toBase64Url())
                             }
                         }
                         // A byte string with an encoding hint (major type 6, tag number 21 through 23) is
                         // encoded as described by the hint and becomes a JSON string.
-                        Tagged.ENCODING_HINT_BASE64URL -> JsonPrimitive(taggedItem.value.withUnsafeByteArray { it.toBase64Url() })
+                        Tagged.ENCODING_HINT_BASE64URL -> JsonPrimitive(taggedItem.value.toBase64Url())
                         Tagged.ENCODING_HINT_BASE64_WITH_PADDING ->
                             JsonPrimitive(taggedItem.value.withUnsafeByteArray { Base64.encode(it) })
                         Tagged.ENCODING_HINT_HEX -> JsonPrimitive(taggedItem.value.toHex(upperCase = true))

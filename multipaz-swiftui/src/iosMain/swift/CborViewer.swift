@@ -359,10 +359,11 @@ public struct CborViewer: View {
         showSize: Bool = true,
         cdnOptions: CdnGeneratorOptions = CdnGeneratorOptions.companion.Pretty
     ) {
+        let cborByteString = ByteString(bytes: cborBytes)
         do {
-            self.cdnText = try Cdn.shared.encode(encodedCbor: ByteString(bytes: cborBytes), options: cdnOptions)
+            self.cdnText = try Cdn.shared.encode(encodedCbor: cborByteString, options: cdnOptions)
         } catch {
-            let hex = cborBytes.toHex(upperCase: false, byteDivider: "", decodeAsString: false)
+            let hex = cborByteString.toHex(upperCase: false, byteDivider: "", decodeAsString: false)
             self.cdnText = "Error decoding CBOR into CDN: \(error.localizedDescription)\n\nHex:\n\(hex)"
         }
         self.byteCount = showSize ? Int(cborBytes.size) : 0

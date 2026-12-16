@@ -1321,7 +1321,7 @@ class MdocNfcServiceTest {
         val encodedIssuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 dsKey,
-                taggedEncodedMso.toByteArray(),
+                taggedEncodedMso,
                 true,
                 protectedHeaders,
                 unprotectedHeaders,

@@ -24,6 +24,7 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.util.Logger
 import org.multipaz.util.parseToJsonElementBounded
+import org.multipaz.util.wrapAsByteStringUnsafe
 import java.util.Locale
 
 /**
@@ -86,7 +87,7 @@ object AppLinksCheck {
             signingInfo.signingCertificateHistory
         }
         val digests = signatures.map {
-            ByteString(Crypto.digest(Algorithm.SHA256, it.toByteArray()))
+            Crypto.digest(Algorithm.SHA256, it.toByteArray().wrapAsByteStringUnsafe())
         }.toSet()
 
         // Fetch assetlinks.json file

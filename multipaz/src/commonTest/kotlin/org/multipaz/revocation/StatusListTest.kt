@@ -18,7 +18,7 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.X509Cert
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.testUtilSetupCryptoProvider
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
 import org.multipaz.webtoken.WebTokenCheck
 import org.multipaz.webtoken.WebTokenClaim
@@ -78,7 +78,7 @@ class StatusListTest {
             000000000000005c6f4800000000000000fc2c240000000000000000000000be1b12
             000000000000000000ecaa4b000000000000000000000000000000009b0b09000000
             00000000000038de9400000000000000002a30cc010000000080642f0bd8011b
-        """.replace(Regex("\\s+"), "").fromHexByteString()), Instant.DISTANT_FUTURE)
+        """.replace(Regex("\\s+"), "").fromHex()), Instant.DISTANT_FUTURE)
 
         assertEquals(1, statusListCbor.bitsPerItem)
         assertStatusList(status, statusListCbor)
@@ -120,7 +120,7 @@ class StatusListTest {
                00000000000000000000000000000000000000000000000000000000000000c0912e
                01000000000000000000000000000000000000c07d4b020000000000000000000000
                00000000a8614a0000000000000000000000406a1fcd60010c
-        """.replace(Regex("\\s+"), "").fromHexByteString()), Instant.DISTANT_FUTURE)
+        """.replace(Regex("\\s+"), "").fromHex()), Instant.DISTANT_FUTURE)
 
         assertEquals(2, statusListCbor.bitsPerItem)
         assertStatusList(status, statusListCbor)
@@ -174,7 +174,7 @@ class StatusListTest {
                000000686a5640339702000000008865510000000000000000000000000000000000
                00000000000000000000000000000071dc0a0080ba55010000000000000000000000
                c0cf3daf03000000000000000008ec03dc4c04c0
-        """.replace(Regex("\\s+"), "").fromHexByteString()), Instant.DISTANT_FUTURE)
+        """.replace(Regex("\\s+"), "").fromHex()), Instant.DISTANT_FUTURE)
 
         assertEquals(4, statusListCbor.bitsPerItem)
         assertStatusList(status, statusListCbor)
@@ -510,7 +510,7 @@ class StatusListTest {
                00000000003df284040000000000000040b6ce9720598f4b40a2f693002018af4800
                000000f1da4502000000000000000000c8c72a120000000000000000000000d0168b
                4b0040b3fe04353d7f81
-        """.replace(Regex("\\s+"), "").fromHexByteString()), Instant.DISTANT_FUTURE)
+        """.replace(Regex("\\s+"), "").fromHex()), Instant.DISTANT_FUTURE)
 
         assertEquals(8, statusListCbor.bitsPerItem)
         assertStatusList(status, statusListCbor)
@@ -646,7 +646,7 @@ class StatusListTest {
         val dsCert = dsKey.certChain.certificates.first()
         val now = dsCert.validityNotBefore + 1.hours
         val compressed = StatusList.Builder(1).apply { addStatus(0, 1) }.build().compress()
-        val lstBase64 = compressed.compressedStatusList.toByteArray().toBase64Url()
+        val lstBase64 = compressed.compressedStatusList.toBase64Url()
 
         // Positive control: valid JWT and CWT status lists with past nbf are accepted
         val validJwt = buildJwt(
@@ -677,7 +677,7 @@ class StatusListTest {
                 put("lst", compressed.compressedStatusList)
             }
         }
-        assertEquals(1, CompressedStatusList.fromCwt(validCwt, iacaCert, atTime = now).decompress()[0])
+        assertEquals(1, CompressedStatusList.fromCwt(validCwt.toByteArray(), iacaCert, atTime = now).decompress()[0])
 
         // Future nbf in JWT status list is rejected
         val futureNbfJwt = buildJwt(
@@ -713,7 +713,7 @@ class StatusListTest {
             }
         }
         val cwtNbfErr = assertFailsWith<InvalidRequestException> {
-            CompressedStatusList.fromCwt(futureNbfCwt, iacaCert, atTime = now)
+            CompressedStatusList.fromCwt(futureNbfCwt.toByteArray(), iacaCert, atTime = now)
         }
         assertTrue(cwtNbfErr.message!!.contains("nbf"))
 
@@ -735,13 +735,13 @@ class StatusListTest {
             }
         }
         val cwtCritErr = assertFailsWith<InvalidRequestException> {
-            CompressedStatusList.fromCwt(critCwt, iacaCert, atTime = now)
+            CompressedStatusList.fromCwt(critCwt.toByteArray(), iacaCert, atTime = now)
         }
         assertTrue(cwtCritErr.message!!.contains("crit"))
 
         // Positive controls and unsupported crit rejection on NoTrust paths
         assertEquals(1, CompressedStatusList.fromJwtNoTrust(validJwt, fetchedAt = now).decompress()[0])
-        assertEquals(1, CompressedStatusList.fromCwtNoTrust(validCwt, fetchedAt = now).decompress()[0])
+        assertEquals(1, CompressedStatusList.fromCwtNoTrust(validCwt.toByteArray(), fetchedAt = now).decompress()[0])
 
         val critJwt = buildJwt(
             type = "statuslist+jwt",
@@ -766,7 +766,7 @@ class StatusListTest {
             CompressedStatusList.fromJwtNoTrust(critJwt, fetchedAt = now)
         }
         assertFailsWith<IllegalArgumentException> {
-            CompressedStatusList.fromCwtNoTrust(critCwt, fetchedAt = now)
+            CompressedStatusList.fromCwtNoTrust(critCwt.toByteArray(), fetchedAt = now)
         }
     }
 
@@ -811,7 +811,7 @@ class StatusListTest {
             bangkokParsed.aggregationUri,
         )
 
-        val lstBase64 = compressedWithUri.compressedStatusList.toByteArray().toBase64Url()
+        val lstBase64 = compressedWithUri.compressedStatusList.toBase64Url()
         val badJwtBlank = buildJwt(type = "statuslist+jwt", key = dsKey, creationTime = now, expiresIn = 2.hours) {
             put("sub", "https://example.com/status/bad")
             putJsonObject("status_list") {
@@ -859,10 +859,10 @@ class StatusListTest {
                 put("aggregation_uri", 42L)
             }
         }
-        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwt(badCwtBlank, iacaCert, atTime = now) }
-        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwtNoTrust(badCwtBlank, fetchedAt = now) }
-        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwt(badCwtType, iacaCert, atTime = now) }
-        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwtNoTrust(badCwtType, fetchedAt = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwt(badCwtBlank.toByteArray(), iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwtNoTrust(badCwtBlank.toByteArray(), fetchedAt = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwt(badCwtType.toByteArray(), iacaCert, atTime = now) }
+        assertFailsWith<IllegalArgumentException> { CompressedStatusList.fromCwtNoTrust(badCwtType.toByteArray(), fetchedAt = now) }
     }
 
     suspend fun testRoundtrip(size: Int, bits: Int, useJwt: Boolean) {

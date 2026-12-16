@@ -1,8 +1,8 @@
 package org.multipaz.webtoken
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.Cbor
-import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.MapBuilder
@@ -43,7 +43,7 @@ suspend fun buildCwt(
     creationTime: Instant = Clock.System.now(),
     expiresIn: Duration? = null,
     body: suspend MapBuilder<*>.() -> Unit
-): ByteArray = buildCwt(type.toDataItem(), key, protectedHeaders,
+): ByteString = buildCwt(type.toDataItem(), key, protectedHeaders,
     unprotectedHeaders, creationTime, expiresIn, body)
 
 /**
@@ -70,7 +70,7 @@ suspend fun buildCwt(
     creationTime: Instant = Clock.System.now(),
     expiresIn: Duration? = null,
     builderAction: suspend MapBuilder<*>.() -> Unit
-): ByteArray {
+): ByteString {
     require(type is Tstr || type is Uint)
     val messageBuilder = CborMap.builder()
     if (creationTime != Instant.DISTANT_PAST) {
@@ -85,7 +85,7 @@ suspend fun buildCwt(
     builderAction.invoke(messageBuilder)
     val cose = Cose.coseSign1Sign(
         signingKey = key,
-        message = Cbor.encode(messageBuilder.end().build()).toByteArray(),
+        message = Cbor.encode(messageBuilder.end().build()),
         includeMessageInPayload = true,
         protectedHeaders = adjustedProtectedHeaders,
         unprotectedHeaders = unprotectedHeaders
@@ -93,7 +93,7 @@ suspend fun buildCwt(
     return Cbor.encode(Tagged(
         tagNumber = Tagged.COSE_SIGN1,
         taggedItem = cose.toDataItem()
-    )).toByteArray()
+    ))
 }
 
 private fun AsymmetricKey.addProtectedHeaders(

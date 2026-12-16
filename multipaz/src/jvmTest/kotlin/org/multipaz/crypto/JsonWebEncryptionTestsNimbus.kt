@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -115,8 +116,8 @@ class JsonWebEncryptionTestsNimbus {
         val builder = JWEHeader.Builder(responseEncryptionAlg, responseEncryptionMethod)
         if (usePartyInfo) {
             builder
-                .agreementPartyUInfo(Base64URL(apu.toByteArray().toBase64Url()))
-                .agreementPartyVInfo(Base64URL(apv.toByteArray().toBase64Url()))
+                .agreementPartyUInfo(Base64URL(apu.toBase64Url()))
+                .agreementPartyVInfo(Base64URL(apv.toBase64Url()))
         }
         if (useCompression) {
             builder.compressionAlgorithm(CompressionAlgorithm.DEF)
@@ -169,12 +170,12 @@ class JsonWebEncryptionTestsNimbus {
         } finally {
             deflater.end()
         }
-        val compressedPayload = baos.toByteArray()
+        val compressedPayload = ByteString(baos.toByteArray())
         assertTrue(compressedPayload.size < 128 * 1024)
 
         val testNonce = ByteString(ByteArray(16))
         val jwe = Crypto.createEcPrivateKey(EcCurve.P256).use { senderEphemeralKey ->
-            val apvBytes = testNonce.toByteArray().toBase64Url().encodeToByteArray()
+            val apvBytes = testNonce.toBase64Url().encodeToByteString()
             val protectedHeader = buildJsonObject {
                 put("alg", "ECDH-ES")
                 put("enc", Algorithm.A128GCM.joseAlgorithmIdentifier)
@@ -182,8 +183,8 @@ class JsonWebEncryptionTestsNimbus {
                 put("epk", senderEphemeralKey.publicKey.toJwk())
                 put("zip", "DEF")
             }
-            val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteArray().toBase64Url()
-            val algId = Algorithm.A128GCM.joseAlgorithmIdentifier!!.encodeToByteArray()
+            val protectedHeaderB64 = Json.encodeToString(protectedHeader).encodeToByteString().toBase64Url()
+            val algId = Algorithm.A128GCM.joseAlgorithmIdentifier!!.encodeToByteString()
             val cek = Crypto.keyAgreement(senderEphemeralKey, verifierKey.publicKey).use { sharedSecret ->
                 JsonWebEncryption.concatKDF(
                     sharedSecretZ = sharedSecret,
@@ -194,18 +195,18 @@ class JsonWebEncryptionTestsNimbus {
                     suppPubInfo = buildByteString { appendInt32(128) }
                 )
             }
-            val nonce = Crypto.secureRandom.nextBytes(12)
+            val nonce = ByteString(Crypto.secureRandom.nextBytes(12))
             val cipherTextWithTag = cek.use { key ->
                 Crypto.encrypt(
                     algorithm = Algorithm.A128GCM,
                     key = key,
                     nonce = nonce,
                     messagePlaintext = compressedPayload,
-                    aad = protectedHeaderB64.encodeToByteArray(),
+                    aad = protectedHeaderB64.encodeToByteString(),
                 )
             }
-            val cipherText = cipherTextWithTag.copyOfRange(0, cipherTextWithTag.size - 16)
-            val authTag = cipherTextWithTag.copyOfRange(cipherTextWithTag.size - 16, cipherTextWithTag.size)
+            val cipherText = cipherTextWithTag.substring(0, cipherTextWithTag.size - 16)
+            val authTag = cipherTextWithTag.substring(cipherTextWithTag.size - 16, cipherTextWithTag.size)
             "$protectedHeaderB64..${nonce.toBase64Url()}.${cipherText.toBase64Url()}.${authTag.toBase64Url()}"
         }
 

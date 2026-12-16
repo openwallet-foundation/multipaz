@@ -716,7 +716,7 @@ class MobileResponsiveUiTest {
             val issuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     signingKey = dsKey,
-                    message = taggedMso.toByteArray(),
+                    message = taggedMso,
                     includeMessageInPayload = true,
                     protectedHeaders = mapOf(
                         CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -768,14 +768,14 @@ class MobileResponsiveUiTest {
                                 mainScope.launch {
                                     try {
                                         val reBytes = annexLaunchUri.substringAfter("://").fromBase64Url()
-                                        val re = ReaderEngagement.fromDataItem(Cbor.decode(ByteString(reBytes)))
+                                        val re = ReaderEngagement.fromDataItem(Cbor.decode(reBytes))
                                         val eDevKey = Crypto.createEcPrivateKey(EcCurve.P256)
                                         walletDeviceKey = eDevKey
                                         val devEngBytes = Cbor.encode(buildDeviceEngagement(eDeviceKey = eDevKey.publicKey) {}.toDataItem())
                                         val transcript = buildCborArray {
                                             add(Tagged(Tagged.ENCODED_CBOR, Bstr(devEngBytes)))
                                             add(Cbor.decode(re.eReaderKeyBytes!!))
-                                            add(ReaderEngagement.computeHandover(reBytes))
+                                            add(ReaderEngagement.computeHandover(reBytes.toByteArray()))
                                         }
                                         walletTranscript = transcript
                                         walletSe = SessionEncryption(
@@ -789,7 +789,7 @@ class MobileResponsiveUiTest {
                                                 put("deviceEngagementBytes", Tagged(Tagged.ENCODED_CBOR, Bstr(devEngBytes)))
                                             }
                                         )
-                                        resolve(makeResponse("""{"step":1,"payloadBase64Url":"${step1Msg.toByteArray().toBase64Url()}"}""", 200))
+                                        resolve(makeResponse("""{"step":1,"payloadBase64Url":"${step1Msg.toBase64Url()}"}""", 200))
                                     } catch (e: Throwable) {
                                         reject(e)
                                     }
@@ -805,7 +805,7 @@ class MobileResponsiveUiTest {
                                 val obj = Json.parseToJsonElement(requireNotNull(bodyStr)).jsonObject
                                 val stepNum = obj["step"]!!.jsonPrimitive.content.toInt()
                                 if (stepNum == 1) {
-                                    val payload = obj["payloadBase64Url"]!!.jsonPrimitive.content.fromBase64Url()
+                                    val payload = obj["payloadBase64Url"]!!.jsonPrimitive.content.fromBase64Url().toByteArray()
                                     val (decryptedReq, _) = walletSe!!.decryptMessage(payload)
                                     assertNotNull(decryptedReq)
                                     val presented = MdocDocument.fromPresentment(
@@ -827,9 +827,11 @@ class MobileResponsiveUiTest {
                                     ) {
                                         addDocument(presented)
                                     }
-                                    walletEncryptedStep2B64 = walletSe!!.encryptMessage(
-                                        messagePlaintext = Cbor.encode(devResp.toDataItem()).toByteArray(),
-                                        statusCode = null,
+                                    walletEncryptedStep2B64 = ByteString(
+                                        walletSe!!.encryptMessage(
+                                            messagePlaintext = Cbor.encode(devResp.toDataItem()).toByteArray(),
+                                            statusCode = null,
+                                        )
                                     ).toBase64Url()
                                 }
                                 resolve(makeResponse(null, 204))
@@ -1533,7 +1535,7 @@ class MobileResponsiveUiTest {
                 val issuerAuth = Cbor.encode(
                     Cose.coseSign1Sign(
                         signingKey = rvDsKey,
-                        message = taggedMso.toByteArray(),
+                        message = taggedMso,
                         includeMessageInPayload = true,
                         protectedHeaders = mapOf(
                             CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()

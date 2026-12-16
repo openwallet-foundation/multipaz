@@ -22,6 +22,7 @@ import web.file.FileReader
 import web.html.InputType
 import web.cssom.*
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
 import org.multipaz.nfc.NdefMessage
 import org.multipaz.nfc.NdefRecord
@@ -31,7 +32,6 @@ import org.multipaz.nfc.HandoverSelectRecord
 import org.multipaz.nfc.ServiceParameterRecord
 import org.multipaz.nfc.ServiceSelectRecord
 import org.multipaz.nfc.TnepStatusRecord
-import org.multipaz.util.toHex
 
 val NdefParserComponent = FC {
     var rawInput by useState("")
@@ -274,13 +274,13 @@ val NdefParserComponent = FC {
                                         
                                         div {
                                             span { css { color = Color("#64748b"); marginRight = 6.px }; +"Type:" }
-                                            span { css { color = Color("#f1f5f9"); fontFamily = FontFamily.monospace }; +"$typeDisplay (Hex: ${record.type.toByteArray().toHex()})" }
+                                            span { css { color = Color("#f1f5f9"); fontFamily = FontFamily.monospace }; +"$typeDisplay (Hex: ${record.type.toHex()})" }
                                         }
 
                                         if (record.id.size > 0) {
                                             div {
                                                 span { css { color = Color("#64748b"); marginRight = 6.px }; +"ID:" }
-                                                span { css { color = Color("#f1f5f9"); fontFamily = FontFamily.monospace }; +record.id.toByteArray().toHex() }
+                                                span { css { color = Color("#f1f5f9"); fontFamily = FontFamily.monospace }; +record.id.toHex() }
                                             }
                                         }
 
@@ -401,7 +401,7 @@ val NdefParserComponent = FC {
                                         if (text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
                                             rawInput = text.trim()
                                         } else {
-                                            rawInput = bytes.toHex()
+                                            rawInput = ByteString(bytes).toHex()
                                         }
                                     }
                                     reader.readAsArrayBuffer(file)
@@ -477,7 +477,7 @@ private fun formatNdefRecordPayload(record: NdefRecord): String {
                 sb.append("    Record #${i + 1}:\n")
                 sb.append("      TNF: ${r.tnf.name}\n")
                 val typeStr = try { r.type.toByteArray().decodeToString() } catch(e: Throwable) { "" }
-                sb.append("      Type: \"$typeStr\" (Hex: ${r.type.toByteArray().toHex()})\n")
+                sb.append("      Type: \"$typeStr\" (Hex: ${r.type.toHex()})\n")
                 sb.append("      Payload size: ${r.payload.size} bytes\n")
                 val formatted = formatNdefRecordPayload(r).replace("\n", "\n      ")
                 sb.append("      ").append(formatted)
@@ -495,7 +495,7 @@ private fun formatNdefRecordPayload(record: NdefRecord): String {
                 sb.append("    Record #${i + 1}:\n")
                 sb.append("      TNF: ${r.tnf.name}\n")
                 val typeStr = try { r.type.toByteArray().decodeToString() } catch(e: Throwable) { "" }
-                sb.append("      Type: \"$typeStr\" (Hex: ${r.type.toByteArray().toHex()})\n")
+                sb.append("      Type: \"$typeStr\" (Hex: ${r.type.toHex()})\n")
                 sb.append("      Payload size: ${r.payload.size} bytes\n")
                 val formatted = formatNdefRecordPayload(r).replace("\n", "\n      ")
                 sb.append("      ").append(formatted)
@@ -574,5 +574,5 @@ private fun formatNdefRecordPayload(record: NdefRecord): String {
     }
 
     // Fall back to hex dump
-    return "Payload Hex:\n${bytes.toHex(byteDivider = " ")}"
+    return "Payload Hex:\n${record.payload.toHex(byteDivider = " ")}"
 }

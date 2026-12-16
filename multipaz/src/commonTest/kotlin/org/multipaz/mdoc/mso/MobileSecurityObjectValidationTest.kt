@@ -14,7 +14,6 @@ import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
 import org.multipaz.mdoc.TestVectors
 import org.multipaz.util.fromHex
-import org.multipaz.util.fromHexByteString
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -27,8 +26,8 @@ class MobileSecurityObjectValidationTest {
 
     private val deviceKey = EcPublicKeyDoubleCoordinate(
         curve = EcCurve.P256,
-        x = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex()),
-        y = ByteString(TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex())
+        x = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_X.fromHex(),
+        y = TestVectors.ISO_18013_5_ANNEX_D_STATIC_DEVICE_KEY_Y.fromHex()
     )
 
     private val validDate = LocalDate.parse("2026-01-01").atStartOfDayIn(TimeZone.UTC)
@@ -62,7 +61,7 @@ class MobileSecurityObjectValidationTest {
 
     @Test
     fun testAnnexDVectorMso() {
-        val deviceResponse = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
+        val deviceResponse = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex())
         val documentDataItem = deviceResponse["documents"][0]
         val issuerSigned = documentDataItem["issuerSigned"]
         val issuerAuthDataItem = issuerSigned["issuerAuth"]

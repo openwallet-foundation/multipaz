@@ -11,6 +11,7 @@ import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.multipaz.asn1.ASN1Integer
@@ -154,7 +155,7 @@ class Iso180135VerifierUiTest {
         assertEquals("aabbccdd" to "qrvM3Q", parseIssuerIdentifierAki("qrvM3Q", "base64url"))
 
         // Strict inputFormat = "base64url": valid base64url starting with "0x" must NOT be misparsed as hex
-        val zeroXPrefixedBytes = byteArrayOf(0xD3.toByte(), 0x10, 0x00)
+        val zeroXPrefixedBytes = ByteString(0xD3.toByte(), 0x10, 0x00)
         assertEquals("0xAA", zeroXPrefixedBytes.toBase64Url())
         assertEquals("d31000" to "0xAA", parseIssuerIdentifierAki("0xAA", "base64url"))
         assertEquals("aa" to "qg", parseIssuerIdentifierAki("0xAA", "hex"))
@@ -410,13 +411,13 @@ class Iso180135VerifierUiTest {
 
         val optMdl = TrustedAuthorityOption(
             akiHex = "11223344",
-            akiBase64Url = byteArrayOf(0x11, 0x22, 0x33, 0x44).toBase64Url(),
+            akiBase64Url = ByteString(0x11, 0x22, 0x33, 0x44).toBase64Url(),
             label = "State DMV CA",
             docTypes = listOf(DrivingLicense.MDL_DOCTYPE),
         )
         val optOther = TrustedAuthorityOption(
             akiHex = "55667788",
-            akiBase64Url = byteArrayOf(0x55, 0x66, 0x77, 0x88.toByte()).toBase64Url(),
+            akiBase64Url = ByteString(0x55, 0x66, 0x77, 0x88.toByte()).toBase64Url(),
             label = "Other Issuer",
             docTypes = listOf(EUPersonalID.EUPID_VCT),
         )
@@ -642,7 +643,7 @@ class Iso180135VerifierUiTest {
             assertNotNull(b64Input)
             setControlledInput(
                 b64Input,
-                byteArrayOf(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte()).toBase64Url(),
+                ByteString(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte()).toBase64Url(),
             )
             awaitBrowserTick(50)
             findButton(container) { it.textContent?.trim() == "+ Add AKI" }!!.click()
@@ -784,7 +785,7 @@ class Iso180135VerifierUiTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso.toByteArray(),
+                message = taggedMso,
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
@@ -820,17 +821,17 @@ class Iso180135VerifierUiTest {
 
         // Build SD-JWT OtherDocument with valid PNG portrait, dangerous SVG portrait string, and StatusList
         val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D)
-        val svgB64 = "<svg xmlns='http://www.w3.org/2000/svg'/>".encodeToByteArray().toBase64()
+        val svgB64 = "<svg xmlns='http://www.w3.org/2000/svg'/>".encodeToByteString().toBase64()
         val svgDataUri = "data:image/svg+xml;base64,$svgB64"
         val sdJwtHolderPriv = Crypto.createEcPrivateKey(EcCurve.P256)
         val transcriptBytes = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(st))))
-        val transcriptHashB64 = Crypto.digest(Algorithm.SHA256, transcriptBytes.toByteArray()).toBase64Url()
+        val transcriptHashB64 = Crypto.digest(Algorithm.SHA256, transcriptBytes).toBase64Url()
         val issuedSdJwt = SdJwt.create(
             issuerKey = dsKey,
             kbKey = sdJwtHolderPriv.publicKey,
             claims = buildJsonObject {
                 put("given_name", "Erika")
-                put("portrait", pngBytes.toBase64Url())
+                put("portrait", ByteString(pngBytes).toBase64Url())
                 put("signature_usual_mark", svgDataUri)
             },
             nonSdClaims = buildJsonObject {
@@ -858,7 +859,7 @@ class Iso180135VerifierUiTest {
             audience = transcriptHashB64,
             creationTime = now,
         )
-        val compressedSdJwt = ByteString(issuedSdJwt.compactSerialization.encodeToByteArray().zlibDeflate())
+        val compressedSdJwt = issuedSdJwt.compactSerialization.encodeToByteString().zlibDeflate()
         val devResp = buildDeviceResponse(sessionTranscript = st, status = DeviceResponse.STATUS_OK) {
             addDocument(presentedMdoc)
             addOtherDocument(OtherDocument("dc+sd-jwt", compressedSdJwt, docRequestIds = listOf(1)))
@@ -1080,7 +1081,7 @@ class Iso180135VerifierUiTest {
             }.joinToString("")
             val tamperedCompact = (listOf("${jwtSegs[0]}.${jwtSegs[1]}.$tamperedSig") + parts.drop(1))
                 .joinToString("~")
-            val badSdCompressed = ByteString(tamperedCompact.encodeToByteArray().zlibDeflate())
+            val badSdCompressed = tamperedCompact.encodeToByteString().zlibDeflate()
             val badSdResp = buildDeviceResponse(sessionTranscript = st, status = DeviceResponse.STATUS_OK) {
                 addOtherDocument(OtherDocument("dc+sd-jwt", badSdCompressed, docRequestIds = listOf(1)))
             }
@@ -1942,7 +1943,7 @@ class Iso180135VerifierUiTest {
             addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = serviceUuid))
         }.toDataItem(MdocEngagementType.READER_QR)
         val encodedRe = Cbor.encode(reItem)
-        val readerEngagementUri = "${ReaderEngagement.QR_URI_PREFIX}${encodedRe.toByteArray().toBase64Url()}"
+        val readerEngagementUri = "${ReaderEngagement.QR_URI_PREFIX}${encodedRe.toBase64Url()}"
         val emptyCfg = DeviceRequestConfig(
             title = "Blank",
             docRequests = emptyList(),
@@ -2171,7 +2172,7 @@ class Iso180135VerifierUiTest {
         val issuerAuth1 = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso1.toByteArray(),
+                message = taggedMso1,
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
@@ -2219,7 +2220,7 @@ class Iso180135VerifierUiTest {
         val issuerAuth2 = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso2.toByteArray(),
+                message = taggedMso2,
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
@@ -2268,7 +2269,7 @@ class Iso180135VerifierUiTest {
             docRequestIds = listOf(1),
         )
         val transcriptBytes = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(st))))
-        val transcriptHashB64 = Crypto.digest(Algorithm.SHA256, transcriptBytes.toByteArray()).toBase64Url()
+        val transcriptHashB64 = Crypto.digest(Algorithm.SHA256, transcriptBytes).toBase64Url()
         val sdJwtHolderPriv = Crypto.createEcPrivateKey(EcCurve.P256)
         val issuedSdJwt = SdJwt.create(
             issuerKey = dsKey,
@@ -2299,7 +2300,7 @@ class Iso180135VerifierUiTest {
             audience = transcriptHashB64,
             creationTime = now,
         )
-        val compressedSdJwt = ByteString(issuedSdJwt.compactSerialization.encodeToByteArray().zlibDeflate())
+        val compressedSdJwt = issuedSdJwt.compactSerialization.encodeToByteString().zlibDeflate()
         val devResp = buildDeviceResponse(sessionTranscript = st, status = DeviceResponse.STATUS_OK) {
             addDocument(presentedMdoc1)
             addDocument(presentedMdoc2)
@@ -2418,7 +2419,7 @@ class Iso180135VerifierUiTest {
             }
             val artifactsText = container.textContent.orEmpty()
             assertTrue(artifactsText.contains("Revocation Raw Artifacts"), "Got: $artifactsText")
-            assertTrue(artifactsText.contains(idListBytes.toHex()))
+            assertTrue(artifactsText.contains(ByteString(idListBytes).toHex()))
             assertTrue(artifactsText.contains(jwtStatusBytes.decodeToString().trim()))
             assertTrue(artifactsText.contains("Too large for URL hash inspector (> 64 KiB)"))
 
@@ -2430,7 +2431,7 @@ class Iso180135VerifierUiTest {
             }
             assertEquals(1, cborBtns.size, "Oversized >64 KiB CWT must not get /cbor# link; only the small CWT should")
             cborBtns.single().click()
-            assertTrue(openedPaths.any { it == "/cbor#${idListBytes.toHex()}" }, "Expected /cbor# path, got: $openedPaths")
+            assertTrue(openedPaths.any { it == "/cbor#${ByteString(idListBytes).toHex()}" }, "Expected /cbor# path, got: $openedPaths")
 
             val jwtBtn = findButton(container) { it.textContent?.trim() == "Open in JWT / SD-JWT Inspector ↗" }
             assertNotNull(jwtBtn)

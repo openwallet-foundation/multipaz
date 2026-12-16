@@ -3,6 +3,7 @@
 package org.multipaz.tools.server
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -100,7 +101,7 @@ class TrustedIssuersService private constructor(
             return prim.content
         }
 
-        private fun decodeVicalBytes(raw: String): ByteArray {
+        private fun decodeVicalBytes(raw: String): ByteString {
             val compact = raw.filterNot { it.isWhitespace() }
             if (compact.isEmpty()) {
                 throw IllegalArgumentException("Field 'vical' must not be empty")
@@ -223,7 +224,7 @@ class TrustedIssuersService private constructor(
                         )
                     }
                     try {
-                        SignedVical.parse(encodedSignedVical = vicalBytes)
+                        SignedVical.parse(encodedSignedVical = vicalBytes.toByteArray())
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

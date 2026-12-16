@@ -61,8 +61,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.secureZero
 import org.multipaz.testapp.TestAppConfiguration
 import kotlin.time.Duration.Companion.days
 import androidx.compose.runtime.collectAsState
@@ -165,7 +167,7 @@ fun CloudSecureAreaScreen(
                             Logger.d(TAG, "attestation: ${attestation.certChain}")
                             withContext(Dispatchers.Main) {
                                 onViewCertificate(
-                                    Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url()
+                                    Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url()
                                 )
                             }
                         }
@@ -498,14 +500,14 @@ private suspend fun csaTestUnguarded(
         val t0 = Clock.System.now()
         val signature = cloudSecureArea!!.sign(
             "testKey",
-            "data".encodeToByteArray()
+            "data".encodeToByteString()
         )
         val t1 = Clock.System.now()
         val sigInfo = when (signature) {
-            is EcSignature -> "r=${signature.r.toByteArray().toHex()} s=${signature.s.toByteArray().toHex()}"
-            is RsaSignature -> "sig=${signature.signature.toByteArray().toHex()}"
-            is MlDsaSignature -> "sig=${signature.signature.toByteArray().toHex()}"
-            is HybridSignature -> "sig=${signature.signature.toByteArray().toHex()}"
+            is EcSignature -> "r=${signature.r.toHex()} s=${signature.s.toHex()}"
+            is RsaSignature -> "sig=${signature.signature.toHex()}"
+            is MlDsaSignature -> "sig=${signature.signature.toHex()}"
+            is HybridSignature -> "sig=${signature.signature.toHex()}"
         }
         Logger.d(
             TAG,
@@ -518,16 +520,23 @@ private suspend fun csaTestUnguarded(
         val t0 = Clock.System.now()
         val sharedSecret = cloudSecureArea!!.kemDecapsulate(
             "testKey",
-            kemResult.ciphertext.toByteArray()
+            kemResult.ciphertext
         )
         val t1 = Clock.System.now()
         sharedSecret.use {
-            Logger.dHex(
-                TAG,
-                "Decapsulated shared secret",
-                it.encoded
-            )
-            if (kemResult.sharedSecret.encoded.contentEquals(it.encoded)) {
+            if (Logger.isDebugEnabled) {
+                val encoded = it.encoded
+                try {
+                    Logger.dHex(
+                        TAG,
+                        "Decapsulated shared secret",
+                        ByteString(encoded)
+                    )
+                } finally {
+                    encoded.secureZero()
+                }
+            }
+            if (kemResult.sharedSecret == it) {
                 showToast("KEM in (${t1 - t0})")
             } else {
                 showToast("KEM failed: secret mismatch")
@@ -543,11 +552,18 @@ private suspend fun csaTestUnguarded(
             )
             val t1 = Clock.System.now()
             Zab.use {
-                Logger.dHex(
-                    TAG,
-                    "Calculated ECDH",
-                    it.encoded
-                )
+                if (Logger.isDebugEnabled) {
+                    val encoded = it.encoded
+                    try {
+                        Logger.dHex(
+                            TAG,
+                            "Calculated ECDH",
+                            ByteString(encoded)
+                        )
+                    } finally {
+                        encoded.secureZero()
+                    }
+                }
             }
             showToast("ECDH in (${t1 - t0})")
         }

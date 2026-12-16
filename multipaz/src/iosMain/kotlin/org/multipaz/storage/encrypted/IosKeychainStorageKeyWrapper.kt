@@ -206,7 +206,7 @@ class IosKeychainStorageKeyWrapper internal constructor(
             val nonce = random.nextBytes(NONCE_SIZE_BYTES)
             val rawPlaintext = plaintextKey.toByteArray()
             val ciphertextWithTag = try {
-                Crypto.encrypt(
+                Crypto.encryptBytes(
                     algorithm = Algorithm.A256GCM,
                     key = kek,
                     nonce = nonce,
@@ -242,7 +242,7 @@ class IosKeychainStorageKeyWrapper internal constructor(
 
         return try {
             getExistingKek(keyId).use { kek ->
-                val decrypted = Crypto.decrypt(
+                val decrypted = Crypto.decryptBytes(
                     algorithm = Algorithm.A256GCM,
                     key = kek,
                     nonce = nonce,

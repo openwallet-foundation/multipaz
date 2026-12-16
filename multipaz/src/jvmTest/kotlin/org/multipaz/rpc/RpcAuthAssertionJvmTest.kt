@@ -353,7 +353,7 @@ class RpcAuthAssertionJvmTest {
     @Test
     fun testFutureTimestampRejected() = runTest {
         val payload = Bstr(ByteString(1, 2, 3, 4))
-        val payloadHash = ByteString(Crypto.digest(Algorithm.SHA256, payload.value.toByteArray()))
+        val payloadHash = Crypto.digest(Algorithm.SHA256, payload.value)
         val assertion = AssertionRpcAuth(
             target = "testTarget",
             method = "testMethod",

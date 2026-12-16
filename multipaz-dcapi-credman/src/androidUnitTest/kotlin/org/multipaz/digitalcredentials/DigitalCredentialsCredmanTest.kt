@@ -141,7 +141,7 @@ class DigitalCredentialsCredmanTest {
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     dsKey,
-                    taggedMso.toByteArray(),
+                    taggedMso,
                     true,
                     protectedHeaders = mapOf<CoseLabel, DataItem>(
                         CoseNumberLabel(Cose.COSE_LABEL_ALG) to issuerAlg.coseAlgorithmIdentifier!!.toDataItem(),

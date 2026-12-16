@@ -406,9 +406,10 @@ private class Iso18013PresentmentSession(
                     throw IllegalStateException("No data in message from reader")
                 }
 
-                lastRequestSizeBytes = encodedDeviceRequest.size
-                Logger.dCbor(TAG, "DeviceRequest", encodedDeviceRequest)
-                val deviceRequestCbor = Cbor.decode(encodedDeviceRequest.wrapAsByteStringUnsafe())
+                val encodedDeviceRequestBytes = encodedDeviceRequest.wrapAsByteStringUnsafe()
+                lastRequestSizeBytes = encodedDeviceRequestBytes.size
+                Logger.dCbor(TAG, "DeviceRequest", encodedDeviceRequestBytes)
+                val deviceRequestCbor = Cbor.decode(encodedDeviceRequestBytes)
                 val deviceRequest = DeviceRequest.fromDataItem(deviceRequestCbor)
                 lastDeviceRequest = deviceRequest
                 deviceRequest.verifyReaderAuthentication(sessionTranscript)

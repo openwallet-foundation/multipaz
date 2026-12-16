@@ -9,8 +9,6 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.buildCborMap
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.validation.ValidationResult
 import org.multipaz.validation.buildValidationResult
 
@@ -133,9 +131,7 @@ data class IssuerSignedItem(
     suspend fun calculateDigest(algorithm: Algorithm): ByteString {
         val encodeIssuerSignedItemBytes =
             Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(dataItem))))
-        return encodeIssuerSignedItemBytes.withUnsafeByteArray {
-            Crypto.digest(algorithm, it)
-        }.wrapAsByteStringUnsafe()
+        return Crypto.digest(algorithm, encodeIssuerSignedItemBytes)
     }
 
     companion object {

@@ -11,6 +11,7 @@ import org.multipaz.util.toBase64Url
 import kotlin.time.Instant
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Crypto
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 class SqliteStorageTable(
     override val storage: SqliteStorage,
@@ -86,7 +87,7 @@ class SqliteStorageTable(
             var done = false
             // Loop until the key we generated is unique (if key is not null, we only loop once).
             do {
-                newKey = key ?: Crypto.secureRandom.nextBytes(storage.keySize).toBase64Url()
+                newKey = key ?: Crypto.secureRandom.nextBytes(storage.keySize).wrapAsByteStringUnsafe().toBase64Url()
                 connection.prepare(sql.insertStatement).use { statement ->
                     var index = 1
                     if (spec.supportPartitions) {

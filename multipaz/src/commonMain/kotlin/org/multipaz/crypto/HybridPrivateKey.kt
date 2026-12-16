@@ -22,8 +22,9 @@ import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
-import org.multipaz.util.fromBase64Url
+import org.multipaz.util.fromBase64UrlBytes
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -43,13 +44,18 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * @property publicKey the corresponding [HybridPublicKey].
  */
 @CborSerializationImplemented(schemaId = "")
-class HybridPrivateKey(
+class HybridPrivateKey private constructor(
     val algorithm: Algorithm,
-    encoded: ByteString,
+    private val _encoded: ByteArray,
     override val publicKey: HybridPublicKey
 ) : PrivateKey() {
 
-    private val _encoded: ByteArray = encoded.toByteArray()
+    constructor(
+        algorithm: Algorithm,
+        encoded: ByteString,
+        publicKey: HybridPublicKey
+    ) : this(algorithm, encoded.toByteArray(), publicKey)
+
     private var _isDestroyed: Boolean = false
 
     internal val pqPrivateKey: MlDsaPrivateKey
@@ -153,8 +159,8 @@ class HybridPrivateKey(
         return buildJsonObject {
             put("kty", "AKP")
             put("alg", joseAlgId)
-            put("pub", publicKey.encoded.toByteArray().toBase64Url())
-            put("priv", _encoded.toBase64Url())
+            put("pub", publicKey.encoded.toBase64Url())
+            put("priv", _encoded.toBase64UrlBytes())
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -351,9 +357,9 @@ class HybridPrivateKey(
             val pubKey = HybridPublicKey.fromJwk(jwk)
             val privBase64 = jwk["priv"]?.jsonPrimitive?.content
                 ?: throw IllegalArgumentException("Missing priv in JWK")
-            val privBytes = privBase64.fromBase64Url()
+            val privBytes = privBase64.fromBase64UrlBytes()
             return try {
-                HybridPrivateKey(pubKey.algorithm, ByteString(privBytes), pubKey)
+                HybridPrivateKey(pubKey.algorithm, privBytes.copyOf(), pubKey)
             } finally {
                 privBytes.secureZero()
             }

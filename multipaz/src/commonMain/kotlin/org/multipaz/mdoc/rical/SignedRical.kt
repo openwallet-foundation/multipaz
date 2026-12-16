@@ -23,7 +23,6 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.mdoc.vical.SignedVical
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 
@@ -107,21 +106,19 @@ data class SignedRical(
                 }
             }
         )
-        val signature = encodedRical.withUnsafeByteArray { msg ->
-            Cose.coseSign1Sign(
-                signingKey = signingKey,
-                message = msg,
-                includeMessageInPayload = true,
-                // Note: Unlike the VICAL, the x5chain appears in the protected header (excluding a self-signed root).
-                protectedHeaders = mapOf(
-                    CoseNumberLabel(Cose.COSE_LABEL_ALG) to
-                            signingKey.algorithm.coseAlgorithmIdentifier!!.toDataItem(),
-                    CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to
-                            ricalProviderCertificateChain.toCoseX5Chain(excludeRoot = true)
-                ),
-                unprotectedHeaders = emptyMap()
-            )
-        }
+        val signature = Cose.coseSign1Sign(
+            signingKey = signingKey,
+            message = encodedRical,
+            includeMessageInPayload = true,
+            // Note: Unlike the VICAL, the x5chain appears in the protected header (excluding a self-signed root).
+            protectedHeaders = mapOf(
+                CoseNumberLabel(Cose.COSE_LABEL_ALG) to
+                        signingKey.algorithm.coseAlgorithmIdentifier!!.toDataItem(),
+                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to
+                        ricalProviderCertificateChain.toCoseX5Chain(excludeRoot = true)
+            ),
+            unprotectedHeaders = emptyMap()
+        )
         return Cbor.encode(signature.toDataItem()).toByteArray()
     }
 

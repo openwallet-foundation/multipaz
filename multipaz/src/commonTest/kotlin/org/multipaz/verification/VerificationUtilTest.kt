@@ -15,6 +15,7 @@ import kotlin.time.Instant
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -155,7 +156,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
+        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.0", dr.version)
@@ -198,7 +199,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
+        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.1", dr.version)
@@ -243,7 +244,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
+        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.1", dr.version)
@@ -283,7 +284,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
+        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.0", dr.version)
@@ -329,7 +330,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
+        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.1", dr.version)
@@ -374,7 +375,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
+        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.1", dr.version)
@@ -699,7 +700,7 @@ class VerificationUtilTest {
             ) {
                 addZkDocument(zkDocSpec2)
             }.toDataItem()
-        ).toByteArray().toBase64Url()
+        ).toBase64Url()
 
         val zkDocSpec1 = ZkDocument(
             documentData = zkDocSpec2.documentData.copy(zkSystemSpecId = spec1.id),
@@ -712,7 +713,7 @@ class VerificationUtilTest {
             ) {
                 addZkDocument(zkDocSpec1)
             }.toDataItem()
-        ).toByteArray().toBase64Url()
+        ).toBase64Url()
 
         val nonZkDcql = Json.decodeFromString<JsonObject>(
             """
@@ -846,8 +847,8 @@ class VerificationUtilTest {
         assertEquals(2, multisignedData["signatures"]!!.jsonArray.size)
 
         // 2. Plaintext 3-part JWT downgrade is rejected when responseEncryptionKey != null
-        val headerB64 = """{"alg":"none"}""".encodeToByteArray().toBase64Url()
-        val payloadB64 = """{"vp_token":{"my_mdl":["abc"]}}""".encodeToByteArray().toBase64Url()
+        val headerB64 = """{"alg":"none"}""".encodeToByteString().toBase64Url()
+        val payloadB64 = """{"vp_token":{"my_mdl":["abc"]}}""".encodeToByteString().toBase64Url()
         val unsecuredJwt = "$headerB64.$payloadB64."
         val downgradeResponse = buildJsonObject {
             put("protocol", "openid4vp-v1-signed")
@@ -982,7 +983,7 @@ class VerificationUtilTest {
         val response = buildJsonObject {
             put("protocol", "org-iso-mdoc")
             putJsonObject("data") {
-                put("response", mapBuilder.toByteString().toByteArray().toBase64Url())
+                put("response", mapBuilder.toByteString().toBase64Url())
             }
         }
 
@@ -1001,8 +1002,8 @@ class VerificationUtilTest {
         val identity = createTestVerifierIdentity()
         val now = Clock.System.now()
         val matchingAki = identity.key.certChain.certificates.first().authorityKeyIdentifier!!
-            .toByteArray().toBase64Url()
-        val wrongAki = ByteArray(20) { 0x42 }.toBase64Url()
+            .toBase64Url()
+        val wrongAki = ByteString(ByteArray(20) { 0x42 }).toBase64Url()
 
         val mdocPresentation = MdocVerifiedPresentation(
             documentSignerCertChain = identity.key.certChain,

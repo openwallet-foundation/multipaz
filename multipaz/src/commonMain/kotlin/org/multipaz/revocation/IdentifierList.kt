@@ -63,7 +63,7 @@ class IdentifierList(
     suspend fun serializeAsCwt(
         key: AsymmetricKey,
         subject: String,
-    ) = buildCwt(
+    ): ByteArray = buildCwt(
         key = key,
         type = "application/identifierlist+cwt",
         creationTime = creationTime,
@@ -79,7 +79,7 @@ class IdentifierList(
             aggregationUri?.let { put("aggregation_uri", it) }
         }
         put(TTL_CLAIM, (expirationTime - creationTime).inWholeSeconds)
-    }
+    }.toByteArray()
 
     /**
      * Checks if this identifier list contains the given identifier
@@ -163,7 +163,7 @@ class IdentifierList(
             fetchedAt: Instant = atTime,
         ): IdentifierList {
             val body = validateCwt(
-                cwt = cwt,
+                cwt = ByteString(cwt),
                 cwtName = "Identifier List",
                 checks = buildMap {
                     put(WebTokenCheck.TYP, "application/identifierlist+cwt")

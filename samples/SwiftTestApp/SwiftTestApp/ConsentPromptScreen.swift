@@ -930,7 +930,7 @@ private func calcRequestData(
         let sessionTranscript = CborArray.companion.builder()
             .add(item: Simple.companion.NULL)
             .add(item: Simple.companion.NULL)
-            .add(item: Bstr(value: ByteString(bytes: "010203".fromHex())))
+            .add(item: Bstr(value: "010203".fromHex()))
             .end()!
             .build()
         let documentEncryptionKey = try! await Crypto.shared.createEcPrivateKey(curve: EcCurve.p256)

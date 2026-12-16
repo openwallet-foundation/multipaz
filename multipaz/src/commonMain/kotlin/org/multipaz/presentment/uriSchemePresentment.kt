@@ -56,7 +56,7 @@ import org.multipaz.util.Constants
 import org.multipaz.util.Logger
 import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
-import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -267,7 +267,7 @@ suspend fun uriSchemePresentment(
         val tBeforeFetch = Clock.System.now()
         val httpResponse = when (requestUriMethod) {
             "post" -> {
-                val generatedNonce = random.nextBytes(16).toBase64Url()
+                val generatedNonce = random.nextBytes(16).toBase64UrlBytes()
                 sentWalletNonce = generatedNonce
                 val metadata = walletMetadata ?: OpenID4VPWalletMetadata.default(
                     includeMsoMdocZk = source.zkSystemRepository != null,
@@ -451,7 +451,7 @@ private suspend fun mdocUriSchemePresentment(
     try {
         val url = Url(uri)
         val readerEngagementEncoded = url.host.fromBase64Url()
-        val readerEngagementDataItem = Cbor.decode(readerEngagementEncoded.wrapAsByteStringUnsafe())
+        val readerEngagementDataItem = Cbor.decode(readerEngagementEncoded)
 
         // ReaderEngagement is really the same as DeviceEngagement so just re-use the parser
         val readerEngagement = DeviceEngagement.fromDataItem(readerEngagementDataItem)
@@ -499,12 +499,15 @@ private suspend fun mdocUriSchemePresentment(
         }
 
         val engagementToApp = Bstr(
-            Crypto.digest(Algorithm.SHA256, Cbor.encode(
-                Tagged(
-                    tagNumber = Tagged.ENCODED_CBOR,
-                    taggedItem = Bstr(readerEngagementEncoded.wrapAsByteStringUnsafe())
-                )).toByteArray()
-            ).wrapAsByteStringUnsafe()
+            Crypto.digest(
+                Algorithm.SHA256,
+                Cbor.encode(
+                    Tagged(
+                        tagNumber = Tagged.ENCODED_CBOR,
+                        taggedItem = Bstr(readerEngagementEncoded)
+                    )
+                )
+            )
         )
 
         val sessionTranscript = buildCborArray {
@@ -551,10 +554,11 @@ private suspend fun mdocUriSchemePresentment(
             if (messageFromReader == null) {
                 throw IllegalStateException("No data in message from reader")
             }
-            requestSizeBytes = (requestSizeBytes ?: 0) + messageFromReader.size
+            val messageFromReaderBytes = messageFromReader.wrapAsByteStringUnsafe()
+            requestSizeBytes = (requestSizeBytes ?: 0) + messageFromReaderBytes.size
 
-            Logger.dCbor(TAG, "DeviceRequest", messageFromReader)
-            val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(messageFromReader.wrapAsByteStringUnsafe()))
+            Logger.dCbor(TAG, "DeviceRequest", messageFromReaderBytes)
+            val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(messageFromReaderBytes))
             val currentRequestDataItem = deviceRequest.toDataItem()
             lastDeviceRequest = currentRequestDataItem
             deviceRequest.verifyReaderAuthentication(sessionTranscript)

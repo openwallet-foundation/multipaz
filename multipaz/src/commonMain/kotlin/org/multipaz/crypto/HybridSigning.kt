@@ -139,35 +139,31 @@ internal object HybridSigning {
 
     fun deserializePublicKey(
         algorithm: Algorithm,
-        encoded: ByteArray
+        encoded: ByteString
     ): Pair<MlDsaPublicKey, EcPublicKey> {
         val spec = specFor(algorithm)
         require(encoded.size == spec.totalPublicKeySize) {
             "Expected ${spec.totalPublicKeySize} bytes for $algorithm public key, got ${encoded.size}"
         }
-        val pqBytes = encoded.copyOfRange(0, spec.pqPublicKeySize)
-        val tradBytes = encoded.copyOfRange(spec.pqPublicKeySize, encoded.size)
-        val pqKey = MlDsaPublicKey(spec.pqAlgorithm, ByteString(pqBytes))
+        val pqBytes = encoded.substring(0, spec.pqPublicKeySize)
+        val tradBytes = encoded.substring(spec.pqPublicKeySize, encoded.size)
+        val pqKey = MlDsaPublicKey(spec.pqAlgorithm, pqBytes)
         val tradKey = when (spec.traditionalCurve) {
             EcCurve.ED25519 -> {
                 require(tradBytes.size == ED25519_PUBLIC_KEY_SIZE) {
                     "Expected $ED25519_PUBLIC_KEY_SIZE bytes for Ed25519 public key, got ${tradBytes.size}"
                 }
-                EcPublicKeyOkp(EcCurve.ED25519, tradBytes.wrapAsByteStringUnsafe())
+                EcPublicKeyOkp(EcCurve.ED25519, tradBytes)
             }
             EcCurve.P256, EcCurve.P384 -> {
                 val coordSize = spec.traditionalCoordinateSize
                 require(tradBytes.size == 1 + 2 * coordSize && tradBytes[0] == 0x04.toByte()) {
                     "Expected uncompressed X9.62 public key of size ${1 + 2 * coordSize} for ${spec.traditionalCurve}"
                 }
-                val x = tradBytes.copyOfRange(1, 1 + coordSize)
-                val y = tradBytes.copyOfRange(1 + coordSize, tradBytes.size)
+                val x = tradBytes.substring(1, 1 + coordSize)
+                val y = tradBytes.substring(1 + coordSize, tradBytes.size)
                 EcPointDecompression.checkPointOnCurve(spec.traditionalCurve, x, y)
-                EcPublicKeyDoubleCoordinate(
-                    spec.traditionalCurve,
-                    x.wrapAsByteStringUnsafe(),
-                    y.wrapAsByteStringUnsafe()
-                )
+                EcPublicKeyDoubleCoordinate(spec.traditionalCurve, x, y)
             }
             else -> throw IllegalArgumentException("Unsupported traditional curve ${spec.traditionalCurve}")
         }
@@ -300,7 +296,7 @@ internal object HybridSigning {
     suspend fun sign(
         key: HybridPrivateKey,
         signatureAlgorithm: Algorithm,
-        message: ByteArray
+        message: ByteString
     ): HybridSignature {
         key.ensureNotDestroyed()
         require(signatureAlgorithm == key.algorithm) {
@@ -320,13 +316,13 @@ internal object HybridSigning {
 
     suspend fun combineSign(
         algorithm: Algorithm,
-        message: ByteArray,
-        signPq: suspend (pqAlgorithm: Algorithm, mPrime: ByteArray, context: ByteArray) -> MlDsaSignature,
-        signTraditional: suspend (traditionalAlgorithm: Algorithm, mPrime: ByteArray) -> EcSignature
+        message: ByteString,
+        signPq: suspend (pqAlgorithm: Algorithm, mPrime: ByteString, context: ByteString) -> MlDsaSignature,
+        signTraditional: suspend (traditionalAlgorithm: Algorithm, mPrime: ByteString) -> EcSignature
     ): HybridSignature {
         val spec = specFor(algorithm)
         val mPrime = buildMPrime(spec, message)
-        val pqSig = spec.labelBytes.withUnsafeByteArray { signPq(spec.pqAlgorithm, mPrime, it) }
+        val pqSig = signPq(spec.pqAlgorithm, mPrime, spec.labelBytes)
         require(pqSig.signature.size == spec.pqSignatureSize) {
             "Expected ${spec.pqSignatureSize}-byte ${spec.pqAlgorithm} signature, got ${pqSig.signature.size}"
         }
@@ -351,7 +347,7 @@ internal object HybridSigning {
 
     suspend fun checkSignature(
         publicKey: HybridPublicKey,
-        message: ByteArray,
+        message: ByteString,
         algorithm: Algorithm,
         signature: HybridSignature
     ) {
@@ -379,15 +375,13 @@ internal object HybridSigning {
             else -> throw IllegalArgumentException("Unsupported traditional curve ${spec.traditionalCurve}")
         }
         val mPrime = buildMPrime(spec, message)
-        spec.labelBytes.withUnsafeByteArray { contextBytes ->
-            Crypto.checkSignature(
-                publicKey = publicKey.pqPublicKey,
-                message = mPrime,
-                algorithm = spec.pqAlgorithm,
-                signature = MlDsaSignature(pqSig),
-                context = contextBytes
-            )
-        }
+        Crypto.checkSignature(
+            publicKey = publicKey.pqPublicKey,
+            message = mPrime,
+            algorithm = spec.pqAlgorithm,
+            signature = MlDsaSignature(pqSig),
+            context = spec.labelBytes
+        )
         Crypto.checkSignature(
             publicKey = publicKey.traditionalPublicKey,
             message = mPrime,
@@ -398,15 +392,15 @@ internal object HybridSigning {
 
     internal suspend fun buildMPrime(
         spec: CompositeAlgorithmSpec,
-        message: ByteArray
-    ): ByteArray {
+        message: ByteString
+    ): ByteString {
         val digest = Crypto.digest(spec.preHashAlgorithm, message)
         val builder = ByteStringBuilder(PREFIX.size + spec.labelBytes.size + 1 + digest.size)
         builder.append(PREFIX)
         builder.append(spec.labelBytes)
         builder.append(0x00)
         builder.append(digest)
-        return builder.toByteString().toByteArray()
+        return builder.toByteString()
     }
 
     private fun decodeTable3EcPrivateKey(curve: EcCurve, encoded: ByteArray): ByteArray {
@@ -477,7 +471,7 @@ internal object HybridSigning {
         }
     }
 
-    private fun isValidScalar(scalar: ByteArray, order: ByteArray): Boolean {
+    private fun isValidScalar(scalar: ByteArray, order: ByteString): Boolean {
         if (scalar.size != order.size || scalar.all { it == 0x00.toByte() }) {
             return false
         }

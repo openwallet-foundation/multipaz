@@ -2,6 +2,7 @@ package org.multipaz.openid.dcql
 
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -1097,7 +1098,7 @@ data class DcqlQuery(
                                 require(decoded.isNotEmpty()) {
                                     "Empty AKI in trusted_authorities for query '$id'"
                                 }
-                                issuerIdentifiers.add(ByteString(decoded))
+                                issuerIdentifiers.add(decoded)
                             }
                         }
                     }
@@ -1200,7 +1201,7 @@ private fun DcqlCredentialQuery.toJson(): JsonObject = buildJsonObject {
                 put("type", "aki")
                 putJsonArray("values") {
                     issuerIdentifiers.forEach {
-                        add(it.toByteArray().toBase64Url())
+                        add(it.toBase64Url())
                     }
                 }
             }

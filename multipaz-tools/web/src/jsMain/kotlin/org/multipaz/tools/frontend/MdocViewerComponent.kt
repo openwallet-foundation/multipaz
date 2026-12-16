@@ -5,6 +5,7 @@ import emotion.react.css
 import kotlinx.browser.window
 import kotlinx.coroutines.launch
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
@@ -65,7 +66,7 @@ val MdocViewerComponent = FC {
             val otherMap = mutableMapOf<Int, String>()
             response.otherDocuments.forEachIndexed { idx, oDoc ->
                 try {
-                    val decompressedBytes = oDoc.data.toByteArray().zlibInflate()
+                    val decompressedBytes = oDoc.data.zlibInflate()
                     otherMap[idx] = decompressedBytes.decodeToString()
                 } catch (e: Throwable) {
                     otherMap[idx] = "Could not decompress data payload: ${e.message ?: e.toString()}"
@@ -261,7 +262,7 @@ val MdocViewerComponent = FC {
                                         val loadedInput = if (text.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it.isWhitespace() }) {
                                             text.trim()
                                         } else {
-                                            bytes.toHex()
+                                            ByteString(bytes).toHex()
                                         }
                                         rawInput = loadedInput
                                     }
@@ -655,7 +656,7 @@ val MdocViewerComponent = FC {
 
                                                             if (isImage != null) {
                                                                 img {
-                                                                    src = "data:image/jpeg;base64,${isImage.toByteArray().toBase64()}"
+                                                                    src = "data:image/jpeg;base64,${isImage.toBase64()}"
                                                                     css {
                                                                         maxWidth = 150.px
                                                                         maxHeight = 200.px

@@ -2,7 +2,6 @@ package org.multipaz.testapp
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
-import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.multipaz.asn1.ASN1Integer
@@ -371,9 +370,9 @@ class TestAppUtilsTest {
         assertEquals("d5d4d51ff36aaa00a67a37b712f458b3d6e2f9e7", pqCert.subjectKeyIdentifier?.toHex())
         assertEquals("3af41c45b30d4b074b629f7489d81ff0a8ede63f", pqtCert.subjectKeyIdentifier?.toHex())
 
-        assertTrue(Crypto.digest(Algorithm.SHA256, ecCert.encoded.toByteArray()).toHex().startsWith("3a7c05a9a461057c"))
-        assertTrue(Crypto.digest(Algorithm.SHA256, pqCert.encoded.toByteArray()).toHex().startsWith("73823bc6c0e1d546"))
-        assertTrue(Crypto.digest(Algorithm.SHA256, pqtCert.encoded.toByteArray()).toHex().startsWith("eeeffaea918efee3"))
+        assertTrue(Crypto.digest(Algorithm.SHA256, ecCert.encoded).toHex().startsWith("3a7c05a9a461057c"))
+        assertTrue(Crypto.digest(Algorithm.SHA256, pqCert.encoded).toHex().startsWith("73823bc6c0e1d546"))
+        assertTrue(Crypto.digest(Algorithm.SHA256, pqtCert.encoded).toHex().startsWith("eeeffaea918efee3"))
 
         assertEquals(EcCurve.P384, (ecCert.publicKey as EcPublicKey).curve)
         assertEquals(true, ecCert.basicConstraints?.first)
@@ -513,15 +512,15 @@ class TestAppUtilsTest {
 
         assertEquals(
             "29753d5fff48dbcb1f4ad8d4fb88dbe40e9f063146c47b84563c58b77ade6df5",
-            Crypto.digest(Algorithm.SHA256, ecRoot.encoded.toByteArray()).toHex(),
+            Crypto.digest(Algorithm.SHA256, ecRoot.encoded).toHex(),
         )
         assertEquals(
             "76ab3883b6cda8f1e4cbb71d715d5065de943003a49a8a97f0332ca89d4f8407",
-            Crypto.digest(Algorithm.SHA256, pqRoot.encoded.toByteArray()).toHex(),
+            Crypto.digest(Algorithm.SHA256, pqRoot.encoded).toHex(),
         )
         assertEquals(
             "58af61a309e4e10cd1c608d829adbab9bbcb3f72aa26073ea26e68b30c8880ce",
-            Crypto.digest(Algorithm.SHA256, pqtRoot.encoded.toByteArray()).toHex(),
+            Crypto.digest(Algorithm.SHA256, pqtRoot.encoded).toHex(),
         )
 
         assertEquals(EcCurve.P384, (ecRoot.publicKey as EcPublicKey).curve)

@@ -16,7 +16,6 @@
 
 package org.multipaz.documenttype.knowntypes
 
-import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cbor.toDataItemFullDate
 import org.multipaz.documenttype.DocumentAttributeType
@@ -410,7 +409,7 @@ object EUPersonalID {
                 mdocNamespace = EUPID_NAMESPACE,
                 sensitivity = DocumentAttributeSensitivity.PORTRAIT_IMAGE,
                 icon = Icon.ACCOUNT_BOX,
-                sampleValueMdoc = ByteString(SampleData.PORTRAIT_BASE64URL.fromBase64Url()).toDataItem(),
+                sampleValueMdoc = SampleData.PORTRAIT_BASE64URL.fromBase64Url().toDataItem(),
                 sampleValueJson = JsonPrimitive(SampleData.PORTRAIT_BASE64URL)
             )
             .addAttribute(

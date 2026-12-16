@@ -2,6 +2,7 @@ package org.multipaz.openid.vp
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -260,7 +261,7 @@ class VpTokenTest {
                                         buildJsonObject {
                                             put("type", "aki")
                                             putJsonArray("values") {
-                                                add(akiFilter.toByteArray().toBase64Url())
+                                                add(akiFilter.toBase64Url())
                                             }
                                         }
                                     )
@@ -467,11 +468,9 @@ class VpTokenTest {
             credentialIds = listOf("pid"),
             hashAlgorithms = listOf(Algorithm.SHA256),
         )
-        val txHash = ByteString(
-            Crypto.digest(
-                algorithm = Algorithm.SHA256,
-                message = txJson.encodeToByteArray().toBase64Url().encodeToByteArray(),
-            )
+        val txHash = Crypto.digest(
+            algorithm = Algorithm.SHA256,
+            message = txJson.encodeToByteString().toBase64Url().encodeToByteString(),
         )
 
         val pidDcql = DcqlQuery.fromJson(
@@ -527,7 +526,7 @@ class VpTokenTest {
             audience = "origin:$IFRAME_ORIGIN",
             creationTime = now,
         ) {
-            putJsonArray("transaction_data_hashes") { add(txHash.toByteArray().toBase64Url()) }
+            putJsonArray("transaction_data_hashes") { add(txHash.toBase64Url()) }
         }
         val iframeToken = buildVpToken { addSdJwtKb("pid", iframeKb) }
 
@@ -552,7 +551,7 @@ class VpTokenTest {
             audience = "origin:https://evil.example",
             creationTime = now,
         ) {
-            putJsonArray("transaction_data_hashes") { add(txHash.toByteArray().toBase64Url()) }
+            putJsonArray("transaction_data_hashes") { add(txHash.toBase64Url()) }
         }
         assertFailsWith<IllegalStateException> {
             buildVpToken { addSdJwtKb("pid", evilKb) }.verify(

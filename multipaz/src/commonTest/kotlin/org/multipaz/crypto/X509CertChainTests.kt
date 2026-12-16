@@ -878,7 +878,7 @@ class X509CertChainTests {
         tbsElements[2] = ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.SIGNATURE_ECDSA_SHA384.oid)))
         val modifiedTbsSeq = ASN1Sequence(tbsElements)
         val encodedTbs = ASN1.encode(modifiedTbsSeq)
-        val validEs256Sig = rootKey.sign(encodedTbs.toByteArray()).toDerEncoded()
+        val validEs256Sig = rootKey.sign(encodedTbs).toDerEncoded()
         val mismatchedAlgCert = X509Cert(
             ASN1.encode(
                 ASN1Sequence(
@@ -1172,7 +1172,7 @@ private suspend fun resignCertWithDuplicateExtension(
         }
     }
     val newTbsSeq = ASN1Sequence(newTbsElements)
-    val sigBytes = signingKey.sign(ASN1.encode(newTbsSeq).toByteArray()).toDerEncoded()
+    val sigBytes = signingKey.sign(ASN1.encode(newTbsSeq)).toDerEncoded()
     return X509Cert(
         ASN1.encode(ASN1Sequence(listOf(newTbsSeq, sigAlgSeq, ASN1BitString(0, sigBytes))))
     )

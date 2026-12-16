@@ -73,7 +73,6 @@ import org.multipaz.presentment.PresentmentUseCaseSolution
 import org.multipaz.presentment.TransactionData
 import org.multipaz.presentment.canSatisfyChv1
 import org.multipaz.presentment.validatedTransactions
-import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.presentment.isChv1Claim
 import org.multipaz.request.Iso18013RequesterIdentity
 import org.multipaz.request.JsonRequestedClaim
@@ -287,14 +286,12 @@ data class DeviceRequest private constructor(
                         certChain.certificates.first().verifyCoseX5t(x5tItem)
                     }
                     certChain.validate(validateAt = atTime)
-                    readerAuthenticationAllBytes.withUnsafeByteArray { data ->
-                        Cose.coseSign1Check(
-                            publicKey = certChain.certificates.first().publicKey,
-                            detachedData = data,
-                            signature = readerAuthAllSignature,
-                            signatureAlgorithm = alg
-                        )
-                    }
+                    Cose.coseSign1Check(
+                        publicKey = certChain.certificates.first().publicKey,
+                        detachedData = readerAuthenticationAllBytes,
+                        signature = readerAuthAllSignature,
+                        signatureAlgorithm = alg
+                    )
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     throw SignatureVerificationException(
@@ -330,14 +327,12 @@ data class DeviceRequest private constructor(
                     }
                     val readerAuthenticationBytes =
                         Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(readerAuthentication))))
-                    readerAuthenticationBytes.withUnsafeByteArray { data ->
-                        Cose.coseSign1Check(
-                            publicKey = certChain.certificates.first().publicKey,
-                            detachedData = data,
-                            signature = docRequest.readerAuth_,
-                            signatureAlgorithm = docRequest.readerAuthAlgorithm!!
-                        )
-                    }
+                    Cose.coseSign1Check(
+                        publicKey = certChain.certificates.first().publicKey,
+                        detachedData = readerAuthenticationBytes,
+                        signature = docRequest.readerAuth_,
+                        signatureAlgorithm = docRequest.readerAuthAlgorithm!!
+                    )
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     throw SignatureVerificationException(
@@ -586,15 +581,13 @@ data class DeviceRequest private constructor(
                 }
                 unprotectedHeaders.put(Cose.COSE_LABEL_X5CHAIN.toCoseLabel, it.toCoseX5Chain(excludeRoot = true))
             }
-            return readerAuthenticationBytes.withUnsafeByteArray { data ->
-                Cose.coseSign1Sign(
-                    signingKey = readerKey,
-                    message = data,
-                    includeMessageInPayload = false,
-                    protectedHeaders = protectedHeaders,
-                    unprotectedHeaders = unprotectedHeaders,
-                )
-            }
+            return Cose.coseSign1Sign(
+                signingKey = readerKey,
+                message = readerAuthenticationBytes,
+                includeMessageInPayload = false,
+                protectedHeaders = protectedHeaders,
+                unprotectedHeaders = unprotectedHeaders,
+            )
         }
 
         /**
@@ -801,15 +794,13 @@ data class DeviceRequest private constructor(
                 protectedHeaders[Cose.COSE_LABEL_X5T.toCoseLabel] = it.toCoseX5t()
                 unprotectedHeaders.put(Cose.COSE_LABEL_X5CHAIN.toCoseLabel, it.toCoseX5Chain(excludeRoot = true))
             }
-            val signature = readerAuthenticationAllBytes.withUnsafeByteArray { data ->
-                Cose.coseSign1Sign(
-                    signingKey = readerKey,
-                    message = data,
-                    includeMessageInPayload = false,
-                    protectedHeaders = protectedHeaders,
-                    unprotectedHeaders = unprotectedHeaders,
-                )
-            }
+            val signature = Cose.coseSign1Sign(
+                signingKey = readerKey,
+                message = readerAuthenticationAllBytes,
+                includeMessageInPayload = false,
+                protectedHeaders = protectedHeaders,
+                unprotectedHeaders = unprotectedHeaders,
+            )
             readerAuthAll.add(signature)
             return this
         }
@@ -2008,7 +1999,7 @@ private fun JsonArrayBuilder.addDcqlCredentialRequest(
                     put("type", "aki")
                     putJsonArray("values") {
                         docRequest.docRequestInfo.issuerIdentifiers.forEach { aki ->
-                            add(aki.toByteArray().toBase64Url())
+                            add(aki.toBase64Url())
                         }
                     }
                 }

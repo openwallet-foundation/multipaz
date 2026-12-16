@@ -11,7 +11,7 @@ import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.provisioning.CredentialKeyAttestation
 import org.multipaz.webtoken.buildJwt
 import org.multipaz.securearea.KeyAttestation
-import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
@@ -48,7 +48,7 @@ object OpenID4VCIBackendUtil {
         key = signingKey,
         expiresIn = 5.minutes
     ) {
-        put("jti", random.nextBytes(18).toBase64Url())
+        put("jti", random.nextBytes(18).toBase64UrlBytes())
         put("iss", clientId)
         put("sub", clientId) // RFC 7523 Section 3, item 2.B
         put("aud", authorizationServerIdentifier)

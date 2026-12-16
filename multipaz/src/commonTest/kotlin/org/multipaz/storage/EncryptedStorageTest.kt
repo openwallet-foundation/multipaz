@@ -783,7 +783,7 @@ class EncryptedStorageTest {
         RawStorageKeyWrapper(masterKey).use { wrapper ->
             EncryptedStorage(reopenedDelegate, wrapper).use { reopened ->
                 val secureArea = SoftwareSecureArea.create(reopened)
-                val signature = secureArea.sign("authKey", "challenge".encodeToByteArray())
+                val signature = secureArea.sign("authKey", "challenge".encodeToByteString())
                 val repo = SecureAreaRepository.Builder().add(secureArea).build()
                 val documentStore = buildDocumentStore(
                     storage = reopened,

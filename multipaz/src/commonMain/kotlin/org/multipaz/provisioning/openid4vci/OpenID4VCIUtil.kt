@@ -1,5 +1,6 @@
 package org.multipaz.provisioning.openid4vci
 
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -9,6 +10,7 @@ import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.webtoken.buildJwt
 import org.multipaz.rpc.backend.BackendEnvironment
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toBase64UrlBytes
 import kotlin.random.Random
 
 internal object OpenID4VCIUtil {
@@ -40,9 +42,9 @@ internal object OpenID4VCIUtil {
             if (dpopNonce != null) {
                 put("nonce", dpopNonce)
             }
-            put("jti", random.nextBytes(15).toBase64Url())
+            put("jti", random.nextBytes(15).toBase64UrlBytes())
             if (accessToken != null) {
-                val hash = Crypto.digest(Algorithm.SHA256, accessToken.encodeToByteArray())
+                val hash = Crypto.digest(Algorithm.SHA256, accessToken.encodeToByteString())
                 put("ath", hash.toBase64Url())
             }
         }
@@ -77,7 +79,7 @@ internal object OpenID4VCIUtil {
         ) {
             put("iss", clientId)
             put("aud", authenticationServerIdentifier)
-            put("jti", random.nextBytes(15).toBase64Url())
+            put("jti", random.nextBytes(15).toBase64UrlBytes())
             if (challenge != null) {
                 put("challenge", challenge)
             }

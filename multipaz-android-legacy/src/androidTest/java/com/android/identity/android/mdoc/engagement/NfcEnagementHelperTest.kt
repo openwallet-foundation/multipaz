@@ -21,6 +21,7 @@ import com.android.identity.android.legacy.Crypto
 import com.android.identity.android.mdoc.transport.DataTransport
 import com.android.identity.android.mdoc.transport.DataTransportOptions
 import com.android.identity.android.util.NfcUtil
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.buildByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -121,7 +122,7 @@ class NfcEnagementHelperTest {
         Assert.assertNotNull(responseApdu)
         // The response is the CC file followed by STATUS_WORD_OK. Keep in sync with
         // NfcEngagementHelper.handleSelectFile() for the contents.
-        Assert.assertEquals("000f207fff7fff0406e1047fff00ff9000", responseApdu.toHex())
+        Assert.assertEquals("000f207fff7fff0406e1047fff00ff9000", ByteString(responseApdu).toHex())
 
         // Select NDEF file
         responseApdu = helper.nfcProcessCommandApdu(
@@ -175,11 +176,11 @@ class NfcEnagementHelperTest {
         // Checks that the helper returns the correct DE and Handover
         val expectedHandover = Cbor.encode(
             CborArray.builder()
-                .add(initialNdefMessage) // Handover Select message
+                .add(ByteString(initialNdefMessage)) // Handover Select message
                 .add(Simple.NULL) // Handover Request message
                 .end()
                 .build()
-        )
+        ).toByteArray()
         Assert.assertArrayEquals(expectedHandover, helper.handover)
         Assert.assertArrayEquals(hs.encodedDeviceEngagement, helper.deviceEngagement)
         helper.close()
@@ -257,7 +258,7 @@ class NfcEnagementHelperTest {
         Assert.assertNotNull(responseApdu)
         // The response is the CC file followed by STATUS_WORD_OK. Keep in sync with
         // NfcEngagementHelper.handleSelectFile() for the contents.
-        Assert.assertEquals("000f207fff7fff0406e1047fff00009000", responseApdu.toHex())
+        Assert.assertEquals("000f207fff7fff0406e1047fff00009000", ByteString(responseApdu).toHex())
 
         // Select NDEF file
         responseApdu = helper.nfcProcessCommandApdu(
@@ -322,10 +323,10 @@ class NfcEnagementHelperTest {
         if (useLargeRequestMessage) {
             encodedReaderEngagement = Cbor.encode(
                 CborMap.builder()
-                    .put("stuff", ByteArray(512))
+                    .put("stuff", ByteString(ByteArray(512)))
                     .end()
                     .build()
-            )
+            ).toByteArray()
         }
         // Now send Handover Request, the resulting NDEF message is Handover Response..
         val hrMessage = NfcUtil.createNdefMessageHandoverRequest(
@@ -362,11 +363,11 @@ class NfcEnagementHelperTest {
         // Checks that the helper returns the correct DE and Handover
         val expectedHandover = Cbor.encode(
             CborArray.builder()
-                .add(hsMessage) // Handover Select message
-                .add(hrMessage) // Handover Request message
+                .add(ByteString(hsMessage)) // Handover Select message
+                .add(ByteString(hrMessage)) // Handover Request message
                 .end()
                 .build()
-        )
+        ).toByteArray()
         Assert.assertArrayEquals(expectedHandover, helper.handover)
         Assert.assertArrayEquals(hs.encodedDeviceEngagement, helper.deviceEngagement)
         helper.close()

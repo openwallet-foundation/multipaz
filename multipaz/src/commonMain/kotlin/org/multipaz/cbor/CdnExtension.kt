@@ -8,7 +8,6 @@ import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64
 import org.multipaz.util.toHex
-import org.multipaz.util.withUnsafeByteArray
 
 /**
  * Interface for CDN application-oriented extension literals (e.g. `dt'2026-07-27T16:00:00Z'`).
@@ -83,8 +82,7 @@ object HexExtension : CdnExtension {
 
     override fun parseLiteral(content: String, delimiter: Char): DataItem {
         val cleanContent = content.filterNot { it.isWhitespace() }
-        val bytes = cleanContent.fromHex()
-        return Bstr(ByteString(bytes))
+        return Bstr(cleanContent.fromHex())
     }
 
     override fun format(item: DataItem, options: CdnGeneratorOptions, indent: Int): String? {
@@ -108,12 +106,12 @@ object Base64Extension : CdnExtension {
         } catch (e: Exception) {
             cleanContent.fromBase64()
         }
-        return Bstr(ByteString(bytes))
+        return Bstr(bytes)
     }
 
     override fun format(item: DataItem, options: CdnGeneratorOptions, indent: Int): String? {
         if (options.byteStringFormat == ByteStringFormat.BASE64 && item is Bstr) {
-            return "b64'${item.value.withUnsafeByteArray { it.toBase64() }}'"
+            return "b64'${item.value.toBase64()}'"
         }
         return null
     }

@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Encoding
 import org.multipaz.asn1.ASN1Integer
@@ -14,7 +15,6 @@ import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.OID
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.fromHex
-import org.multipaz.util.toHex
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -42,7 +42,11 @@ class Pkcs12Tests {
             iterationCount = 1,
             keyLength = 20
         )
-        assertEquals("0c60c80f961f0e71f3a9b524af6012062fe037a6", dk.toHex().lowercase())
+        try {
+            assertContentEquals("0c60c80f961f0e71f3a9b524af6012062fe037a6".fromHex().toByteArray(), dk)
+        } finally {
+            dk.secureZero()
+        }
     }
 
     @Test
@@ -54,7 +58,11 @@ class Pkcs12Tests {
             iterationCount = 2,
             keyLength = 20
         )
-        assertEquals("ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957", dk.toHex().lowercase())
+        try {
+            assertContentEquals("ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957".fromHex().toByteArray(), dk)
+        } finally {
+            dk.secureZero()
+        }
     }
 
     @Test
@@ -66,7 +74,11 @@ class Pkcs12Tests {
             iterationCount = 4096,
             keyLength = 20
         )
-        assertEquals("4b007901b765489abead49d926f721d065a429c1", dk.toHex().lowercase())
+        try {
+            assertContentEquals("4b007901b765489abead49d926f721d065a429c1".fromHex().toByteArray(), dk)
+        } finally {
+            dk.secureZero()
+        }
     }
 
     @Test
@@ -78,7 +90,11 @@ class Pkcs12Tests {
             iterationCount = 4096,
             keyLength = 32
         )
-        assertEquals("c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a", dk.toHex().lowercase())
+        try {
+            assertContentEquals("c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a".fromHex().toByteArray(), dk)
+        } finally {
+            dk.secureZero()
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -91,29 +107,44 @@ class Pkcs12Tests {
         val iv = "000102030405060708090a0b0c0d0e0f".fromHex()
         val pt = "6bc1bee22e409f96e93d7e117393172a".fromHex()
 
-        SecretKey("2b7e151628aed2a6abf7158809cf4f3c".fromHex()).use { key128 ->
-            val ct = Crypto.encrypt(Algorithm.A128CBC, key128, iv, pt)
-            val decrypted = Crypto.decrypt(Algorithm.A128CBC, key128, iv, ct)
-            assertContentEquals(pt, decrypted)
+        val key128Bytes = "2b7e151628aed2a6abf7158809cf4f3c".fromHex().toByteArray()
+        try {
+            SecretKey(key128Bytes).use { key128 ->
+                val ct = Crypto.encrypt(Algorithm.A128CBC, key128, iv, pt)
+                val decrypted = Crypto.decrypt(Algorithm.A128CBC, key128, iv, ct)
+                assertEquals(pt, decrypted)
+            }
+        } finally {
+            key128Bytes.secureZero()
         }
 
         // AES-256-CBC
-        SecretKey("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4".fromHex()).use { key256 ->
-            val ct256 = Crypto.encrypt(Algorithm.A256CBC, key256, iv, pt)
-            val decrypted256 = Crypto.decrypt(Algorithm.A256CBC, key256, iv, ct256)
-            assertContentEquals(pt, decrypted256)
+        val key256Bytes = "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4".fromHex().toByteArray()
+        try {
+            SecretKey(key256Bytes).use { key256 ->
+                val ct256 = Crypto.encrypt(Algorithm.A256CBC, key256, iv, pt)
+                val decrypted256 = Crypto.decrypt(Algorithm.A256CBC, key256, iv, ct256)
+                assertEquals(pt, decrypted256)
+            }
+        } finally {
+            key256Bytes.secureZero()
         }
     }
 
     @Test
     fun testAesCbcInvalidPaddingThrows() = runTest {
-        SecretKey("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f".fromHex()).use { key ->
-            val iv = "000102030405060708090a0b0c0d0e0f".fromHex()
-            val corruptedCt = ByteArray(32) { 0x42 }
+        val keyBytes = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f".fromHex().toByteArray()
+        try {
+            SecretKey(keyBytes).use { key ->
+                val iv = "000102030405060708090a0b0c0d0e0f".fromHex()
+                val corruptedCt = ByteString(ByteArray(32) { 0x42 })
 
-            assertFailsWith<IllegalStateException> {
-                Crypto.decrypt(Algorithm.A256CBC, key, iv, corruptedCt)
+                assertFailsWith<IllegalStateException> {
+                    Crypto.decrypt(Algorithm.A256CBC, key, iv, corruptedCt)
+                }
             }
+        } finally {
+            keyBytes.secureZero()
         }
     }
 
@@ -266,7 +297,7 @@ class Pkcs12Tests {
     @Test
     fun testDecodeInvalidDataThrows() = runTest {
         assertFailsWith<IllegalArgumentException> {
-            Pkcs12.fromDer(ByteString("not a valid p12".encodeToByteArray()), "pass")
+            Pkcs12.fromDer("not a valid p12".encodeToByteString(), "pass")
         }
     }
 
@@ -302,7 +333,7 @@ class Pkcs12Tests {
 
         // Verify that the decoded key can sign and the decoded cert verifies it
         if (curve.defaultSigningAlgorithmFullySpecified.isSigning) {
-            val message = "Hello PKCS#12".encodeToByteArray()
+            val message = "Hello PKCS#12".encodeToByteString()
             val signature = Crypto.sign(decodedKey, curve.defaultSigningAlgorithmFullySpecified, message)
             Crypto.checkSignature(
                 publicKey = decodedP12.certChain.certificates[0].ecPublicKey,
@@ -411,7 +442,7 @@ class Pkcs12Tests {
             assertEquals(leafKey.publicKey, decodedKey.publicKey)
             assertEquals(2, decoded.certChain.certificates.size)
 
-            val msg = "Hello PQ PKCS#12".encodeToByteArray()
+            val msg = "Hello PQ PKCS#12".encodeToByteString()
             val sig = Crypto.sign(decodedKey, Algorithm.ML_DSA_65, msg)
             Crypto.checkSignature(
                 decoded.certChain.certificates[0].publicKey as MlDsaPublicKey,
@@ -468,7 +499,7 @@ class Pkcs12Tests {
             assertEquals(leafKey.publicKey, decodedKey.publicKey)
             assertEquals(2, decoded.certChain.certificates.size)
 
-            val msg = "Hello PQT PKCS#12".encodeToByteArray()
+            val msg = "Hello PQT PKCS#12".encodeToByteString()
             val sig = Crypto.sign(decodedKey, Algorithm.ML_DSA_65_ES384, msg)
             Crypto.checkSignature(
                 decoded.certChain.certificates[0].publicKey as HybridPublicKey,
@@ -503,7 +534,7 @@ class Pkcs12Tests {
         val decodedKey = decoded.privateKey as RsaPrivateKey
         assertEquals(key.publicKey, decodedKey.publicKey)
 
-        val msg = "Hello RSA PKCS#12".encodeToByteArray()
+        val msg = "Hello RSA PKCS#12".encodeToByteString()
         val sig = Crypto.sign(decodedKey, Algorithm.RS256, msg)
         Crypto.checkSignature(
             decoded.certChain.certificates[0].publicKey as RsaPublicKey,
@@ -717,7 +748,7 @@ class Pkcs12Tests {
         assertEquals(kem1.publicKey, decodedKey.publicKey)
 
         Crypto.kemEncapsulate(leafCert.publicKey as MlKemPublicKey).use { encap ->
-            Crypto.kemDecapsulate(decodedKey, encap.ciphertext.toByteArray()).use { decap ->
+            Crypto.kemDecapsulate(decodedKey, encap.ciphertext).use { decap ->
                 assertEquals(encap.sharedSecret, decap)
             }
         }

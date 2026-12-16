@@ -6,13 +6,12 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.isEmpty
 import kotlinx.io.bytestring.toByteString
+import kotlinx.io.bytestring.toNSData
 import org.multipaz.SwiftBridge
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.securearea.SecureArea
 import org.multipaz.util.Logger
-import org.multipaz.util.toNSData
-import org.multipaz.util.withUnsafeByteArray
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
@@ -29,7 +28,7 @@ actual object DeviceCheck {
         if (challenge.isEmpty()) {
             Logger.w(TAG, "Generating an attestation with an empty challenge is not secure")
         }
-        val nonce = Crypto.digest(Algorithm.SHA256, challenge.toByteArray())
+        val nonce = Crypto.digest(Algorithm.SHA256, challenge)
         val attestationResult = suspendCoroutine { continuation ->
             SwiftBridge.generateDeviceAttestation(nonce.toNSData()) { keyId, blob, err ->
                 if (err != null) {
@@ -72,7 +71,7 @@ actual object DeviceCheck {
         assertion: Assertion,
     ): DeviceAssertion {
         val assertionData = assertion.toCbor()
-        val digest = assertionData.withUnsafeByteArray { Crypto.digest(Algorithm.SHA256, it) }
+        val digest = Crypto.digest(Algorithm.SHA256, assertionData)
         val deviceAssertion = suspendCoroutine { continuation ->
             SwiftBridge.generateDeviceAssertion(
                 deviceAttestationId,

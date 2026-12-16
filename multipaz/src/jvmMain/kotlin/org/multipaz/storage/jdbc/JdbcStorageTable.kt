@@ -5,6 +5,7 @@ import org.multipaz.storage.NoRecordStorageException
 import org.multipaz.storage.base.BaseStorageTable
 import org.multipaz.storage.base.SqlStatementMaker
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 import kotlinx.io.bytestring.ByteString
 import java.sql.SQLException
@@ -71,7 +72,7 @@ class JdbcStorageTable(
             var tries = 0
             // Loop until the key we generated is unique (if key is not null, we only loop once).
             while (true) {
-                newKey = key ?: Crypto.secureRandom.nextBytes(storage.keySize).toBase64Url()
+                newKey = key ?: Crypto.secureRandom.nextBytes(storage.keySize).wrapAsByteStringUnsafe().toBase64Url()
                 val values = StringBuilder("?, ?")
                 if (spec.supportPartitions) {
                     values.append(", ?")

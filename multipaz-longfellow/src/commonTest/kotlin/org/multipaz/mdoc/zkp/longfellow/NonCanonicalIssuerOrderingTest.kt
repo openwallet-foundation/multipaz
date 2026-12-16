@@ -13,7 +13,7 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.mdoc.response.MdocDocument
 import org.multipaz.mdoc.zkp.ZkSystemSpec
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -109,9 +109,9 @@ class NonCanonicalIssuerOrderingTest {
             addParam("block_enc_sig", 4096)
         }
 
-        val sessionTranscript = Cbor.decode(SAMPLE_NON_CANONICAL_TRANSCRIPT_HEX.fromHexByteString())
+        val sessionTranscript = Cbor.decode(SAMPLE_NON_CANONICAL_TRANSCRIPT_HEX.fromHex())
         val document = MdocDocument.fromDataItem(
-            Cbor.decode(SAMPLE_NON_CANONICAL_MDOC_HEX.fromHexByteString()),
+            Cbor.decode(SAMPLE_NON_CANONICAL_MDOC_HEX.fromHex()),
         )
 
         // Expected to succeed. With the current re-encoding behaviour this raises
@@ -148,7 +148,7 @@ class NonCanonicalIssuerOrderingTest {
      */
     @Test
     fun reEncodedIssuerSignedItemDigestMatchesMso() = runTest {
-        val mdocBytes = SAMPLE_NON_CANONICAL_MDOC_HEX.fromHexByteString()
+        val mdocBytes = SAMPLE_NON_CANONICAL_MDOC_HEX.fromHex()
         val mdocDataItem = Cbor.decode(mdocBytes)
         val document = MdocDocument.fromDataItem(mdocDataItem)
 
@@ -171,7 +171,7 @@ class NonCanonicalIssuerOrderingTest {
                 // MSO digest. If this fails, the sample credential itself is inconsistent
                 // and the rest of the test would be meaningless.
                 val originalEncoded: ByteString = Cbor.encode(taggedItem)
-                val originalDigest = ByteString(Crypto.digest(Algorithm.SHA256, originalEncoded.toByteArray()))
+                val originalDigest = Crypto.digest(Algorithm.SHA256, originalEncoded)
                 assertEquals(
                     expected,
                     originalDigest,
@@ -189,7 +189,7 @@ class NonCanonicalIssuerOrderingTest {
                         .first { it.digestId == digestId }
                 val reEncodedX = Cbor.encode(parsedItem.dataItem)
                 val reEncodedTagged = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(reEncodedX)))
-                val reEncodedDigest = ByteString(Crypto.digest(Algorithm.SHA256, reEncodedTagged.toByteArray()))
+                val reEncodedDigest = Crypto.digest(Algorithm.SHA256, reEncodedTagged)
 
                 println(
                     "namespace=$namespace digestID=$digestId\n" +

@@ -7,6 +7,7 @@ package org.multipaz.tools.frontend.verifier
 import emotion.react.css
 import js.typedarrays.Int8Array
 import js.typedarrays.toByteArray
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.documenttype.DocumentType
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.ISO_23220_5_CHV_1_DATA_ELEMENT
@@ -380,7 +381,7 @@ val SelectRequestStep: FC<SelectRequestStepProps> = FC { props ->
                                             ) {
                                                 txt.trim()
                                             } else {
-                                                bytes.toHex()
+                                                ByteString(bytes).toHex()
                                             }
                                             importError = ""
                                         }

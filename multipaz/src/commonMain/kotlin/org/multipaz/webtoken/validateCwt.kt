@@ -77,7 +77,7 @@ import kotlin.time.Instant
  * @throws InvalidRequestException when any other validation fails
  */
 suspend fun validateCwt(
-    cwt: ByteArray,
+    cwt: ByteString,
     cwtName: String,
     publicKey: PublicKey? = null,
     checks: Map<WebTokenCheck, String> = mapOf(),
@@ -86,7 +86,7 @@ suspend fun validateCwt(
     atTime: Instant = Clock.System.now(),
     nonceValidator: suspend (nonce: String) -> Unit = Challenge::validateAndConsume
 ): CborMap {
-    val cbor = Cbor.decode(ByteString(cwt))
+    val cbor = Cbor.decode(cwt)
     val unwrapped = if (cbor is Tagged && cbor.tagNumber == Tagged.COSE_SIGN1) {
         cbor.taggedItem
     } else {
@@ -227,7 +227,7 @@ suspend fun validateCwt(
             throw InvalidRequestException("$cwtName: 'cti' is missing or invalid")
         try {
             BackendEnvironment.getTable(ctiTableSpec).insert(
-                key = cti.toByteArray().toBase64Url(),
+                key = cti.toBase64Url(),
                 data = buildByteString { },
                 partitionId = jtiPartition,
                 expiration = expiration

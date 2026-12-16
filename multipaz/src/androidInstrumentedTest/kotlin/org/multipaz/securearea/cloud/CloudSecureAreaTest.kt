@@ -399,7 +399,7 @@ class CloudSecureAreaTest {
             Assert.assertEquals(challenge, extension.cloudKeyAttestation!!.challenge)
 
             // Also check we can use the key
-            val dataToSign = byteArrayOf(4, 5, 6)
+            val dataToSign = ByteString(4, 5, 6)
             val keyUnlockInfo = if (usePassphrase) {
                 CloudKeyUnlockData(
                     csa,
@@ -463,7 +463,7 @@ class CloudSecureAreaTest {
             Assert.assertNull(info.claimsSet["user_authentication"])
         }
         Assert.assertEquals(VCI_KA_CERTIFICATION, info.claimsSet["certification"]!!.jsonPrimitive.content)
-        Assert.assertEquals(challenge, ByteString(info.claimsSet["nonce"]!!.jsonPrimitive.content.fromBase64Url()))
+        Assert.assertEquals(challenge, info.claimsSet["nonce"]!!.jsonPrimitive.content.fromBase64Url())
     }
 
     @Test
@@ -486,7 +486,7 @@ class CloudSecureAreaTest {
         Assert.assertEquals(setOf<Any>(), keyInfo.userAuthenticationTypes)
         Assert.assertNull(keyInfo.validFrom)
         Assert.assertNull(keyInfo.validUntil)
-        val dataToSign = byteArrayOf(4, 5, 6)
+        val dataToSign = ByteString(4, 5, 6)
         val signature = try {
             csa.sign("testKey", dataToSign)
         } catch (e: KeyLockedException) {
@@ -669,10 +669,10 @@ class CloudSecureAreaTest {
             algorithm = Algorithm.ESP256,
             useKey = { alias, csa, unlockData ->
                 if (unlockData == null) {
-                    csa.sign(alias, byteArrayOf(1, 2, 3))
+                    csa.sign(alias, ByteString(1, 2, 3))
                 } else {
                     withContext(MockKeyUnlockDataProvider(unlockData)) {
-                        csa.sign(alias, byteArrayOf(1, 2, 3))
+                        csa.sign(alias, ByteString(1, 2, 3))
                     }
                 }
         })
@@ -701,7 +701,7 @@ class CloudSecureAreaTest {
         if (Algorithm.ML_KEM_768 !in Crypto.supportedMlKemAlgorithms) {
             return@runTest
         }
-        var ciphertext: ByteArray? = null
+        var ciphertext: ByteString? = null
         testWrongPassphraseDelayHelper(
             algorithm = Algorithm.ML_KEM_768,
             useKey = { alias, csa, unlockData ->

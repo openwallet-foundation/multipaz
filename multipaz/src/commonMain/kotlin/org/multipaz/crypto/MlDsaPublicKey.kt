@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -19,6 +20,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -63,7 +65,7 @@ data class MlDsaPublicKey(
         buildJsonObject {
             put("kty", "AKP")
             put("alg", algorithm.joseAlgorithmIdentifier!!)
-            put("pub", encoded.toByteArray().toBase64Url())
+            put("pub", encoded.toBase64Url())
             if (additionalClaims != null) {
                 for ((k, v) in additionalClaims) {
                     put(k, v)
@@ -75,13 +77,11 @@ data class MlDsaPublicKey(
         val jsonStr = buildJsonObject {
             put("alg", algorithm.joseAlgorithmIdentifier!!)
             put("kty", "AKP")
-            put("pub", encoded.toByteArray().toBase64Url())
+            put("pub", encoded.toBase64Url())
         }.toString()
-        return ByteString(
-            Crypto.digest(
-                algorithm = digestAlgorithm,
-                message = jsonStr.encodeToByteArray()
-            )
+        return Crypto.digest(
+            algorithm = digestAlgorithm,
+            message = jsonStr.encodeToByteString()
         )
     }
 
@@ -98,7 +98,7 @@ data class MlDsaPublicKey(
     /**
      * Encodes this public key as a DER-encoded SubjectPublicKeyInfo sequence.
      */
-    fun toSubjectPublicKeyInfo(): ByteArray {
+    fun toSubjectPublicKeyInfo(): ByteString {
         val oid = when (algorithm) {
             Algorithm.ML_DSA_44 -> OID.ML_DSA_44.oid
             Algorithm.ML_DSA_65 -> OID.ML_DSA_65.oid
@@ -112,14 +112,14 @@ data class MlDsaPublicKey(
                     ASN1BitString(0, encoded)
                 )
             )
-        ).toByteArray()
+        )
     }
 
     @OptIn(ExperimentalEncodingApi::class)
     override fun toPem(): String {
         val sb = StringBuilder()
         sb.append("-----BEGIN PUBLIC KEY-----\n")
-        sb.append(Base64.Mime.encode(toSubjectPublicKeyInfo()))
+        sb.append(toSubjectPublicKeyInfo().withUnsafeByteArray { Base64.Mime.encode(it) })
         sb.append("\n-----END PUBLIC KEY-----\n")
         return sb.toString()
     }
@@ -128,8 +128,8 @@ data class MlDsaPublicKey(
         /**
          * Decodes a [MlDsaPublicKey] from SubjectPublicKeyInfo bytes.
          */
-        fun fromSubjectPublicKeyInfo(spkiBytes: ByteArray): MlDsaPublicKey {
-            val seq = ASN1.decode(spkiBytes.wrapAsByteStringUnsafe()) as ASN1Sequence
+        fun fromSubjectPublicKeyInfo(spkiBytes: ByteString): MlDsaPublicKey {
+            val seq = ASN1.decode(spkiBytes) as ASN1Sequence
             val algId = seq.elements[0] as ASN1Sequence
             val oid = (algId.elements[0] as ASN1ObjectIdentifier).oid
             val algorithm = when (oid) {
@@ -153,7 +153,7 @@ data class MlDsaPublicKey(
                     .replace("-----END PUBLIC KEY-----", "")
                     .trim()
             )
-            return fromSubjectPublicKeyInfo(encoded)
+            return fromSubjectPublicKeyInfo(encoded.wrapAsByteStringUnsafe())
         }
 
         /**
@@ -190,7 +190,7 @@ data class MlDsaPublicKey(
             val algorithm = Algorithm.fromJoseAlgorithmIdentifier(algStr)
             val pubBase64 = jwk["pub"]?.jsonPrimitive?.content
                 ?: throw IllegalArgumentException("Missing pub in JWK")
-            return MlDsaPublicKey(algorithm, ByteString(pubBase64.fromBase64Url()))
+            return MlDsaPublicKey(algorithm, pubBase64.fromBase64Url())
         }
 
         /**

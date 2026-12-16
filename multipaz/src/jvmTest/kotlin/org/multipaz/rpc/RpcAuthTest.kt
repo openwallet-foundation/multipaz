@@ -52,7 +52,7 @@ class TestState: TestInterface, RpcAuthInspector {
         authMessage: DataItem
     ): CoroutineContext {
         val expected = authMessage["digest"].asBstr
-        val actual = ByteString(Crypto.digest(Algorithm.SHA256, payload.asBstr.toByteArray()))
+        val actual = Crypto.digest(Algorithm.SHA256, payload.asBstr)
         if (expected != actual) {
             throw RpcAuthException("Failed", RpcAuthError.FAILED)
         }
@@ -64,11 +64,9 @@ class TestState: TestInterface, RpcAuthInspector {
 
 class TestRpcAuthIssuer(private val valid: Boolean): RpcAuthIssuer {
     override suspend fun auth(target: String, method: String, payload: Bstr): DataItem {
-        val digest = ByteString(
-            Crypto.digest(
-                Algorithm.SHA256,
-                if (valid) payload.asBstr.toByteArray() else byteArrayOf()
-            )
+        val digest = Crypto.digest(
+            Algorithm.SHA256,
+            if (valid) payload.asBstr else ByteString()
         )
         return buildCborMap {
             put("payload", payload)

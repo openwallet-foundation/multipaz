@@ -53,7 +53,7 @@ import org.multipaz.document.DocumentStore
 import org.multipaz.testapp.TestAppConfiguration
 import org.multipaz.testapp.TestAppPlatform
 import org.multipaz.testapp.rememberInhibitNfcObserveMode
-import org.multipaz.util.fromHexByteString
+import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 
 private data class KnownReader(
@@ -421,7 +421,7 @@ private fun EditReaderIdentifiersDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(enabled = !isAdded) {
-                                    currentIdentifiers.add(known.akiHex.fromHexByteString())
+                                    currentIdentifiers.add(known.akiHex.fromHex())
                                 }
                                 .padding(vertical = 6.dp, horizontal = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -492,7 +492,7 @@ private fun EditReaderIdentifiersDialog(
                                 return@Button
                             }
                             try {
-                                val bs = trimmed.fromHexByteString()
+                                val bs = trimmed.fromHex()
                                 if (currentIdentifiers.any { it == bs }) {
                                     customAkiError = "Already added"
                                 } else {

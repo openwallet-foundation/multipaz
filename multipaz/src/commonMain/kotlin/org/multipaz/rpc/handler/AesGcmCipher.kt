@@ -3,8 +3,6 @@ package org.multipaz.rpc.handler
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.SecretKey
-import kotlinx.io.bytestring.ByteStringBuilder
-import kotlin.random.Random
 
 /** SimpleCipher implementation for AES/GCM with 128/192/256 bit keys. */
 class AesGcmCipher(
@@ -20,11 +18,9 @@ class AesGcmCipher(
     }
 
     override suspend fun encrypt(plaintext: ByteArray): ByteArray {
-        val ciphertext = ByteStringBuilder()
         val iv = Crypto.secureRandom.nextBytes(12)
-        ciphertext.append(iv)
-        ciphertext.append(Crypto.encrypt(alg, secretKey, iv, plaintext))
-        return ciphertext.toByteString().toByteArray()
+        val encrypted = Crypto.encryptBytes(alg, secretKey, iv, plaintext)
+        return iv + encrypted
     }
 
     override suspend fun decrypt(ciphertext: ByteArray): ByteArray {
@@ -35,7 +31,7 @@ class AesGcmCipher(
         val iv = ByteArray(12)
         ciphertext.copyInto(iv, endIndex = iv.size)
         try {
-            return Crypto.decrypt(
+            return Crypto.decryptBytes(
                 alg, secretKey, iv,
                 ciphertext.sliceArray(iv.size..ciphertext.lastIndex)
             )

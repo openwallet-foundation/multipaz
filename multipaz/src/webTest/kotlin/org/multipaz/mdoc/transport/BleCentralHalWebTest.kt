@@ -374,7 +374,7 @@ class BleCentralHalWebTest {
         val harness = jsCreateMockWebBleHarness(normalizedUuid.toJsString())
 
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
-        val peripheralAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
+        val peripheralAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex().toByteArray())
         val deItem = buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {
             addConnectionMethod(
                 MdocConnectionMethod.Ble.GattPeripheral(
@@ -384,9 +384,9 @@ class BleCentralHalWebTest {
             )
             addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = otherUuid))
         }.toDataItem(MdocEngagementType.DEVICE_QR)
-        val qrUri = "mdoc:${Cbor.encode(deItem).toByteArray().toBase64Url()}"
+        val qrUri = "mdoc:${Cbor.encode(deItem).toBase64Url()}"
 
-        val rawDeBytes = ByteString(qrUri.removePrefix("mdoc:").fromBase64Url())
+        val rawDeBytes = qrUri.removePrefix("mdoc:").fromBase64Url()
         val parsedDe = DeviceEngagement.fromDataItem(
             dataItem = Cbor.decode(rawDeBytes),
             engagementType = MdocEngagementType.DEVICE_QR,

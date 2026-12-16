@@ -189,7 +189,7 @@ class DeviceRetrievalHelperTest {
             .setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
             .build()
         val mso = msoGenerator.generate()
-        val taggedEncodedMso = encode(Tagged(24, Bstr(mso)))
+        val taggedEncodedMso = encode(Tagged(24, Bstr(ByteString(mso))))
 
         // IssuerAuth is a COSE_Sign1 where payload is MobileSecurityObjectBytes
         //
@@ -212,7 +212,7 @@ class DeviceRetrievalHelperTest {
                 protectedHeaders,
                 unprotectedHeaders
             ).toDataItem()
-        )
+        ).toByteArray()
         val issuerProvidedAuthenticationData = StaticAuthDataGenerator(
             stripIssuerNameSpaces(issuerNameSpaces, null),
             encodedIssuerAuth
@@ -270,12 +270,12 @@ class DeviceRetrievalHelperTest {
             encode(eReaderKey.publicKey.toCoseKey(java.util.Map.of()).toDataItem())
         val encodedSessionTranscript = encode(
             CborArray.builder()
-                .addTaggedEncodedCbor(encodedDeviceEngagement)
+                .addTaggedEncodedCbor(ByteString(encodedDeviceEngagement))
                 .addTaggedEncodedCbor(encodedEReaderKeyPub)
                 .add(Simple.NULL)
                 .end()
                 .build()
-        )
+        ).toByteArray()
         val seReader = SessionEncryption(
             MdocRole.MDOC_READER,
             eReaderKey,
@@ -491,12 +491,12 @@ class DeviceRetrievalHelperTest {
             encode(eReaderKey.publicKey.toCoseKey(java.util.Map.of()).toDataItem())
         val encodedSessionTranscript = encode(
             CborArray.builder()
-                .addTaggedEncodedCbor(encodedDeviceEngagement)
+                .addTaggedEncodedCbor(ByteString(encodedDeviceEngagement))
                 .addTaggedEncodedCbor(encodedEReaderKeyPub)
                 .add(Simple.NULL)
                 .end()
                 .build()
-        )
+        ).toByteArray()
         val seReader = SessionEncryption(
             MdocRole.MDOC_READER,
             eReaderKey,

@@ -311,7 +311,7 @@ val MpzPassDecoderComponent = FC {
                             }
                             else -> null
                         }
-                        compressedBytes?.toByteArray()?.inflate()?.let { Cbor.decode(ByteString(it)) }
+                        compressedBytes?.inflate()?.let { Cbor.decode(it) }
                     } else {
                         null
                     }
@@ -537,7 +537,7 @@ val MpzPassDecoderComponent = FC {
                                     gap = 6.px
                                 }
                                 img {
-                                    src = "data:image/png;base64,${art.toByteArray().toBase64()}"
+                                    src = "data:image/png;base64,${art.toBase64()}"
                                     alt = "Pass Card Art"
                                     css {
                                         width = 160.px
@@ -1009,8 +1009,9 @@ val MpzPassDecoderComponent = FC {
                                         reader.asDynamic().onload = {
                                             val arrayBuffer = reader.result.unsafeCast<js.buffer.ArrayBuffer>()
                                             val bytes = Int8Array(arrayBuffer).toByteArray()
-                                            rawInput = bytes.toHex()
-                                            decodeMpzPassBytes(bytes, bytes.toHex())
+                                            val hex = ByteString(bytes).toHex()
+                                            rawInput = hex
+                                            decodeMpzPassBytes(bytes, hex)
                                         }
                                         reader.readAsArrayBuffer(file)
                                     }

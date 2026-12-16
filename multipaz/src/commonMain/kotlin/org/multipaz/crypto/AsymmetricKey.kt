@@ -1,5 +1,6 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -102,7 +103,7 @@ sealed class AsymmetricKey : AutoCloseable {
         KeyInvalidatedException::class,
         CancellationException::class
     )
-    abstract suspend fun sign(message: ByteArray): Signature
+    abstract suspend fun sign(message: ByteString): Signature
 
     /**
      * Convenience method to sign [message] when this is an EC key.
@@ -121,7 +122,7 @@ sealed class AsymmetricKey : AutoCloseable {
         KeyInvalidatedException::class,
         CancellationException::class
     )
-    suspend fun signEc(message: ByteArray): EcSignature =
+    suspend fun signEc(message: ByteString): EcSignature =
         sign(message) as? EcSignature ?: throw IllegalStateException("Not an EC signature")
 
     /**
@@ -141,7 +142,7 @@ sealed class AsymmetricKey : AutoCloseable {
         KeyInvalidatedException::class,
         CancellationException::class
     )
-    suspend fun signRsa(message: ByteArray): RsaSignature =
+    suspend fun signRsa(message: ByteString): RsaSignature =
         sign(message) as? RsaSignature ?: throw IllegalStateException("Not an RSA signature")
 
     /**
@@ -161,7 +162,7 @@ sealed class AsymmetricKey : AutoCloseable {
         KeyInvalidatedException::class,
         CancellationException::class
     )
-    suspend fun signMlDsa(message: ByteArray): MlDsaSignature =
+    suspend fun signMlDsa(message: ByteString): MlDsaSignature =
         sign(message) as? MlDsaSignature ?: throw IllegalStateException("Not an ML-DSA signature")
 
     /**
@@ -181,7 +182,7 @@ sealed class AsymmetricKey : AutoCloseable {
         KeyInvalidatedException::class,
         CancellationException::class
     )
-    suspend fun signHybrid(message: ByteArray): HybridSignature =
+    suspend fun signHybrid(message: ByteString): HybridSignature =
         sign(message) as? HybridSignature ?: throw IllegalStateException("Not a hybrid signature")
 
     /**
@@ -255,7 +256,7 @@ sealed class AsymmetricKey : AutoCloseable {
         KeyInvalidatedException::class,
         CancellationException::class
     )
-    abstract suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString
+    abstract suspend fun kemDecapsulate(ciphertext: ByteString): SecureByteString
 
     /**
      * Implemented by [AsymmetricKey] where the private key is explicitly given.
@@ -383,7 +384,7 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun sign(message: ByteArray): Signature = sign(this, message)
+        override suspend fun sign(message: ByteString): Signature = sign(this, message)
         @Throws(
             UnsupportedOperationException::class,
             KeyLockedException::class,
@@ -398,7 +399,7 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+        override suspend fun kemDecapsulate(ciphertext: ByteString): SecureByteString =
             kemDecapsulate(this, ciphertext)
     }
 
@@ -422,7 +423,7 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun sign(message: ByteArray): Signature = sign(this, message)
+        override suspend fun sign(message: ByteString): Signature = sign(this, message)
         @Throws(
             UnsupportedOperationException::class,
             KeyLockedException::class,
@@ -437,7 +438,7 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+        override suspend fun kemDecapsulate(ciphertext: ByteString): SecureByteString =
             kemDecapsulate(this, ciphertext)
     }
 
@@ -460,7 +461,7 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun sign(message: ByteArray): Signature = sign(this, message)
+        override suspend fun sign(message: ByteString): Signature = sign(this, message)
         @Throws(
             UnsupportedOperationException::class,
             KeyLockedException::class,
@@ -475,7 +476,7 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+        override suspend fun kemDecapsulate(ciphertext: ByteString): SecureByteString =
             kemDecapsulate(this, ciphertext)
     }
 
@@ -496,7 +497,7 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun sign(message: ByteArray): Signature = sign(this, message)
+        override suspend fun sign(message: ByteString): Signature = sign(this, message)
         @Throws(
             UnsupportedOperationException::class,
             KeyLockedException::class,
@@ -511,7 +512,7 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+        override suspend fun kemDecapsulate(ciphertext: ByteString): SecureByteString =
             kemDecapsulate(this, ciphertext)
     }
 
@@ -531,7 +532,7 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun sign(message: ByteArray): Signature = sign(this, message)
+        override suspend fun sign(message: ByteString): Signature = sign(this, message)
         @Throws(
             UnsupportedOperationException::class,
             KeyLockedException::class,
@@ -546,7 +547,7 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+        override suspend fun kemDecapsulate(ciphertext: ByteString): SecureByteString =
             kemDecapsulate(this, ciphertext)
     }
 
@@ -567,7 +568,7 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun sign(message: ByteArray): Signature = sign(this, message)
+        override suspend fun sign(message: ByteString): Signature = sign(this, message)
         @Throws(
             UnsupportedOperationException::class,
             KeyLockedException::class,
@@ -582,17 +583,17 @@ sealed class AsymmetricKey : AutoCloseable {
             KeyInvalidatedException::class,
             CancellationException::class
         )
-        override suspend fun kemDecapsulate(ciphertext: ByteArray): SecureByteString =
+        override suspend fun kemDecapsulate(ciphertext: ByteString): SecureByteString =
             kemDecapsulate(this, ciphertext)
     }
 
     companion object Companion {
-        private suspend fun sign(explicit: Explicit, message: ByteArray): Signature =
+        private suspend fun sign(explicit: Explicit, message: ByteString): Signature =
             Crypto.sign(explicit.privateKey, explicit.algorithm, message)
 
         private suspend fun sign(
             secureAreaBased: SecureAreaBased,
-            message: ByteArray
+            message: ByteString
         ): Signature =
             secureAreaBased.secureArea.sign(
                 alias = secureAreaBased.alias,
@@ -622,7 +623,7 @@ sealed class AsymmetricKey : AutoCloseable {
                 unlockReason = secureAreaBased.unlockReason
             )
 
-        private suspend fun kemDecapsulate(explicit: Explicit, ciphertext: ByteArray): SecureByteString =
+        private suspend fun kemDecapsulate(explicit: Explicit, ciphertext: ByteString): SecureByteString =
             when (val priv = explicit.privateKey) {
                 is MlKemPrivateKey -> Crypto.kemDecapsulate(key = priv, ciphertext = ciphertext)
                 is HybridKemPrivateKey -> Crypto.kemDecapsulate(key = priv, ciphertext = ciphertext)
@@ -635,7 +636,7 @@ sealed class AsymmetricKey : AutoCloseable {
 
         private suspend fun kemDecapsulate(
             secureAreaBased: SecureAreaBased,
-            ciphertext: ByteArray
+            ciphertext: ByteString
         ): SecureByteString =
             secureAreaBased.secureArea.kemDecapsulate(
                 alias = secureAreaBased.alias,

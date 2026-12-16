@@ -26,7 +26,6 @@ import org.multipaz.prompt.Reason
 import org.multipaz.securearea.SecureEnclaveSecureArea.BiometryState
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -159,7 +158,7 @@ class SecureEnclaveSecureAreaTest {
 
         // Cryptographic operations must throw KeyInvalidatedException
         assertFailsWith<KeyInvalidatedException> {
-            secureArea.sign("signKey", "hello".encodeToByteArray())
+            secureArea.sign("signKey", "hello".encodeToByteString())
         }
         Crypto.createEcPrivateKey(EcCurve.P256).use { otherKey ->
             assertFailsWith<KeyInvalidatedException> {
@@ -204,7 +203,7 @@ class SecureEnclaveSecureAreaTest {
         currentBiometryState = BiometryState.Enrolled("domain-state-1".encodeToByteString())
         assertTrue(secureArea.getKeyInvalidated("keyCreatedWithoutBiometrics"))
         assertFailsWith<KeyInvalidatedException> {
-            secureArea.sign("keyCreatedWithoutBiometrics", "hello".encodeToByteArray())
+            secureArea.sign("keyCreatedWithoutBiometrics", "hello".encodeToByteString())
         }
     }
 
@@ -301,7 +300,7 @@ class SecureEnclaveSecureAreaTest {
         var nextId = 1
         var lastEcFlags: Long? = null
         var lastMlDsaFlags: Long? = null
-        var lastPqContext: ByteArray? = null
+        var lastPqContext: ByteString? = null
         var lastPqUnlockData: SecureEnclaveKeyUnlockData? = null
         var lastEcUnlockData: SecureEnclaveKeyUnlockData? = null
 
@@ -323,7 +322,7 @@ class SecureEnclaveSecureAreaTest {
 
         override suspend fun ecSign(
             keyBlob: ByteArray,
-            message: ByteArray,
+            message: ByteString,
             keyUnlockData: SecureEnclaveKeyUnlockData?
         ): EcSignature {
             lastEcUnlockData = keyUnlockData
@@ -364,9 +363,9 @@ class SecureEnclaveSecureAreaTest {
         override suspend fun mlDsaSign(
             algorithm: Algorithm,
             keyBlob: ByteArray,
-            message: ByteArray,
+            message: ByteString,
             keyUnlockData: SecureEnclaveKeyUnlockData?,
-            context: ByteArray
+            context: ByteString
         ): MlDsaSignature {
             lastPqUnlockData = keyUnlockData
             lastPqContext = context
@@ -386,7 +385,7 @@ class SecureEnclaveSecureAreaTest {
         override suspend fun mlKemDecapsulate(
             algorithm: Algorithm,
             keyBlob: ByteArray,
-            ciphertext: ByteArray,
+            ciphertext: ByteString,
             keyUnlockData: SecureEnclaveKeyUnlockData?
         ): SecureByteString = throw UnsupportedOperationException()
 
@@ -493,7 +492,7 @@ class SecureEnclaveSecureAreaTest {
             }
         }
         val sig = withContext(countingProvider) {
-            reopened.sign("hybridKey", "hello hybrid".encodeToByteArray())
+            reopened.sign("hybridKey", "hello hybrid".encodeToByteString())
         }
         assertTrue(sig is HybridSignature)
         assertEquals(1, unlockCalls)
@@ -502,8 +501,8 @@ class SecureEnclaveSecureAreaTest {
             backend.lastPqUnlockData?.authenticationContext,
             backend.lastEcUnlockData?.authenticationContext
         )
-        assertContentEquals(
-            "COMPSIG-MLDSA65-ECDSA-P256-SHA512".encodeToByteArray(),
+        assertEquals(
+            "COMPSIG-MLDSA65-ECDSA-P256-SHA512".encodeToByteString(),
             backend.lastPqContext
         )
 
@@ -514,7 +513,7 @@ class SecureEnclaveSecureAreaTest {
             add(preloaded)
         }
         val preloadedSig = withContext(preloadedProvider) {
-            reopened.sign("hybridKey", "preloaded payload".encodeToByteArray())
+            reopened.sign("hybridKey", "preloaded payload".encodeToByteString())
         }
         assertTrue(preloadedSig is HybridSignature)
         assertSame<KeyUnlockData?>(preloaded[0], backend.lastPqUnlockData)
@@ -525,7 +524,7 @@ class SecureEnclaveSecureAreaTest {
         assertTrue(reopened.getKeyInvalidated("hybridKey"))
         assertFailsWith<KeyInvalidatedException> {
             withContext(countingProvider) {
-                reopened.sign("hybridKey", "should fail".encodeToByteArray())
+                reopened.sign("hybridKey", "should fail".encodeToByteString())
             }
         }
     }
@@ -551,7 +550,7 @@ class SecureEnclaveSecureAreaTest {
                     .build()
             )
             val publicKey = keyInfo.publicKey as HybridPublicKey
-            val message = "SecureEnclave ML-DSA-65-ES256 roundtrip".encodeToByteArray()
+            val message = "SecureEnclave ML-DSA-65-ES256 roundtrip".encodeToByteString()
             val sig = secureArea.sign("realHybridKey", message) as HybridSignature
             Crypto.checkSignature(publicKey, message, Algorithm.ML_DSA_65_ES256, sig)
 

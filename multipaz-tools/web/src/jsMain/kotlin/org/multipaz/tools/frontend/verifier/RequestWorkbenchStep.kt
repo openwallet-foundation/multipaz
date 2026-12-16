@@ -9,6 +9,7 @@ import js.typedarrays.Int8Array
 import js.typedarrays.toByteArray
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -645,7 +646,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                                     val isPrintableAscii = txt.isNotBlank() && txt.all {
                                                         it in '\u0020'..'\u007E' || it == '\n' || it == '\r' || it == '\t'
                                                     }
-                                                    val raw = if (isPrintableAscii) txt else bytes.toHex()
+                                                    val raw = if (isPrintableAscii) txt else ByteString(bytes).toHex()
                                                     props.onImportDeviceRequest?.invoke(raw)
                                                     importText = ""
                                                     importError = ""
@@ -2004,7 +2005,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                                 mainScope.launch {
                                                     val targetCurve = encryptionCurveFromName(docReq.encryption.ephemeralCurve)
                                                     val key = Crypto.createEcPrivateKey(targetCurve)
-                                                    val defaultNonce = Crypto.secureRandom.nextBytes(16).toHex()
+                                                    val defaultNonce = ByteString(Crypto.secureRandom.nextBytes(16)).toHex()
                                                     updateDoc(docIdx) { d ->
                                                         d.copy(
                                                             encryption = d.encryption.copy(
@@ -2260,7 +2261,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                         button {
                                             css { padding = Padding(4.px, 8.px); borderRadius = 6.px; border = None.none; background = Color(VerifierColors.SLATE_700); color = Color(VerifierColors.SLATE_100); fontSize = 11.px; cursor = Cursor.pointer }
                                             onClick = {
-                                                val nonce = Crypto.secureRandom.nextBytes(16).toHex()
+                                                val nonce = ByteString(Crypto.secureRandom.nextBytes(16)).toHex()
                                                 updateDoc(docIdx) { d -> d.copy(encryption = d.encryption.copy(nonceHex = nonce)) }
                                             }
                                             +"🎲 Nonce"
@@ -2407,7 +2408,7 @@ val RequestWorkbenchStep: FC<RequestWorkbenchStepProps> = FC { props ->
                                                 val amt = (payAmounts[docReq.id] ?: "42.50").toDoubleOrNull() ?: 42.50
                                                 val curr = (payCurrencies[docReq.id] ?: "USD").uppercase().take(3).ifEmpty { "USD" }
                                                 val payee = (payPayees[docReq.id] ?: "Multipaz Coffee").ifBlank { "Merchant" }
-                                                val txIdStr = "tx-${Crypto.secureRandom.nextBytes(4).toHex()}"
+                                                val txIdStr = "tx-${ByteString(Crypto.secureRandom.nextBytes(4)).toHex()}"
                                                 val item = buildPaymentTransactionCbor(
                                                     transactionId = txIdStr,
                                                     currency = curr,

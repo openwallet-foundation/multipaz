@@ -38,8 +38,6 @@ import org.multipaz.mdoc.zkp.ZkDocument
 import org.multipaz.presentment.TransactionData
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.sdjwt.SdJwt
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.verification.DelegationPolicy
 import kotlin.time.Clock
@@ -144,24 +142,18 @@ data class EncryptedDocuments internal constructor(
             )
         )
         val cipherSuite = hpkeCipherSuiteForCurve(encryptionParameters.recipientPublicKey.curve)
-        val plaintext = encSessionTranscriptBytes.withUnsafeByteArray { infoArr ->
-            enc.withUnsafeByteArray { encArr ->
-                Hpke.getDecrypter(
-                    cipherSuite = cipherSuite,
-                    receiverPrivateKey = recipientPrivateKey,
-                    encapsulatedKey = encArr,
-                    info = infoArr
-                )
-            }
-        }.use { decrypter ->
-            ciphertext.withUnsafeByteArray { ctArr ->
-                decrypter.decrypt(
-                    ciphertext = ctArr,
-                    aad = byteArrayOf()
-                )
-            }
+        val plaintext = Hpke.getDecrypter(
+            cipherSuite = cipherSuite,
+            receiverPrivateKey = recipientPrivateKey,
+            encapsulatedKey = enc,
+            info = encSessionTranscriptBytes
+        ).use { decrypter ->
+            decrypter.decrypt(
+                ciphertext = ciphertext,
+                aad = ByteString()
+            )
         }
-        val encDocsPt = EncryptedDocumentsPlaintext.fromDataItem(Cbor.decode(plaintext.wrapAsByteStringUnsafe()))
+        val encDocsPt = EncryptedDocumentsPlaintext.fromDataItem(Cbor.decode(plaintext))
 
         if (requireDocRequestIds) {
             encDocsPt.documents.forEachIndexed { index, doc ->
@@ -630,24 +622,20 @@ data class EncryptedDocuments internal constructor(
             )
 
             val cipherSuite = hpkeCipherSuiteForCurve(encryptionParameters.recipientPublicKey.curve)
-            val (encapsulatedKey, ciphertext) = encSessionTranscriptBytes.withUnsafeByteArray { infoArr ->
-                Hpke.getEncrypter(
-                    cipherSuite = cipherSuite,
-                    receiverPublicKey = encryptionParameters.recipientPublicKey,
-                    info = infoArr,
-                )
-            }.use { encrypter ->
+            val (encapsulatedKey, ciphertext) = Hpke.getEncrypter(
+                cipherSuite = cipherSuite,
+                receiverPublicKey = encryptionParameters.recipientPublicKey,
+                info = encSessionTranscriptBytes,
+            ).use { encrypter ->
                 val encodedPt = Cbor.encode(encryptedDocumentsPlaintext.toDataItem())
-                encrypter.encapsulatedKey to encodedPt.withUnsafeByteArray { ptArr ->
-                    encrypter.encrypt(
-                        plaintext = ptArr,
-                        aad = byteArrayOf()
-                    )
-                }
+                encrypter.encapsulatedKey to encrypter.encrypt(
+                    plaintext = encodedPt,
+                    aad = ByteString()
+                )
             }
             return EncryptedDocuments(
                 enc = encapsulatedKey,
-                ciphertext = ByteString(ciphertext),
+                ciphertext = ciphertext,
                 docRequestIds = docRequestIds
             ).also {
                 it.requireInnerDocRequestIds = requireInnerDocRequestIds
@@ -698,12 +686,10 @@ data class EncryptedDocuments internal constructor(
                     taggedItem = Bstr(Cbor.encode(originalSessionTranscript))
                 )
             )
-            val originalSessionTranscriptHash = originalSessionTranscriptBytes.withUnsafeByteArray {
-                Crypto.digest(
-                    algorithm = Algorithm.SHA256,
-                    message = it
-                )
-            }
+            val originalSessionTranscriptHash = Crypto.digest(
+                algorithm = Algorithm.SHA256,
+                message = originalSessionTranscriptBytes
+            )
             val encryptionParametersBytes = Tagged(
                 tagNumber = Tagged.ENCODED_CBOR,
                 taggedItem = Bstr(Cbor.encode(encryptionParameters.dataItem))
@@ -714,7 +700,7 @@ data class EncryptedDocuments internal constructor(
                 add(
                     buildCborArray {
                         add("encryptedDocuments")
-                        add(originalSessionTranscriptHash.wrapAsByteStringUnsafe())
+                        add(originalSessionTranscriptHash)
                         add(encryptionParametersBytes)
                     }
                 )

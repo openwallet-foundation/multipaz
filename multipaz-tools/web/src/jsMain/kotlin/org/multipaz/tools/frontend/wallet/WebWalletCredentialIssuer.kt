@@ -95,7 +95,7 @@ object WebWalletCredentialIssuer {
     /**
      * Returns the default sample JPEG portrait bytes bundled in `multipaz-doctypes`.
      */
-    fun defaultPortraitBytes(): ByteArray = SampleData.PORTRAIT_BASE64URL.fromBase64Url()
+    fun defaultPortraitBytes(): ByteArray = SampleData.PORTRAIT_BASE64URL.fromBase64Url().toByteArray()
 
     /**
      * Returns the top-level JSON claim name used for a holder portrait image, if any.
@@ -452,7 +452,7 @@ object WebWalletCredentialIssuer {
                 put(k, v)
             }
             if (jsonPortraitClaim != null && portraitBytes != null) {
-                put(jsonPortraitClaim, JsonPrimitive(portraitBytes.toBase64Url()))
+                put(jsonPortraitClaim, JsonPrimitive(ByteString(portraitBytes).toBase64Url()))
             }
         }
 
@@ -560,7 +560,7 @@ object WebWalletCredentialIssuer {
                         val encodedIssuerAuth = Cbor.encode(
                             Cose.coseSign1Sign(
                                 dsKey,
-                                taggedEncodedMso.toByteArray(),
+                                taggedEncodedMso,
                                 true,
                                 protectedHeaders,
                                 unprotectedHeaders,
@@ -602,7 +602,7 @@ object WebWalletCredentialIssuer {
                         val encodedIssuerAuth = Cbor.encode(
                             Cose.coseSign1Sign(
                                 dsKey,
-                                taggedEncodedMso.toByteArray(),
+                                taggedEncodedMso,
                                 true,
                                 protectedHeaders,
                                 unprotectedHeaders,

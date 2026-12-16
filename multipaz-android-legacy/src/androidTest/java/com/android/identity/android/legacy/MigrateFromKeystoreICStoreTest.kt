@@ -33,6 +33,7 @@ import org.multipaz.crypto.EcSignature
 import org.multipaz.crypto.toEcPublicKey
 import org.multipaz.storage.android.AndroidStorage
 import kotlinx.coroutines.runBlocking
+import kotlinx.io.bytestring.ByteString
 import org.junit.Assert
 import org.junit.Test
 import java.nio.charset.StandardCharsets
@@ -161,7 +162,7 @@ class MigrateFromKeystoreICStoreTest {
         val dataToSign = byteArrayOf(1, 2, 3)
         val ecSignature = aksSecureArea.sign(
             credentialKeyAlias,
-            dataToSign
+            ByteString(dataToSign)
         ) as EcSignature
         val ecCredentialKeyPublic = credentialKeyPublic.toEcPublicKey(EcCurve.P256)
         checkSignature(

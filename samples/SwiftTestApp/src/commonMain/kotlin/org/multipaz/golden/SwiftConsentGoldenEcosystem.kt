@@ -4,6 +4,7 @@ package org.multipaz.golden
 
 import kotlinx.datetime.LocalDate
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -547,18 +548,18 @@ class SwiftConsentGoldenEcosystem private constructor(
                 put("recipientPublicKey", responseEncryptionKey.toCoseKey().toDataItem())
             }
         }
-        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toByteArray().toBase64Url()
+        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
         val dcapiInfo = buildCborArray {
             add(base64EncryptionInfo)
             add(origin)
         }
-        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo).toByteArray())
+        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
             addCborArray {
                 add("dcapi")
-                add(ByteString(dcapiInfoDigest))
+                add(dcapiInfoDigest)
             }
         }
         val encodedDeviceRequest = readResourceBytes("/requests/annex_c_device_request.cbor")
@@ -1427,7 +1428,7 @@ class SwiftConsentGoldenEcosystem private constructor(
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     dsKey,
-                    taggedEncodedMso.toByteArray(),
+                    taggedEncodedMso,
                     true,
                     protectedHeaders,
                     unprotectedHeaders

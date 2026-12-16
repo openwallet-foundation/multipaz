@@ -14,8 +14,6 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.device.AssertionRpcAuth
 import org.multipaz.device.toCbor
-import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Clock
 
 /**
@@ -36,9 +34,7 @@ class RpcAuthIssuerSignature(
             clientId = clientId,
             nonce = sessionContext.nonce,
             timestamp = Clock.System.now(),
-            payloadHash = payload.value.withUnsafeByteArray {
-                Crypto.digest(Algorithm.SHA256, it)
-            }.wrapAsByteStringUnsafe()
+            payloadHash = Crypto.digest(Algorithm.SHA256, payload.value)
         )
         val protectedHeaders: Map<CoseLabel, DataItem> = if (signingKey is AsymmetricKey.X509Certified) {
             val certificates = signingKey.certChain.certificates
@@ -59,15 +55,13 @@ class RpcAuthIssuerSignature(
         } else {
             mapOf()
         }
-        val sign1 = assertion.toCbor().withUnsafeByteArray { msg ->
-            Cose.coseSign1Sign(
-                signingKey = signingKey,
-                message = msg,
-                includeMessageInPayload = true,
-                protectedHeaders = protectedHeaders,
-                unprotectedHeaders = mapOf()
-            )
-        }
+        val sign1 = Cose.coseSign1Sign(
+            signingKey = signingKey,
+            message = assertion.toCbor(),
+            includeMessageInPayload = true,
+            protectedHeaders = protectedHeaders,
+            unprotectedHeaders = mapOf()
+        )
         return buildCborMap {
             put("payload", payload)
             put("sign1", sign1.toDataItem())

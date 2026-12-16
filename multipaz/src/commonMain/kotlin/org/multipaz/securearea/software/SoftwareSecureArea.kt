@@ -44,6 +44,7 @@ import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.annotation.CborSerializable
 import org.multipaz.crypto.Hkdf
@@ -156,7 +157,7 @@ class SoftwareSecureArea private constructor(
                 val cleartextPrivateKey = Cbor.encode(privateKey.toCoseKey().toDataItem()).toByteArray()
                 val iv = random.nextBytes(12)
                 val encryptedPrivateKey = try {
-                    Crypto.encrypt(
+                    Crypto.encryptBytes(
                         Algorithm.A256GCM,
                         secretKey,
                         iv,
@@ -206,14 +207,14 @@ class SoftwareSecureArea private constructor(
         encodedPublicKey: ByteString,
         passphrase: String
     ): SecretKey {
-        val info = "ICPrivateKeyEncryption1".encodeToByteArray()
+        val info = "ICPrivateKeyEncryption1".encodeToByteString()
         val ikm = passphrase.encodeToByteArray()
         return try {
-            encodedPublicKey.withUnsafeByteArray { salt ->
+            SecretKey(ikm).use { ikmKey ->
                 Hkdf.deriveKey(
                     Algorithm.HMAC_SHA256,
-                    SecretKey(ikm),
-                    salt,
+                    ikmKey,
+                    encodedPublicKey,
                     info,
                     32
                 )
@@ -262,7 +263,7 @@ class SoftwareSecureArea private constructor(
             val iv = keyMetadata.encryptedPrivateKeyIv!!.toByteArray()
             val secretKey = derivePrivateKeyEncryptionKey(encodedPublicKey, passphrase)
             val encodedPrivateKey = try {
-                Crypto.decrypt(Algorithm.A256GCM, secretKey, iv, encryptedPrivateKey)
+                Crypto.decryptBytes(Algorithm.A256GCM, secretKey, iv, encryptedPrivateKey)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 throw KeyLockedException("Error decrypting private key - wrong passphrase?", e)
@@ -325,7 +326,7 @@ class SoftwareSecureArea private constructor(
 
     override suspend fun sign(
         alias: String,
-        dataToSign: ByteArray,
+        dataToSign: ByteString,
         unlockReason: Reason
     ): Signature {
         return interactionHelper(
@@ -337,7 +338,7 @@ class SoftwareSecureArea private constructor(
 
     private suspend fun signNonInteractive(
         alias: String,
-        dataToSign: ByteArray,
+        dataToSign: ByteString,
         keyUnlockData: KeyUnlockData?
     ): Signature {
         val keyData = loadKey(alias, keyUnlockData)
@@ -382,7 +383,7 @@ class SoftwareSecureArea private constructor(
 
     override suspend fun kemDecapsulate(
         alias: String,
-        ciphertext: ByteArray,
+        ciphertext: ByteString,
         unlockReason: Reason
     ): SecureByteString {
         return interactionHelper(
@@ -394,7 +395,7 @@ class SoftwareSecureArea private constructor(
 
     private suspend fun kemDecapsulateNonInteractive(
         alias: String,
-        ciphertext: ByteArray,
+        ciphertext: ByteString,
         keyUnlockData: KeyUnlockData?
     ): SecureByteString {
         val keyData = loadKey(alias, keyUnlockData)

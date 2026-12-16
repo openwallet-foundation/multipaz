@@ -862,7 +862,7 @@ class MpzPassTest {
         // Sign with x5chain in unprotected header instead of protected header
         val coseWithUnprotected = Cose.coseSign1Sign(
             signingKey = AsymmetricKey.anonymous(issuerPrivateKey),
-            message = compressedBytes.toByteArray(),
+            message = compressedBytes,
             includeMessageInPayload = true,
             protectedHeaders = mapOf(
                 CoseNumberLabel(Cose.COSE_LABEL_ALG) to
@@ -916,7 +916,7 @@ class MpzPassTest {
         assertTrue(decodedShareablePass.shareable)
 
         // Verify the CBOR encoding actually has "shareable": true
-        val decompressedBytes = ByteString(shareableDataItem.asArray[1].asBstr.toByteArray().inflate())
+        val decompressedBytes = shareableDataItem.asArray[1].asBstr.inflate()
         val decodedMap = Cbor.decode(decompressedBytes)
         assertEquals(true, decodedMap["shareable"].asBoolean)
 
@@ -927,7 +927,7 @@ class MpzPassTest {
         assertFalse(decodedNonShareablePass.shareable)
 
         // Verify "shareable" key is omitted when false
-        val nonShareableBytes = ByteString(nonShareableDataItem.asArray[1].asBstr.toByteArray().inflate())
+        val nonShareableBytes = nonShareableDataItem.asArray[1].asBstr.inflate()
         val nonShareableMap = Cbor.decode(nonShareableBytes)
         assertNull(nonShareableMap.getOrNull("shareable"))
     }
@@ -1080,7 +1080,7 @@ class MpzPassTest {
         assertNull(decoded.getSdJwtVcClaimMetadata(buildJsonArray { add("unknown_claim") }))
 
         // Verify metadata fields are on CredentialData and defaults (sensitivity=PII, minClaimsToGroup=2) are omitted
-        val decompressedBytes = ByteString(encoded.asArray[1].asBstr.toByteArray().inflate())
+        val decompressedBytes = encoded.asArray[1].asBstr.inflate()
         val credentialDataMap = Cbor.decode(decompressedBytes)
         val groupsMap = credentialDataMap["claimGroupsMetadata"]
         assertNull(groupsMap["name"].getOrNull("sensitivity"))
@@ -1438,7 +1438,7 @@ class MpzPassTest {
 
         val pass = mdocCred.exportToMpzPass()
         val encoded = Cbor.decode(Cbor.encode(pass.toDataItem()))
-        val decompressedSize = encoded.asArray[1].asBstr.toByteArray().inflate().size
+        val decompressedSize = encoded.asArray[1].asBstr.inflate().size
 
         assertEquals(pass, MpzPass.fromDataItem(encoded, maxDecompressedSize = decompressedSize))
         assertFailsWith<IllegalArgumentException> {
@@ -1687,7 +1687,7 @@ class MpzPassTest {
         val origCose = CoseSign1.fromDataItem(signedDataItem[1].asTagged)
         val critCose = Cose.coseSign1Sign(
             signingKey = AsymmetricKey.anonymous(leafKey1),
-            message = origCose.payload!!.toByteArray(),
+            message = origCose.payload!!,
             includeMessageInPayload = true,
             protectedHeaders = origCose.protectedHeaders + mapOf(
                 CoseNumberLabel(Cose.COSE_LABEL_CRIT) to buildCborArray { add(-65537L) },

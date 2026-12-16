@@ -25,8 +25,11 @@ import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlin.time.Clock
 import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.secureZero
 import org.multipaz.prompt.Reason
 
 import org.multipaz.securearea.software.SoftwareUserAuthType
@@ -170,15 +173,15 @@ private suspend fun swTestUnguarded(
             val t0 = Clock.System.now()
             val signature = softwareSecureArea.sign(
                 "testKey",
-                "data".encodeToByteArray(),
+                "data".encodeToByteString(),
                 unlockReason,
             )
             val t1 = Clock.System.now()
             val sigInfo = when (signature) {
-                is EcSignature -> "r=${signature.r.toByteArray().toHex()} s=${signature.s.toByteArray().toHex()}"
-                is RsaSignature -> "sig=${signature.signature.toByteArray().toHex()}"
-                is MlDsaSignature -> "sig=${signature.signature.toByteArray().toHex()}"
-                is HybridSignature -> "sig=${signature.signature.toByteArray().toHex()}"
+                is EcSignature -> "r=${signature.r.toHex()} s=${signature.s.toHex()}"
+                is RsaSignature -> "sig=${signature.signature.toHex()}"
+                is MlDsaSignature -> "sig=${signature.signature.toHex()}"
+                is HybridSignature -> "sig=${signature.signature.toHex()}"
             }
             Logger.d(
                 TAG,
@@ -196,17 +199,24 @@ private suspend fun swTestUnguarded(
             val t0 = Clock.System.now()
             val sharedSecret = softwareSecureArea.kemDecapsulate(
                 "testKey",
-                kemResult.ciphertext.toByteArray(),
+                kemResult.ciphertext,
                 unlockReason,
             )
             val t1 = Clock.System.now()
             sharedSecret.use {
-                Logger.dHex(
-                    TAG,
-                    "Decapsulated shared secret",
-                    it.encoded
-                )
-                if (kemResult.sharedSecret.encoded.contentEquals(it.encoded)) {
+                if (Logger.isDebugEnabled) {
+                    val encoded = it.encoded
+                    try {
+                        Logger.dHex(
+                            TAG,
+                            "Decapsulated shared secret",
+                            ByteString(encoded)
+                        )
+                    } finally {
+                        encoded.secureZero()
+                    }
+                }
+                if (kemResult.sharedSecret == it) {
                     showToast("KEM in (${t1 - t0})")
                 } else {
                     showToast("KEM failed: secret mismatch")
@@ -229,11 +239,18 @@ private suspend fun swTestUnguarded(
                 )
                 val t1 = Clock.System.now()
                 Zab.use {
-                    Logger.dHex(
-                        TAG,
-                        "Calculated ECDH",
-                        it.encoded
-                    )
+                    if (Logger.isDebugEnabled) {
+                        val encoded = it.encoded
+                        try {
+                            Logger.dHex(
+                                TAG,
+                                "Calculated ECDH",
+                                ByteString(encoded)
+                            )
+                        } finally {
+                            encoded.secureZero()
+                        }
+                    }
                 }
                 showToast("ECDH in (${t1 - t0})")
             } catch (e: KeyLockedException) {
