@@ -5,15 +5,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Encoding
-import org.multipaz.asn1.ASN1Integer
-import org.multipaz.asn1.ASN1ObjectIdentifier
-import org.multipaz.asn1.ASN1OctetString
-import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.ASN1TagClass
-import org.multipaz.asn1.ASN1TaggedObject
+import org.multipaz.asn1.DerElement
 import org.multipaz.asn1.OID
+import org.multipaz.asn1.SensitiveDer
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.annotation.CborSerializationImplemented
 import org.multipaz.cbor.toDataItem
@@ -24,7 +20,7 @@ import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64UrlBytes
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toBase64UrlBytes
-import org.multipaz.util.wrapAsByteStringUnsafe
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -42,11 +38,14 @@ class MlDsaPrivateKey(
     override val publicKey: MlDsaPublicKey
 ) : PrivateKey() {
 
-    constructor(
-        algorithm: Algorithm,
-        encoded: ByteString,
-        publicKey: MlDsaPublicKey
-    ) : this(algorithm, encoded.toByteArray(), publicKey)
+    init {
+        require(algorithm in listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87)) {
+            "Algorithm $algorithm is not an ML-DSA algorithm"
+        }
+        require(publicKey.algorithm == algorithm) {
+            "Public key algorithm ${publicKey.algorithm} does not match private key algorithm $algorithm"
+        }
+    }
 
     private val _encoded: ByteArray = encoded.copyOf()
 
@@ -57,15 +56,22 @@ class MlDsaPrivateKey(
         _encoded.secureZero()
     }
 
-    val encoded: ByteString
+    /**
+     * Returns a defensive copy of the encoded private key bytes.
+     *
+     * Callers should zero the returned array using [ByteArray.secureZero] once finished with it.
+     *
+     * @throws IllegalStateException if this key has already been destroyed.
+     */
+    val encoded: ByteArray
         get() {
             checkNotDestroyed()
-            return ByteString(_encoded)
+            return _encoded.copyOf()
         }
 
     override fun duplicate(): MlDsaPrivateKey {
         checkNotDestroyed()
-        return MlDsaPrivateKey(algorithm, encoded, publicKey)
+        return MlDsaPrivateKey(algorithm, _encoded, publicKey)
     }
 
     internal val encodedKeyMaterial: ByteArray
@@ -73,15 +79,6 @@ class MlDsaPrivateKey(
             checkNotDestroyed()
             return _encoded
         }
-
-    init {
-        require(algorithm in listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87)) {
-            "Algorithm $algorithm is not an ML-DSA algorithm"
-        }
-        require(publicKey.algorithm == algorithm) {
-            "Public key algorithm ${publicKey.algorithm} does not match private key algorithm $algorithm"
-        }
-    }
 
     override fun close() {
         if (!_isDestroyed) {
@@ -132,37 +129,45 @@ class MlDsaPrivateKey(
             Algorithm.ML_DSA_87 -> OID.ML_DSA_87.oid
             else -> throw IllegalArgumentException()
         }
-        val privateKeyBytes = if (_encoded.size == 32) {
-            ASN1.encode(
-                ASN1TaggedObject(
-                    cls = ASN1TagClass.CONTEXT_SPECIFIC,
-                    enc = ASN1Encoding.PRIMITIVE,
-                    tag = 0,
-                    content = _encoded.wrapAsByteStringUnsafe()
-                )
+        val innerPrivDer = if (_encoded.size == 32) {
+            SensitiveDer.encodeTlv(
+                cls = ASN1TagClass.CONTEXT_SPECIFIC,
+                enc = ASN1Encoding.PRIMITIVE,
+                tag = 0,
+                content = _encoded
             )
         } else {
-            ASN1.encode(ASN1OctetString(_encoded.wrapAsByteStringUnsafe()))
+            SensitiveDer.encodeOctetString(_encoded)
         }
-        return ASN1.encode(
-            ASN1Sequence(
-                listOf(
-                    ASN1Integer(0),
-                    ASN1Sequence(listOf(ASN1ObjectIdentifier(oid))),
-                    ASN1OctetString(privateKeyBytes)
-                )
+        val privOctetDer = try {
+            SensitiveDer.encodeOctetString(innerPrivDer)
+        } finally {
+            innerPrivDer.secureZero()
+        }
+        return try {
+            SensitiveDer.encodeSequence(
+                SensitiveDer.encodeInteger(0L),
+                SensitiveDer.encodeSequence(SensitiveDer.encodeOid(oid)),
+                privOctetDer
             )
-        ).toByteArray()
+        } finally {
+            privOctetDer.secureZero()
+        }
     }
 
     @OptIn(ExperimentalEncodingApi::class)
     override fun toPem(): String {
         checkNotDestroyed()
-        val sb = StringBuilder()
-        sb.append("-----BEGIN PRIVATE KEY-----\n")
-        sb.append(Base64.Mime.encode(toPkcs8()))
-        sb.append("\n-----END PRIVATE KEY-----\n")
-        return sb.toString()
+        val pkcs8 = toPkcs8()
+        return try {
+            val sb = StringBuilder()
+            sb.append("-----BEGIN PRIVATE KEY-----\n")
+            sb.append(Base64.Mime.encode(pkcs8))
+            sb.append("\n-----END PRIVATE KEY-----\n")
+            sb.toString()
+        } finally {
+            pkcs8.secureZero()
+        }
     }
 
     /**
@@ -203,52 +208,71 @@ class MlDsaPrivateKey(
          * @param publicKey the public key if known, or null if to be reconstructed.
          */
         fun fromPkcs8(pkcs8Bytes: ByteArray, publicKey: MlDsaPublicKey? = null): MlDsaPrivateKey {
-            val seq = ASN1.decode(pkcs8Bytes.wrapAsByteStringUnsafe()) as ASN1Sequence
-            val algId = seq.elements[1] as ASN1Sequence
-            val oid = (algId.elements[0] as ASN1ObjectIdentifier).oid
+            val seq = SensitiveDer.decodeSequence(pkcs8Bytes)
+            require(seq.size >= 3) { "Invalid ML-DSA PKCS#8 SEQUENCE" }
+            val version = SensitiveDer.parseLong(seq[0])
+            require(version == 0L || version == 1L) { "Unsupported PKCS#8 version $version" }
+            val algId = SensitiveDer.requireSequence(seq[1])
+            require(algId.isNotEmpty()) { "Missing algorithm OID in PKCS#8" }
+            val oid = SensitiveDer.parseOid(algId[0])
             val algorithm = when (oid) {
                 OID.ML_DSA_44.oid -> Algorithm.ML_DSA_44
                 OID.ML_DSA_65.oid -> Algorithm.ML_DSA_65
                 OID.ML_DSA_87.oid -> Algorithm.ML_DSA_87
                 else -> throw IllegalArgumentException("Unsupported ML-DSA OID: $oid")
             }
-            val privKeyOctets = (seq.elements[2] as ASN1OctetString).value
-            val keyBytes = extractMlDsaPrivateKeyBytes(privKeyOctets)
+            val privOctet = SensitiveDer.requireOctetString(seq[2])
+            val (start, end) = extractMlDsaPrivateKeyRange(privOctet)
             val effectivePublicKey = publicKey
                 ?: throw IllegalArgumentException("publicKey is required to deserialize ML-DSA private key")
-            return MlDsaPrivateKey(algorithm, keyBytes, effectivePublicKey)
+            val keyBytes = pkcs8Bytes.copyOfRange(start, end)
+            return try {
+                MlDsaPrivateKey(algorithm, keyBytes, effectivePublicKey)
+            } finally {
+                keyBytes.secureZero()
+            }
         }
 
-        private fun extractMlDsaPrivateKeyBytes(privKeyField: ByteString): ByteString {
-            if (privKeyField.size == 32) {
-                return privKeyField
+        private fun extractMlDsaPrivateKeyRange(privOctet: DerElement): Pair<Int, Int> {
+            if (privOctet.contentLength == 32) {
+                return privOctet.contentOffset to privOctet.contentEnd
+            }
+            if (privOctet.contentLength == 0) {
+                return privOctet.contentOffset to privOctet.contentEnd
             }
             val decoded = try {
-                ASN1.decode(privKeyField)?.takeIf { ASN1.encode(it).size == privKeyField.size }
+                SensitiveDer.decodeWhole(privOctet.buffer, privOctet.contentOffset, privOctet.contentEnd)
             } catch (_: IllegalArgumentException) {
                 null
             }
-            return when (decoded) {
-                is ASN1TaggedObject -> {
+            return when {
+                decoded == null -> privOctet.contentOffset to privOctet.contentEnd
+                decoded.cls != ASN1TagClass.UNIVERSAL -> {
                     require(decoded.cls == ASN1TagClass.CONTEXT_SPECIFIC && decoded.tag == 0) {
                         "Unsupported ML-DSA private key tag: ${decoded.cls} ${decoded.tag}"
                     }
-                    val seed = if (decoded.enc == ASN1Encoding.PRIMITIVE) {
-                        decoded.content
+                    val (start, end) = if (decoded.enc == ASN1Encoding.PRIMITIVE) {
+                        decoded.contentOffset to decoded.contentEnd
                     } else {
-                        (ASN1.decode(decoded.content) as ASN1OctetString).value
+                        val innerOctet = SensitiveDer.requireOctetString(
+                            SensitiveDer.decodeWhole(decoded.buffer, decoded.contentOffset, decoded.contentEnd)
+                        )
+                        innerOctet.contentOffset to innerOctet.contentEnd
                     }
-                    require(seed.size == 32) { "Expected 32-byte ML-DSA seed, got ${seed.size}" }
-                    seed
+                    require(end - start == 32) { "Expected 32-byte ML-DSA seed, got ${end - start}" }
+                    start to end
                 }
-                is ASN1Sequence -> {
-                    require(decoded.elements.size >= 2) { "Invalid ML-DSA 'both' SEQUENCE" }
-                    val seed = (decoded.elements[0] as ASN1OctetString).value
-                    require(seed.size == 32) { "Expected 32-byte ML-DSA seed in 'both', got ${seed.size}" }
-                    seed
+                decoded.isSequence -> {
+                    val elems = SensitiveDer.requireSequence(decoded)
+                    require(elems.size >= 2) { "Invalid ML-DSA 'both' SEQUENCE" }
+                    val seedElem = SensitiveDer.requireOctetString(elems[0])
+                    require(seedElem.contentLength == 32) {
+                        "Expected 32-byte ML-DSA seed in 'both', got ${seedElem.contentLength}"
+                    }
+                    seedElem.contentOffset to seedElem.contentEnd
                 }
-                is ASN1OctetString -> decoded.value
-                else -> privKeyField
+                decoded.isOctetString -> decoded.contentOffset to decoded.contentEnd
+                else -> privOctet.contentOffset to privOctet.contentEnd
             }
         }
 
@@ -269,7 +293,11 @@ class MlDsaPrivateKey(
                     .replace("-----END PRIVATE KEY-----", "")
                     .trim()
             )
-            return fromPkcs8(encoded, publicKey)
+            return try {
+                fromPkcs8(encoded, publicKey)
+            } finally {
+                encoded.secureZero()
+            }
         }
 
         /**
@@ -282,7 +310,7 @@ class MlDsaPrivateKey(
             val privBytes = coseKey.labels[Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel]?.asBstr
                 ?: throw IllegalArgumentException("Missing priv key in COSE Key")
             val pubKey = MlDsaPublicKey.fromCoseKey(coseKey)
-            return MlDsaPrivateKey(pubKey.algorithm, privBytes, pubKey)
+            return privBytes.withUnsafeByteArray { MlDsaPrivateKey(pubKey.algorithm, it, pubKey) }
         }
 
         /**

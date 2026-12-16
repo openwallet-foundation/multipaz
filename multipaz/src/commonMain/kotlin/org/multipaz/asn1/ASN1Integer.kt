@@ -5,7 +5,7 @@ import org.multipaz.util.toHex
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
-import kotlinx.io.bytestring.isNotEmpty
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.random.Random
 
 /**
@@ -70,17 +70,7 @@ class ASN1Integer(
          * @return the decoded [ASN1Integer].
          */
         fun parse(content: ByteString, tag: Int): ASN1Integer {
-            require(content.isNotEmpty()) { "INTEGER content must not be empty" }
-            if (content.size >= 2) {
-                val b0 = content[0].toInt() and 0xff
-                val b1 = content[1].toInt() and 0xff
-                require(!(b0 == 0x00 && (b1 and 0x80) == 0)) {
-                    "Non-minimal positive ASN.1 INTEGER encoding"
-                }
-                require(!(b0 == 0xff && (b1 and 0x80) != 0)) {
-                    "Non-minimal negative ASN.1 INTEGER encoding"
-                }
-            }
+            content.withUnsafeByteArray { validateMinimalDerInteger(it, 0, it.size) }
             return ASN1Integer(content, tag)
         }
 
@@ -132,67 +122,62 @@ class ASN1Integer(
     }
 }
 
-internal fun Long.derEncodeToByteString(): ByteString {
-    var v = this
-    val bsb = ByteStringBuilder()
-    for (n in IntRange(0, 7)) {
-        bsb.append(v.and(0xffL).toByte())
-        v = v.shr(8)
-    }
-    val value = bsb.toByteString().toByteArray().reversedArray()
-    if (this >= 0) {
-        // Remove leading 0x00
-        var numRemove = 0
-        for (n in IntRange(0, 6)) {
-            val digit = value[n].toInt().and(0xff)
-            val nextDigit = value[n + 1].toInt().and(0xff)
-            if (digit == 0x00 && (nextDigit.and(0x80) == 0)) {
-                numRemove++
-            } else {
-                break
-            }
+internal fun validateMinimalDerInteger(buffer: ByteArray, start: Int, end: Int) {
+    val len = end - start
+    require(len >= 1) { "INTEGER content must not be empty" }
+    if (len >= 2) {
+        val b0 = buffer[start].toInt() and 0xff
+        val b1 = buffer[start + 1].toInt() and 0xff
+        require(!(b0 == 0x00 && (b1 and 0x80) == 0)) {
+            "Non-minimal positive ASN.1 INTEGER encoding"
         }
-        return ByteString(value, numRemove, 8)
-    } else {
-        // Remove leading 0xff
-        var numRemove = 0
-        for (n in IntRange(0, 6)) {
-            val digit = value[n].toInt().and(0xff)
-            val nextDigit = value[n + 1].toInt().and(0xff)
-            if (digit == 0xff && (nextDigit.and(0x80) != 0)) {
-                numRemove++
-            } else {
-                break
-            }
+        require(!(b0 == 0xff && (b1 and 0x80) != 0)) {
+            "Non-minimal negative ASN.1 INTEGER encoding"
         }
-        return ByteString(value, numRemove, 8)
     }
 }
 
-internal fun ByteString.derDecodeAsLong(): Long {
-    var signPositive = true
-    if (this.size > 9) {
-        throw IllegalArgumentException("Cannot decode Long from ByteString of size ${this.size}")
-    } else if (this.size == 9) {
-        if (this[0].toInt() == 0xff) {
-            signPositive = false
-        } else {
-            throw IllegalArgumentException("Illegal sign value ${this[0]}")
+internal fun derEncodeLongToBuffer(value: Long, out: ByteArray): Int {
+    var v = value
+    for (i in 7 downTo 0) {
+        out[i] = (v and 0xffL).toByte()
+        v = v ushr 8
+    }
+    var start = 0
+    if (value >= 0L) {
+        while (start < 7 &&
+            (out[start].toInt() and 0xff) == 0x00 &&
+            (out[start + 1].toInt() and 0x80) == 0
+        ) {
+            start++
         }
     } else {
-        if (this[0].toInt().and(0x80) != 0) {
-            signPositive = false
+        while (start < 7 &&
+            (out[start].toInt() and 0xff) == 0xff &&
+            (out[start + 1].toInt() and 0x80) != 0
+        ) {
+            start++
         }
     }
+    return start
+}
 
-    var result = 0L
-    if (!signPositive && this.size < 8) {
-        for (n in IntRange(this.size, 7)) {
-            result = result or 0xffL.shl((this.size - 1 - n)*8)
-        }
-    }
-    for (n in 0..<this.size) {
-        result = result or this[n].toLong().and(0xff).shl((this.size - 1 - n)*8)
+internal fun derDecodeLong(buffer: ByteArray, start: Int, end: Int): Long {
+    val len = end - start
+    require(len in 1..8) { "ASN.1 INTEGER length $len does not fit in a Long" }
+    val first = buffer[start].toInt() and 0xff
+    var result = if ((first and 0x80) != 0) -1L else 0L
+    for (i in start until end) {
+        result = (result shl 8) or (buffer[i].toLong() and 0xffL)
     }
     return result
 }
+
+internal fun Long.derEncodeToByteString(): ByteString {
+    val buf = ByteArray(8)
+    val start = derEncodeLongToBuffer(this, buf)
+    return ByteString(buf, start, 8)
+}
+
+internal fun ByteString.derDecodeAsLong(): Long =
+    withUnsafeByteArray { derDecodeLong(it, 0, it.size) }

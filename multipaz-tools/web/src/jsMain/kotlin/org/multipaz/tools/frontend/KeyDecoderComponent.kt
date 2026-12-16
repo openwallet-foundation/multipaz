@@ -48,6 +48,7 @@ import org.multipaz.crypto.MlDsaPrivateKey
 import org.multipaz.crypto.MlKemPublicKey
 import org.multipaz.crypto.MlKemPrivateKey
 import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.secureZero
 import org.multipaz.cose.CoseKey
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
@@ -531,7 +532,7 @@ val KeyDecoderComponent = FC {
                                 }
 
                                 if (privKey is EcPrivateKey) {
-                                    val dString = "d: ${ByteString(privKey.d).toHex()}"
+                                    val dString = "d: ${privKey.d.toLowerHex()}"
                                     div {
                                         span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Private Key Parameter (d)" }
                                         pre {
@@ -589,7 +590,7 @@ val KeyDecoderComponent = FC {
                                     }
                                 }
                                 if (privKey is RsaPrivateKey) {
-                                    val dString = "d (Private Exponent):\n${ByteString(privKey.privateExponent).toHex()}"
+                                    val dString = "d (Private Exponent):\n${privKey.privateExponent.toLowerHex()}"
                                     div {
                                         span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Private Exponent (d)" }
                                         pre {
@@ -610,7 +611,7 @@ val KeyDecoderComponent = FC {
                                     val pBytes = privKey.p
                                     val qBytes = privKey.q
                                     if (pBytes != null && qBytes != null) {
-                                        val primesString = "p:\n${ByteString(pBytes).toHex()}\n\nq:\n${ByteString(qBytes).toHex()}"
+                                        val primesString = "p:\n${pBytes.toLowerHex()}\n\nq:\n${qBytes.toLowerHex()}"
                                         div {
                                             span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Prime Factors (p, q)" }
                                             pre {
@@ -650,8 +651,9 @@ val KeyDecoderComponent = FC {
                                     }
                                 }
                                 if (privKey is MlDsaPrivateKey) {
+                                    val (encodedSize, encodedHex) = formatPrivateKeyBytes(privKey.encoded)
                                     div {
-                                        span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Private Key (sk, ${privKey.encoded.size} bytes)" }
+                                        span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Private Key (sk, $encodedSize bytes)" }
                                         pre {
                                             css {
                                                 background = Color("#1e293b")
@@ -664,7 +666,7 @@ val KeyDecoderComponent = FC {
                                                 overflowX = "auto".unsafeCast<Overflow>()
                                                 border = Border(1.px, LineStyle.solid, Color("#334155"))
                                             }
-                                            +privKey.encoded.toHex()
+                                            +encodedHex
                                         }
                                     }
                                 }
@@ -688,8 +690,9 @@ val KeyDecoderComponent = FC {
                                     }
                                 }
                                 if (privKey is HybridPrivateKey) {
+                                    val (encodedSize, encodedHex) = formatPrivateKeyBytes(privKey.encoded)
                                     div {
-                                        span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Composite Private Key (${privKey.encoded.size} bytes)" }
+                                        span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Composite Private Key ($encodedSize bytes)" }
                                         pre {
                                             css {
                                                 background = Color("#1e293b")
@@ -702,7 +705,7 @@ val KeyDecoderComponent = FC {
                                                 overflowX = "auto".unsafeCast<Overflow>()
                                                 border = Border(1.px, LineStyle.solid, Color("#334155"))
                                             }
-                                            +privKey.encoded.toHex()
+                                            +encodedHex
                                         }
                                     }
                                 }
@@ -726,8 +729,9 @@ val KeyDecoderComponent = FC {
                                     }
                                 }
                                 if (privKey is MlKemPrivateKey) {
+                                    val (encodedSize, encodedHex) = formatPrivateKeyBytes(privKey.encoded)
                                     div {
-                                        span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Decapsulation Key (dk, ${privKey.encoded.size} bytes)" }
+                                        span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Decapsulation Key (dk, $encodedSize bytes)" }
                                         pre {
                                             css {
                                                 background = Color("#1e293b")
@@ -740,7 +744,7 @@ val KeyDecoderComponent = FC {
                                                 overflowX = "auto".unsafeCast<Overflow>()
                                                 border = Border(1.px, LineStyle.solid, Color("#334155"))
                                             }
-                                            +privKey.encoded.toHex()
+                                            +encodedHex
                                         }
                                     }
                                 }
@@ -764,8 +768,9 @@ val KeyDecoderComponent = FC {
                                     }
                                 }
                                 if (privKey is HybridKemPrivateKey && privKey.hasSeed) {
+                                    val (encodedSize, encodedHex) = formatPrivateKeyBytes(privKey.encoded)
                                     div {
-                                        span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Private Key / Seed (${privKey.encoded.size} bytes)" }
+                                        span { css { color = Color("#64748b"); fontWeight = FontWeight.bold; fontSize = 12.px; textTransform = TextTransform.uppercase }; +"Private Key / Seed ($encodedSize bytes)" }
                                         pre {
                                             css {
                                                 background = Color("#1e293b")
@@ -778,7 +783,7 @@ val KeyDecoderComponent = FC {
                                                 overflowX = "auto".unsafeCast<Overflow>()
                                                 border = Border(1.px, LineStyle.solid, Color("#334155"))
                                             }
-                                            +privKey.encoded.toHex()
+                                            +encodedHex
                                         }
                                     }
                                 }
@@ -1227,4 +1232,21 @@ val KeyDecoderComponent = FC {
             onDecoded = { p12 -> displayPkcs12Key(p12) }
         }
     }
+}
+
+private fun ByteArray.toLowerHex(): String {
+    val digits = "0123456789abcdef"
+    val chars = CharArray(size * 2)
+    for (i in indices) {
+        val b = this[i].toInt() and 0xff
+        chars[i * 2] = digits[b ushr 4]
+        chars[i * 2 + 1] = digits[b and 0x0f]
+    }
+    return chars.concatToString()
+}
+
+private fun formatPrivateKeyBytes(bytes: ByteArray): Pair<Int, String> = try {
+    bytes.size to bytes.toLowerHex()
+} finally {
+    bytes.secureZero()
 }

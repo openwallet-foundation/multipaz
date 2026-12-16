@@ -1,17 +1,10 @@
 package org.multipaz.crypto
 
-import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.multipaz.asn1.ASN1
-import org.multipaz.asn1.ASN1Encoding
-import org.multipaz.asn1.ASN1Integer
-import org.multipaz.asn1.ASN1ObjectIdentifier
-import org.multipaz.asn1.ASN1OctetString
-import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.ASN1TagClass
-import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.OID
+import org.multipaz.asn1.SensitiveDer
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.annotation.CborSerializationImplemented
 import org.multipaz.cbor.toDataItem
@@ -22,9 +15,7 @@ import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.X509SignedBuilder.Companion.getCurveAlgorithmSeq
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromBase64UrlBytes
-import org.multipaz.util.toHex
 import org.multipaz.util.withUnsafeByteArray
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 
 /**
@@ -90,7 +81,7 @@ sealed class EcPrivateKey(
         checkNotDestroyed()
         // Generates this according to https://datatracker.ietf.org/doc/html/rfc5208
         //
-        val privateKey = when (this) {
+        val innerDer = when (this) {
             is EcPrivateKeyDoubleCoordinate -> {
                 val curveOid = when (curve) {
                     EcCurve.P256 -> OID.EC_CURVE_P256
@@ -102,31 +93,47 @@ sealed class EcPrivateKey(
                     EcCurve.BRAINPOOLP512R1 -> OID.EC_CURVE_BRAINPOOLP512R1
                     else -> throw IllegalStateException("Unexpected curve $curve")
                 }
-                ASN1Sequence(listOf(
-                    ASN1Integer(1L),
-                    ASN1OctetString(d.wrapAsByteStringUnsafe()),
-                    ASN1TaggedObject(
-                        cls = ASN1TagClass.CONTEXT_SPECIFIC,
-                        enc = ASN1Encoding.CONSTRUCTED,
-                        tag = 0,
-                        content = ASN1.encode(ASN1ObjectIdentifier(curveOid.oid))
+                val dOctetDer = SensitiveDer.encodeOctetString(d)
+                val curveParamDer = SensitiveDer.encodeConstructed(
+                    ASN1TagClass.CONTEXT_SPECIFIC,
+                    0,
+                    SensitiveDer.encodeOid(curveOid.oid)
+                )
+                try {
+                    SensitiveDer.encodeSequence(
+                        SensitiveDer.encodeInteger(1L),
+                        dOctetDer,
+                        curveParamDer
                     )
-                ))
+                } finally {
+                    dOctetDer.secureZero()
+                }
             }
-            is EcPrivateKeyOkp -> {
-                ASN1OctetString(d.wrapAsByteStringUnsafe())
-            }
+            is EcPrivateKeyOkp -> SensitiveDer.encodeOctetString(d)
         }
-        val privateKeyInfoSeq = ASN1Sequence(listOf(
-            ASN1Integer(0),
-            curve.getCurveAlgorithmSeq(),
-            ASN1OctetString(ASN1.encode(privateKey))
-        ))
-        val sb = StringBuilder()
-        sb.append("-----BEGIN PRIVATE KEY-----\n")
-        sb.append(Base64.Mime.encode(ASN1.encode(privateKeyInfoSeq).toByteArray()))
-        sb.append("\n-----END PRIVATE KEY-----\n")
-        return sb.toString()
+        val privOctetDer = try {
+            SensitiveDer.encodeOctetString(innerDer)
+        } finally {
+            innerDer.secureZero()
+        }
+        val pkcs8Der = try {
+            SensitiveDer.encodeSequence(
+                SensitiveDer.encodeInteger(0L),
+                SensitiveDer.encodePublicObject(curve.getCurveAlgorithmSeq()),
+                privOctetDer
+            )
+        } finally {
+            privOctetDer.secureZero()
+        }
+        return try {
+            val sb = StringBuilder()
+            sb.append("-----BEGIN PRIVATE KEY-----\n")
+            sb.append(Base64.Mime.encode(pkcs8Der))
+            sb.append("\n-----END PRIVATE KEY-----\n")
+            sb.toString()
+        } finally {
+            pkcs8Der.secureZero()
+        }
     }
 
     /**
@@ -149,32 +156,23 @@ sealed class EcPrivateKey(
     abstract override val publicKey: EcPublicKey
 
     companion object {
-        /**
-         * Creates an [EcPrivateKey] from a PEM encoded string.
-         *
-         * @param pemEncoding the PEM encoded string.
-         * @param publicKey the corresponding public key.
-         * @return a new [EcPrivateKey]
-         */
-        fun fromPem(pemEncoding: String, publicKey: EcPublicKey): EcPrivateKey {
+        internal fun fromPrivateKeyInfo(derEncoded: ByteArray, publicKey: EcPublicKey): EcPrivateKey {
             // Parses this according to https://datatracker.ietf.org/doc/html/rfc5208
             //
-            val encoded = Base64.Mime.decode(pemEncoding
-                .replace("-----BEGIN PRIVATE KEY-----", "")
-                .replace("-----END PRIVATE KEY-----", "")
-                .trim())
-            val privateKeyInfo = ASN1.decode(encoded.wrapAsByteStringUnsafe()) as ASN1Sequence
-
-            val version = (privateKeyInfo.elements[0] as ASN1Integer).toLong()
+            val privateKeyInfo = SensitiveDer.decodeSequence(derEncoded)
+            require(privateKeyInfo.size >= 3) { "Invalid PrivateKeyInfo SEQUENCE" }
+            val version = SensitiveDer.parseLong(privateKeyInfo[0])
             if (version != 0L) {
                 throw IllegalArgumentException("Unexpected version $version")
             }
-            val privateKeyAlgorithm = privateKeyInfo.elements[1] as ASN1Sequence
-            val algorithm = privateKeyAlgorithm.elements[0] as ASN1ObjectIdentifier
-            val curve = when (algorithm.oid) {
+            val privateKeyAlgorithm = SensitiveDer.requireSequence(privateKeyInfo[1])
+            require(privateKeyAlgorithm.isNotEmpty()) { "Missing algorithm OID in PrivateKeyInfo" }
+            val algorithmOid = SensitiveDer.parseOid(privateKeyAlgorithm[0])
+            val curve = when (algorithmOid) {
                 OID.EC_PUBLIC_KEY.oid -> {
-                    val ecCurveString = privateKeyAlgorithm.elements[1] as ASN1ObjectIdentifier
-                    when (ecCurveString.oid) {
+                    require(privateKeyAlgorithm.size >= 2) { "Missing EC curve OID in PrivateKeyInfo" }
+                    val ecCurveOid = SensitiveDer.parseOid(privateKeyAlgorithm[1])
+                    when (ecCurveOid) {
                         "1.2.840.10045.3.1.7" -> EcCurve.P256
                         "1.3.132.0.34" -> EcCurve.P384
                         "1.3.132.0.35" -> EcCurve.P521
@@ -182,15 +180,16 @@ sealed class EcPrivateKey(
                         "1.3.36.3.3.2.8.1.1.9" -> EcCurve.BRAINPOOLP320R1
                         "1.3.36.3.3.2.8.1.1.11" -> EcCurve.BRAINPOOLP384R1
                         "1.3.36.3.3.2.8.1.1.13" -> EcCurve.BRAINPOOLP512R1
-                        else -> throw IllegalStateException("Unexpected curve OID ${ecCurveString.oid}")
+                        else -> throw IllegalStateException("Unexpected curve OID $ecCurveOid")
                     }
                 }
                 "1.3.101.110" -> EcCurve.X25519
                 "1.3.101.111" -> EcCurve.X448
                 "1.3.101.112" -> EcCurve.ED25519
                 "1.3.101.113" -> EcCurve.ED448
-                else -> throw IllegalStateException("Unexpected OID ${algorithm.oid}")
+                else -> throw IllegalStateException("Unexpected OID $algorithmOid")
             }
+            val privateKeyOctet = SensitiveDer.requireOctetString(privateKeyInfo[2])
             return when (curve) {
                 EcCurve.P256,
                 EcCurve.P384,
@@ -199,38 +198,74 @@ sealed class EcPrivateKey(
                 EcCurve.BRAINPOOLP320R1,
                 EcCurve.BRAINPOOLP384R1,
                 EcCurve.BRAINPOOLP512R1 -> {
-                    val privateKeyOctetString = privateKeyInfo.elements[2] as ASN1OctetString
-                    val privateKey = ASN1.decode(privateKeyOctetString.value) as ASN1Sequence
-                    val emVersion = (privateKey.elements[0] as ASN1Integer).toLong()
+                    val ecPriv = SensitiveDer.decodeSequence(
+                        derEncoded,
+                        privateKeyOctet.contentOffset,
+                        privateKeyOctet.contentEnd
+                    )
+                    require(ecPriv.size >= 2) { "Invalid ECPrivateKey SEQUENCE" }
+                    val emVersion = SensitiveDer.parseLong(ecPriv[0])
                     if (emVersion != 1L) {
                         throw IllegalArgumentException("Unexpected version $emVersion")
                     }
-                    val keyMaterial = (privateKey.elements[1] as ASN1OctetString).value
+                    val keyOctet = SensitiveDer.requireOctetString(ecPriv[1])
                     publicKey as EcPublicKeyDoubleCoordinate
-                    keyMaterial.withUnsafeByteArray { dArr ->
+                    val dArr = keyOctet.copyContentBytes()
+                    try {
                         EcPrivateKeyDoubleCoordinate(
                             curve = curve,
                             d = dArr,
                             x = publicKey.x,
                             y = publicKey.y
                         )
+                    } finally {
+                        dArr.secureZero()
                     }
                 }
                 EcCurve.ED25519,
                 EcCurve.X25519,
                 EcCurve.ED448,
                 EcCurve.X448 -> {
-                    val privateKeyOctetString = privateKeyInfo.elements[2] as ASN1OctetString
-                    val keyMaterial = (ASN1.decode(privateKeyOctetString.value) as ASN1OctetString).value
+                    val keyOctet = SensitiveDer.requireOctetString(
+                        SensitiveDer.decodeWhole(
+                            derEncoded,
+                            privateKeyOctet.contentOffset,
+                            privateKeyOctet.contentEnd
+                        )
+                    )
                     publicKey as EcPublicKeyOkp
-                    keyMaterial.withUnsafeByteArray { dArr ->
+                    val dArr = keyOctet.copyContentBytes()
+                    try {
                         EcPrivateKeyOkp(
                             curve = curve,
                             d = dArr,
                             x = publicKey.x,
                         )
+                    } finally {
+                        dArr.secureZero()
                     }
                 }
+            }
+        }
+
+        /**
+         * Creates an [EcPrivateKey] from a PEM encoded string.
+         *
+         * @param pemEncoding the PEM encoded string.
+         * @param publicKey the corresponding public key.
+         * @return a new [EcPrivateKey]
+         */
+        fun fromPem(pemEncoding: String, publicKey: EcPublicKey): EcPrivateKey {
+            val encoded = Base64.Mime.decode(
+                pemEncoding
+                    .replace("-----BEGIN PRIVATE KEY-----", "")
+                    .replace("-----END PRIVATE KEY-----", "")
+                    .trim()
+            )
+            return try {
+                fromPrivateKeyInfo(encoded, publicKey)
+            } finally {
+                encoded.secureZero()
             }
         }
 

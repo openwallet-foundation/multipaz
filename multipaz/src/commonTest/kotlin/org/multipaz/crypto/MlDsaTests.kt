@@ -30,6 +30,7 @@ import org.multipaz.webtoken.validateCwt
 import org.multipaz.webtoken.validateJwt
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -128,7 +129,7 @@ class MlDsaTests {
                     Algorithm.ML_DSA_87 -> OID.ML_DSA_87.oid
                     else -> throw IllegalArgumentException()
                 }
-                val seedBytes = privKey.encoded
+                val seedBytes = ByteString(privKey.encoded)
                 // RFC 9881 'both SEQUENCE' format
                 val bothInner = ASN1.encode(
                     ASN1Sequence(
@@ -179,8 +180,8 @@ class MlDsaTests {
                         )
                     )
                 )
-                assertEquals(
-                    fakeExpanded,
+                assertContentEquals(
+                    fakeExpanded.toByteArray(),
                     MlDsaPrivateKey.fromPrivateKeyInfo(wrappedExpandedPkcs8.toByteArray(), pubKey).encoded
                 )
             }

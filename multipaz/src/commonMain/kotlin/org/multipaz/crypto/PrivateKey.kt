@@ -2,11 +2,8 @@ package org.multipaz.crypto
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.multipaz.asn1.ASN1
-import org.multipaz.asn1.ASN1Integer
-import org.multipaz.asn1.ASN1ObjectIdentifier
-import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.OID
+import org.multipaz.asn1.SensitiveDer
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.annotation.CborSerializationImplemented
 import org.multipaz.cbor.toDataItem
@@ -14,7 +11,6 @@ import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
-import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -112,69 +108,75 @@ sealed class PrivateKey : AutoCloseable {
                     .replace("-----END PRIVATE KEY-----", "")
                     .trim()
             )
-            val privateKeyInfo = ASN1.decode(encoded.wrapAsByteStringUnsafe()) as ASN1Sequence
-            val version = (privateKeyInfo.elements[0] as ASN1Integer).toLong()
-            if (version != 0L && version != 1L) {
-                throw IllegalArgumentException("Unexpected version $version")
-            }
-            val privateKeyAlgorithm = privateKeyInfo.elements[1] as ASN1Sequence
-            val algorithm = privateKeyAlgorithm.elements[0] as ASN1ObjectIdentifier
-            return when (algorithm.oid) {
-                OID.RSA_ENCRYPTION.oid -> {
-                    RsaPrivateKey.fromPem(pemEncoding, publicKey as? RsaPublicKey)
+            return try {
+                val privateKeyInfo = SensitiveDer.decodeSequence(encoded)
+                require(privateKeyInfo.size >= 3) { "Invalid PrivateKeyInfo SEQUENCE" }
+                val version = SensitiveDer.parseLong(privateKeyInfo[0])
+                if (version != 0L && version != 1L) {
+                    throw IllegalArgumentException("Unexpected version $version")
                 }
-                OID.ML_DSA_44.oid,
-                OID.ML_DSA_65.oid,
-                OID.ML_DSA_87.oid -> {
-                    require(publicKey == null || publicKey is MlDsaPublicKey) {
-                        "Public key must be an MlDsaPublicKey for ML-DSA private key"
+                val privateKeyAlgorithm = SensitiveDer.requireSequence(privateKeyInfo[1])
+                require(privateKeyAlgorithm.isNotEmpty()) { "Missing algorithm OID in PrivateKeyInfo" }
+                val algorithmOid = SensitiveDer.parseOid(privateKeyAlgorithm[0])
+                when (algorithmOid) {
+                    OID.RSA_ENCRYPTION.oid -> {
+                        RsaPrivateKey.fromPrivateKeyInfo(encoded, publicKey as? RsaPublicKey)
                     }
-                    MlDsaPrivateKey.fromPem(
-                        pemEncoding,
-                        (publicKey as? MlDsaPublicKey)
-                            ?: throw IllegalArgumentException("publicKey must be provided for ML-DSA private key")
-                    )
-                }
-                OID.ML_DSA_44_ED25519_SHA512.oid,
-                OID.ML_DSA_44_ECDSA_P256_SHA256.oid,
-                OID.ML_DSA_65_ECDSA_P256_SHA512.oid,
-                OID.ML_DSA_65_ECDSA_P384_SHA512.oid,
-                OID.ML_DSA_87_ECDSA_P384_SHA512.oid -> {
-                    require(publicKey == null || publicKey is HybridPublicKey) {
-                        "Public key must be a HybridPublicKey for composite private key"
+                    OID.ML_DSA_44.oid,
+                    OID.ML_DSA_65.oid,
+                    OID.ML_DSA_87.oid -> {
+                        require(publicKey == null || publicKey is MlDsaPublicKey) {
+                            "Public key must be an MlDsaPublicKey for ML-DSA private key"
+                        }
+                        MlDsaPrivateKey.fromPkcs8(
+                            encoded,
+                            (publicKey as? MlDsaPublicKey)
+                                ?: throw IllegalArgumentException("publicKey must be provided for ML-DSA private key")
+                        )
                     }
-                    HybridPrivateKey.fromPem(
-                        pemEncoding,
-                        publicKey as? HybridPublicKey
-                    )
-                }
-                OID.ML_KEM_512.oid,
-                OID.ML_KEM_768.oid,
-                OID.ML_KEM_1024.oid -> {
-                    require(publicKey == null || publicKey is MlKemPublicKey) {
-                        "Public key must be an MlKemPublicKey for ML-KEM private key"
+                    OID.ML_DSA_44_ED25519_SHA512.oid,
+                    OID.ML_DSA_44_ECDSA_P256_SHA256.oid,
+                    OID.ML_DSA_65_ECDSA_P256_SHA512.oid,
+                    OID.ML_DSA_65_ECDSA_P384_SHA512.oid,
+                    OID.ML_DSA_87_ECDSA_P384_SHA512.oid -> {
+                        require(publicKey == null || publicKey is HybridPublicKey) {
+                            "Public key must be a HybridPublicKey for composite private key"
+                        }
+                        HybridPrivateKey.fromPkcs8(
+                            encoded,
+                            publicKey as? HybridPublicKey
+                        )
                     }
-                    MlKemPrivateKey.fromPem(
-                        pemEncoding,
-                        (publicKey as? MlKemPublicKey)
-                            ?: throw IllegalArgumentException("publicKey must be provided for ML-KEM private key")
-                    )
-                }
-                OID.EC_PUBLIC_KEY.oid,
-                "1.3.101.110",
-                "1.3.101.111",
-                "1.3.101.112",
-                "1.3.101.113" -> {
-                    require(publicKey == null || publicKey is EcPublicKey) {
-                        "Public key must be an EcPublicKey for EC private key"
+                    OID.ML_KEM_512.oid,
+                    OID.ML_KEM_768.oid,
+                    OID.ML_KEM_1024.oid -> {
+                        require(publicKey == null || publicKey is MlKemPublicKey) {
+                            "Public key must be an MlKemPublicKey for ML-KEM private key"
+                        }
+                        MlKemPrivateKey.fromPkcs8(
+                            encoded,
+                            (publicKey as? MlKemPublicKey)
+                                ?: throw IllegalArgumentException("publicKey must be provided for ML-KEM private key")
+                        )
                     }
-                    EcPrivateKey.fromPem(
-                        pemEncoding,
-                        (publicKey as? EcPublicKey)
-                            ?: throw IllegalArgumentException("publicKey must be provided for EC private key")
-                    )
+                    OID.EC_PUBLIC_KEY.oid,
+                    "1.3.101.110",
+                    "1.3.101.111",
+                    "1.3.101.112",
+                    "1.3.101.113" -> {
+                        require(publicKey == null || publicKey is EcPublicKey) {
+                            "Public key must be an EcPublicKey for EC private key"
+                        }
+                        EcPrivateKey.fromPrivateKeyInfo(
+                            encoded,
+                            (publicKey as? EcPublicKey)
+                                ?: throw IllegalArgumentException("publicKey must be provided for EC private key")
+                        )
+                    }
+                    else -> throw IllegalArgumentException("Unexpected OID $algorithmOid")
                 }
-                else -> throw IllegalArgumentException("Unexpected OID ${algorithm.oid}")
+            } finally {
+                encoded.secureZero()
             }
         }
 

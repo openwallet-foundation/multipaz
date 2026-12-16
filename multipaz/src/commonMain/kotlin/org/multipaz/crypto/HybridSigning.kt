@@ -225,16 +225,25 @@ internal object HybridSigning {
                         "Expected $ED25519_PRIVATE_KEY_SIZE bytes for Ed25519 private key, got ${tradSk.size}"
                     }
                     val pubOkp = publicKey.traditionalPublicKey as EcPublicKeyOkp
-                    EcPrivateKeyOkp(EcCurve.ED25519, tradSk.copyOf(), pubOkp.x)
+                    EcPrivateKeyOkp(EcCurve.ED25519, tradSk, pubOkp.x)
                 }
                 EcCurve.P256, EcCurve.P384 -> {
                     val d = decodeTable3EcPrivateKey(spec.traditionalCurve, tradSk)
                     val pubEc = publicKey.traditionalPublicKey as EcPublicKeyDoubleCoordinate
-                    EcPrivateKeyDoubleCoordinate(spec.traditionalCurve, d, pubEc.x, pubEc.y)
+                    try {
+                        EcPrivateKeyDoubleCoordinate(spec.traditionalCurve, d, pubEc.x, pubEc.y)
+                    } finally {
+                        d.secureZero()
+                    }
                 }
                 else -> throw IllegalArgumentException("Unsupported traditional curve ${spec.traditionalCurve}")
             }
-            val pqKey = MlDsaPrivateKey(spec.pqAlgorithm, ByteString(pqSeed), publicKey.pqPublicKey)
+            val pqKey = try {
+                MlDsaPrivateKey(spec.pqAlgorithm, pqSeed, publicKey.pqPublicKey)
+            } catch (t: Throwable) {
+                tradKey.close()
+                throw t
+            }
             Triple(pqKey, tradKey, publicKey)
         } finally {
             pqSeed.secureZero()
@@ -253,7 +262,7 @@ internal object HybridSigning {
         require(traditionalPrivateKey.curve == spec.traditionalCurve) {
             "Expected ${spec.traditionalCurve} private key, got ${traditionalPrivateKey.curve}"
         }
-        val pqSeed = pqPrivateKey.encoded.toByteArray()
+        val pqSeed = pqPrivateKey.encodedKeyMaterial
         require(pqSeed.size == ML_DSA_SEED_SIZE) {
             "Composite private keys require a 32-byte ML-DSA seed, got ${pqSeed.size} bytes"
         }
@@ -271,7 +280,6 @@ internal object HybridSigning {
         return try {
             pqSeed + tradSk
         } finally {
-            pqSeed.secureZero()
             tradSk.secureZero()
         }
     }
@@ -285,7 +293,7 @@ internal object HybridSigning {
             tradPriv = Crypto.createEcPrivateKey(spec.traditionalCurve)
             val pubKey = createPublicKey(algorithm, pqPriv.publicKey, tradPriv.publicKey)
             privBytes = serializePrivateKey(pqPriv, tradPriv, spec)
-            HybridPrivateKey(algorithm, ByteString(privBytes), pubKey)
+            HybridPrivateKey(algorithm, privBytes, pubKey)
         } finally {
             privBytes?.secureZero()
             pqPriv.close()

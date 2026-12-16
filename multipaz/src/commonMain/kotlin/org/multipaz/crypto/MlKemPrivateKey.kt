@@ -5,12 +5,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import org.multipaz.asn1.ASN1
-import org.multipaz.asn1.ASN1Integer
-import org.multipaz.asn1.ASN1ObjectIdentifier
-import org.multipaz.asn1.ASN1OctetString
-import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.OID
+import org.multipaz.asn1.SensitiveDer
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.annotation.CborSerializationImplemented
 import org.multipaz.cbor.toDataItem
@@ -21,7 +17,7 @@ import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64UrlBytes
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toBase64UrlBytes
-import org.multipaz.util.wrapAsByteStringUnsafe
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -39,11 +35,14 @@ class MlKemPrivateKey(
     override val publicKey: MlKemPublicKey
 ) : PrivateKey() {
 
-    constructor(
-        algorithm: Algorithm,
-        encoded: ByteString,
-        publicKey: MlKemPublicKey
-    ) : this(algorithm, encoded.toByteArray(), publicKey)
+    init {
+        require(algorithm in listOf(Algorithm.ML_KEM_512, Algorithm.ML_KEM_768, Algorithm.ML_KEM_1024)) {
+            "Algorithm $algorithm is not an ML-KEM algorithm"
+        }
+        require(publicKey.algorithm == algorithm) {
+            "Public key algorithm ${publicKey.algorithm} does not match private key algorithm $algorithm"
+        }
+    }
 
     private val _encoded: ByteArray = encoded.copyOf()
 
@@ -54,15 +53,22 @@ class MlKemPrivateKey(
         _encoded.secureZero()
     }
 
-    val encoded: ByteString
+    /**
+     * Returns a defensive copy of the encoded private key bytes.
+     *
+     * Callers should zero the returned array using [ByteArray.secureZero] once finished with it.
+     *
+     * @throws IllegalStateException if this key has already been destroyed.
+     */
+    val encoded: ByteArray
         get() {
             checkNotDestroyed()
-            return ByteString(_encoded)
+            return _encoded.copyOf()
         }
 
     override fun duplicate(): MlKemPrivateKey {
         checkNotDestroyed()
-        return MlKemPrivateKey(algorithm, encoded, publicKey)
+        return MlKemPrivateKey(algorithm, _encoded, publicKey)
     }
 
     internal val encodedKeyMaterial: ByteArray
@@ -70,15 +76,6 @@ class MlKemPrivateKey(
             checkNotDestroyed()
             return _encoded
         }
-
-    init {
-        require(algorithm in listOf(Algorithm.ML_KEM_512, Algorithm.ML_KEM_768, Algorithm.ML_KEM_1024)) {
-            "Algorithm $algorithm is not an ML-KEM algorithm"
-        }
-        require(publicKey.algorithm == algorithm) {
-            "Public key algorithm ${publicKey.algorithm} does not match private key algorithm $algorithm"
-        }
-    }
 
     override fun close() {
         if (!_isDestroyed) {
@@ -125,25 +122,31 @@ class MlKemPrivateKey(
             Algorithm.ML_KEM_1024 -> OID.ML_KEM_1024.oid
             else -> throw IllegalArgumentException()
         }
-        return ASN1.encode(
-            ASN1Sequence(
-                listOf(
-                    ASN1Integer(0),
-                    ASN1Sequence(listOf(ASN1ObjectIdentifier(oid))),
-                    ASN1OctetString(_encoded.wrapAsByteStringUnsafe())
-                )
+        val privOctetDer = SensitiveDer.encodeOctetString(_encoded)
+        return try {
+            SensitiveDer.encodeSequence(
+                SensitiveDer.encodeInteger(0L),
+                SensitiveDer.encodeSequence(SensitiveDer.encodeOid(oid)),
+                privOctetDer
             )
-        ).toByteArray()
+        } finally {
+            privOctetDer.secureZero()
+        }
     }
 
     @OptIn(ExperimentalEncodingApi::class)
     override fun toPem(): String {
         checkNotDestroyed()
-        val sb = StringBuilder()
-        sb.append("-----BEGIN PRIVATE KEY-----\n")
-        sb.append(Base64.Mime.encode(toPkcs8()))
-        sb.append("\n-----END PRIVATE KEY-----\n")
-        return sb.toString()
+        val pkcs8 = toPkcs8()
+        return try {
+            val sb = StringBuilder()
+            sb.append("-----BEGIN PRIVATE KEY-----\n")
+            sb.append(Base64.Mime.encode(pkcs8))
+            sb.append("\n-----END PRIVATE KEY-----\n")
+            sb.toString()
+        } finally {
+            pkcs8.secureZero()
+        }
     }
 
     /**
@@ -184,19 +187,28 @@ class MlKemPrivateKey(
          * @param publicKey the public key if known, or null if to be reconstructed.
          */
         fun fromPkcs8(pkcs8Bytes: ByteArray, publicKey: MlKemPublicKey? = null): MlKemPrivateKey {
-            val seq = ASN1.decode(pkcs8Bytes.wrapAsByteStringUnsafe()) as ASN1Sequence
-            val algId = seq.elements[1] as ASN1Sequence
-            val oid = (algId.elements[0] as ASN1ObjectIdentifier).oid
+            val seq = SensitiveDer.decodeSequence(pkcs8Bytes)
+            require(seq.size >= 3) { "Invalid ML-KEM PKCS#8 SEQUENCE" }
+            val version = SensitiveDer.parseLong(seq[0])
+            require(version == 0L || version == 1L) { "Unsupported PKCS#8 version $version" }
+            val algId = SensitiveDer.requireSequence(seq[1])
+            require(algId.isNotEmpty()) { "Missing algorithm OID in PKCS#8" }
+            val oid = SensitiveDer.parseOid(algId[0])
             val algorithm = when (oid) {
                 OID.ML_KEM_512.oid -> Algorithm.ML_KEM_512
                 OID.ML_KEM_768.oid -> Algorithm.ML_KEM_768
                 OID.ML_KEM_1024.oid -> Algorithm.ML_KEM_1024
                 else -> throw IllegalArgumentException("Unsupported ML-KEM OID: $oid")
             }
-            val privKeyOctets = (seq.elements[2] as ASN1OctetString).value
+            val privOctet = SensitiveDer.requireOctetString(seq[2])
             val effectivePublicKey = publicKey
                 ?: throw IllegalArgumentException("publicKey is required to deserialize ML-KEM private key")
-            return MlKemPrivateKey(algorithm, privKeyOctets, effectivePublicKey)
+            val privKeyOctets = privOctet.copyContentBytes()
+            return try {
+                MlKemPrivateKey(algorithm, privKeyOctets, effectivePublicKey)
+            } finally {
+                privKeyOctets.secureZero()
+            }
         }
 
         /**
@@ -216,7 +228,11 @@ class MlKemPrivateKey(
                     .replace("-----END PRIVATE KEY-----", "")
                     .trim()
             )
-            return fromPkcs8(encoded, publicKey)
+            return try {
+                fromPkcs8(encoded, publicKey)
+            } finally {
+                encoded.secureZero()
+            }
         }
 
         /**
@@ -229,7 +245,7 @@ class MlKemPrivateKey(
             val privBytes = coseKey.labels[Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel]?.asBstr
                 ?: throw IllegalArgumentException("Missing priv key in COSE Key")
             val pubKey = MlKemPublicKey.fromCoseKey(coseKey)
-            return MlKemPrivateKey(pubKey.algorithm, privBytes, pubKey)
+            return privBytes.withUnsafeByteArray { MlKemPrivateKey(pubKey.algorithm, it, pubKey) }
         }
 
         /**

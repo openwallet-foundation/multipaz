@@ -15,22 +15,31 @@
  */
 package org.multipaz.securearea
 
+import org.multipaz.cbor.Cbor
+import org.multipaz.cbor.CborMap
+import org.multipaz.cbor.toDataItem
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.Hkdf
+import org.multipaz.crypto.HybridKemPublicKey
+import org.multipaz.crypto.MlKemPublicKey
 import org.multipaz.crypto.RsaPublicKey
 import org.multipaz.crypto.RsaSignature
 import org.multipaz.crypto.SecretKey
 import org.multipaz.crypto.SecureByteString
 import org.multipaz.crypto.checkSignature
+import org.multipaz.crypto.secureZero
 import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.securearea.software.SoftwareKeyUnlockData
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.securearea.software.SoftwareUserAuthType
+import org.multipaz.securearea.software.toCbor
 import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.storage.ephemeral.EphemeralStorage
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -833,6 +842,126 @@ class SoftwareSecureAreaTest {
             Algorithm.ES256,
             signature
         )
+    }
+
+    @Test
+    fun testPassphraseProtectedAllKeyTypesAndLegacyCompatibility() = runTest {
+        val storage = EphemeralStorage()
+        val ks = SoftwareSecureArea.create(storage)
+        val passphrase = "passphrase-protected-test"
+        val signingAlgorithms = listOf(
+            Algorithm.ESP256,
+            Algorithm.RS256_2048,
+            Algorithm.ML_DSA_65,
+            Algorithm.ML_DSA_44_ES256,
+        )
+        val kemAlgorithms = listOf(
+            Algorithm.ML_KEM_768,
+            Algorithm.MLKEM768_X25519,
+        )
+
+        val message = ByteString(1, 2, 3, 4)
+        for (alg in signingAlgorithms) {
+            if (alg !in ks.supportedAlgorithms) continue
+            val alias = "pp_${alg.name}"
+            ks.createKey(
+                alias,
+                SoftwareCreateKeySettings.Builder()
+                    .setAlgorithm(alg)
+                    .setPassphraseRequired(true, passphrase, null)
+                    .build()
+            )
+            // Reload from a fresh SoftwareSecureArea instance over the same storage
+            val ksReloaded = SoftwareSecureArea.create(storage)
+            assertFailsWith<KeyLockedException> {
+                withContext(MockKeyUnlockDataProvider(passphrase = "wrong")) {
+                    ksReloaded.sign(alias, message)
+                }
+            }
+            val sig = withContext(MockKeyUnlockDataProvider(passphrase = passphrase)) {
+                ksReloaded.sign(alias, message)
+            }
+            val checkAlg = when (alg) {
+                Algorithm.ESP256 -> Algorithm.ES256
+                Algorithm.RS256_2048 -> Algorithm.RS256
+                else -> alg
+            }
+            Crypto.checkSignature(ksReloaded.getKeyInfo(alias).publicKey, message, checkAlg, sig)
+        }
+
+        for (alg in kemAlgorithms) {
+            if (alg !in ks.supportedAlgorithms) continue
+            val alias = "pp_${alg.name}"
+            ks.createKey(
+                alias,
+                SoftwareCreateKeySettings.Builder()
+                    .setAlgorithm(alg)
+                    .setPassphraseRequired(true, passphrase, null)
+                    .build()
+            )
+            val ksReloaded = SoftwareSecureArea.create(storage)
+            val encap = when (val pubKey = ksReloaded.getKeyInfo(alias).publicKey) {
+                is MlKemPublicKey -> Crypto.kemEncapsulate(pubKey)
+                is HybridKemPublicKey -> Crypto.kemEncapsulate(pubKey)
+                else -> fail("Unexpected public key type $pubKey")
+            }
+            assertFailsWith<KeyLockedException> {
+                withContext(MockKeyUnlockDataProvider(passphrase = "wrong")) {
+                    ksReloaded.kemDecapsulate(alias, encap.ciphertext)
+                }
+            }
+            withContext(MockKeyUnlockDataProvider(passphrase = passphrase)) {
+                ksReloaded.kemDecapsulate(alias, encap.ciphertext).use { decap ->
+                    assertEquals(encap.sharedSecret, decap)
+                }
+            }
+            encap.close()
+        }
+
+        // Verify backward compatibility with indefinite-length Cbor.encode(CoseKey) ciphertext entries
+        val table = storage.getTable(SoftwareSecureArea.tableSpec)
+        val ecRawKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val encodedPub = Cbor.encode(ecRawKey.publicKey.toCoseKey().toDataItem())
+        val ikm = passphrase.encodeToByteArray()
+        val encKey = try {
+            SecretKey(ikm).use { ikmKey ->
+                Hkdf.deriveKey(
+                    Algorithm.HMAC_SHA256,
+                    ikmKey,
+                    encodedPub,
+                    ByteString("ICPrivateKeyEncryption1".encodeToByteArray()),
+                    32
+                )
+            }
+        } finally {
+            ikm.secureZero()
+        }
+        val iv = ByteArray(12) { (it + 1).toByte() }
+        val legacyCleartext = Cbor.encode(
+            CborMap(ecRawKey.toCoseKey().toDataItem().asMap.toMutableMap(), indefiniteLength = true)
+        ).toByteArray()
+        val encryptedLegacy = try {
+            Crypto.encryptBytes(Algorithm.A256GCM, encKey, iv, legacyCleartext)
+        } finally {
+            encKey.close()
+            legacyCleartext.secureZero()
+        }
+        val legacyMetadata = SoftwareSecureArea.KeyMetadata(
+            algorithm = Algorithm.ESP256,
+            passphraseRequired = true,
+            privateKey = null,
+            encryptedPrivateKey = encryptedLegacy.wrapAsByteStringUnsafe(),
+            encryptedPrivateKeyIv = iv.wrapAsByteStringUnsafe(),
+            encodedPublicKey = encodedPub,
+            passphraseConstraints = null
+        )
+        table.insert(key = "legacyPassphraseKey", data = legacyMetadata.toCbor())
+        val ksLegacy = SoftwareSecureArea.create(storage)
+        val legacySig = withContext(MockKeyUnlockDataProvider(passphrase = passphrase)) {
+            ksLegacy.sign("legacyPassphraseKey", message)
+        }
+        Crypto.checkSignature(ecRawKey.publicKey, message, Algorithm.ES256, legacySig)
+        ecRawKey.close()
     }
 
     @Test

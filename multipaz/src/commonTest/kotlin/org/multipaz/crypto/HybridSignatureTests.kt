@@ -319,7 +319,7 @@ class HybridSignatureTests {
                     listOf(
                         ASN1Integer(1L),
                         ASN1Sequence(listOf(ASN1ObjectIdentifier(spec.oid))),
-                        ASN1OctetString(privKey.encoded),
+                        ASN1OctetString(ByteString(privKey.encoded)),
                         ASN1TaggedObject(
                             ASN1TagClass.CONTEXT_SPECIFIC,
                             ASN1Encoding.PRIMITIVE,
@@ -364,7 +364,7 @@ class HybridSignatureTests {
                     listOf(
                         ASN1Integer(2L),
                         ASN1Sequence(listOf(ASN1ObjectIdentifier(spec.oid))),
-                        ASN1OctetString(privKey.encoded),
+                        ASN1OctetString(ByteString(privKey.encoded)),
                         ASN1TaggedObject(
                             ASN1TagClass.CONTEXT_SPECIFIC,
                             ASN1Encoding.PRIMITIVE,
@@ -411,7 +411,7 @@ class HybridSignatureTests {
 
         // Non-Table-3 ECPrivateKey (e.g., extra trailing byte / wrong length) must fail
         assertFailsWith<IllegalArgumentException> {
-            HybridPrivateKey(Algorithm.ML_DSA_44_ES256, ByteString(privBytes.toByteArray() + byteArrayOf(0x00)), pubKey)
+            HybridPrivateKey(Algorithm.ML_DSA_44_ES256, privBytes.toByteArray() + byteArrayOf(0x00), pubKey)
         }
 
         // Valid signature mutated to non-minimal DER ECDSA component must fail

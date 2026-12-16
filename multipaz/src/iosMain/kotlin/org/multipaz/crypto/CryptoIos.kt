@@ -346,12 +346,16 @@ actual object Crypto {
         }
         val privKeyBytes = (ret[0] as NSData).toByteArray()
         val pubKeyBytes = (ret[1] as NSData).toByteArray()
-        return if (curve == EcCurve.X25519) {
-            EcPrivateKeyOkp(curve, privKeyBytes, ByteString(pubKeyBytes))
-        } else {
-            val x = pubKeyBytes.sliceArray(IntRange(0, pubKeyBytes.size / 2 - 1))
-            val y = pubKeyBytes.sliceArray(IntRange(pubKeyBytes.size / 2, pubKeyBytes.size - 1))
-            EcPrivateKeyDoubleCoordinate(curve, privKeyBytes, ByteString(x), ByteString(y))
+        return try {
+            if (curve == EcCurve.X25519) {
+                EcPrivateKeyOkp(curve, privKeyBytes, ByteString(pubKeyBytes))
+            } else {
+                val x = pubKeyBytes.sliceArray(IntRange(0, pubKeyBytes.size / 2 - 1))
+                val y = pubKeyBytes.sliceArray(IntRange(pubKeyBytes.size / 2, pubKeyBytes.size - 1))
+                EcPrivateKeyDoubleCoordinate(curve, privKeyBytes, ByteString(x), ByteString(y))
+            }
+        } finally {
+            privKeyBytes.secureZero()
         }
     }
 
@@ -363,7 +367,11 @@ actual object Crypto {
         val privKeyBytes = (ret[0] as NSData).toByteArray()
         val pubKeyBytes = (ret[1] as NSData).toByteArray()
         val pubKey = RsaPublicKey.fromPkcs1(pubKeyBytes.wrapAsByteStringUnsafe())
-        return RsaPrivateKey.fromPkcs1(privKeyBytes, pubKey)
+        return try {
+            RsaPrivateKey.fromPkcs1(privKeyBytes, pubKey)
+        } finally {
+            privKeyBytes.secureZero()
+        }
     }
 
     actual suspend fun createMlDsaPrivateKey(
@@ -382,7 +390,11 @@ actual object Crypto {
         val seed = (ret[0] as NSData).toByteArray()
         val pubBytes = (ret[1] as NSData).toByteArray()
         val publicKey = MlDsaPublicKey(algorithm, ByteString(pubBytes))
-        return MlDsaPrivateKey(algorithm, ByteString(seed), publicKey)
+        return try {
+            MlDsaPrivateKey(algorithm, seed, publicKey)
+        } finally {
+            seed.secureZero()
+        }
     }
 
     actual suspend fun createMlKemPrivateKey(
@@ -401,7 +413,11 @@ actual object Crypto {
         val seed = (ret[0] as NSData).toByteArray()
         val pubBytes = (ret[1] as NSData).toByteArray()
         val publicKey = MlKemPublicKey(algorithm, ByteString(pubBytes))
-        return MlKemPrivateKey(algorithm, ByteString(seed), publicKey)
+        return try {
+            MlKemPrivateKey(algorithm, seed, publicKey)
+        } finally {
+            seed.secureZero()
+        }
     }
 
     actual suspend fun createHybridPrivateKey(
@@ -466,11 +482,16 @@ actual object Crypto {
             "PS512" -> "PS512"
             else -> throw IllegalArgumentException("Unsupported RSA signing algorithm $signatureAlgorithm")
         }
-        val signature = SwiftBridge.rsaSign(
-            key.toPkcs1().toNSData(),
-            algName,
-            message.toNSData()
-        )?.toByteArray() ?: throw IllegalStateException("RSA signing failed")
+        val pkcs1 = key.toPkcs1()
+        val signature = try {
+            SwiftBridge.rsaSign(
+                pkcs1.toNSData(),
+                algName,
+                message.toNSData()
+            )?.toByteArray()
+        } finally {
+            pkcs1.secureZero()
+        } ?: throw IllegalStateException("RSA signing failed")
         return RsaSignature(ByteString(signature))
     }
 
@@ -598,7 +619,7 @@ actual object Crypto {
         val pubBytes = SwiftBridge.mlkemPrivateKeyFromSeed(algName, seed.toNSData())?.toByteArray()
             ?: throw IllegalStateException("Failed to derive ML-KEM key from seed (requires iOS 26+)")
         val publicKey = MlKemPublicKey(algorithm, ByteString(pubBytes))
-        return MlKemPrivateKey(algorithm, ByteString(seed.copyOf()), publicKey)
+        return MlKemPrivateKey(algorithm, seed, publicKey)
     }
 
     internal actual suspend fun createEcPrivateKeyFromScalar(
@@ -614,11 +635,11 @@ actual object Crypto {
         )?.toByteArray()
             ?: throw IllegalArgumentException("Invalid scalar for ${curve.name}")
         return when (curve) {
-            EcCurve.X25519 -> EcPrivateKeyOkp(curve, scalar.copyOf(), ByteString(pubKeyBytes))
+            EcCurve.X25519 -> EcPrivateKeyOkp(curve, scalar, ByteString(pubKeyBytes))
             else -> {
                 val x = pubKeyBytes.sliceArray(IntRange(0, pubKeyBytes.size / 2 - 1))
                 val y = pubKeyBytes.sliceArray(IntRange(pubKeyBytes.size / 2, pubKeyBytes.size - 1))
-                EcPrivateKeyDoubleCoordinate(curve, scalar.copyOf(), ByteString(x), ByteString(y))
+                EcPrivateKeyDoubleCoordinate(curve, scalar, ByteString(x), ByteString(y))
             }
         }
     }

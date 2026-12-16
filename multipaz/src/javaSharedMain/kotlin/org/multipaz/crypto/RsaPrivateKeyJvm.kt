@@ -47,21 +47,55 @@ fun JavaPrivateKey.toRsaPrivateKey(publicKey: RsaPublicKey? = null): RsaPrivateK
             modulus = ByteString(stripLeadingZero(this.modulus.toByteArray())),
             publicExponent = ByteString(stripLeadingZero(this.publicExponent.toByteArray()))
         )
-        RsaPrivateKey(
-            publicKey = pub,
-            privateExponent = stripLeadingZero(this.privateExponent.toByteArray()),
-            p = stripLeadingZero(this.primeP.toByteArray()),
-            q = stripLeadingZero(this.primeQ.toByteArray()),
-            dp = stripLeadingZero(this.primeExponentP.toByteArray()),
-            dq = stripLeadingZero(this.primeExponentQ.toByteArray()),
-            qInv = stripLeadingZero(this.crtCoefficient.toByteArray())
-        )
+        val dRaw = this.privateExponent.toByteArray()
+        val pRaw = this.primeP.toByteArray()
+        val qRaw = this.primeQ.toByteArray()
+        val dpRaw = this.primeExponentP.toByteArray()
+        val dqRaw = this.primeExponentQ.toByteArray()
+        val qInvRaw = this.crtCoefficient.toByteArray()
+        val d = stripLeadingZero(dRaw)
+        val p = stripLeadingZero(pRaw)
+        val q = stripLeadingZero(qRaw)
+        val dp = stripLeadingZero(dpRaw)
+        val dq = stripLeadingZero(dqRaw)
+        val qInv = stripLeadingZero(qInvRaw)
+        try {
+            RsaPrivateKey(
+                publicKey = pub,
+                privateExponent = d,
+                p = p,
+                q = q,
+                dp = dp,
+                dq = dq,
+                qInv = qInv
+            )
+        } finally {
+            dRaw.secureZero()
+            pRaw.secureZero()
+            qRaw.secureZero()
+            dpRaw.secureZero()
+            dqRaw.secureZero()
+            qInvRaw.secureZero()
+            d.secureZero()
+            p.secureZero()
+            q.secureZero()
+            dp.secureZero()
+            dq.secureZero()
+            qInv.secureZero()
+        }
     } else if (this is RSAPrivateKey) {
         requireNotNull(publicKey) { "publicKey must be provided when converting non-CRT RSAPrivateKey" }
-        RsaPrivateKey(
-            publicKey = publicKey,
-            privateExponent = stripLeadingZero(this.privateExponent.toByteArray())
-        )
+        val dRaw = this.privateExponent.toByteArray()
+        val d = stripLeadingZero(dRaw)
+        try {
+            RsaPrivateKey(
+                publicKey = publicKey,
+                privateExponent = d
+            )
+        } finally {
+            dRaw.secureZero()
+            d.secureZero()
+        }
     } else {
         throw IllegalArgumentException("Expected RSAPrivateKey")
     }
