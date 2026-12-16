@@ -109,19 +109,17 @@ class MdocCredentialValidationTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = harness.dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()),
                 unprotectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to harness.dsKey.certChain.toDataItem())
             ).toDataItem()
         )
-        val candidateData = ByteString(
-            Cbor.encode(
-                buildCborMap {
-                    put("nameSpaces", namespaces.toDataItem())
-                    put("issuerAuth", RawCbor(issuerAuth))
-                }
-            )
+        val candidateData = Cbor.encode(
+            buildCborMap {
+                put("nameSpaces", namespaces.toDataItem())
+                put("issuerAuth", RawCbor(issuerAuth))
+            }
         )
 
         // Validate candidate data BEFORE certifying
@@ -177,7 +175,7 @@ class MdocCredentialValidationTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = harness.dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()),
                 unprotectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to harness.dsKey.certChain.toDataItem())
@@ -190,7 +188,7 @@ class MdocCredentialValidationTest {
             }
         )
 
-        credential.certify(ByteString(issuerProvidedData))
+        credential.certify(issuerProvidedData)
         val result = credential.validate(now = harness.validFrom + 1.days)
         assertTrue(result.hasErrors)
         assertTrue(result.errors.any { it.message.contains("Credential docType") && it.message.contains("does not match MSO docType") })
@@ -231,7 +229,7 @@ class MdocCredentialValidationTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = harness.dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()),
                 unprotectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to harness.dsKey.certChain.toDataItem())
@@ -244,7 +242,7 @@ class MdocCredentialValidationTest {
             }
         )
 
-        credential.certify(ByteString(issuerProvidedData))
+        credential.certify(issuerProvidedData)
         val result = credential.validate(now = harness.validFrom + 1.days)
         assertTrue(result.hasErrors)
         assertTrue(result.errors.any { it.message.contains("does not match deviceKey in MSO") })
@@ -281,7 +279,7 @@ class MdocCredentialValidationTest {
         val taggedMso = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso.toDataItem()))))
         val coseSign1 = Cose.coseSign1Sign(
             signingKey = harness.dsKey,
-            message = taggedMso,
+            message = taggedMso.toByteArray(),
             includeMessageInPayload = true,
             protectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()),
             unprotectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to harness.dsKey.certChain.toDataItem())
@@ -290,7 +288,7 @@ class MdocCredentialValidationTest {
         val badSignatureBytes = coseSign1.signature.toByteArray().copyOf().apply { this[0] = (this[0] + 1).toByte() }
         val badCoseSign1 = Cose.coseSign1Sign(
             signingKey = harness.dsKey,
-            message = taggedMso,
+            message = taggedMso.toByteArray(),
             includeMessageInPayload = true,
             protectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()),
             unprotectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to harness.dsKey.certChain.toDataItem())
@@ -300,7 +298,7 @@ class MdocCredentialValidationTest {
                 add(badCoseSign1.toDataItem().asArray[0])
                 add(badCoseSign1.toDataItem().asArray[1])
                 add(badCoseSign1.toDataItem().asArray[2])
-                add(badSignatureBytes)
+                add(ByteString(badSignatureBytes))
             }
         )
         val issuerProvidedData = Cbor.encode(
@@ -310,7 +308,7 @@ class MdocCredentialValidationTest {
             }
         )
 
-        credential.certify(ByteString(issuerProvidedData))
+        credential.certify(issuerProvidedData)
         val result = credential.validate(now = harness.validFrom + 1.days)
         assertTrue(result.hasErrors)
         assertTrue(result.errors.any { it.message.contains("Signature on MSO failed to verify") })
@@ -367,7 +365,7 @@ class MdocCredentialValidationTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = badDsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()),
                 unprotectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to badDsKey.certChain.toDataItem())
@@ -380,7 +378,7 @@ class MdocCredentialValidationTest {
             }
         )
 
-        credential.certify(ByteString(issuerProvidedData))
+        credential.certify(issuerProvidedData)
         val result = credential.validate(now = harness.validFrom + 1.days)
         assertTrue(result.hasErrors)
         assertTrue(result.errors.any { it.message.contains("DIGITAL_SIGNATURE") })
@@ -419,7 +417,7 @@ class MdocCredentialValidationTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = harness.dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()),
                 unprotectedHeaders = mapOf(CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to harness.dsKey.certChain.toDataItem())
@@ -432,7 +430,7 @@ class MdocCredentialValidationTest {
             }
         )
 
-        credential.certify(ByteString(issuerProvidedData))
+        credential.certify(issuerProvidedData)
         val result = credential.validate(now = harness.validFrom + 1.days)
         assertTrue(result.hasErrors)
         assertTrue(result.errors.any { it.message.contains("before DS certificate validity period") })
@@ -528,7 +526,7 @@ class MdocCredentialValidationTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -538,13 +536,11 @@ class MdocCredentialValidationTest {
                 )
             ).toDataItem()
         )
-        val issuerProvidedData = ByteString(
-            Cbor.encode(
-                buildCborMap {
-                    put("nameSpaces", namespaces.toDataItem())
-                    put("issuerAuth", RawCbor(issuerAuth))
-                }
-            )
+        val issuerProvidedData = Cbor.encode(
+            buildCborMap {
+                put("nameSpaces", namespaces.toDataItem())
+                put("issuerAuth", RawCbor(issuerAuth))
+            }
         )
 
         val result = credential.validate(issuerProvidedData, now = harness.validFrom + 1.days)
@@ -566,7 +562,7 @@ class MdocCredentialValidationTest {
             validUntil = harness.validUntil
         )
             .setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
-            .addExtension(OID.X509_EXTENSION_BASIC_CONSTRAINTS.oid, true, byteArrayOf(0x01, 0x01, 0x00))
+            .addExtension(OID.X509_EXTENSION_BASIC_CONSTRAINTS.oid, true, ByteString(0x01, 0x01, 0x00))
             .build()
 
         val dsKey = AsymmetricKey.X509CertifiedExplicit(
@@ -603,7 +599,7 @@ class MdocCredentialValidationTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -613,13 +609,11 @@ class MdocCredentialValidationTest {
                 )
             ).toDataItem()
         )
-        val issuerProvidedData = ByteString(
-            Cbor.encode(
-                buildCborMap {
-                    put("nameSpaces", namespaces.toDataItem())
-                    put("issuerAuth", RawCbor(issuerAuth))
-                }
-            )
+        val issuerProvidedData = Cbor.encode(
+            buildCborMap {
+                put("nameSpaces", namespaces.toDataItem())
+                put("issuerAuth", RawCbor(issuerAuth))
+            }
         )
 
         val result = credential.validate(issuerProvidedData, now = harness.validFrom + 1.days)
@@ -656,7 +650,7 @@ class MdocCredentialValidationTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = harness.dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -666,13 +660,11 @@ class MdocCredentialValidationTest {
                 )
             ).toDataItem()
         )
-        val candidateData = ByteString(
-            Cbor.encode(
-                buildCborMap {
-                    put("nameSpaces", namespaces.toDataItem())
-                    put("issuerAuth", RawCbor(issuerAuth))
-                }
-            )
+        val candidateData = Cbor.encode(
+            buildCborMap {
+                put("nameSpaces", namespaces.toDataItem())
+                put("issuerAuth", RawCbor(issuerAuth))
+            }
         )
 
         val preCertifyResult = credential.validate(candidateData, now = harness.validFrom + 1.days)
@@ -723,23 +715,21 @@ class MdocCredentialValidationTest {
         val keyBoundIssuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = harness.dsKey,
-                message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(keyBoundMso.toDataItem())))),
+                message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(keyBoundMso.toDataItem())))).toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
                 ),
                 unprotectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to harness.dsKey.certChain.toDataItem()
-                )
+                ),
             ).toDataItem()
         )
-        val keyBoundData = ByteString(
-            Cbor.encode(
-                buildCborMap {
-                    put("nameSpaces", namespaces.toDataItem())
-                    put("issuerAuth", RawCbor(keyBoundIssuerAuth))
-                }
-            )
+        val keyBoundData = Cbor.encode(
+            buildCborMap {
+                put("nameSpaces", namespaces.toDataItem())
+                put("issuerAuth", RawCbor(keyBoundIssuerAuth))
+            }
         )
         val keylessMismatchResult = keylessCredential.validate(keyBoundData, now = harness.validFrom + 1.days)
         assertTrue(keylessMismatchResult.hasErrors)
@@ -760,7 +750,7 @@ class MdocCredentialValidationTest {
         val keylessIssuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = harness.dsKey,
-                message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(keylessMso.toDataItem())))),
+                message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(keylessMso.toDataItem())))).toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -770,13 +760,11 @@ class MdocCredentialValidationTest {
                 )
             ).toDataItem()
         )
-        val keylessData = ByteString(
-            Cbor.encode(
-                buildCborMap {
-                    put("nameSpaces", namespaces.toDataItem())
-                    put("issuerAuth", RawCbor(keylessIssuerAuth))
-                }
-            )
+        val keylessData = Cbor.encode(
+            buildCborMap {
+                put("nameSpaces", namespaces.toDataItem())
+                put("issuerAuth", RawCbor(keylessIssuerAuth))
+            }
         )
         val keyBoundMismatchResult = keyBoundCredential.validate(keylessData, now = harness.validFrom + 1.days)
         assertTrue(keyBoundMismatchResult.hasErrors)
@@ -816,7 +804,7 @@ class MdocCredentialValidationTest {
         val issuerAuthWithX5Chain = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = harness.dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
@@ -829,13 +817,11 @@ class MdocCredentialValidationTest {
             ).toDataItem()
         )
         credential.certify(
-            ByteString(
-                Cbor.encode(
-                    buildCborMap {
-                        put("nameSpaces", namespaces.toDataItem())
-                        put("issuerAuth", RawCbor(issuerAuthWithX5Chain))
-                    }
-                )
+            Cbor.encode(
+                buildCborMap {
+                    put("nameSpaces", namespaces.toDataItem())
+                    put("issuerAuth", RawCbor(issuerAuthWithX5Chain))
+                }
             )
         )
         val withX5ChainResult = credential.validate(now = harness.validFrom + 1.days)
@@ -849,7 +835,7 @@ class MdocCredentialValidationTest {
         val issuerAuthNoX5Chain = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = harness.dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
@@ -860,13 +846,11 @@ class MdocCredentialValidationTest {
             ).toDataItem()
         )
         val noX5ChainResult = credential.validate(
-            ByteString(
-                Cbor.encode(
-                    buildCborMap {
-                        put("nameSpaces", namespaces.toDataItem())
-                        put("issuerAuth", RawCbor(issuerAuthNoX5Chain))
-                    }
-                )
+            Cbor.encode(
+                buildCborMap {
+                    put("nameSpaces", namespaces.toDataItem())
+                    put("issuerAuth", RawCbor(issuerAuthNoX5Chain))
+                }
             ),
             now = harness.validFrom + 1.days
         )

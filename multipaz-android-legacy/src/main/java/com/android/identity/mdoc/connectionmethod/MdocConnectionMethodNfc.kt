@@ -1,5 +1,6 @@
 package com.android.identity.mdoc.connectionmethod
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.buildByteString
 import kotlinx.io.bytestring.encodeToByteString
@@ -38,7 +39,7 @@ data class MdocConnectionMethodNfc(
                     put(OPTION_KEY_RESPONSE_DATA_FIELD_MAX_LENGTH, responseDataFieldMaxLength)
                 }
             }
-        )
+        ).toByteArray()
     }
 
     private fun ByteStringBuilder.appendEncodedInt(dataType: UByte, value: Int) {
@@ -123,7 +124,7 @@ data class MdocConnectionMethodNfc(
         private const val OPTION_KEY_RESPONSE_DATA_FIELD_MAX_LENGTH = 1L
 
         internal fun fromDeviceEngagement(encodedDeviceRetrievalMethod: ByteArray): MdocConnectionMethodNfc? {
-            val array = Cbor.decode(encodedDeviceRetrievalMethod)
+            val array = Cbor.decode(ByteString(encodedDeviceRetrievalMethod))
             val type = array[0].asNumber
             val version = array[1].asNumber
             require(type == METHOD_TYPE)

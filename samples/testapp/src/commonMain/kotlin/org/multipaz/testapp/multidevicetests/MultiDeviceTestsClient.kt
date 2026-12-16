@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.mdoc.engagement.DeviceEngagement
 import kotlin.time.Clock
@@ -65,7 +66,7 @@ class MultiDeviceTestsClient(
                 Logger.i(TAG, "====== STARTING ITERATION ${iterationNumber} OF ${numIterationsTotal} ======")
                 Logger.i(TAG, "Test: $test")
                 Logger.dHex(TAG, "DeviceEngagement from server", encodedDeviceEngagement)
-                val deviceEngagement = DeviceEngagement.fromDataItem(Cbor.decode(encodedDeviceEngagement))
+                val deviceEngagement = DeviceEngagement.fromDataItem(Cbor.decode(ByteString(encodedDeviceEngagement)))
                 val rawConnectionMethod = deviceEngagement.connectionMethods[0]
                 val connectionMethod = if (getPsmFromReader) {
                     val bleCm = rawConnectionMethod as MdocConnectionMethod.Ble
@@ -180,18 +181,18 @@ class MultiDeviceTestsClient(
                         val timeEnd = Clock.System.now()
                         val timeEngagementToResponseMsec = (timeEnd - timeStart).toInt(DurationUnit.MILLISECONDS)
                         val scanningTimeMsec = transport.scanningTime?.toInt(DurationUnit.MILLISECONDS) ?: 0
-                        val encodedStats = Cbor.encode(transport.stats.toDataItem()).toBase64Url()
+                        val encodedStats = Cbor.encode(transport.stats.toDataItem()).toByteArray().toBase64Url()
                         sendChannel.writeStringUtf8("TestPresentationSuccess $timeEngagementToResponseMsec " +
                                 "$scanningTimeMsec $encodedStats\n")
                     }
                 } catch (e: TimeoutCancellationException) {
-                    val encodedStats = Cbor.encode(transport.stats.toDataItem()).toBase64Url()
+                    val encodedStats = Cbor.encode(transport.stats.toDataItem()).toByteArray().toBase64Url()
                     sendChannel.writeStringUtf8("TestPresentationTimeout $encodedStats\n")
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     Logger.w(TAG, "Iteration failed", e)
                     e.printStackTrace()
-                    val encodedStats = Cbor.encode(transport.stats.toDataItem()).toBase64Url()
+                    val encodedStats = Cbor.encode(transport.stats.toDataItem()).toByteArray().toBase64Url()
                     sendChannel.writeStringUtf8("TestPresentationFailed $encodedStats\n")
                 } finally {
                     transport.close()

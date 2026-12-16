@@ -1069,8 +1069,8 @@ private fun ChildrenBuilder.renderMdocClaimsTable(
                 }
                 tbody {
                     claims.forEachIndexed { cIdx, claim ->
-                        val bstr = claim.value as? Bstr
-                        val imgMime = bstr?.let { detectImageMime(it.value) }
+                        val imgBytes = (claim.value as? Bstr)?.value?.toByteArray()
+                        val imgMime = imgBytes?.let { detectImageMime(it) }
                         tr {
                             key = "$heading-$cIdx"
                             td {
@@ -1079,9 +1079,9 @@ private fun ChildrenBuilder.renderMdocClaimsTable(
                             }
                             td {
                                 css { padding = 6.px; borderBottom = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_800)); color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
-                                if (imgMime != null) {
+                                if (imgMime != null && imgBytes != null) {
                                     img {
-                                        src = "data:$imgMime;base64,${bstr.value.toBase64()}"
+                                        src = "data:$imgMime;base64,${imgBytes.toBase64()}"
                                         alt = claim.dataElementName
                                         css {
                                             maxWidth = 120.px

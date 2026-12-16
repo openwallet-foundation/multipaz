@@ -18,6 +18,7 @@
 package com.android.identity.android.mdoc.util
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.CborMap
@@ -53,17 +54,17 @@ object CredmanUtil {
             CborMap.builder()
                 .put("version", ANDROID_CREDENTIAL_DOCUMENT_VERSION)
                 .putMap("encryptionParameters")
-                .put("pkEm", encapsulatedPublicKey.asUncompressedPointEncoding.toByteArray())
+                .put("pkEm", encapsulatedPublicKey.asUncompressedPointEncoding)
                 .end()
-                .put("cipherText", cipherText)
+                .put("cipherText", ByteString(cipherText))
                 .end()
                 .build()
-        )
+        ).toByteArray()
     }
 
     fun parseCredentialDocument(encodedCredentialDocument: ByteArray
     ): Pair<ByteArray, EcPublicKey> {
-        val map = Cbor.decode(encodedCredentialDocument)
+        val map = Cbor.decode(ByteString(encodedCredentialDocument))
         val version = map["version"].asTstr
         if (!version.equals(ANDROID_CREDENTIAL_DOCUMENT_VERSION)) {
             throw IllegalArgumentException("Unexpected version $version")
@@ -71,8 +72,8 @@ object CredmanUtil {
         val encryptionParameters = map["encryptionParameters"]
         val pkEm = encryptionParameters["pkEm"].asBstr
         val encapsulatedPublicKey =
-            EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(EcCurve.P256, ByteString(pkEm))
-        val cipherText = map["cipherText"].asBstr
+            EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(EcCurve.P256, pkEm)
+        val cipherText = map["cipherText"].asBstr.toByteArray()
         return Pair(cipherText, encapsulatedPublicKey)
     }
 
@@ -99,13 +100,13 @@ object CredmanUtil {
                 .add(Simple.NULL) // EReaderKeyBytes
                 .addArray() // AndroidHandover
                 .add(ANDROID_HANDOVER_V1)
-                .add(nonce)
-                .add(packageName.toByteArray())
-                .add(requesterIdHash)
+                .add(ByteString(nonce))
+                .add(packageName.encodeToByteString())
+                .add(ByteString(requesterIdHash))
                 .end()
                 .end()
                 .build()
-        )
+        ).toByteArray()
     }
 
     //    SessionTranscript = [
@@ -147,12 +148,12 @@ object CredmanUtil {
                 .add(Simple.NULL) // EReaderKeyBytes
                 .addArray() // BrowserHandover
                 .add(BROWSER_HANDOVER_V1)
-                .add(nonce)
+                .add(ByteString(nonce))
                 .add(originInfoBytes)
-                .add(requesterIdHash)
+                .add(ByteString(requesterIdHash))
                 .end()
                 .end()
                 .build()
-        )
+        ).toByteArray()
     }
 }

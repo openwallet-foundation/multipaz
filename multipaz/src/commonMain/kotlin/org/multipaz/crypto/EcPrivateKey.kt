@@ -22,6 +22,7 @@ import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.X509SignedBuilder.Companion.getCurveAlgorithmSeq
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toHex
+import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 
@@ -102,7 +103,7 @@ sealed class EcPrivateKey(
                 }
                 ASN1Sequence(listOf(
                     ASN1Integer(1L),
-                    ASN1OctetString(d),
+                    ASN1OctetString(d.wrapAsByteStringUnsafe()),
                     ASN1TaggedObject(
                         cls = ASN1TagClass.CONTEXT_SPECIFIC,
                         enc = ASN1Encoding.CONSTRUCTED,
@@ -112,7 +113,7 @@ sealed class EcPrivateKey(
                 ))
             }
             is EcPrivateKeyOkp -> {
-                ASN1OctetString(d)
+                ASN1OctetString(d.wrapAsByteStringUnsafe())
             }
         }
         val privateKeyInfoSeq = ASN1Sequence(listOf(
@@ -122,7 +123,7 @@ sealed class EcPrivateKey(
         ))
         val sb = StringBuilder()
         sb.append("-----BEGIN PRIVATE KEY-----\n")
-        sb.append(Base64.Mime.encode(ASN1.encode(privateKeyInfoSeq)))
+        sb.append(Base64.Mime.encode(ASN1.encode(privateKeyInfoSeq).toByteArray()))
         sb.append("\n-----END PRIVATE KEY-----\n")
         return sb.toString()
     }
@@ -161,7 +162,7 @@ sealed class EcPrivateKey(
                 .replace("-----BEGIN PRIVATE KEY-----", "")
                 .replace("-----END PRIVATE KEY-----", "")
                 .trim())
-            val privateKeyInfo = ASN1.decode(encoded) as ASN1Sequence
+            val privateKeyInfo = ASN1.decode(encoded.wrapAsByteStringUnsafe()) as ASN1Sequence
 
             val version = (privateKeyInfo.elements[0] as ASN1Integer).toLong()
             if (version != 0L) {
@@ -205,12 +206,14 @@ sealed class EcPrivateKey(
                     }
                     val keyMaterial = (privateKey.elements[1] as ASN1OctetString).value
                     publicKey as EcPublicKeyDoubleCoordinate
-                    EcPrivateKeyDoubleCoordinate(
-                        curve = curve,
-                        d = keyMaterial,
-                        x = publicKey.x,
-                        y = publicKey.y
-                    )
+                    keyMaterial.withUnsafeByteArray { dArr ->
+                        EcPrivateKeyDoubleCoordinate(
+                            curve = curve,
+                            d = dArr,
+                            x = publicKey.x,
+                            y = publicKey.y
+                        )
+                    }
                 }
                 EcCurve.ED25519,
                 EcCurve.X25519,
@@ -219,11 +222,13 @@ sealed class EcPrivateKey(
                     val privateKeyOctetString = privateKeyInfo.elements[2] as ASN1OctetString
                     val keyMaterial = (ASN1.decode(privateKeyOctetString.value) as ASN1OctetString).value
                     publicKey as EcPublicKeyOkp
-                    EcPrivateKeyOkp(
-                        curve = curve,
-                        d = keyMaterial,
-                        x = publicKey.x,
-                    )
+                    keyMaterial.withUnsafeByteArray { dArr ->
+                        EcPrivateKeyOkp(
+                            curve = curve,
+                            d = dArr,
+                            x = publicKey.x,
+                        )
+                    }
                 }
             }
         }
@@ -246,7 +251,9 @@ sealed class EcPrivateKey(
                     val d = coseKey.labels[Cose.COSE_KEY_PARAM_D.toCoseLabel]!!.asBstr
                     check(x.size == keySizeOctets)
                     check(y.size == keySizeOctets)
-                    EcPrivateKeyDoubleCoordinate(curve, d, ByteString(x), ByteString(y))
+                    d.withUnsafeByteArray { dArr ->
+                        EcPrivateKeyDoubleCoordinate(curve, dArr, x, y)
+                    }
                 }
 
                 Cose.COSE_KEY_TYPE_OKP.toDataItem() -> {
@@ -255,7 +262,9 @@ sealed class EcPrivateKey(
                     )
                     val x = coseKey.labels[Cose.COSE_KEY_PARAM_X.toCoseLabel]!!.asBstr
                     val d = coseKey.labels[Cose.COSE_KEY_PARAM_D.toCoseLabel]!!.asBstr
-                    EcPrivateKeyOkp(curve, d, ByteString(x))
+                    d.withUnsafeByteArray { dArr ->
+                        EcPrivateKeyOkp(curve, dArr, x)
+                    }
                 }
 
                 else -> {

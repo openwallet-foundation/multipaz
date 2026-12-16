@@ -41,6 +41,7 @@ import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.Logger
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.webtoken.WebTokenCheck
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -358,7 +359,7 @@ class CachingRevocationChecker(
 
         val cachedData = rawCachedData?.let {
             try {
-                StoredRevocationData.fromCbor(it.toByteArray())
+                StoredRevocationData.fromCbor(it)
             } catch (e: Exception) {
                 Logger.e(TAG, "Error parsing revocation cache for $uri", e)
                 null
@@ -472,7 +473,7 @@ class CachingRevocationChecker(
         entry: StoredRevocationData,
         entryExists: Boolean,
     ) {
-        val serialized = ByteString(entry.toCbor())
+        val serialized = entry.toCbor()
         val expiration = Clock.System.now() + cachingDuration
         if (!entryExists) {
             try {
@@ -645,7 +646,7 @@ class CachingRevocationChecker(
 
     private fun peekCwtTypeAndBody(bytes: ByteArray): Pair<String?, CborMap>? =
         try {
-            val cbor = Cbor.decode(bytes)
+            val cbor = Cbor.decode(bytes.wrapAsByteStringUnsafe())
             val unwrapped = if (cbor is Tagged && cbor.tagNumber == Tagged.COSE_SIGN1) {
                 cbor.taggedItem
             } else {
@@ -654,7 +655,7 @@ class CachingRevocationChecker(
             val sign1 = unwrapped.asCoseSign1
             val typ = (sign1.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_TYP)] as? Tstr)?.value
             val payload = sign1.payload ?: return null
-            val body = Cbor.decode(payload.toByteArray()) as? CborMap ?: return null
+            val body = Cbor.decode(payload) as? CborMap ?: return null
             typ to body
         } catch (_: IllegalArgumentException) {
             null

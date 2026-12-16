@@ -4,6 +4,7 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.asn1.OID
 import org.multipaz.util.fromHex
 import org.multipaz.util.withUnsafeByteArray
@@ -46,7 +47,7 @@ internal object HybridSigning {
         val preHashAlgorithm: Algorithm,
         val label: String,
     ) {
-        val labelBytes: ByteArray = label.encodeToByteArray()
+        val labelBytes: ByteString = label.encodeToByteString()
         val totalPublicKeySize: Int = pqPublicKeySize + traditionalPublicKeySize
         val traditionalCoordinateSize: Int = (traditionalCurve.bitSize + 7) / 8
     }
@@ -325,7 +326,7 @@ internal object HybridSigning {
     ): HybridSignature {
         val spec = specFor(algorithm)
         val mPrime = buildMPrime(spec, message)
-        val pqSig = signPq(spec.pqAlgorithm, mPrime, spec.labelBytes)
+        val pqSig = spec.labelBytes.withUnsafeByteArray { signPq(spec.pqAlgorithm, mPrime, it) }
         require(pqSig.signature.size == spec.pqSignatureSize) {
             "Expected ${spec.pqSignatureSize}-byte ${spec.pqAlgorithm} signature, got ${pqSig.signature.size}"
         }
@@ -378,13 +379,15 @@ internal object HybridSigning {
             else -> throw IllegalArgumentException("Unsupported traditional curve ${spec.traditionalCurve}")
         }
         val mPrime = buildMPrime(spec, message)
-        Crypto.checkSignature(
-            publicKey = publicKey.pqPublicKey,
-            message = mPrime,
-            algorithm = spec.pqAlgorithm,
-            signature = MlDsaSignature(pqSig),
-            context = spec.labelBytes
-        )
+        spec.labelBytes.withUnsafeByteArray { contextBytes ->
+            Crypto.checkSignature(
+                publicKey = publicKey.pqPublicKey,
+                message = mPrime,
+                algorithm = spec.pqAlgorithm,
+                signature = MlDsaSignature(pqSig),
+                context = contextBytes
+            )
+        }
         Crypto.checkSignature(
             publicKey = publicKey.traditionalPublicKey,
             message = mPrime,

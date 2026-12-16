@@ -48,7 +48,7 @@ class ProvisioningSupport {
                     endpoint: "openid4vci_backend",
                     dispatcher: rpcAuthorizedClient.dispatcher,
                     notifier: rpcAuthorizedClient.notifier,
-                    state: Bstr(value: KotlinByteArray(size: 0))
+                    state: Bstr(value: ByteString(bytes: KotlinByteArray(size: 0)))
                 )
             } catch {
                 Logger.shared.e(tag: ProvisioningSupport.TAG, msg: "Error connecting to back-end: \(error)")

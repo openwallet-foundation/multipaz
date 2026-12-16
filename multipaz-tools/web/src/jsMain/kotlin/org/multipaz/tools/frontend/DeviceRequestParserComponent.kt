@@ -9,6 +9,7 @@ import js.typedarrays.Int8Array
 import js.typedarrays.toByteArray
 import kotlinx.browser.window
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
@@ -231,7 +232,7 @@ val DeviceRequestParserComponent: FC<Props> = FC {
         mainScope.launch {
             try {
                 val bytes = decodeInputToBytes(cleanInput)
-                val dataItem = Cbor.decode(bytes)
+                val dataItem = Cbor.decode(ByteString(bytes))
                 val devReq = DeviceRequest.fromDataItem(dataItem)
                 parsedResult = ParsedRequestResult(devReq, dataItem, bytes.toHex())
                 parseError = ""

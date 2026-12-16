@@ -23,6 +23,8 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.mdoc.vical.SignedVical
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 
 data class SignedRical(
@@ -52,12 +54,12 @@ data class SignedRical(
                 putCborArray("certificateInfos") {
                     for (certInfo in rical.certificateInfos) {
                         addCborMap {
-                            put("certificate", certInfo.certificate.encoded.toByteArray())
+                            put("certificate", certInfo.certificate.encoded)
                             put("serialNumber", Tagged(
                                 Tagged.UNSIGNED_BIGNUM,
-                                Bstr(certInfo.serialNumber.toByteArray())
+                                Bstr(certInfo.serialNumber)
                             ))
-                            put("ski", certInfo.ski.toByteArray())
+                            put("ski", certInfo.ski)
                             certInfo.type?.let { put("type", it) }
                             if (certInfo.trustConstraints.isNotEmpty()) {
                                 putCborArray("trustConstraints") {
@@ -80,8 +82,8 @@ data class SignedRical(
                             certInfo.name?.let { put("name", it) }
                             certInfo.issuingCountry?.let { put("issuingCountry", it) }
                             certInfo.stateOrProvinceName?.let { put("stateOrProvinceName", it) }
-                            certInfo.issuer?.let { put("issuer", it.toByteArray()) }
-                            certInfo.subject?.let { put("subject", it.toByteArray()) }
+                            certInfo.issuer?.let { put("issuer", it) }
+                            certInfo.subject?.let { put("subject", it) }
                             certInfo.notBefore?.let {
                                 put("notBefore", Instant.fromEpochSeconds(it.epochSeconds).toDataItemDateTimeString())
                             }
@@ -105,20 +107,22 @@ data class SignedRical(
                 }
             }
         )
-        val signature = Cose.coseSign1Sign(
-            signingKey = signingKey,
-            message = encodedRical,
-            includeMessageInPayload = true,
-            // Note: Unlike the VICAL, the x5chain appears in the protected header (excluding a self-signed root).
-            protectedHeaders = mapOf(
-                CoseNumberLabel(Cose.COSE_LABEL_ALG) to
-                        signingKey.algorithm.coseAlgorithmIdentifier!!.toDataItem(),
-                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to
-                        ricalProviderCertificateChain.toCoseX5Chain(excludeRoot = true)
-            ),
-            unprotectedHeaders = emptyMap()
-        )
-        return Cbor.encode(signature.toDataItem())
+        val signature = encodedRical.withUnsafeByteArray { msg ->
+            Cose.coseSign1Sign(
+                signingKey = signingKey,
+                message = msg,
+                includeMessageInPayload = true,
+                // Note: Unlike the VICAL, the x5chain appears in the protected header (excluding a self-signed root).
+                protectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_ALG) to
+                            signingKey.algorithm.coseAlgorithmIdentifier!!.toDataItem(),
+                    CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to
+                            ricalProviderCertificateChain.toCoseX5Chain(excludeRoot = true)
+                ),
+                unprotectedHeaders = emptyMap()
+            )
+        }
+        return Cbor.encode(signature.toDataItem()).toByteArray()
     }
 
     companion object {
@@ -144,7 +148,7 @@ data class SignedRical(
             encodedSignedRical: ByteArray,
             disableSignatureVerification: Boolean = false
         ): SignedRical {
-            val signature = CoseSign1.fromDataItem(Cbor.decode(encodedSignedRical))
+            val signature = CoseSign1.fromDataItem(Cbor.decode(encodedSignedRical.wrapAsByteStringUnsafe()))
             Cose.validateCriticalHeaders(signature.protectedHeaders, signature.unprotectedHeaders)
 
             val ricalPayload = signature?.payload
@@ -167,7 +171,7 @@ data class SignedRical(
                 )
             }
 
-            val ricalMap = Cbor.decode(ricalPayload.toByteArray())
+            val ricalMap = Cbor.decode(ricalPayload)
             val version = ricalMap["version"].asTstr
             val provider = ricalMap["provider"].asTstr
             val date = ricalMap["date"].asDateTimeString
@@ -187,11 +191,11 @@ data class SignedRical(
             val certificateInfos = mutableListOf<RicalCertificateInfo>()
             for (certInfo in (ricalMap["certificateInfos"] as CborArray).items) {
                 val certBytes = certInfo["certificate"].asBstr
-                val certificate = X509Cert(ByteString(certBytes))
+                val certificate = X509Cert(certBytes)
                 val serialNumber = SignedVical.parseSerialNumber(certInfo["serialNumber"], TAG)
-                val ski = certificate.subjectKeyIdentifier?.let { ByteString(it) }
+                val ski = certificate.subjectKeyIdentifier
                     ?: throw IllegalArgumentException("No SKI in certificate")
-                val skiInCertInfo = ByteString(certInfo["ski"].asBstr)
+                val skiInCertInfo = certInfo["ski"].asBstr
                 if (ski != skiInCertInfo) {
                     Logger.w(TAG, "For certificate with subject ${certificate.subject.name} the SKI in "
                             + "RICALCertificateInfo (${skiInCertInfo.toHex()}) differs from SKI in X.509 certificate " +
@@ -232,8 +236,8 @@ data class SignedRical(
                     name = certInfo.getOrNull("name")?.asTstr,
                     issuingCountry = certInfo.getOrNull("issuingCountry")?.asTstr,
                     stateOrProvinceName = certInfo.getOrNull("stateOrProvinceName")?.asTstr,
-                    issuer = certInfo.getOrNull("issuer")?.let { ByteString(it.asBstr) },
-                    subject = certInfo.getOrNull("subject")?.let { ByteString(it.asBstr) },
+                    issuer = certInfo.getOrNull("issuer")?.asBstr,
+                    subject = certInfo.getOrNull("subject")?.asBstr,
                     notBefore = certInfo.getOrNull("notBefore")?.asDateTimeString,
                     notAfter = certInfo.getOrNull("notAfter")?.asDateTimeString,
                     extensions = extensionsInCertInfo

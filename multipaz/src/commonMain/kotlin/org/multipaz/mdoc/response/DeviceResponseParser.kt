@@ -33,6 +33,8 @@ import org.multipaz.crypto.PublicKey
 import org.multipaz.mdoc.mso.MobileSecurityObjectParser
 import org.multipaz.util.Constants
 import kotlinx.io.bytestring.ByteString
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.util.Logger
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
@@ -173,8 +175,8 @@ class DeviceResponseParser(
             } else {
                 false
             }
-            val encodedMobileSecurityObject = Cbor.decode(payload.toByteArray()).asTagged.asBstr
-            val parsedMso = MobileSecurityObjectParser(encodedMobileSecurityObject).parse()
+            val encodedMobileSecurityObject = Cbor.decode(payload).asTagged.asBstr
+            val parsedMso = MobileSecurityObjectParser(encodedMobileSecurityObject.toByteArray()).parse()
 
             builder.apply {
                 setIssuerSignedAuthenticated(issuerSignedAuthenticated)
@@ -222,8 +224,9 @@ class DeviceResponseParser(
 
                         // We need the encoded representation with the tag.
                         val encodedIssuerSignedItemBytes = Cbor.encode(elem)
-                        val expectedDigest =
-                            Crypto.digest(parsedMso.digestAlgorithm, encodedIssuerSignedItemBytes)
+                        val expectedDigest = encodedIssuerSignedItemBytes.withUnsafeByteArray {
+                            Crypto.digest(parsedMso.digestAlgorithm, it)
+                        }
                         val issuerSignedItem = Cbor.decode(elem.asTagged.asBstr)
                         val elementName = issuerSignedItem["elementIdentifier"].asTstr
                         require(seenElements.add(elementName)) {
@@ -241,7 +244,7 @@ class DeviceResponseParser(
                         }
                         builder.addIssuerEntry(
                             nameSpace, elementName,
-                            Cbor.encode(elementValue),
+                            Cbor.encode(elementValue).toByteArray(),
                             digestMatch
                         )
                     }
@@ -266,7 +269,7 @@ class DeviceResponseParser(
             val deviceAuth = deviceSigned["deviceAuth"]
             val deviceAuthentication = buildCborArray {
                 add("DeviceAuthentication")
-                add(RawCbor(encodedSessionTranscript))
+                add(RawCbor(encodedSessionTranscript.wrapAsByteStringUnsafe()))
                 add(docType)
                 add(nameSpacesBytes)
             }
@@ -292,12 +295,14 @@ class DeviceResponseParser(
                         val signatureAlgorithm = Algorithm.fromCoseAlgorithmIdentifier(
                             signatureAlgorithmDataItem.asNumber.toInt()
                         )
-                        Cose.coseSign1Check(
-                            deviceKey,
-                            deviceAuthenticationBytes,
-                            deviceSignatureCoseSign1,
-                            signatureAlgorithm
-                        )
+                        deviceAuthenticationBytes.withUnsafeByteArray { data ->
+                            Cose.coseSign1Check(
+                                deviceKey,
+                                data,
+                                deviceSignatureCoseSign1,
+                                signatureAlgorithm
+                            )
+                        }
                         true
                     } catch (_: SignatureVerificationException) {
                         false
@@ -321,20 +326,24 @@ class DeviceResponseParser(
                 ) {
                     deviceSignedAuthenticated = false
                 } else {
-                    val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript)))
-                    val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
+                    val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript.wrapAsByteStringUnsafe())))
+                    val salt = sessionTranscriptBytes.withUnsafeByteArray {
+                        Crypto.digest(Algorithm.SHA256, it)
+                    }
                     val info = "EMacKey".encodeToByteArray()
                     val ecDeviceKey = deviceKey as? EcPublicKey
                         ?: throw IllegalArgumentException("Device authentication MAC requires an EC deviceKey")
                     deviceSignedAuthenticated = try {
                         eReaderKey!!.keyAgreement(ecDeviceKey).use { sharedSecret ->
                             Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, info, 32).use { eMacKey ->
-                                Cose.coseMac0Check(
-                                    algorithm = Algorithm.HMAC_SHA256,
-                                    key = eMacKey,
-                                    detachedData = deviceAuthenticationBytes,
-                                    mac = deviceMac,
-                                )
+                                deviceAuthenticationBytes.withUnsafeByteArray { data ->
+                                    Cose.coseMac0Check(
+                                        algorithm = Algorithm.HMAC_SHA256,
+                                        key = eMacKey,
+                                        detachedData = data,
+                                        mac = deviceMac,
+                                    )
+                                }
                             }
                         }
                         Logger.d(TAG, "Verified DeviceSigned using MAC")
@@ -369,7 +378,7 @@ class DeviceResponseParser(
                         continue
                     }
                     val elementValue = innerMap[elementNameDataItem]
-                    builder.addDeviceEntry(nameSpace, elementName, Cbor.encode(elementValue))
+                    builder.addDeviceEntry(nameSpace, elementName, Cbor.encode(elementValue).toByteArray())
                 }
             }
             builder.setDeviceSignedAuthenticated(deviceSignedAuthenticated)
@@ -380,7 +389,7 @@ class DeviceResponseParser(
             encodedSessionTranscript: ByteArray,
             eReaderKey: AsymmetricKey?
         ) {
-            val deviceResponse = Cbor.decode(encodedDeviceResponse!!)
+            val deviceResponse = Cbor.decode(encodedDeviceResponse!!.wrapAsByteStringUnsafe())
             version = deviceResponse["version"].asTstr
             require(version.mdocVersionCompareTo("1.0") >= 0) { "Given version '$version' not >= '1.0'" }
             val requireDocRequestIds = version.mdocVersionCompareTo("1.1") >= 0
@@ -626,7 +635,7 @@ class DeviceResponseParser(
             namespaceName: String,
             name: String
         ): String = getIssuerEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value).asTstr
+            Cbor.decode(value.wrapAsByteStringUnsafe()).asTstr
         }
 
         /**
@@ -641,7 +650,7 @@ class DeviceResponseParser(
             namespaceName: String,
             name: String
         ): ByteArray = getIssuerEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value).asBstr
+            Cbor.decode(value.wrapAsByteStringUnsafe()).asBstr.toByteArray()
         }
 
         /**
@@ -654,7 +663,7 @@ class DeviceResponseParser(
          */
         fun getIssuerEntryBoolean(namespaceName: String, name: String): Boolean =
             getIssuerEntryData(namespaceName, name).let { value ->
-                Cbor.decode(value).asBoolean
+                Cbor.decode(value.wrapAsByteStringUnsafe()).asBoolean
             }
 
         /**
@@ -667,7 +676,7 @@ class DeviceResponseParser(
          */
         fun getIssuerEntryNumber(namespaceName: String, name: String): Long =
             getIssuerEntryData(namespaceName, name).let { value ->
-                Cbor.decode(value).asNumber
+                Cbor.decode(value.wrapAsByteStringUnsafe()).asNumber
             }
 
         /**
@@ -682,7 +691,7 @@ class DeviceResponseParser(
             namespaceName: String,
             name: String
         ): Instant = getIssuerEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value).asDateTimeString
+            Cbor.decode(value.wrapAsByteStringUnsafe()).asDateTimeString
         }
 
         /**
@@ -737,7 +746,7 @@ class DeviceResponseParser(
             namespaceName: String,
             name: String
         ): String = getDeviceEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value).asTstr
+            Cbor.decode(value.wrapAsByteStringUnsafe()).asTstr
         }
 
         /**
@@ -752,7 +761,7 @@ class DeviceResponseParser(
             namespaceName: String,
             name: String
         ): ByteArray = getDeviceEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value).asBstr
+            Cbor.decode(value.wrapAsByteStringUnsafe()).asBstr.toByteArray()
         }
 
         /**
@@ -767,7 +776,7 @@ class DeviceResponseParser(
             namespaceName: String,
             name: String
         ): Boolean = getDeviceEntryData(namespaceName, name).let { value ->
-            Cbor.decode(value).asBoolean
+            Cbor.decode(value.wrapAsByteStringUnsafe()).asBoolean
         }
 
         /**
@@ -780,7 +789,7 @@ class DeviceResponseParser(
          */
         fun getDeviceEntryNumber(namespaceName: String, name: String): Long =
             getDeviceEntryData(namespaceName, name).let { value ->
-                Cbor.decode(value).asNumber
+                Cbor.decode(value.wrapAsByteStringUnsafe()).asNumber
             }
 
         /**
@@ -796,7 +805,7 @@ class DeviceResponseParser(
             name: String
         ): Instant =
             getDeviceEntryData(namespaceName, name).let { value ->
-                Cbor.decode(value).asDateTimeString
+                Cbor.decode(value.wrapAsByteStringUnsafe()).asDateTimeString
             }
 
         internal class Builder(docType: String) {

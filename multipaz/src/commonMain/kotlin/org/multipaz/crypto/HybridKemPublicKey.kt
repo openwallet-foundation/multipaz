@@ -57,7 +57,7 @@ class HybridKemPublicKey(
         CoseKey(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_AKP.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, encoded.toByteArray().toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, encoded.toDataItem()),
             ) + additionalLabels
         )
 
@@ -158,7 +158,7 @@ class HybridKemPublicKey(
                         "Cannot determine hybrid KEM algorithm from public key size ${pubBytes.size}"
                     )
             }
-            return HybridKemPublicKey(algorithm, ByteString(pubBytes))
+            return HybridKemPublicKey(algorithm, pubBytes)
         }
 
         /**

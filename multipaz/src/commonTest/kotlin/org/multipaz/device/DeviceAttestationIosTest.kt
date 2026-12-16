@@ -1,6 +1,7 @@
 package org.multipaz.device
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -40,7 +41,7 @@ class DeviceAttestationIosTest {
         // Test data obtained by adding temporary server code to capture and save it.
 
         @OptIn(ExperimentalEncodingApi::class)
-        val ATTESTATION = Base64.decode("""
+        val ATTESTATION = ByteString(Base64.decode("""
             omR0eXBlY0lvc2RibG9iWRT7o2NmbXRvYXBwbGUtYXBwYXR0ZXN0Z2F0dFN0bXSiY3g1Y4JZAzAw
             ggMsMIICs6ADAgECAgYBlY33gCAwCgYIKoZIzj0EAwIwTzEjMCEGA1UEAwwaQXBwbGUgQXBwIEF0
             dGVzdGF0aW9uIENBIDExEzARBgNVBAoMCkFwcGxlIEluYy4xEzARBgNVBAgMCkNhbGlmb3JuaWEw
@@ -136,15 +137,15 @@ class DeviceAttestationIosTest {
             y88dNDlxiRhpbZ9eDEAAAAAAYXBwYXR0ZXN0ZGV2ZWxvcAAgw7yQ81hgLXGmdPU77d+DxVCE7U9O
             6EznAmvESs/gdzylAQIDJiABIVgg5bL8NA0zVQu6tRHlgh5JxfStwxBFAZIna6F6FCjYEBAiWCAR
             Ua/BzgQsDEm2kmbusTaWpCmgwXDzO3DI8+k2kklAmg==
-        """.trimIndent().replace("\n", ""))
+        """.trimIndent().replace("\n", "")))
 
         @OptIn(ExperimentalEncodingApi::class)
-        val ASSERTION = Base64.decode("""
+        val ASSERTION = ByteString(Base64.decode("""
             om1hc3NlcnRpb25EYXRhU6JkdHlwZWVOb25jZWVub25jZUBxcGxhdGZvcm1Bc3NlcnRpb25YjqJp
             c2lnbmF0dXJlWEgwRgIhAMxcZR76H1kwqR2/iqcAQNrXXsR9N+4ur45mdPW6pe0bAiEAzBhho0+u
             jvWvgRpbj/px4Ctmjc7A/BWtg6BFrA/0cipxYXV0aGVudGljYXRvckRhdGFYJZxRz/rvWSTSFFqU
             GpKOW+sQrvbLzx00OXGJGGltn14MQAAAAAE=
-        """.trimIndent().replace("\n", ""))
+        """.trimIndent().replace("\n", "")))
     }
 }
 

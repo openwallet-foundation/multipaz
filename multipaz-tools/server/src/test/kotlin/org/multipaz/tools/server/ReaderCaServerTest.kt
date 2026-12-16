@@ -50,7 +50,6 @@ import org.multipaz.util.toBase64Url
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -113,7 +112,7 @@ class ReaderCaServerTest {
             assertEquals(HttpStatusCode.OK, derResp.status)
             assertEquals("no-cache", derResp.headers[HttpHeaders.CacheControl])
             val derCert = X509Cert(ByteString(derResp.bodyAsBytes()))
-            assertContentEquals(pemCert.encoded.toByteArray(), derCert.encoded.toByteArray())
+            assertEquals(pemCert.encoded, derCert.encoded)
 
             X509CertChain(listOf(derCert)).validate(validateAt = clock.now())
             assertTrue(X509KeyUsage.KEY_CERT_SIGN in derCert.keyUsage)
@@ -187,7 +186,7 @@ class ReaderCaServerTest {
         }
 
         for ((profile, privateKey) in testKeys) {
-            val encodedPub = Cbor.encode(privateKey.publicKey.toCoseKey().toDataItem()).toBase64Url()
+            val encodedPub = Cbor.encode(privateKey.publicKey.toCoseKey().toDataItem()).toByteArray().toBase64Url()
             val reqBody = Json.encodeToString(
                 CertifyKeysRequest.serializer(),
                 CertifyKeysRequest(profile = profile.id, publicKeys = listOf(encodedPub))
@@ -266,14 +265,14 @@ class ReaderCaServerTest {
             configureReaderCaRouting(readerCaService = service, trustedProxies = emptySet())
         }
 
-        val p256Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P256).publicKey.toCoseKey().toDataItem()).toBase64Url()
-        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toBase64Url()
+        val p256Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P256).publicKey.toCoseKey().toDataItem()).toByteArray().toBase64Url()
+        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toByteArray().toBase64Url()
         val mlDsa65Pub = Cbor.encode(
             Crypto.createMlDsaPrivateKey(Algorithm.ML_DSA_65).publicKey.toCoseKey().toDataItem()
-        ).toBase64Url()
+        ).toByteArray().toBase64Url()
         val pqtPub = Cbor.encode(
             Crypto.createHybridPrivateKey(Algorithm.ML_DSA_65_ES384).publicKey.toCoseKey().toDataItem()
-        ).toBase64Url()
+        ).toByteArray().toBase64Url()
 
         val mismatches = listOf(
             "p384" to p256Pub,
@@ -365,7 +364,7 @@ class ReaderCaServerTest {
             configureReaderCaRouting(readerCaService = service, trustedProxies = emptySet())
         }
 
-        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toBase64Url()
+        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toByteArray().toBase64Url()
         val batchOf10 = Json.encodeToString(
             CertifyKeysRequest.serializer(),
             CertifyKeysRequest("p384", List(10) { p384Pub })
@@ -432,7 +431,7 @@ class ReaderCaServerTest {
         assertEquals("no-cache", overLimitResp.headers[HttpHeaders.Pragma])
 
         // Auto-generated certs must be clearly labeled as TEST certs.
-        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toBase64Url()
+        val p384Pub = Cbor.encode(Crypto.createEcPrivateKey(EcCurve.P384).publicKey.toCoseKey().toDataItem()).toByteArray().toBase64Url()
         val okResp = client.post("/api/verifier/certify-keys") {
             contentTypeJson()
             setBody(Json.encodeToString(CertifyKeysRequest.serializer(), CertifyKeysRequest("p384", listOf(p384Pub))))

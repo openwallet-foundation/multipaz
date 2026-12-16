@@ -497,8 +497,8 @@ class VerificationSessionTest {
         // Holder's session key + a QR-style engagement; reader picks its own ephemeral key.
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
-        val deviceEngagement = ByteString(
-            Cbor.encode(buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem())
+        val deviceEngagement = Cbor.encode(
+            buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem()
         )
         val handover = Simple.NULL
 
@@ -809,12 +809,12 @@ class VerificationSessionTest {
     fun testOtherDocumentSdJwtAudienceCheckInDeviceResponse() = runTest {
         setup()
         val now = Clock.System.now()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val sessionTranscriptBytes = Tagged(
             tagNumber = Tagged.ENCODED_CBOR,
             taggedItem = Bstr(Cbor.encode(sessionTranscript))
         )
-        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
+        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes).toByteArray()).toBase64Url()
 
         val holderPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val holderKey = AsymmetricKey.anonymous(holderPrivateKey, Algorithm.ESP256)
@@ -1294,8 +1294,8 @@ class VerificationSessionTest {
         // 4. ISO 18013-5 Proximity
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
-        val deviceEngagement = ByteString(
-            Cbor.encode(buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem())
+        val deviceEngagement = Cbor.encode(
+            buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem()
         )
         val proximitySession = VerificationUtil.generateVerificationSessionForDcql(
             requestTypes = setOf(VerificationSession.RequestType.ISO_18013_PROXIMITY),
@@ -1375,8 +1375,8 @@ class VerificationSessionTest {
         // 4. ISO 18013-5 Proximity
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
-        val deviceEngagement = ByteString(
-            Cbor.encode(buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem())
+        val deviceEngagement = Cbor.encode(
+            buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem()
         )
         val proximitySession = VerificationUtil.generateVerificationSessionForDcql(
             requestTypes = setOf(VerificationSession.RequestType.ISO_18013_PROXIMITY),
@@ -1416,7 +1416,7 @@ class VerificationSessionTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(7, 8, 9))
+            add(ByteString(7, 8, 9))
         }
 
         // 1. Keyless SD-JWT must be rejected when require_cryptographic_holder_binding is omitted or true
@@ -1495,7 +1495,7 @@ class VerificationSessionTest {
                     )
                 )
             }.toDataItem()
-        ).toBase64Url()
+        ).toByteArray().toBase64Url()
 
         fun buildMdocRequest(docType: String, namespace: String, claim: String, extraFields: String = ""): String = """
             {
@@ -1582,7 +1582,7 @@ class VerificationSessionTest {
                 put("documents", buildCborArray { add(strippedDocumentItem) })
                 put("status", 0L)
             }
-        ).toBase64Url()
+        ).toByteArray().toBase64Url()
 
         assertFailsWith<IllegalStateException> {
             OpenID4VPPresentmentRecord(
@@ -1767,8 +1767,8 @@ class VerificationSessionTest {
             // 3. ISO 18013-5 Proximity with EC eDeviceKey/eReaderKey + non-EC readerAuth, issuerAuth, and deviceAuth
             val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
             val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
-            val deviceEngagement = ByteString(
-                Cbor.encode(buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem())
+            val deviceEngagement = Cbor.encode(
+                buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem()
             )
             val proximitySession = VerificationUtil.generateVerificationSessionForDcql(
                 requestTypes = setOf(VerificationSession.RequestType.ISO_18013_PROXIMITY),

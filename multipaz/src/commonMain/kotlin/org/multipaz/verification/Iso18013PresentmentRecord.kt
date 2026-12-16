@@ -13,6 +13,8 @@ import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.zkp.ZkSystemRepository
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 
 /**
@@ -55,17 +57,17 @@ class Iso18013PresentmentRecord(
         if (origin == null) {
             throw InvalidRequestException("origin is required for verifyNonce")
         }
-        val info = Cbor.decode(encryptionInfo.toByteArray())
-        if (nonce != ByteString(info.asArray[1]["nonce"].asBstr)) {
+        val info = Cbor.decode(encryptionInfo)
+        if (nonce != info.asArray[1]["nonce"].asBstr) {
             throw InvalidRequestException("Nonce mismatch")
         }
         val dcapiInfo = buildCborArray {
-            add(encryptionInfo.toByteArray().toBase64Url())
+            add(encryptionInfo.withUnsafeByteArray { it.toBase64Url() })
             add(origin)
         }
         val digestedInfo = Cbor.encode(dcapiInfo)
-        val infoDigest = Crypto.digest(Algorithm.SHA256, digestedInfo)
-        if (!infoDigest.contentEquals(sessionTranscript.asArray[2].asArray[1].asBstr)) {
+        val infoDigest = digestedInfo.withUnsafeByteArray { Crypto.digest(Algorithm.SHA256, it) }
+        if (infoDigest.wrapAsByteStringUnsafe() != sessionTranscript.asArray[2].asArray[1].asBstr) {
             throw InvalidRequestException("Nonce does not match session transcript")
         }
     }

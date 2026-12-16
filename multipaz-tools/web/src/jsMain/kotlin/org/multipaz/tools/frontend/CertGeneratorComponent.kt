@@ -26,6 +26,8 @@ import web.html.InputType
 import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Clock
 import org.multipaz.mdoc.util.MdocUtil
@@ -1604,7 +1606,7 @@ val CertGeneratorComponent = FC {
                                             ASN1TagClass.CONTEXT_SPECIFIC,
                                             ASN1Encoding.PRIMITIVE,
                                             2, // dNSName
-                                            genericSanDns.trim().encodeToByteArray()
+                                            genericSanDns.trim().encodeToByteString()
                                         )
                                     )
                                 }
@@ -1614,7 +1616,7 @@ val CertGeneratorComponent = FC {
                                             ASN1TagClass.CONTEXT_SPECIFIC,
                                             ASN1Encoding.PRIMITIVE,
                                             6, // uniformResourceIdentifier
-                                            genericSanUri.trim().encodeToByteArray()
+                                            genericSanUri.trim().encodeToByteString()
                                         )
                                     )
                                 }
@@ -1636,7 +1638,7 @@ val CertGeneratorComponent = FC {
                                                     ASN1TagClass.CONTEXT_SPECIFIC,
                                                     ASN1Encoding.PRIMITIVE,
                                                     6, // URI
-                                                    genericIssuerAltName.trim().encodeToByteArray()
+                                                    genericIssuerAltName.trim().encodeToByteString()
                                                 )
                                             ))
                                         )
@@ -1653,7 +1655,7 @@ val CertGeneratorComponent = FC {
                                                     ASN1TaggedObject(ASN1TagClass.CONTEXT_SPECIFIC, ASN1Encoding.CONSTRUCTED, 0, ASN1.encode(
                                                         ASN1TaggedObject(ASN1TagClass.CONTEXT_SPECIFIC, ASN1Encoding.CONSTRUCTED, 0, ASN1.encode(
                                                             ASN1TaggedObject(ASN1TagClass.CONTEXT_SPECIFIC, ASN1Encoding.PRIMITIVE, 6,
-                                                                genericCrlUrl.trim().encodeToByteArray()
+                                                                genericCrlUrl.trim().encodeToByteString()
                                                             )
                                                         ))
                                                     ))
@@ -1682,7 +1684,7 @@ val CertGeneratorComponent = FC {
                                         b.addExtension(
                                             customExt.oid.trim(),
                                             customExt.isCritical,
-                                            extBytes
+                                            ByteString(extBytes)
                                         )
                                     }
                                 }
@@ -1974,9 +1976,9 @@ private fun stringToAsn1Integer(str: String): ASN1Integer {
         }
         val bytes = decodeHex(hex)
         if (bytes.isNotEmpty() && (bytes[0].toInt() and 0x80) != 0) {
-            return ASN1Integer(byteArrayOf(0x00.toByte()) + bytes)
+            return ASN1Integer(ByteString(byteArrayOf(0x00.toByte()) + bytes))
         }
-        return ASN1Integer(bytes)
+        return ASN1Integer(ByteString(bytes))
     } catch (e: Throwable) {
         throw IllegalArgumentException("Invalid serial number format: $str")
     }

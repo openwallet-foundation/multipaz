@@ -156,7 +156,7 @@ struct ContentView: View {
 
             do {
                 let fileData = try Data(contentsOf: url)
-                let dataItem = try Cbor.shared.decode(encodedCbor: fileData.toByteArray())
+                let dataItem = try Cbor.shared.decode(encodedCbor: ByteString(bytes: fileData.toByteArray()))
                 let mpzPass = try await MpzPass.companion.fromDataItem(
                     dataItem: dataItem,
                     disableSignatureVerification: false,

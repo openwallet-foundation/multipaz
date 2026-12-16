@@ -15,6 +15,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
@@ -566,7 +567,7 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                 eReaderKey = createdEReaderKey
                 val encodedEReaderKey = Cbor.encode(createdEReaderKey.publicKey.toCoseKey().toDataItem())
                 val sessionTranscript = buildCborArray {
-                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(parsed.encodedDeviceEngagement.toByteArray())))
+                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(parsed.encodedDeviceEngagement)))
                     add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedEReaderKey)))
                     add(Simple.NULL)
                 }
@@ -587,12 +588,12 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                     role = MdocRole.MDOC_READER,
                     eSelfKey = createdEReaderKey,
                     remotePublicKey = parsed.deviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = encodedTranscript,
+                    encodedSessionTranscript = encodedTranscript.toByteArray(),
                 )
                 sessionEncryption = se
                 // Device QR keeps default sendSessionEstablishment = true so eReaderKey is sent.
                 val encryptedReq = se.encryptMessage(
-                    messagePlaintext = encodedDevReq,
+                    messagePlaintext = encodedDevReq.toByteArray(),
                     statusCode = null,
                 )
                 transport.sendMessage(encryptedReq)
@@ -688,7 +689,7 @@ val ProximityBleDeviceQrModal: FC<ProximityBleDeviceQrModalProps> = FC { props -
                     return@launch
                 }
 
-                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(decryptedRespBytes))
+                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(ByteString(decryptedRespBytes)))
                 val evaluated = evaluateDeviceResponseVerification(
                     devResp = decodedDevResp,
                     sessionTranscript = sessionTranscript,

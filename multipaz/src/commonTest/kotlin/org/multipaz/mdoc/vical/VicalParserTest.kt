@@ -1,6 +1,7 @@
 package org.multipaz.mdoc.vical
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.buildCborArray
@@ -24,7 +25,6 @@ import org.multipaz.util.truncateToWholeSeconds
 import kotlin.collections.joinToString
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -1142,7 +1142,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
             validUntil = validUntil,
         ) {
             includeSubjectKeyIdentifier()
-            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+            addExtension(unknownCriticalOid, true, ByteString(0x05, 0x00))
         }
         val providerNonCritCert = buildX509Cert(
             publicKey = providerKey.publicKey,
@@ -1154,7 +1154,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
             validUntil = validUntil,
         ) {
             includeSubjectKeyIdentifier()
-            addExtension(unknownCriticalOid, false, byteArrayOf(0x05, 0x00))
+            addExtension(unknownCriticalOid, false, ByteString(0x05, 0x00))
         }
 
         val encodedCrit = SignedVical(vical, X509CertChain(listOf(providerCritCert))).generate(providerSigner)
@@ -1168,7 +1168,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
         assertEquals(1, parsed.vical.certificateInfos.size)
 
         // COSE crit header must be rejected whether signature verification is enabled or disabled
-        val origSign1 = CoseSign1.fromDataItem(Cbor.decode(encodedNonCrit))
+        val origSign1 = CoseSign1.fromDataItem(Cbor.decode(ByteString(encodedNonCrit)))
         val critSign1 = Cose.coseSign1Sign(
             signingKey = providerSigner,
             message = origSign1.payload!!.toByteArray(),
@@ -1179,7 +1179,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
             ),
             unprotectedHeaders = origSign1.unprotectedHeaders,
         )
-        val encodedWithCrit = Cbor.encode(critSign1.toDataItem())
+        val encodedWithCrit = Cbor.encode(critSign1.toDataItem()).toByteArray()
         val errVerified = assertFailsWith<IllegalArgumentException> {
             SignedVical.parse(encodedWithCrit, disableSignatureVerification = false)
         }

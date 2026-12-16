@@ -908,7 +908,7 @@ internal fun extractPortraitDataUri(claim: Claim): String? {
     if (claim.attribute?.type != DocumentAttributeType.Picture) return null
     val bytes = try {
         when (claim) {
-            is MdocClaim -> (claim.value as? Bstr)?.value
+            is MdocClaim -> (claim.value as? Bstr)?.value?.toByteArray()
             is JsonClaim -> {
                 val b64 = (claim.value as? JsonPrimitive)?.takeIf { it.isString }?.content
                 b64?.takeIf { it.isNotEmpty() }?.fromBase64Url()

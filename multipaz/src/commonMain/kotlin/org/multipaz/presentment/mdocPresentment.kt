@@ -43,6 +43,7 @@ import org.multipaz.mdoc.zkp.ZkSystemSpec
 import org.multipaz.openid.OpenID4VP.processTransactions
 import org.multipaz.prompt.PromptModel
 import org.multipaz.prompt.TransactionDataRendererNotAvailableException
+import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.prompt.showFaceMatcherPrompt
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.RequestedClaim
@@ -221,7 +222,7 @@ suspend fun mdocPerformFaceMatching(
             ?: throw FaceNotMatchedException("Credential docType '${credential.docType}' does not support portrait image equivalence")
         val issuerSignedItem = credential.issuerNamespaces.data[peData.namespace]?.get(peData.dataElementName)
             ?: throw FaceNotMatchedException("Portrait data element '${peData.dataElementName}' not found in namespace '${peData.namespace}'")
-        val referencePortrait = ByteString(issuerSignedItem.dataElementValue.asBstr)
+        val referencePortrait = issuerSignedItem.dataElementValue.asBstr
 
         if (!matchedPortraits.contains(referencePortrait)) {
             val faceMatcher = source.getFaceMatcher()
@@ -486,10 +487,12 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
                     )
                     // Per ISO/IEC 18013-5 Second Edition Annex H.2, both `nonce` and `aud` in the
                     // Key Binding JWT are `base64url(SHA-256(SessionTranscriptBytes))`.
-                    val sessionTranscriptHash = Crypto.digest(
-                        Algorithm.SHA256,
-                        Cbor.encode(sessionTranscriptToUseBytes)
-                    ).toBase64Url()
+                    val sessionTranscriptHash = Cbor.encode(sessionTranscriptToUseBytes).withUnsafeByteArray {
+                        Crypto.digest(
+                            Algorithm.SHA256,
+                            it
+                        ).toBase64Url()
+                    }
                     val sdJwtVc = SdJwt.fromCompactSerialization(match.credential.issuerProvidedData.decodeToString())
                     val pathsToDisclose = match.claims.map { (requestedClaim, _) ->
                         requestedClaim as MdocRequestedClaim

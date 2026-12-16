@@ -129,15 +129,12 @@ class CborSymbolProcessor(
                     }
 
                 "kotlin.String" -> return "${base}asTstr"
-                "kotlin.ByteArray" -> return "${base}asBstr"
-                BYTESTRING_TYPE -> {
-                    codeBuilder.importQualifiedName(BYTESTRING_TYPE)
-                    return if (type.isMarkedNullable) {
-                        "${base}let { ByteString(it.asBstr) }"
-                    } else {
-                        "ByteString(${base}asBstr)"
-                    }
+                "kotlin.ByteArray" -> return if (canBeNull && type.isMarkedNullable) {
+                    "${base}asBstr?.toByteArray()"
+                } else {
+                    "${base}asBstr.toByteArray()"
                 }
+                BYTESTRING_TYPE -> return "${base}asBstr"
                 "kotlin.Long" -> return "${base}asNumber"
                 "kotlin.Int" -> return if (type.isMarkedNullable) {
                     "${base}asNumber?.toInt()"
@@ -311,20 +308,21 @@ class CborSymbolProcessor(
                 }
                 "kotlin.ByteArray" -> {
                     codeBuilder.importQualifiedName(BSTR_TYPE)
+                    codeBuilder.importQualifiedName(BYTESTRING_TYPE)
                     return if (nullable) {
                         codeBuilder.importQualifiedName(SIMPLE_TYPE)
-                        "${base}let { Bstr(it) } ?: Simple.NULL"
+                        "${base}let { Bstr(ByteString(it)) } ?: Simple.NULL"
                     } else {
-                        "Bstr($code)"
+                        "Bstr(ByteString($code))"
                     }
                 }
                 BYTESTRING_TYPE -> {
                     codeBuilder.importQualifiedName(BSTR_TYPE)
                     return if (nullable) {
                         codeBuilder.importQualifiedName(SIMPLE_TYPE)
-                        "${base}let { Bstr(it.toByteArray()) } ?: Simple.NULL"
+                        "${base}let { Bstr(it) } ?: Simple.NULL"
                     } else {
-                        "Bstr(${base}toByteArray())"
+                        "Bstr($code)"
                     }
                 }
                 "kotlin.Int" -> {
@@ -1311,16 +1309,16 @@ class CborSymbolProcessor(
         schemaId: ByteString?
     ) = with(codeBuilder) {
         importQualifiedName(CBOR_TYPE)
+        importQualifiedName(BYTESTRING_TYPE)
         val baseName = classDeclaration.simpleName.asString()
         val modifier = getModifier(classDeclaration)
 
-        block("${modifier}fun $baseName.toCbor(): ByteArray") {
+        block("${modifier}fun $baseName.toCbor(): ByteString") {
             line("return Cbor.encode(toDataItem())")
         }
         emptyLine()
 
         if (schemaId != null) {
-            importQualifiedName(BYTESTRING_TYPE)
             importQualifiedName("$ANNOTATION_PACKAGE.$ANNOTATION_SERIALIZABLE_GENERATED")
             val bytes = StringBuilder()
             for (i in 0..<schemaId.size) {
@@ -1335,7 +1333,7 @@ class CborSymbolProcessor(
         }
 
         if (hasCompanion(classDeclaration)) {
-            block("${modifier}fun $baseName.Companion.fromCbor(data: ByteArray): $baseName") {
+            block("${modifier}fun $baseName.Companion.fromCbor(data: ByteString): $baseName") {
                 line("return $baseName.fromDataItem(Cbor.decode(data))")
             }
             emptyLine()

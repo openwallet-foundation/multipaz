@@ -1,6 +1,7 @@
 package org.multipaz.mdoc.rical
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DiagnosticOption
@@ -20,7 +21,6 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.util.truncateToWholeSeconds
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -227,8 +227,8 @@ class RicalGeneratorTest {
             signingKey = AsymmetricKey.anonymous(signerKey, signerKey.curve.defaultSigningAlgorithm)
         )
         // Verify wire CBOR omits "isTrustAnchor" and omits empty "extensions"
-        val coseSign1 = CoseSign1.fromDataItem(Cbor.decode(encoded))
-        val payloadMap = Cbor.decode(coseSign1.payload!!.toByteArray())
+        val coseSign1 = CoseSign1.fromDataItem(Cbor.decode(ByteString(encoded)))
+        val payloadMap = Cbor.decode(coseSign1.payload!!)
         assertTrue(!payloadMap.hasKey("extensions"))
         val certInfo0Map = payloadMap["certificateInfos"].asArray[0]
         assertTrue(!certInfo0Map.hasKey("isTrustAnchor"))
@@ -299,18 +299,18 @@ class RicalGeneratorTest {
         )
         val signingKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(signerCert)), signerKey)
         val encoded = validSigned.generate(signingKey = signingKey)
-        val coseSign1 = CoseSign1.fromDataItem(Cbor.decode(encoded))
-        val payloadMap = Cbor.decode(coseSign1.payload!!.toByteArray()).asMap
+        val coseSign1 = CoseSign1.fromDataItem(Cbor.decode(ByteString(encoded)))
+        val payloadMap = Cbor.decode(coseSign1.payload!!).asMap
 
         suspend fun signPayload(modifiedMap: org.multipaz.cbor.DataItem): ByteArray {
             val signed = Cose.coseSign1Sign(
                 signingKey = signingKey,
-                message = Cbor.encode(modifiedMap),
+                message = Cbor.encode(modifiedMap).toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = coseSign1.protectedHeaders,
                 unprotectedHeaders = coseSign1.unprotectedHeaders,
             )
-            return Cbor.encode(signed.toDataItem())
+            return Cbor.encode(signed.toDataItem()).toByteArray()
         }
 
         val missingNotAfter = buildCborMap {

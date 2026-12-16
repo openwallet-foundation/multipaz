@@ -181,7 +181,7 @@ class HybridKemPrivateKey private constructor(
             )
         }
         return publicKey.toCoseKey(
-            mapOf(Pair(Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel, _encoded.copyOf().toDataItem())) +
+            mapOf(Pair(Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel, ByteString(_encoded).toDataItem())) +
                 additionalLabels
         )
     }
@@ -282,7 +282,7 @@ class HybridKemPrivateKey private constructor(
             val privBytes = coseKey.labels[Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel]?.asBstr
                 ?: throw IllegalArgumentException("Missing priv key in COSE Key")
             val pubKey = HybridKemPublicKey.fromCoseKey(coseKey)
-            return HybridKemPrivateKey(pubKey.algorithm, ByteString(privBytes), pubKey)
+            return HybridKemPrivateKey(pubKey.algorithm, privBytes, pubKey)
         }
 
         /**

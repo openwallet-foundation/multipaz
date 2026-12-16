@@ -20,6 +20,8 @@ import org.multipaz.util.UUID
 import org.multipaz.util.appendByteArray
 import org.multipaz.util.appendUInt64Le
 import org.multipaz.util.appendUInt8
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 private const val TAG = "BleConnectionMethodCodec"
 
@@ -260,13 +262,13 @@ internal fun encodeBleDeviceRetrievalMethod(
                 put(OPTION_KEY_DIRECT_L2CAP_CENTRAL, coalesced.directL2capCentral)
             }
             if (includePeripheralUuid) {
-                put(OPTION_KEY_PERIPHERAL_MODE_UUID, coalesced.peripheralModeUuid!!.toByteArray())
+                put(OPTION_KEY_PERIPHERAL_MODE_UUID, coalesced.peripheralModeUuid!!.toByteArray().wrapAsByteStringUnsafe())
             }
             if (includeCentralUuid) {
-                put(OPTION_KEY_CENTRAL_MODE_UUID, coalesced.centralModeUuid!!.toByteArray())
+                put(OPTION_KEY_CENTRAL_MODE_UUID, coalesced.centralModeUuid!!.toByteArray().wrapAsByteStringUnsafe())
             }
             if (addressToEmit != null) {
-                put(OPTION_KEY_PERIPHERAL_ADDRESS, addressToEmit.toEncoded())
+                put(OPTION_KEY_PERIPHERAL_ADDRESS, addressToEmit.toEncoded().wrapAsByteStringUnsafe())
             }
             if (psmToEmit != null) {
                 put(OPTION_KEY_DIRECT_L2CAP_PSM, psmToEmit)
@@ -356,13 +358,13 @@ internal fun decodeBleDeviceRetrievalMethod(
         "At least one mode in BleOptions must be true"
     }
     val peripheralAddress = map.getOrNull(OPTION_KEY_PERIPHERAL_ADDRESS)?.let {
-        BlePeripheralAddress.fromEncoded(it.asBstr)
+        it.asBstr.withUnsafeByteArray { arr -> BlePeripheralAddress.fromEncoded(arr) }
     }
     val peripheralModeUuid = map.getOrNull(OPTION_KEY_PERIPHERAL_MODE_UUID)?.let {
-        UUID.fromByteArray(it.asBstr)
+        it.asBstr.withUnsafeByteArray { arr -> UUID.fromByteArray(arr) }
     }
     val centralModeUuid = map.getOrNull(OPTION_KEY_CENTRAL_MODE_UUID)?.let {
-        UUID.fromByteArray(it.asBstr)
+        it.asBstr.withUnsafeByteArray { arr -> UUID.fromByteArray(arr) }
     }
     val directL2capPsm = map.getOrNull(OPTION_KEY_DIRECT_L2CAP_PSM)?.asNumber?.toInt()
 
@@ -527,7 +529,7 @@ internal fun encodeBleNdefHandoverCarrier(
                 tnf = NdefRecord.Tnf.EXTERNAL_TYPE,
                 type = Nfc.EXTERNAL_TYPE_ISO_18013_5_CH_BLE_OPTIONS.encodeToByteString(),
                 id = MdocConnectionMethod.Ble.AUXILIARY_DATA_REFERENCE_CH_BLE_OPTIONS.encodeToByteString(),
-                payload = ByteString(encodedChBleOptions)
+                payload = encodedChBleOptions
             )
         )
         val chBleRef = MdocConnectionMethod.Ble.AUXILIARY_DATA_REFERENCE_CH_BLE_OPTIONS
@@ -638,7 +640,7 @@ internal fun decodeBleNdefHandoverCarrier(
         directL2capCentral = false
         psm = null
     } else {
-        val map = Cbor.decode(chBleRecord.payload.toByteArray())
+        val map = Cbor.decode(chBleRecord.payload)
         val gatt = map[CH_BLE_OPTION_KEY_GATT].asBoolean
         val directL2cap = map[CH_BLE_OPTION_KEY_DIRECT_L2CAP].asBoolean
         psm = map.getOrNull(CH_BLE_OPTION_KEY_DIRECT_L2CAP_PSM)?.asNumber?.toInt()

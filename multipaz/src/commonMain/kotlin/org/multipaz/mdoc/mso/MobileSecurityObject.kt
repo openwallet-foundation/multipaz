@@ -99,7 +99,7 @@ data class MobileSecurityObject(
             valueDigests.forEach { (namespace, digestIds) ->
                 putCborMap(namespace) {
                     digestIds.forEach { (digestId, digest) ->
-                        put(digestId.toDataItem(), Bstr(digest.toByteArray()))
+                        put(digestId.toDataItem(), Bstr(digest))
                     }
                 }
             }
@@ -352,7 +352,7 @@ data class MobileSecurityObject(
                     require(id in 0..MAX_DIGEST_ID) {
                         "MSO digestID $id in namespace '${namespace.asTstr}' out of range [0, 2^31 - 1]"
                     }
-                    innerMap[id] = ByteString(digest.asBstr)
+                    innerMap[id] = digest.asBstr
                 }
                 valueDigests[namespace.asTstr] = innerMap
             }

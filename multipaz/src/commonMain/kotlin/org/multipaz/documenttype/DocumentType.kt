@@ -45,6 +45,7 @@ import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.SecureArea
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.collections.component1
 import kotlin.collections.component2
 import kotlin.collections.iterator
@@ -563,13 +564,15 @@ class DocumentType private constructor(
             )
         )
         val encodedIssuerAuth = Cbor.encode(
-            Cose.coseSign1Sign(
-                dsKey,
-                taggedEncodedMso,
-                true,
-                protectedHeaders,
-                unprotectedHeaders
-            ).toDataItem()
+            taggedEncodedMso.withUnsafeByteArray { taggedBytes ->
+                Cose.coseSign1Sign(
+                    dsKey,
+                    taggedBytes,
+                    true,
+                    protectedHeaders,
+                    unprotectedHeaders
+                )
+            }.toDataItem()
         )
         val issuerProvidedAuthenticationData = Cbor.encode(
             buildCborMap {
@@ -579,7 +582,7 @@ class DocumentType private constructor(
         )
 
         // Now that we have issuer-provided authentication data we can certify the authentication key.
-        mdocCredential.certify(ByteString(issuerProvidedAuthenticationData))
+        mdocCredential.certify(issuerProvidedAuthenticationData)
         return mdocCredential
     }
 
@@ -669,13 +672,15 @@ class DocumentType private constructor(
             )
         )
         val encodedIssuerAuth = Cbor.encode(
-            Cose.coseSign1Sign(
-                dsKey,
-                taggedEncodedMso,
-                true,
-                protectedHeaders,
-                unprotectedHeaders
-            ).toDataItem()
+            taggedEncodedMso.withUnsafeByteArray { taggedBytes ->
+                Cose.coseSign1Sign(
+                    dsKey,
+                    taggedBytes,
+                    true,
+                    protectedHeaders,
+                    unprotectedHeaders
+                )
+            }.toDataItem()
         )
         val issuerProvidedAuthenticationData = Cbor.encode(
             buildCborMap {
@@ -684,7 +689,7 @@ class DocumentType private constructor(
             }
         )
 
-        mdocCredential.certify(ByteString(issuerProvidedAuthenticationData))
+        mdocCredential.certify(issuerProvidedAuthenticationData)
         return mdocCredential
     }
 

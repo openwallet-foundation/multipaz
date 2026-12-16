@@ -2,6 +2,8 @@ package org.multipaz.rpc.handler
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -11,6 +13,7 @@ import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.toDataItem
 import org.multipaz.rpc.backend.BackendEnvironment
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.reflect.KClass
 import kotlin.reflect.cast
 
@@ -87,7 +90,11 @@ class RpcDispatcherLocal private constructor(
     suspend fun decodeStateParameter(stateParameter: DataItem): Any {
         val stateArray = stateParameter.asArray
         val item = targetMap[stateArray[0].asTstr]!!
-        return (item.stateDeserializer)(Cbor.decode(cipher.decrypt(stateArray[1].asBstr)))
+        return (item.stateDeserializer)(
+            Cbor.decode(
+                ByteString(cipher.decrypt(stateArray[1].asBstr.toByteArray()))
+            )
+        )
     }
 
     suspend fun encodeStateResult(result: Any): DataItem {
@@ -95,7 +102,11 @@ class RpcDispatcherLocal private constructor(
             ?: throw IllegalStateException("${result::class.simpleName} was not registered")
         return CborArray(mutableListOf(
             Tstr(target),
-            Bstr(cipher.encrypt(Cbor.encode(targetMap[target]!!.serialize(result))))
+            Bstr(
+                ByteString(
+                    cipher.encrypt(Cbor.encode(targetMap[target]!!.serialize(result)).toByteArray())
+                )
+            )
         ))
     }
 
@@ -125,7 +136,7 @@ class RpcDispatcherLocal private constructor(
             val decryptedState = if (stateBlob.isEmpty()) {
                 byteArrayOf()
             } else {
-                cipher.decrypt(stateBlob)
+                cipher.decrypt(stateBlob.toByteArray())
             }
             val state = stateDeserializer(
                 if (stateBlob.isEmpty()) {
@@ -135,7 +146,7 @@ class RpcDispatcherLocal private constructor(
                         throw IllegalStateException("endpoint '$target' is not creatable")
                     }
                 } else {
-                    Cbor.decode(decryptedState)
+                    Cbor.decode(ByteString(decryptedState))
                 })
             if (authCheckRequired) {
                 val authContext = try {
@@ -150,7 +161,7 @@ class RpcDispatcherLocal private constructor(
                     val newStateBlob = stateDataItem(cipher, argList[0], decryptedState, state)
                     return listOf(
                         newStateBlob,
-                        Bstr(err.nonce.toByteArray()),
+                        Bstr(err.nonce),
                         RpcReturnCode.NONCE_RETRY.ordinal.toDataItem()
                     )
                 } catch (err: CancellationException) {
@@ -168,7 +179,7 @@ class RpcDispatcherLocal private constructor(
                     val newNonce = if (nextNonce == null) {
                         Simple.NULL
                     } else {
-                        Bstr(nextNonce.toByteArray())
+                        Bstr(nextNonce)
                     }
                     return listOf(
                         newStateBlob,
@@ -212,10 +223,13 @@ class RpcDispatcherLocal private constructor(
         ): DataItem {
             val newDecryptedState = Cbor.encode(stateSerializer(newState))
             // Don't re-encrypt if the state did not change
-            return if (newDecryptedState contentEquals previousDecryptedState) {
+            val unchanged = newDecryptedState.withUnsafeByteArray { newArr ->
+                newArr contentEquals previousDecryptedState
+            }
+            return if (unchanged) {
                 previous
             } else {
-                Bstr(cipher.encrypt(newDecryptedState))
+                Bstr(ByteString(cipher.encrypt(newDecryptedState.toByteArray())))
             }
         }
 

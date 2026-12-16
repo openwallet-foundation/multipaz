@@ -1,5 +1,10 @@
 package org.multipaz.cbor
 
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.encodeToByteString
+
 internal class CdnParser(
     input: String,
     private val options: CdnParserOptions = CdnParserOptions.Default
@@ -86,7 +91,7 @@ internal class CdnParser(
 
             TokenType.STRING_SINGLE -> {
                 advance()
-                Bstr(token.text.encodeToByteArray())
+                Bstr(token.text.encodeToByteString())
             }
 
             TokenType.STRING_RAW_DOUBLE -> {
@@ -96,7 +101,7 @@ internal class CdnParser(
 
             TokenType.STRING_RAW_SINGLE -> {
                 advance()
-                Bstr(token.text.encodeToByteArray())
+                Bstr(token.text.encodeToByteString())
             }
 
             TokenType.EXTENSION_LITERAL -> {
@@ -157,15 +162,19 @@ internal class CdnParser(
                 }
                 expect(TokenType.EMBEDDED_CBOR_CLOSE, "Expected '>>' closing embedded CBOR literal")
                 depth--
-                val encodedBytes = seq.fold(byteArrayOf()) { acc, item -> acc + Cbor.encode(item) }
+                val encodedBytes = buildByteString {
+                    seq.forEach { append(Cbor.encode(it)) }
+                }
                 if (isExtension) {
                     when (extId) {
                         "b1" -> {
-                            val bytes = seq.fold(byteArrayOf()) { acc, item ->
-                                acc + when (item) {
-                                    is Bstr -> item.value
-                                    is Tstr -> item.value.encodeToByteArray()
-                                    else -> throw CdnException("Expected string in b1 sequence", token.line, token.column)
+                            val bytes = buildByteString {
+                                seq.forEach { item ->
+                                    when (item) {
+                                        is Bstr -> append(item.value)
+                                        is Tstr -> append(item.value.encodeToByteArray())
+                                        else -> throw CdnException("Expected string in b1 sequence", token.line, token.column)
+                                    }
                                 }
                             }
                             Bstr(bytes)

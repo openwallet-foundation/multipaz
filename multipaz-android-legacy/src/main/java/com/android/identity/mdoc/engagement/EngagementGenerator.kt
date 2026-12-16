@@ -16,6 +16,7 @@
 package com.android.identity.mdoc.engagement
 
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.ArrayBuilder
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -48,7 +49,7 @@ class EngagementGenerator(
     fun addConnectionMethods(connectionMethods: List<MdocConnectionMethod>): EngagementGenerator {
         for (connectionMethod in connectionMethods) {
             deviceRetrievalMethodsArrayBuilder.add(
-                Cbor.decode(connectionMethod.toDeviceEngagement())
+                Cbor.decode(ByteString(connectionMethod.toDeviceEngagement()))
             )
         }
         return this
@@ -90,7 +91,7 @@ class EngagementGenerator(
                     put(5, originInfoArray)
                 }
             }
-        )
+        ).toByteArray()
     }
 
     companion object {

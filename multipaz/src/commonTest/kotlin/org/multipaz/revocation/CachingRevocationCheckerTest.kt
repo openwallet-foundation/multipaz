@@ -817,7 +817,7 @@ class CachingRevocationCheckerTest {
             addExtension(
                 OID.ISO_23220_4_REVOCATION_AGGREGATION_URI.oid,
                 false,
-                ByteString(ASN1.encode(ASN1String("   ", ASN1StringTag.UTF8_STRING.tag))),
+                ASN1.encode(ASN1String("   ", ASN1StringTag.UTF8_STRING.tag)),
             )
         }
 

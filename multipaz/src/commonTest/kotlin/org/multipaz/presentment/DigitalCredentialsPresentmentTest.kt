@@ -654,7 +654,7 @@ class DigitalCredentialsPresentmentTest {
         val credId = response.vpToken.keys.first()
         val encodedDeviceResponse = response.vpToken[credId]!![0].fromBase64Url()
 
-        val encryptionKeyJwkThumbprint = encryptionKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)?.toByteArray()
+        val encryptionKeyJwkThumbprint = encryptionKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)
         val handoverInfo = Cbor.encode(
             buildCborArray {
                 add(response.origin)
@@ -666,18 +666,18 @@ class DigitalCredentialsPresentmentTest {
                 }
             }
         )
-        Logger.iCbor(TAG, "handoverInfo", handoverInfo)
-        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
+        Logger.iCbor(TAG, "handoverInfo", handoverInfo.toByteArray())
+        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo.toByteArray())
         val sessionTranscript = buildCborArray {
             add(Simple.NULL) // DeviceEngagementBytes
             add(Simple.NULL) // EReaderKeyBytes
             addCborArray {
                 add("OpenID4VPDCAPIHandover")
-                add(handoverInfoDigest)
+                add(ByteString(handoverInfoDigest))
             }
         }
 
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
         deviceResponse.verifySingleDoc(
             sessionTranscript = sessionTranscript,
             transactionData = if (transactionData.isEmpty()) {
@@ -1838,7 +1838,7 @@ class DigitalCredentialsPresentmentTest {
                 recipientCertificates = listOf(X509CertChain(listOf(certificate)))
             )
         }
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val source = TipPresentmentSource(
             documentStore = documentStoreTestHarness.documentStore,
             documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
@@ -2551,7 +2551,7 @@ class DigitalCredentialsPresentmentTest {
 
     @Test
     fun payment_Iso18013_IsoMdoc() = runTestWithSetup {
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val source = TipPresentmentSource(
             documentStore = documentStoreTestHarness.documentStore,
             documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
@@ -2782,7 +2782,7 @@ class DigitalCredentialsPresentmentTest {
 
     @Test
     fun payment_Iso18013_SdJwtVc() = runTestWithSetup {
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val source = TipPresentmentSource(
             documentStore = documentStoreTestHarness.documentStore,
             documentTypeRepository = documentStoreTestHarness.documentTypeRepository,
@@ -2998,7 +2998,7 @@ class DigitalCredentialsPresentmentTest {
             tagNumber = Tagged.ENCODED_CBOR,
             taggedItem = Bstr(Cbor.encode(sessionTranscript))
         )
-        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
+        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes).toByteArray()).toBase64Url()
 
         // Pretty-printed processed SD-JWT payload (JSON)
         val processedJwt = sdJwtKb.verify(
@@ -3285,7 +3285,7 @@ class DigitalCredentialsPresentmentTest {
         // 3. Verifier processes response
         val vpTokens = response.response["vp_token"]!!.jsonObject
         val encodedDeviceResponse = vpTokens["payment_credential"]!!.jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
 
         val handoverInfo = Cbor.encode(
             buildCborArray {
@@ -3294,13 +3294,13 @@ class DigitalCredentialsPresentmentTest {
                 add(Simple.NULL)
             }
         )
-        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
+        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo.toByteArray())
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
             addCborArray {
                 add("OpenID4VPDCAPIHandover")
-                add(handoverInfoDigest)
+                add(ByteString(handoverInfoDigest))
             }
         }
 
@@ -3318,7 +3318,7 @@ class DigitalCredentialsPresentmentTest {
         val txElements = mdocDoc.deviceNamespaces.data[PaymentTransaction.openId4VpMdocResponseNamespace]!!
         assertEquals(-16L, txElements["transactionDataHashAlg"]!!.asNumber)
         val expectedHash = transactionData.first().computeHash(Algorithm.SHA256)
-        assertEquals(expectedHash, ByteString(txElements["transactionDataHash"]!!.asBstr))
+        assertEquals(expectedHash, txElements["transactionDataHash"]!!.asBstr)
         assertEquals(24.65, txElements["tipAmount"]!!.asDouble)
 
         // 4. Pretty-printed entire DeviceResponse (Concise Diagnostic Notation)
@@ -3418,7 +3418,7 @@ class DigitalCredentialsPresentmentTest {
 
     @Test
     fun payment_Iso18013_TwoCards_DifferentTips() = runTestWithSetup {
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
 
         val secondCard = documentStoreTestHarness.provisionMdoc(
             displayName = "Second Payment Card Mdoc",
@@ -3661,9 +3661,9 @@ class DigitalCredentialsPresentmentTest {
         // 3. Verifier processes and verifies responses
         val vpTokens = response.response["vp_token"]!!.jsonObject
         val encodedDeviceResponse1 = vpTokens["payment_credential_1"]!!.jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse1 = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse1))
+        val deviceResponse1 = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse1)))
         val encodedDeviceResponse2 = vpTokens["payment_credential_2"]!!.jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse2 = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse2))
+        val deviceResponse2 = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse2)))
 
         val handoverInfo = Cbor.encode(
             buildCborArray {
@@ -3672,13 +3672,13 @@ class DigitalCredentialsPresentmentTest {
                 add(Simple.NULL)
             }
         )
-        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
+        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo.toByteArray())
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
             addCborArray {
                 add("OpenID4VPDCAPIHandover")
-                add(handoverInfoDigest)
+                add(ByteString(handoverInfoDigest))
             }
         }
 
@@ -4004,7 +4004,7 @@ class DigitalCredentialsPresentmentTest {
                 "org.iso.18013.5.1" to listOf(
                     "family_name" to Tstr("Mustermann"),
                     "age_over_21" to Simple.TRUE,
-                    "portrait" to Bstr(byteArrayOf(1, 2, 3)),
+                    "portrait" to Bstr(ByteString(1, 2, 3)),
                 )
             ),
             createKeySettings = SoftwareCreateKeySettings.Builder()
@@ -4080,20 +4080,20 @@ class DigitalCredentialsPresentmentTest {
                 add("dcapi")
                 add(
                     buildCborMap {
-                        put("nonce", ByteArray(16))
+                        put("nonce", ByteString(ByteArray(16)))
                         put("recipientPublicKey", encryptionKey.publicKey.toCoseKey().toDataItem())
                     }
                 )
             }
-        ).toBase64Url()
+        ).toByteArray().toBase64Url()
         val dcapiInfoDigest = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(buildCborArray { add(encryptionInfo); add(ORIGIN) })
+            Cbor.encode(buildCborArray { add(encryptionInfo); add(ORIGIN) }).toByteArray()
         )
         val annexCSessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            addCborArray { add("dcapi"); add(dcapiInfoDigest) }
+            addCborArray { add("dcapi"); add(ByteString(dcapiInfoDigest)) }
         }
         val annexCDeviceRequest = Cbor.encode(
             buildDeviceRequest(sessionTranscript = annexCSessionTranscript) {
@@ -4104,7 +4104,7 @@ class DigitalCredentialsPresentmentTest {
                     )
                 )
             }.toDataItem()
-        ).toBase64Url()
+        ).toByteArray().toBase64Url()
         val annexCRequestData = buildJsonObject {
             put("deviceRequest", annexCDeviceRequest)
             put("encryptionInfo", encryptionInfo)
@@ -4138,7 +4138,7 @@ class DigitalCredentialsPresentmentTest {
 
     @Test
     fun mdocPresentment_omitsDocRequestIdsFor10AndIncludesFor11WithVersion10Response() = runTestWithSetup {
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val source = SimplePresentmentSource(
             documentStore = documentStoreTestHarness.documentStore,
             documentTypeRepository = documentStoreTestHarness.documentTypeRepository,

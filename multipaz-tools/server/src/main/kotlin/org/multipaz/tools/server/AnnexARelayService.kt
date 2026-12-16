@@ -552,7 +552,7 @@ class AnnexARelayService(
             buildCborMap {
                 put("status", Constants.SESSION_DATA_STATUS_SESSION_TERMINATION)
             }
-        )
+        ).toByteArray()
 
         private fun constantTimeEquals(a: String, b: String): Boolean =
             MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))

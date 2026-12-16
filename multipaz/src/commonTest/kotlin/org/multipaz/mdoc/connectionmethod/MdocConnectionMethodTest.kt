@@ -54,7 +54,7 @@ class MdocConnectionMethodTest {
     1: 32768
   }
 ]""",
-            Cbor.toDiagnostics(cm.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(ByteString(cm.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
         )
 
         val ndefList = MdocConnectionMethod.encodeNdefHandoverCarriers(
@@ -127,7 +127,7 @@ class MdocConnectionMethodTest {
                   }
                 ]
             """.trimIndent(),
-            Cbor.toDiagnostics(cm.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(ByteString(cm.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
         )
     }
 
@@ -152,7 +152,7 @@ class MdocConnectionMethodTest {
     3: h'0102'
   }
 ]""",
-            Cbor.toDiagnostics(cm.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(ByteString(cm.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
         )
     }
 
@@ -251,7 +251,7 @@ class MdocConnectionMethodTest {
     11: h'00000000075bcd15000000003ade68b1'
   }
 ]""",
-            Cbor.toDiagnostics(cmCentral.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(ByteString(cmCentral.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
         )
 
         // Single GattPeripheral
@@ -270,7 +270,7 @@ class MdocConnectionMethodTest {
     10: h'00000000000000000000000000000001'
   }
 ]""",
-            Cbor.toDiagnostics(cmPeripheral.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(ByteString(cmPeripheral.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
         )
 
         // Coalescing GattCentral + GattPeripheral with distinct UUIDs in DeviceRetrievalMethods
@@ -519,7 +519,7 @@ class MdocConnectionMethodTest {
     3: true
   }
 ]""",
-            Cbor.toDiagnostics(cceSelCentralL2cap, setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(ByteString(cceSelCentralL2cap), setOf(DiagnosticOption.PRETTY_PRINT))
         )
     }
 
@@ -552,7 +552,7 @@ class MdocConnectionMethodTest {
   1: true,
   2: true
 }""",
-            Cbor.toDiagnostics(hrChBle.payload.toByteArray(), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(hrChBle.payload, setOf(DiagnosticOption.PRETTY_PRINT))
         )
         val parsedAc = AlternativeCarrierRecord.fromNdefRecord(
             hrRecords.alternativeCarrierRecord.generateNdefRecord()
@@ -587,7 +587,7 @@ class MdocConnectionMethodTest {
   2: true
 }""",
             Cbor.toDiagnostics(
-                hrPeriphOnlyRecords.auxiliaryRecords.single().payload.toByteArray(),
+                hrPeriphOnlyRecords.auxiliaryRecords.single().payload,
                 setOf(DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -642,7 +642,7 @@ class MdocConnectionMethodTest {
   2: true
 }""",
             Cbor.toDiagnostics(
-                hsSelectL2capCentral.auxiliaryRecords.single().payload.toByteArray(),
+                hsSelectL2capCentral.auxiliaryRecords.single().payload,
                 setOf(DiagnosticOption.PRETTY_PRINT)
             )
         )

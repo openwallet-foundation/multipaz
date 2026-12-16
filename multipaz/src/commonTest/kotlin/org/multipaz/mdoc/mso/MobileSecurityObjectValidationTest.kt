@@ -14,6 +14,7 @@ import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
 import org.multipaz.mdoc.TestVectors
 import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -61,11 +62,11 @@ class MobileSecurityObjectValidationTest {
 
     @Test
     fun testAnnexDVectorMso() {
-        val deviceResponse = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex())
+        val deviceResponse = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
         val documentDataItem = deviceResponse["documents"][0]
         val issuerSigned = documentDataItem["issuerSigned"]
         val issuerAuthDataItem = issuerSigned["issuerAuth"]
-        val mobileSecurityObjectBytes = Cbor.decode(issuerAuthDataItem.asCoseSign1.payload!!.toByteArray())
+        val mobileSecurityObjectBytes = Cbor.decode(issuerAuthDataItem.asCoseSign1.payload!!)
         val mso = MobileSecurityObject.fromDataItem(mobileSecurityObjectBytes.asTaggedEncodedCbor)
 
         // Validate at the time it was valid (e.g. 2020-11-01)
@@ -236,7 +237,7 @@ class MobileSecurityObjectValidationTest {
             put("docType", "org.iso.18013.5.1.mDL")
             putCborMap("valueDigests") {
                 putCborMap("org.iso.18013.5.1") {
-                    put(0L, ByteArray(32) { 1.toByte() })
+                    put(0L, ByteString(ByteArray(32) { 1.toByte() }))
                 }
             }
             putCborMap("validityInfo") {

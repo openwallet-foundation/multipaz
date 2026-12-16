@@ -15,6 +15,7 @@
  */
 package org.multipaz.document
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborMap
@@ -25,6 +26,7 @@ import org.multipaz.cbor.annotation.CborSerializationImplemented
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborMap
 import org.multipaz.cbor.toDataItem
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Key/value pairs, organized by name space.
@@ -106,7 +108,7 @@ class NameSpacedData private constructor(
     fun getDataElementString(
         nameSpaceName: String,
         dataElementName: String
-    ) = Cbor.decode(getDataElement(nameSpaceName, dataElementName)).asTstr
+    ) = Cbor.decode(getDataElement(nameSpaceName, dataElementName).wrapAsByteStringUnsafe()).asTstr
 
     /**
      * Like [.getDataElement] but decodes the CBOR as a byte string.
@@ -121,7 +123,7 @@ class NameSpacedData private constructor(
     fun getDataElementByteString(
         nameSpaceName: String,
         dataElementName: String
-    ) = Cbor.decode(getDataElement(nameSpaceName, dataElementName)).asBstr
+    ) = Cbor.decode(getDataElement(nameSpaceName, dataElementName).wrapAsByteStringUnsafe()).asBstr.toByteArray()
 
     /**
      * Like [.getDataElement] but decodes the CBOR as a number.
@@ -136,7 +138,7 @@ class NameSpacedData private constructor(
     fun getDataElementNumber(
         nameSpaceName: String,
         dataElementName: String
-    ) = Cbor.decode(getDataElement(nameSpaceName, dataElementName)).asNumber
+    ) = Cbor.decode(getDataElement(nameSpaceName, dataElementName).wrapAsByteStringUnsafe()).asNumber
 
     /**
      * Like [.getDataElement] but decodes the CBOR as a boolean.
@@ -151,7 +153,7 @@ class NameSpacedData private constructor(
     fun getDataElementBoolean(
         nameSpaceName: String,
         dataElementName: String
-    ) = Cbor.decode(getDataElement(nameSpaceName, dataElementName)).asBoolean
+    ) = Cbor.decode(getDataElement(nameSpaceName, dataElementName).wrapAsByteStringUnsafe()).asBoolean
 
     fun toDataItem(): DataItem {
         return buildCborMap {
@@ -162,7 +164,7 @@ class NameSpacedData private constructor(
                         putTagged(
                             dataElementName,
                             Tagged.ENCODED_CBOR,
-                            Bstr(dataElementValue)
+                            Bstr(ByteString(dataElementValue))
                         )
                     }
                 }
@@ -258,7 +260,7 @@ class NameSpacedData private constructor(
             nameSpaceName: String,
             dataElementName: String,
             value: String
-        ) = putEntry(nameSpaceName, dataElementName, Cbor.encode(value.toDataItem()))
+        ) = putEntry(nameSpaceName, dataElementName, Cbor.encode(value.toDataItem()).toByteArray())
 
         /**
          * Encode the given value as `bstr` CBOR and adds it to the builder.
@@ -272,7 +274,7 @@ class NameSpacedData private constructor(
             nameSpaceName: String,
             dataElementName: String,
             value: ByteArray
-        ) = putEntry(nameSpaceName, dataElementName, Cbor.encode(value.toDataItem()))
+        ) = putEntry(nameSpaceName, dataElementName, Cbor.encode(value.wrapAsByteStringUnsafe().toDataItem()).toByteArray())
 
         /**
          * Encode the given value as an integer or unsigned integer and adds it to the builder.
@@ -286,7 +288,7 @@ class NameSpacedData private constructor(
             nameSpaceName: String,
             dataElementName: String,
             value: Long
-        ) = putEntry(nameSpaceName, dataElementName, Cbor.encode(value.toDataItem()))
+        ) = putEntry(nameSpaceName, dataElementName, Cbor.encode(value.toDataItem()).toByteArray())
 
         /**
          * Encode the given value as a boolean and adds it to the builder.
@@ -300,7 +302,7 @@ class NameSpacedData private constructor(
             nameSpaceName: String,
             dataElementName: String,
             value: Boolean
-        ) = putEntry(nameSpaceName, dataElementName, Cbor.encode(value.toDataItem()))
+        ) = putEntry(nameSpaceName, dataElementName, Cbor.encode(value.toDataItem()).toByteArray())
 
         /**
          * Builds a [NameSpacedData] from the builder
@@ -320,7 +322,7 @@ class NameSpacedData private constructor(
          * @throws IllegalArgumentException if the given data does not confirm to the CDDL in
          * [.encodeAsCbor].
          */
-        fun fromEncodedCbor(encodedCbor: ByteArray) = fromDataItem(Cbor.decode(encodedCbor))
+        fun fromEncodedCbor(encodedCbor: ByteArray) = fromDataItem(Cbor.decode(encodedCbor.wrapAsByteStringUnsafe()))
 
         fun fromDataItem(mapDataItem: DataItem): NameSpacedData {
             val ret = mutableMapOf<String, MutableMap<String, ByteArray>>()
@@ -338,7 +340,7 @@ class NameSpacedData private constructor(
                     require(taggedValueItem is Tagged && taggedValueItem.tagNumber == Tagged.ENCODED_CBOR)
                     val valueItem = taggedValueItem.taggedItem
                     require(valueItem is Bstr)
-                    dataElementToValueMap[dataElementName] = valueItem.value
+                    dataElementToValueMap[dataElementName] = valueItem.value.toByteArray()
                 }
                 ret[namespaceName] = dataElementToValueMap
             }

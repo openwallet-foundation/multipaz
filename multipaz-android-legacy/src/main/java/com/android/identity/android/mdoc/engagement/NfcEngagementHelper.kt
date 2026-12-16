@@ -21,6 +21,7 @@ import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod.Companion
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod.Companion.disambiguate
 import com.android.identity.mdoc.engagement.EngagementGenerator
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
@@ -135,7 +136,8 @@ class NfcEngagementHelper private constructor(
         Logger.d(TAG, "Setting up transports")
         val timeStartedSettingUpTransports = System.currentTimeMillis()
         val encodedEDeviceKeyBytes = Cbor.encode(
-            Tagged(24, Bstr(Cbor.encode(eDeviceKey.toCoseKey().toDataItem()))))
+            Tagged(24, Bstr(Cbor.encode(eDeviceKey.toCoseKey().toDataItem())))
+        ).toByteArray()
 
         // Need to disambiguate the connection methods here to get e.g. two ConnectionMethods
         // if both BLE modes are available at the same time.
@@ -362,11 +364,11 @@ class NfcEngagementHelper private constructor(
                 handoverRequestMessage = null
                 handover = Cbor.encode(
                     CborArray.builder()
-                        .add(handoverSelectMessage!!) // Handover Select message
-                        .add(Simple.NULL)             // Handover Request message
+                        .add(ByteString(handoverSelectMessage!!)) // Handover Select message
+                        .add(Simple.NULL)                         // Handover Request message
                         .end()
                         .build()
-                )
+                ).toByteArray()
                 Logger.dCbor(TAG, "NFC static DeviceEngagement", deviceEngagement)
                 Logger.dCbor(TAG, "NFC static Handover", handover)
 
@@ -690,11 +692,11 @@ class NfcEngagementHelper private constructor(
         handoverRequestMessage = ndefMessagePayload
         handover = Cbor.encode(
             CborArray.builder()
-                .add(handoverSelectMessage!!)    // Handover Select message
-                .add(handoverRequestMessage!!)   // Handover Request message
+                .add(ByteString(handoverSelectMessage!!))    // Handover Select message
+                .add(ByteString(handoverRequestMessage!!))   // Handover Request message
                 .end()
                 .build()
-        )
+        ).toByteArray()
         Logger.dCbor(TAG, "NFC negotiated DeviceEngagement", deviceEngagement)
         Logger.dCbor(TAG, "NFC negotiated Handover", handover)
 

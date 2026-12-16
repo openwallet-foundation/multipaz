@@ -83,13 +83,13 @@ data class MdocConnectionMethodBle(
                     if (peripheralServerModeUuid != null) {
                         put(
                             OPTION_KEY_PERIPHERAL_SERVER_MODE_UUID,
-                            peripheralServerModeUuid.toByteArray()
+                            ByteString(peripheralServerModeUuid.toByteArray())
                         )
                     }
                     if (centralClientModeUuid != null) {
                         put(
                             OPTION_KEY_CENTRAL_CLIENT_MODE_UUID,
-                            centralClientModeUuid.toByteArray()
+                            ByteString(centralClientModeUuid.toByteArray())
                         )
                     }
                     if (peripheralServerModePsm != null) {
@@ -109,12 +109,12 @@ data class MdocConnectionMethodBle(
                     if (peripheralServerModeMacAddress != null) {
                         put(
                             OPTION_KEY_PERIPHERAL_SERVER_MODE_BLE_DEVICE_ADDRESS,
-                            peripheralServerModeMacAddress.toByteArray()
+                            peripheralServerModeMacAddress
                         )
                     }
                 }
             }
-        )
+        ).toByteArray()
     }
 
     companion object {
@@ -141,7 +141,7 @@ data class MdocConnectionMethodBle(
         private const val OPTION_KEY_PERIPHERAL_SERVER_MODE_PSM = 21L
 
         internal fun fromDeviceEngagement(encodedDeviceRetrievalMethod: ByteArray): MdocConnectionMethodBle? {
-            val array = Cbor.decode(encodedDeviceRetrievalMethod)
+            val array = Cbor.decode(ByteString(encodedDeviceRetrievalMethod))
             val type = array[0].asNumber
             val version = array[1].asNumber
             require(type == METHOD_TYPE)
@@ -159,14 +159,14 @@ data class MdocConnectionMethodBle(
                 supportsPeripheralServerMode = gattPeripheral || directL2capPeripheral,
                 supportsCentralClientMode = gattCentral || directL2capCentral,
                 peripheralServerModeUuid = map.getOrNull(OPTION_KEY_PERIPHERAL_SERVER_MODE_UUID)?.let {
-                    UUID.fromByteArray(it.asBstr)
+                    UUID.fromByteArray(it.asBstr.toByteArray())
                 },
                 centralClientModeUuid = map.getOrNull(OPTION_KEY_CENTRAL_CLIENT_MODE_UUID)?.let {
-                    UUID.fromByteArray(it.asBstr)
+                    UUID.fromByteArray(it.asBstr.toByteArray())
                 },
                 peripheralServerModePsm = map.getOrNull(OPTION_KEY_PERIPHERAL_SERVER_MODE_PSM)?.asNumber?.toInt(),
                 peripheralServerModeMacAddress =
-                    map.getOrNull(OPTION_KEY_PERIPHERAL_SERVER_MODE_BLE_DEVICE_ADDRESS)?.asBstr?.let { ByteString(it) }
+                    map.getOrNull(OPTION_KEY_PERIPHERAL_SERVER_MODE_BLE_DEVICE_ADDRESS)?.asBstr
             )
             return cm
         }
@@ -247,7 +247,7 @@ data class MdocConnectionMethodBle(
                     } else {
                         val encodedMdocBleServiceData = reader.getByteString((len - 3u).toInt())
                         try {
-                            val mdocBleServiceData = Cbor.decode(encodedMdocBleServiceData.toByteArray())
+                            val mdocBleServiceData = Cbor.decode(encodedMdocBleServiceData)
                             psm = mdocBleServiceData.getOrNull(0)?.asNumber?.toInt()
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
@@ -334,7 +334,7 @@ data class MdocConnectionMethodBle(
                 appendUInt8(3 + encodedMdocBleServiceData.size)
                 appendUInt8(BLE_SERVICE_DATA)
                 appendUInt16Le(BLE_SERVICE_DATA_UUID_ISO_JTC1_SC17)
-                append(encodedMdocBleServiceData)
+                appendByteString(encodedMdocBleServiceData)
             }
         }
 

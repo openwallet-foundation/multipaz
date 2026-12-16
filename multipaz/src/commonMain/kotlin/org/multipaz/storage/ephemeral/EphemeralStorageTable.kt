@@ -8,6 +8,7 @@ import org.multipaz.storage.NoRecordStorageException
 import org.multipaz.storage.base.BaseStorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
@@ -221,7 +222,7 @@ internal class EphemeralStorageTable(
     }
 
     internal suspend fun serialize(out: ByteStringBuilder) {
-        Bstr(spec.encodeToByteString().toByteArray()).encode(out)
+        Bstr(spec.encodeToByteString()).encode(out)
         val tableData = lock.withLock {
             storedData.map { item -> item.toDataItem() }
         }
@@ -237,9 +238,10 @@ internal class EphemeralStorageTable(
             input: ByteArray,
             offset: Int
         ): Pair<Int, EphemeralStorageTable> {
-            val (offset1, specData) = Cbor.decode(input, offset)
-            val spec = StorageTableSpec.decodeByteString(ByteString(specData.asBstr))
-            val (offset2, tableData) = Cbor.decode(input, offset1)
+            val inputBs = input.wrapAsByteStringUnsafe()
+            val (offset1, specData) = Cbor.decode(inputBs, offset)
+            val spec = StorageTableSpec.decodeByteString(specData.asBstr)
+            val (offset2, tableData) = Cbor.decode(inputBs, offset1)
             val table = EphemeralStorageTable(storage, spec, clock)
             for (itemData in tableData.asArray) {
                 val item = EphemeralStorageItem.fromDataItem(itemData)

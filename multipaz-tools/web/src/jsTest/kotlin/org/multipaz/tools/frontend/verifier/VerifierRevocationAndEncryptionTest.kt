@@ -158,7 +158,7 @@ class VerifierRevocationAndEncryptionTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
@@ -174,7 +174,7 @@ class VerifierRevocationAndEncryptionTest {
                 put("issuerAuth", RawCbor(issuerAuth))
             }
         )
-        mdlCred.certify(ByteString(issuerData))
+        mdlCred.certify(issuerData)
         return MdlFixture(
             docTypeRepo = docTypeRepo,
             trustManager = trustManager,
@@ -222,7 +222,7 @@ class VerifierRevocationAndEncryptionTest {
         assertEquals("strict".toDataItem(), dri.dataItem["x-policy"])
         assertEquals(2L.toDataItem(), dri.dataItem["x-tier"])
 
-        val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val built = buildSignedDeviceRequest(
             config = baseConfig,
             sessionTranscript = st,
@@ -366,7 +366,7 @@ class VerifierRevocationAndEncryptionTest {
             assertNotNull(parsedEnc, "Expected docResponseEncryption in fallback CDN:\n$fallbackCdn")
             assertEquals(customPriv.publicKey, parsedEnc.recipientPublicKey)
             assertEquals(2, parsedEnc.recipientCertificates.size)
-            assertEquals(nonceHex, parsedEnc.nonce?.toByteArray()?.toHex())
+            assertEquals(nonceHex, parsedEnc.nonce?.toHex())
             assertEquals("ok".toDataItem(), parsedEnc.otherInfo["x-custom-enc"])
 
             val roundTripCustom = configFromDeviceRequest(parsedReq, "Custom", docTypeRepo, null)
@@ -383,7 +383,7 @@ class VerifierRevocationAndEncryptionTest {
         val wrongPriv = Crypto.createEcPrivateKey(EcCurve.P384)
         val nonceBytes = ByteString(Crypto.secureRandom.nextBytes(16))
         val wrongNonceBytes = ByteString(Crypto.secureRandom.nextBytes(16))
-        val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(9, 8, 7)) }
+        val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(9, 8, 7)) }
         try {
             val encParams = EncryptionParameters.fromValues(
                 recipientPublicKey = readerPriv.publicKey,
@@ -551,7 +551,7 @@ class VerifierRevocationAndEncryptionTest {
         val jwtStatusUri = "https://issuer.example/status/sdjwt.jwt"
         val idListUri = "https://issuer.example/idlist/mdl.cwt"
 
-        val revokedId = ByteString(byteArrayOf(0x0A, 0x0B, 0x0C, 0x0D))
+        val revokedId = ByteString(0x0A, 0x0B, 0x0C, 0x0D)
         val cwtStatusBytes = StatusList.Builder(2).apply {
             addStatus(0, 0)
             addStatus(1, 1)
@@ -864,7 +864,7 @@ class VerifierRevocationAndEncryptionTest {
         val cwtStatusUri = "https://issuer.example/status/mdl.cwt"
         val jwtStatusUri = "https://issuer.example/status/sdjwt.jwt"
         val idListUri = "https://issuer.example/idlist/mdl.cwt"
-        val revokedId = ByteString(byteArrayOf(0x0A, 0x0B, 0x0C, 0x0D))
+        val revokedId = ByteString(0x0A, 0x0B, 0x0C, 0x0D)
 
         val cwtStatusBytes = StatusList.Builder(2).apply {
             addStatus(0, 0)
@@ -1205,7 +1205,7 @@ class VerifierRevocationAndEncryptionTest {
         assertEquals("None", formatPurposeHintsSummaryText(baseConfig.copy(versionMode = "1.0")))
         assertEquals("None", formatPurposeHintsSummaryText(baseConfig.copy(deviceRequestInfoEnabled = false)))
 
-        val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val built = buildSignedDeviceRequest(
             config = baseConfig,
             sessionTranscript = st,

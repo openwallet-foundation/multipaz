@@ -87,7 +87,7 @@ class SecureEnclaveAreaKeyMetadataTest {
                 put("userAuthenticationRequired", false.toDataItem())
                 put("userAuthenticationTypes", 0L.toDataItem())
                 put("publicKey", ecPub.toDataItem())
-                put("keyBlob", byteArrayOf(12, 13).toDataItem())
+                put("keyBlob", ByteString(12, 13).toDataItem())
             }
         )
         val decodedLegacy = SecureEnclaveAreaKeyMetadata.fromCbor(legacyCbor)

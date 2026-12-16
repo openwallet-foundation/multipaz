@@ -123,7 +123,7 @@ class OpenID4VPFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedNamespaces = keyAuthNamespaces,
@@ -203,13 +203,13 @@ class OpenID4VPFaceMatchingTest {
                 add(Simple.NULL)
             }
         )
-        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
+        val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo.toByteArray())
         return buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
             addCborArray {
                 add("OpenID4VPDCAPIHandover")
-                add(handoverInfoDigest)
+                add(ByteString(handoverInfoDigest))
             }
         }
     }
@@ -385,7 +385,7 @@ class OpenID4VPFaceMatchingTest {
         assertTrue(facePromptInvoked)
         val encodedDeviceResponse = response.vpToken["vp_token"]!!.jsonObject["mdl_cred"]!!
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
         val sessionTranscript = computeSessionTranscript(origin, nonce)
         deviceResponse.verify(sessionTranscript)
 
@@ -447,7 +447,7 @@ class OpenID4VPFaceMatchingTest {
         assertTrue(facePromptInvoked)
         val encodedDeviceResponse = response.vpToken["vp_token"]!!.jsonObject["mdl_cred"]!!
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
         val sessionTranscript = computeSessionTranscript(origin, nonce)
         deviceResponse.verify(sessionTranscript)
 
@@ -560,7 +560,7 @@ class OpenID4VPFaceMatchingTest {
         assertFalse(facePromptInvoked)
         val encodedDeviceResponse = response.vpToken["vp_token"]!!.jsonObject["mdl_cred"]!!
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
         val sessionTranscript = computeSessionTranscript(origin, nonce)
         deviceResponse.verify(sessionTranscript)
 

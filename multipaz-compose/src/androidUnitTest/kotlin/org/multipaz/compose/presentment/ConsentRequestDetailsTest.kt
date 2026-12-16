@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -163,7 +164,7 @@ class ConsentRequestDetailsTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(

@@ -12,6 +12,7 @@ import org.multipaz.documenttype.knowntypes.DrivingLicense
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.addCborMap
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
@@ -219,7 +220,7 @@ class TestDocumentTypeRepository {
             assertEquals(tc.portraitDataElement, claimSet1.last())
 
             val devReqBoth = buildDeviceRequestFromDcql(
-                sessionTranscript = Cbor.decode(byteArrayOf(0x80.toByte())),
+                sessionTranscript = Cbor.decode(ByteString(0x80.toByte())),
                 dcql = dcqlWithBoth,
             )
             assertEquals(
@@ -261,7 +262,7 @@ class TestDocumentTypeRepository {
             assertNull(credWithChvOnly["claim_sets"])
 
             val devReqChvOnly = buildDeviceRequestFromDcql(
-                sessionTranscript = Cbor.decode(byteArrayOf(0x80.toByte())),
+                sessionTranscript = Cbor.decode(ByteString(0x80.toByte())),
                 dcql = dcqlWithChvOnly,
             )
             assertEquals(
@@ -339,15 +340,15 @@ class TestDocumentTypeRepository {
         // CredentialAttributeType.Picture
         assertEquals(
             "0 bytes",
-            mdlNs.dataElements["portrait"]?.renderValue(Bstr(byteArrayOf()))
+            mdlNs.dataElements["portrait"]?.renderValue(Bstr(ByteString()))
         )
         assertEquals(
             "1 byte",
-            mdlNs.dataElements["portrait"]?.renderValue(Bstr(byteArrayOf(1)))
+            mdlNs.dataElements["portrait"]?.renderValue(Bstr(ByteString(1)))
         )
         assertEquals(
             "3 bytes",
-            mdlNs.dataElements["portrait"]?.renderValue(Bstr(byteArrayOf(1, 2, 3)))
+            mdlNs.dataElements["portrait"]?.renderValue(Bstr(ByteString(1, 2, 3)))
         )
 
         // CredentialAttributeType.DateTime - supports both tdate, full-date, and ISO/IEC 23220-2 maps
@@ -508,7 +509,7 @@ class TestDocumentTypeRepository {
         // isn't expected by the document type
         assertEquals(
             "3 bytes",
-            mdlNs.dataElements["portrait"]?.renderValue(Bstr(byteArrayOf(1, 2, 3)))
+            mdlNs.dataElements["portrait"]?.renderValue(Bstr(ByteString(1, 2, 3)))
         )
 
     }

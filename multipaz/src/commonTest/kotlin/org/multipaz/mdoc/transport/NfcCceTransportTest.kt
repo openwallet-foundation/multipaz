@@ -89,13 +89,13 @@ class NfcCceTransportTest {
             mdoc.setTransport(secondary)
 
             // Message 1: arrives via NFC first, then via secondary transport
-            val msg1 = ByteString(byteArrayOf(1, 2, 3))
+            val msg1 = ByteString(1, 2, 3)
             mdoc.onMessageReceivedViaNfc(msg1)
             assertContentEquals(msg1.toByteArray(), mdoc.waitForMessage())
 
             secondary.incomingChannel.send(msg1.toByteArray())
             // Now send Message 2 via secondary transport first, then via NFC
-            val msg2 = ByteString(byteArrayOf(4, 5, 6))
+            val msg2 = ByteString(4, 5, 6)
             secondary.incomingChannel.send(msg2.toByteArray())
             val receivedMsg2 = withTimeout(5.seconds) { mdoc.waitForMessage() }
             assertContentEquals(msg2.toByteArray(), receivedMsg2)
@@ -204,7 +204,7 @@ class NfcCceTransportTest {
         mdoc.open(senderKey)
 
         // Initial tap: reader sends request
-        val req1 = ByteString(byteArrayOf(1, 1, 1))
+        val req1 = ByteString(1, 1, 1)
         mdoc.onMessageReceivedViaNfc(req1)
         assertContentEquals(req1.toByteArray(), mdoc.waitForMessage())
 
@@ -251,7 +251,7 @@ class NfcCceTransportTest {
             runCurrent()
             assertFalse(mdoc.isNfcConnected.value)
             // Simulate re-tap via onMessageReceivedViaNfc, but sendMessageViaNfc still returns false
-            mdoc.onMessageReceivedViaNfc(ByteString(byteArrayOf(9, 9)))
+            mdoc.onMessageReceivedViaNfc(ByteString(9, 9))
             runCurrent()
             assertFailsWith<MdocTransportException> {
                 sendDeferred.await()
@@ -382,28 +382,28 @@ class NfcCceTransportTest {
             mdoc.setTransport(secondary)
 
             val msgSeq1 = Cbor.encode(buildCborMap {
-                put("data", byteArrayOf(1, 2, 3))
+                put("data", ByteString(1, 2, 3))
                 put("seq", 1L)
             })
-            mdoc.onMessageReceivedViaNfc(ByteString(msgSeq1))
-            assertContentEquals(msgSeq1, mdoc.waitForMessage())
+            mdoc.onMessageReceivedViaNfc(msgSeq1)
+            assertContentEquals(msgSeq1.toByteArray(), mdoc.waitForMessage())
 
             // Identical msgSeq1 on secondary transport is deduplicated without error
-            secondary.incomingChannel.send(msgSeq1)
+            secondary.incomingChannel.send(msgSeq1.toByteArray())
 
             // Now send msgSeq3 on NFC, then a DIFFERENT payload with seq = 3 on secondary transport
             val msgSeq3Nfc = Cbor.encode(buildCborMap {
-                put("data", byteArrayOf(4, 5, 6))
+                put("data", ByteString(4, 5, 6))
                 put("seq", 3L)
             })
             val msgSeq3BleTampered = Cbor.encode(buildCborMap {
-                put("data", byteArrayOf(4, 5, 99))
+                put("data", ByteString(4, 5, 99))
                 put("seq", 3L)
             })
-            mdoc.onMessageReceivedViaNfc(ByteString(msgSeq3Nfc))
-            assertContentEquals(msgSeq3Nfc, mdoc.waitForMessage())
+            mdoc.onMessageReceivedViaNfc(msgSeq3Nfc)
+            assertContentEquals(msgSeq3Nfc.toByteArray(), mdoc.waitForMessage())
 
-            secondary.incomingChannel.send(msgSeq3BleTampered)
+            secondary.incomingChannel.send(msgSeq3BleTampered.toByteArray())
             assertFailsWith<MdocTransportException> {
                 withTimeout(5.seconds) {
                     mdoc.waitForMessage()
@@ -434,27 +434,27 @@ class NfcCceTransportTest {
             reader.open(senderKey)
 
             val reqSeq1 = Cbor.encode(buildCborMap {
-                put("data", byteArrayOf(1, 2, 3))
+                put("data", ByteString(1, 2, 3))
                 put("seq", 1L)
             })
             val respSeq2 = Cbor.encode(buildCborMap {
-                put("data", byteArrayOf(4, 5, 6))
+                put("data", ByteString(4, 5, 6))
                 put("seq", 2L)
             })
-            tag.responses.send(ByteString(respSeq2))
+            tag.responses.send(respSeq2)
 
             // Send reqSeq1 while BLE is still connecting; response respSeq2 arrives over NFC
-            reader.sendMessage(reqSeq1)
+            reader.sendMessage(reqSeq1.toByteArray())
             val gotResp = withTimeout(5.seconds) { reader.waitForMessage() }
-            assertContentEquals(respSeq2, gotResp)
+            assertContentEquals(respSeq2.toByteArray(), gotResp)
 
             // Now send reqSeq3 when NFC fails so reqSeq3 remains in the BLE backlog
             tag.failTransceive = true
             val reqSeq3 = Cbor.encode(buildCborMap {
-                put("data", byteArrayOf(7, 8, 9))
+                put("data", ByteString(7, 8, 9))
                 put("seq", 3L)
             })
-            reader.sendMessage(reqSeq3)
+            reader.sendMessage(reqSeq3.toByteArray())
 
             // Complete BLE open(): reqSeq1 was confirmed by respSeq2 so only reqSeq3 should be flushed!
             secondary.openGate!!.complete(Unit)
@@ -462,7 +462,7 @@ class NfcCceTransportTest {
                 secondary.firstMessageSent.await()
             }
             assertEquals(1, secondary.sentMessages.size)
-            assertContentEquals(reqSeq3, secondary.sentMessages[0])
+            assertContentEquals(reqSeq3.toByteArray(), secondary.sentMessages[0])
 
             reader.close()
         }
@@ -494,24 +494,24 @@ class NfcCceTransportTest {
 
             // First message has disconnectNfc = true: it IS sent over both NFC and BLE
             val msgWithDisconnect = Cbor.encode(buildCborMap {
-                put("data", byteArrayOf(1, 2, 3))
+                put("data", ByteString(1, 2, 3))
                 put("seq", 2L)
                 put("disconnectNfc", true)
             })
-            mdoc.sendMessage(msgWithDisconnect)
+            mdoc.sendMessage(msgWithDisconnect.toByteArray())
             assertEquals(1, nfcSentMessages.size)
             assertEquals(1, secondary.sentMessages.size)
             assertFalse(mdoc.shouldSendDisconnectNfc)
 
             // Subsequent message must ONLY be sent over secondary transport, NOT over NFC
             val msgAfterDisconnect = Cbor.encode(buildCborMap {
-                put("data", byteArrayOf(4, 5, 6))
+                put("data", ByteString(4, 5, 6))
                 put("seq", 4L)
             })
-            mdoc.sendMessage(msgAfterDisconnect)
+            mdoc.sendMessage(msgAfterDisconnect.toByteArray())
             assertEquals(1, nfcSentMessages.size) // Still 1!
             assertEquals(2, secondary.sentMessages.size)
-            assertContentEquals(msgAfterDisconnect, secondary.sentMessages[1])
+            assertContentEquals(msgAfterDisconnect.toByteArray(), secondary.sentMessages[1])
 
             mdoc.close()
         }
@@ -668,18 +668,18 @@ class NfcCceTransportTest {
                 reader.open(senderKey)
 
                 val request = Cbor.encode(buildCborMap {
-                    put("data", ByteArray(400) { (it and 0xff).toByte() })
+                    put("data", ByteString(ByteArray(400) { (it and 0xff).toByte() }))
                     put("seq", 0L)
                 })
                 val response = Cbor.encode(buildCborMap {
-                    put("data", ByteArray(400) { ((it + 1) and 0xff).toByte() })
+                    put("data", ByteString(ByteArray(400) { ((it + 1) and 0xff).toByte() }))
                     put("seq", 1L)
                 })
-                mdocTransport.sendMessage(response)
-                reader.sendMessage(request)
+                mdocTransport.sendMessage(response.toByteArray())
+                reader.sendMessage(request.toByteArray())
 
-                assertContentEquals(request, withTimeout(5.seconds) { mdocTransport.waitForMessage() })
-                assertContentEquals(response, withTimeout(5.seconds) { reader.waitForMessage() })
+                assertContentEquals(request.toByteArray(), withTimeout(5.seconds) { mdocTransport.waitForMessage() })
+                assertContentEquals(response.toByteArray(), withTimeout(5.seconds) { reader.waitForMessage() })
 
                 val stats = reader.stats
                 assertEquals(false, stats.nfcDisconnectedDuringTransaction)
@@ -701,7 +701,7 @@ class NfcCceTransportTest {
             mdocNeg.open(senderKey)
             assertFailsWith<MdocTransportException> {
                 mdocNeg.onMessageReceivedViaNfc(
-                    ByteString(Cbor.encode(buildCborMap { put("seq", -1L) }))
+                    Cbor.encode(buildCborMap { put("seq", -1L) })
                 )
             }
             assertEquals(MdocTransport.State.FAILED, mdocNeg.state.value)
@@ -712,7 +712,7 @@ class NfcCceTransportTest {
             mdocOverflow.open(senderKey)
             assertFailsWith<MdocTransportException> {
                 mdocOverflow.onMessageReceivedViaNfc(
-                    ByteString(Cbor.encode(buildCborMap { put("seq", 1L shl 32) }))
+                    Cbor.encode(buildCborMap { put("seq", 1L shl 32) })
                 )
             }
             assertEquals(MdocTransport.State.FAILED, mdocOverflow.state.value)
@@ -732,13 +732,13 @@ class NfcCceTransportTest {
             mdocWindow.open(senderKey)
             for (seq in 0..64) {
                 mdocWindow.onMessageReceivedViaNfc(
-                    ByteString(Cbor.encode(buildCborMap { put("seq", seq.toLong()) }))
+                    Cbor.encode(buildCborMap { put("seq", seq.toLong()) })
                 )
                 assertTrue(mdocWindow.waitForMessage().isNotEmpty())
             }
             assertFailsWith<MdocTransportException> {
                 mdocWindow.onMessageReceivedViaNfc(
-                    ByteString(Cbor.encode(buildCborMap { put("seq", 0L) }))
+                    Cbor.encode(buildCborMap { put("seq", 0L) })
                 )
             }
             assertEquals(MdocTransport.State.FAILED, mdocWindow.state.value)
@@ -754,7 +754,7 @@ class NfcCceTransportTest {
                 apduResponseMaxSize = 65536,
             )
             reader.open(senderKey)
-            secondary.incomingChannel.send(Cbor.encode(buildCborMap { put("seq", -5L) }))
+            secondary.incomingChannel.send(Cbor.encode(buildCborMap { put("seq", -5L) }).toByteArray())
             assertFailsWith<MdocTransportException> {
                 withTimeout(5.seconds) { reader.waitForMessage() }
             }

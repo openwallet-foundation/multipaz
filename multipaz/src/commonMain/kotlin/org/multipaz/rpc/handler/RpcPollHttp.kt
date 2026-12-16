@@ -16,8 +16,8 @@ class RpcPollHttp(private val transport: HttpTransport): RpcPoll {
             }
         }
         val result = try {
-            val response = transport.post("_/poll", ByteString(Cbor.encode(message)))
-            Cbor.decode(response.toByteArray()).asArray
+            val response = transport.post("_/poll", Cbor.encode(message))
+            Cbor.decode(response).asArray
         } catch(err: HttpTransport.TimeoutException) {
             throw RpcPoll.TimeoutException()
         }

@@ -15,6 +15,7 @@ import org.multipaz.device.DeviceAttestationSoftware.Companion.generateAttestati
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.SecureArea
 import org.multipaz.util.Logger
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.time.Instant
 
 /**
@@ -180,12 +181,14 @@ data class DeviceAttestationSoftware(
             assertion: Assertion
         ): DeviceAssertion {
             val assertionData = assertion.toCbor()
-            val signature = secureArea.sign(
-                alias = deviceAttestationId,
-                dataToSign = assertionData
-            )
+            val signature = assertionData.withUnsafeByteArray { data ->
+                secureArea.sign(
+                    alias = deviceAttestationId,
+                    dataToSign = data
+                )
+            }
             return DeviceAssertion(
-                assertionData = ByteString(assertionData),
+                assertionData = assertionData,
                 platformAssertion = signature.toCoseEncoded()
             )
         }

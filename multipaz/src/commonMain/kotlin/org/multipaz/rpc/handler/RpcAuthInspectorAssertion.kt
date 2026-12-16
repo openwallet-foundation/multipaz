@@ -87,7 +87,7 @@ class RpcAuthInspectorAssertion(
             val storage = BackendEnvironment.getInterface(Storage::class)!!
             val table = storage.getTable(rpcClientTableSpec)
             val record = table.get(key = clientId) ?: return null
-            return DeviceAttestation.fromCbor(record.toByteArray())
+            return DeviceAttestation.fromCbor(record)
         }
     }
 }

@@ -113,7 +113,7 @@ class DeviceResponseGeneratorTest {
         }
         val overrides: MutableMap<String, Map<String, ByteArray>> = HashMap()
         val overridesForNs1: MutableMap<String, ByteArray> = HashMap()
-        overridesForNs1["foo3"] = Cbor.encode(Tstr("bar3_override"))
+        overridesForNs1["foo3"] = Cbor.encode(Tstr("bar3_override")).toByteArray()
         overrides["ns1"] = overridesForNs1
         val exceptions: MutableMap<String, List<String>> = HashMap()
         exceptions["ns1"] = mutableListOf("foo3")
@@ -186,7 +186,7 @@ class DeviceResponseGeneratorTest {
                 msoGenerator.addDigestIdsForNamespace(nameSpaceName, digests)
             }
             val mso = msoGenerator.generate()
-            val taggedEncodedMso = Cbor.encode(Tagged(24, Bstr(mso)))
+            val taggedEncodedMso = Cbor.encode(Tagged(24, Bstr(ByteString(mso))))
 
             // IssuerAuth is a COSE_Sign1 where payload is MobileSecurityObjectBytes
             //
@@ -207,7 +207,7 @@ class DeviceResponseGeneratorTest {
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     dsKey,
-                    taggedEncodedMso,
+                    taggedEncodedMso.toByteArray(),
                     true,
                     Algorithm.ES256,
                     protectedHeaders,
@@ -216,7 +216,7 @@ class DeviceResponseGeneratorTest {
             )
             val issuerProvidedAuthenticationData = StaticAuthDataGenerator(
                 MdocUtil.stripIssuerNameSpaces(issuerNameSpaces, exceptions),
-                encodedIssuerAuth
+                encodedIssuerAuth.toByteArray()
             ).generate()
 
             // Now that we have issuer-provided authentication data we certify the authentication key.
@@ -251,7 +251,7 @@ class DeviceResponseGeneratorTest {
             )
         val deviceResponseGenerator = DeviceResponseGenerator(0)
         deviceResponseGenerator.addDocument(
-            DocumentGenerator(DOC_TYPE, staticAuthData.issuerAuth, encodedSessionTranscript)
+            DocumentGenerator(DOC_TYPE, staticAuthData.issuerAuth, encodedSessionTranscript.toByteArray())
                 .setIssuerNamespaces(mergedIssuerNamespaces)
                 .setDeviceNamespacesSignature(
                     NameSpacedData.Builder().build(),
@@ -266,7 +266,7 @@ class DeviceResponseGeneratorTest {
         // To verify, parse the response...
         val parser = DeviceResponseParser(
             encodedDeviceResponse,
-            encodedSessionTranscript
+            encodedSessionTranscript.toByteArray()
         )
         val deviceResponse = parser.parse()
         assertEquals(1, deviceResponse.documents.size.toLong())
@@ -306,7 +306,7 @@ class DeviceResponseGeneratorTest {
         assertEquals("foo1", doc.getIssuerEntryString("ns2", "bar1"))
 
         // Check the new DeviceResponse class can parse the data
-        val dr = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+        val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
         dr.verify(
             sessionTranscript = Cbor.decode(encodedSessionTranscript),
             atTime = timeValidityBegin
@@ -376,7 +376,7 @@ class DeviceResponseGeneratorTest {
         )
         val deviceResponseGenerator = DeviceResponseGenerator(0)
         deviceResponseGenerator.addDocument(
-            DocumentGenerator(DOC_TYPE, staticAuthData.issuerAuth, encodedSessionTranscript)
+            DocumentGenerator(DOC_TYPE, staticAuthData.issuerAuth, encodedSessionTranscript.toByteArray())
                 .setIssuerNamespaces(mergedIssuerNamespaces)
                 .setDeviceNamespacesMac(
                     NameSpacedData.Builder().build(),
@@ -391,7 +391,7 @@ class DeviceResponseGeneratorTest {
 
         val parser = DeviceResponseParser(
             encodedDeviceResponse,
-            encodedSessionTranscript
+            encodedSessionTranscript.toByteArray()
         )
         parser.setEphemeralReaderKey(eReaderKey)
         val deviceResponse = parser.parse()
@@ -401,7 +401,7 @@ class DeviceResponseGeneratorTest {
         assertFalse(doc.deviceSignedAuthenticatedViaSignature)
 
         // Check the new DeviceResponse class can parse the data
-        val dr = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+        val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
         dr.verify(
             sessionTranscript = Cbor.decode(encodedSessionTranscript),
             eReaderKey = eReaderKey as AsymmetricKey.Anonymous,
@@ -477,7 +477,7 @@ class DeviceResponseGeneratorTest {
             .build()
         val deviceResponseGenerator = DeviceResponseGenerator(0)
         deviceResponseGenerator.addDocument(
-            DocumentGenerator(DOC_TYPE, staticAuthData.issuerAuth, encodedSessionTranscript)
+            DocumentGenerator(DOC_TYPE, staticAuthData.issuerAuth, encodedSessionTranscript.toByteArray())
                 .setIssuerNamespaces(mergedIssuerNamespaces)
                 .setDeviceNamespacesSignature(
                     deviceSignedData,
@@ -491,7 +491,7 @@ class DeviceResponseGeneratorTest {
 
         val parser = DeviceResponseParser(
             encodedDeviceResponse,
-            encodedSessionTranscript
+            encodedSessionTranscript.toByteArray()
         )
         parser.setEphemeralReaderKey(eReaderKey)
         val deviceResponse = parser.parse()
@@ -523,7 +523,7 @@ class DeviceResponseGeneratorTest {
         assertEquals("bah3", doc.getDeviceEntryString("ns4", "baz3"))
 
         // Check the new DeviceResponse class can parse the data
-        val dr = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+        val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
         dr.verify(
             sessionTranscript = Cbor.decode(encodedSessionTranscript),
             atTime = timeValidityBegin
@@ -597,7 +597,7 @@ class DeviceResponseGeneratorTest {
         )
         val deviceResponseGenerator = DeviceResponseGenerator(0)
         deviceResponseGenerator.addDocument(
-            DocumentGenerator(DOC_TYPE, staticAuthData.issuerAuth, encodedSessionTranscript)
+            DocumentGenerator(DOC_TYPE, staticAuthData.issuerAuth, encodedSessionTranscript.toByteArray())
                 .setDeviceNamespacesSignature(
                     deviceSignedData,
                     mdocCredentialSign.secureArea,
@@ -609,7 +609,7 @@ class DeviceResponseGeneratorTest {
         val encodedDeviceResponse = deviceResponseGenerator.generate()
         val parser = DeviceResponseParser(
             encodedDeviceResponse,
-            encodedSessionTranscript
+            encodedSessionTranscript.toByteArray()
         )
         parser.setEphemeralReaderKey(eReaderKey)
         val deviceResponse = parser.parse()
@@ -633,7 +633,7 @@ class DeviceResponseGeneratorTest {
         assertEquals("bah3", doc.getDeviceEntryString("ns4", "baz3"))
 
         // Check the new DeviceResponse class can parse the data
-        val dr = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+        val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
         dr.verify(
             sessionTranscript = Cbor.decode(encodedSessionTranscript),
             atTime = timeValidityBegin
@@ -688,7 +688,7 @@ class DeviceResponseGeneratorTest {
             )
         val deviceResponseGenerator = DeviceResponseGenerator(0)
         deviceResponseGenerator.addDocument(
-            DocumentGenerator(DOC_TYPE, staticAuthData.issuerAuth, encodedSessionTranscript)
+            DocumentGenerator(DOC_TYPE, staticAuthData.issuerAuth, encodedSessionTranscript.toByteArray())
                 .setIssuerNamespaces(mergedIssuerNamespaces)
                 .setDeviceNamespacesSignature(
                     NameSpacedData.Builder().build(),
@@ -703,7 +703,7 @@ class DeviceResponseGeneratorTest {
         // To verify, parse the response...
         val parser = DeviceResponseParser(
             encodedDeviceResponse,
-            encodedSessionTranscript
+            encodedSessionTranscript.toByteArray()
         )
         val deviceResponse = parser.parse()
         assertEquals(1, deviceResponse.documents.size.toLong())
@@ -743,7 +743,7 @@ class DeviceResponseGeneratorTest {
         assertEquals("foo1", doc.getIssuerEntryString("ns2", "bar1"))
 
         // Check the new DeviceResponse class can parse the data
-        val dr = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+        val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
         dr.verify(
             sessionTranscript = Cbor.decode(encodedSessionTranscript),
             atTime = timeValidityBegin

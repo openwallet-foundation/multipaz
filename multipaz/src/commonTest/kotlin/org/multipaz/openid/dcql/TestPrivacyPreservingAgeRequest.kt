@@ -1,6 +1,7 @@
 package org.multipaz.openid.dcql
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cbor.toDataItemFullDate
@@ -29,7 +30,7 @@ class TestPrivacyPreservingAgeRequest {
                         "age_over_18" to true.toDataItem(),
                         "age_in_years" to 48.toDataItem(),
                         "birth_date" to LocalDate.parse("1976-03-02").toDataItemFullDate(),
-                        "portrait" to byteArrayOf(1, 2, 3).toDataItem()
+                        "portrait" to ByteString(1, 2, 3).toDataItem()
                     )
                 )
             )
@@ -45,7 +46,7 @@ class TestPrivacyPreservingAgeRequest {
                         "given_name" to Tstr("David"),
                         "age_in_years" to 48.toDataItem(),
                         "birth_date" to LocalDate.parse("1976-03-02").toDataItemFullDate(),
-                        "portrait" to byteArrayOf(1, 2, 3).toDataItem()
+                        "portrait" to ByteString(1, 2, 3).toDataItem()
                     )
                 )
             )
@@ -60,7 +61,7 @@ class TestPrivacyPreservingAgeRequest {
                         "unknown_data_element" to Tstr("Something"),
                         "given_name" to Tstr("David"),
                         "birth_date" to LocalDate.parse("1976-03-02").toDataItemFullDate(),
-                        "portrait" to byteArrayOf(1, 2, 3).toDataItem()
+                        "portrait" to ByteString(1, 2, 3).toDataItem()
                     )
                 )
             )

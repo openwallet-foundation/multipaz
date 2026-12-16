@@ -16,9 +16,11 @@
 package org.multipaz.storage
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborMap
 import org.multipaz.util.Logger
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlinx.io.buffered
 import kotlinx.io.files.FileNotFoundException
 import kotlinx.io.files.Path
@@ -64,9 +66,9 @@ open class GenericStorageEngine(
             data = mutableMapOf()
             if (encodedData.size > 0) {
                 try {
-                    val map = Cbor.decode(encodedData).asMap
+                    val map = Cbor.decode(encodedData.wrapAsByteStringUnsafe()).asMap
                     for ((key, value) in map) {
-                        data!!.put(key.asTstr, value.asBstr)
+                        data!!.put(key.asTstr, value.asBstr.toByteArray())
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
@@ -87,10 +89,10 @@ open class GenericStorageEngine(
         val nonTransformedData = Cbor.encode(
             buildCborMap {
                 for ((key, value) in data!!) {
-                    put(key, value)
+                    put(key, ByteString(value))
                 }
             }
-        )
+        ).toByteArray()
         val transformedData = transform(nonTransformedData, false)
         // TODO: would be better if something like mkstemp(3) was available... but it's not.
         val newPath = Path("$storageFile.tmp")

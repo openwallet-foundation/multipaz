@@ -328,7 +328,7 @@ data class DcqlQuery(
                 val requiredIssuerIdentifiers = credentialQuery.issuerIdentifiers.toSet()
                 return credIssuerCertChain.certificates.any { cert ->
                     cert.authorityKeyIdentifier?.let { aki ->
-                        requiredIssuerIdentifiers.contains(ByteString(aki))
+                        requiredIssuerIdentifiers.contains(aki)
                     } ?: false
                 }
             }
@@ -418,7 +418,7 @@ data class DcqlQuery(
                         trustedIdentities.any { requesterIdentity ->
                             requesterIdentity.certChain.certificates.any { cert ->
                                 cert.authorityKeyIdentifier?.let { aki ->
-                                    requiredReaderIdentifiers.contains(ByteString(aki))
+                                    requiredReaderIdentifiers.contains(aki)
                                 } ?: false
                             }
                         }

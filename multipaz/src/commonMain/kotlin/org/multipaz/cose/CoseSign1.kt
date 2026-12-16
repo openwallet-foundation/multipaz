@@ -1,6 +1,7 @@
 package org.multipaz.cose
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -37,7 +38,7 @@ data class CoseSign1(
                     }
                 )
             } else {
-                byteArrayOf()
+                ByteString()
             }
 
         return buildCborArray {
@@ -46,11 +47,11 @@ data class CoseSign1(
                 unprotectedHeaders.forEach { (label, dataItem) -> put(label.toDataItem(), dataItem) }
             }
             if (payload != null) {
-                add(Bstr(payload.toByteArray()))
+                add(Bstr(payload))
             } else {
                 add(Simple.NULL)
             }
-            add(signature.toByteArray())
+            add(signature)
         }
     }
 
@@ -78,10 +79,10 @@ data class CoseSign1(
 
             var payloadOrNil: ByteString? = null
             if (dataItem.items[2] is Bstr) {
-                payloadOrNil = ByteString(dataItem.items[2].asBstr)
+                payloadOrNil = dataItem.items[2].asBstr
             }
 
-            val signature = ByteString(dataItem.items[3].asBstr)
+            val signature = dataItem.items[3].asBstr
             return CoseSign1(protectedHeaders, unprotectedHeaders, signature, payloadOrNil)
         }
     }

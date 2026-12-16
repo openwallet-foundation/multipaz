@@ -234,7 +234,7 @@ internal fun encodeWifiAwareDeviceRetrievalMethod(
                 put(WIFI_AWARE_OPTION_KEY_CHANNEL_INFO_OPERATING_CLASS, wifiAware.channelInfoOperatingClass)
             }
             if (wifiAware.bandInfoSupportedBands != null) {
-                put(WIFI_AWARE_OPTION_KEY_BAND_INFO_SUPPORTED_BANDS, wifiAware.bandInfoSupportedBands.toByteArray())
+                put(WIFI_AWARE_OPTION_KEY_BAND_INFO_SUPPORTED_BANDS, wifiAware.bandInfoSupportedBands)
             }
         }
     }
@@ -260,7 +260,7 @@ internal fun decodeWifiAwareDeviceRetrievalMethod(array: DataItem): MdocConnecti
         passphraseInfoPassphrase = passphraseInfoPassphrase,
         channelInfoChannelNumber = channelInfoChannelNumber,
         channelInfoOperatingClass = channelInfoOperatingClass,
-        bandInfoSupportedBands = bandInfoSupportedBands?.let { ByteString(it) },
+        bandInfoSupportedBands = bandInfoSupportedBands,
     )
 }
 

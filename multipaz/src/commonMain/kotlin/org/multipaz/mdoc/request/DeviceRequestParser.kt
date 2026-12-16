@@ -27,6 +27,8 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.mdoc.zkp.ZkSystemSpec
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for parsing the bytes of `DeviceRequest`
@@ -84,7 +86,7 @@ class DeviceRequestParser(
     suspend fun parse(): DeviceRequest = DeviceRequest().apply {
         parse(
             encodedDeviceRequest,
-            Cbor.decode(encodedSessionTranscript),
+            Cbor.decode(encodedSessionTranscript.wrapAsByteStringUnsafe()),
             skipReaderAuthParseAndCheck
         )
     }
@@ -113,7 +115,7 @@ class DeviceRequestParser(
             sessionTranscript: DataItem,
             skipReaderAuthParseAndCheck: Boolean
         ) {
-            val request = Cbor.decode(encodedDeviceRequest)
+            val request = Cbor.decode(encodedDeviceRequest.wrapAsByteStringUnsafe())
             version = request["version"].asTstr
             require(version.compareTo("1.0") >= 0) { "Given version '$version' not >= '1.0'" }
             var readerCertChain: X509CertChain? = null
@@ -128,7 +130,7 @@ class DeviceRequestParser(
                     if (!skipReaderAuthParseAndCheck && readerAuth != null) {
                         coseSign1CheckNoDuplicateHeaderParams(readerAuth)
 
-                        encodedReaderAuth = Cbor.encode(readerAuth)
+                        encodedReaderAuth = Cbor.encode(readerAuth).toByteArray()
                         val readerAuthCoseSign1 = readerAuth.asCoseSign1
                         val readerCertChainDataItem =
                             readerAuthCoseSign1.unprotectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)]
@@ -157,12 +159,14 @@ class DeviceRequestParser(
                                 )
                                 val readerAuthenticationBytes =
                                     Cbor.encode(Tagged(24, Bstr(encodedReaderAuthentication)))
-                                Cose.coseSign1Check(
-                                    readerKey,
-                                    readerAuthenticationBytes,
-                                    readerAuthCoseSign1,
-                                    signatureAlgorithm
-                                )
+                                readerAuthenticationBytes.withUnsafeByteArray { data ->
+                                    Cose.coseSign1Check(
+                                        readerKey,
+                                        data,
+                                        readerAuthCoseSign1,
+                                        signatureAlgorithm
+                                    )
+                                }
                                 true
                             } catch (e: Exception) {
                                 if (e is CancellationException) throw e
@@ -175,7 +179,7 @@ class DeviceRequestParser(
                     itemsRequest.getOrNull("requestInfo")?.let { requestInfoDataItem ->
                         for (keyDataItem in requestInfoDataItem.asMap.keys) {
                             val key = keyDataItem.asTstr
-                            val encodedValue = Cbor.encode(requestInfoDataItem[keyDataItem])
+                            val encodedValue = Cbor.encode(requestInfoDataItem[keyDataItem]).toByteArray()
                             requestInfo[key] = encodedValue
                         }
 
@@ -199,7 +203,7 @@ class DeviceRequestParser(
                     val docType = itemsRequest["docType"].asTstr
                     val builder = DocRequest.Builder(
                         docType,
-                        Cbor.encode(itemsRequest),
+                        Cbor.encode(itemsRequest).toByteArray(),
                         requestInfo,
                         encodedReaderAuth,
                         readerCertChain,
@@ -222,7 +226,7 @@ class DeviceRequestParser(
             }
 
             val encodedProtectedHeaders = items.elementAt(0).asBstr
-            val protectedHeaders = if (encodedProtectedHeaders.isEmpty()) {
+            val protectedHeaders = if (encodedProtectedHeaders.size == 0) {
                 emptyMap()
             } else {
                 Cbor.decode(encodedProtectedHeaders).asMap

@@ -16,6 +16,7 @@
 package org.multipaz.util
 
 import kotlinx.coroutines.CancellationException
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
@@ -255,7 +256,7 @@ object Logger {
         encodedCbor: ByteArray? = null,
         dataItem: DataItem? = null
     ) {
-        val bytes = encodedCbor ?: Cbor.encode(dataItem!!)
+        val bytes = encodedCbor?.wrapAsByteStringUnsafe() ?: Cbor.encode(dataItem!!)
         try {
             val cdnString = if (dataItem != null) {
                 Cdn.encode(dataItem, CdnGeneratorOptions.Pretty)

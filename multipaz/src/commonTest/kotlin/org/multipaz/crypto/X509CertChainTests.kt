@@ -2,6 +2,7 @@ package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.JsonArray
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1BitString
@@ -872,21 +873,19 @@ class X509CertChainTests {
         }
 
         // Re-sign leaf where TBS declares ES384 while outer signatureAlgorithm declares ES256.
-        val outerSeq = ASN1.decode(leafCert.encoded.toByteArray()) as ASN1Sequence
+        val outerSeq = ASN1.decode(leafCert.encoded) as ASN1Sequence
         val tbsElements = (outerSeq.elements[0] as ASN1Sequence).elements.toMutableList()
         tbsElements[2] = ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.SIGNATURE_ECDSA_SHA384.oid)))
         val modifiedTbsSeq = ASN1Sequence(tbsElements)
         val encodedTbs = ASN1.encode(modifiedTbsSeq)
-        val validEs256Sig = rootKey.sign(encodedTbs).toDerEncoded()
+        val validEs256Sig = rootKey.sign(encodedTbs.toByteArray()).toDerEncoded()
         val mismatchedAlgCert = X509Cert(
-            ByteString(
-                ASN1.encode(
-                    ASN1Sequence(
-                        listOf(
-                            modifiedTbsSeq,
-                            outerSeq.elements[1],
-                            ASN1BitString(0, validEs256Sig.toByteArray()),
-                        )
+            ASN1.encode(
+                ASN1Sequence(
+                    listOf(
+                        modifiedTbsSeq,
+                        outerSeq.elements[1],
+                        ASN1BitString(0, validEs256Sig),
                     )
                 )
             )
@@ -926,7 +925,7 @@ class X509CertChainTests {
             validUntil = validUntil,
         ) {
             setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
-            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+            addExtension(unknownCriticalOid, true, ByteString(0x05, 0x00))
         }
         val exLeaf = assertFailsWith<X509CertChainValidationException.UnknownCriticalExtension> {
             X509CertChain(listOf(leafWithUnknownCritical, rootCert)).validate(validateAt = validFrom + 1.hours)
@@ -952,7 +951,7 @@ class X509CertChainTests {
             validUntil = validUntil,
         ) {
             setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
-            addExtension(unknownCriticalOid, false, byteArrayOf(0x05, 0x00))
+            addExtension(unknownCriticalOid, false, ByteString(0x05, 0x00))
         }
         X509CertChain(listOf(leafWithNonCritical, rootCert)).validate(validateAt = validFrom + 1.hours)
 
@@ -967,7 +966,7 @@ class X509CertChainTests {
         ) {
             setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
             setBasicConstraints(ca = true, pathLenConstraint = null)
-            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+            addExtension(unknownCriticalOid, true, ByteString(0x05, 0x00))
         }
         val leafUnderCritCa = buildX509Cert(
             publicKey = leafKey.publicKey,
@@ -1030,7 +1029,7 @@ class X509CertChainTests {
                                 ASN1TagClass.CONTEXT_SPECIFIC,
                                 ASN1Encoding.PRIMITIVE,
                                 2,
-                                "leaf.example.com".encodeToByteArray()
+                                "leaf.example.com".encodeToByteString()
                             )
                         )
                     )
@@ -1150,7 +1149,7 @@ private suspend fun resignCertWithDuplicateExtension(
     signingKey: AsymmetricKey,
     duplicateOid: String,
 ): X509Cert {
-    val outerSeq = ASN1.decode(baseCert.encoded.toByteArray()) as ASN1Sequence
+    val outerSeq = ASN1.decode(baseCert.encoded) as ASN1Sequence
     val tbsSeq = outerSeq.elements[0] as ASN1Sequence
     val sigAlgSeq = outerSeq.elements[1] as ASN1Sequence
     val newTbsElements = tbsSeq.elements.map { elem ->
@@ -1159,7 +1158,7 @@ private suspend fun resignCertWithDuplicateExtension(
             val extra = ASN1Sequence(
                 listOf(
                     ASN1ObjectIdentifier(duplicateOid),
-                    ASN1OctetString(byteArrayOf(0x01, 0x02, 0x03, 0x04)),
+                    ASN1OctetString(ByteString(0x01, 0x02, 0x03, 0x04)),
                 )
             )
             ASN1TaggedObject(
@@ -1173,17 +1172,17 @@ private suspend fun resignCertWithDuplicateExtension(
         }
     }
     val newTbsSeq = ASN1Sequence(newTbsElements)
-    val sigBytes = signingKey.sign(ASN1.encode(newTbsSeq)).toDerEncoded()
+    val sigBytes = signingKey.sign(ASN1.encode(newTbsSeq).toByteArray()).toDerEncoded()
     return X509Cert(
-        ByteString(ASN1.encode(ASN1Sequence(listOf(newTbsSeq, sigAlgSeq, ASN1BitString(0, sigBytes.toByteArray())))))
+        ASN1.encode(ASN1Sequence(listOf(newTbsSeq, sigAlgSeq, ASN1BitString(0, sigBytes))))
     )
 }
 
 private fun reencodeTbsWithNonMinimalLength(signedDer: ByteArray): ByteArray {
-    val outerSeq = ASN1.decode(signedDer) as ASN1Sequence
-    val tbsContent = ASN1.encode(outerSeq.elements[0] as ASN1Sequence)
-    val sigAlgEncoded = ASN1.encode(outerSeq.elements[1])
-    val sigBitStringEncoded = ASN1.encode(outerSeq.elements[2])
+    val outerSeq = ASN1.decode(ByteString(signedDer)) as ASN1Sequence
+    val tbsContent = ASN1.encode(outerSeq.elements[0] as ASN1Sequence).toByteArray()
+    val sigAlgEncoded = ASN1.encode(outerSeq.elements[1]).toByteArray()
+    val sigBitStringEncoded = ASN1.encode(outerSeq.elements[2]).toByteArray()
     val tbsHeaderLen = when {
         (tbsContent[1].toInt() and 0x80) == 0 -> 2
         else -> 2 + (tbsContent[1].toInt() and 0x7f)

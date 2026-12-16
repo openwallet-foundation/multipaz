@@ -21,6 +21,8 @@ import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.verification.MdocQueryData
 import org.multipaz.verification.MdocVerifiedPresentation
 import org.multipaz.verification.JsonVerifiedPresentation
@@ -93,7 +95,7 @@ data class VpToken private constructor(
     suspend fun getDeviceResponses(credentialQueryId: String): List<DeviceResponse> {
         val entries = presentations[credentialQueryId] ?: return emptyList()
         return entries.map { encoded ->
-            DeviceResponse.fromDataItem(Cbor.decode(encoded.fromBase64Url()))
+            DeviceResponse.fromDataItem(Cbor.decode(encoded.fromBase64Url().wrapAsByteStringUnsafe()))
         }
     }
 
@@ -305,7 +307,7 @@ data class VpToken private constructor(
                         val transcript = sessionTranscript
                             ?: throw IllegalStateException("Missing sessionTranscript for mdoc query '$credId'")
                         val decodedDeviceResponse = try {
-                            Cbor.decode(credEncoded.fromBase64Url())
+                            Cbor.decode(credEncoded.fromBase64Url().wrapAsByteStringUnsafe())
                         } catch (e: IllegalArgumentException) {
                             throw IllegalStateException(
                                 "Invalid base64url mdoc presentation for query '$credId'",
@@ -383,7 +385,7 @@ data class VpToken private constructor(
          * Encodes [deviceResponse] to CBOR + base64url and adds it under [credentialQueryId].
          */
         fun addDeviceResponse(credentialQueryId: String, deviceResponse: DeviceResponse) = apply {
-            val encoded = Cbor.encode(deviceResponse.toDataItem()).toBase64Url()
+            val encoded = Cbor.encode(deviceResponse.toDataItem()).withUnsafeByteArray { it.toBase64Url() }
             addPresentation(credentialQueryId, encoded)
         }
 

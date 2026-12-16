@@ -1,6 +1,8 @@
 package org.multipaz.asn1
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
 
 class ASN1Set(val elements: List<ASN1Object>): ASN1Object(
     cls = ASN1TagClass.UNIVERSAL,
@@ -12,7 +14,7 @@ class ASN1Set(val elements: List<ASN1Object>): ASN1Object(
         for (elem in elements) {
             elem.encode(bsb)
         }
-        val encodedElements = bsb.toByteString().toByteArray()
+        val encodedElements = bsb.toByteString()
         ASN1.appendUniversalTagEncodingLength(builder, TAG_NUMBER, enc, encodedElements.size)
         builder.append(encodedElements)
     }
@@ -38,7 +40,13 @@ class ASN1Set(val elements: List<ASN1Object>): ASN1Object(
     companion object {
         const val TAG_NUMBER = 0x11
 
-        fun parse(content: ByteArray): ASN1Set {
+        /**
+         * Parses an [ASN1Set] from its DER content octets.
+         *
+         * @param content the DER content octets.
+         * @return the decoded [ASN1Set].
+         */
+        fun parse(content: ByteString): ASN1Set {
             return ASN1Set(ASN1.decodeMultiple(content))
         }
     }

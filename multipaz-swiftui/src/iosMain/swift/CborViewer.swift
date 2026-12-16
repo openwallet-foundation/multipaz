@@ -360,7 +360,7 @@ public struct CborViewer: View {
         cdnOptions: CdnGeneratorOptions = CdnGeneratorOptions.companion.Pretty
     ) {
         do {
-            self.cdnText = try Cdn.shared.encode(encodedCbor: cborBytes, options: cdnOptions)
+            self.cdnText = try Cdn.shared.encode(encodedCbor: ByteString(bytes: cborBytes), options: cdnOptions)
         } catch {
             let hex = cborBytes.toHex(upperCase: false, byteDivider: "", decodeAsString: false)
             self.cdnText = "Error decoding CBOR into CDN: \(error.localizedDescription)\n\nHex:\n\(hex)"

@@ -14,6 +14,7 @@ import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -111,7 +112,7 @@ sealed class PrivateKey : AutoCloseable {
                     .replace("-----END PRIVATE KEY-----", "")
                     .trim()
             )
-            val privateKeyInfo = ASN1.decode(encoded) as ASN1Sequence
+            val privateKeyInfo = ASN1.decode(encoded.wrapAsByteStringUnsafe()) as ASN1Sequence
             val version = (privateKeyInfo.elements[0] as ASN1Integer).toLong()
             if (version != 0L && version != 1L) {
                 throw IllegalArgumentException("Unexpected version $version")

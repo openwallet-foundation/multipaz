@@ -75,7 +75,7 @@ class RpcExceptionMap private constructor(
         val item = byClass[exception::class] ?: throw exception
         return listOf(
             state,
-            if (nonce == null) Simple.NULL else Bstr(nonce.toByteArray()),
+            if (nonce == null) Simple.NULL else Bstr(nonce),
             RpcReturnCode.EXCEPTION.ordinal.toDataItem(),
             item.exceptionId.toDataItem(),
             item.serialize(exception)

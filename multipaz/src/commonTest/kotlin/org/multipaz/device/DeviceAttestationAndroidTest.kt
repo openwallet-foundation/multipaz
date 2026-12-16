@@ -328,7 +328,7 @@ class DeviceAttestationAndroidTest {
         private const val ATTESTATION_CHALLENGE_PIXEL7A = "hJvYMWSqFp_75DYDqF6F13PB"
 
         @OptIn(ExperimentalEncodingApi::class)
-        val ATTESTATION_PIXEL7A = Base64.decode("""
+        val ATTESTATION_PIXEL7A = ByteString(Base64.decode("""
             omR0eXBlZ0FuZHJvaWRwY2VydGlmaWNhdGVDaGFpboVZAqkwggKlMIICS6ADAgECAgEBMAoGCCqG
             SM49BAMCMDkxKTAnBgNVBAMTIDNmYTQ2MjU1MTQ4NGM0NDNiMzA2M2MxNjI1MGFhYzlhMQwwCgYD
             VQQKEwNURUUwHhcNNzAwMTAxMDAwMDAwWhcNNDgwMTAxMDAwMDAwWjAfMR0wGwYDVQQDExRBbmRy
@@ -398,19 +398,19 @@ class DeviceAttestationAndroidTest {
             HVqV69AFFanAAT3YC/h+6iYLgcNPaI5usTSK8NjqHKwyrLnZP6JK/wMKhMjysPVpzJUICyCsNazg
             xtjb1PaEdxlRnTJFAWbrS/FbhZBEUBrer0NjgsNLFeO1TJLmG2nCv8cmRYkXKzyT2+Nc4G0I/VwB
             Miygh3sdEnQ68frVlA6hvALdiRw=
-        """.trimIndent().replace("\n", ""))
+        """.trimIndent().replace("\n", "")))
 
         @OptIn(ExperimentalEncodingApi::class)
-        val ASSERTION_PIXEL7A = Base64.decode("""
+        val ASSERTION_PIXEL7A = ByteString(Base64.decode("""
             om1hc3NlcnRpb25EYXRhU6JkdHlwZWVOb25jZWVub25jZUBxcGxhdGZvcm1Bc3NlcnRpb25YQG0O
             jZsCCv9aDPL2Ptz8lXIkjFZv4hz30JXNyycMTIX3szKiwQ3kA9zdlFdUTqhgy2XRmVZ+9T1qZJW6
             yVn2wzE=
-        """.trimIndent().replace("\n", ""))
+        """.trimIndent().replace("\n", "")))
 
         private const val ATTESTATION_CHALLENGE_EMULATOR_PIXEL3A = "f34fEQlaaRg2QEUuo6U8L-YO"
 
         @OptIn(ExperimentalEncodingApi::class)
-        val ATTESTATION_EMULATOR_PIXEL3A = Base64.decode("""
+        val ATTESTATION_EMULATOR_PIXEL3A = ByteString(Base64.decode("""
             omR0eXBlZ0FuZHJvaWRwY2VydGlmaWNhdGVDaGFpboNZAvUwggLxMIICmKADAgECAgEBMAoGCCqG
             SM49BAMCMIGIMQswCQYDVQQGEwJVUzETMBEGA1UECAwKQ2FsaWZvcm5pYTEVMBMGA1UECgwMR29v
             Z2xlLCBJbmMuMRAwDgYDVQQLDAdBbmRyb2lkMTswOQYDVQQDDDJBbmRyb2lkIEtleXN0b3JlIFNv
@@ -448,14 +448,14 @@ class DeviceAttestationAndroidTest {
             MB8GA1UdIwQYMBaAFMit6XdMRcOjzw0WEOR5QzohWjDPMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0P
             AQH/BAQDAgKEMAoGCCqGSM49BAMCA0cAMEQCIDUho++LNEYenNVg8x1YiSBq3KNlQfYNns6KGYxm
             SGB7AiBNC/NR2TB8fVvaNTQdqEcbY6WFZTytTySn502vQX3xvw==
-        """.trimIndent().replace("\n", ""))
+        """.trimIndent().replace("\n", "")))
 
         @OptIn(ExperimentalEncodingApi::class)
-        val ASSERTION_EMULATOR_PIXEL3A = Base64.decode("""
+        val ASSERTION_EMULATOR_PIXEL3A = ByteString(Base64.decode("""
             om1hc3NlcnRpb25EYXRhU6JkdHlwZWVOb25jZWVub25jZUBxcGxhdGZvcm1Bc3NlcnRpb25YQHRt
             c4So4V5Z6is6nMKHvaBCfYD5RIEoKNVlkY6Z2Ji68eiJdy7LTQJ7OIOSUbxjsOZQ5FgntUuZc8Af
             QCONlv0=
-        """.trimIndent().replace("\n", ""))
+        """.trimIndent().replace("\n", "")))
 
         val ATTESTATION_FACTORY_BLUELINE_PEMS = listOf(
             """

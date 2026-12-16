@@ -226,7 +226,7 @@ object WebWalletCredentialIssuer {
         is DocumentAttributeType.StringOptions ->
             (type.options.firstOrNull { it.value != null }?.value ?: "").toDataItem()
         is DocumentAttributeType.Blob,
-        is DocumentAttributeType.Picture -> ByteArray(0).toDataItem()
+        is DocumentAttributeType.Picture -> ByteString().toDataItem()
         is DocumentAttributeType.ComplexType -> buildCborMap {}
     }
 
@@ -443,7 +443,7 @@ object WebWalletCredentialIssuer {
 
         val finalMdocDataElements = mdocDataElements.toMutableMap()
         if (peData != null && portraitBytes != null) {
-            finalMdocDataElements[Pair(peData.namespace, peData.dataElementName)] = portraitBytes.toDataItem()
+            finalMdocDataElements[Pair(peData.namespace, peData.dataElementName)] = ByteString(portraitBytes).toDataItem()
         }
 
         val jsonPortraitClaim = findJsonPortraitClaimName(jsonDocType)
@@ -560,7 +560,7 @@ object WebWalletCredentialIssuer {
                         val encodedIssuerAuth = Cbor.encode(
                             Cose.coseSign1Sign(
                                 dsKey,
-                                taggedEncodedMso,
+                                taggedEncodedMso.toByteArray(),
                                 true,
                                 protectedHeaders,
                                 unprotectedHeaders,
@@ -572,7 +572,7 @@ object WebWalletCredentialIssuer {
                                 put("issuerAuth", RawCbor(encodedIssuerAuth))
                             }
                         )
-                        mdocCredential.certify(ByteString(issuerProvidedAuthenticationData))
+                        mdocCredential.certify(issuerProvidedAuthenticationData)
                     } else {
                         val mdocCredential = KeylessMdocCredential.create(
                             document = document,
@@ -602,7 +602,7 @@ object WebWalletCredentialIssuer {
                         val encodedIssuerAuth = Cbor.encode(
                             Cose.coseSign1Sign(
                                 dsKey,
-                                taggedEncodedMso,
+                                taggedEncodedMso.toByteArray(),
                                 true,
                                 protectedHeaders,
                                 unprotectedHeaders,
@@ -614,7 +614,7 @@ object WebWalletCredentialIssuer {
                                 put("issuerAuth", RawCbor(encodedIssuerAuth))
                             }
                         )
-                        mdocCredential.certify(ByteString(issuerProvidedAuthenticationData))
+                        mdocCredential.certify(issuerProvidedAuthenticationData)
                     }
                 }
 

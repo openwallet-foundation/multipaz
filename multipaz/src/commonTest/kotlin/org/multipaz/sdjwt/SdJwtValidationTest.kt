@@ -1,6 +1,7 @@
 package org.multipaz.sdjwt
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -395,7 +396,7 @@ class SdJwtValidationTest {
             validUntil = now + 30.days
         )
             .setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
-            .addExtension(OID.X509_EXTENSION_BASIC_CONSTRAINTS.oid, true, byteArrayOf(0x01, 0x01, 0x00))
+            .addExtension(OID.X509_EXTENSION_BASIC_CONSTRAINTS.oid, true, ByteString(0x01, 0x01, 0x00))
             .build()
         val issuerKey = AsymmetricKey.X509CertifiedExplicit(
             certChain = X509CertChain(listOf(cert)),

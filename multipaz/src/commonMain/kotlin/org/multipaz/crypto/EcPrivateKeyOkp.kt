@@ -35,8 +35,8 @@ class EcPrivateKeyOkp(
         return CoseKey(mapOf(
             Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_OKP.toDataItem()),
             Pair(Cose.COSE_KEY_PARAM_CRV.toCoseLabel, curve.coseCurveIdentifier.toDataItem()),
-            Pair(Cose.COSE_KEY_PARAM_D.toCoseLabel, d.toDataItem()),
-            Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toByteArray().toDataItem())) + additionalLabels)
+            Pair(Cose.COSE_KEY_PARAM_D.toCoseLabel, ByteString(d).toDataItem()),
+            Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toDataItem())) + additionalLabels)
     }
 
     override fun toJwk(

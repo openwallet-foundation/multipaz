@@ -357,7 +357,7 @@ class OpenID4VPHpkeTest {
                 responseEncryptionAlg = Algorithm.HPKE_13_KE,
             )
             // RFC 9964 §3.2 includes "alg" in AKP thumbprint so HPKE-13 != HPKE-13-KE
-            assertFalse(Cbor.encode(transcript1).contentEquals(Cbor.encode(transcript2)))
+            assertFalse(Cbor.encode(transcript1) == Cbor.encode(transcript2))
         }
 
         // Signing key_ops rejected on HPKE JWK

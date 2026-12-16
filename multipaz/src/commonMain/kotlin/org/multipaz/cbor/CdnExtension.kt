@@ -1,12 +1,14 @@
 package org.multipaz.cbor
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.crypto.X509Cert
 import org.multipaz.util.fromBase64
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64
 import org.multipaz.util.toHex
+import org.multipaz.util.withUnsafeByteArray
 
 /**
  * Interface for CDN application-oriented extension literals (e.g. `dt'2026-07-27T16:00:00Z'`).
@@ -82,7 +84,7 @@ object HexExtension : CdnExtension {
     override fun parseLiteral(content: String, delimiter: Char): DataItem {
         val cleanContent = content.filterNot { it.isWhitespace() }
         val bytes = cleanContent.fromHex()
-        return Bstr(bytes)
+        return Bstr(ByteString(bytes))
     }
 
     override fun format(item: DataItem, options: CdnGeneratorOptions, indent: Int): String? {
@@ -106,12 +108,12 @@ object Base64Extension : CdnExtension {
         } catch (e: Exception) {
             cleanContent.fromBase64()
         }
-        return Bstr(bytes)
+        return Bstr(ByteString(bytes))
     }
 
     override fun format(item: DataItem, options: CdnGeneratorOptions, indent: Int): String? {
         if (options.byteStringFormat == ByteStringFormat.BASE64 && item is Bstr) {
-            return "b64'${item.value.toBase64()}'"
+            return "b64'${item.value.withUnsafeByteArray { it.toBase64() }}'"
         }
         return null
     }
@@ -146,7 +148,7 @@ object IpExtension : CdnExtension {
         if (content.contains(":")) {
             // IPv6 address parsing
             val bytes = parseIpv6(content)
-            return Tagged(54L, Bstr(bytes))
+            return Tagged(54L, Bstr(ByteString(bytes)))
         } else {
             // IPv4 address parsing
             val parts = content.split(".")
@@ -162,7 +164,7 @@ object IpExtension : CdnExtension {
                 }
                 bytes[i] = byteVal.toByte()
             }
-            return Tagged(52L, Bstr(bytes))
+            return Tagged(52L, Bstr(ByteString(bytes)))
         }
     }
 
@@ -171,7 +173,7 @@ object IpExtension : CdnExtension {
         if (item is Tagged) {
             if (item.tagNumber == 52L && item.taggedItem is Bstr && item.taggedItem.asBstr.size == 4) {
                 val bytes = item.taggedItem.asBstr
-                val ipStr = bytes.joinToString(".") { (it.toInt() and 0xff).toString() }
+                val ipStr = (0 until 4).joinToString(".") { (bytes[it].toInt() and 0xff).toString() }
                 return "ip'$ipStr'"
             }
             if (item.tagNumber == 54L && item.taggedItem is Bstr && item.taggedItem.asBstr.size == 16) {
@@ -275,7 +277,7 @@ object StringConcatByteExtension : CdnExtension {
     override val identifier: String = "b1"
 
     override fun parseLiteral(content: String, delimiter: Char): DataItem {
-        return Bstr(content.encodeToByteArray())
+        return Bstr(content.encodeToByteString())
     }
 
     override fun format(item: DataItem, options: CdnGeneratorOptions, indent: Int): String? = null
@@ -302,7 +304,7 @@ object CertExtension : CdnExtension {
 
     override fun parseLiteral(content: String, delimiter: Char): DataItem {
         val cert = X509Cert.fromPem(content)
-        return Bstr(cert.encoded.toByteArray())
+        return Bstr(cert.encoded)
     }
 
     override fun format(item: DataItem, options: CdnGeneratorOptions, indent: Int): String? {
@@ -314,7 +316,7 @@ object CertExtension : CdnExtension {
                 return null
             }
             try {
-                val cert = X509Cert(ByteString(bytes))
+                val cert = X509Cert(bytes)
                 cert.version // Trigger parsing to ensure valid X.509 structure
                 val pem = cert.toPem().trim()
                 return if (options.prettyPrint) {

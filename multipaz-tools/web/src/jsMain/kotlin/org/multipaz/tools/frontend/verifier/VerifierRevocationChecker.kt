@@ -506,7 +506,7 @@ private fun classifyCwtPayloadKind(bytes: ByteString): RevocationArtifactKind? {
     if (typ == "application/statuslist+cwt") return RevocationArtifactKind.STATUS_LIST_CWT
     val payload = sign1.payload ?: return null
     val body = try {
-        Cbor.decode(payload.toByteArray()) as? CborMap
+        Cbor.decode(payload) as? CborMap
     } catch (e: CancellationException) {
         throw e
     } catch (e: Error) {
@@ -522,7 +522,7 @@ private fun classifyCwtPayloadKind(bytes: ByteString): RevocationArtifactKind? {
 }
 
 private fun decodeCoseSign1OrNull(bytes: ByteString): CoseSign1? = try {
-    val item = Cbor.decode(bytes.toByteArray())
+    val item = Cbor.decode(bytes)
     val unwrapped = if (item is Tagged && item.tagNumber == Tagged.COSE_SIGN1) {
         item.taggedItem
     } else {
@@ -649,7 +649,7 @@ private fun decodeCwtRevocationDiagnostic(artifact: RevocationFetchedArtifact): 
         )
     }
     return try {
-        val cbor = Cbor.decode(artifact.bodyBytes.toByteArray())
+        val cbor = Cbor.decode(artifact.bodyBytes)
         val outerDiag = Cdn.encode(cbor, CdnGeneratorOptions.Pretty)
         val sign1 = decodeCoseSign1OrNull(artifact.bodyBytes)
         if (sign1 == null) {
@@ -681,7 +681,7 @@ private fun decodeCwtRevocationDiagnostic(artifact: RevocationFetchedArtifact): 
         val payloadBytes = sign1.payload
         val payloadItem = if (payloadBytes != null && payloadBytes.size <= MAX_REVOCATION_DIAGNOSTIC_CBOR_BYTES) {
             try {
-                Cbor.decode(payloadBytes.toByteArray())
+                Cbor.decode(payloadBytes)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Error) {

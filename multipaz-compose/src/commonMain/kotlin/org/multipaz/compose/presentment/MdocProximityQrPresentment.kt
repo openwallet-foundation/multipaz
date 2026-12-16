@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Simple
@@ -135,7 +134,7 @@ internal fun MdocProximityQrPresentmentDefault(
                                 capabilities.forEach { (capability, value) -> addCapability(capability, value) }
                             }
                             val deviceEngagement = deviceEngagementObj.toDataItem()
-                            val encodedDeviceEngagement = ByteString(Cbor.encode(deviceEngagement))
+                            val encodedDeviceEngagement = Cbor.encode(deviceEngagement)
                             qrCodeToShow = DeviceEngagement.QR_URI_PREFIX +
                                 encodedDeviceEngagement.toByteArray().toBase64Url()
 

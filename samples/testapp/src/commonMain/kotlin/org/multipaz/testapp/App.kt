@@ -625,14 +625,14 @@ class App private constructor (val promptModel: PromptModel) {
     }
 
     private suspend fun iacaInit() {
-        val iacaPrivateKey = keyStorage.get("iacaKey")?.let { EcPrivateKey.fromDataItem(Cbor.decode(it.toByteArray())) }
+        val iacaPrivateKey = keyStorage.get("iacaKey")?.let { EcPrivateKey.fromDataItem(Cbor.decode(it)) }
             ?: run {
-                keyStorage.insert("iacaKey", ByteString(Cbor.encode(TestAppBundledIacas.iacaPrivateKey.toDataItem())))
+                keyStorage.insert("iacaKey", Cbor.encode(TestAppBundledIacas.iacaPrivateKey.toDataItem()))
                 TestAppBundledIacas.iacaPrivateKey
             }
-        val iacaCert = keyStorage.get("iacaCert")?.let { X509Cert.fromDataItem(Cbor.decode(it.toByteArray())) }
+        val iacaCert = keyStorage.get("iacaCert")?.let { X509Cert.fromDataItem(Cbor.decode(it)) }
             ?: run {
-                keyStorage.insert("iacaCert", ByteString(Cbor.encode(TestAppBundledIacas.iacaCert.toDataItem())))
+                keyStorage.insert("iacaCert", Cbor.encode(TestAppBundledIacas.iacaCert.toDataItem()))
                 TestAppBundledIacas.iacaCert
             }
         iacaKey = AsymmetricKey.X509CertifiedExplicit(
@@ -641,20 +641,20 @@ class App private constructor (val promptModel: PromptModel) {
         )
 
         val iacaPrivateKeyPq = keyStorage.get("iacaKeyPq")?.let {
-            MlDsaPrivateKey.fromDataItem(Cbor.decode(it.toByteArray()))
+            MlDsaPrivateKey.fromDataItem(Cbor.decode(it))
         } ?: run {
             keyStorage.insert(
                 "iacaKeyPq",
-                ByteString(Cbor.encode(TestAppBundledIacas.iacaPrivateKeyPq.toDataItem()))
+                Cbor.encode(TestAppBundledIacas.iacaPrivateKeyPq.toDataItem())
             )
             TestAppBundledIacas.iacaPrivateKeyPq
         }
         val iacaCertPq = keyStorage.get("iacaCertPq")?.let {
-            X509Cert.fromDataItem(Cbor.decode(it.toByteArray()))
+            X509Cert.fromDataItem(Cbor.decode(it))
         } ?: run {
             keyStorage.insert(
                 "iacaCertPq",
-                ByteString(Cbor.encode(TestAppBundledIacas.iacaCertPq.toDataItem()))
+                Cbor.encode(TestAppBundledIacas.iacaCertPq.toDataItem())
             )
             TestAppBundledIacas.iacaCertPq
         }
@@ -665,20 +665,20 @@ class App private constructor (val promptModel: PromptModel) {
         )
 
         val iacaPrivateKeyPqt = keyStorage.get("iacaKeyPqt")?.let {
-            HybridPrivateKey.fromDataItem(Cbor.decode(it.toByteArray()))
+            HybridPrivateKey.fromDataItem(Cbor.decode(it))
         } ?: run {
             keyStorage.insert(
                 "iacaKeyPqt",
-                ByteString(Cbor.encode(TestAppBundledIacas.iacaPrivateKeyPqt.toDataItem()))
+                Cbor.encode(TestAppBundledIacas.iacaPrivateKeyPqt.toDataItem())
             )
             TestAppBundledIacas.iacaPrivateKeyPqt
         }
         val iacaCertPqt = keyStorage.get("iacaCertPqt")?.let {
-            X509Cert.fromDataItem(Cbor.decode(it.toByteArray()))
+            X509Cert.fromDataItem(Cbor.decode(it))
         } ?: run {
             keyStorage.insert(
                 "iacaCertPqt",
-                ByteString(Cbor.encode(TestAppBundledIacas.iacaCertPqt.toDataItem()))
+                Cbor.encode(TestAppBundledIacas.iacaCertPqt.toDataItem())
             )
             TestAppBundledIacas.iacaCertPqt
         }
@@ -690,12 +690,12 @@ class App private constructor (val promptModel: PromptModel) {
     }
 
     private suspend fun readerRootInit() {
-        val readerRootPrivateKey = keyStorage.get("readerRootKey")?.let { EcPrivateKey.fromDataItem(Cbor.decode(it.toByteArray())) }
+        val readerRootPrivateKey = keyStorage.get("readerRootKey")?.let { EcPrivateKey.fromDataItem(Cbor.decode(it)) }
             ?: run {
-                keyStorage.insert("readerRootKey", ByteString(Cbor.encode(bundledReaderRootKey.toDataItem())))
+                keyStorage.insert("readerRootKey", Cbor.encode(bundledReaderRootKey.toDataItem()))
                 bundledReaderRootKey
             }
-        val readerRootCert = keyStorage.get("readerRootCert")?.let { X509Cert.fromDataItem(Cbor.decode(it.toByteArray())) }
+        val readerRootCert = keyStorage.get("readerRootCert")?.let { X509Cert.fromDataItem(Cbor.decode(it)) }
             ?: run {
                 val bundledReaderRootCert = MdocUtil.generateReaderRootCertificate(
                     readerRootKey = AsymmetricKey.anonymous(bundledReaderRootKey),
@@ -705,7 +705,7 @@ class App private constructor (val promptModel: PromptModel) {
                     validUntil = certsValidUntil,
                     crlUrl = "https://github.com/openwallet-foundation-labs/identity-credential/crl"
                 )
-                keyStorage.insert("readerRootCert", ByteString(Cbor.encode(bundledReaderRootCert.toDataItem())))
+                keyStorage.insert("readerRootCert", Cbor.encode(bundledReaderRootCert.toDataItem()))
                 bundledReaderRootCert
             }
         readerRootKey = AsymmetricKey.X509CertifiedExplicit(
@@ -715,14 +715,14 @@ class App private constructor (val promptModel: PromptModel) {
     }
 
     private suspend fun readerInit() {
-        val readerPrivateKey = keyStorage.get("readerKey")?.let { EcPrivateKey.fromDataItem(Cbor.decode(it.toByteArray())) }
+        val readerPrivateKey = keyStorage.get("readerKey")?.let { EcPrivateKey.fromDataItem(Cbor.decode(it)) }
             ?: run {
                 val key = Crypto.createEcPrivateKey(EcCurve.P256)
-                keyStorage.insert("readerKey", ByteString(Cbor.encode(key.toDataItem())))
+                keyStorage.insert("readerKey", Cbor.encode(key.toDataItem()))
                 key
             }
         val readerCert = keyStorage.get("readerCert")?.let {
-            X509Cert.fromDataItem(Cbor.decode(it.toByteArray())) }
+            X509Cert.fromDataItem(Cbor.decode(it)) }
             ?: run {
                 val cert = MdocUtil.generateReaderCertificate(
                     readerRootKey = readerRootKey,
@@ -733,7 +733,7 @@ class App private constructor (val promptModel: PromptModel) {
                     validFrom = certsValidFrom,
                     validUntil = certsValidUntil,
                 )
-                keyStorage.insert("readerCert", ByteString(Cbor.encode(cert.toDataItem())))
+                keyStorage.insert("readerCert", Cbor.encode(cert.toDataItem()))
                 cert
             }
         readerKey = AsymmetricKey.X509CertifiedExplicit(
@@ -1214,7 +1214,7 @@ class App private constructor (val promptModel: PromptModel) {
             while (true) {
                 val mpzPassToImport = mpzPassesToImport.receive()
                 try {
-                    val mpzPass = MpzPass.fromDataItem(Cbor.decode(mpzPassToImport.toByteArray()))
+                    val mpzPass = MpzPass.fromDataItem(Cbor.decode(mpzPassToImport))
                     val document = documentStore.importMpzPass(
                         mpzPass = mpzPass,
                         isoMdocDomain = TestAppUtils.CREDENTIAL_DOMAIN_MDOC_SOFTWARE,
@@ -1619,7 +1619,7 @@ class App private constructor (val promptModel: PromptModel) {
                         imageLoader = imageLoader,
                         onViewSignerCertificateChain = { certificateChain ->
                             navController.navigate(CertificateViewerDestination(
-                                certificateData = Cbor.encode(certificateChain.toDataItem()).toBase64Url()
+                                certificateData = Cbor.encode(certificateChain.toDataItem()).toByteArray().toBase64Url()
                             ))
                         },
                         onViewVicalEntry = { certNum ->
@@ -1837,15 +1837,15 @@ class App private constructor (val promptModel: PromptModel) {
                                         vpResponse = vpToken?.let { Json.encodeToString(it) }
                                             ?.encodeToByteArray()?.toBase64Url(),
                                         deviceResponse = deviceResponse?.let {
-                                            Cbor.encode(it).toBase64Url()
+                                            Cbor.encode(it).toByteArray().toBase64Url()
                                         },
                                         serializedSession = session.serializeToString(),
                                         eReaderKey = eReaderKey?.let {
                                             Cbor.encode(
                                                 eReaderKey.toCoseKey().toDataItem()
-                                            ).toBase64Url()
+                                            ).toByteArray().toBase64Url()
                                         },
-                                        metadata = Cbor.encode(metadata.toDataItem()).toBase64Url()
+                                        metadata = Cbor.encode(metadata.toDataItem()).toByteArray().toBase64Url()
                                     )
                                 )
                             }
@@ -1867,15 +1867,15 @@ class App private constructor (val promptModel: PromptModel) {
                                         vpResponse = vpToken?.let { Json.encodeToString(it) }
                                             ?.encodeToByteArray()?.toBase64Url(),
                                         deviceResponse = deviceResponse?.let {
-                                            Cbor.encode(it).toBase64Url()
+                                            Cbor.encode(it).toByteArray().toBase64Url()
                                         },
                                         serializedSession = session.serializeToString(),
                                         eReaderKey = eReaderKey?.let {
                                             Cbor.encode(
                                                 eReaderKey.toCoseKey().toDataItem()
-                                            ).toBase64Url()
+                                            ).toByteArray().toBase64Url()
                                         },
-                                        metadata = Cbor.encode(metadata.toDataItem()).toBase64Url()
+                                        metadata = Cbor.encode(metadata.toDataItem()).toByteArray().toBase64Url()
                                     )
                                 )
                             }
@@ -1891,12 +1891,12 @@ class App private constructor (val promptModel: PromptModel) {
                             )
                         }
                         val deviceResponse =
-                            destination.deviceResponse?.let { Cbor.decode(it.fromBase64Url()) }
+                            destination.deviceResponse?.let { Cbor.decode(ByteString(it.fromBase64Url())) }
                         val eReaderKey = destination.eReaderKey?.let {
-                            Cbor.decode(it.fromBase64Url()).asCoseKey.ecPrivateKey
+                            Cbor.decode(ByteString(it.fromBase64Url())).asCoseKey.ecPrivateKey
                         }
                         val metadata =
-                            ShowResponseMetadata.fromDataItem(Cbor.decode(destination.metadata.fromBase64Url()))
+                            ShowResponseMetadata.fromDataItem(Cbor.decode(ByteString(destination.metadata.fromBase64Url())))
                         ShowResponseScreen(
                             vpToken = vpToken,
                             deviceResponse = deviceResponse,
@@ -1908,7 +1908,7 @@ class App private constructor (val promptModel: PromptModel) {
                             zkSystemRepository = zkSystemRepository,
                             onViewCertChain = { certChain ->
                                 val encodedCertificateData =
-                                    Cbor.encode(certChain.toDataItem()).toBase64Url()
+                                    Cbor.encode(certChain.toDataItem()).toByteArray().toBase64Url()
                                 navController.navigate(
                                     CertificateViewerDestination(
                                         encodedCertificateData
@@ -2072,7 +2072,7 @@ class App private constructor (val promptModel: PromptModel) {
                         imageLoader = imageLoader,
                         onViewCertificateChain = { certChain ->
                             val encodedCertificateData =
-                                Cbor.encode(certChain.toDataItem()).toBase64Url()
+                                Cbor.encode(certChain.toDataItem()).toByteArray().toBase64Url()
                             navController.navigate(
                                 CertificateViewerDestination(
                                     encodedCertificateData

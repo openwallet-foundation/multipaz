@@ -34,6 +34,8 @@ import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * A serializable object that encapsulates all the information needed to process a verification
@@ -89,8 +91,8 @@ class VerificationSession(
                 addJsonObject {
                     put("protocol", "org-iso-mdoc")
                     putJsonObject("data") {
-                        put("deviceRequest", Cbor.encode(request.deviceRequest).toBase64Url())
-                        put("encryptionInfo", Cbor.encode(request.encryptionInfo).toBase64Url())
+                        put("deviceRequest", Cbor.encode(request.deviceRequest).withUnsafeByteArray { it.toBase64Url() })
+                        put("encryptionInfo", Cbor.encode(request.encryptionInfo).withUnsafeByteArray { it.toBase64Url() })
                     }
                 }
             }
@@ -294,7 +296,7 @@ class VerificationSession(
      *
      * @return string serialization
      */
-    fun serializeToString() = toCbor().toBase64Url()
+    fun serializeToString() = toCbor().withUnsafeByteArray { it.toBase64Url() }
 
     /**
      * Describes available verification request types.
@@ -540,7 +542,7 @@ class VerificationSession(
     private suspend fun processDcIso18013Response(dcData: JsonObject): PresentmentRecord {
         val request = find<DcIso18013Request>()
         val response = dcData["response"]!!.jsonPrimitive.content.fromBase64Url()
-        val array = Cbor.decode(response).asArray
+        val array = Cbor.decode(response.wrapAsByteStringUnsafe()).asArray
         if (array.first().asTstr != "dcapi") {
             throw IllegalArgumentException("excepted dcapi as first array element")
         }
@@ -550,20 +552,26 @@ class VerificationSession(
 
         val sessionTranscript = VerificationUtil.dcSessionTranscript(request.encryptionInfo, request.origin)
 
-        val decrypter = Hpke.getDecrypter(
-            cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
-            receiverPrivateKey = AsymmetricKey.AnonymousExplicit(request.responseEncryptionKey),
-            encapsulatedKey = enc,
-            info = Cbor.encode(sessionTranscript)
-        )
-        val deviceResponseRaw = decrypter.decrypt(ciphertext = cipherText, aad = byteArrayOf())
+        val decrypter = enc.withUnsafeByteArray { encBytes ->
+            Cbor.encode(sessionTranscript).withUnsafeByteArray { infoBytes ->
+                Hpke.getDecrypter(
+                    cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
+                    receiverPrivateKey = AsymmetricKey.AnonymousExplicit(request.responseEncryptionKey),
+                    encapsulatedKey = encBytes,
+                    info = infoBytes
+                )
+            }
+        }
+        val deviceResponseRaw = cipherText.withUnsafeByteArray { ctBytes ->
+            decrypter.decrypt(ciphertext = ctBytes, aad = byteArrayOf())
+        }
 
         return Iso18013PresentmentRecord(
-            response = Cbor.decode(deviceResponseRaw),
+            response = Cbor.decode(deviceResponseRaw.wrapAsByteStringUnsafe()),
             request = request.deviceRequest,
             origin = request.origin,
             sessionTranscript = sessionTranscript,
-            encryptionInfo = ByteString(Cbor.encode(request.encryptionInfo)),
+            encryptionInfo = Cbor.encode(request.encryptionInfo),
             eDeviceKey = null
         )
     }
@@ -613,6 +621,6 @@ class VerificationSession(
          * @return deserialized [VerificationSession] object
          */
         fun deserializeFromString(serialized: String): VerificationSession =
-            VerificationSession.fromCbor(serialized.fromBase64Url())
+            VerificationSession.fromCbor(serialized.fromBase64Url().wrapAsByteStringUnsafe())
     }
 }

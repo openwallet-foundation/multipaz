@@ -28,6 +28,7 @@ import org.multipaz.webtoken.buildJwt
 import org.multipaz.webtoken.validateJwt
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toNumericDateInstant
@@ -120,7 +121,7 @@ class CompressedStatusList(
         put(WebTokenClaim.Sub, subject)
         putCborMap(STATUS_LIST_CLAIM) {
             put("bits", bitsPerItem)
-            put("lst", compressedStatusList.toByteArray())
+            put("lst", compressedStatusList)
             aggregationUri?.let { put("aggregation_uri", it) }
         }
         put(TTL_CLAIM, (expirationTime - creationTime).inWholeSeconds)
@@ -312,7 +313,7 @@ class CompressedStatusList(
             cwt: ByteArray,
             fetchedAt: Instant = Clock.System.now(),
         ): CompressedStatusList {
-            val cbor = Cbor.decode(cwt)
+            val cbor = Cbor.decode(cwt.wrapAsByteStringUnsafe())
             val unwrapped = if (cbor is Tagged && cbor.tagNumber == Tagged.COSE_SIGN1) {
                 cbor.taggedItem
             } else {
@@ -323,7 +324,7 @@ class CompressedStatusList(
 
             val payload = sign1.payload
                 ?: throw IllegalArgumentException("Status List: missing payload")
-            val body = Cbor.decode(payload.toByteArray()) as? CborMap
+            val body = Cbor.decode(payload) as? CborMap
                 ?: throw IllegalArgumentException("Status List: not a valid CWT")
 
             return fromCborMap(body, fetchedAt)
@@ -390,7 +391,7 @@ class CompressedStatusList(
             }
             return CompressedStatusList(
                 bitsPerItem = bits.value.toInt(),
-                compressedStatusList = ByteString(lst.value),
+                compressedStatusList = lst.value,
                 expirationTime = expirationTime,
                 aggregationUri = aggregationUri,
             )

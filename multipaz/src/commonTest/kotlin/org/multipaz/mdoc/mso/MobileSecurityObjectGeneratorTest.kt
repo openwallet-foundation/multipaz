@@ -210,7 +210,7 @@ class MobileSecurityObjectGeneratorTest {
         assertEquals(expectedTimestamp, mso.expectedUpdate)
 
         // Check we can decode with the new MobileSecurityObject class.
-        val msoNew = MobileSecurityObject.fromDataItem(Cbor.decode(encodedMSO))
+        val msoNew = MobileSecurityObject.fromDataItem(Cbor.decode(ByteString(encodedMSO)))
     }
 
     @Test
@@ -253,7 +253,7 @@ class MobileSecurityObjectGeneratorTest {
         assertNull(mso.expectedUpdate)
 
         // Check we can decode with the new MobileSecurityObject class.
-        val msoNew = MobileSecurityObject.fromDataItem(Cbor.decode(encodedMSO))
+        val msoNew = MobileSecurityObject.fromDataItem(Cbor.decode(ByteString(encodedMSO)))
     }
 
     @Test
@@ -396,6 +396,6 @@ class MobileSecurityObjectGeneratorTest {
         assertEquals(expectedUpdateTimestampWholeSeconds, mso.expectedUpdate)
 
         // Check we can decode with the new MobileSecurityObject class.
-        val msoNew = MobileSecurityObject.fromDataItem(Cbor.decode(encodedMSO))
+        val msoNew = MobileSecurityObject.fromDataItem(Cbor.decode(ByteString(encodedMSO)))
     }
 }

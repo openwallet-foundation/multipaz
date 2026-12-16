@@ -114,12 +114,12 @@ class DocumentStore private constructor(
             val table = storage.getTable(documentStoreTableSpec)
             val encodedTags = table.get(TAGS_KEY)
             tags = Tags(
-                data = encodedTags?.toByteArray()?.let { Cbor.decode(it) },
+                data = encodedTags?.let { Cbor.decode(it) },
                 saveFn = { newData ->
                     try {
-                        table.update(TAGS_KEY, ByteString(Cbor.encode(newData)))
+                        table.update(TAGS_KEY, Cbor.encode(newData))
                     } catch (_: NoRecordStorageException) {
-                        table.insert(TAGS_KEY, ByteString(Cbor.encode(newData)))
+                        table.insert(TAGS_KEY, Cbor.encode(newData))
                     }
                     null
                 }
@@ -177,7 +177,7 @@ class DocumentStore private constructor(
             metadata = metadata?.serialize(),
             openID4VCIClaimDescriptions = openID4VCIClaimDescriptions.ifEmpty { null }?.encodeToCbor()
         )
-        val documentIdentifier = table.insert(key = null, ByteString(data.toCbor()))
+        val documentIdentifier = table.insert(key = null, data.toCbor())
         val document = lock.withLock {
             cachedDocumentIds?.let { ids ->
                 val insertIndex = ids.binarySearch(documentIdentifier)
@@ -204,7 +204,7 @@ class DocumentStore private constructor(
             documentCache.getOrPut(identifier) {
                 val table = getDocumentTable()
                 val blob = table.get(identifier) ?: return@withLock null
-                val data = DocumentData.fromCbor(blob.toByteArray())
+                val data = DocumentData.fromCbor(blob)
                 val metadata = data.metadata?.let {
                     documentMetadataFactory!!(identifier, it)
                 }
@@ -434,12 +434,10 @@ class DocumentStore private constructor(
                     )
                 }
                 createdCredentials.add(credential)
-                val issuerData = ByteString(
-                    Cbor.encode(buildCborMap {
-                        put("nameSpaces", isoMdoc.issuerNamespaces.toDataItem())
-                        put("issuerAuth", isoMdoc.issuerAuth.toDataItem())
-                    })
-                )
+                val issuerData = Cbor.encode(buildCborMap {
+                    put("nameSpaces", isoMdoc.issuerNamespaces.toDataItem())
+                    put("issuerAuth", isoMdoc.issuerAuth.toDataItem())
+                })
                 val validationResult = credential.validate(issuerData, now)
                 if (validationResult.hasErrors) {
                     throw ImportMpzPassException(

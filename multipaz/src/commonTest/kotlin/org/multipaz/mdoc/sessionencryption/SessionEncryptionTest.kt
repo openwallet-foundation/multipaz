@@ -31,6 +31,7 @@ import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Constants
 import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import kotlin.test.BeforeTest
 import kotlin.test.assertFalse
 import kotlin.test.Test
@@ -55,7 +56,7 @@ class SessionEncryptionTest {
 
         // Strip the #6.24 tag since our APIs expects just the bytes of SessionTranscript.
         val encodedSessionTranscriptBytes = 
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
         val sessionTranscript = Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
         val deviceEngagementBytes = sessionTranscript[0]
         val encodedDeviceEngagement = deviceEngagementBytes.asTagged.asBstr
@@ -65,7 +66,7 @@ class SessionEncryptionTest {
             MdocRole.MDOC_READER,
             eReaderKey,
             eDeviceKey,
-            Cbor.encode(sessionTranscript)
+            Cbor.encode(sessionTranscript).toByteArray()
         )
 
         // Check that encryption works.
@@ -116,16 +117,16 @@ class SessionEncryptionTest {
 
         // Strip the #6.24 tag since our API expects just the bytes of SessionTranscript.
         val encodedSessionTranscriptBytes = 
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
         val sessionTranscript = Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
         val sessionEstablishment = TestVectors.ISO_18013_5_ANNEX_D_SESSION_ESTABLISHMENT.fromHex()
-        val eReaderKey = Cbor.decode(sessionEstablishment)["eReaderKey"]
+        val eReaderKey = Cbor.decode(ByteString(sessionEstablishment))["eReaderKey"]
             .asTaggedEncodedCbor.asCoseKey.ecPublicKey
         val sessionEncryptionDevice = SessionEncryption(
             MdocRole.MDOC,
             eDeviceKey,
             eReaderKey,
-            Cbor.encode(sessionTranscript)
+            Cbor.encode(sessionTranscript).toByteArray()
         )
 
         // Check that decryption works.
@@ -295,8 +296,8 @@ class SessionEncryptionTest {
         val req1Plain = byteArrayOf(10, 20, 30)
         val req1Cipher = readerEncryption.encryptMessage(req1Plain, null)
         assertEquals(1, readerEncryption.nextSequenceNumber)
-        assertEquals(0L, Cbor.decode(req1Cipher)["seq"].asNumber)
-        assertFalse(Cbor.decode(req1Cipher).hasKey("disconnectNfc"))
+        assertEquals(0L, Cbor.decode(ByteString(req1Cipher))["seq"].asNumber)
+        assertFalse(Cbor.decode(ByteString(req1Cipher)).hasKey("disconnectNfc"))
 
         // Holder decrypts request -> validates seq = 0, holder nextSequenceNumber becomes 1
         val (decryptedReq1, status1) = holderEncryption.decryptMessage(req1Cipher)
@@ -317,7 +318,7 @@ class SessionEncryptionTest {
             disconnectNfc = true
         )
         assertEquals(2, holderEncryption.nextSequenceNumber)
-        val decodedResp1 = Cbor.decode(resp1Cipher)
+        val decodedResp1 = Cbor.decode(ByteString(resp1Cipher))
         assertEquals(1L, decodedResp1["seq"].asNumber)
         assertTrue(decodedResp1["disconnectNfc"].asBoolean)
 
@@ -333,7 +334,7 @@ class SessionEncryptionTest {
             statusCode = Constants.SESSION_DATA_STATUS_SESSION_TERMINATION,
             disconnectNfc = true
         )
-        val decodedTerm = Cbor.decode(termMsg)
+        val decodedTerm = Cbor.decode(ByteString(termMsg))
         assertEquals(2L, decodedTerm["seq"].asNumber)
         assertTrue(decodedTerm["disconnectNfc"].asBoolean)
 
@@ -352,9 +353,9 @@ class SessionEncryptionTest {
         val wrongTagMsg = Cbor.encode(
             buildCborMap {
                 put("eReaderKey", Tagged(25, Bstr(encodedCoseKey)))
-                put("data", byteArrayOf(1, 2, 3))
+                put("data", ByteString(1, 2, 3))
             }
-        )
+        ).toByteArray()
         assertFailsWith<IllegalArgumentException> {
             SessionEncryption.getEReaderKey(wrongTagMsg)
         }
@@ -367,7 +368,7 @@ class SessionEncryptionTest {
             remotePublicKey = eReaderKey.publicKey,
             encodedSessionTranscript = byteArrayOf(1, 2, 3),
         )
-        val sampleSessionData = Cbor.encode(buildCborMap { put("data", byteArrayOf(1, 2, 3)) })
+        val sampleSessionData = Cbor.encode(buildCborMap { put("data", ByteString(1, 2, 3)) }).toByteArray()
         assertFailsWith<IllegalArgumentException> {
             sessionEncryption.decryptMessage(sampleSessionData)
         }

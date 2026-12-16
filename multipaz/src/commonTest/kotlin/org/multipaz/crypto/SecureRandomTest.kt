@@ -1,5 +1,6 @@
 package org.multipaz.crypto
 
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.UUID
@@ -147,6 +148,6 @@ class SecureRandomTest {
 
         val asn1 = ASN1Integer.fromRandom(128)
         assertTrue(asn1.value.isNotEmpty())
-        assertTrue(asn1.value.any { it != 0.toByte() })
+        assertTrue((0 until asn1.value.size).any { asn1.value[it] != 0.toByte() })
     }
 }

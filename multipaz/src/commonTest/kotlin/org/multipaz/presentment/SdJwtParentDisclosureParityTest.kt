@@ -800,20 +800,20 @@ class SdJwtParentDisclosureParityTest {
                     add("dcapi")
                     add(
                         buildCborMap {
-                            put("nonce", ByteArray(16) { 7 })
+                            put("nonce", ByteString(ByteArray(16) { 7 }))
                             put("recipientPublicKey", encKey.publicKey.toCoseKey().toDataItem())
                         }
                     )
                 }
-            ).toBase64Url()
+            ).toByteArray().toBase64Url()
             val dcapiInfoDigest = Crypto.digest(
                 Algorithm.SHA256,
-                Cbor.encode(buildCborArray { add(encInfo); add(ORIGIN) }),
+                Cbor.encode(buildCborArray { add(encInfo); add(ORIGIN) }).toByteArray(),
             )
             val sessionTranscript = buildCborArray {
                 add(Simple.NULL)
                 add(Simple.NULL)
-                addCborArray { add("dcapi"); add(dcapiInfoDigest) }
+                addCborArray { add("dcapi"); add(ByteString(dcapiInfoDigest)) }
             }
             val deviceRequest = buildDeviceRequest(
                 sessionTranscript = sessionTranscript,
@@ -833,7 +833,7 @@ class SdJwtParentDisclosureParityTest {
             val dcResponse = digitalCredentialsPresentment(
                 protocol = "org-iso-mdoc",
                 data = buildJsonObject {
-                    put("deviceRequest", Cbor.encode(deviceRequest.toDataItem()).toBase64Url())
+                    put("deviceRequest", Cbor.encode(deviceRequest.toDataItem()).toByteArray().toBase64Url())
                     put("encryptionInfo", encInfo)
                 },
                 appId = APP_ID,
@@ -842,19 +842,19 @@ class SdJwtParentDisclosureParityTest {
                 source = paritySource.source,
             )
             val encryptedResp = Cbor.decode(
-                dcResponse["data"]!!.jsonObject["response"]!!.jsonPrimitive.content.fromBase64Url()
+                ByteString(dcResponse["data"]!!.jsonObject["response"]!!.jsonPrimitive.content.fromBase64Url())
             ).asArray
             val cipherMap = encryptedResp[1].asMap
             val plaintext = Hpke.getDecrypter(
                 cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
                 receiverPrivateKey = AsymmetricKey.AnonymousExplicit(encKey),
-                encapsulatedKey = cipherMap[Tstr("enc")]!!.asBstr,
-                info = Cbor.encode(sessionTranscript),
+                encapsulatedKey = cipherMap[Tstr("enc")]!!.asBstr.toByteArray(),
+                info = Cbor.encode(sessionTranscript).toByteArray(),
             ).decrypt(
-                ciphertext = cipherMap[Tstr("cipherText")]!!.asBstr,
+                ciphertext = cipherMap[Tstr("cipherText")]!!.asBstr.toByteArray(),
                 aad = byteArrayOf(),
             )
-            val dr = DeviceResponse.fromDataItem(Cbor.decode(plaintext))
+            val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(plaintext)))
             val otherDoc = dr.otherDocuments.single()
             assertEquals("dc+sd-jwt", otherDoc.docFormat)
             val wireToken = otherDoc.data.toByteArray().zlibInflate().decodeToString()
@@ -870,7 +870,7 @@ class SdJwtParentDisclosureParityTest {
         run {
             val harness = createIsoPidHarness(keyless = false)
             val paritySource = createParitySource(harness)
-            val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+            val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
             val deviceRequest = buildDeviceRequest(
                 sessionTranscript = sessionTranscript,
                 deviceRequestInfo = singleDocDeviceRequestInfo(),
@@ -938,7 +938,7 @@ class SdJwtParentDisclosureParityTest {
         run {
             val harness = createIsoPidHarness(keyless = true)
             val paritySource = createParitySource(harness)
-            val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(4, 5, 6)) }
+            val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(4, 5, 6)) }
             val now = Clock.System.now()
             val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
             val recipientCert = buildX509Cert(

@@ -737,7 +737,7 @@ class OpenID4VPClientMetadataTest {
             recipientKey = AsymmetricKey.AnonymousExplicit(encP384Key),
         )
         val mdocB64 = decrypted["vp_token"]!!.jsonObject["mdl"]!!.jsonArray[0].jsonPrimitive.content
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(mdocB64.fromBase64Url()))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(mdocB64.fromBase64Url())))
         val expectedTranscript = VerificationUtil.vpSessionTranscript(
             encryptionPrivateKey = encP384Key,
             requestorId = CLIENT_ID,
@@ -1097,7 +1097,7 @@ class OpenID4VPClientMetadataTest {
             )
             val mdocB64 = resp.vpToken["vp_token"]!!.jsonObject.values.first()
                 .jsonArray[0].jsonPrimitive.content
-            val dr = DeviceResponse.fromDataItem(Cbor.decode(mdocB64.fromBase64Url()))
+            val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(mdocB64.fromBase64Url())))
             val transcript = VerificationUtil.vpSessionTranscript(
                 encryptionPrivateKey = null,
                 requestorId = ORIGIN,
@@ -1456,7 +1456,7 @@ class OpenID4VPClientMetadataTest {
             )
             val mdocB64 = resp.vpToken["vp_token"]!!.jsonObject.values.first()
                 .jsonArray[0].jsonPrimitive.content
-            val dr = DeviceResponse.fromDataItem(Cbor.decode(mdocB64.fromBase64Url()))
+            val dr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(mdocB64.fromBase64Url())))
             val transcript = VerificationUtil.vpSessionTranscript(
                 encryptionPrivateKey = null,
                 requestorId = ORIGIN,
@@ -1649,7 +1649,7 @@ class OpenID4VPClientMetadataTest {
 
         // 8. trusted_authorities AKI selects mdoc_mldsa44 on the same Document even with P-256 first in domains
         if (mlDsa44DsKey != null) {
-            val mlDsaAki = mlDsa44DsKey.certChain.certificates.first().authorityKeyIdentifier!!.toBase64Url()
+            val mlDsaAki = mlDsa44DsKey.certChain.certificates.first().authorityKeyIdentifier!!.toByteArray().toBase64Url()
             val akiMdlDcql = Json.parseToJsonElement(
                 """
                     {
@@ -2707,7 +2707,7 @@ class OpenID4VPClientMetadataTest {
         }
         val zkVpToken = buildJsonObject {
             putJsonArray("mdl") {
-                add(Cbor.encode(zkDeviceResponse.toDataItem()).toBase64Url())
+                add(Cbor.encode(zkDeviceResponse.toDataItem()).toByteArray().toBase64Url())
             }
         }
         val zkDcql = mdlDcql("mso_mdoc_zk")

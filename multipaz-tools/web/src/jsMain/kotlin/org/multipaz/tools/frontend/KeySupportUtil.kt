@@ -4,6 +4,7 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -304,7 +305,7 @@ internal suspend fun parsePrivateKeyFromPemWithPublicKey(
         .joinToString("")
         .replace(Regex("[\\s\\r\\n\\t]"), "")
     val bytes = Base64.Mime.decode(b64)
-    val rootObj = ASN1.decode(bytes) as ASN1Sequence
+    val rootObj = ASN1.decode(ByteString(bytes)) as ASN1Sequence
 
     val privateKeyAlgorithm = (
         if (rootObj.elements.size > 1 && rootObj.elements[1] is ASN1Sequence) {
@@ -347,7 +348,7 @@ internal suspend fun parsePrivateKeyFromPemWithPublicKey(
         rootObj
     }
 
-    var publicKeyBitString: ByteArray? = null
+    var publicKeyBitString: ByteString? = null
     for (element in (rootObj.elements + privateKeySeq.elements)) {
         if (element is ASN1TaggedObject && element.tag == 1) {
             val decoded = try {
@@ -360,7 +361,7 @@ internal suspend fun parsePrivateKeyFromPemWithPublicKey(
                 is ASN1OctetString -> decoded.value
                 else -> if (element.content.isNotEmpty() && element.content[0] == 0.toByte()) {
                     // RFC 5958 OneAsymmetricKey [1] BIT STRING IMPLICIT prefix encodes unused bits count.
-                    element.content.copyOfRange(1, element.content.size)
+                    element.content.substring(1, element.content.size)
                 } else {
                     element.content
                 }
@@ -407,12 +408,12 @@ internal suspend fun parsePrivateKeyFromPemWithPublicKey(
             EcCurve.BRAINPOOLP320R1,
             EcCurve.BRAINPOOLP384R1,
             EcCurve.BRAINPOOLP512R1 ->
-                EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, ByteString(pubKeyBytes))
+                EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, pubKeyBytes)
             EcCurve.ED25519,
             EcCurve.X25519,
             EcCurve.ED448,
             EcCurve.X448 ->
-                EcPublicKeyOkp(curve, ByteString(pubKeyBytes))
+                EcPublicKeyOkp(curve, pubKeyBytes)
         }
         return verifyParsedPrivateKey(EcPrivateKey.fromPem(privateBlock, pubKey), null, requireSigning)
     }
@@ -428,7 +429,7 @@ internal suspend fun parsePrivateKeyFromPemWithPublicKey(
             "The ML-DSA private key PEM does not contain the public key. " +
                 "Include -----BEGIN PUBLIC KEY----- or use JWK format."
         )
-        val pubKey = MlDsaPublicKey(alg, ByteString(pubKeyBytes))
+        val pubKey = MlDsaPublicKey(alg, pubKeyBytes)
         return verifyParsedPrivateKey(MlDsaPrivateKey.fromPem(privateBlock, pubKey), null, requireSigning)
     }
 
@@ -443,7 +444,7 @@ internal suspend fun parsePrivateKeyFromPemWithPublicKey(
             "The ML-KEM private key PEM does not contain the public key. " +
                 "Include -----BEGIN PUBLIC KEY----- or use JWK format."
         )
-        val pubKey = MlKemPublicKey(alg, ByteString(pubKeyBytes))
+        val pubKey = MlKemPublicKey(alg, pubKeyBytes)
         return verifyParsedPrivateKey(MlKemPrivateKey.fromPem(privateBlock, pubKey), null, requireSigning)
     }
 

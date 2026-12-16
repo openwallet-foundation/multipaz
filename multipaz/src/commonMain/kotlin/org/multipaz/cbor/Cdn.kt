@@ -1,5 +1,7 @@
 package org.multipaz.cbor
 
+import kotlinx.io.bytestring.ByteString
+
 /**
  * Main entry point for Concise Diagnostic Notation (CDN) parsing and generation.
  *
@@ -71,7 +73,7 @@ object Cdn {
      */
     @Throws(IllegalArgumentException::class)
     fun encode(
-        encodedCbor: ByteArray,
+        encodedCbor: ByteString,
         options: CdnGeneratorOptions = CdnGeneratorOptions.Default
     ): String {
         val decoded = Cbor.decode(encodedCbor)
@@ -113,7 +115,7 @@ object Cdn {
      * Decodes CBOR bytes and serializes them into CDN text representation using a custom extension registry.
      */
     fun encode(
-        encodedCbor: ByteArray,
+        encodedCbor: ByteString,
         extensionRegistry: CdnExtensionRegistry
     ): String = encode(encodedCbor, CdnGeneratorOptions(extensionRegistry = extensionRegistry))
 }

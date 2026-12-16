@@ -120,6 +120,7 @@ import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.zlibDeflate
 import org.multipaz.util.zlibInflate
@@ -160,7 +161,7 @@ class DeviceResponseTest {
         private suspend fun transcriptAudience(sessionTranscript: DataItem): String =
             Crypto.digest(
                 Algorithm.SHA256,
-                Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript))))
+                Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))).toByteArray()
             ).toBase64Url()
 
         private fun findSubarrayOffset(haystack: ByteArray, needle: ByteArray): Int {
@@ -364,7 +365,7 @@ class DeviceResponseTest {
     @Test
     fun testAgainstVector2021() = runTest {
         val encodedSessionTranscriptBytes =
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
         val sessionTranscript = Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
 
         val eReaderKey = EcPrivateKeyDoubleCoordinate(
@@ -375,7 +376,7 @@ class DeviceResponseTest {
         )
 
         val deviceResponse = DeviceResponse.fromDataItem(
-            Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex())
+            Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
         )
         assertEquals("1.0", deviceResponse.version)
         assertEquals(DeviceResponse.STATUS_OK, deviceResponse.status)
@@ -480,7 +481,7 @@ class DeviceResponseTest {
 
     @Test
     fun emptyResponse() = runTest {
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceResponse = buildDeviceResponse(
             sessionTranscript = sessionTranscript,
             status = DeviceResponse.STATUS_OK,
@@ -514,7 +515,7 @@ class DeviceResponseTest {
     @Test
     fun simpleDocumentEcdsa() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceResponse = buildDeviceResponse(
             sessionTranscript = sessionTranscript,
             status = DeviceResponse.STATUS_OK,
@@ -563,28 +564,28 @@ class DeviceResponseTest {
 
         // Bunch of negative tests to ensure we check signatures and other things correctly.
         checkPoisonIssueSignature(
-            encodedDeviceResponse,
+            encodedDeviceResponse.toByteArray(),
             drParsed.documents[0].issuerAuth.signature.toByteArray(),
             sessionTranscript,
         )
         checkPoisonDeviceSignature(
-            encodedDeviceResponse,
+            encodedDeviceResponse.toByteArray(),
             deviceSignature.signature.signature.toByteArray(),
             sessionTranscript,
         )
         checkPoisonIssuerSignedItem(
-            encodedDeviceResponse,
+            encodedDeviceResponse.toByteArray(),
             drParsed.documents[0].issuerNamespaces.data[DrivingLicense.MDL_NAMESPACE]!!["given_name"]!!.random.toByteArray(),
             sessionTranscript
         )
-        checkChangedDoctype(encodedDeviceResponse, sessionTranscript)
-        checkDeviceSignatureByOtherKey(encodedDeviceResponse, sessionTranscript)
-        checkDeviceAuthenticationWithOtherDoctype(encodedDeviceResponse, sessionTranscript)
-        checkDeviceKeyWithInconsistentKeyType(encodedDeviceResponse)
-        checkReencodedIssuerSignedItem(encodedDeviceResponse, sessionTranscript)
-        checkTruncatedDigest(encodedDeviceResponse, sessionTranscript)
-        checkMissingDigestId(encodedDeviceResponse, sessionTranscript)
-        checkSha1DigestAlgorithm(encodedDeviceResponse)
+        checkChangedDoctype(encodedDeviceResponse.toByteArray(), sessionTranscript)
+        checkDeviceSignatureByOtherKey(encodedDeviceResponse.toByteArray(), sessionTranscript)
+        checkDeviceAuthenticationWithOtherDoctype(encodedDeviceResponse.toByteArray(), sessionTranscript)
+        checkDeviceKeyWithInconsistentKeyType(encodedDeviceResponse.toByteArray())
+        checkReencodedIssuerSignedItem(encodedDeviceResponse.toByteArray(), sessionTranscript)
+        checkTruncatedDigest(encodedDeviceResponse.toByteArray(), sessionTranscript)
+        checkMissingDigestId(encodedDeviceResponse.toByteArray(), sessionTranscript)
+        checkSha1DigestAlgorithm(encodedDeviceResponse.toByteArray())
     }
 
     private suspend fun checkPoisonIssueSignature(
@@ -595,7 +596,7 @@ class DeviceResponseTest {
         val dr = encodedDeviceResponse.copyOf()
         val offset = findSubarrayOffset(dr, sigBytes)
         dr[offset + 16] = dr[offset + 16].xor(0xff.toByte())
-        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(dr))
+        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(ByteString(dr)))
         assertEquals(
             "Signature verification failed",
             assertFailsWith(IllegalStateException::class) {
@@ -615,7 +616,7 @@ class DeviceResponseTest {
         val dr = encodedDeviceResponse.copyOf()
         val offset = findSubarrayOffset(dr, sigBytes)
         dr[offset + 16] = dr[offset + 16].xor(0xff.toByte())
-        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(dr))
+        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(ByteString(dr)))
         assertEquals(
             "Signature verification failed",
             assertFailsWith(IllegalStateException::class) {
@@ -635,7 +636,7 @@ class DeviceResponseTest {
         val dr = encodedDeviceResponse.copyOf()
         val offset = findSubarrayOffset(dr, randomBytes)
         dr[offset + 8] = dr[offset + 8].xor(0xff.toByte())
-        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(dr))
+        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(ByteString(dr)))
         assertEquals(
             "Digest mismatch for data element given_name in org.iso.18013.5.1",
             assertFailsWith(IllegalStateException::class) {
@@ -656,7 +657,7 @@ class DeviceResponseTest {
         // check that we catch if it doesn't match with the one in the MSO.
         assertEquals('o'.code.toByte(), dr[42])
         dr[42] = 'O'.code.toByte()
-        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(dr))
+        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(ByteString(dr)))
         assertEquals(
             "Mismatch between docType in document and MSO",
             assertFailsWith(IllegalStateException::class) {
@@ -673,7 +674,7 @@ class DeviceResponseTest {
         sessionTranscript: DataItem,
         expectedMessage: String
     ) {
-        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
         assertEquals(
             expectedMessage,
             assertFailsWith(IllegalStateException::class) {
@@ -696,7 +697,7 @@ class DeviceResponseTest {
         docType: String,
         signingKey: AsymmetricKey
     ): ByteArray {
-        val deviceResponse = Cbor.decode(encodedDeviceResponse)
+        val deviceResponse = Cbor.decode(ByteString(encodedDeviceResponse))
         val deviceSigned = firstDocument(deviceResponse)["deviceSigned"]
         val deviceAuth = deviceSigned["deviceAuth"] as CborMap
         val deviceSignature = deviceAuth["deviceSignature"].asCoseSign1
@@ -708,12 +709,12 @@ class DeviceResponseTest {
         }
         deviceAuth.items[Tstr("deviceSignature")] = Cose.coseSign1Sign(
             signingKey = signingKey,
-            message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(deviceAuthentication)))),
+            message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(deviceAuthentication)))).toByteArray(),
             includeMessageInPayload = false,
             protectedHeaders = deviceSignature.protectedHeaders,
             unprotectedHeaders = deviceSignature.unprotectedHeaders
         ).toDataItem()
-        return Cbor.encode(deviceResponse)
+        return Cbor.encode(deviceResponse).toByteArray()
     }
 
     private suspend fun checkDeviceSignatureByOtherKey(
@@ -723,7 +724,7 @@ class DeviceResponseTest {
         // Signing again with the device key gives a response which verifies...
         val deviceKey = AsymmetricKey.anonymous(mdlCredentialSignature.secureArea, mdlCredentialSignature.alias)
         DeviceResponse.fromDataItem(Cbor.decode(
-            replaceDeviceSignature(encodedDeviceResponse, sessionTranscript, DrivingLicense.MDL_DOCTYPE, deviceKey)
+            ByteString(replaceDeviceSignature(encodedDeviceResponse, sessionTranscript, DrivingLicense.MDL_DOCTYPE, deviceKey))
         )).verify(
             sessionTranscript = sessionTranscript,
             atTime = mdlTimeValidityBegin
@@ -758,23 +759,23 @@ class DeviceResponseTest {
         encodedDeviceResponse: ByteArray,
         change: suspend (CborMap) -> Unit
     ): ByteArray {
-        val deviceResponse = Cbor.decode(encodedDeviceResponse)
+        val deviceResponse = Cbor.decode(ByteString(encodedDeviceResponse))
         val issuerSigned = firstDocument(deviceResponse)["issuerSigned"] as CborMap
         val issuerAuth = issuerSigned["issuerAuth"].asCoseSign1
-        val mso = Cbor.decode(Cbor.decode(issuerAuth.payload!!.toByteArray()).asTagged.asBstr) as CborMap
+        val mso = Cbor.decode(Cbor.decode(issuerAuth.payload!!).asTagged.asBstr) as CborMap
         change(mso)
         issuerSigned.items[Tstr("issuerAuth")] = Cose.coseSign1Sign(
             signingKey = AsymmetricKey.anonymous(mdlDsKey),
-            message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso)))),
+            message = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso)))).toByteArray(),
             includeMessageInPayload = true,
             protectedHeaders = issuerAuth.protectedHeaders,
             unprotectedHeaders = issuerAuth.unprotectedHeaders
         ).toDataItem()
-        return Cbor.encode(deviceResponse)
+        return Cbor.encode(deviceResponse).toByteArray()
     }
 
     private fun givenNameDigestId(encodedDeviceResponse: ByteArray): DataItem {
-        val issuerSigned = firstDocument(Cbor.decode(encodedDeviceResponse))["issuerSigned"]
+        val issuerSigned = firstDocument(Cbor.decode(ByteString(encodedDeviceResponse)))["issuerSigned"]
         return issuerSigned["nameSpaces"][DrivingLicense.MDL_NAMESPACE].asArray
             .map { it.asTaggedEncodedCbor }
             .first { it["elementIdentifier"].asTstr == "given_name" }["digestID"]
@@ -790,7 +791,7 @@ class DeviceResponseTest {
         assertEquals(
             "Unsupported curve P256",
             assertFailsWith(IllegalArgumentException::class) {
-                DeviceResponse.fromDataItem(Cbor.decode(dr))
+                DeviceResponse.fromDataItem(Cbor.decode(ByteString(dr)))
             }.message
         )
     }
@@ -802,21 +803,21 @@ class DeviceResponseTest {
         // Write the digestID in the IssuerSignedItem for given_name in four bytes instead of the
         // shortest form. The item decodes to the same values but its bytes, and so its digest,
         // are no longer the ones in the MSO.
-        val deviceResponse = Cbor.decode(encodedDeviceResponse)
+        val deviceResponse = Cbor.decode(ByteString(encodedDeviceResponse))
         val issuerSigned = firstDocument(deviceResponse)["issuerSigned"]
         val issuerSignedItems = issuerSigned["nameSpaces"][DrivingLicense.MDL_NAMESPACE] as CborArray
         val index = issuerSignedItems.items.indexOfFirst {
             it.asTaggedEncodedCbor["elementIdentifier"].asTstr == "given_name"
         }
         val issuerSignedItem = issuerSignedItems.items[index].asTaggedEncodedCbor as CborMap
-        assertContentEquals(issuerSignedItems.items[index].asTagged.asBstr, Cbor.encode(issuerSignedItem))
+        assertEquals(issuerSignedItems.items[index].asTagged.asBstr, Cbor.encode(issuerSignedItem))
         val digestId = issuerSignedItem["digestID"].asNumber
         issuerSignedItem.items[Tstr("digestID")] = RawCbor(
-            byteArrayOf(0x1a) + ByteArray(4) { (digestId shr (24 - 8 * it)).toByte() }
+            ByteString(byteArrayOf(0x1a) + ByteArray(4) { (digestId shr (24 - 8 * it)).toByte() })
         )
         issuerSignedItems.items[index] = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(issuerSignedItem)))
         assertVerifyFails(
-            Cbor.encode(deviceResponse),
+            Cbor.encode(deviceResponse).toByteArray(),
             sessionTranscript,
             "Digest mismatch for data element given_name in org.iso.18013.5.1"
         )
@@ -827,7 +828,7 @@ class DeviceResponseTest {
         sessionTranscript: DataItem
     ) {
         // Signing the unchanged MSO again gives a response which verifies...
-        DeviceResponse.fromDataItem(Cbor.decode(changeMso(encodedDeviceResponse) {})).verify(
+        DeviceResponse.fromDataItem(Cbor.decode(ByteString(changeMso(encodedDeviceResponse) {}))).verify(
             sessionTranscript = sessionTranscript,
             atTime = mdlTimeValidityBegin
         )
@@ -837,7 +838,7 @@ class DeviceResponseTest {
         assertVerifyFails(
             changeMso(encodedDeviceResponse) { mso ->
                 val digests = mso["valueDigests"][DrivingLicense.MDL_NAMESPACE] as CborMap
-                digests.items[digestId] = Bstr(digests[digestId].asBstr.copyOf(20))
+                digests.items[digestId] = Bstr(ByteString(digests[digestId].asBstr.toByteArray().copyOf(20)))
             },
             sessionTranscript,
             "Invalid MSO: MSO digest for digestID ${digestId.asNumber} in namespace 'org.iso.18013.5.1' has length 20 bytes, expected 32 bytes for SHA256"
@@ -862,20 +863,20 @@ class DeviceResponseTest {
     private suspend fun checkSha1DigestAlgorithm(encodedDeviceResponse: ByteArray) {
         // An MSO using SHA-1 is rejected, even with correct SHA-1 digests for the disclosed
         // data elements.
-        val issuerSigned = firstDocument(Cbor.decode(encodedDeviceResponse))["issuerSigned"]
+        val issuerSigned = firstDocument(Cbor.decode(ByteString(encodedDeviceResponse)))["issuerSigned"]
         val issuerSignedItems = issuerSigned["nameSpaces"][DrivingLicense.MDL_NAMESPACE].asArray
         val dr = changeMso(encodedDeviceResponse) { mso ->
             mso.items[Tstr("digestAlgorithm")] = Tstr("SHA-1")
             val digests = mso["valueDigests"][DrivingLicense.MDL_NAMESPACE] as CborMap
             for (issuerSignedItemBytes in issuerSignedItems) {
                 digests.items[issuerSignedItemBytes.asTaggedEncodedCbor["digestID"]] =
-                    Bstr(Crypto.digest(Algorithm.INSECURE_SHA1, Cbor.encode(issuerSignedItemBytes)))
+                    Bstr(ByteString(Crypto.digest(Algorithm.INSECURE_SHA1, Cbor.encode(issuerSignedItemBytes).toByteArray())))
             }
         }
         assertEquals(
             "Unsupported digest algorithm SHA-1",
             assertFailsWith(IllegalArgumentException::class) {
-                DeviceResponse.fromDataItem(Cbor.decode(dr))
+                DeviceResponse.fromDataItem(Cbor.decode(ByteString(dr)))
             }.message
         )
     }
@@ -885,13 +886,13 @@ class DeviceResponseTest {
         handover: String,
         handoverInfo: DataItem
     ): DataItem {
-        val handoverInfoHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(handoverInfo))
+        val handoverInfoHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(handoverInfo).toByteArray())
         return buildCborArray {
             add(Simple.NULL) // DeviceEngagementBytes
             add(Simple.NULL) // EReaderKeyBytes
             addCborArray {
                 add(handover)
-                add(handoverInfoHash)
+                add(ByteString(handoverInfoHash))
             }
         }
     }
@@ -943,7 +944,7 @@ class DeviceResponseTest {
                 )
             )
         }
-        return Cbor.encode(deviceResponse.toDataItem())
+        return Cbor.encode(deviceResponse.toDataItem()).toByteArray()
     }
 
     @Test
@@ -954,17 +955,17 @@ class DeviceResponseTest {
         val origin = "https://verifier.example"
         val nonce = "mG3v7Rz0qLw5Hc1TfYb8Nd"
         val thumbprint = Bstr(
-            Crypto.createEcPrivateKey(EcCurve.P256).publicKey.toJwkThumbprint(Algorithm.SHA256).toByteArray()
+            Crypto.createEcPrivateKey(EcCurve.P256).publicKey.toJwkThumbprint(Algorithm.SHA256)
         )
         val otherThumbprint = Bstr(
-            Crypto.createEcPrivateKey(EcCurve.P256).publicKey.toJwkThumbprint(Algorithm.SHA256).toByteArray()
+            Crypto.createEcPrivateKey(EcCurve.P256).publicKey.toJwkThumbprint(Algorithm.SHA256)
         )
         val redirect = redirectSessionTranscript(audience, nonce, thumbprint, responseUri)
         val dcApi = dcApiSessionTranscript(origin, nonce, thumbprint)
 
         // A response made for the SessionTranscript the verifier expects verifies...
         for (sessionTranscript in listOf(redirect, dcApi)) {
-            DeviceResponse.fromDataItem(Cbor.decode(encodedResponseFor(sessionTranscript))).verify(
+            DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedResponseFor(sessionTranscript)))).verify(
                 sessionTranscript = sessionTranscript,
                 atTime = mdlTimeValidityBegin
             )
@@ -993,7 +994,7 @@ class DeviceResponseTest {
     @Test
     fun simpleDocumentMac() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
 
         // addDocument() should fail if eReaderKey isn't passed
@@ -1066,7 +1067,7 @@ class DeviceResponseTest {
         assertEquals(drParsed, deviceResponse)
 
         checkPoisonDeviceMac(
-            encodedDeviceResponse,
+            encodedDeviceResponse.toByteArray(),
             (drParsed.documents[0].deviceAuth as DeviceAuth.Mac).mac.tag.toByteArray(),
             sessionTranscript,
             eReaderKey
@@ -1083,7 +1084,7 @@ class DeviceResponseTest {
         Logger.iCbor(TAG, "dr", dr)
         val offset = findSubarrayOffset(dr, macBytes)
         dr[offset + 16] = dr[offset + 16].xor(0xff.toByte())
-        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(dr))
+        val drParsed = DeviceResponse.fromDataItem(Cbor.decode(ByteString(dr)))
         assertEquals(
             "Device authentication MAC failed to verify",
             assertFailsWith(IllegalStateException::class) {
@@ -1099,7 +1100,7 @@ class DeviceResponseTest {
     @Test
     fun simpleDocumentEcdsaTimesNotValid() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceResponse = buildDeviceResponse(
             sessionTranscript = sessionTranscript,
             status = DeviceResponse.STATUS_OK,
@@ -1148,7 +1149,7 @@ class DeviceResponseTest {
     @Test
     fun responseWithTwoDocuments() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceResponse = buildDeviceResponse(
             sessionTranscript = sessionTranscript,
             status = DeviceResponse.STATUS_OK,
@@ -1247,7 +1248,7 @@ class DeviceResponseTest {
     @Test
     fun deviceResponseDocumentErrors() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceResponse = buildDeviceResponse(
             sessionTranscript = sessionTranscript,
             status = DeviceResponse.STATUS_GENERAL_ERROR,
@@ -1283,7 +1284,7 @@ class DeviceResponseTest {
     @Test
     fun responseWithDataElementErrors() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceResponse = buildDeviceResponse(
             sessionTranscript = sessionTranscript,
             status = DeviceResponse.STATUS_OK,
@@ -1359,7 +1360,7 @@ class DeviceResponseTest {
     fun zkDocuments() = runTest {
         provisionDocuments()
         val zkTimestamp = LocalDate.parse("2025-12-01").atStartOfDayIn(TimeZone.UTC)
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceResponse = buildDeviceResponse(
             sessionTranscript = sessionTranscript,
             status = DeviceResponse.STATUS_OK,
@@ -1426,7 +1427,7 @@ class DeviceResponseTest {
     @Test
     fun encryptedDocuments() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
 
         val encryptionKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val encryptionParameters = EncryptionParameters.fromValues(
@@ -1521,7 +1522,7 @@ class DeviceResponseTest {
     @Test
     fun encryptedDocumentsWithOtherDocument() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
 
         val encryptionKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val encryptionParameters = EncryptionParameters.fromValues(
@@ -1551,8 +1552,8 @@ class DeviceResponseTest {
                 secureArea = euPidCredential.secureArea,
                 keyInfo = euPidCredential.secureArea.getKeyInfo(euPidCredential.alias),
             ),
-            nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(encSessionTranscriptBytes)).toBase64Url(),
-            audience = Crypto.digest(Algorithm.SHA256, Cbor.encode(encSessionTranscriptBytes)).toBase64Url(),
+            nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(encSessionTranscriptBytes).toByteArray()).toBase64Url(),
+            audience = Crypto.digest(Algorithm.SHA256, Cbor.encode(encSessionTranscriptBytes).toByteArray()).toBase64Url(),
             creationTime = euPidTimeSigned,
         ).compactSerialization
 
@@ -1686,7 +1687,7 @@ class DeviceResponseTest {
     @Test
     fun otherDocuments() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
 
         val deviceResponse = buildDeviceResponse(
             sessionTranscript = sessionTranscript,
@@ -1724,7 +1725,7 @@ class DeviceResponseTest {
                 secureArea = euPidCredential.secureArea,
                 keyInfo = euPidCredential.secureArea.getKeyInfo(euPidCredential.alias),
             ),
-            nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript)).toBase64Url(),
+            nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript).toByteArray()).toBase64Url(),
             audience = audience,
             creationTime = euPidTimeSigned,
         ).compactSerialization
@@ -1739,7 +1740,7 @@ class DeviceResponseTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val otherDocument = arbitraryAudienceOtherDocument(sessionTranscript)
         val response = buildDeviceResponse(
@@ -1865,7 +1866,7 @@ class DeviceResponseTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val encryptionParameters = EncryptionParameters.fromValues(recipientKey.publicKey)
@@ -2015,7 +2016,7 @@ class DeviceResponseTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val otherDocument = arbitraryAudienceOtherDocument(
             sessionTranscript,
@@ -2070,7 +2071,7 @@ class DeviceResponseTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val readerRootKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val readerRootCert = MdocUtil.generateReaderRootCertificate(
@@ -2128,7 +2129,7 @@ class DeviceResponseTest {
             addReaderAuthAll(readerKey)
         }
         val taggedTranscript = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))
-        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript)).toBase64Url()
+        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript).toByteArray()).toBase64Url()
         val sdJwt = SdJwt.fromCompactSerialization(euPidCredential.issuerProvidedData.decodeToString())
         val sdHash = Crypto.digest(sdJwt.digestAlg, sdJwt.compactSerialization.encodeToByteArray()).toBase64Url()
         val kbSigningKey = AsymmetricKey.AnonymousSecureAreaBased(
@@ -2211,7 +2212,7 @@ class DeviceResponseTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val readerRootKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val readerRootCert = MdocUtil.generateReaderRootCertificate(
@@ -2285,7 +2286,7 @@ class DeviceResponseTest {
         val otherSessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(9, 9, 9))
+            add(ByteString(9, 9, 9))
         }
         assertFailsWith<IllegalStateException> {
             response.verify(
@@ -2303,7 +2304,7 @@ class DeviceResponseTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val otherDocument = arbitraryAudienceOtherDocument(
             sessionTranscript,
@@ -2360,7 +2361,7 @@ class DeviceResponseTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val encryptionParameters = EncryptionParameters.fromValues(recipientKey.publicKey)
@@ -2572,7 +2573,7 @@ class DeviceResponseTest {
     @Test
     fun otherDocumentOptionalNbfExpAndMalformedNumericDates() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val encryptionParameters = EncryptionParameters.fromValues(recipientKey.publicKey)
         val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
@@ -2747,7 +2748,7 @@ class DeviceResponseTest {
     @Test
     fun deviceSignedAuthorizedByNamespace() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val credential = createMdlCredentialWithAuthorizations(
             authorizedNamespaces = listOf("com.example.device")
         )
@@ -2788,8 +2789,8 @@ class DeviceResponseTest {
 
         @Suppress("DEPRECATION")
         val legacyDoc = DeviceResponseParser(
-            encodedDeviceResponse,
-            Cbor.encode(sessionTranscript)
+            encodedDeviceResponse.toByteArray(),
+            Cbor.encode(sessionTranscript).toByteArray()
         ).parse().documents.single()
         assertTrue(legacyDoc.deviceSignedAuthenticated)
         assertEquals("foo", legacyDoc.getDeviceEntryString("com.example.device", "device_element_1"))
@@ -2799,7 +2800,7 @@ class DeviceResponseTest {
     @Test
     fun deviceSignedAuthorizedByDataElements() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val credential = createMdlCredentialWithAuthorizations(
             authorizedDataElements = mapOf(
                 "com.example.device" to listOf("device_element_1", "device_element_2")
@@ -2833,8 +2834,8 @@ class DeviceResponseTest {
         )
         @Suppress("DEPRECATION")
         val legacyDoc = DeviceResponseParser(
-            Cbor.encode(deviceResponse.toDataItem()),
-            Cbor.encode(sessionTranscript)
+            Cbor.encode(deviceResponse.toDataItem()).toByteArray(),
+            Cbor.encode(sessionTranscript).toByteArray()
         ).parse().documents.single()
         assertTrue(legacyDoc.deviceSignedAuthenticated)
         assertEquals("foo", legacyDoc.getDeviceEntryString("com.example.device", "device_element_1"))
@@ -2843,7 +2844,7 @@ class DeviceResponseTest {
     @Test
     fun deviceSignedUnauthorizedNoKeyAuthorizations() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceNamespaces = buildDeviceNamespaces {
             addNamespace("com.example.device") {
                 addDataElement("device_element_1", "foo".toDataItem())
@@ -2878,8 +2879,8 @@ class DeviceResponseTest {
         )
         @Suppress("DEPRECATION")
         val legacyDoc = DeviceResponseParser(
-            Cbor.encode(deviceResponse.toDataItem()),
-            Cbor.encode(sessionTranscript)
+            Cbor.encode(deviceResponse.toDataItem()).toByteArray(),
+            Cbor.encode(sessionTranscript).toByteArray()
         ).parse().documents.single()
         assertFalse(legacyDoc.deviceSignedAuthenticated)
         assertTrue(legacyDoc.deviceNamespaces.isEmpty())
@@ -2888,7 +2889,7 @@ class DeviceResponseTest {
     @Test
     fun deviceSignedUnauthorizedNamespace() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val credential = createMdlCredentialWithAuthorizations(
             authorizedNamespaces = listOf("com.example.other")
         )
@@ -2926,8 +2927,8 @@ class DeviceResponseTest {
         )
         @Suppress("DEPRECATION")
         val legacyDoc = DeviceResponseParser(
-            Cbor.encode(deviceResponse.toDataItem()),
-            Cbor.encode(sessionTranscript)
+            Cbor.encode(deviceResponse.toDataItem()).toByteArray(),
+            Cbor.encode(sessionTranscript).toByteArray()
         ).parse().documents.single()
         assertFalse(legacyDoc.deviceSignedAuthenticated)
         assertTrue(legacyDoc.deviceNamespaces.isEmpty())
@@ -2936,7 +2937,7 @@ class DeviceResponseTest {
     @Test
     fun deviceSignedUnauthorizedDataElement() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val credential = createMdlCredentialWithAuthorizations(
             authorizedDataElements = mapOf(
                 "com.example.device" to listOf("device_element_1")
@@ -2976,8 +2977,8 @@ class DeviceResponseTest {
         )
         @Suppress("DEPRECATION")
         val legacyDoc = DeviceResponseParser(
-            Cbor.encode(deviceResponse.toDataItem()),
-            Cbor.encode(sessionTranscript)
+            Cbor.encode(deviceResponse.toDataItem()).toByteArray(),
+            Cbor.encode(sessionTranscript).toByteArray()
         ).parse().documents.single()
         assertFalse(legacyDoc.deviceSignedAuthenticated)
         assertTrue(legacyDoc.deviceNamespaces.isEmpty())
@@ -2986,7 +2987,7 @@ class DeviceResponseTest {
     @Test
     fun msoSignedBeforeDsCertNotBefore() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val credential = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
             document = mdlDocument,
             secureArea = softwareSecureArea,
@@ -3025,7 +3026,7 @@ class DeviceResponseTest {
     @Test
     fun msoSignedAfterDsCertNotAfter() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val credential = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
             document = mdlDocument,
             secureArea = softwareSecureArea,
@@ -3064,7 +3065,7 @@ class DeviceResponseTest {
     @Test
     fun msoValidUntilAfterDsCertNotAfter() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val credential = DrivingLicense.getDocumentType().createMdocCredentialWithSampleData(
             document = mdlDocument,
             secureArea = softwareSecureArea,
@@ -3115,7 +3116,7 @@ class DeviceResponseTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val requestedBaseVct = "urn:example:pid:base:1"
 
@@ -3231,7 +3232,7 @@ class DeviceResponseTest {
             )
         }
         val taggedTranscript = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))
-        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript)).toBase64Url()
+        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript).toByteArray()).toBase64Url()
         val sdJwt = SdJwt.fromCompactSerialization(euPidCredential.issuerProvidedData.decodeToString())
         val sdHash = Crypto.digest(sdJwt.digestAlg, sdJwt.compactSerialization.encodeToByteArray()).toBase64Url()
         val kbSigningKey = AsymmetricKey.AnonymousSecureAreaBased(
@@ -3338,7 +3339,7 @@ class DeviceResponseTest {
     @Test
     fun docRequestIdsRoundTripAndValidation() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val encryptionKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val encryptionParameters = EncryptionParameters.fromValues(encryptionKey.publicKey)
 
@@ -3356,7 +3357,7 @@ class DeviceResponseTest {
         )
         val otherDoc = OtherDocument(
             docFormat = "dc+sd-jwt",
-            data = ByteString(byteArrayOf(4, 5, 6)),
+            data = ByteString(4, 5, 6),
             docRequestIds = listOf(2),
         )
 
@@ -3424,22 +3425,22 @@ class DeviceResponseTest {
             assertFailsWith<IllegalArgumentException> {
                 OtherDocument.fromDataItem(buildCborMap {
                     put("docFormat", "dc+sd-jwt")
-                    put("data", byteArrayOf(1))
+                    put("data", ByteString(1))
                     put("docRequestIds", invalidIds)
                 })
             }
             assertFailsWith<IllegalArgumentException> {
                 EncryptedDocuments.fromDataItem(buildCborMap {
-                    put("enc", byteArrayOf(1))
-                    put("cipherText", byteArrayOf(2))
+                    put("enc", ByteString(1))
+                    put("cipherText", ByteString(2))
                     put("docRequestIds", invalidIds)
                 })
             }
         }
         assertFailsWith<IllegalArgumentException> {
             EncryptedDocuments.fromDataItem(buildCborMap {
-                put("enc", byteArrayOf(1))
-                put("cipherText", byteArrayOf(2))
+                put("enc", ByteString(1))
+                put("cipherText", ByteString(2))
                 put("docRequestID", 0)
             })
         }
@@ -3448,7 +3449,7 @@ class DeviceResponseTest {
     @Test
     fun docRequestIdsDisambiguatesMultipleRequestsAndSupportsSharedPresentation() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
 
         // 1. Two dc+sd-jwt DocRequests for the same VCT signed with distinct per-request readerAuth keys
         val readerRootKey = Crypto.createEcPrivateKey(EcCurve.P256)
@@ -3477,7 +3478,7 @@ class DeviceResponseTest {
         val readerKey0 = createReaderKey("Reader 0")
         val readerKey1 = createReaderKey("Reader 1")
 
-        val mdlAki = ByteString(mdlDsCert.authorityKeyIdentifier!!)
+        val mdlAki = mdlDsCert.authorityKeyIdentifier!!
         val wrongAki = ByteString(ByteArray(mdlAki.size) { 0x55 })
 
         val twoPidRequest = buildDeviceRequest(
@@ -3663,7 +3664,7 @@ class DeviceResponseTest {
     @Test
     fun docRequestIdsCrossCheckedAgainstSignedTransactions() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val txRepo = DocumentTypeRepository().apply {
             addTransactionType(TestTxType)
         }
@@ -3783,7 +3784,7 @@ class DeviceResponseTest {
         val pidTx0 = twoPidTxRequest.docRequests[0].getTransactionData(txRepo).single()
         val pidTx0Claims = pidTx0.generateSdJwtResponseClaims(euPidCredential, null, docRequestId = 0)
         val taggedTranscript = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))
-        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript)).toBase64Url()
+        val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(taggedTranscript).toByteArray()).toBase64Url()
         val sdJwt = SdJwt.fromCompactSerialization(euPidCredential.issuerProvidedData.decodeToString())
         val sdJwtKb0 = sdJwt.present(
             signingKey = AsymmetricKey.AnonymousSecureAreaBased(
@@ -3839,7 +3840,7 @@ class DeviceResponseTest {
     @Test
     fun omittedTransactionDocRequestIdResolutionAndRejection() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val txRepo = DocumentTypeRepository().apply {
             addTransactionType(TestTxType)
         }
@@ -4358,7 +4359,7 @@ class DeviceResponseTest {
     @Test
     fun encryptedDocumentsMultiDocRequestIdsSubsetAndZkValidation() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val encryptionParameters = EncryptionParameters.fromValues(recipientKey.publicKey)
         val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
@@ -4494,7 +4495,7 @@ class DeviceResponseTest {
         val originalSessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(0xaa.toByte(), 0xbb.toByte(), 0xcc.toByte()))
+            add(ByteString(0xaa.toByte(), 0xbb.toByte(), 0xcc.toByte()))
         }
         val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val encryptionParameters = EncryptionParameters.fromValues(recipientKey.publicKey)
@@ -4505,7 +4506,7 @@ class DeviceResponseTest {
         // encSessionTranscript = [null, null, EncryptedDocumentsHandover]
         val expectedOriginalTranscriptHash = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(originalSessionTranscript))))
+            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(originalSessionTranscript)))).toByteArray()
         )
         val expectedEncryptionParametersBytes = Tagged(
             Tagged.ENCODED_CBOR,
@@ -4520,7 +4521,7 @@ class DeviceResponseTest {
         val handover = encSessionTranscript.asArray[2].asArray
         assertEquals(3, handover.size)
         assertEquals("encryptedDocuments", handover[0].asTstr)
-        assertContentEquals(expectedOriginalTranscriptHash, handover[1].asBstr)
+        assertEquals(ByteString(expectedOriginalTranscriptHash), handover[1].asBstr)
         assertEquals(expectedEncryptionParametersBytes, handover[2])
 
         // Verify Clause 12.7.1 HPKE info parameter = SessionTranscriptBytes = #6.24(bstr .cbor encSessionTranscript)
@@ -4551,12 +4552,12 @@ class DeviceResponseTest {
             cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
             receiverPrivateKey = AsymmetricKey.anonymous(recipientKey),
             encapsulatedKey = encryptedDoc.enc.toByteArray(),
-            info = expectedHpkeInfo
+            info = expectedHpkeInfo.toByteArray()
         ).decrypt(
             ciphertext = encryptedDoc.ciphertext.toByteArray(),
             aad = byteArrayOf()
         )
-        val plaintextDocs = EncryptedDocumentsPlaintext.fromDataItem(Cbor.decode(manualPlaintext))
+        val plaintextDocs = EncryptedDocumentsPlaintext.fromDataItem(Cbor.decode(ByteString(manualPlaintext)))
         assertEquals(1, plaintextDocs.documents.size)
         // Inner mdoc deviceAuth must verify against encSessionTranscript (not originalSessionTranscript)
         plaintextDocs.documents.single().verify(
@@ -4578,7 +4579,7 @@ class DeviceResponseTest {
     @Test
     fun issuerAuthX5tHeaderAndVerification() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val response = buildDeviceResponse(sessionTranscript, DeviceResponse.STATUS_OK) {
             addDocument(
                 credential = mdlCredentialSignature,
@@ -4596,7 +4597,7 @@ class DeviceResponseTest {
         val validDoc = response.documents.single()
         val expectedX5t = buildCborArray {
             add(Algorithm.SHA256.coseAlgorithmIdentifier!!)
-            add(Crypto.digest(Algorithm.SHA256, mdlDsCert.encoded.toByteArray()))
+            add(ByteString(Crypto.digest(Algorithm.SHA256, mdlDsCert.encoded.toByteArray())))
         }
         assertEquals(expectedX5t, validDoc.issuerAuth.protectedHeaders[Cose.COSE_LABEL_X5T.toCoseLabel])
         assertFalse(mdlCredentialSignature.validate(now = mdlTimeValidityBegin).hasErrors)
@@ -4605,8 +4606,8 @@ class DeviceResponseTest {
         val dsCertifiedKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(mdlDsCert)), mdlDsKey)
         val msoPayload = validDoc.issuerAuth.payload!!.toByteArray()
         for ((badProtectedX5t, badUnprotectedX5t) in listOf(
-            buildCborArray { add(-16); add(ByteArray(32) { 0x11 }) } to null,
-            buildCborArray { add(-43); add(Crypto.digest(Algorithm.SHA384, mdlDsCert.encoded.toByteArray())) } to null,
+            buildCborArray { add(-16); add(ByteString(ByteArray(32) { 0x11 })) } to null,
+            buildCborArray { add(-43); add(ByteString(Crypto.digest(Algorithm.SHA384, mdlDsCert.encoded.toByteArray()))) } to null,
             expectedX5t to expectedX5t,
         )) {
             val badIssuerAuth = Cose.coseSign1Sign(
@@ -4656,7 +4657,7 @@ class DeviceResponseTest {
                 }
             )
             val validationResult = mdlCredentialSignature.validate(
-                issuerProvidedAuthenticationData = ByteString(badIssuerProvidedData),
+                issuerProvidedAuthenticationData = badIssuerProvidedData,
                 now = mdlTimeValidityBegin
             )
             assertTrue(validationResult.hasErrors)
@@ -4667,7 +4668,7 @@ class DeviceResponseTest {
     @Test
     fun keylessMdocDocumentVerificationAndAntiStripping() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val dsCertifiedKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(mdlDsCert)), mdlDsKey)
 
         val movieDoc = documentStore.createDocument()
@@ -4873,7 +4874,7 @@ class DeviceResponseTest {
     @Test
     fun keylessOtherDocumentSdJwtVerificationAndAntiStripping() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val dsCertifiedKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(mdlDsCert)), mdlDsKey)
 
         val movieDoc = documentStore.createDocument()
@@ -5022,7 +5023,7 @@ class DeviceResponseTest {
         val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
         val validFrom = now - 1.days
         val validUntil = now + 30.days
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(7, 8, 9)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(7, 8, 9)) }
         val eReaderPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val eReaderKey = eReaderPrivateKey.publicKey
         val eReaderAsymmetricKey = AsymmetricKey.anonymous(eReaderPrivateKey)
@@ -5291,7 +5292,7 @@ class DeviceResponseTest {
         val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
         val validFrom = now - 1.days
         val validUntil = now + 30.days
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(4, 5, 6)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(4, 5, 6)) }
 
         val mlDsaAlg = listOf(Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87)
             .firstOrNull { it in Crypto.supportedMlDsaAlgorithms }
@@ -5390,7 +5391,7 @@ class DeviceResponseTest {
                 tagNumber = Tagged.ENCODED_CBOR,
                 taggedItem = Bstr(Cbor.encode(sessionTranscript))
             )
-            val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
+            val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes).toByteArray()).toBase64Url()
             val filteredSdJwt = SdJwt.fromCompactSerialization(pidCred.issuerProvidedData.decodeToString())
                 .filter { path, _ -> path.first().jsonPrimitive.content == "given_name" }
             val kbSigningKey = AsymmetricKey.AnonymousSecureAreaBased(
@@ -5518,7 +5519,7 @@ class DeviceResponseTest {
             put("docType", DrivingLicense.MDL_DOCTYPE)
             putCborMap("valueDigests") {
                 putCborMap(DrivingLicense.MDL_NAMESPACE) {
-                    put(0L, ByteArray(32))
+                    put(0L, ByteString(ByteArray(32)))
                 }
             }
             putCborMap("deviceKeyInfo") {
@@ -5536,7 +5537,7 @@ class DeviceResponseTest {
         }
 
         // 3. MdocDocument.verify() enforces DS DIGITAL_SIGNATURE KeyUsage, mDL DS EKU, issuing_country, and expiry_date_after_validuntil
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(7, 8, 9)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(7, 8, 9)) }
         suspend fun buildSignedMdlDoc(
             dsSigningKey: AsymmetricKey.X509Certified,
             elements: Map<String, DataItem>,
@@ -5563,7 +5564,7 @@ class DeviceResponseTest {
             val taggedMso = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso.toDataItem()))))
             val issuerAuth = Cose.coseSign1Sign(
                 signingKey = dsSigningKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -5590,7 +5591,7 @@ class DeviceResponseTest {
             )
             val deviceSig = Cose.coseSign1Sign(
                 signingKey = AsymmetricKey.anonymous(deviceKey, Algorithm.ES256),
-                message = deviceAuthenticationBytes,
+                message = deviceAuthenticationBytes.toByteArray(),
                 includeMessageInPayload = false,
                 protectedHeaders = mapOf(
                     Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -5774,7 +5775,7 @@ class DeviceResponseTest {
         val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
         val validFrom = now - 1.days
         val validUntil = now + 30.days
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(7, 8, 9)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(7, 8, 9)) }
         val encodedSessionTranscript = Cbor.encode(sessionTranscript)
         val eReaderPrivateKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val eReaderKey = eReaderPrivateKey.publicKey
@@ -5985,7 +5986,7 @@ class DeviceResponseTest {
 
             // 4. Verify via legacy DeviceResponseParser
             @Suppress("DEPRECATION")
-            val legacyDoc = DeviceResponseParser(encodedResponse, encodedSessionTranscript)
+            val legacyDoc = DeviceResponseParser(encodedResponse.toByteArray(), encodedSessionTranscript.toByteArray())
                 .parse().documents.single()
             assertTrue(legacyDoc.issuerSignedAuthenticated)
             assertTrue(legacyDoc.deviceSignedAuthenticated)
@@ -6055,7 +6056,7 @@ class DeviceResponseTest {
                 }
                 assertIs<SignatureVerificationException>(tamperedErr.cause)
                 @Suppress("DEPRECATION")
-                val legacyTampered = DeviceResponseParser(tamperedEncoded, encodedSessionTranscript)
+                val legacyTampered = DeviceResponseParser(tamperedEncoded.toByteArray(), encodedSessionTranscript.toByteArray())
                     .parse().documents.single()
                 assertFalse(legacyTampered.deviceSignedAuthenticated)
             }
@@ -6098,7 +6099,7 @@ class DeviceResponseTest {
             }
             assertIs<SignatureVerificationException>(issuerTamperedErr.cause)
             @Suppress("DEPRECATION")
-            val legacyBadIssuer = DeviceResponseParser(tamperedIssuerEncoded, encodedSessionTranscript)
+            val legacyBadIssuer = DeviceResponseParser(tamperedIssuerEncoded.toByteArray(), encodedSessionTranscript.toByteArray())
                 .parse().documents.single()
             assertFalse(legacyBadIssuer.issuerSignedAuthenticated)
 
@@ -6148,7 +6149,7 @@ class DeviceResponseTest {
         val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
         val validFrom = now - 1.days
         val validUntil = now + 30.days
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(4, 5, 6)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(4, 5, 6)) }
 
         suspend fun createHybridIssuerDs(alg: Algorithm): AsymmetricKey.X509CertifiedExplicit {
             val issuerRoot = AsymmetricKey.ephemeral(alg) as AsymmetricKey.AnonymousExplicit
@@ -6516,7 +6517,7 @@ class DeviceResponseTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val expectedSessionAudience = transcriptAudience(sessionTranscript)
 
@@ -6759,7 +6760,7 @@ class DeviceResponseTest {
             includeSubjectKeyIdentifier()
             setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
             addExtension(OID.X509_EXTENSION_EXTENDED_KEY_USAGE.oid, true, mdlEkuEncoded)
-            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+            addExtension(unknownCriticalOid, true, ByteString(0x05, 0x00))
         }
         val nonCritDsCert = buildX509Cert(
             publicKey = dsKey.publicKey,
@@ -6773,10 +6774,10 @@ class DeviceResponseTest {
             includeSubjectKeyIdentifier()
             setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
             addExtension(OID.X509_EXTENSION_EXTENDED_KEY_USAGE.oid, true, mdlEkuEncoded)
-            addExtension(unknownCriticalOid, false, byteArrayOf(0x05, 0x00))
+            addExtension(unknownCriticalOid, false, ByteString(0x05, 0x00))
         }
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val claimedItems = listOf(
             MdocRequestedClaim(
                 docType = DrivingLicense.MDL_DOCTYPE,
@@ -6864,7 +6865,7 @@ class DeviceResponseTest {
     @Test
     fun delegatingTransactionEnforcedAcrossVerifierAndPresentmentEntryPoints() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val repo = DocumentTypeRepository().apply {
             addTransactionType(TestTxType)
             addTransactionType(DelegatingTestTxType)
@@ -6982,7 +6983,7 @@ class DeviceResponseTest {
             type = DelegatingTestTxType,
             payload = "tx-iso",
             protocol = TransactionProtocol.ISO_18013_5,
-            rawBytes = ByteString(Cbor.encode(DelegatingTestTxType.serializeIso18013Request("tx-iso"))),
+            rawBytes = Cbor.encode(DelegatingTestTxType.serializeIso18013Request("tx-iso")),
         )
         val otherDocError = assertFailsWith<IllegalStateException> {
             otherDocument.verify(
@@ -7094,7 +7095,7 @@ class DeviceResponseTest {
     @Test
     fun deviceResponseVerifyRejectsMdocCritAndInvalidDeviceMac() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(7, 8, 9)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(7, 8, 9)) }
         val deviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val eReaderEcKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderEcKey, Algorithm.ECDH_P256)
@@ -7118,7 +7119,7 @@ class DeviceResponseTest {
         val dsSigningKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(mdlDsCert)), mdlDsKey)
         val validIssuerAuth = Cose.coseSign1Sign(
             signingKey = dsSigningKey,
-            message = taggedMso,
+            message = taggedMso.toByteArray(),
             includeMessageInPayload = true,
             protectedHeaders = mapOf(
                 Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -7145,7 +7146,7 @@ class DeviceResponseTest {
         )
         val validDeviceSig = Cose.coseSign1Sign(
             signingKey = AsymmetricKey.anonymous(deviceKey, Algorithm.ES256),
-            message = deviceAuthenticationBytes,
+            message = deviceAuthenticationBytes.toByteArray(),
             includeMessageInPayload = false,
             protectedHeaders = mapOf(
                 Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -7154,7 +7155,7 @@ class DeviceResponseTest {
         )
         val salt = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript))))
+            Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))).toByteArray()
         )
 
         fun buildMdocResponseItem(
@@ -7195,7 +7196,7 @@ class DeviceResponseTest {
                     val validMac = Cose.coseMac0(
                         algorithm = Algorithm.HMAC_SHA256,
                         key = eMacKey,
-                        message = deviceAuthenticationBytes,
+                        message = deviceAuthenticationBytes.toByteArray(),
                         includeMessageInPayload = false,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7214,7 +7215,7 @@ class DeviceResponseTest {
                     // Negative 1: crit in issuerAuth
                     val issuerAuthCrit = Cose.coseSign1Sign(
                         signingKey = dsSigningKey,
-                        message = taggedMso,
+                        message = taggedMso.toByteArray(),
                         includeMessageInPayload = true,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7235,7 +7236,7 @@ class DeviceResponseTest {
                     // Negative 2: crit in deviceSignature
                     val devSigCrit = Cose.coseSign1Sign(
                         signingKey = AsymmetricKey.anonymous(deviceKey, Algorithm.ES256),
-                        message = deviceAuthenticationBytes,
+                        message = deviceAuthenticationBytes.toByteArray(),
                         includeMessageInPayload = false,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7255,7 +7256,7 @@ class DeviceResponseTest {
                     val macProtCrit = Cose.coseMac0(
                         algorithm = Algorithm.HMAC_SHA256,
                         key = eMacKey,
-                        message = deviceAuthenticationBytes,
+                        message = deviceAuthenticationBytes.toByteArray(),
                         includeMessageInPayload = false,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7279,7 +7280,7 @@ class DeviceResponseTest {
                     val macAttachedPayload = Cose.coseMac0(
                         algorithm = Algorithm.HMAC_SHA256,
                         key = eMacKey,
-                        message = deviceAuthenticationBytes,
+                        message = deviceAuthenticationBytes.toByteArray(),
                         includeMessageInPayload = true,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7290,7 +7291,7 @@ class DeviceResponseTest {
                     val macWrongAlg = Cose.coseMac0(
                         algorithm = Algorithm.HMAC_SHA256,
                         key = eMacKey,
-                        message = deviceAuthenticationBytes,
+                        message = deviceAuthenticationBytes.toByteArray(),
                         includeMessageInPayload = false,
                         protectedHeaders = mapOf(Cose.COSE_LABEL_ALG.toCoseLabel to 4L.toDataItem()),
                         unprotectedHeaders = emptyMap(),
@@ -7298,7 +7299,7 @@ class DeviceResponseTest {
                     val macWithUnprot = Cose.coseMac0(
                         algorithm = Algorithm.HMAC_SHA256,
                         key = eMacKey,
-                        message = deviceAuthenticationBytes,
+                        message = deviceAuthenticationBytes.toByteArray(),
                         includeMessageInPayload = false,
                         protectedHeaders = mapOf(
                             Cose.COSE_LABEL_ALG.toCoseLabel to
@@ -7331,7 +7332,7 @@ class DeviceResponseTest {
             secureArea = euPidCredential.secureArea,
             keyInfo = euPidCredential.secureArea.getKeyInfo(euPidCredential.alias),
         )
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(10, 11, 12)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(10, 11, 12)) }
         val expectedAud = transcriptAudience(sessionTranscript)
 
         // Positive control: clear 'status' in issuer payload is preserved on VerifiedPresentation
@@ -7487,7 +7488,7 @@ class DeviceResponseTest {
     @Test
     fun testV11MandatoryDocRequestIdsAcrossAllEntryPoints() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val encryptionKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val encParams = EncryptionParameters.fromValues(encryptionKey.publicKey)
         val encSessionTranscript = EncryptedDocuments.buildSessionTranscript(
@@ -7855,7 +7856,7 @@ class DeviceResponseTest {
     @Test
     fun testHpkeP384AndP521EncryptedDocumentsRoundTrip() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val claimGivenName = MdocRequestedClaim(
             docType = DrivingLicense.MDL_DOCTYPE,
             namespaceName = DrivingLicense.MDL_NAMESPACE,
@@ -7908,7 +7909,7 @@ class DeviceResponseTest {
     @Test
     fun testClause933DuplicateOverlapEmptyIssuerNameSpacesAndClause937NonZeroStatus() = runTest {
         provisionDocuments()
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val claimGivenName = MdocRequestedClaim(
             docType = DrivingLicense.MDL_DOCTYPE,
             namespaceName = DrivingLicense.MDL_NAMESPACE,
@@ -7919,13 +7920,13 @@ class DeviceResponseTest {
         // 1. Duplicate elementIdentifier in same namespace rejected by IssuerNamespaces and MdocDocument.fromDataItem
         val dupItem0 = buildCborMap {
             put("digestID", 0L)
-            put("random", ByteArray(16))
+            put("random", ByteString(ByteArray(16)))
             put("elementIdentifier", "given_name")
             put("elementValue", "Erika")
         }
         val dupItem1 = buildCborMap {
             put("digestID", 1L)
-            put("random", ByteArray(16))
+            put("random", ByteString(ByteArray(16)))
             put("elementIdentifier", "given_name")
             put("elementValue", "EvilDuplicate")
         }

@@ -213,7 +213,7 @@ class OpenId4VpVerifierTest {
         val encodedIssuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedEncodedMso,
+                message = taggedEncodedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -229,7 +229,7 @@ class OpenId4VpVerifierTest {
                 put("issuerAuth", RawCbor(encodedIssuerAuth))
             }
         )
-        mdlCred.certify(ByteString(issuerProvidedAuth))
+        mdlCred.certify(issuerProvidedAuth)
 
         return VerifierFixture(
             docTypeRepo = docTypeRepo,
@@ -5105,7 +5105,7 @@ class OpenId4VpVerifierTest {
             .setBasicConstraints(ca = true, pathLenConstraint = null)
             .includeSubjectKeyIdentifier()
             .build()
-        val certSkiB64 = caCert.subjectKeyIdentifier!!.toBase64Url()
+        val certSkiB64 = caCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
 
         val optA = TrustedAuthorityOption(
             akiHex = "01020304",
@@ -5276,7 +5276,7 @@ class OpenId4VpVerifierTest {
         val jwtStatusUri = "https://status.example.org/oid4vp-list.jwt"
         val cwtIdUri = "https://status.example.org/oid4vp-idlist.cwt"
         val aggUri = "https://status.example.org/oid4vp-agg"
-        val revokedId = ByteString(byteArrayOf(0x01, 0x02, 0x03))
+        val revokedId = ByteString(0x01, 0x02, 0x03)
 
         val jwtStatusBytes = StatusList.Builder(2).apply {
             addStatus(0, 1)

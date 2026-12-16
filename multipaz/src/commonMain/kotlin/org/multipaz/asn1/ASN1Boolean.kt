@@ -1,5 +1,6 @@
 package org.multipaz.asn1
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 
 class ASN1Boolean internal constructor(
@@ -54,7 +55,7 @@ class ASN1Boolean internal constructor(
          * @throws IllegalArgumentException if [content] is not exactly one octet.
          */
         @Throws(IllegalArgumentException::class)
-        fun parse(content: ByteArray): ASN1Boolean {
+        fun parse(content: ByteString): ASN1Boolean {
             require(content.size == 1) { "Content size is ${content.size}, expected 1" }
             return ASN1Boolean(content[0] != 0x00.toByte(), content[0])
         }

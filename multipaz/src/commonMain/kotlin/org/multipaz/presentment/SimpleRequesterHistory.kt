@@ -52,7 +52,7 @@ class SimpleRequesterHistory(
         ensureInitialized()
         return lock.withLock {
             storageTable.get(key = key, partitionId = partitionId)?.let { encoded ->
-                RequesterHistoryEntry.fromCbor(encoded.toByteArray())
+                RequesterHistoryEntry.fromCbor(encoded)
             }
         }
     }
@@ -66,7 +66,7 @@ class SimpleRequesterHistory(
         val now = clock.now()
         lock.withLock {
             val existing = storageTable.get(key = key, partitionId = partitionId)?.let { encoded ->
-                RequesterHistoryEntry.fromCbor(encoded.toByteArray())
+                RequesterHistoryEntry.fromCbor(encoded)
             }
             if (existing == null) {
                 val entry = RequesterHistoryEntry(
@@ -76,7 +76,7 @@ class SimpleRequesterHistory(
                 )
                 storageTable.insert(
                     key = key,
-                    data = ByteString(entry.toCbor()),
+                    data = entry.toCbor(),
                     partitionId = partitionId,
                 )
             } else {
@@ -86,7 +86,7 @@ class SimpleRequesterHistory(
                 )
                 storageTable.update(
                     key = key,
-                    data = ByteString(updated.toCbor()),
+                    data = updated.toCbor(),
                     partitionId = partitionId,
                 )
             }

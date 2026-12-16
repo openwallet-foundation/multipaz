@@ -27,8 +27,9 @@ data class DeviceAssertion(
      */
     val platformAssertion: ByteString,
 ) {
+    /** The decoded [Assertion] from [assertionData]. */
     val assertion: Assertion
-        get() = Assertion.fromCbor(assertionData.toByteArray())
+        get() = Assertion.fromCbor(assertionData)
 
     companion object
 }

@@ -285,16 +285,16 @@ class DocumentUtilTest {
         val major: Int = 0,
         val minor: Int = 0
     ) {
-        fun serialize(): ByteString = ByteString(Cbor.encode(buildCborMap {
+        fun serialize(): ByteString = Cbor.encode(buildCborMap {
             put("from", validFrom.toDataItemDateTimeString())
             put("until", validUntil.toDataItemDateTimeString())
             put("major", major)
             put("minor", minor)
-        }))
+        })
 
         companion object {
             fun parse(data: ByteString): TestIssuerData {
-                val map = Cbor.decode(data.toByteArray())
+                val map = Cbor.decode(data)
                 return TestIssuerData(
                     validFrom = map["from"].asDateTimeString,
                     validUntil = map["until"].asDateTimeString,

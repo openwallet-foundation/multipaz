@@ -87,7 +87,7 @@ class Tags(
             String::class -> item.asTstr as T
             Int::class -> item.asNumber.toInt() as T
             Long::class -> item.asNumber as T
-            ByteString::class -> ByteString(item.asBstr) as T
+            ByteString::class -> item.asBstr as T
             Boolean::class -> item.asBoolean as T
             else -> throw IllegalArgumentException("Unsupported type: ${T::class.simpleName}")
         }
@@ -111,7 +111,7 @@ class Tags(
             String::class -> array.map { it.asTstr as T }
             Int::class -> array.map { it.asNumber.toInt() as T }
             Long::class -> array.map { it.asNumber as T }
-            ByteString::class -> array.map { ByteString(it.asBstr) as T }
+            ByteString::class -> array.map { it.asBstr as T }
             Boolean::class -> array.map { it.asBoolean as T }
             else -> throw IllegalArgumentException("Unsupported List element type: ${T::class.simpleName}")
         }
@@ -155,7 +155,7 @@ class Tags(
      * @param key the name of the key to get.
      * @returns the value or `null` if not found.
      */
-    fun getByteString(key: String): ByteString? = getRawDataItem(key)?.asBstr?.let { ByteString(it) }
+    fun getByteString(key: String): ByteString? = getRawDataItem(key)?.asBstr
 
     /**
      * Convenience function to get a list of strings.
@@ -230,7 +230,7 @@ class Tags(
                 is String -> value.toDataItem()
                 is Int -> value.toDataItem()
                 is Long -> value.toDataItem()
-                is ByteString -> value.toByteArray().toDataItem()
+                is ByteString -> value.toDataItem()
                 is Boolean -> value.toDataItem()
                 else -> throw IllegalArgumentException("Unsupported type: ${value::class.simpleName}")
             }
@@ -251,7 +251,7 @@ class Tags(
                     is String -> item.toDataItem()
                     is Int -> item.toDataItem()
                     is Long -> item.toDataItem()
-                    is ByteString -> item.toByteArray().toDataItem()
+                    is ByteString -> item.toDataItem()
                     is Boolean -> item.toDataItem()
                     else -> throw IllegalArgumentException("Unsupported List element type: ${item::class.simpleName}")
                 }

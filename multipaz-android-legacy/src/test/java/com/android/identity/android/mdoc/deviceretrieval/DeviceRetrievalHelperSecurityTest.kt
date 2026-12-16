@@ -11,6 +11,7 @@ import com.android.identity.android.mdoc.transport.GattServer
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodNfc
 import com.android.identity.mdoc.engagement.EngagementGenerator
+import kotlinx.io.bytestring.ByteString
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -139,29 +140,29 @@ class DeviceRetrievalHelperSecurityTest {
 
     private fun createSessionTranscript(
         deviceEngagement: ByteArray,
-        encodedEReaderKey: ByteArray,
+        encodedEReaderKey: ByteString,
         handover: ByteArray,
     ): ByteArray = Cbor.encode(
         CborArray.builder()
-            .addTaggedEncodedCbor(deviceEngagement)
+            .addTaggedEncodedCbor(ByteString(deviceEngagement))
             .addTaggedEncodedCbor(encodedEReaderKey)
-            .add(RawCbor(handover))
+            .add(RawCbor(ByteString(handover)))
             .end()
             .build()
-    )
+    ).toByteArray()
 
     private fun buildSessionEstablishmentWithKey(
-        encodedCoseKey: ByteArray,
-        dataPayload: ByteArray = byteArrayOf(0x01, 0x02, 0x03),
+        encodedCoseKey: ByteString,
+        dataPayload: ByteString = ByteString(0x01, 0x02, 0x03),
     ): ByteArray = Cbor.encode(
         buildCborMap {
             putTaggedEncodedCbor("eReaderKey", encodedCoseKey)
             put("data", dataPayload)
         }
-    )
+    ).toByteArray()
 
     private fun decodeStatus(encodedSessionData: ByteArray): Long {
-        val map = Cbor.decode(encodedSessionData)
+        val map = Cbor.decode(ByteString(encodedSessionData))
         assertFalse(map.hasKey("data"))
         return map["status"].asNumber
     }
@@ -177,7 +178,7 @@ class DeviceRetrievalHelperSecurityTest {
         val listener = RecordingListener()
         val eDeviceKey = Crypto.createEcPrivateKey(eDeviceCurve)
         val deviceEngagement = createDeviceEngagement(eDeviceKey.publicKey)
-        val handover = Cbor.encode(Simple.NULL)
+        val handover = Cbor.encode(Simple.NULL).toByteArray()
 
         val helper = DeviceRetrievalHelper.Builder(
             context,
@@ -209,7 +210,7 @@ class DeviceRetrievalHelperSecurityTest {
         val listener = RecordingListener()
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val deviceEngagement = createDeviceEngagement(eDeviceKey.publicKey)
-        val handover = Cbor.encode(Simple.NULL)
+        val handover = Cbor.encode(Simple.NULL).toByteArray()
 
         val helper = DeviceRetrievalHelper.Builder(
             context,
@@ -295,7 +296,7 @@ class DeviceRetrievalHelperSecurityTest {
         val listener = RecordingListener()
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val deviceEngagement = createDeviceEngagement(eDeviceKey.publicKey)
-        val handover = Cbor.encode(Simple.NULL)
+        val handover = Cbor.encode(Simple.NULL).toByteArray()
 
         var peerConnectedCount = 0
         gattServer.listener = object : GattServer.Listener {
@@ -392,32 +393,32 @@ class DeviceRetrievalHelperSecurityTest {
         )
 
         // 3. Non-map CBOR items -> status 11
-        assertRejectedWithStatus(Cbor.encode(Uint(0u)), Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING)
-        assertRejectedWithStatus(Cbor.encode(CborArray.builder().end().build()), Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING)
-        assertRejectedWithStatus(Cbor.encode(Bstr(byteArrayOf(1, 2))), Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING)
-        assertRejectedWithStatus(Cbor.encode(Simple.NULL), Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING)
+        assertRejectedWithStatus(Cbor.encode(Uint(0u)).toByteArray(), Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING)
+        assertRejectedWithStatus(Cbor.encode(CborArray.builder().end().build()).toByteArray(), Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING)
+        assertRejectedWithStatus(Cbor.encode(Bstr(ByteString(1, 2))).toByteArray(), Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING)
+        assertRejectedWithStatus(Cbor.encode(Simple.NULL).toByteArray(), Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING)
 
         // 4. Missing, non-tagged, wrong-tagged, and tagged-non-bstr eReaderKey -> status 11
         assertRejectedWithStatus(
-            Cbor.encode(buildCborMap { put("data", byteArrayOf(1)) }),
+            Cbor.encode(buildCborMap { put("data", ByteString(1)) }).toByteArray(),
             Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING,
         )
         assertRejectedWithStatus(
-            Cbor.encode(buildCborMap { put("eReaderKey", byteArrayOf(1)) }),
+            Cbor.encode(buildCborMap { put("eReaderKey", ByteString(1)) }).toByteArray(),
             Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING,
         )
         assertRejectedWithStatus(
-            Cbor.encode(buildCborMap { put("eReaderKey", Tagged(25, Bstr(byteArrayOf(1)))) }),
+            Cbor.encode(buildCborMap { put("eReaderKey", Tagged(25, Bstr(ByteString(1)))) }).toByteArray(),
             Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING,
         )
         assertRejectedWithStatus(
-            Cbor.encode(buildCborMap { put("eReaderKey", Tagged(Tagged.ENCODED_CBOR, Tstr("bad"))) }),
+            Cbor.encode(buildCborMap { put("eReaderKey", Tagged(Tagged.ENCODED_CBOR, Tstr("bad"))) }).toByteArray(),
             Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING,
         )
 
         // 5. eReaderKey bstr with invalid CBOR, non-map, missing kty/crv/x/y, unknown crv, off-curve point -> status 11
         assertRejectedWithStatus(
-            buildSessionEstablishmentWithKey(byteArrayOf(0xFF.toByte())),
+            buildSessionEstablishmentWithKey(ByteString(0xFF.toByte())),
             Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING,
         )
         assertRejectedWithStatus(
@@ -435,8 +436,8 @@ class DeviceRetrievalHelperSecurityTest {
                         mapOf(
                             Cose.COSE_KEY_KTY.toCoseLabel to Uint(Cose.COSE_KEY_TYPE_EC2.toULong()),
                             Cose.COSE_KEY_PARAM_CRV.toCoseLabel to Uint(999u),
-                            Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteArray(32)),
-                            Cose.COSE_KEY_PARAM_Y.toCoseLabel to Bstr(ByteArray(32)),
+                            Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteString(ByteArray(32))),
+                            Cose.COSE_KEY_PARAM_Y.toCoseLabel to Bstr(ByteString(ByteArray(32))),
                         )
                     ).toDataItem()
                 )
@@ -444,7 +445,7 @@ class DeviceRetrievalHelperSecurityTest {
             Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING,
         )
         // Off-curve P-256 point (x=1, y=1)
-        val one = ByteArray(32).apply { this[31] = 1 }
+        val one = ByteString(ByteArray(32).apply { this[31] = 1 })
         assertRejectedWithStatus(
             buildSessionEstablishmentWithKey(
                 Cbor.encode(
@@ -490,7 +491,7 @@ class DeviceRetrievalHelperSecurityTest {
 
         // First message: valid matching P-256 eReaderKey + corrupted GCM ciphertext -> status 10
         assertRejectedWithStatus(
-            buildSessionEstablishmentWithKey(encodedReaderKey, ByteArray(32) { 0x5A }),
+            buildSessionEstablishmentWithKey(encodedReaderKey, ByteString(ByteArray(32) { 0x5A })),
             Constants.SESSION_DATA_STATUS_ERROR_SESSION_ENCRYPTION,
         )
 
@@ -501,7 +502,7 @@ class DeviceRetrievalHelperSecurityTest {
                     putTaggedEncodedCbor("eReaderKey", encodedReaderKey)
                     put("data", 42)
                 }
-            ),
+            ).toByteArray(),
             Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING,
         )
         assertRejectedWithStatus(
@@ -510,7 +511,7 @@ class DeviceRetrievalHelperSecurityTest {
                     putTaggedEncodedCbor("eReaderKey", encodedReaderKey)
                     put("status", "not-an-int")
                 }
-            ),
+            ).toByteArray(),
             Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING,
         )
 
@@ -518,7 +519,7 @@ class DeviceRetrievalHelperSecurityTest {
         val context = RuntimeEnvironment.getApplication()
         for ((secondMessage, expectedStatus) in listOf(
             byteArrayOf(0xFF.toByte()) to Constants.SESSION_DATA_STATUS_ERROR_CBOR_DECODING,
-            Cbor.encode(buildCborMap { put("data", ByteArray(24) { 0x11 }) }) to
+            Cbor.encode(buildCborMap { put("data", ByteString(ByteArray(24) { 0x11 })) }).toByteArray() to
                 Constants.SESSION_DATA_STATUS_ERROR_SESSION_ENCRYPTION,
         )) {
             val uncaught = mutableListOf<Throwable>()
@@ -526,7 +527,7 @@ class DeviceRetrievalHelperSecurityTest {
             val listener = RecordingListener()
             val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
             val deviceEngagement = createDeviceEngagement(eDeviceKey.publicKey)
-            val handover = Cbor.encode(Simple.NULL)
+            val handover = Cbor.encode(Simple.NULL).toByteArray()
             DeviceRetrievalHelper.Builder(
                 context,
                 listener,
@@ -577,7 +578,7 @@ class DeviceRetrievalHelperSecurityTest {
             .useForwardEngagement(
                 transport,
                 createDeviceEngagement(eDeviceKey.publicKey),
-                Cbor.encode(Simple.NULL),
+                Cbor.encode(Simple.NULL).toByteArray(),
             )
             .build()
 
@@ -606,7 +607,7 @@ class DeviceRetrievalHelperSecurityTest {
         // 1. Valid reverse engagement + malformed first messages -> status 11, close, onError
         for (badFirstMsg in listOf(
             byteArrayOf(0xFF.toByte()),
-            Cbor.encode(Uint(5u)),
+            Cbor.encode(Uint(5u)).toByteArray(),
         )) {
             val uncaught = mutableListOf<Throwable>()
             val transport = RecordingDataTransport(context)
@@ -673,7 +674,7 @@ class DeviceRetrievalHelperSecurityTest {
                 .useForwardEngagement(
                     transport,
                     createDeviceEngagement(eDeviceKey.publicKey),
-                    Cbor.encode(Simple.NULL),
+                    Cbor.encode(Simple.NULL).toByteArray(),
                 )
                 .build()
 
@@ -702,7 +703,7 @@ class DeviceRetrievalHelperSecurityTest {
                 .useForwardEngagement(
                     transport,
                     createDeviceEngagement(eDeviceKey.publicKey),
-                    Cbor.encode(Simple.NULL),
+                    Cbor.encode(Simple.NULL).toByteArray(),
                 )
                 .build()
 

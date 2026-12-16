@@ -188,7 +188,7 @@ class Document internal constructor(
      */
     val mpzPassSignerCertChain: X509CertChain?
         get() = data.mpzPassSignerCertChain?.let {
-            X509CertChain.fromDataItem(Cbor.decode(it.toByteArray()))
+            X509CertChain.fromDataItem(Cbor.decode(it))
         }
 
     /**
@@ -344,7 +344,7 @@ class Document internal constructor(
      */
     val tags: Tags by lazy {
         Tags(
-            data = data.tagsData?.let { Cbor.decode(it.toByteArray()) },
+            data = data.tagsData?.let { Cbor.decode(it) },
             editLock = editLock,
             saveFn = { newData ->
                 val data = DocumentData(
@@ -364,7 +364,7 @@ class Document internal constructor(
                     tagsData = if (newData.asMap.isEmpty()) {
                         null
                     } else {
-                        ByteString(Cbor.encode(newData))
+                        Cbor.encode(newData)
                     },
                     openID4VCIClaimDescriptions = data.openID4VCIClaimDescriptions,
                     portraitEquivalenceData = data.portraitEquivalenceData,
@@ -372,7 +372,7 @@ class Document internal constructor(
                 )
                 // Emit events only if something actually changed.
                 if (data != this.data) {
-                    val blob = ByteString(data.toCbor())
+                    val blob = data.toCbor()
                     this.data = data
                     store.getDocumentTable().update(identifier, blob)
                     return@Tags {
@@ -634,7 +634,7 @@ class Document internal constructor(
                 openID4VCIClaimDescriptions = openID4VCIClaimDescriptions,
                 portraitEquivalenceData = data.portraitEquivalenceData,
                 mpzPassSignerCertChain = data.mpzPassSignerCertChain?.let {
-                    X509CertChain.fromDataItem(Cbor.decode(it.toByteArray()))
+                    X509CertChain.fromDataItem(Cbor.decode(it))
                 },
             )
             editAction.invoke(editor)
@@ -659,16 +659,16 @@ class Document internal constructor(
                 mpzPassMetadata = editor.mpzPassMetadata,
                 readerIdentifiers = editor.readerIdentifiers.ifEmpty { null },
                 metadata = editor.metadata?.serialize(),
-                tagsData = newTagsData?.let { ByteString(Cbor.encode(it)) },
+                tagsData = newTagsData?.let { Cbor.encode(it) },
                 openID4VCIClaimDescriptions = editor.openID4VCIClaimDescriptions.ifEmpty { null }?.encodeToCbor(),
                 portraitEquivalenceData = editor.portraitEquivalenceData,
                 mpzPassSignerCertChain = editor.mpzPassSignerCertChain?.let {
-                    ByteString(Cbor.encode(it.toDataItem()))
+                    Cbor.encode(it.toDataItem())
                 },
             )
             // Emit events only if something actually changed.
             if (data != this.data) {
-                val blob = ByteString(data.toCbor())
+                val blob = data.toCbor()
                 metadata = editor.metadata
                 this.data = data
                 this@Document.tags._tags = editor.tags.tags
@@ -801,7 +801,7 @@ class Document internal constructor(
                                 // This corresponds to default DocumentMetadata serialization in schema
                                 // version 0. Apps might have used their own serialization, in that case
                                 // we will be out of luck here.
-                                val existing = SchemaV0DocumentData.fromCbor(data.toByteArray())
+                                val existing = SchemaV0DocumentData.fromCbor(data)
                                 DocumentData(
                                     provisioned = existing.provisioned,
                                     created = now,
@@ -822,7 +822,7 @@ class Document internal constructor(
                             }
                         }
                         try {
-                            table.update(documentId, ByteString(newData.toCbor()))
+                            table.update(documentId, newData.toCbor())
                         } catch (err: Exception) {
                             if (err is CancellationException) throw err
                             Logger.e(TAG, "Error writing document '$documentId'", err)

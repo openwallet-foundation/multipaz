@@ -32,6 +32,7 @@ import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import org.multipaz.webtoken.WebTokenClaim
@@ -150,9 +151,9 @@ class HybridSignatureTests {
                     CoseNumberLabel(Cose.COSE_KEY_KTY) to Cose.COSE_KEY_TYPE_AKP.toDataItem(),
                     CoseNumberLabel(Cose.COSE_KEY_ALG) to coseAlg.toDataItem(),
                     CoseNumberLabel(Cose.COSE_KEY_PARAM_PUB_KEY) to
-                        vec.pubHex.fromHex().toDataItem(),
+                        vec.pubHex.fromHexByteString().toDataItem(),
                     CoseNumberLabel(Cose.COSE_KEY_PARAM_PRIV_KEY) to
-                        vec.privHex.fromHex().toDataItem(),
+                        vec.privHex.fromHexByteString().toDataItem(),
                 )
             )
             val privKey = PrivateKey.fromCoseKey(coseKey)
@@ -164,7 +165,7 @@ class HybridSignatureTests {
                 val sign1 = CoseSign1(
                     protectedHeaders = mapOf(
                         CoseNumberLabel(Cose.COSE_LABEL_ALG) to coseAlg.toDataItem(),
-                        CoseNumberLabel(Cose.COSE_LABEL_KID) to vec.kidHex.fromHex().toDataItem(),
+                        CoseNumberLabel(Cose.COSE_LABEL_KID) to vec.kidHex.fromHexByteString().toDataItem(),
                     ),
                     unprotectedHeaders = emptyMap(),
                     signature = ByteString(vec.signatureHex.fromHex()),
@@ -314,13 +315,13 @@ class HybridSignatureTests {
         }
         Crypto.createHybridPrivateKey(Algorithm.ML_DSA_65_ES384).use { privKey ->
             val spec = HybridSigning.specFor(Algorithm.ML_DSA_65_ES384)
-            val bitStringPayload = byteArrayOf(0x00) + privKey.publicKey.encoded.toByteArray()
+            val bitStringPayload = ByteString(byteArrayOf(0x00) + privKey.publicKey.encoded.toByteArray())
             val v1Der = ASN1.encode(
                 ASN1Sequence(
                     listOf(
                         ASN1Integer(1L),
                         ASN1Sequence(listOf(ASN1ObjectIdentifier(spec.oid))),
-                        ASN1OctetString(privKey.encoded.toByteArray()),
+                        ASN1OctetString(privKey.encoded),
                         ASN1TaggedObject(
                             ASN1TagClass.CONTEXT_SPECIFIC,
                             ASN1Encoding.PRIMITIVE,
@@ -332,7 +333,7 @@ class HybridSignatureTests {
             )
             val v1Pem = buildString {
                 append("-----BEGIN PRIVATE KEY-----\n")
-                append(Base64.Mime.encode(v1Der))
+                append(Base64.Mime.encode(v1Der.toByteArray()))
                 append("\n-----END PRIVATE KEY-----\n")
             }
 
@@ -365,7 +366,7 @@ class HybridSignatureTests {
                     listOf(
                         ASN1Integer(2L),
                         ASN1Sequence(listOf(ASN1ObjectIdentifier(spec.oid))),
-                        ASN1OctetString(privKey.encoded.toByteArray()),
+                        ASN1OctetString(privKey.encoded),
                         ASN1TaggedObject(
                             ASN1TagClass.CONTEXT_SPECIFIC,
                             ASN1Encoding.PRIMITIVE,
@@ -377,7 +378,7 @@ class HybridSignatureTests {
             )
             val v2Pem = buildString {
                 append("-----BEGIN PRIVATE KEY-----\n")
-                append(Base64.Mime.encode(v2Der))
+                append(Base64.Mime.encode(v2Der.toByteArray()))
                 append("\n-----END PRIVATE KEY-----\n")
             }
             assertFailsWith<IllegalArgumentException> {

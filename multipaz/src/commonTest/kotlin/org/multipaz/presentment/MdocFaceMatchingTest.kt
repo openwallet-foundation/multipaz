@@ -117,7 +117,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = mapOf(
@@ -145,7 +145,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.ONLY_IF_REQUESTED }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
                 docType = DrivingLicense.MDL_DOCTYPE,
@@ -191,7 +191,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedNamespaces = listOf(ISO_23220_5_CHV_1_NAMESPACE),
@@ -218,7 +218,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.ONLY_IF_REQUESTED }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
                 docType = DrivingLicense.MDL_DOCTYPE,
@@ -264,7 +264,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = emptyMap()
@@ -289,7 +289,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.ONLY_IF_REQUESTED }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
                 docType = DrivingLicense.MDL_DOCTYPE,
@@ -331,7 +331,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = mapOf(
@@ -358,7 +358,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.NEVER }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
                 docType = DrivingLicense.MDL_DOCTYPE,
@@ -398,7 +398,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = mapOf(
@@ -425,7 +425,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.ALWAYS }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
                 docType = DrivingLicense.MDL_DOCTYPE,
@@ -466,7 +466,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = mapOf(
@@ -491,7 +491,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.ONLY_IF_REQUESTED }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
                 docType = DrivingLicense.MDL_DOCTYPE,
@@ -529,7 +529,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = mapOf(
@@ -549,7 +549,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.NEVER }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceRequest = buildDeviceRequest(
             sessionTranscript = sessionTranscript,
             version = "1.1",
@@ -580,7 +580,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = mapOf(
@@ -607,7 +607,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.ONLY_IF_REQUESTED }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val docRequestInfo = DocRequestInfo(
             alternativeDataElements = listOf(
                 AlternativeDataElementSet(
@@ -677,7 +677,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = mapOf(
@@ -704,7 +704,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.NEVER }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val docRequestInfo = DocRequestInfo(
             alternativeDataElements = listOf(
                 AlternativeDataElementSet(
@@ -773,7 +773,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             )
         )
@@ -797,7 +797,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.ONLY_IF_REQUESTED }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val docRequestInfo = DocRequestInfo(
             alternativeDataElements = listOf(
                 AlternativeDataElementSet(
@@ -862,7 +862,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = mapOf(
@@ -889,7 +889,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.ONLY_IF_REQUESTED }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val docRequestInfo = DocRequestInfo(
             alternativeDataElements = listOf(
                 AlternativeDataElementSet(
@@ -953,7 +953,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = mapOf(
@@ -980,7 +980,7 @@ class MdocFaceMatchingTest {
             getFaceMatchingModeFn = { _, _ -> FaceMatchingMode.ALWAYS }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
                 docType = DrivingLicense.MDL_DOCTYPE,
@@ -1023,7 +1023,7 @@ class MdocFaceMatchingTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = mapOf(
@@ -1048,7 +1048,7 @@ class MdocFaceMatchingTest {
             }
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
                 docType = DrivingLicense.MDL_DOCTYPE,

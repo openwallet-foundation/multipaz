@@ -212,12 +212,12 @@ class VerifierSecurityHardeningTest {
     private fun testSessionTranscript(): DataItem = buildCborArray {
         add(Simple.NULL)
         add(Simple.NULL)
-        add(byteArrayOf(1, 2, 3, 4))
+        add(ByteString(1, 2, 3, 4))
     }
 
     private suspend fun transcriptDigestB64(sessionTranscript: DataItem): String {
         val tagged = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))
-        return Crypto.digest(Algorithm.SHA256, Cbor.encode(tagged)).toBase64Url()
+        return Crypto.digest(Algorithm.SHA256, Cbor.encode(tagged).toByteArray()).toBase64Url()
     }
 
     private fun mdlClaim(element: String): MdocRequestedClaim = MdocRequestedClaim(
@@ -899,7 +899,7 @@ class VerifierSecurityHardeningTest {
         val rsaPrivCoseHex = Cbor.encode(
             buildCborMap {
                 put(Cose.COSE_KEY_KTY, Cose.COSE_KEY_TYPE_RSA)
-                put(Cose.COSE_KEY_PARAM_D_RSA, byteArrayOf(1, 2, 3))
+                put(Cose.COSE_KEY_PARAM_D_RSA, ByteString(1, 2, 3))
             }
         ).toHex()
         assertTrue(containsPrivateKeyMaterial(rsaPrivCoseHex))
@@ -907,7 +907,7 @@ class VerifierSecurityHardeningTest {
         val akpPrivCoseHex = Cbor.encode(
             buildCborMap {
                 put(Cose.COSE_KEY_KTY, Cose.COSE_KEY_TYPE_AKP)
-                put(Cose.COSE_KEY_PARAM_PRIV_KEY, byteArrayOf(1, 2, 3))
+                put(Cose.COSE_KEY_PARAM_PRIV_KEY, ByteString(1, 2, 3))
             }
         ).toHex()
         assertTrue(containsPrivateKeyMaterial(akpPrivCoseHex))
@@ -915,7 +915,7 @@ class VerifierSecurityHardeningTest {
         val symPrivCoseHex = Cbor.encode(
             buildCborMap {
                 put(Cose.COSE_KEY_KTY, 4L)
-                put(-1L, byteArrayOf(1, 2, 3))
+                put(-1L, ByteString(1, 2, 3))
             }
         ).toHex()
         assertTrue(containsPrivateKeyMaterial(symPrivCoseHex))
@@ -1600,7 +1600,7 @@ class VerifierSecurityHardeningTest {
         assertEquals("failed", encKeylessSdJwtEval.verificationStatus)
 
         // 2. issuerIdentifiers bypass (#0 unrestricted, #1 requires IssuerB AKI).
-        val otherIssuerAki = listOf(ByteString(byteArrayOf(9, 9, 9, 9, 9, 9, 9, 9)))
+        val otherIssuerAki = listOf(ByteString(9, 9, 9, 9, 9, 9, 9, 9))
         fun mdocIssuerReq(enc: EncryptionParameters? = null) = buildDeviceRequest(
             sessionTranscript = st,
             deviceRequestInfo = deviceRequestInfoForIds(0, 1),

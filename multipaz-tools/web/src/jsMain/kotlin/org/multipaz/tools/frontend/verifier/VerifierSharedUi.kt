@@ -788,7 +788,7 @@ internal fun ChildrenBuilder.renderIssuerIdentifiersSection(
                                 val skiBytes = chain.certificates.firstOrNull()?.subjectKeyIdentifier
                                     ?.takeIf { it.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES }
                                     ?: throw IllegalArgumentException("Certificate has no valid SubjectKeyIdentifier")
-                                addWireAki(skiBytes.toHex().lowercase(), skiBytes.toBase64Url(), clearCert = true)
+                                addWireAki(skiBytes.toHex().lowercase(), skiBytes.toByteArray().toBase64Url(), clearCert = true)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Error) {
@@ -843,7 +843,7 @@ internal fun ChildrenBuilder.renderIssuerIdentifiersSection(
                                                 val skiBytes = chain.certificates.firstOrNull()?.subjectKeyIdentifier
                                                     ?.takeIf { it.size in 1..MAX_ISSUER_IDENTIFIER_AKI_BYTES }
                                                     ?: throw IllegalArgumentException("Certificate has no valid SubjectKeyIdentifier")
-                                                addWireAki(skiBytes.toHex().lowercase(), skiBytes.toBase64Url())
+                                                addWireAki(skiBytes.toHex().lowercase(), skiBytes.toByteArray().toBase64Url())
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (e: Error) {

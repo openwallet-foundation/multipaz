@@ -109,7 +109,7 @@ class TrustManager(
             val loadedEntries = mutableListOf<LocalTrustEntry>()
 
             for ((key, encodedData) in storageTable.enumerateWithData(partitionId = partitionId)) {
-                val localEntry = LocalTrustEntry.fromDataItem(Cbor.decode(encodedData.toByteArray()))
+                val localEntry = LocalTrustEntry.fromDataItem(Cbor.decode(encodedData))
                 when (localEntry.entry) {
                     is TrustEntryX509Cert -> {
                         val effectiveMetadata = if (localEntry.entry.metadata.identifier == null) {
@@ -234,7 +234,7 @@ class TrustManager(
         )
         storageTable.update(
             key = key,
-            data = ByteString(Cbor.encode(localEntry.toDataItem())),
+            data = Cbor.encode(localEntry.toDataItem()),
             partitionId = partitionId,
         )
 
@@ -278,7 +278,7 @@ class TrustManager(
         )
         storageTable.update(
             key = key,
-            data = ByteString(Cbor.encode(localEntry.toDataItem())),
+            data = Cbor.encode(localEntry.toDataItem()),
             partitionId = partitionId,
         )
 
@@ -322,7 +322,7 @@ class TrustManager(
         )
         storageTable.update(
             key = key,
-            data = ByteString(Cbor.encode(localEntry.toDataItem())),
+            data = Cbor.encode(localEntry.toDataItem()),
             partitionId = partitionId,
         )
 
@@ -437,7 +437,7 @@ class TrustManager(
 
         storageTable.update(
             key = localEntry.id,
-            data = ByteString(Cbor.encode(newLocalEntry.toDataItem())),
+            data = Cbor.encode(newLocalEntry.toDataItem()),
             partitionId = partitionId,
         )
 
@@ -493,7 +493,7 @@ class TrustManager(
 
         storageTable.update(
             key = localEntry.id,
-            data = ByteString(Cbor.encode(newLocalEntry.toDataItem())),
+            data = Cbor.encode(newLocalEntry.toDataItem()),
             partitionId = partitionId,
         )
 
@@ -543,7 +543,7 @@ class TrustManager(
 
         storageTable.update(
             key = localEntry.id,
-            data = ByteString(Cbor.encode(newLocalEntry.toDataItem())),
+            data = Cbor.encode(newLocalEntry.toDataItem()),
             partitionId = partitionId,
         )
 

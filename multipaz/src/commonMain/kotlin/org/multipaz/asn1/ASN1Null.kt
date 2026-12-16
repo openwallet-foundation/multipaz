@@ -1,5 +1,6 @@
 package org.multipaz.asn1
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 
 class ASN1Null(): ASN1PrimitiveValue(tag = TAG_NUMBER) {
@@ -19,7 +20,13 @@ class ASN1Null(): ASN1PrimitiveValue(tag = TAG_NUMBER) {
     companion object {
         const val TAG_NUMBER = 0x05
 
-        fun parse(content: ByteArray): ASN1Null {
+        /**
+         * Parses an [ASN1Null] from its DER content octets.
+         *
+         * @param content the DER content octets, which must be empty.
+         * @return an [ASN1Null] instance.
+         */
+        fun parse(content: ByteString): ASN1Null {
             require(content.size == 0) { "Content size is ${content.size}, expected 0" }
             return ASN1Null()
         }

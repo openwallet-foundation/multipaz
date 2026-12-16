@@ -1361,7 +1361,7 @@ private suspend fun getQueryResult(
         Example.BORDER_CROSSING_EXAMPLE,
         Example.BORDER_CROSSING_EXAMPLE_NO_RETAIN -> {
             val intentToRetain = example != Example.BORDER_CROSSING_EXAMPLE_NO_RETAIN
-            val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+            val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
             val documentEncryptionKey = Crypto.createEcPrivateKey(EcCurve.P256)
             val now = Clock.System.now()
             val documentEncryptionKeyCertification = buildX509Cert(
@@ -1565,16 +1565,14 @@ private suspend fun calculateRequester(
                 X509Extension(
                     oid = OID.X509_EXTENSION_MULTIPAZ_EXTENSION.oid,
                     isCritical = false,
-                    data = ByteString(
-                        MultipazExtension(
-                            googleAccount = GoogleAccount(
-                                id = "1234",
-                                emailAddress = "example@gmail.com",
-                                displayName = "Example Google Account",
-                                profilePictureUri = "https://lh3.googleusercontent.com/a/ACg8ocI0A6iHTOJdLsEeVq929dWnJ617_ggBn6PdnP4DgcCR4eK5uu4A=s160-p-k-rw-no"
-                            )
-                        ).toCbor()
-                    )
+                    data = MultipazExtension(
+                        googleAccount = GoogleAccount(
+                            id = "1234",
+                            emailAddress = "example@gmail.com",
+                            displayName = "Example Google Account",
+                            profilePictureUri = "https://lh3.googleusercontent.com/a/ACg8ocI0A6iHTOJdLsEeVq929dWnJ617_ggBn6PdnP4DgcCR4eK5uu4A=s160-p-k-rw-no"
+                        )
+                    ).toCbor()
                 )
             )
         } else {

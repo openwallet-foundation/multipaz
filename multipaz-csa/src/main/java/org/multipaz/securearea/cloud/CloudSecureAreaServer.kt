@@ -113,7 +113,7 @@ class CloudClientRegistrationState(
         val clientTable = BackendEnvironment.getTable(RpcAuthInspectorAssertion.rpcClientTableSpec)
         return clientTable.insert(
             key = null,
-            data = ByteString(deviceAttestation.toCbor())
+            data = deviceAttestation.toCbor()
         )
     }
 
@@ -352,12 +352,12 @@ class CloudSecureAreaState(
 
         val dataThatWasSignedLocally = Cbor.encode(
             buildCborArray {
-                add(cloudNonce.toByteArray())
+                add(cloudNonce)
             }
         )
         Crypto.checkSignature(
             keyContext.localKey,
-            dataThatWasSignedLocally,
+            dataThatWasSignedLocally.toByteArray(),
             Algorithm.ES256,
             signature
         )
@@ -407,12 +407,12 @@ class CloudSecureAreaState(
 
         val dataThatWasSignedLocally = Cbor.encode(
             buildCborArray {
-                add(cloudNonce.toByteArray())
+                add(cloudNonce)
             }
         )
         Crypto.checkSignature(
             keyContext.localKey,
-            dataThatWasSignedLocally,
+            dataThatWasSignedLocally.toByteArray(),
             Algorithm.ES256,
             signature
         )
@@ -467,12 +467,12 @@ class CloudSecureAreaState(
 
         val dataThatWasSignedLocally = Cbor.encode(
             buildCborArray {
-                add(cloudNonce.toByteArray())
+                add(cloudNonce)
             }
         )
         Crypto.checkSignature(
             keyContext.localKey,
-            dataThatWasSignedLocally,
+            dataThatWasSignedLocally.toByteArray(),
             Algorithm.ES256,
             signature
         )
@@ -600,11 +600,11 @@ class CloudSecureAreaServer(
     }
 
     internal suspend fun encryptKeyContext(keyContext: CloudKeyContext): ByteString {
-        return ByteString(cipher.encrypt(keyContext.toCbor()))
+        return ByteString(cipher.encrypt(keyContext.toCbor().toByteArray()))
     }
 
     internal suspend fun decryptKeyContext(encryptedKeyContext: ByteString): CloudKeyContext {
-        return CloudKeyContext.fromCbor(cipher.decrypt(encryptedKeyContext.toByteArray()))
+        return CloudKeyContext.fromCbor(ByteString(cipher.decrypt(encryptedKeyContext.toByteArray())))
     }
 
     internal suspend fun validateLocalKeyAttestation(

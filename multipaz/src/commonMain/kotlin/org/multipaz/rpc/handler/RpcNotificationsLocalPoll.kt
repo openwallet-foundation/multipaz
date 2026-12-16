@@ -1,5 +1,6 @@
 package org.multipaz.rpc.handler
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
 import org.multipaz.util.Logger
@@ -69,7 +70,9 @@ class RpcNotificationsLocalPoll(
                 for ((index, pollKey) in pollKeys.withIndex()) {
                     val flowRef = RpcNotificationKey(
                         pollKey.target,
-                        Cbor.decode(cipher.decrypt(pollKey.opaqueState.asBstr))
+                        Cbor.decode(
+                            ByteString(cipher.decrypt(pollKey.opaqueState.asBstr.toByteArray()))
+                        )
                     )
                     val currentList = current[flowRef]
                     val lastList = last[flowRef]

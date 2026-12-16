@@ -33,6 +33,7 @@ import org.multipaz.mdoc.engagement.Capability
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.util.UUID
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.util.getUInt16
 
 /**
@@ -195,7 +196,7 @@ class MdocNfcEngagementHelper(
                     Logger.dHex(TAG, "Prepared Handover Select message", hsPayload)
 
                     val handover = buildCborArray {
-                        add(hsPayload)                      // Handover Select message
+                        add(hsPayload.wrapAsByteStringUnsafe())                      // Handover Select message
                         add(Simple.NULL)                    // Handover Request message
                     }
 
@@ -206,7 +207,7 @@ class MdocNfcEngagementHelper(
 
                     raiseHandoverComplete(
                         staticHandoverMethods!!,
-                        ByteString(encodedDeviceEngagement),
+                        encodedDeviceEngagement,
                         handover
                     )
 
@@ -346,15 +347,15 @@ class MdocNfcEngagementHelper(
         )
 
         val handover = buildCborArray {
-            add(handoverSelectMessage.encode())  // Handover Select message
-            add(message.encode())                // Handover Request message
+            add(handoverSelectMessage.encode().wrapAsByteStringUnsafe())  // Handover Select message
+            add(message.encode().wrapAsByteStringUnsafe())                // Handover Request message
         }
 
         negotiatedHandoverState = NegotiatedHandoverState.EXPECT_HANDOVER_SELECT_MESSAGE
 
         raiseHandoverComplete(
             listOf(selectedMethod),
-            ByteString(encodedDeviceEngagement),
+            encodedDeviceEngagement,
             handover
         )
 
@@ -363,7 +364,7 @@ class MdocNfcEngagementHelper(
 
     private fun generateHandoverSelectMessage(
         methods: List<MdocConnectionMethod>,
-        encodedDeviceEngagement: ByteArray,
+        encodedDeviceEngagement: ByteString,
         handoverType: MdocNfcHandoverType,
         hrHadChBleOptions: Boolean = false,
     ): NdefMessage {
@@ -391,7 +392,7 @@ class MdocNfcEngagementHelper(
                     tnf = NdefRecord.Tnf.EXTERNAL_TYPE,
                     type = Nfc.EXTERNAL_TYPE_ISO_18013_5_DEVICE_ENGAGEMENT.encodeToByteString(),
                     id = "mdoc".encodeToByteString(),
-                    payload = ByteString(encodedDeviceEngagement)
+                    payload = encodedDeviceEngagement
                 )
             ) + carrierAndAuxiliaryRecords
         )

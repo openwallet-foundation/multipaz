@@ -33,6 +33,8 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.Hkdf
 import org.multipaz.crypto.SecretKey
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.mdoc.issuersigned.IssuerNamespaces
 import org.multipaz.securearea.KeyLockedException
 import org.multipaz.prompt.Reason
@@ -102,7 +104,7 @@ class DocumentGenerator
                 for (nameSpaceName in dataElements.nameSpaceNames) {
                     putCborMap(nameSpaceName) {
                         for (dataElementName in dataElements.getDataElementNames(nameSpaceName)) {
-                            put(dataElementName, RawCbor(dataElements.getDataElement(nameSpaceName, dataElementName)))
+                            put(dataElementName, RawCbor(dataElements.getDataElement(nameSpaceName, dataElementName).wrapAsByteStringUnsafe()))
                         }
                     }
                 }
@@ -112,7 +114,7 @@ class DocumentGenerator
         val deviceAuthentication = Cbor.encode(
             buildCborArray {
                 add("DeviceAuthentication")
-                add(RawCbor(encodedSessionTranscript))
+                add(RawCbor(encodedSessionTranscript.wrapAsByteStringUnsafe()))
                 add(docType)
                 addTaggedEncodedCbor(encodedDeviceNameSpaces)
             }
@@ -121,20 +123,24 @@ class DocumentGenerator
         var encodedDeviceSignature: ByteArray? = null
         var encodedDeviceMac: ByteArray? = null
         if (!useMac) {
-            encodedDeviceSignature = Cbor.encode(
-                Cose.coseSign1Sign(
-                    secureArea,
-                    keyAlias,
-                    deviceAuthenticationBytes,
-                    false,
-                    mapOf(),
-                    mapOf(),
-                    unlockReason
-                ).toDataItem()
-            )
+            encodedDeviceSignature = deviceAuthenticationBytes.withUnsafeByteArray { data ->
+                Cbor.encode(
+                    Cose.coseSign1Sign(
+                        secureArea,
+                        keyAlias,
+                        data,
+                        false,
+                        mapOf(),
+                        mapOf(),
+                        unlockReason
+                    ).toDataItem()
+                ).toByteArray()
+            }
         } else {
-            val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript)))
-            val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
+            val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript.wrapAsByteStringUnsafe())))
+            val salt = sessionTranscriptBytes.withUnsafeByteArray {
+                Crypto.digest(Algorithm.SHA256, it)
+            }
             val info = "EMacKey".encodeToByteArray()
             encodedDeviceMac = secureArea.keyAgreement(
                 keyAlias,
@@ -142,21 +148,23 @@ class DocumentGenerator
                 unlockReason
             ).use { sharedSecretKey ->
                 Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecretKey, salt, info, 32).use { eMacKey ->
-                    Cbor.encode(
-                        Cose.coseMac0(
-                            Algorithm.HMAC_SHA256,
-                            eMacKey,
-                            deviceAuthenticationBytes,
-                            false,
-                            mapOf(
-                                Pair(
-                                    CoseNumberLabel(Cose.COSE_LABEL_ALG),
-                                    Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
-                                )
-                            ),
-                            mapOf()
-                        ).toDataItem()
-                    )
+                    deviceAuthenticationBytes.withUnsafeByteArray { data ->
+                        Cbor.encode(
+                            Cose.coseMac0(
+                                Algorithm.HMAC_SHA256,
+                                eMacKey,
+                                data,
+                                false,
+                                mapOf(
+                                    Pair(
+                                        CoseNumberLabel(Cose.COSE_LABEL_ALG),
+                                        Algorithm.HMAC_SHA256.coseAlgorithmIdentifier!!.toDataItem()
+                                    )
+                                ),
+                                mapOf()
+                            ).toDataItem()
+                        ).toByteArray()
+                    }
                 }
             }
         }
@@ -164,10 +172,10 @@ class DocumentGenerator
         val deviceAuthDataItem: DataItem
         if (encodedDeviceSignature != null) {
             deviceAuthType = "deviceSignature"
-            deviceAuthDataItem = Cbor.decode(encodedDeviceSignature)
+            deviceAuthDataItem = Cbor.decode(encodedDeviceSignature.wrapAsByteStringUnsafe())
         } else {
             deviceAuthType = "deviceMac"
-            deviceAuthDataItem = Cbor.decode(encodedDeviceMac!!)
+            deviceAuthDataItem = Cbor.decode(encodedDeviceMac!!.wrapAsByteStringUnsafe())
         }
         deviceSigned = buildCborMap {
             putTaggedEncodedCbor("nameSpaces", encodedDeviceNameSpaces)
@@ -268,13 +276,13 @@ class DocumentGenerator
                         for (ns in issuerNamespaces!!.keys) {
                             putCborArray(ns) {
                                 for (encodedIssuerSignedItemBytes in issuerNamespaces!![ns]!!) {
-                                    add(RawCbor(encodedIssuerSignedItemBytes))
+                                    add(RawCbor(encodedIssuerSignedItemBytes.wrapAsByteStringUnsafe()))
                                 }
                             }
                         }
                     }
                 }
-                put("issuerAuth", RawCbor(encodedIssuerAuth))
+                put("issuerAuth", RawCbor(encodedIssuerAuth.wrapAsByteStringUnsafe()))
             }
             put("deviceSigned", deviceSigned!!)
             if (errors != null) {
@@ -289,6 +297,6 @@ class DocumentGenerator
                     }
                 }
             }
-        })
+        }).toByteArray()
     }
 }

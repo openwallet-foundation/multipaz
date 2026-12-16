@@ -5,14 +5,14 @@ package org.multipaz.tools
 import kotlinx.coroutines.CancellationException
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DiagnosticOption
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import kotlin.js.ExperimentalJsExport
 import kotlin.js.JsExport
 
 @JsExport
 fun cborToDiagnostic(text: String): String {
     try {
-        val bytes = text.fromHex()
+        val bytes = text.fromHexByteString()
         val dataItem = Cbor.decode(bytes)
         return Cbor.toDiagnostics(dataItem,
         setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT))

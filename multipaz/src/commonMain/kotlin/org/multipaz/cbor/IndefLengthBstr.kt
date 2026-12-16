@@ -1,6 +1,8 @@
 package org.multipaz.cbor
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
 import org.multipaz.util.getUInt8
 
 /**
@@ -8,7 +10,7 @@ import org.multipaz.util.getUInt8
  *
  * @param chunks the chunks in the byte string.
  */
-data class IndefLengthBstr(val chunks: List<ByteArray>) : DataItem(MajorType.BYTE_STRING) {
+data class IndefLengthBstr(val chunks: List<ByteString>) : DataItem(MajorType.BYTE_STRING) {
     override fun encode(builder: ByteStringBuilder) {
         val majorTypeShifted = (majorType.type shl 5)
         builder.append((majorTypeShifted + 31).toByte())
@@ -28,7 +30,7 @@ data class IndefLengthBstr(val chunks: List<ByteArray>) : DataItem(MajorType.BYT
             val majorTypeShifted = (MajorType.BYTE_STRING.type shl 5)
             val marker = (majorTypeShifted + 31).toByte()
             check(encodedCbor[offset] == marker)
-            val chunks = mutableListOf<ByteArray>()
+            val chunks = mutableListOf<ByteString>()
             var cursor = offset + 1
             while (true) {
                 if (cursor >= encodedCbor.size) {
@@ -54,9 +56,7 @@ data class IndefLengthBstr(val chunks: List<ByteArray>) : DataItem(MajorType.BYT
     }
 
     override fun equals(other: Any?): Boolean =
-        other is IndefLengthBstr &&
-            chunks.size == other.chunks.size &&
-            chunks.indices.all { chunks[it].contentEquals(other.chunks[it]) }
+        other is IndefLengthBstr && chunks == other.chunks
 
     override fun hashCode(): Int =
         CborHash.hashLongList(CborHash.TAG_INDEF_BSTR, chunks.size) {
@@ -66,7 +66,8 @@ data class IndefLengthBstr(val chunks: List<ByteArray>) : DataItem(MajorType.BYT
     override fun toString(): String {
         val sb = StringBuilder("IndefLengthBstr(")
         for (chunk in chunks) {
-            for (b in chunk) {
+            for (i in 0..<chunk.size) {
+                val b = chunk[i]
                 sb.append(HEX_DIGITS[b.toInt().and(0xff) shr 4])
                 sb.append(HEX_DIGITS[b.toInt().and(0x0f)])
             }

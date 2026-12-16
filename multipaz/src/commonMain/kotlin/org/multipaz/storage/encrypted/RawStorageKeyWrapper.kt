@@ -142,7 +142,7 @@ class RawStorageKeyWrapper @Throws(
             add(context)
             add(keyId)
         }
-    )
+    ).toByteArray()
 
     companion object {
         private const val FORMAT_VERSION: Byte = 0x01

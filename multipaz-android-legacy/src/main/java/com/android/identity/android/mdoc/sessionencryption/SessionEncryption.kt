@@ -62,7 +62,8 @@ class SessionEncryption(
 
     init {
         val sharedSecret = Crypto.keyAgreement(eSelfKey, remotePublicKey)
-        val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript)))
+        val sessionTranscriptBytes =
+            Cbor.encode(Tagged(24, Bstr(ByteString(encodedSessionTranscript)))).toByteArray()
         val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
         var info = "SKDevice".encodeToByteArray()
         val deviceSK = Hkdf.deriveKey(Algorithm.HMAC_SHA256, sharedSecret, salt, info, 32)
@@ -140,12 +141,12 @@ class SessionEncryption(
                 checkNotNull(messageCiphertext) { "Data cannot be empty in initial message" }
             }
             if (messageCiphertext != null) {
-                put("data", messageCiphertext)
+                put("data", ByteString(messageCiphertext))
             }
             if (statusCode != null) {
                 put("status", statusCode)
             }
-        })
+        }).toByteArray()
         sessionEstablishmentSent = true
         return messageData
     }
@@ -165,11 +166,11 @@ class SessionEncryption(
     fun decryptMessage(
         messageData: ByteArray
     ): Pair<ByteArray?, Long?> {
-        val map = Cbor.decode(messageData)
+        val map = Cbor.decode(ByteString(messageData))
         val dataDataItem = map.getOrNull("data")
         var messageCiphertext: ByteArray? = null
         if (dataDataItem != null) {
-            messageCiphertext = dataDataItem.asBstr
+            messageCiphertext = dataDataItem.asBstr.toByteArray()
         }
         val statusDataItem = map.getOrNull("status")
         val status = statusDataItem?.asNumber
@@ -215,7 +216,7 @@ class SessionEncryption(
             buildCborMap {
                 put("status", statusCode)
             }
-        )
+        ).toByteArray()
 
         /**
          * Gets the ephemeral reader key in a `SessionEstablishment` message.
@@ -225,14 +226,14 @@ class SessionEncryption(
          * public key and original encoded bytes.
          */
         fun getEReaderKey(sessionEstablishmentMessage: ByteArray): EReaderKey {
-            val map = Cbor.decode(sessionEstablishmentMessage)
+            val map = Cbor.decode(ByteString(sessionEstablishmentMessage))
             val eReaderKeyItem = map["eReaderKey"]
             require(eReaderKeyItem is Tagged && eReaderKeyItem.tagNumber == Tagged.ENCODED_CBOR) {
                 "Expected CBOR tag ${Tagged.ENCODED_CBOR} on eReaderKey"
             }
             val encodedCoseKey = eReaderKeyItem.taggedItem.asBstr
             val publicKey = Cbor.decode(encodedCoseKey).asCoseKey.ecPublicKey
-            return EReaderKey(publicKey, ByteString(encodedCoseKey))
+            return EReaderKey(publicKey, encodedCoseKey)
         }
     }
 }

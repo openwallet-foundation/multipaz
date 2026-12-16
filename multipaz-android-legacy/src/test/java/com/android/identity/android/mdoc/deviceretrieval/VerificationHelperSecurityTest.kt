@@ -8,6 +8,7 @@ import com.android.identity.android.mdoc.transport.DataTransportOptions
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodBle
 import com.android.identity.mdoc.engagement.EngagementGenerator
+import kotlinx.io.bytestring.ByteString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -156,7 +157,7 @@ class VerificationHelperSecurityTest {
                 Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
             ),
             "mdoc:" + Base64.encodeToString(
-                Cbor.encode(Uint(1u)),
+                Cbor.encode(Uint(1u)).toByteArray(),
                 Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
             ),
         )) {
@@ -202,9 +203,9 @@ class VerificationHelperSecurityTest {
             ).generate()
             val messageData = Cbor.encode(
                 buildCborMap {
-                    putTaggedEncodedCbor("deviceEngagementBytes", deviceEngagement)
+                    putTaggedEncodedCbor("deviceEngagementBytes", ByteString(deviceEngagement))
                 }
-            )
+            ).toByteArray()
             transport.emitMessage(messageData)
 
             assertTrue(uncaught.isEmpty())
@@ -220,12 +221,12 @@ class VerificationHelperSecurityTest {
         ).generate()
         val malformedMessages = listOf(
             byteArrayOf(0xFF.toByte()),
-            Cbor.encode(Uint(1u)),
-            Cbor.encode(buildCborMap { put("other", 1) }),
-            Cbor.encode(buildCborMap { put("deviceEngagementBytes", Tagged(25, Bstr(byteArrayOf(1)))) }),
-            Cbor.encode(buildCborMap { put("deviceEngagementBytes", Tagged(Tagged.ENCODED_CBOR, Tstr("bad"))) }),
-            Cbor.encode(buildCborMap { putTaggedEncodedCbor("deviceEngagementBytes", byteArrayOf(0xFF.toByte())) }),
-            Cbor.encode(buildCborMap { putTaggedEncodedCbor("deviceEngagementBytes", ed25519DeviceEngagement) }),
+            Cbor.encode(Uint(1u)).toByteArray(),
+            Cbor.encode(buildCborMap { put("other", 1) }).toByteArray(),
+            Cbor.encode(buildCborMap { put("deviceEngagementBytes", Tagged(25, Bstr(ByteString(1)))) }).toByteArray(),
+            Cbor.encode(buildCborMap { put("deviceEngagementBytes", Tagged(Tagged.ENCODED_CBOR, Tstr("bad"))) }).toByteArray(),
+            Cbor.encode(buildCborMap { putTaggedEncodedCbor("deviceEngagementBytes", ByteString(0xFF.toByte())) }).toByteArray(),
+            Cbor.encode(buildCborMap { putTaggedEncodedCbor("deviceEngagementBytes", ByteString(ed25519DeviceEngagement)) }).toByteArray(),
         )
 
         for (badMessage in malformedMessages) {

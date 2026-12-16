@@ -21,6 +21,7 @@ import org.multipaz.cbor.RawCbor
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
 import org.multipaz.cbor.putCborMap
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for building `StaticAuthData` [CBOR](http://cbor.io/) with
@@ -86,12 +87,12 @@ class StaticAuthDataGenerator(
                 for ((namespace, bytesList) in digestIdMapping) {
                     putCborArray(namespace) {
                         bytesList.forEach { encodedIssuerSignedItemMetadata ->
-                            add(RawCbor(encodedIssuerSignedItemMetadata))
+                            add(RawCbor(encodedIssuerSignedItemMetadata.wrapAsByteStringUnsafe()))
                         }
                     }
                 }
             }
-            put("issuerAuth", RawCbor(encodedIssuerAuth))
+            put("issuerAuth", RawCbor(encodedIssuerAuth.wrapAsByteStringUnsafe()))
         }
-    )
+    ).toByteArray()
 }

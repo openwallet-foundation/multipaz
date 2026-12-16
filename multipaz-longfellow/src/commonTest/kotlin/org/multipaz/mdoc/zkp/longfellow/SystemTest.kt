@@ -54,8 +54,8 @@ class SystemTest {
             addParam("block_enc_sig", 2945)
         }
 
-        val sessionTranscript = Cbor.decode(MdocTestDataProvider.getTranscript().toByteArray())
-        val document = MdocDocument.fromDataItem(Cbor.decode(MdocTestDataProvider.getMdocBytes().toByteArray()))
+        val sessionTranscript = Cbor.decode(MdocTestDataProvider.getTranscript())
+        val document = MdocDocument.fromDataItem(Cbor.decode(MdocTestDataProvider.getMdocBytes()))
 
         val zkDoc = zkRepository.lookup(system.name)!!
             .generateProof(
@@ -135,8 +135,8 @@ class SystemTest {
         )
         assertEquals("reader-custom-zk-id-42", matchedSpec.id)
 
-        val sessionTranscript = Cbor.decode(MdocTestDataProvider.getTranscript().toByteArray())
-        val document = MdocDocument.fromDataItem(Cbor.decode(MdocTestDataProvider.getMdocBytes().toByteArray()))
+        val sessionTranscript = Cbor.decode(MdocTestDataProvider.getTranscript())
+        val document = MdocDocument.fromDataItem(Cbor.decode(MdocTestDataProvider.getMdocBytes()))
 
         val zkDoc = system.generateProof(
             zkSystemSpec = matchedSpec,

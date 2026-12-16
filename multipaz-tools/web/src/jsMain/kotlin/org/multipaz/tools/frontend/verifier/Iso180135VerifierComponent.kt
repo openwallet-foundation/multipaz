@@ -51,7 +51,7 @@ import org.multipaz.tools.frontend.useIsCompactViewport
 import org.multipaz.trustmanagement.TrustEntry
 import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import org.multipaz.verification.MdocApiDcResponse
@@ -434,7 +434,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         rawNonceHex: String,
         effectiveOrigin: String,
     ): Triple<DataItem, DataItem, String> {
-        val nonceBytes = rawNonceHex.trim().fromHex()
+        val nonceBytes = rawNonceHex.trim().fromHexByteString()
         require(nonceBytes.size >= 16) { "Nonce must be at least 16 bytes (32 hex characters)" }
         val encryptionInfo = buildCborArray {
             add("dcapi")
@@ -443,15 +443,17 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                 put("recipientPublicKey", encKey.publicKey.toCoseKey().toDataItem())
             }
         }
-        val b64EncInfo = Cbor.encode(encryptionInfo).toBase64Url()
-        val dcapiInfoDigest = Crypto.digest(
-            Algorithm.SHA256,
-            Cbor.encode(
-                buildCborArray {
-                    add(b64EncInfo)
-                    add(effectiveOrigin)
-                }
-            ),
+        val b64EncInfo = Cbor.encode(encryptionInfo).toByteArray().toBase64Url()
+        val dcapiInfoDigest = ByteString(
+            Crypto.digest(
+                Algorithm.SHA256,
+                Cbor.encode(
+                    buildCborArray {
+                        add(b64EncInfo)
+                        add(effectiveOrigin)
+                    }
+                ).toByteArray(),
+            )
         )
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
@@ -593,7 +595,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
 
                 val devReqItem = built.deviceRequest.toDataItem()
                 val devReqBytes = Cbor.encode(devReqItem)
-                val b64DevReq = devReqBytes.toBase64Url()
+                val b64DevReq = devReqBytes.toByteArray().toBase64Url()
                 val nextW3cJson = if (transport == VerifierTransport.ANNEX_C) {
                     val w3cObj = buildJsonObject {
                         putJsonObject("digital") {
@@ -745,10 +747,10 @@ val Iso180135VerifierComponent: FC<Props> = FC {
         rawEncInfoHex: String,
         w3cJson: String,
     ) {
-        val nonceBytes = rawNonceHex.trim().fromHex()
+        val nonceBytes = rawNonceHex.trim().fromHexByteString()
         val dcResponse = VerificationUtil.decryptDcResponse(
             response = responseObj,
-            nonce = ByteString(nonceBytes),
+            nonce = nonceBytes,
             origin = effectiveOrigin,
             responseEncryptionKey = AsymmetricKey.anonymous(hpkeKey),
         )
@@ -842,7 +844,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                             addJsonObject {
                                 put("protocol", "org-iso-mdoc")
                                 putJsonObject("data") {
-                                    put("deviceRequest", devReqBytes.toBase64Url())
+                                    put("deviceRequest", devReqBytes.toByteArray().toBase64Url())
                                     put("encryptionInfo", b64EncInfo)
                                 }
                             }

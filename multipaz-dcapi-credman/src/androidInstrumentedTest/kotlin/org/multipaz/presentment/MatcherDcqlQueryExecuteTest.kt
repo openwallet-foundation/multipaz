@@ -138,7 +138,7 @@ class MatcherDcqlQueryExecuteTest {
                     }
                 }
             }.toString().encodeToByteArray(),
-            credentialDatabase = Cbor.encode(credentialDatabase)
+            credentialDatabase = Cbor.encode(credentialDatabase).toByteArray()
         )
         // To get stable output, replace all document IDs with displayName
         for (docId in harness.documentStore.listDocumentIds()) {
@@ -1244,7 +1244,7 @@ class MatcherDcqlQueryExecuteTest {
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     p384DsKey,
-                    taggedMso,
+                    taggedMso.toByteArray(),
                     true,
                     protectedHeaders = mapOf<CoseLabel, DataItem>(
                         CoseNumberLabel(Cose.COSE_LABEL_ALG) to
@@ -1256,13 +1256,11 @@ class MatcherDcqlQueryExecuteTest {
                 ).toDataItem()
             )
             cred.certify(
-                ByteString(
-                    Cbor.encode(
-                        buildCborMap {
-                            put("nameSpaces", namespaces.toDataItem())
-                            put("issuerAuth", RawCbor(encodedIssuerAuth))
-                        }
-                    )
+                Cbor.encode(
+                    buildCborMap {
+                        put("nameSpaces", namespaces.toDataItem())
+                        put("issuerAuth", RawCbor(encodedIssuerAuth))
+                    }
                 )
             )
         }

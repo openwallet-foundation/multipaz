@@ -103,7 +103,7 @@ class CertifiedKeyManager(
         val map = mutableMapOf<String, CertifiedKeyRecord>()
         val certifiedKeysTable = storage.getTable(tableSpec)
         for ((key, encodedData) in certifiedKeysTable.enumerateWithData()) {
-            map[key] = CertifiedKeyRecord.fromCbor(encodedData.toByteArray())
+            map[key] = CertifiedKeyRecord.fromCbor(encodedData)
         }
         certifiedKeys = map
     }
@@ -217,7 +217,7 @@ class CertifiedKeyManager(
             )
             val id = certifiedKeysTable.insert(
                 key = null,
-                data = ByteString(certifiedKey.toCbor())
+                data = certifiedKey.toCbor()
             )
             keys[id] = certifiedKey
         }

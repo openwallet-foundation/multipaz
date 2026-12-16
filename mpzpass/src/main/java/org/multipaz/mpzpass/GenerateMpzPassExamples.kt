@@ -138,7 +138,7 @@ object GenerateMpzPassExamples {
         )
         val issuerAuth = Cose.coseSign1Sign(
             signingKey = dsKey,
-            message = taggedEncodedMso,
+            message = taggedEncodedMso.toByteArray(),
             includeMessageInPayload = true,
             protectedHeaders = protectedHeaders,
             unprotectedHeaders = unprotectedHeaders
@@ -311,7 +311,7 @@ object GenerateMpzPassExamples {
                 issuerCertificateChain = dsKey.certChain
             )
         )
-        mpzPassFile.writeBytes(encodedPass)
+        mpzPassFile.writeBytes(encodedPass.toByteArray())
         println("Wrote MpzPass (${encodedPass.size} bytes) to ${mpzPassFile.path}")
     }
 }

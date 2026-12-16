@@ -487,7 +487,7 @@ class MdocNfcEngagementHelperTest {
             onHandoverComplete = { connectionMethods, _, handover ->
                 assertEquals(1, connectionMethods.size)
                 val hrBytes = handover.asArray[1].asBstr
-                val hrMessage = NdefMessage.fromEncoded(hrBytes)
+                val hrMessage = NdefMessage.fromEncoded(hrBytes.toByteArray())
                 assertTrue(
                     hrMessage.records.any {
                         it.type.decodeToString() == Nfc.EXTERNAL_TYPE_ISO_18013_5_READER_ENGAGEMENT &&
@@ -749,7 +749,7 @@ class MdocNfcEngagementHelperTest {
         val engagementHelper = MdocNfcEngagementHelper(
             eDeviceKey = getEDeviceKeyPub(),
             onHandoverComplete = { _, _, handover ->
-                val hrMessage = NdefMessage.fromEncoded(handover.asArray[1].asBstr)
+                val hrMessage = NdefMessage.fromEncoded(handover.asArray[1].asBstr.toByteArray())
                 capturedHrRecord = HandoverRequestRecord.fromNdefRecord(hrMessage.records.first())
             },
             onError = { error -> fail("Unexpected error: $error") },
@@ -902,7 +902,7 @@ class MdocNfcEngagementHelperTest {
         val eDeviceKeyPub = getEDeviceKeyPub()
         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val largeReaderEngagement = buildReaderEngagement(eReaderKey = eReaderKey.publicKey) {
-            addOtherInfo(-7L, Bstr(ByteArray(300) { (it and 0xff).toByte() }))
+            addOtherInfo(-7L, Bstr(ByteString(ByteArray(300) { (it and 0xff).toByte() })))
         }
 
         val scenarios = listOf(

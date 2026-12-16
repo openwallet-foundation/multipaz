@@ -59,7 +59,7 @@ class Iso18013TestIssuerIdentifiers {
                 validUntil = harness.validUntil
             )
             val dsKey2 = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(dsCert2)), dsPrivateKey2)
-            val aki2 = ByteString(iacaCert2.subjectKeyIdentifier!!)
+            val aki2 = iacaCert2.subjectKeyIdentifier!!
             return Pair(aki2, dsKey2)
         }
 
@@ -114,8 +114,8 @@ class Iso18013TestIssuerIdentifiers {
                 X509CertChain(listOf(dsCert, intermediateCert)),
                 dsPrivateKey
             )
-            val skiRoot = ByteString(rootCert.subjectKeyIdentifier!!)
-            val skiIntermediate = ByteString(intermediateCert.subjectKeyIdentifier!!)
+            val skiRoot = rootCert.subjectKeyIdentifier!!
+            val skiIntermediate = intermediateCert.subjectKeyIdentifier!!
             return Triple(skiRoot, skiIntermediate, dsKey)
         }
 
@@ -219,7 +219,7 @@ class Iso18013TestIssuerIdentifiers {
         harness.initialize()
         addMdl(harness, "my-mDL-Issuer1")
 
-        val aki1 = ByteString(harness.iacaCert.subjectKeyIdentifier!!)
+        val aki1 = harness.iacaCert.subjectKeyIdentifier!!
         val result = mdlQuery(issuerIdentifiers = listOf(aki1)).execute(
             presentmentSource = harness.presentmentSource
         )
@@ -259,7 +259,7 @@ class Iso18013TestIssuerIdentifiers {
         harness.initialize()
         addMdl(harness, "my-mDL-Issuer1")
 
-        val aki1 = ByteString(harness.iacaCert.subjectKeyIdentifier!!)
+        val aki1 = harness.iacaCert.subjectKeyIdentifier!!
         val result = mdlQuery(issuerIdentifiers = listOf(UNKNOWN_AKI, aki1)).execute(
             presentmentSource = harness.presentmentSource
         )
@@ -312,7 +312,7 @@ class Iso18013TestIssuerIdentifiers {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
         val (aki2, dsKey2) = createSecondIssuer(harness)
-        val aki1 = ByteString(harness.iacaCert.subjectKeyIdentifier!!)
+        val aki1 = harness.iacaCert.subjectKeyIdentifier!!
 
         addMdl(harness, "my-mDL-Issuer1", dsKey = harness.dsKey)
         addMdl(harness, "my-mDL-Issuer2", dsKey = dsKey2)
@@ -357,7 +357,7 @@ class Iso18013TestIssuerIdentifiers {
         harness.initialize()
         addPidSdJwtVc(harness, "my-PID-Issuer1")
 
-        val aki1 = ByteString(harness.iacaCert.subjectKeyIdentifier!!)
+        val aki1 = harness.iacaCert.subjectKeyIdentifier!!
         val result = pidSdJwtQuery(issuerIdentifiers = listOf(aki1)).execute(
             presentmentSource = harness.presentmentSource
         )
@@ -408,7 +408,7 @@ class Iso18013TestIssuerIdentifiers {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
         val (aki2, dsKey2) = createSecondIssuer(harness)
-        val aki1 = ByteString(harness.iacaCert.subjectKeyIdentifier!!)
+        val aki1 = harness.iacaCert.subjectKeyIdentifier!!
 
         addPidSdJwtVc(harness, "my-PID-Issuer1", dsKey = harness.dsKey)
         addPidSdJwtVc(harness, "my-PID-Issuer2", dsKey = dsKey2)
@@ -446,7 +446,7 @@ class Iso18013TestIssuerIdentifiers {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
         val (aki2, dsKey2) = createSecondIssuer(harness)
-        val aki1 = ByteString(harness.iacaCert.subjectKeyIdentifier!!)
+        val aki1 = harness.iacaCert.subjectKeyIdentifier!!
 
         addMdl(harness, "my-mDL-Issuer1", dsKey = harness.dsKey)
         addMdl(harness, "my-mDL-Issuer2", dsKey = dsKey2)

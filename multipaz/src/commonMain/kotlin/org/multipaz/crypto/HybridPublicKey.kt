@@ -18,6 +18,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -60,10 +61,10 @@ class HybridPublicKey(
             ASN1Sequence(
                 listOf(
                     ASN1Sequence(listOf(ASN1ObjectIdentifier(spec.oid))),
-                    ASN1BitString(0, encoded.toByteArray())
+                    ASN1BitString(0, encoded)
                 )
             )
-        )
+        ).toByteArray()
     }
 
     /**
@@ -93,7 +94,7 @@ class HybridPublicKey(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_AKP.toDataItem()),
                 Pair(Cose.COSE_KEY_ALG.toCoseLabel, coseAlgId.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, encoded.toByteArray().toDataItem())
+                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, encoded.toDataItem())
             ) + additionalLabels
         )
     }
@@ -170,7 +171,7 @@ class HybridPublicKey(
          */
         @Throws(IllegalArgumentException::class)
         fun fromSubjectPublicKeyInfo(spkiBytes: ByteArray): HybridPublicKey {
-            val spki = ASN1.decode(spkiBytes) as ASN1Sequence
+            val spki = ASN1.decode(spkiBytes.wrapAsByteStringUnsafe()) as ASN1Sequence
             val algId = spki.elements[0] as ASN1Sequence
             val oid = (algId.elements[0] as ASN1ObjectIdentifier).oid
             val spec = HybridSigning.specForOid(oid)
@@ -178,7 +179,7 @@ class HybridPublicKey(
             require(pubKeyBits.numUnusedBits == 0) {
                 "Unexpected unused bits in composite SubjectPublicKeyInfo: ${pubKeyBits.numUnusedBits}"
             }
-            return HybridPublicKey(spec.algorithm, ByteString(pubKeyBits.value))
+            return HybridPublicKey(spec.algorithm, pubKeyBits.value)
         }
 
         /**
@@ -225,7 +226,7 @@ class HybridPublicKey(
                         "Cannot determine composite algorithm from public key size ${pubBytes.size}"
                     )
             }
-            return HybridPublicKey(algorithm, ByteString(pubBytes))
+            return HybridPublicKey(algorithm, pubBytes)
         }
 
         /**

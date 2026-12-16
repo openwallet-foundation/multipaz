@@ -128,10 +128,10 @@ internal fun List<OpenID4VCIClaimDescription>.findDisplayName(path: JsonArray, l
     firstOrNull { it.path == path }?.getDisplayName(locales.ifEmpty { listOf(currentLocale) })
 
 internal fun List<OpenID4VCIClaimDescription>.encodeToCbor(): ByteString =
-    ByteString(Cbor.encode(buildCborArray { this@encodeToCbor.forEach { add(it.toDataItem()) } }))
+    Cbor.encode(buildCborArray { this@encodeToCbor.forEach { add(it.toDataItem()) } })
 
 internal fun decodeOpenID4VCIClaimDescriptions(encoded: ByteString): List<OpenID4VCIClaimDescription> =
-    Cbor.decode(encoded.toByteArray()).asArray.map { OpenID4VCIClaimDescription.fromDataItem(it) }
+    Cbor.decode(encoded).asArray.map { OpenID4VCIClaimDescription.fromDataItem(it) }
 
 private fun JsonElement.toPathDataItem(): DataItem {
     if (this is JsonNull) {

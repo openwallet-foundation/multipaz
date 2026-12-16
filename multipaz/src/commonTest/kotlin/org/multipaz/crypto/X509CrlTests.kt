@@ -8,7 +8,7 @@ import org.multipaz.asn1.ASN1ObjectIdentifier
 import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.asn1.OID
 import org.multipaz.testUtilSetupCryptoProvider
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -85,7 +85,7 @@ class X509CrlTests {
         crl.verify(signingKey.publicKey)
         // RFC 5280 section 5.1.2.6: revokedCertificates must be absent when empty,
         // so the TBS is version, signature, issuer, thisUpdate, nextUpdate.
-        val tbs = (ASN1.decode(crl.encoded.toByteArray()) as ASN1Sequence).elements[0] as ASN1Sequence
+        val tbs = (ASN1.decode(crl.encoded) as ASN1Sequence).elements[0] as ASN1Sequence
         assertEquals(5, tbs.elements.size)
         assertEquals(now + 5.hours, crl.nextUpdate)
         assertTrue(crl.revokedSerials.isEmpty())
@@ -143,7 +143,7 @@ class X509CrlTests {
         crl.verify(cert.ecPublicKey)
         assertEquals(0, crl.version)
         assertEquals(cert.subject, crl.issuer)
-        val expectedSerial = ASN1.decode("020900d049681aec04273d".fromHex()) as ASN1Integer
+        val expectedSerial = ASN1.decode("020900d049681aec04273d".fromHexByteString()) as ASN1Integer
         assertEquals(expectedSerial, crl.revokedSerials[0])
     }
 
@@ -276,10 +276,10 @@ class X509CrlTests {
         }
 
         // Outer signatureAlgorithm mismatched against TBS signature field.
-        val seq = ASN1.decode(der) as ASN1Sequence
+        val seq = ASN1.decode(validCrl.encoded) as ASN1Sequence
         val mismatchedAlgSeq = ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.SIGNATURE_ECDSA_SHA384.oid)))
         val mismatchedCrl = X509Crl(
-            ByteString(ASN1.encode(ASN1Sequence(listOf(seq.elements[0], mismatchedAlgSeq, seq.elements[2]))))
+            ASN1.encode(ASN1Sequence(listOf(seq.elements[0], mismatchedAlgSeq, seq.elements[2])))
         )
         assertFailsWith<IllegalArgumentException> {
             mismatchedCrl.verify(signingKey.publicKey)

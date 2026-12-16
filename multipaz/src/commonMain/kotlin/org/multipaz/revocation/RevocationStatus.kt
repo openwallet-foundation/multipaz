@@ -81,7 +81,7 @@ sealed class RevocationStatus {
     ): RevocationStatus() {
         override fun toDataItem(): DataItem = buildCborMap {
             putCborMap("identifier_list") {
-                put("id", id.toByteArray())
+                put("id", id)
                 put("uri", uri)
                 certificate?.let { put("certificate", certificate.toDataItem()) }
             }
@@ -143,7 +143,7 @@ sealed class RevocationStatus {
                         null
                     }
                     if (id is Bstr && uri is Tstr) {
-                        return IdentifierList(ByteString(id.value), uri.value, certificate?.asX509Cert)
+                        return IdentifierList(id.value, uri.value, certificate?.asX509Cert)
                     }
                 }
             }

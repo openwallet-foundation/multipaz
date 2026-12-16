@@ -182,7 +182,7 @@ data class DeviceEngagement private constructor(
             val cipherSuite = security[0].asNumber
             require(cipherSuite == 1L) { "Expected cipher suite 1, got $cipherSuite" }
             val eDeviceKey = security[1].asTaggedEncodedCbor.asCoseKey.ecPublicKey
-            val eDeviceKeyBytes = ByteString(Cbor.encode(security[1]))
+            val eDeviceKeyBytes = Cbor.encode(security[1])
             val connectionMethodsArray = dataItem.getOrNull(2)
             val connectionMethods = connectionMethodsArray?.let {
                 MdocConnectionMethod.decodeDeviceRetrievalMethods(
@@ -332,10 +332,8 @@ data class DeviceEngagement private constructor(
             return DeviceEngagement(
                 version = versionToUse,
                 eDeviceKey = eDeviceKey,
-                eDeviceKeyBytes = ByteString(
-                    Cbor.encode(Tagged(Tagged.ENCODED_CBOR,
-                        Bstr(Cbor.encode(eDeviceKey.toCoseKey().toDataItem()))
-                    ))
+                eDeviceKeyBytes = Cbor.encode(
+                    Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(eDeviceKey.toCoseKey().toDataItem())))
                 ),
                 connectionMethods = connectionMethods.toList(),
                 originInfos = originInfos,

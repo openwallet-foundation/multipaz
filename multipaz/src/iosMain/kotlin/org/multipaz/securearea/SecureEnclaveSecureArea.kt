@@ -366,7 +366,7 @@ class SecureEnclaveSecureArea internal constructor(
             biometryDomainState = biometryDomainState,
             traditionalKeyBlob = traditionalKeyBlob?.let { ByteString(it) }
         )
-        val insertedAlias = storageTable.insert(alias, ByteString(keyMetadata.toCbor()), partitionId)
+        val insertedAlias = storageTable.insert(alias, keyMetadata.toCbor(), partitionId)
         val keyInfo = buildKeyInfo(insertedAlias, keyMetadata)
         keyCacheLock.withLock {
             keyCache[insertedAlias] = CachedKeyEntry(keyInfo, keyMetadata)
@@ -410,7 +410,7 @@ class SecureEnclaveSecureArea internal constructor(
         val data = storageTable.get(alias, partitionId)
             ?: throw IllegalArgumentException("No key with given alias")
 
-        val keyMetadata = SecureEnclaveAreaKeyMetadata.fromCbor(data.toByteArray())
+        val keyMetadata = SecureEnclaveAreaKeyMetadata.fromCbor(data)
         val keyInfo = buildKeyInfo(alias, keyMetadata)
         val entry = CachedKeyEntry(keyInfo, keyMetadata)
         keyCacheLock.withLock {

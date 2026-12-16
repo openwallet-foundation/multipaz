@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
@@ -368,8 +369,8 @@ object LegacyPresentmentManager {
                 CoroutineScope(Dispatchers.Main + appState.promptModel).launch {
                     try {
                         appState.initialize()
-                        val sessionTranscript = Cbor.decode(helper.sessionTranscript)
-                        val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(deviceRequestBytes))
+                        val sessionTranscript = Cbor.decode(ByteString(helper.sessionTranscript))
+                        val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(ByteString(deviceRequestBytes)))
                         deviceRequest.verifyReaderAuthentication(sessionTranscript)
 
                         val requestedDocTypes = deviceRequest.docRequests.map { it.docType }
@@ -406,7 +407,7 @@ object LegacyPresentmentManager {
                         } else {
                             Constants.SESSION_DATA_STATUS_SESSION_TERMINATION
                         }
-                        helper.sendDeviceResponse(encodedDeviceResponse, status)
+                        helper.sendDeviceResponse(encodedDeviceResponse.toByteArray(), status)
 
                         if (keepConnectionOpen.value) {
                             _sessionState.value = SessionState.Connected(

@@ -9,6 +9,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
@@ -29,7 +30,7 @@ class ExampleMpzPassTest {
         val iacaPem = File("utopia_mini_mart_iaca.pem").readText()
         val iacaCert = X509Cert.fromPem(iacaPem)
 
-        val passBytes = File("utopia_mini_mart_loyalty_card_for_erika.mpzpass").readBytes()
+        val passBytes = ByteString(File("utopia_mini_mart_loyalty_card_for_erika.mpzpass").readBytes())
         val pass = MpzPass.fromDataItem(Cbor.decode(passBytes))
 
         assertTrue(pass.isSigned)

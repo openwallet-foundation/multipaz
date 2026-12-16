@@ -68,7 +68,7 @@ class ExternalNfcReaderStore(
         reader.store = this
         storageTable.update(
             key = id,
-            data = ByteString(Cbor.encode(reader.toDataItem())),
+            data = Cbor.encode(reader.toDataItem()),
             partitionId = partitionId
         )
         _readers.update { current ->
@@ -94,7 +94,7 @@ class ExternalNfcReaderStore(
 
         storageTable.update(
             key = reader.id,
-            data = ByteString(Cbor.encode(updatedReader.toDataItem())),
+            data = Cbor.encode(updatedReader.toDataItem()),
             partitionId = partitionId
         )
         _readers.update { current ->
@@ -132,7 +132,7 @@ class ExternalNfcReaderStore(
         storageTable = storage.getTable(tableSpec)
         val readers = mutableListOf<ExternalNfcReader>()
         for ((_, encodedData) in storageTable.enumerateWithData(partitionId = partitionId)) {
-            val reader = ExternalNfcReader.fromDataItem(Cbor.decode(encodedData.toByteArray()))
+            val reader = ExternalNfcReader.fromDataItem(Cbor.decode(encodedData))
             reader.store = this
             readers.add(reader)
         }

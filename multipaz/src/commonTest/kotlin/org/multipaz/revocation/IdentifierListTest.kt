@@ -12,7 +12,7 @@ import org.multipaz.cose.CoseNumberLabel
 import org.multipaz.cose.CoseSign1
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.rpc.handler.InvalidRequestException
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.webtoken.WebTokenClaim
 import org.multipaz.webtoken.WebTokenClaim.Companion.put
 import org.multipaz.webtoken.buildCwt
@@ -32,9 +32,9 @@ class IdentifierListTest {
         val dsKey = createTestDsKey()
         val iacaCert = dsKey.certChain.certificates.last()
         val dsCert = dsKey.certChain.certificates.first()
-        val id1 = ByteString("1122334455667788990011223344556677889900112233445566778899001122".fromHex())
-        val id2 = ByteString("aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899".fromHex())
-        val absentId = ByteString("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff".fromHex())
+        val id1 = "1122334455667788990011223344556677889900112233445566778899001122".fromHexByteString()
+        val id2 = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899".fromHexByteString()
+        val absentId = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff".fromHexByteString()
 
         val creationTime = dsCert.validityNotBefore
         val expirationTime = dsCert.validityNotAfter
@@ -47,7 +47,7 @@ class IdentifierListTest {
 
         val cwt = identifierList.serializeAsCwt(dsKey, "https://example.com/identifierlists/1")
 
-        val decodedCwt = Cdn.encode(cwt, CdnGeneratorOptions.Pretty)
+        val decodedCwt = Cdn.encode(ByteString(cwt), CdnGeneratorOptions.Pretty)
         val lines = decodedCwt.lines().toMutableList()
         lines[lines.size - 2] = "  /signature/ h'' # Signature redacted"
         val sanitizedCdn = lines.joinToString("\n")
@@ -95,7 +95,7 @@ class IdentifierListTest {
         val iacaCert = dsKey.certChain.certificates.last()
         val dsCert = dsKey.certChain.certificates.first()
         val now = dsCert.validityNotBefore + 1.hours
-        val id = ByteString("1122334455667788990011223344556677889900112233445566778899001122".fromHex())
+        val id = "1122334455667788990011223344556677889900112233445566778899001122".fromHexByteString()
 
         // Positive control: valid nbf in the past is accepted
         val validCwt = buildCwt(
@@ -108,7 +108,7 @@ class IdentifierListTest {
             put(WebTokenClaim.Nbf, now - 5.minutes)
             putCborMap(65530L) {
                 putCborMap("identifiers") {
-                    putCborMap(id.toByteArray().toDataItem()) {}
+                    putCborMap(id.toDataItem()) {}
                 }
             }
         }
@@ -125,7 +125,7 @@ class IdentifierListTest {
             put(WebTokenClaim.Nbf, now + 1.hours)
             putCborMap(65530L) {
                 putCborMap("identifiers") {
-                    putCborMap(id.toByteArray().toDataItem()) {}
+                    putCborMap(id.toDataItem()) {}
                 }
             }
         }
@@ -148,7 +148,7 @@ class IdentifierListTest {
             put(WebTokenClaim.Sub, "https://example.com/identifierlists/1")
             putCborMap(65530L) {
                 putCborMap("identifiers") {
-                    putCborMap(id.toByteArray().toDataItem()) {}
+                    putCborMap(id.toDataItem()) {}
                 }
             }
         }
@@ -170,7 +170,7 @@ class IdentifierListTest {
         val dsKey = createTestDsKey()
         val iacaCert = dsKey.certChain.certificates.last()
         val dsCert = dsKey.certChain.certificates.first()
-        val id1 = ByteString("1122334455667788990011223344556677889900112233445566778899001122".fromHex())
+        val id1 = "1122334455667788990011223344556677889900112233445566778899001122".fromHexByteString()
         val creationTime = dsCert.validityNotBefore
         val expirationTime = dsCert.validityNotAfter
         val aggregationUri = "https://example.com/status-aggregation/1"
@@ -189,7 +189,7 @@ class IdentifierListTest {
             aggregationUri = builderList.aggregationUri,
         ).serializeAsCwt(dsKey, "https://example.com/identifierlists/agg")
         val payloadMap = org.multipaz.cbor.Cbor.decode(
-            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(cwtWithUri).asTagged).payload!!.toByteArray()
+            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(ByteString(cwtWithUri)).asTagged).payload!!
         )
         assertEquals(aggregationUri, payloadMap[65530L]["aggregation_uri"].asTstr)
 
@@ -210,7 +210,7 @@ class IdentifierListTest {
         assertNull(noUriList.aggregationUri)
         val cwtNoUri = noUriList.serializeAsCwt(dsKey, "https://example.com/identifierlists/noagg")
         val payloadNoUri = org.multipaz.cbor.Cbor.decode(
-            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(cwtNoUri).asTagged).payload!!.toByteArray()
+            CoseSign1.fromDataItem(org.multipaz.cbor.Cbor.decode(ByteString(cwtNoUri)).asTagged).payload!!
         )
         assertFalse(payloadNoUri[65530L].hasKey("aggregation_uri"))
         assertNull(IdentifierList.fromCwt(cwtNoUri, iacaCert, atTime = creationTime + 100.seconds).aggregationUri)
@@ -230,7 +230,7 @@ class IdentifierListTest {
             putCborMap(65530L) {
                 put("aggregation_uri", " ")
                 putCborMap("identifiers") {
-                    putCborMap(id1.toByteArray().toDataItem()) {}
+                    putCborMap(id1.toDataItem()) {}
                 }
             }
         }
@@ -244,7 +244,7 @@ class IdentifierListTest {
             putCborMap(65530L) {
                 put("aggregation_uri", 123L)
                 putCborMap("identifiers") {
-                    putCborMap(id1.toByteArray().toDataItem()) {}
+                    putCborMap(id1.toDataItem()) {}
                 }
             }
         }

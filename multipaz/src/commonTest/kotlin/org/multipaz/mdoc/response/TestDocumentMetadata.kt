@@ -9,7 +9,7 @@ import org.multipaz.document.AbstractDocumentMetadata
 class TestDocumentMetadata(
     var nameSpacedData: NameSpacedData
 ) : AbstractDocumentMetadata {
-    override fun serialize() = ByteString(nameSpacedData.encodeAsCbor())
+    override fun serialize() = nameSpacedData.encodeAsCbor()
 
     companion object {
         suspend fun create(

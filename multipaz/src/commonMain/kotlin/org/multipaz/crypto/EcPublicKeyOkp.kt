@@ -30,7 +30,7 @@ data class EcPublicKeyOkp(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_OKP.toDataItem()),
                 Pair(Cose.COSE_KEY_PARAM_CRV.toCoseLabel, curve.coseCurveIdentifier.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toByteArray().toDataItem())
+                Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toDataItem())
             ) + additionalLabels
         )
 

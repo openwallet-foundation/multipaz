@@ -133,7 +133,7 @@ class SimpleEventLogger(
 
         storageTable.insert(
             key = key,
-            data = ByteString(Cbor.encode(eventWithAppData.toDataItem())),
+            data = Cbor.encode(eventWithAppData.toDataItem()),
             partitionId = partitionId,
             expiration = now + expireAfter
         )
@@ -215,7 +215,7 @@ class SimpleEventLogger(
             limit = limit
         )
             .map { (_, encodedData) ->
-                Event.fromDataItem(Cbor.decode(encodedData.toByteArray()))
+                Event.fromDataItem(Cbor.decode(encodedData))
             }
     }
 

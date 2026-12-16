@@ -53,12 +53,12 @@ object PingTransaction: TransactionType<PingTransaction.Payload>(
 
     override fun serializeIso18013Request(payload: Payload): DataItem = buildCborMap {
         payload.string?.let { put("string", it) }
-        payload.blob?.let { put("blob", it.toByteArray().toDataItem()) }
+        payload.blob?.let { put("blob", it) }
     }
 
     override fun parseIso18013Request(dataItem: DataItem): Payload = Payload(
         string = dataItem.getOrNull("string")?.asTstr,
-        blob = dataItem.getOrNull("blob")?.asBstr?.let { ByteString(it) }
+        blob = dataItem.getOrNull("blob")?.asBstr
     )
 
     override fun serializeOpenId4VpRequest(
@@ -120,7 +120,7 @@ object PingTransaction: TransactionType<PingTransaction.Payload>(
             put("string", it.toDataItem())
         }
         transactionData.payload.blob?.let {
-            put("blob", it.toByteArray().toDataItem())
+            put("blob", it.toDataItem())
         }
     }
 
@@ -153,7 +153,7 @@ object PingTransaction: TransactionType<PingTransaction.Payload>(
             }
             transactionData.payload.blob?.let { expectedBlob ->
                 val actualBlob = responseElements["blob"]?.asBstr
-                if (actualBlob == null || !ByteString(actualBlob).equals(expectedBlob)) {
+                if (actualBlob != expectedBlob) {
                     throw IllegalStateException("Blob mismatch")
                 }
             }
@@ -174,7 +174,7 @@ object PingTransaction: TransactionType<PingTransaction.Payload>(
             }
             transactionData.payload.blob?.let { expectedBlob ->
                 val actualBlob = responseClaims["blob"]?.jsonPrimitive?.contentOrNull?.fromBase64Url()
-                if (actualBlob == null || !ByteString(actualBlob).equals(expectedBlob)) {
+                if (actualBlob != expectedBlob) {
                     throw IllegalStateException("Blob mismatch")
                 }
             }

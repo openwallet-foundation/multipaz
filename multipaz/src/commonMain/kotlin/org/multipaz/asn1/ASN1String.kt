@@ -1,6 +1,8 @@
 package org.multipaz.asn1
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.decodeToString
 
 class ASN1String(
     val value: String,
@@ -23,7 +25,14 @@ class ASN1String(
     }
 
     companion object {
-        fun parse(content: ByteArray, tag: Int): ASN1String {
+        /**
+         * Parses an [ASN1String] from its DER content octets.
+         *
+         * @param content the DER content octets.
+         * @param tag the ASN.1 string tag number.
+         * @return the decoded [ASN1String].
+         */
+        fun parse(content: ByteString, tag: Int): ASN1String {
             return ASN1String(content.decodeToString(), tag)
         }
     }

@@ -15,6 +15,7 @@
  */
 package org.multipaz.mdoc.mso
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -33,29 +34,29 @@ import kotlin.test.assertFailsWith
 class StaticAuthDataTest {
     private fun createValidDigestIdMapping(): Map<String, List<ByteArray>> {
         val issuerSignedItemMetadata = buildCborMap {
-            put("random", byteArrayOf(0x50, 0x51, 0x52))
+            put("random", ByteString(0x50, 0x51, 0x52))
             put("digestID", 42)
             put("elementIdentifier", "dataElementName")
             put("elementValue", Simple.NULL)
         }
         val isiMetadataBytes: DataItem = Tagged(24, Bstr(Cbor.encode(issuerSignedItemMetadata)))
-        val encodedIsiMetadataBytes = Cbor.encode(isiMetadataBytes)
+        val encodedIsiMetadataBytes = Cbor.encode(isiMetadataBytes).toByteArray()
         val issuerSignedItemMetadata2 = buildCborMap {
             put("digestID", 43)
-            put("random", byteArrayOf(0x53, 0x54, 0x55))
+            put("random", ByteString(0x53, 0x54, 0x55))
             put("elementIdentifier", "dataElementName2")
             put("elementValue", Simple.NULL)
         }
         val isiMetadata2Bytes: DataItem = Tagged(24, Bstr(Cbor.encode(issuerSignedItemMetadata2)))
-        val encodedIsiMetadata2Bytes = Cbor.encode(isiMetadata2Bytes)
+        val encodedIsiMetadata2Bytes = Cbor.encode(isiMetadata2Bytes).toByteArray()
         val issuerSignedItemMetadata3 = buildCborMap {
             put("digestID", 44)
-            put("random", byteArrayOf(0x53, 0x54, 0x55))
+            put("random", ByteString(0x53, 0x54, 0x55))
             put("elementIdentifier", "portrait")
-            put("elementValue", Cbor.encode(Bstr(byteArrayOf(0x20, 0x21, 0x22, 0x23))))
+            put("elementValue", Cbor.encode(Bstr(ByteString(0x20, 0x21, 0x22, 0x23))))
         }
         val isiMetadata3Bytes: DataItem = Tagged(24, Bstr(Cbor.encode(issuerSignedItemMetadata3)))
-        val encodedIsiMetadata3Bytes = Cbor.encode(isiMetadata3Bytes)
+        val encodedIsiMetadata3Bytes = Cbor.encode(isiMetadata3Bytes).toByteArray()
         val issuerSignedMapping = mutableMapOf<String, List<ByteArray>>()
         issuerSignedMapping["org.namespace"] = listOf(
             encodedIsiMetadataBytes,
@@ -71,9 +72,9 @@ class StaticAuthDataTest {
                 addArray()
                 end()
                 add(Simple.NULL)
-                add(byteArrayOf(0x01, 0x02))
+                add(ByteString(0x01, 0x02))
             }
-        )
+        ).toByteArray()
     }
 
     @Test
@@ -114,7 +115,7 @@ class StaticAuthDataTest {
   ]
 }""",
             Cbor.toDiagnostics(
-                staticAuthData,
+                ByteString(staticAuthData),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -136,7 +137,7 @@ class StaticAuthDataTest {
   "elementValue": null
 } >>)""",
             Cbor.toDiagnostics(
-                list[0],
+                ByteString(list[0]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -148,7 +149,7 @@ class StaticAuthDataTest {
   "elementValue": null
 } >>)""",
             Cbor.toDiagnostics(
-                list[1],
+                ByteString(list[1]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )

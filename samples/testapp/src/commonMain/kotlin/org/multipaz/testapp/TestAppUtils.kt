@@ -208,11 +208,11 @@ object TestAppUtils {
         val encodedEReaderKey = Cbor.encode(eReaderKey.toCoseKey().toDataItem())
         return Cbor.encode(
             buildCborArray {
-                add(Tagged(24, Bstr(encodedDeviceEngagement)))
+                add(Tagged(24, Bstr(ByteString(encodedDeviceEngagement))))
                 add(Tagged(24, Bstr(encodedEReaderKey)))
                 add(handover)
             }
-        )
+        ).toByteArray()
     }
 
 
@@ -1048,7 +1048,7 @@ object TestAppUtils {
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     dsKey,
-                    taggedEncodedMso,
+                    taggedEncodedMso.toByteArray(),
                     true,
                     protectedHeaders,
                     unprotectedHeaders
@@ -1060,7 +1060,7 @@ object TestAppUtils {
                     put("issuerAuth", RawCbor(encodedIssuerAuth))
                 }
             )
-            mdocCredential.certify(ByteString(issuerProvidedAuthenticationData))
+            mdocCredential.certify(issuerProvidedAuthenticationData)
             return
         }
 
@@ -1164,7 +1164,7 @@ object TestAppUtils {
                 val encodedIssuerAuth = Cbor.encode(
                     Cose.coseSign1Sign(
                         spec.signingKey,
-                        taggedEncodedMso,
+                        taggedEncodedMso.toByteArray(),
                         true,
                         protectedHeaders,
                         unprotectedHeaders
@@ -1178,7 +1178,7 @@ object TestAppUtils {
                 )
 
                 // Now that we have issuer-provided authentication data we certify the authentication key.
-                mdocCredential.certify(ByteString(issuerProvidedAuthenticationData))
+                mdocCredential.certify(issuerProvidedAuthenticationData)
             }
         }
 
@@ -1318,7 +1318,7 @@ object TestAppUtils {
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     dsKey,
-                    taggedEncodedMso,
+                    taggedEncodedMso.toByteArray(),
                     true,
                     protectedHeaders,
                     unprotectedHeaders
@@ -1332,7 +1332,7 @@ object TestAppUtils {
             )
 
             // Now that we have issuer-provided authentication data we certify the authentication key.
-            mdocCredential.certify(ByteString(issuerProvidedAuthenticationData))
+            mdocCredential.certify(issuerProvidedAuthenticationData)
         }
         return openid4vciAttestationCompactSerialization
     }

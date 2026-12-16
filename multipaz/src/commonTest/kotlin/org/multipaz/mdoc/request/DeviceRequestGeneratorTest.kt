@@ -16,6 +16,7 @@
 package org.multipaz.mdoc.request
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
@@ -53,7 +54,7 @@ import kotlin.test.assertTrue
 class DeviceRequestGeneratorTest {
     @Test
     fun testDeviceRequestBuilder() = runTest {
-        val encodedSessionTranscript = Cbor.encode(Bstr(byteArrayOf(0x01, 0x02)))
+        val encodedSessionTranscript = Cbor.encode(Bstr(ByteString(0x01, 0x02)))
         val mdlItemsToRequest =  mutableMapOf<String, Map<String, Boolean>>()
         val mdlNsItems = mutableMapOf<String, Boolean>()
         mdlNsItems["family_name"] = true
@@ -82,9 +83,9 @@ class DeviceRequestGeneratorTest {
         ).build()
         val readerCertChain = X509CertChain(listOf(readerCert))
         val mdlRequestInfo = mutableMapOf<String, ByteArray>()
-        mdlRequestInfo["foo"] = Cbor.encode(Tstr("bar"))
-        mdlRequestInfo["bar"] = Cbor.encode(42.toDataItem())
-        val encodedDeviceRequest = DeviceRequestGenerator(encodedSessionTranscript)
+        mdlRequestInfo["foo"] = Cbor.encode(Tstr("bar")).toByteArray()
+        mdlRequestInfo["bar"] = Cbor.encode(42.toDataItem()).toByteArray()
+        val encodedDeviceRequest = DeviceRequestGenerator(encodedSessionTranscript.toByteArray())
             .addDocumentRequest(
                 MDL_DOCTYPE,
                 mdlItemsToRequest,
@@ -104,7 +105,7 @@ class DeviceRequestGeneratorTest {
             .generate()
         val deviceRequest = DeviceRequestParser(
             encodedDeviceRequest,
-            encodedSessionTranscript
+            encodedSessionTranscript.toByteArray()
         )
             .parse()
         assertEquals("1.0", deviceRequest.version)
@@ -134,8 +135,8 @@ class DeviceRequestGeneratorTest {
         val requestInfo = docRequest.requestInfo
         assertNotNull(requestInfo)
         assertEquals(2, requestInfo.keys.size.toLong())
-        assertContentEquals(Cbor.encode(Tstr("bar")), requestInfo["foo"])
-        assertContentEquals(Cbor.encode(42.toDataItem()), requestInfo["bar"])
+        assertContentEquals(Cbor.encode(Tstr("bar")).toByteArray(), requestInfo["foo"])
+        assertContentEquals(Cbor.encode(42.toDataItem()).toByteArray(), requestInfo["bar"])
         docRequest = it.next()
         assertTrue(docRequest.readerAuthenticated)
         assertEquals(MVR_DOCTYPE, docRequest.docType)
@@ -147,7 +148,7 @@ class DeviceRequestGeneratorTest {
         assertEquals(0, docRequest.requestInfo.size.toLong())
 
         // Check that we use the right COSE algorithm identifier...
-        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest))
+        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(ByteString(encodedDeviceRequest)))
         newDeviceRequest.verifyReaderAuthentication(Cbor.decode(encodedSessionTranscript))
         assertEquals(
             Algorithm.ES256.coseAlgorithmIdentifier!!,
@@ -157,7 +158,7 @@ class DeviceRequestGeneratorTest {
 
     @Test
     fun testDeviceRequestBuilderSecureArea() = runTest {
-        val encodedSessionTranscript = Cbor.encode(Bstr(byteArrayOf(0x01, 0x02)))
+        val encodedSessionTranscript = Cbor.encode(Bstr(ByteString(0x01, 0x02)))
         val mdlItemsToRequest =  mutableMapOf<String, Map<String, Boolean>>()
         val mdlNsItems = mutableMapOf<String, Boolean>()
         mdlNsItems["family_name"] = true
@@ -196,7 +197,7 @@ class DeviceRequestGeneratorTest {
         )
         val readerCertChain = X509CertChain(listOf(readerCert, readerRootCert))
 
-        val encodedDeviceRequest = DeviceRequestGenerator(encodedSessionTranscript)
+        val encodedDeviceRequest = DeviceRequestGenerator(encodedSessionTranscript.toByteArray())
             .addDocumentRequest(
                 docType = MDL_DOCTYPE,
                 itemsToRequest = mdlItemsToRequest,
@@ -208,7 +209,7 @@ class DeviceRequestGeneratorTest {
             .generate()
         val deviceRequest = DeviceRequestParser(
             encodedDeviceRequest,
-            encodedSessionTranscript
+            encodedSessionTranscript.toByteArray()
         )
             .parse()
         val docRequest = deviceRequest.docRequests[0]
@@ -216,7 +217,7 @@ class DeviceRequestGeneratorTest {
         assertEquals(readerCertChain, docRequest.readerCertificateChain)
 
         // Check that we use the right COSE algorithm identifier...
-        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest))
+        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(ByteString(encodedDeviceRequest)))
         newDeviceRequest.verifyReaderAuthentication(Cbor.decode(encodedSessionTranscript))
         assertEquals(
             Algorithm.ES256.coseAlgorithmIdentifier!!,

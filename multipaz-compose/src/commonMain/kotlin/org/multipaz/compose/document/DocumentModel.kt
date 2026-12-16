@@ -109,7 +109,7 @@ class DocumentModel private constructor(
 
     private suspend fun initialize() {
         storageData = documentStore.getTags().get<ByteString>(documentOrderKey)?.let {
-            DocumentModelStorageData.fromDataItem(Cbor.decode(it.toByteArray()))
+            DocumentModelStorageData.fromDataItem(Cbor.decode(it))
         } ?: DocumentModelStorageData()
 
         updateMutex.withLock {
@@ -282,7 +282,7 @@ class DocumentModel private constructor(
         val sortingOrder = newOrder.mapIndexed { index, id -> id to index }.toMap()
         storageData.sortingOrder = sortingOrder
         documentStore.getTags().edit {
-            set(documentOrderKey, ByteString(Cbor.encode(storageData.toDataItem())))
+            set(documentOrderKey, Cbor.encode(storageData.toDataItem()))
         }
         _documentInfos.value = _documentInfos.value.sorted()
     }

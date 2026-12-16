@@ -183,7 +183,7 @@ abstract class Credential {
     suspend fun addToDocument() {
         check(_identifier == null)
         val table = document.store.storage.getTable(credentialTableSpec)
-        val blob = ByteString(Cbor.encode(toDataItem()))
+        val blob = Cbor.encode(toDataItem())
         document.addCredential(this) {
             _identifier = table.insert(key = null, partitionId = document.identifier, data = blob)
         }
@@ -197,7 +197,7 @@ abstract class Credential {
         usageCount = dataItem["usageCount"].asNumber.toInt()
 
         if (dataItem.hasKey("data")) {
-            _issuerProvidedData = ByteString(dataItem["data"].asBstr)
+            _issuerProvidedData = dataItem["data"].asBstr
             _validFrom = Instant.fromEpochMilliseconds(dataItem["validFrom"].asNumber)
             _validUntil = Instant.fromEpochMilliseconds(dataItem["validUntil"].asNumber)
         } else {
@@ -430,7 +430,7 @@ abstract class Credential {
                 put("replacementForAlias", replacementForIdentifier!!)
             }
             if (isCertified) {
-                put("data", issuerProvidedData.toByteArray())
+                put("data", issuerProvidedData)
                 put("validFrom", validFrom.toEpochMilliseconds())
                 put("validUntil", validUntil.toEpochMilliseconds())
             }
@@ -444,7 +444,7 @@ abstract class Credential {
     private suspend fun save() {
         check(lock.isLocked)
         val table = document.store.storage.getTable(credentialTableSpec)
-        val blob = ByteString(Cbor.encode(toDataItem()))
+        val blob = Cbor.encode(toDataItem())
         table.update(partitionId = document.identifier, key = identifier, data = blob)
     }
 

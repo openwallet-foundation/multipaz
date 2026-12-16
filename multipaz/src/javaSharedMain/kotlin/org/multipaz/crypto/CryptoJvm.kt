@@ -939,10 +939,10 @@ internal fun getDerEncodedPrivateKeyFromPrivateKeyInfo(privateKeyInfo: ByteArray
     //
     //   Attributes ::= SET OF Attribute
     //
-    val seq = ASN1.decode(privateKeyInfo) as ASN1Sequence
+    val seq = ASN1.decode(privateKeyInfo.wrapAsByteStringUnsafe()) as ASN1Sequence
     val derEncodedPrivateKeyOctetString = seq.elements[2] as ASN1OctetString
     val derEncodedPrivateKey = derEncodedPrivateKeyOctetString.value
-    return (ASN1.decode(derEncodedPrivateKey) as ASN1OctetString).value
+    return (ASN1.decode(derEncodedPrivateKey) as ASN1OctetString).value.toByteArray()
 }
 
 internal fun generatePrivateKeyInfo(
@@ -951,7 +951,7 @@ internal fun generatePrivateKeyInfo(
 ): ByteArray {
     // Generates this according to https://datatracker.ietf.org/doc/html/rfc5208
     //
-    val derEncodedPrivateKey = ASN1.encode(ASN1OctetString(privateKey))
+    val derEncodedPrivateKey = ASN1.encode(ASN1OctetString(privateKey.wrapAsByteStringUnsafe()))
     val seq = ASN1Sequence(listOf(
         ASN1Integer(0),
         ASN1Sequence(listOf(
@@ -959,7 +959,7 @@ internal fun generatePrivateKeyInfo(
         )),
         ASN1OctetString(derEncodedPrivateKey)
     ))
-    return ASN1.encode(seq)
+    return ASN1.encode(seq).toByteArray()
 }
 
 private class JvmSecureRandom : Random() {

@@ -88,7 +88,7 @@ public class DocumentModel {
         self.documentStore = documentStore
         self.storageData = if let encoded = try await documentStore.getTags().getByteString(key: documentOrderKey) {
             DocumentModelStorageData.fromDataItem(
-                try Cbor.shared.decode(encodedCbor: encoded.toByteArray(startIndex: 0, endIndex: encoded.size))
+                try Cbor.shared.decode(encodedCbor: encoded)
             )
         } else {
             DocumentModelStorageData()
@@ -212,7 +212,7 @@ public class DocumentModel {
             editActionFn: { tags in
                 await tags.setByteString(
                     key: self.documentOrderKey,
-                    value: ByteString(bytes: Cbor.shared.encode(item: self.storageData.toDataItem()))
+                    value: Cbor.shared.encode(item: self.storageData.toDataItem())
                 )
             }
         )

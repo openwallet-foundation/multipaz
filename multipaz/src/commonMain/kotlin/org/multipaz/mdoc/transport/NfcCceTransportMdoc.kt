@@ -33,7 +33,7 @@ internal fun parseCceSessionMessageInfo(message: ByteString): CceSessionMessageI
         return CceSessionMessageInfo(seq = null, disconnectNfc = false)
     }
     return try {
-        val item = Cbor.decode(message.toByteArray())
+        val item = Cbor.decode(message)
         if (item is CborMap) {
             val seqNum = item.getOrNull("seq")?.asNumber
             val seq = if (seqNum != null) {

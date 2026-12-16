@@ -41,7 +41,7 @@ import org.multipaz.tools.frontend.onMaxWidth
 import org.multipaz.tools.frontend.renderSdJwtDetails
 import org.multipaz.trustmanagement.TrustResult
 import org.multipaz.util.fromBase64Url
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64
 import org.multipaz.util.toHex
 import kotlinx.coroutines.CancellationException
@@ -1051,7 +1051,8 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                                     val itemVal = signedItem.dataElementValue
                                     val rendered = elementMeta?.renderValue(itemVal)
                                         ?: Cdn.encode(itemVal, CdnGeneratorOptions.Pretty)
-                                    val imgMime = (itemVal as? Bstr)?.value?.let { detectImageMime(it) }
+                                    val imgBytes = (itemVal as? Bstr)?.value?.toByteArray()
+                                    val imgMime = imgBytes?.let { detectImageMime(it) }
 
                                     tr {
                                         key = elemId
@@ -1071,17 +1072,17 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                                         }
                                         td {
                                             css { padding = Padding(6.px, 10.px); fontSize = 12.px; color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
-                                            if (imgMime != null && itemVal is Bstr) {
+                                            if (imgMime != null && imgBytes != null) {
                                                 div {
                                                     css { display = Display.flex; alignItems = AlignItems.center; flexWrap = FlexWrap.wrap; gap = 10.px }
                                                     img {
-                                                        src = "data:$imgMime;base64,${itemVal.value.toBase64()}"
+                                                        src = "data:$imgMime;base64,${imgBytes.toBase64()}"
                                                         alt = elemId
                                                         css { maxHeight = 120.px; borderRadius = 8.px; border = Border(1.px, LineStyle.solid, Color(VerifierColors.SLATE_700)) }
                                                     }
                                                     span {
                                                         css { fontSize = 11.px; color = Color(VerifierColors.SLATE_400) }
-                                                        +"$imgMime (${itemVal.value.size} bytes)"
+                                                        +"$imgMime (${imgBytes.size} bytes)"
                                                     }
                                                 }
                                             } else {
@@ -2144,7 +2145,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                                                         }
                                                         val overrideNonce = manualNonceInputs[idx]?.trim() ?: ""
                                                         val parseNonceOrThrow = { hexStr: String ->
-                                                            ByteString(hexStr.fromHex()).also { bytes ->
+                                                            hexStr.fromHexByteString().also { bytes ->
                                                                 require(bytes.size >= 16) {
                                                                     "Response encryption nonce must be at least 16 bytes (${bytes.size} given)"
                                                                 }
@@ -2261,7 +2262,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
             ResultViewTab.RAW_CDN -> {
                 if (res.rawResponseHex.isNotEmpty()) {
                     val cdnText = try {
-                        Cdn.encode(Cbor.decode(res.rawResponseHex.fromHex()), CdnGeneratorOptions.Pretty)
+                        Cdn.encode(Cbor.decode(res.rawResponseHex.fromHexByteString()), CdnGeneratorOptions.Pretty)
                     } catch (e: Throwable) {
                         "Failed to render DeviceResponse CDN: ${e.message}"
                     }
@@ -2273,7 +2274,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 }
                 if (res.rawSessionTranscriptHex.isNotEmpty()) {
                     val stText = try {
-                        Cdn.encode(Cbor.decode(res.rawSessionTranscriptHex.fromHex()), CdnGeneratorOptions.Pretty)
+                        Cdn.encode(Cbor.decode(res.rawSessionTranscriptHex.fromHexByteString()), CdnGeneratorOptions.Pretty)
                     } catch (e: Throwable) {
                         "Failed to render SessionTranscript CDN: ${e.message}"
                     }
@@ -2285,7 +2286,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 }
                 if (res.rawRequestHex.isNotEmpty()) {
                     val reqText = try {
-                        Cdn.encode(Cbor.decode(res.rawRequestHex.fromHex()), CdnGeneratorOptions.Pretty)
+                        Cdn.encode(Cbor.decode(res.rawRequestHex.fromHexByteString()), CdnGeneratorOptions.Pretty)
                     } catch (e: Throwable) {
                         "Failed to render DeviceRequest CDN: ${e.message}"
                     }
@@ -2311,7 +2312,7 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                             else -> res.readerEngagementUri.removePrefix(DeviceEngagement.QR_URI_PREFIX)
                         }
                         val rawBytes = b64Payload.fromBase64Url()
-                        Cdn.encode(Cbor.decode(rawBytes), CdnGeneratorOptions.Pretty)
+                        Cdn.encode(Cbor.decode(ByteString(rawBytes)), CdnGeneratorOptions.Pretty)
                     } catch (e: Throwable) {
                         "Failed to render $diagTitle CDN: ${e.message}"
                     }

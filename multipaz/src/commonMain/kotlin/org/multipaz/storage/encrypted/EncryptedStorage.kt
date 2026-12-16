@@ -25,6 +25,8 @@ import org.multipaz.storage.base.BaseStorageTable
 import org.multipaz.util.SynchronizedLock
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.withLock
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 import kotlin.time.Instant
@@ -1179,7 +1181,7 @@ class EncryptedStorage @Throws(IllegalArgumentException::class) constructor(
             key: String
         ): ByteArray = Cbor.encode(
             buildCborArray {
-                add(header)
+                add(header.wrapAsByteStringUnsafe())
                 add(tableName)
                 if (partitionId != null) {
                     add(partitionId)
@@ -1188,7 +1190,7 @@ class EncryptedStorage @Throws(IllegalArgumentException::class) constructor(
                 }
                 add(key)
             }
-        )
+        ).toByteArray()
 
         private suspend fun buildMigrationMarkerKey(
             tableName: String,
@@ -1204,7 +1206,7 @@ class EncryptedStorage @Throws(IllegalArgumentException::class) constructor(
                     }
                 }
             )
-            val digest = Crypto.digest(Algorithm.SHA256, encodedTarget)
+            val digest = encodedTarget.withUnsafeByteArray { Crypto.digest(Algorithm.SHA256, it) }
             return "$MIGRATION_MARKER_PREFIX${digest.toBase64Url()}"
         }
 

@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -23,6 +24,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -130,7 +132,7 @@ class HybridPrivateKey(
     override fun toCoseKey(additionalLabels: Map<CoseLabel, DataItem>): CoseKey {
         checkNotDestroyed()
         return publicKey.toCoseKey(
-            mapOf(Pair(Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel, _encoded.copyOf().toDataItem())) +
+            mapOf(Pair(Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel, ByteString(_encoded).toDataItem())) +
                 additionalLabels
         )
     }
@@ -177,10 +179,10 @@ class HybridPrivateKey(
                     listOf(
                         ASN1Integer(0),
                         ASN1Sequence(listOf(ASN1ObjectIdentifier(spec.oid))),
-                        ASN1OctetString(privCopy)
+                        ASN1OctetString(privCopy.wrapAsByteStringUnsafe())
                     )
                 )
-            )
+            ).toByteArray()
         } finally {
             privCopy.secureZero()
         }
@@ -250,7 +252,7 @@ class HybridPrivateKey(
          */
         @Throws(IllegalArgumentException::class)
         fun fromPkcs8(pkcs8Bytes: ByteArray, publicKey: HybridPublicKey? = null): HybridPrivateKey {
-            val seq = ASN1.decode(pkcs8Bytes) as ASN1Sequence
+            val seq = ASN1.decode(pkcs8Bytes.wrapAsByteStringUnsafe()) as ASN1Sequence
             val version = (seq.elements[0] as ASN1Integer).toLong()
             require(version == 0L || version == 1L) { "Unsupported PKCS#8 version $version" }
             val algId = seq.elements[1] as ASN1Sequence
@@ -265,7 +267,7 @@ class HybridPrivateKey(
                         require(pubTag.content.isNotEmpty()) { "Empty PKCS#8 publicKey bit string" }
                         val numUnused = pubTag.content[0].toInt() and 0xFF
                         require(numUnused == 0) { "Unexpected unused bits in PKCS#8 publicKey: $numUnused" }
-                        pubTag.content.copyOfRange(1, pubTag.content.size)
+                        pubTag.content.substring(1, pubTag.content.size)
                     } else {
                         val bs = ASN1.decode(pubTag.content) as ASN1BitString
                         require(bs.numUnusedBits == 0) {
@@ -273,18 +275,14 @@ class HybridPrivateKey(
                         }
                         bs.value
                     }
-                    HybridPublicKey(spec.algorithm, ByteString(bitString))
+                    HybridPublicKey(spec.algorithm, bitString)
                 } else {
                     throw IllegalArgumentException(
                         "publicKey is required to deserialize HybridPrivateKey"
                     )
                 }
             }
-            return try {
-                HybridPrivateKey(spec.algorithm, ByteString(privKeyOctets), resolvedPubKey)
-            } finally {
-                privKeyOctets.secureZero()
-            }
+            return HybridPrivateKey(spec.algorithm, privKeyOctets, resolvedPubKey)
         }
 
         /**
@@ -338,7 +336,7 @@ class HybridPrivateKey(
             val privBytes = coseKey.labels[Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel]?.asBstr
                 ?: throw IllegalArgumentException("Missing priv key in COSE Key")
             val pubKey = HybridPublicKey.fromCoseKey(coseKey)
-            return HybridPrivateKey(pubKey.algorithm, ByteString(privBytes), pubKey)
+            return HybridPrivateKey(pubKey.algorithm, privBytes, pubKey)
         }
 
         /**

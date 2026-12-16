@@ -1,6 +1,7 @@
 package org.multipaz.crypto
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.toDataItem
@@ -8,10 +9,9 @@ import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.testUtilSetupCryptoProvider
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
@@ -71,9 +71,9 @@ class EcPointDecompressionTest {
         )
 
         for (v in vectors) {
-            val gx = v.gxHex.fromHex()
-            val gy = v.gyHex.fromHex()
-            val gyOdd = (gy.last().toInt() and 1) == 1
+            val gx = v.gxHex.fromHexByteString()
+            val gy = v.gyHex.fromHexByteString()
+            val gyOdd = (gy[gy.size - 1].toInt() and 1) == 1
 
             val compressedSameParity = CoseKey(
                 mapOf(
@@ -85,8 +85,8 @@ class EcPointDecompressionTest {
             )
             val decompressed = EcPublicKey.fromCoseKey(compressedSameParity) as EcPublicKeyDoubleCoordinate
             assertEquals(v.curve, decompressed.curve)
-            assertContentEquals(gx, decompressed.x.toByteArray())
-            assertContentEquals(gy, decompressed.y.toByteArray())
+            assertEquals(gx, decompressed.x)
+            assertEquals(gy, decompressed.y)
 
             // Flipping the parity bit yields -G = (Gx, p - Gy), which is also on the curve
             val compressedNegated = CoseKey(
@@ -107,7 +107,7 @@ class EcPointDecompressionTest {
     @Test
     fun rejectsInvalidCompressedAndUncompressedPoints() {
         // x >= p on P-256 (all 0xff)
-        val xGeP = ByteArray(32) { 0xff.toByte() }
+        val xGeP = ByteString(ByteArray(32) { 0xff.toByte() })
         val coseXGeP = CoseKey(
             mapOf(
                 Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_EC2.toDataItem(),
@@ -121,7 +121,7 @@ class EcPointDecompressionTest {
         }
 
         // x = 1 on P-256 has x^3 - 3x + b non-residue mod p (not on curve)
-        val offCurveX = ByteArray(32).apply { this[31] = 1 }
+        val offCurveX = ByteString(ByteArray(32).apply { this[31] = 1 })
         val coseOffCurveCompressed = CoseKey(
             mapOf(
                 Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_EC2.toDataItem(),
@@ -135,7 +135,7 @@ class EcPointDecompressionTest {
         }
 
         // Uncompressed (1, 1) is not on P-256
-        val one = ByteArray(32).apply { this[31] = 1 }
+        val one = ByteString(ByteArray(32).apply { this[31] = 1 })
         val coseOffCurveUncompressed = CoseKey(
             mapOf(
                 Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_EC2.toDataItem(),
@@ -163,7 +163,7 @@ class EcPointDecompressionTest {
             CoseKey(
                 mapOf(
                     Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_EC2.toDataItem(),
-                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteArray(32)),
+                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteString(ByteArray(32))),
                     Cose.COSE_KEY_PARAM_Y.toCoseLabel to Simple.TRUE,
                 )
             ),
@@ -178,14 +178,14 @@ class EcPointDecompressionTest {
                 mapOf(
                     Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_EC2.toDataItem(),
                     Cose.COSE_KEY_PARAM_CRV.toCoseLabel to (1L + (1L shl 32)).toDataItem(),
-                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteArray(32)),
+                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteString(ByteArray(32))),
                     Cose.COSE_KEY_PARAM_Y.toCoseLabel to Simple.TRUE,
                 )
             ),
             CoseKey(
                 mapOf(
                     Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_OKP.toDataItem(),
-                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteArray(32)),
+                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteString(ByteArray(32))),
                 )
             ),
             CoseKey(
@@ -198,7 +198,7 @@ class EcPointDecompressionTest {
                 mapOf(
                     Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_OKP.toDataItem(),
                     Cose.COSE_KEY_PARAM_CRV.toCoseLabel to (EcCurve.X25519.coseCurveIdentifier.toLong() + (1L shl 32)).toDataItem(),
-                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteArray(32)),
+                    Cose.COSE_KEY_PARAM_X.toCoseLabel to Bstr(ByteString(ByteArray(32))),
                 )
             ),
         )) {

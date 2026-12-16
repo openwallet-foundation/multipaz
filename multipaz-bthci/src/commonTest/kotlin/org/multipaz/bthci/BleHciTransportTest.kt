@@ -88,6 +88,7 @@ import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.util.Constants
 import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import kotlin.concurrent.Volatile
@@ -147,7 +148,7 @@ class BleHciTransportTest {
 
         private fun appendCborDiagnosticCommentLocked(cborBytes: ByteArray) {
             val diag = Cbor.toDiagnostics(
-                cborBytes,
+                ByteString(cborBytes),
                 setOf(DiagnosticOption.PRETTY_PRINT, DiagnosticOption.EMBEDDED_CBOR)
             )
             for (line in diag.lines()) {
@@ -1879,7 +1880,7 @@ class BleHciTransportTest {
                 .build()
         )
 
-        val annexDResponseItem = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex())
+        val annexDResponseItem = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
         val annexDIssuerSigned = annexDResponseItem["documents"].asArray.first()["issuerSigned"]
         val annexDMdlItems = annexDIssuerSigned["nameSpaces"][DrivingLicense.MDL_NAMESPACE].asArray
         val mandatoryItems = annexDMdlItems.filter { taggedItem ->
@@ -1897,7 +1898,7 @@ class BleHciTransportTest {
             }
             put("issuerAuth", annexDIssuerSigned["issuerAuth"])
         }
-        credential.certify(ByteString(Cbor.encode(issuerSigned)))
+        credential.certify(Cbor.encode(issuerSigned))
 
         return StaticTestPresentmentSource(
             documentStore = documentStore,
@@ -2962,7 +2963,7 @@ class BleHciTransportTest {
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = eDeviceKey.publicKey,
-                    encodedSessionTranscript = encodedSessionTranscript
+                    encodedSessionTranscript = encodedSessionTranscript.toByteArray()
                 )
 
                 val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
@@ -2976,7 +2977,7 @@ class BleHciTransportTest {
                     )
                 }
                 val sessionEstablishment = readerSessionEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
                     statusCode = null
                 )
 
@@ -2987,7 +2988,7 @@ class BleHciTransportTest {
                 assertEquals(null, status)
                 assertNotNull(encodedDeviceResponse)
 
-                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
                 deviceResponse.verify(
                     sessionTranscript = sessionTranscript,
                     eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),
@@ -3113,12 +3114,12 @@ class BleHciTransportTest {
                     buildCborMap {
                         put("request", "hello from reader over 23-byte default ATT_MTU")
                     }
-                )
+                ).toByteArray()
                 val msgFromMdoc = Cbor.encode(
                     buildCborMap {
                         put("response", "reply from mdoc over 23-byte default ATT_MTU")
                     }
-                )
+                ).toByteArray()
 
                 coroutineScope {
                     val recvJob = async { mdoc.waitForMessage() }
@@ -4485,7 +4486,7 @@ class BleHciTransportTest {
             val encodedReaderEngagement = Cbor.encode(
                 readerEngagement.toDataItem(MdocEngagementType.READER_QR)
             )
-            val qrUri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toBase64Url()
+            val qrUri = ReaderEngagement.QR_URI_PREFIX + encodedReaderEngagement.toByteArray().toBase64Url()
 
             var holderTelemetry: PresentmentTelemetry? = null
             coroutineScope {
@@ -4511,15 +4512,15 @@ class BleHciTransportTest {
                 val firstMessage = readerTransport.waitForMessage()
                 val encodedDeviceEngagement = SessionEncryption.getDeviceEngagementBytes(firstMessage)
                 val decodedDeviceEngagement = DeviceEngagement.fromDataItem(
-                    dataItem = Cbor.decode(encodedDeviceEngagement),
+                    dataItem = Cbor.decode(ByteString(encodedDeviceEngagement)),
                     engagementType = MdocEngagementType.READER_QR,
                 )
                 assertTrue(decodedDeviceEngagement.connectionMethods.isEmpty())
 
-                val handover = ReaderEngagement.computeHandover(encodedReaderEngagement)
+                val handover = ReaderEngagement.computeHandover(encodedReaderEngagement.toByteArray())
                 val encodedEReaderKey = Cbor.encode(eReaderKey.publicKey.toCoseKey().toDataItem())
                 val sessionTranscript = buildCborArray {
-                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedDeviceEngagement)))
+                    add(Tagged(Tagged.ENCODED_CBOR, Bstr(ByteString(encodedDeviceEngagement))))
                     add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedEReaderKey)))
                     add(handover)
                 }
@@ -4527,7 +4528,7 @@ class BleHciTransportTest {
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = decodedDeviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = Cbor.encode(sessionTranscript),
+                    encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
                 )
 
                 val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
@@ -4542,7 +4543,7 @@ class BleHciTransportTest {
                 }
                 readerTransport.sendMessage(
                     readerSessionEncryption.encryptMessage(
-                        messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+                        messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
                         statusCode = null,
                     )
                 )
@@ -4552,7 +4553,7 @@ class BleHciTransportTest {
                 assertNull(status)
                 assertNotNull(encodedDeviceResponse)
 
-                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
                 deviceResponse.verify(
                     sessionTranscript = sessionTranscript,
                     eReaderKey = AsymmetricKey.AnonymousExplicit(eReaderKey, Algorithm.ECDH_P256),

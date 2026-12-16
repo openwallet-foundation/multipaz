@@ -34,6 +34,7 @@ import web.file.FileReader
 import web.html.InputType
 import web.cssom.*
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
@@ -79,7 +80,7 @@ val MsoNamespacesViewerComponent = FC {
         val issuerAuth = dataItem["issuerAuth"].asCoseSign1
         val mso = try {
             val payload = issuerAuth.payload ?: error("No payload in issuerAuth")
-            val decodedPayload = Cbor.decode(payload.toByteArray())
+            val decodedPayload = Cbor.decode(payload)
             val msoBytes = if (decodedPayload.majorType == org.multipaz.cbor.MajorType.TAG) {
                 decodedPayload.asTagged.asBstr
             } else {
@@ -93,7 +94,7 @@ val MsoNamespacesViewerComponent = FC {
     }
 
     fun parseInput(bytes: ByteArray, type: String): ParsedResult {
-        val dataItem = Cbor.decode(bytes)
+        val dataItem = Cbor.decode(ByteString(bytes))
 
         if (type == "mso") {
             return ParsedResult.Mso(parseMso(dataItem))
@@ -869,7 +870,7 @@ fun react.ChildrenBuilder.renderNamespacesDetails(
 
                                     if (isImage != null) {
                                         img {
-                                            src = "data:image/jpeg;base64,${isImage.toBase64()}"
+                                            src = "data:image/jpeg;base64,${isImage.toByteArray().toBase64()}"
                                             css {
                                                 maxWidth = 150.px
                                                 maxHeight = 200.px
@@ -1017,11 +1018,11 @@ fun react.ChildrenBuilder.renderIssuerSignedDetails(
         val rawMsoBytes = try {
             val payload = result.issuerAuth?.payload
             if (payload != null) {
-                val decodedPayload = Cbor.decode(payload.toByteArray())
+                val decodedPayload = Cbor.decode(payload)
                 if (decodedPayload.majorType == MajorType.TAG) {
-                    decodedPayload.asTagged.asBstr
+                    decodedPayload.asTagged.asBstr.toByteArray()
                 } else {
-                    decodedPayload.asBstr
+                    decodedPayload.asBstr.toByteArray()
                 }
             } else null
         } catch (e: Throwable) {

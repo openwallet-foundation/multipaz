@@ -42,7 +42,7 @@ data class ZkDocument(
      */
     fun toDataItem(): DataItem {
         return buildCborMap {
-            put("proof", proof.toByteArray().toDataItem())
+            put("proof", proof)
             put("documentData", Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(documentData.toDataItem()))))
             if (docRequestIds != null) {
                 putCborArray("docRequestIds") {
@@ -79,7 +79,7 @@ data class ZkDocument(
             val docRequestIds = dataItem.getOrNull("docRequestIds")?.asDocRequestIds()
             return ZkDocument(
                 documentData = ZkDocumentData.fromDataItem(Cbor.decode(zkDocumentDataBytes.asTagged.asBstr)),
-                proof = ByteString(proof),
+                proof = proof,
                 docRequestIds = docRequestIds,
             )
         }

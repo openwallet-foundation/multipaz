@@ -974,12 +974,11 @@ class BleTransportTest {
         val compressedCoseKey = buildCborMap {
             put(1, 2)
             put(-1, 1)
-            put(-2, dcKey.x.toByteArray())
+            put(-2, dcKey.x)
             put(-3, yParity)
         }
-        val rawESenderKeyBytes = ByteString(
+        val rawESenderKeyBytes =
             Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(compressedCoseKey))))
-        )
         val rawIdent = deriveBleIdent(rawESenderKeyBytes)
         assertFalse(rawIdent.contentEquals(senderIdent))
 

@@ -21,6 +21,7 @@ import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
 import org.multipaz.mdoc.TestVectors
 import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toHex
 import kotlin.time.Instant
 import org.multipaz.crypto.Algorithm
@@ -32,17 +33,17 @@ class MobileSecurityObjectParserTest {
     @Test
     fun testMSOParserWithVectors() {
         val deviceResponse =
-            Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex())
+            Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
         val documentDataItem = deviceResponse["documents"][0]
         val issuerSigned = documentDataItem["issuerSigned"]
         val issuerAuthDataItem = issuerSigned["issuerAuth"]
-        val mobileSecurityObjectBytes = Cbor.decode(issuerAuthDataItem.asCoseSign1.payload!!.toByteArray())
+        val mobileSecurityObjectBytes = Cbor.decode(issuerAuthDataItem.asCoseSign1.payload!!)
         val mobileSecurityObject = mobileSecurityObjectBytes.asTaggedEncodedCbor
         val encodedMobileSecurityObject = Cbor.encode(mobileSecurityObject)
 
         // the response above and all the following constants are from ISO 18013-5 D.4.1.2 mdoc
         // response - the goal is to check that the parser returns the expected values
-        val mso = MobileSecurityObjectParser(encodedMobileSecurityObject).parse()
+        val mso = MobileSecurityObjectParser(encodedMobileSecurityObject.toByteArray()).parse()
         assertEquals("1.0", mso.version)
         assertEquals(Algorithm.SHA256, mso.digestAlgorithm)
         assertEquals("org.iso.18013.5.1.mDL", mso.docType)

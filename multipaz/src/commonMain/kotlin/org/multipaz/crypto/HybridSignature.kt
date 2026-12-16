@@ -41,7 +41,7 @@ data class HybridSignature(
      */
     override fun toDataItem(): DataItem {
         return buildCborMap {
-            put("hybrid", signature.toByteArray())
+            put("hybrid", signature)
         }
     }
 
@@ -76,7 +76,7 @@ data class HybridSignature(
             require(dataItem is CborMap && dataItem.hasKey("hybrid")) {
                 "Invalid HybridSignature CBOR: $dataItem"
             }
-            return HybridSignature(ByteString(dataItem["hybrid"].asBstr))
+            return HybridSignature(dataItem["hybrid"].asBstr)
         }
     }
 }

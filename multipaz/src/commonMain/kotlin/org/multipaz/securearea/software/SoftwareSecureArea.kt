@@ -48,6 +48,8 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.annotation.CborSerializable
 import org.multipaz.crypto.Hkdf
 import org.multipaz.prompt.PassphraseEvaluation
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.prompt.PromptDismissedException
 import org.multipaz.prompt.PromptModel
 import org.multipaz.prompt.PromptModelNotAvailableException
@@ -151,7 +153,7 @@ class SoftwareSecureArea private constructor(
             val encodedPublicKey = Cbor.encode(privateKey.publicKey.toCoseKey().toDataItem())
             val keyMetadata = if (settings.passphraseRequired) {
                 val secretKey = derivePrivateKeyEncryptionKey(encodedPublicKey, settings.passphrase!!)
-                val cleartextPrivateKey = Cbor.encode(privateKey.toCoseKey().toDataItem())
+                val cleartextPrivateKey = Cbor.encode(privateKey.toCoseKey().toDataItem()).toByteArray()
                 val iv = random.nextBytes(12)
                 val encryptedPrivateKey = try {
                     Crypto.encrypt(
@@ -169,9 +171,9 @@ class SoftwareSecureArea private constructor(
                     algorithm = settings.algorithm,
                     passphraseRequired = true,
                     privateKey = null,
-                    encryptedPrivateKey = ByteString(encryptedPrivateKey),
-                    encryptedPrivateKeyIv = ByteString(iv),
-                    encodedPublicKey = ByteString(encodedPublicKey),
+                    encryptedPrivateKey = encryptedPrivateKey.wrapAsByteStringUnsafe(),
+                    encryptedPrivateKeyIv = iv.wrapAsByteStringUnsafe(),
+                    encodedPublicKey = encodedPublicKey,
                     passphraseConstraints = settings.passphraseConstraints,
                     userAuthenticationRequired = if (settings.userAuthenticationRequired) true else null,
                     userAuthenticationTypes = if (settings.userAuthenticationRequired) settings.userAuthenticationTypes else null
@@ -183,7 +185,7 @@ class SoftwareSecureArea private constructor(
                     privateKey = privateKey,
                     encryptedPrivateKey = null,
                     encryptedPrivateKeyIv = null,
-                    encodedPublicKey = ByteString(encodedPublicKey),
+                    encodedPublicKey = encodedPublicKey,
                     passphraseConstraints = null,
                     userAuthenticationRequired = if (settings.userAuthenticationRequired) true else null,
                     userAuthenticationTypes = if (settings.userAuthenticationRequired) settings.userAuthenticationTypes else null
@@ -191,7 +193,7 @@ class SoftwareSecureArea private constructor(
             }
             val newAlias = storageTable.insert(
                 key = alias,
-                data = ByteString(keyMetadata.toCbor())
+                data = keyMetadata.toCbor()
             )
             return getKeyInfo(newAlias)
         } catch (e: Exception) {
@@ -201,19 +203,21 @@ class SoftwareSecureArea private constructor(
     }
 
     private suspend fun derivePrivateKeyEncryptionKey(
-        encodedPublicKey: ByteArray,
+        encodedPublicKey: ByteString,
         passphrase: String
     ): SecretKey {
         val info = "ICPrivateKeyEncryption1".encodeToByteArray()
         val ikm = passphrase.encodeToByteArray()
         return try {
-            Hkdf.deriveKey(
-                Algorithm.HMAC_SHA256,
-                SecretKey(ikm),
-                encodedPublicKey,
-                info,
-                32
-            )
+            encodedPublicKey.withUnsafeByteArray { salt ->
+                Hkdf.deriveKey(
+                    Algorithm.HMAC_SHA256,
+                    SecretKey(ikm),
+                    salt,
+                    info,
+                    32
+                )
+            }
         } finally {
             ikm.secureZero()
         }
@@ -235,7 +239,7 @@ class SoftwareSecureArea private constructor(
     ): KeyData {
         val data = storageTable.get(alias)
             ?: throw IllegalArgumentException("No key with given alias")
-        val keyMetadata = KeyMetadata.fromCbor(data.toByteArray())
+        val keyMetadata = KeyMetadata.fromCbor(data)
 
         var passphrase: String? = null
         var userAuthenticated = false
@@ -253,7 +257,7 @@ class SoftwareSecureArea private constructor(
             if (passphrase == null) {
                 throw KeyLockedException("No passphrase provided")
             }
-            val encodedPublicKey = keyMetadata.encodedPublicKey.toByteArray()
+            val encodedPublicKey = keyMetadata.encodedPublicKey
             val encryptedPrivateKey = keyMetadata.encryptedPrivateKey!!.toByteArray()
             val iv = keyMetadata.encryptedPrivateKeyIv!!.toByteArray()
             val secretKey = derivePrivateKeyEncryptionKey(encodedPublicKey, passphrase)
@@ -266,7 +270,7 @@ class SoftwareSecureArea private constructor(
                 secretKey.close()
             }
             val parsedKey = try {
-                PrivateKey.fromDataItem(Cbor.decode(encodedPrivateKey))
+                PrivateKey.fromDataItem(Cbor.decodeWhole(encodedPrivateKey, 0))
             } finally {
                 encodedPrivateKey.secureZero()
             }
@@ -410,8 +414,8 @@ class SoftwareSecureArea private constructor(
         }
         val data = storageTable.get(alias)
             ?: throw IllegalArgumentException("No key with the given alias '$alias'")
-        val keyMetadata = KeyMetadata.fromCbor(data.toByteArray())
-        val publicKey = PublicKey.fromDataItem(Cbor.decode(keyMetadata.encodedPublicKey.toByteArray()))
+        val keyMetadata = KeyMetadata.fromCbor(data)
+        val publicKey = PublicKey.fromDataItem(Cbor.decode(keyMetadata.encodedPublicKey))
         val keyInfo = SoftwareKeyInfo(
             alias,
             publicKey,

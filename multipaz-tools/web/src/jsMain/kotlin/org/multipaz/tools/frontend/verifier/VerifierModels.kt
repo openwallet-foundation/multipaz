@@ -7,6 +7,7 @@
 package org.multipaz.tools.frontend.verifier
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -98,6 +99,7 @@ import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
 import org.multipaz.utopia.knowntypes.addUtopiaTypes
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import kotlinx.coroutines.CancellationException
@@ -513,7 +515,7 @@ suspend fun collectTrustedAuthorityOptions(
                     ?: "Trusted Issuer X.509"
                 addOption(
                     akiHex = akiBytes.toHex().lowercase(),
-                    akiBase64Url = akiBytes.toBase64Url(),
+                    akiBase64Url = akiBytes.toByteArray().toBase64Url(),
                     label = label,
                 )
             }
@@ -753,7 +755,7 @@ fun parsePrivateKeyFromInput(raw: String, matchingPublicKey: PublicKey? = null):
             val dataItem = try {
                 Cdn.parse(trimmed)
             } catch (_: Throwable) {
-                Cbor.decode(decodeInputToBytes(trimmed))
+                Cbor.decode(ByteString(decodeInputToBytes(trimmed)))
             }
             PrivateKey.fromCoseKey(CoseKey.fromDataItem(dataItem))
         }
@@ -812,7 +814,7 @@ fun configFromSingleCannedRequest(
     }
 
     val converted = buildDeviceRequestFromDcql(
-        sessionTranscript = Cbor.decode(byteArrayOf(0x80.toByte())),
+        sessionTranscript = Cbor.decode(ByteString(0x80.toByte())),
         dcql = dcql,
         transactions = transactionsMap,
     )
@@ -864,7 +866,7 @@ fun configFromMultiCannedRequest(
     }
 
     val converted = buildDeviceRequestFromDcql(
-        sessionTranscript = Cbor.decode(byteArrayOf(0x80.toByte())),
+        sessionTranscript = Cbor.decode(ByteString(0x80.toByte())),
         dcqlString = canned.dcqlString,
         transactions = transactionsMap,
     )
@@ -1054,7 +1056,7 @@ fun parseEncodedDeviceRequestInput(input: String): DeviceRequest {
         decodeInputToBytes(trimmed)
     }
     require(bytes.isNotEmpty()) { "Decoded DeviceRequest payload is empty" }
-    return DeviceRequest.fromDataItem(Cbor.decode(bytes))
+    return DeviceRequest.fromDataItem(Cbor.decode(ByteString(bytes)))
 }
 
 /**
@@ -1449,7 +1451,7 @@ private suspend fun buildSignedDeviceRequestFromRawCdn(
             }
             val readerAuthenticationAllBytes = Cbor.encode(
                 Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(readerAuthenticationAll)))
-            )
+            ).toByteArray()
             val signatures = config.readerAuthAllKeyRefs.map { keyRef ->
                 val (signingKey, isPlaceholder) = resolveSigningKey(keyRef)
                 if (isPlaceholder) previewPlaceholderUsed = true
@@ -1571,7 +1573,7 @@ internal fun containsPrivateKeyMaterial(rawText: String): Boolean {
         } catch (e: Error) {
             throw e
         } catch (_: Throwable) {
-            Cbor.decode(decodeInputToBytes(trimmed))
+            Cbor.decode(ByteString(decodeInputToBytes(trimmed)))
         }
         val map = di.asMap
         val kty = map[CoseNumberLabel(Cose.COSE_KEY_KTY).toDataItem()]?.asNumber
@@ -1669,7 +1671,7 @@ suspend fun resolveDocEncryption(enc: DocEncryptionConfig): Pair<EncryptionParam
                 val di = try {
                     Cdn.parse(pubText)
                 } catch (_: Throwable) {
-                    Cbor.decode(decodeInputToBytes(pubText))
+                    Cbor.decode(ByteString(decodeInputToBytes(pubText)))
                 }
                 CoseKey.fromDataItem(di).ecPublicKey
             }
@@ -2043,7 +2045,7 @@ fun deviceRequestConfigFromJsonString(raw: String): DeviceRequestConfig {
                 val parsed = Cdn.parse(rawCdnText.trim())
                 rawCdnText to Cbor.encode(parsed).toHex()
             } else if (rawCborHex.isNotBlank()) {
-                val parsed = Cbor.decode(rawCborHex.trim().fromHex())
+                val parsed = Cbor.decode(rawCborHex.trim().fromHexByteString())
                 Cdn.encode(parsed, CdnGeneratorOptions.Pretty) to Cbor.encode(parsed).toHex()
             } else {
                 "" to ""
@@ -2279,7 +2281,7 @@ suspend fun generateSelfSignedReaderKey(
                             ASN1TagClass.CONTEXT_SPECIFIC,
                             ASN1Encoding.PRIMITIVE,
                             2, // dNSName
-                            cleanDns.encodeToByteArray(),
+                            cleanDns.encodeToByteString(),
                         )
                     )
                 )

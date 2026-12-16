@@ -157,7 +157,7 @@ class VerifierZkpTest {
         val encodedIssuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedEncodedMso,
+                message = taggedEncodedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -173,7 +173,7 @@ class VerifierZkpTest {
                 put("issuerAuth", RawCbor(encodedIssuerAuth))
             }
         )
-        mdlCred.certify(ByteString(issuerProvidedAuthenticationData))
+        mdlCred.certify(issuerProvidedAuthenticationData)
 
         val longfellowSystem = LongfellowZkSystem().apply { addDefaultCircuits() }
         val zkRepo = ZkSystemRepository().add(longfellowSystem)
@@ -204,7 +204,7 @@ class VerifierZkpTest {
     private fun testSessionTranscript() = buildCborArray {
         add(Simple.NULL)
         add(Simple.NULL)
-        add(byteArrayOf(5, 6, 7, 8))
+        add(ByteString(5, 6, 7, 8))
     }
 
     private fun ageOver18Claim() = MdocRequestedClaim(

@@ -29,6 +29,8 @@ import org.multipaz.crypto.Hkdf
 import org.multipaz.crypto.SecretKey
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.util.Logger
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 private const val TAG = "SessionEncryption"
 
@@ -95,8 +97,10 @@ class SessionEncryption(
             return
         }
         val sharedSecret = Crypto.keyAgreement(eSelfKey, remotePublicKey)
-        val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript)))
-        val salt = Crypto.digest(Algorithm.SHA256, sessionTranscriptBytes)
+        val sessionTranscriptBytes = Cbor.encode(Tagged(24, Bstr(encodedSessionTranscript.wrapAsByteStringUnsafe())))
+        val salt = sessionTranscriptBytes.withUnsafeByteArray {
+            Crypto.digest(Algorithm.SHA256, it)
+        }
         val deviceSK: SecretKey
         val readerSK: SecretKey
         try {
@@ -205,7 +209,7 @@ class SessionEncryption(
                 checkNotNull(messageCiphertext) { "Data cannot be empty in initial message" }
             }
             if (messageCiphertext != null) {
-                put("data", messageCiphertext)
+                put("data", messageCiphertext.wrapAsByteStringUnsafe())
             }
             if (statusCode != null) {
                 put("status", statusCode)
@@ -219,7 +223,7 @@ class SessionEncryption(
             nextSequenceNumber_++
         })
         sessionEstablishmentSent = true
-        return messageData
+        return messageData.toByteArray()
     }
 
     /**
@@ -237,7 +241,7 @@ class SessionEncryption(
         messageData: ByteArray
     ): Pair<ByteArray?, Long?> {
         ensureInitialized()
-        val map = Cbor.decode(messageData)
+        val map = Cbor.decode(messageData.wrapAsByteStringUnsafe())
         require(!map.hasKey("deviceEngagementBytes")) {
             "Unexpected deviceEngagementBytes in encrypted SessionMessage"
         }
@@ -257,7 +261,7 @@ class SessionEncryption(
         val dataDataItem = map.getOrNull("data")
         var messageCiphertext: ByteArray? = null
         if (dataDataItem != null) {
-            messageCiphertext = dataDataItem.asBstr
+            messageCiphertext = dataDataItem.asBstr.toByteArray()
         }
         val statusDataItem = map.getOrNull("status")
         val status = statusDataItem?.asNumber
@@ -300,14 +304,14 @@ class SessionEncryption(
          * public key and original encoded bytes.
          */
         fun getEReaderKey(sessionEstablishmentMessage: ByteArray): EReaderKey {
-            val map = Cbor.decode(sessionEstablishmentMessage)
+            val map = Cbor.decode(sessionEstablishmentMessage.wrapAsByteStringUnsafe())
             val item = map["eReaderKey"]
             require(item is Tagged && item.tagNumber == Tagged.ENCODED_CBOR) {
                 "Expected CBOR tag ${Tagged.ENCODED_CBOR} on eReaderKey"
             }
             val encodedCoseKey = item.taggedItem.asBstr
             val publicKey = Cbor.decode(encodedCoseKey).asCoseKey.ecPublicKey
-            return EReaderKey(publicKey, ByteString(encodedCoseKey))
+            return EReaderKey(publicKey, encodedCoseKey)
         }
 
         /**
@@ -321,9 +325,9 @@ class SessionEncryption(
         fun encodeDeviceEngagementMessage(encodedDeviceEngagement: ByteArray): ByteArray =
             Cbor.encode(
                 buildCborMap {
-                    putTaggedEncodedCbor("deviceEngagementBytes", encodedDeviceEngagement)
+                    putTaggedEncodedCbor("deviceEngagementBytes", encodedDeviceEngagement.wrapAsByteStringUnsafe())
                 }
-            )
+            ).toByteArray()
 
         /**
          * Extracts the raw CBOR-encoded `DeviceEngagement` bytes (`#6.24(bstr .cbor DeviceEngagement)`)
@@ -336,7 +340,7 @@ class SessionEncryption(
          *   `"deviceEngagementBytes"` `SessionMessage`.
          */
         fun getDeviceEngagementBytes(sessionMessage: ByteArray): ByteArray {
-            val map = Cbor.decode(sessionMessage)
+            val map = Cbor.decode(sessionMessage.wrapAsByteStringUnsafe())
             require(map.hasKey("deviceEngagementBytes")) {
                 "Expected deviceEngagementBytes in initial Reader QR SessionMessage"
             }
@@ -349,7 +353,7 @@ class SessionEncryption(
             require(item is Tagged && item.tagNumber == Tagged.ENCODED_CBOR) {
                 "Expected CBOR tag ${Tagged.ENCODED_CBOR} on deviceEngagementBytes"
             }
-            return item.taggedItem.asBstr
+            return item.taggedItem.asBstr.toByteArray()
         }
     }
 }

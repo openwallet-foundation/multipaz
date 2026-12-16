@@ -43,6 +43,8 @@ import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.openid.OpenID4VP
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.openid.OpenID4VPErrorCode
 import org.multipaz.openid.OpenID4VPWalletMetadata
 import org.multipaz.openid.dcql.DcqlQuery
@@ -449,7 +451,7 @@ private suspend fun mdocUriSchemePresentment(
     try {
         val url = Url(uri)
         val readerEngagementEncoded = url.host.fromBase64Url()
-        val readerEngagementDataItem = Cbor.decode(readerEngagementEncoded)
+        val readerEngagementDataItem = Cbor.decode(readerEngagementEncoded.wrapAsByteStringUnsafe())
 
         // ReaderEngagement is really the same as DeviceEngagement so just re-use the parser
         val readerEngagement = DeviceEngagement.fromDataItem(readerEngagementDataItem)
@@ -500,14 +502,14 @@ private suspend fun mdocUriSchemePresentment(
             Crypto.digest(Algorithm.SHA256, Cbor.encode(
                 Tagged(
                     tagNumber = Tagged.ENCODED_CBOR,
-                    taggedItem = Bstr(readerEngagementEncoded)
-                ))
-            )
+                    taggedItem = Bstr(readerEngagementEncoded.wrapAsByteStringUnsafe())
+                )).toByteArray()
+            ).wrapAsByteStringUnsafe()
         )
 
         val sessionTranscript = buildCborArray {
             add(deviceEngagementBytesDataItem)
-            add(Cbor.decode(readerEngagement.eDeviceKeyBytes.toByteArray()))
+            add(Cbor.decode(readerEngagement.eDeviceKeyBytes))
             add(engagementToApp)
         }
         sessionTranscriptDataItem = sessionTranscript
@@ -517,14 +519,14 @@ private suspend fun mdocUriSchemePresentment(
             role = MdocRole.MDOC,
             eSelfKey = eDeviceKey,
             remotePublicKey = eReaderKey,
-            encodedSessionTranscript = Cbor.encode(sessionTranscript)
+            encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray()
         )
         createdSessionEncryption = sessionEncryption
 
         val tBeforeInitialPost = Clock.System.now()
         val initialResponse = httpClient.post(readerUrl) {
             contentType(ContentType.Application.Cbor)
-            setBody(Cbor.encode(deviceEngagementMessage))
+            setBody(Cbor.encode(deviceEngagementMessage).toByteArray())
         }
         if (initialResponse.status != HttpStatusCode.OK) {
             throw IllegalStateException("Unexpected HTTP response ${initialResponse.status} from reader")
@@ -552,7 +554,7 @@ private suspend fun mdocUriSchemePresentment(
             requestSizeBytes = (requestSizeBytes ?: 0) + messageFromReader.size
 
             Logger.dCbor(TAG, "DeviceRequest", messageFromReader)
-            val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(messageFromReader))
+            val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(messageFromReader.wrapAsByteStringUnsafe()))
             val currentRequestDataItem = deviceRequest.toDataItem()
             lastDeviceRequest = currentRequestDataItem
             deviceRequest.verifyReaderAuthentication(sessionTranscript)
@@ -579,10 +581,12 @@ private suspend fun mdocUriSchemePresentment(
             val encryptStartTime = Clock.System.now()
             val responsePlaintext = Cbor.encode(currentResponseDataItem)
             responseSizeBytes = (responseSizeBytes ?: 0) + responsePlaintext.size
-            val encryptedResponse = sessionEncryption.encryptMessage(
-                messagePlaintext = responsePlaintext,
-                statusCode = null
-            )
+            val encryptedResponse = responsePlaintext.withUnsafeByteArray { pt ->
+                sessionEncryption.encryptMessage(
+                    messagePlaintext = pt,
+                    statusCode = null
+                )
+            }
             responseGenerationTime = (responseGenerationTime ?: Duration.ZERO) +
                 responseObject.durationResponseGeneration + (Clock.System.now() - encryptStartTime)
 

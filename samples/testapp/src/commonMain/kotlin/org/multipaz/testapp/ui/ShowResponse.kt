@@ -361,7 +361,7 @@ private suspend fun parseResponse(
                         lines.add(Line(namespaceHeader, ValueText(namespace)))
                         for (claim in claims) {
                             val line = if (claim.attribute != null && claim.attribute!!.type == DocumentAttributeType.Picture) {
-                                val image = decodeImage(claim.value.asBstr)
+                                val image = decodeImage(claim.value.asBstr.toByteArray())
                                 Line(claim.displayName, ValueImage(claim.render(), image))
                             } else {
                                 Line(claim.displayName, ValueText(claim.render()))

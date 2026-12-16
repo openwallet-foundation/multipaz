@@ -4,16 +4,24 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.util.toHex
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.isNotEmpty
 import kotlin.random.Random
 
+/**
+ * ASN.1 INTEGER or ENUMERATED primitive value.
+ *
+ * @param value the big-endian two's-complement DER content octets.
+ * @param tag the ASN.1 tag number.
+ */
 class ASN1Integer(
-    val value: ByteArray,
+    val value: ByteString,
     tag: Int = ASN1IntegerTag.INTEGER.tag
 ): ASN1PrimitiveValue(tag = tag) {
 
     constructor(longValue: Long,
                 tag: Int = ASN1IntegerTag.INTEGER.tag)
-            : this(longValue.derEncodeToByteArray(), tag)
+            : this(longValue.derEncodeToByteString(), tag)
 
     override fun encode(builder: ByteStringBuilder) {
         ASN1.appendUniversalTagEncodingLength(builder, tag, enc, value.size)
@@ -21,9 +29,9 @@ class ASN1Integer(
     }
 
     override fun equals(other: Any?): Boolean =
-        other is ASN1Integer && tag == other.tag && value contentEquals other.value
+        other is ASN1Integer && tag == other.tag && value == other.value
 
-    override fun hashCode(): Int = value.contentHashCode()
+    override fun hashCode(): Int = value.hashCode()
 
     override fun toString(): String {
         return "ASN1Integer(${tag}, ${value.toHex()})"
@@ -50,11 +58,18 @@ class ASN1Integer(
         while (start < value.size - 1 && value[start] == 0.toByte()) {
             start++
         }
-        return ByteString(value, start, value.size)
+        return value.substring(start, value.size)
     }
 
     companion object {
-        fun parse(content: ByteArray, tag: Int): ASN1Integer {
+        /**
+         * Parses an [ASN1Integer] from its DER content octets.
+         *
+         * @param content the DER content octets.
+         * @param tag the ASN.1 tag number.
+         * @return the decoded [ASN1Integer].
+         */
+        fun parse(content: ByteString, tag: Int): ASN1Integer {
             require(content.isNotEmpty()) { "INTEGER content must not be empty" }
             if (content.size >= 2) {
                 val b0 = content[0].toInt() and 0xff
@@ -112,19 +127,19 @@ class ASN1Integer(
             } else {
                 trimmed
             }
-            return ASN1Integer(derBytes)
+            return ASN1Integer(ByteString(derBytes))
         }
     }
 }
 
-internal fun Long.derEncodeToByteArray(): ByteArray {
+internal fun Long.derEncodeToByteString(): ByteString {
     var v = this
     val bsb = ByteStringBuilder()
     for (n in IntRange(0, 7)) {
         bsb.append(v.and(0xffL).toByte())
         v = v.shr(8)
     }
-    var value = bsb.toByteString().toByteArray().reversedArray()
+    val value = bsb.toByteString().toByteArray().reversedArray()
     if (this >= 0) {
         // Remove leading 0x00
         var numRemove = 0
@@ -137,7 +152,7 @@ internal fun Long.derEncodeToByteArray(): ByteArray {
                 break
             }
         }
-        return value.sliceArray(IntRange(numRemove, 7))
+        return ByteString(value, numRemove, 8)
     } else {
         // Remove leading 0xff
         var numRemove = 0
@@ -150,14 +165,14 @@ internal fun Long.derEncodeToByteArray(): ByteArray {
                 break
             }
         }
-        return value.sliceArray(IntRange(numRemove, 7))
+        return ByteString(value, numRemove, 8)
     }
 }
 
-internal fun ByteArray.derDecodeAsLong(): Long {
+internal fun ByteString.derDecodeAsLong(): Long {
     var signPositive = true
     if (this.size > 9) {
-        throw IllegalArgumentException("Cannot decode Long from ByteArray of size ${this.size}")
+        throw IllegalArgumentException("Cannot decode Long from ByteString of size ${this.size}")
     } else if (this.size == 9) {
         if (this[0].toInt() == 0xff) {
             signPositive = false
@@ -176,7 +191,7 @@ internal fun ByteArray.derDecodeAsLong(): Long {
             result = result or 0xffL.shl((this.size - 1 - n)*8)
         }
     }
-    for (n in this.indices) {
+    for (n in 0..<this.size) {
         result = result or this[n].toLong().and(0xff).shl((this.size - 1 - n)*8)
     }
     return result

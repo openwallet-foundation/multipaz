@@ -51,7 +51,7 @@ fun RenderClaimValue(
         if (claim.attribute?.type == DocumentAttributeType.Picture) {
             val img = try {
                 val bytes = when (claim) {
-                    is MdocClaim -> claim.value.asBstr
+                    is MdocClaim -> claim.value.asBstr.toByteArray()
                     is JsonClaim -> claim.value.jsonPrimitive.content.fromBase64Url()
                 }
                 decodeImage(bytes)

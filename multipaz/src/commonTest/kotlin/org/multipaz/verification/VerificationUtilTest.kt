@@ -155,7 +155,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
+        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.0", dr.version)
@@ -198,7 +198,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
+        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.1", dr.version)
@@ -243,7 +243,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
+        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.1", dr.version)
@@ -283,7 +283,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
+        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.0", dr.version)
@@ -329,7 +329,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
+        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.1", dr.version)
@@ -374,7 +374,7 @@ class VerificationUtilTest {
             .single { it.jsonObject["protocol"]!!.jsonPrimitive.content == "org-iso-mdoc" }
             .jsonObject
         val base64DeviceRequest = requestEntry["data"]!!.jsonObject["deviceRequest"]!!.jsonPrimitive.content
-        val dataItem = Cbor.decode(base64DeviceRequest.fromBase64Url())
+        val dataItem = Cbor.decode(ByteString(base64DeviceRequest.fromBase64Url()))
         val dr = DeviceRequest.fromDataItem(dataItem)
 
         assertEquals("1.1", dr.version)
@@ -392,7 +392,7 @@ class VerificationUtilTest {
     fun generateVerificationSessionForDcql_proximityVersion10() = runTest {
         val identity = createTestVerifierIdentity()
         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
-        val deviceEngagement = ByteString(Cbor.encode("dummyEngagement".toDataItem()))
+        val deviceEngagement = Cbor.encode("dummyEngagement".toDataItem())
         val handover = Simple.NULL
         // Include claim_sets (alternatives) and uniqueDocSetRequired = false to verify Second Edition
         // fields are cleanly stripped when deviceRequestVersion = "1.0" is forced.
@@ -699,7 +699,7 @@ class VerificationUtilTest {
             ) {
                 addZkDocument(zkDocSpec2)
             }.toDataItem()
-        ).toBase64Url()
+        ).toByteArray().toBase64Url()
 
         val zkDocSpec1 = ZkDocument(
             documentData = zkDocSpec2.documentData.copy(zkSystemSpecId = spec1.id),
@@ -712,7 +712,7 @@ class VerificationUtilTest {
             ) {
                 addZkDocument(zkDocSpec1)
             }.toDataItem()
-        ).toBase64Url()
+        ).toByteArray().toBase64Url()
 
         val nonZkDcql = Json.decodeFromString<JsonObject>(
             """
@@ -1001,7 +1001,7 @@ class VerificationUtilTest {
         val identity = createTestVerifierIdentity()
         val now = Clock.System.now()
         val matchingAki = identity.key.certChain.certificates.first().authorityKeyIdentifier!!
-            .toBase64Url()
+            .toByteArray().toBase64Url()
         val wrongAki = ByteArray(20) { 0x42 }.toBase64Url()
 
         val mdocPresentation = MdocVerifiedPresentation(

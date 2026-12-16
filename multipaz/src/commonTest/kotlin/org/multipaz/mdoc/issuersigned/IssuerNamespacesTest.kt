@@ -6,14 +6,15 @@ import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.Uint
 import org.multipaz.cbor.toDataItemFullDate
 import org.multipaz.mdoc.TestVectors
-import org.multipaz.util.fromHex
-import org.multipaz.util.toHex
 import kotlinx.datetime.LocalDate
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tagged
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
+import org.multipaz.util.fromHexByteString
+import org.multipaz.util.toHex
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,7 +23,7 @@ class IssuerNamespacesTest {
 
     @Test
     fun testParsingAndEncoding() {
-        val encodedDeviceResponse = TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex()
+        val encodedDeviceResponse = TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString()
         val deviceResponse = Cbor.decode(encodedDeviceResponse)
         val documents = deviceResponse["documents"][0]
         val issuerSigned = documents["issuerSigned"]
@@ -72,7 +73,7 @@ class IssuerNamespacesTest {
             addNamespace("org.iso.18013.5.1") {
                 addDataElement("given_name", Tstr("Erika"))
                 addDataElement("family_name", Tstr("Mustermann"))
-                addDataElement("portrait", Bstr(byteArrayOf(1, 2, 3)))
+                addDataElement("portrait", Bstr(ByteString(1, 2, 3)))
                 addDataElement("issue_date", LocalDate.parse("2025-02-20").toDataItemFullDate())
             }
             addNamespace("org.iso.18013.5.1.aamva") {
@@ -127,7 +128,7 @@ class IssuerNamespacesTest {
                 add(Tagged(Tagged.ENCODED_CBOR, Bstr(
                         Cbor.encode(buildCborMap {
                         put("digestID", 1)
-                        put("random", "1234".fromHex())
+                        put("random", "1234".fromHexByteString())
                         put("elementIdentifier", "age_over_21")
                         put("elementValue", Simple.TRUE)
                     })
@@ -140,7 +141,7 @@ class IssuerNamespacesTest {
             putCborArray("ns1") {
                 add(Tagged(Tagged.ENCODED_CBOR, Bstr(
                     Cbor.encode(buildCborMap {
-                        put("random", "1234".fromHex())
+                        put("random", "1234".fromHexByteString())
                         put("digestID", 1)
                         put("elementIdentifier", "age_over_21")
                         put("elementValue", Simple.TRUE)
@@ -156,7 +157,7 @@ class IssuerNamespacesTest {
                     Cbor.encode(buildCborMap {
                         put("elementValue", Simple.TRUE)
                         put("elementIdentifier", "age_over_21")
-                        put("random", "1234".fromHex())
+                        put("random", "1234".fromHexByteString())
                         put("digestID", 1)
                     })
                 )))

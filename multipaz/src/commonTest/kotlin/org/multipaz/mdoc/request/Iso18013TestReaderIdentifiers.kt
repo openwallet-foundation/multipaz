@@ -69,7 +69,7 @@ class Iso18013TestReaderIdentifiers {
                 X509CertChain(listOf(readerCert, rootCert)),
                 readerPrivateKey
             )
-            val aki = ByteString(rootCert.subjectKeyIdentifier!!)
+            val aki = rootCert.subjectKeyIdentifier!!
             return Pair(aki, readerKey)
         }
 
@@ -144,8 +144,8 @@ class Iso18013TestReaderIdentifiers {
                 X509CertChain(listOf(readerCert, intermediateCert, rootCert)),
                 readerPrivateKey
             )
-            val skiRoot = ByteString(rootCert.subjectKeyIdentifier!!)
-            val skiIntermediate = ByteString(intermediateCert.subjectKeyIdentifier!!)
+            val skiRoot = rootCert.subjectKeyIdentifier!!
+            val skiIntermediate = intermediateCert.subjectKeyIdentifier!!
             return Triple(skiRoot, skiIntermediate, readerKey)
         }
 

@@ -43,7 +43,7 @@ class RpcAuthInspectorSignature(
         authMessage: DataItem
     ): RpcAuthContext {
         val sign1 = authMessage["sign1"].asCoseSign1
-        val assertion = Assertion.fromCbor(sign1.payload!!.toByteArray()) as AssertionRpcAuth
+        val assertion = Assertion.fromCbor(sign1.payload!!) as AssertionRpcAuth
         val algId = sign1.protectedHeaders[Cose.COSE_LABEL_ALG.toCoseLabel]!!.asNumber.toInt()
         val certChain = sign1.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)]
         val cert = if (certChain == null) {

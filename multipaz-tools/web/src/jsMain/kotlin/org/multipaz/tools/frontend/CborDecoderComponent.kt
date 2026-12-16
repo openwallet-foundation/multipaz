@@ -20,6 +20,7 @@ import web.file.File
 import web.file.FileReader
 import web.html.InputType
 import kotlinx.browser.window
+import kotlinx.io.bytestring.ByteString
 import js.typedarrays.Int8Array
 import js.typedarrays.toByteArray
 import org.multipaz.cbor.ByteStringFormat
@@ -70,7 +71,7 @@ val CborDecoderComponent = FC {
 
         if (bytes.isNotEmpty()) {
             try {
-                outputDiagnostics = Cdn.encode(bytes, options)
+                outputDiagnostics = Cdn.encode(ByteString(bytes), options)
                 parseError = ""
                 updateUrlHashPayload(cleanInput)
                 return

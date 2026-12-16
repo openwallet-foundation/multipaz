@@ -26,6 +26,7 @@ import js.typedarrays.toByteArray
 import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.multipaz.crypto.EcCurve
@@ -166,7 +167,7 @@ val KeyDecoderComponent = FC {
                         Cdn.parse(cleanInput)
                     } catch (_: Exception) {
                         val bytes = decodeInputToBytes(cleanInput)
-                        Cbor.decode(bytes)
+                        Cbor.decode(ByteString(bytes))
                     }
                     val coseKey = CoseKey.fromDataItem(dataItem)
                     decodedPriv = try {

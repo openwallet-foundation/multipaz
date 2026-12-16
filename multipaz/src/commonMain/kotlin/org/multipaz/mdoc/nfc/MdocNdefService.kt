@@ -483,7 +483,7 @@ abstract class MdocNdefService : MdocNfcPresentmentService() {
             }
             advertisedTransports = transports
             val eDeviceKeyBytes = DeviceEngagement.fromDataItem(
-                Cbor.decode(encodedDeviceEngagement.toByteArray())
+                Cbor.decode(encodedDeviceEngagement)
             ).eDeviceKeyBytes
             val transport = transports.waitForConnection(
                 eSenderKeyBytes = eDeviceKeyBytes,
@@ -508,7 +508,7 @@ abstract class MdocNdefService : MdocNfcPresentmentService() {
             Iso18013Presentment(
                 transport = transport,
                 eDeviceKey = eDeviceKey,
-                deviceEngagement = Cbor.decode(encodedDeviceEngagement.toByteArray()),
+                deviceEngagement = Cbor.decode(encodedDeviceEngagement),
                 handover = handover,
                 source = settings.source,
                 keyAgreementPossible = listOf(eDeviceKey.curve),

@@ -6,7 +6,6 @@ import kotlinx.coroutines.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
-import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -635,7 +634,7 @@ private fun certChainMatchesIssuerIdentifiers(chain: X509CertChain?, req: DocReq
     if (reqIssuerIds.isNullOrEmpty()) return true
     val requiredAkis = reqIssuerIds.toSet()
     return chain?.certificates?.any { cert ->
-        cert.authorityKeyIdentifier?.let { ByteString(it) in requiredAkis } == true
+        cert.authorityKeyIdentifier?.let { it in requiredAkis } == true
     } == true
 }
 

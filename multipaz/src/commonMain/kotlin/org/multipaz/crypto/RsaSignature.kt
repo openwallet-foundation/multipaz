@@ -20,7 +20,7 @@ data class RsaSignature(
     override fun toDerEncoded(): ByteString = signature
 
     override fun toDataItem(): DataItem = buildCborMap {
-        put("rsa", signature.toByteArray())
+        put("rsa", signature)
     }
 
     companion object {
@@ -32,7 +32,7 @@ data class RsaSignature(
          */
         fun fromDataItem(dataItem: DataItem): RsaSignature {
             require(dataItem is CborMap)
-            return RsaSignature(ByteString(dataItem["rsa"].asBstr))
+            return RsaSignature(dataItem["rsa"].asBstr)
         }
     }
 }

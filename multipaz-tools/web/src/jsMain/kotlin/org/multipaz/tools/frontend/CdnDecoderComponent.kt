@@ -47,7 +47,7 @@ val CdnDecoderComponent = FC {
             val item = Cdn.parse(cleanInput)
             val encodedBytes = Cbor.encode(item)
             outputHex = encodedBytes.toHex()
-            outputB64Url = encodedBytes.toBase64Url()
+            outputB64Url = encodedBytes.toByteArray().toBase64Url()
             parseError = ""
             updateUrlHashPayload(cleanInput)
         } catch (e: Exception) {

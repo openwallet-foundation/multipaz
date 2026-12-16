@@ -1,6 +1,7 @@
 package org.multipaz.cose
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DiagnosticOption
 import org.multipaz.cbor.toDataItem
@@ -48,7 +49,7 @@ class CoseTestsJvm {
             ByteString(BigInteger.valueOf(1).sec1EncodeFieldElementAsOctetString(32))
         )
         val coseKey = key.toCoseKey(
-            mapOf(Pair(Cose.COSE_KEY_KID.toCoseLabel, "name@example.com".toByteArray().toDataItem()))
+            mapOf(Pair(Cose.COSE_KEY_KID.toCoseLabel, "name@example.com".encodeToByteString().toDataItem()))
         )
         assertEquals(
             "{\n" +

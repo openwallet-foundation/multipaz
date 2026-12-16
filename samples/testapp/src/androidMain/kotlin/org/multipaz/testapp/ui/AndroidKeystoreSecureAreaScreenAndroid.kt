@@ -190,7 +190,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         val attestation = aksAttestation(useStrongBox = false, useAttestKey = false)
                         Logger.d(TAG, "attestation: " + attestation)
                         withContext(Dispatchers.Main) {
-                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
+                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url())
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -214,7 +214,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         val attestation = aksAttestation(useStrongBox = false, useAttestKey = true)
                         Logger.d(TAG, "attestation: " + attestation)
                         withContext(Dispatchers.Main) {
-                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
+                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url())
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -239,7 +239,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         Logger.d(TAG, "attestation: " + attestation)
                         withContext(Dispatchers.Main) {
                             onViewCertificate(
-                                Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url()
+                                Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url()
                             )
                         }
                     } catch (e: Exception) {
@@ -265,7 +265,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         Logger.d(TAG, "attestation: " + attestation)
                         withContext(Dispatchers.Main) {
                             onViewCertificate(
-                                Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url()
+                                Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url()
                             )
                         }
                     } catch (e: Exception) {
@@ -294,7 +294,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         )
                         Logger.d(TAG, "attestation: $attestation")
                         withContext(Dispatchers.Main) {
-                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
+                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url())
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -322,7 +322,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         )
                         Logger.d(TAG, "attestation: $attestation")
                         withContext(Dispatchers.Main) {
-                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
+                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url())
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -350,7 +350,7 @@ actual fun AndroidKeystoreSecureAreaScreen(
                         )
                         Logger.d(TAG, "attestation: $attestation")
                         withContext(Dispatchers.Main) {
-                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
+                            onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url())
                         }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e

@@ -39,6 +39,7 @@ import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.storage.Storage
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64
 import org.multipaz.webtoken.WebTokenClaim.Companion.put
 import kotlin.reflect.KClass
@@ -101,7 +102,7 @@ class CwtTest {
             9529971a36e7b9215820143329cce7868e416927599cf65a34f3ce2ffda55a7e
             ca69ed8919a394d42f0f2001010202524173796d6d6574726963454344534132
             35360326
-        """.replace(Regex("\\s+"), "").fromHex()
+        """.replace(Regex("\\s+"), "").fromHexByteString()
         val publicKey = EcPublicKey.fromCoseKey(Cbor.decode(keyData).asCoseKey)
         validateCwt(cwtData, "Test", publicKey,
             checks = mapOf(
@@ -353,7 +354,7 @@ class CwtTest {
         // Malformed CBOR time claims reject cleanly with InvalidRequestException
         val malformedClaims = listOf<MapBuilder<*>.() -> Unit>(
             { put(WebTokenClaim.Nbf.numKey!!, Tstr("not-a-number")) },
-            { put(WebTokenClaim.Nbf.numKey!!, byteArrayOf(1, 2).toDataItem()) },
+            { put(WebTokenClaim.Nbf.numKey!!, ByteString(1, 2).toDataItem()) },
             { put(WebTokenClaim.Nbf.numKey!!, Simple.NULL) },
             { put(WebTokenClaim.Nbf.numKey!!, Uint(ULong.MAX_VALUE)) },
             { put(WebTokenClaim.Nbf.numKey!!, CborDouble(1e18)) },
