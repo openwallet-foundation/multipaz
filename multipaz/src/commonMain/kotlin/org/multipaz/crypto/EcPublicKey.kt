@@ -20,6 +20,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.crypto.X509SignedBuilder.Companion.getCurveAlgorithmSeq
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -61,11 +62,11 @@ sealed class EcPublicKey(
         }
         val subjectPublicKeyInfoSeq = ASN1Sequence(listOf(
             curve.getCurveAlgorithmSeq(),
-            ASN1BitString(0, subjectPublicKey.toByteArray())
+            ASN1BitString(0, subjectPublicKey)
         ))
         val sb = StringBuilder()
         sb.append("-----BEGIN PUBLIC KEY-----\n")
-        sb.append(Base64.Mime.encode(ASN1.encode(subjectPublicKeyInfoSeq)))
+        sb.append(Base64.Mime.encode(ASN1.encode(subjectPublicKeyInfoSeq).toByteArray()))
         sb.append("\n-----END PUBLIC KEY-----\n")
         return sb.toString()
     }
@@ -107,7 +108,7 @@ sealed class EcPublicKey(
                 .replace("-----BEGIN PUBLIC KEY-----", "")
                 .replace("-----END PUBLIC KEY-----", "")
                 .trim())
-            val subjectPublicKeyInfo = ASN1.decode(encoded) as ASN1Sequence
+            val subjectPublicKeyInfo = ASN1.decode(encoded.wrapAsByteStringUnsafe()) as ASN1Sequence
             val algorithmIdentifier = subjectPublicKeyInfo.elements[0] as ASN1Sequence
             val algorithmOid = (algorithmIdentifier.elements[0] as ASN1ObjectIdentifier).oid
             val curve = when (algorithmOid) {
@@ -140,7 +141,7 @@ sealed class EcPublicKey(
                 EcCurve.BRAINPOOLP320R1,
                 EcCurve.BRAINPOOLP384R1,
                 EcCurve.BRAINPOOLP512R1 -> {
-                    EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, ByteString(keyMaterial))
+                    EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, keyMaterial)
                 }
                 EcCurve.ED25519,
                 EcCurve.X25519,
@@ -150,7 +151,7 @@ sealed class EcPublicKey(
                     require(keyMaterial.size == expectedSize) {
                         "Expected $expectedSize-byte public key for $curve, got ${keyMaterial.size}"
                     }
-                    EcPublicKeyOkp(curve, ByteString(keyMaterial))
+                    EcPublicKeyOkp(curve, keyMaterial)
                 }
             }
         }
@@ -189,16 +190,24 @@ sealed class EcPublicKey(
                             require(yItem.value.size == keySizeOctets) {
                                 "Expected $keySizeOctets-byte y coordinate for $curve, got ${yItem.value.size}"
                             }
-                            EcPointDecompression.checkPointOnCurve(curve, x, yItem.value)
+                            x.withUnsafeByteArray { xArr ->
+                                yItem.value.withUnsafeByteArray { yArr ->
+                                    EcPointDecompression.checkPointOnCurve(curve, xArr, yArr)
+                                }
+                            }
                             yItem.value
                         }
-                        Simple.TRUE -> EcPointDecompression.decompressY(curve, x, yParity = true)
-                        Simple.FALSE -> EcPointDecompression.decompressY(curve, x, yParity = false)
+                        Simple.TRUE -> x.withUnsafeByteArray { xArr ->
+                            EcPointDecompression.decompressY(curve, xArr, yParity = true).wrapAsByteStringUnsafe()
+                        }
+                        Simple.FALSE -> x.withUnsafeByteArray { xArr ->
+                            EcPointDecompression.decompressY(curve, xArr, yParity = false).wrapAsByteStringUnsafe()
+                        }
                         else -> throw IllegalArgumentException(
                             "Expected bstr or bool for EC2 COSE_Key y (-3), got $yItem"
                         )
                     }
-                    EcPublicKeyDoubleCoordinate(curve, ByteString(x), ByteString(y))
+                    EcPublicKeyDoubleCoordinate(curve, x, y)
                 }
 
                 Cose.COSE_KEY_TYPE_OKP.toDataItem() -> {
@@ -215,7 +224,7 @@ sealed class EcPublicKey(
                     require(x.size == expectedSize) {
                         "Expected $expectedSize-byte x coordinate for $curve, got ${x.size}"
                     }
-                    EcPublicKeyOkp(curve, ByteString(x))
+                    EcPublicKeyOkp(curve, x)
                 }
 
                 else -> {

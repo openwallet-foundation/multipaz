@@ -1,9 +1,11 @@
 package org.multipaz.crypto
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.buildByteString
 import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.asn1.ASN1Integer
-import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 internal fun stripLeadingZero(bytes: ByteArray): ByteArray {
     return if (bytes.size > 1 && bytes[0] == 0.toByte()) {
@@ -24,17 +26,17 @@ internal fun stripLeadingZero(bytes: ByteString): ByteString {
 internal fun toPositiveAsn1Integer(bytes: ByteArray): ASN1Integer {
     val stripped = stripLeadingZero(bytes)
     return if (stripped.isNotEmpty() && (stripped[0].toInt() and 0x80) != 0) {
-        ASN1Integer(byteArrayOf(0x00) + stripped)
+        ASN1Integer((byteArrayOf(0x00) + stripped).wrapAsByteStringUnsafe())
     } else {
-        ASN1Integer(stripped)
+        ASN1Integer(stripped.wrapAsByteStringUnsafe())
     }
 }
 
 internal fun toPositiveAsn1Integer(bytes: ByteString): ASN1Integer {
     val stripped = stripLeadingZero(bytes)
     return if (stripped.isNotEmpty() && (stripped[0].toInt() and 0x80) != 0) {
-        stripped.withUnsafeByteArray { ASN1Integer(byteArrayOf(0x00) + it) }
+        ASN1Integer(buildByteString(stripped.size + 1) { append(0x00); append(stripped) })
     } else {
-        ASN1Integer(stripped.toByteArray())
+        ASN1Integer(stripped)
     }
 }

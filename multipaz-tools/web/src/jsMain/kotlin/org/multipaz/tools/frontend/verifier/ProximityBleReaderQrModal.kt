@@ -179,9 +179,9 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
             eReaderKey = eReaderKey,
             eReaderKeyBytes = eReaderKeyBytes,
             readerEngagementItem = reItem,
-            encodedReaderEngagement = ByteString(encodedRe),
+            encodedReaderEngagement = encodedRe,
             readerEngagementHex = encodedRe.toHex(),
-            qrUri = "${ReaderEngagement.QR_URI_PREFIX}${encodedRe.toBase64Url()}",
+            qrUri = "${ReaderEngagement.QR_URI_PREFIX}${encodedRe.toByteArray().toBase64Url()}",
         )
     }
 
@@ -328,7 +328,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                 consumedThisSession = true
                 sessionConsumedRef.current = true
 
-                val encodedDeBytes = SessionEncryption.getDeviceEngagementBytes(initialSessionMessage)
+                val encodedDeBytes = ByteString(SessionEncryption.getDeviceEngagementBytes(initialSessionMessage))
                 val deviceEngagement = DeviceEngagement.fromDataItem(
                     dataItem = Cbor.decode(encodedDeBytes),
                     engagementType = MdocEngagementType.READER_QR,
@@ -363,7 +363,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                     role = MdocRole.MDOC_READER,
                     eSelfKey = session.eReaderKey,
                     remotePublicKey = deviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = encodedTranscript,
+                    encodedSessionTranscript = encodedTranscript.toByteArray(),
                 ).apply {
                     // ISO/IEC 18013-5 Second Edition Reader QR already conveyed EReaderKey in ReaderEngagement.
                     setSendSessionEstablishment(false)
@@ -371,7 +371,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                 sessionEncryption = se
 
                 val encryptedReq = se.encryptMessage(
-                    messagePlaintext = encodedDevReq,
+                    messagePlaintext = encodedDevReq.toByteArray(),
                     statusCode = null,
                 )
                 transport.sendMessage(encryptedReq)
@@ -469,7 +469,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
                     return@launch
                 }
 
-                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(decryptedRespBytes))
+                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(ByteString(decryptedRespBytes)))
                 val evaluated = evaluateDeviceResponseVerification(
                     devResp = decodedDevResp,
                     sessionTranscript = sessionTranscript,

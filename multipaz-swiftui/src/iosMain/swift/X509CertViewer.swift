@@ -247,7 +247,9 @@ fileprivate struct CertificateViewData {
         // Since I cannot see the SharedModule code, I am assuming properties exist.
 
         self.version = String(cert.version) // Example access
-        self.serialNumber = cert.serialNumber.value.unsignedBigIntToString(base: 10)
+        self.serialNumber = cert.serialNumber.value
+            .toByteArray(startIndex: 0, endIndex: cert.serialNumber.value.size)
+            .unsignedBigIntToString(base: 10)
         self.validFrom = cert.validityNotBefore.toNSDate()
         self.validUntil = cert.validityNotAfter .toNSDate()
         self.pem = cert.toPem()
@@ -323,7 +325,7 @@ extension X509Cert {
                 // CBOR Diagnostics
                 do {
                     displayValue = Cbor.shared.toDiagnostics(
-                        item: try Cbor.shared.decode(encodedCbor: ext.data.toByteArray(startIndex: 0, endIndex: ext.data.size)),
+                        item: try Cbor.shared.decode(encodedCbor: ext.data),
                         options: [.prettyPrint]
                     )
                 } catch {
@@ -332,7 +334,7 @@ extension X509Cert {
 
             case OID.x509ExtensionMultipazExtension.oid:
                 displayValue = MultipazExtension.companion.fromCbor(
-                    data: ext.data.toByteArray(startIndex: 0, endIndex: ext.data.size)
+                    data: ext.data
                 ).prettyPrint()
 
             default:
@@ -358,7 +360,7 @@ extension X509Cert {
 
     private func parseBasicConstraints(data: ByteString) -> String {
         do {
-            guard let seq = try ASN1.shared.decode(derEncoded: data.toByteArray(startIndex: 0, endIndex: data.size)) as? ASN1Sequence else {
+            guard let seq = try ASN1.shared.decode(derEncoded: data) as? ASN1Sequence else {
                 return "Error: Not a sequence"
             }
             var sb = ""
@@ -377,7 +379,7 @@ extension X509Cert {
     private func tryParseAsn1OrDefault(data: ByteString) -> String {
         do {
             guard let decoded = try ASN1.shared.decode(
-                derEncoded: data.toByteArray(startIndex: 0, endIndex: data.size)
+                derEncoded: data
             ) else {
                 return data.toHex(upperCase: false, byteDivider: " ", decodeAsString: false)
             }

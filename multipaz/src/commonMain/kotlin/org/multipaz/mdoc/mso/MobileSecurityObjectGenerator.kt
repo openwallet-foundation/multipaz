@@ -27,6 +27,7 @@ import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
 import org.multipaz.cbor.putCborMap
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for building `MobileSecurityObject` [CBOR](http://cbor.io/)
@@ -99,7 +100,7 @@ class MobileSecurityObjectGenerator(
             require(digest.size == mDigestSize) {
                 "digest is unexpected length: expected $mDigestSize, got ${digest.size}"
             }
-            valueDigestsInner.put(digestID, digest)
+            valueDigestsInner.put(digestID, digest.wrapAsByteStringUnsafe())
         }
         valueDigestsInner.end()
     }
@@ -113,7 +114,7 @@ class MobileSecurityObjectGenerator(
             for ((_, issuerSignedItem) in innerMap) {
                 val digestId = issuerSignedItem.digestId
                 val digest = issuerSignedItem.calculateDigest(mDigestAlgorithm)
-                valueDigestsInner.put(digestId, digest.toByteArray())
+                valueDigestsInner.put(digestId, digest)
             }
             valueDigestsInner.end()
         }
@@ -271,7 +272,7 @@ class MobileSecurityObjectGenerator(
         if (mKeyInfo.isNotEmpty()) {
             putCborMap("keyInfo") {
                 for ((label, bytes) in mKeyInfo) {
-                    put(label, bytes)
+                    put(label, bytes.wrapAsByteStringUnsafe())
                 }
             }
         }
@@ -307,5 +308,5 @@ class MobileSecurityObjectGenerator(
                 }
             }
         }
-    )
+    ).toByteArray()
 }

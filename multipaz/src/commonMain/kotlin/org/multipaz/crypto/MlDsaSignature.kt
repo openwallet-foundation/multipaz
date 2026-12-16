@@ -20,7 +20,7 @@ data class MlDsaSignature(
     override fun toDerEncoded(): ByteString = signature
 
     override fun toDataItem(): DataItem = buildCborMap {
-        put("mldsa", signature.toByteArray())
+        put("mldsa", signature)
     }
 
     companion object {
@@ -32,7 +32,7 @@ data class MlDsaSignature(
          */
         fun fromDataItem(dataItem: DataItem): MlDsaSignature {
             require(dataItem is CborMap)
-            return MlDsaSignature(ByteString(dataItem["mldsa"].asBstr))
+            return MlDsaSignature(dataItem["mldsa"].asBstr)
         }
     }
 }

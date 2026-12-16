@@ -1321,7 +1321,7 @@ class MdocNfcServiceTest {
         val encodedIssuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 dsKey,
-                taggedEncodedMso,
+                taggedEncodedMso.toByteArray(),
                 true,
                 protectedHeaders,
                 unprotectedHeaders,
@@ -1333,7 +1333,7 @@ class MdocNfcServiceTest {
                 put("issuerAuth", RawCbor(encodedIssuerAuth))
             }
         )
-        mdocCredential.certify(ByteString(issuerProvidedAuthData))
+        mdocCredential.certify(issuerProvidedAuthData)
         iacaPrivateKey.close()
         dsPrivateKey.close()
 
@@ -1390,7 +1390,7 @@ class MdocNfcServiceTest {
         val deviceRequest: DeviceRequest,
         val encryptedDeviceRequest: ByteArray,
     ) {
-        val eReaderKeyBytes: ByteString = ByteString(Cbor.encode(sessionTranscript.asArray[1]))
+        val eReaderKeyBytes: ByteString = Cbor.encode(sessionTranscript.asArray[1])
     }
 
     private fun createReaderTransport(tag: NfcIsoTag): NfcCceTransportMdocReader {
@@ -1405,7 +1405,7 @@ class MdocNfcServiceTest {
         readerKey: AsymmetricKey.X509Compatible? = null,
     ): ReaderSession {
         val eReaderKey = handoverResult.eReaderKey ?: Crypto.createEcPrivateKey(EcCurve.P256)
-        val deviceEngagementItem = Cbor.decode(handoverResult.encodedDeviceEngagement.toByteArray())
+        val deviceEngagementItem = Cbor.decode(handoverResult.encodedDeviceEngagement)
         val deviceEngagement = DeviceEngagement.fromDataItem(deviceEngagementItem)
         val encodedEReaderKey = Cbor.encode(eReaderKey.publicKey.toCoseKey().toDataItem())
         val sessionTranscript = buildCborArray {
@@ -1417,7 +1417,7 @@ class MdocNfcServiceTest {
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
             remotePublicKey = deviceEngagement.eDeviceKey,
-            encodedSessionTranscript = Cbor.encode(sessionTranscript),
+            encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
             insertSequenceNumbers = handoverResult.type == MdocHandoverType.CCE_HANDOVER,
         )
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
@@ -1430,7 +1430,7 @@ class MdocNfcServiceTest {
             )
         }
         val encryptedDeviceRequest = sessionEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
             statusCode = null,
         )
         return ReaderSession(
@@ -1555,7 +1555,7 @@ class MdocNfcServiceTest {
                     assertNull(status)
                     assertNotNull(encodedDeviceResponse)
 
-                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
                     deviceResponse.verify(sessionTranscript = readerSession2.sessionTranscript)
                     assertEquals(1, deviceResponse.documents.size)
                     val returnedDoc = deviceResponse.documents.single()
@@ -1968,7 +1968,7 @@ class MdocNfcServiceTest {
                     assertNull(status)
                     assertNotNull(encodedDeviceResponse)
 
-                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
                     deviceResponse.verify(sessionTranscript = readerSession2.sessionTranscript)
                     assertEquals(1, deviceResponse.documents.size)
                     val returnedDoc = deviceResponse.documents.single()
@@ -2267,7 +2267,7 @@ class MdocNfcServiceTest {
                     assertNull(status)
                     assertNotNull(encodedDeviceResponse)
 
-                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
                     deviceResponse.verify(sessionTranscript = readerSession2.sessionTranscript)
                     assertEquals(1, deviceResponse.documents.size)
 
@@ -2404,7 +2404,7 @@ class MdocNfcServiceTest {
                 assertNull(status)
                 assertNotNull(encodedDeviceResponse)
 
-                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
                 deviceResponse.verify(sessionTranscript = readerSession.sessionTranscript)
                 assertEquals(1, deviceResponse.documents.size)
 
@@ -2595,7 +2595,7 @@ class MdocNfcServiceTest {
                     assertNull(status)
                     assertNotNull(encodedDeviceResponse)
 
-                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
                     deviceResponse.verify(sessionTranscript = readerSession2.sessionTranscript)
                     assertEquals(1, deviceResponse.documents.size)
 
@@ -2681,7 +2681,7 @@ class MdocNfcServiceTest {
                 val (encodedResponse1, status1) = readerSession.sessionEncryption.decryptMessage(encryptedResponse1)
                 assertNull(status1)
                 assertNotNull(encodedResponse1)
-                val deviceResponse1 = DeviceResponse.fromDataItem(Cbor.decode(encodedResponse1))
+                val deviceResponse1 = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedResponse1)))
                 deviceResponse1.verify(sessionTranscript = readerSession.sessionTranscript)
                 val givenName = deviceResponse1.documents.single().issuerNamespaces
                     .data[DrivingLicense.MDL_NAMESPACE]
@@ -2703,7 +2703,7 @@ class MdocNfcServiceTest {
                     )
                 }
                 val encryptedDeviceRequest2 = readerSession.sessionEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(deviceRequest2.toDataItem()),
+                    messagePlaintext = Cbor.encode(deviceRequest2.toDataItem()).toByteArray(),
                     statusCode = null,
                 )
                 readerTransport.sendMessage(encryptedDeviceRequest2)
@@ -2719,7 +2719,7 @@ class MdocNfcServiceTest {
                 val (encodedResponse2, status2) = readerSession.sessionEncryption.decryptMessage(encryptedResponse2)
                 assertNull(status2)
                 assertNotNull(encodedResponse2)
-                val deviceResponse2 = DeviceResponse.fromDataItem(Cbor.decode(encodedResponse2))
+                val deviceResponse2 = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedResponse2)))
                 deviceResponse2.verify(sessionTranscript = readerSession.sessionTranscript)
                 val familyName = deviceResponse2.documents.single().issuerNamespaces
                     .data[DrivingLicense.MDL_NAMESPACE]
@@ -2808,7 +2808,7 @@ class MdocNfcServiceTest {
                 assertNull(status)
                 assertNotNull(encodedDeviceResponse)
 
-                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+                val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
                 deviceResponse.verify(sessionTranscript = readerSession.sessionTranscript)
                 assertEquals(1, deviceResponse.documents.size)
 
@@ -2956,7 +2956,7 @@ class MdocNfcServiceTest {
                     assertNull(status)
                     assertNotNull(encodedDeviceResponse)
 
-                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
                     deviceResponse.verify(sessionTranscript = readerSession2.sessionTranscript)
                     assertEquals(1, deviceResponse.documents.size)
 
@@ -3123,7 +3123,7 @@ class MdocNfcServiceTest {
                 val nfcMethod = handover.connectionMethods.filterIsInstance<MdocConnectionMethod.Nfc>().single()
 
                 val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
-                val deviceEngagementItem = Cbor.decode(handover.encodedDeviceEngagement.toByteArray())
+                val deviceEngagementItem = Cbor.decode(handover.encodedDeviceEngagement)
                 val deviceEngagement = DeviceEngagement.fromDataItem(deviceEngagementItem)
                 val encodedEReaderKey = Cbor.encode(eReaderKey.publicKey.toCoseKey().toDataItem())
                 val sessionTranscript = buildCborArray {
@@ -3135,7 +3135,7 @@ class MdocNfcServiceTest {
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = deviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = Cbor.encode(sessionTranscript),
+                    encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
                 )
                 val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
                     addDocRequest(
@@ -3146,7 +3146,7 @@ class MdocNfcServiceTest {
                     )
                 }
                 val encryptedDeviceRequest = sessionEncryption.encryptMessage(
-                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+                    messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
                     statusCode = null,
                 )
 
@@ -3180,7 +3180,7 @@ class MdocNfcServiceTest {
                     assertNull(status)
                     assertNotNull(encodedDeviceResponse)
 
-                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(encodedDeviceResponse))
+                    val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDeviceResponse)))
                     deviceResponse.verify(sessionTranscript = sessionTranscript)
                     assertEquals(1, deviceResponse.documents.size)
 

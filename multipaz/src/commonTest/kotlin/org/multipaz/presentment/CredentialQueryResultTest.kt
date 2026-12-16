@@ -46,7 +46,7 @@ class CredentialQueryResultTest {
                     "age_over_18" to true.toDataItem(),
                     "age_in_years" to 48.toDataItem(),
                     "birth_date" to LocalDate.parse("1976-03-02").toDataItemFullDate(),
-                    "portrait" to byteArrayOf(1, 2, 3).toDataItem()
+                    "portrait" to ByteString(1, 2, 3).toDataItem()
                 )
             )
         )
@@ -63,7 +63,7 @@ class CredentialQueryResultTest {
                     "age_over_18" to true.toDataItem(),
                     "age_in_years" to 48.toDataItem(),
                     "birth_date" to LocalDate.parse("1976-03-02").toDataItemFullDate(),
-                    "portrait" to byteArrayOf(1, 2, 3).toDataItem()
+                    "portrait" to ByteString(1, 2, 3).toDataItem()
                 )
             )
         )
@@ -511,7 +511,7 @@ class CredentialQueryResultTest {
                     DrivingLicense.MDL_NAMESPACE to listOf(
                         "given_name" to Tstr("Holder $idx"),
                         "age_over_18" to true.toDataItem(),
-                        "portrait" to byteArrayOf().toDataItem(),
+                        "portrait" to ByteString().toDataItem(),
                     )
                 )
             )

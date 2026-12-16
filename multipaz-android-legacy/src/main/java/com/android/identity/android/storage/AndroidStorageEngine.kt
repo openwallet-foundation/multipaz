@@ -23,6 +23,7 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
 import org.multipaz.storage.GenericStorageEngine
 import org.multipaz.util.toHex
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -157,13 +158,13 @@ class AndroidStorageEngine internal constructor(
             secretKey: SecretKey,
             encryptedData: ByteArray
         ): ByteArray {
-            val array = Cbor.decode(encryptedData).asArray
+            val array = Cbor.decode(ByteString(encryptedData)).asArray
             return try {
                 val builder = ByteStringBuilder()
                 for (item in array) {
                     val encryptedChunk = item.asBstr
-                    val iv = encryptedChunk.sliceArray(IntRange(0, 11))
-                    val cipherText = encryptedChunk.sliceArray(IntRange(12, encryptedChunk.size - 1))
+                    val iv = encryptedChunk.toByteArray(0, 12)
+                    val cipherText = encryptedChunk.toByteArray(12, encryptedChunk.size)
                     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                     cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
                     val decryptedChunk = cipher.doFinal(cipherText)
@@ -202,10 +203,10 @@ class AndroidStorageEngine internal constructor(
                     baos.write(cipher.iv)
                     baos.write(cipherTextForChunk)
                     val cipherTextForChunkWithIV = baos.toByteArray()
-                    builder.add(cipherTextForChunkWithIV)
+                    builder.add(ByteString(cipherTextForChunkWithIV))
                     offset += chunkSize
                 } while (!lastChunk)
-                Cbor.encode(builder.end().build())
+                Cbor.encode(builder.end().build()).toByteArray()
             } catch (e: Exception) {
                 throw IllegalStateException("Error encrypting data", e)
             }

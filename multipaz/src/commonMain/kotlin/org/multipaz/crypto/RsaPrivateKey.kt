@@ -159,15 +159,15 @@ class RsaPrivateKey(
         checkNotDestroyed()
         val labels = mutableMapOf<CoseLabel, DataItem>(
             Cose.COSE_KEY_KTY.toCoseLabel to Cose.COSE_KEY_TYPE_RSA.toDataItem(),
-            Cose.COSE_KEY_PARAM_N.toCoseLabel to modulus.toByteArray().toDataItem(),
-            Cose.COSE_KEY_PARAM_E.toCoseLabel to publicExponent.toByteArray().toDataItem(),
-            Cose.COSE_KEY_PARAM_D_RSA.toCoseLabel to privateExponent.toDataItem()
+            Cose.COSE_KEY_PARAM_N.toCoseLabel to modulus.toDataItem(),
+            Cose.COSE_KEY_PARAM_E.toCoseLabel to publicExponent.toDataItem(),
+            Cose.COSE_KEY_PARAM_D_RSA.toCoseLabel to ByteString(privateExponent).toDataItem()
         )
-        p?.let { labels[Cose.COSE_KEY_PARAM_P.toCoseLabel] = it.toDataItem() }
-        q?.let { labels[Cose.COSE_KEY_PARAM_Q.toCoseLabel] = it.toDataItem() }
-        dp?.let { labels[Cose.COSE_KEY_PARAM_DP.toCoseLabel] = it.toDataItem() }
-        dq?.let { labels[Cose.COSE_KEY_PARAM_DQ.toCoseLabel] = it.toDataItem() }
-        qInv?.let { labels[Cose.COSE_KEY_PARAM_QINV.toCoseLabel] = it.toDataItem() }
+        p?.let { labels[Cose.COSE_KEY_PARAM_P.toCoseLabel] = ByteString(it).toDataItem() }
+        q?.let { labels[Cose.COSE_KEY_PARAM_Q.toCoseLabel] = ByteString(it).toDataItem() }
+        dp?.let { labels[Cose.COSE_KEY_PARAM_DP.toCoseLabel] = ByteString(it).toDataItem() }
+        dq?.let { labels[Cose.COSE_KEY_PARAM_DQ.toCoseLabel] = ByteString(it).toDataItem() }
+        qInv?.let { labels[Cose.COSE_KEY_PARAM_QINV.toCoseLabel] = ByteString(it).toDataItem() }
         for ((k, v) in additionalLabels) {
             labels[k] = v
         }
@@ -220,7 +220,7 @@ class RsaPrivateKey(
                     toPositiveAsn1Integer(coeff)
                 )
             )
-        )
+        ).toByteArray()
     }
 
     /**
@@ -228,20 +228,25 @@ class RsaPrivateKey(
      */
     fun toPrivateKeyInfo(): ByteArray {
         checkNotDestroyed()
-        return ASN1.encode(
-            ASN1Sequence(
-                listOf(
-                    ASN1Integer(0L),
-                    ASN1Sequence(
-                        listOf(
-                            ASN1ObjectIdentifier(OID.RSA_ENCRYPTION.oid),
-                            ASN1Null()
-                        )
-                    ),
-                    ASN1OctetString(toPkcs1())
+        val pkcs1 = toPkcs1()
+        return try {
+            ASN1.encode(
+                ASN1Sequence(
+                    listOf(
+                        ASN1Integer(0L),
+                        ASN1Sequence(
+                            listOf(
+                                ASN1ObjectIdentifier(OID.RSA_ENCRYPTION.oid),
+                                ASN1Null()
+                            )
+                        ),
+                        ASN1OctetString(pkcs1.wrapAsByteStringUnsafe())
+                    )
                 )
-            )
-        )
+            ).toByteArray()
+        } finally {
+            pkcs1.secureZero()
+        }
     }
 
     @OptIn(ExperimentalEncodingApi::class)
@@ -298,20 +303,29 @@ class RsaPrivateKey(
          * @return the parsed [RsaPrivateKey].
          */
         fun fromPkcs1(derEncoding: ByteArray, publicKey: RsaPublicKey? = null): RsaPrivateKey {
-            val seq = ASN1.decode(derEncoding) as ASN1Sequence
+            val seq = ASN1.decode(derEncoding.wrapAsByteStringUnsafe()) as ASN1Sequence
             val version = (seq.elements[0] as ASN1Integer).toLong()
             require(version == 0L) { "Unsupported RSAPrivateKey version $version" }
-            val n = ByteString(stripLeadingZero((seq.elements[1] as ASN1Integer).value))
-            val e = ByteString(stripLeadingZero((seq.elements[2] as ASN1Integer).value))
-            val d = stripLeadingZero((seq.elements[3] as ASN1Integer).value)
-            val p = if (seq.elements.size > 4) stripLeadingZero((seq.elements[4] as ASN1Integer).value) else null
-            val q = if (seq.elements.size > 5) stripLeadingZero((seq.elements[5] as ASN1Integer).value) else null
-            val dp = if (seq.elements.size > 6) stripLeadingZero((seq.elements[6] as ASN1Integer).value) else null
-            val dq = if (seq.elements.size > 7) stripLeadingZero((seq.elements[7] as ASN1Integer).value) else null
-            val qInv = if (seq.elements.size > 8) stripLeadingZero((seq.elements[8] as ASN1Integer).value) else null
+            val n = stripLeadingZero((seq.elements[1] as ASN1Integer).value)
+            val e = stripLeadingZero((seq.elements[2] as ASN1Integer).value)
+            val d = stripLeadingZero((seq.elements[3] as ASN1Integer).value).toByteArray()
+            val p = if (seq.elements.size > 4) stripLeadingZero((seq.elements[4] as ASN1Integer).value).toByteArray() else null
+            val q = if (seq.elements.size > 5) stripLeadingZero((seq.elements[5] as ASN1Integer).value).toByteArray() else null
+            val dp = if (seq.elements.size > 6) stripLeadingZero((seq.elements[6] as ASN1Integer).value).toByteArray() else null
+            val dq = if (seq.elements.size > 7) stripLeadingZero((seq.elements[7] as ASN1Integer).value).toByteArray() else null
+            val qInv = if (seq.elements.size > 8) stripLeadingZero((seq.elements[8] as ASN1Integer).value).toByteArray() else null
 
             val pub = publicKey ?: RsaPublicKey(n, e)
-            return RsaPrivateKey(pub, d, p, q, dp, dq, qInv)
+            return try {
+                RsaPrivateKey(pub, d, p, q, dp, dq, qInv)
+            } finally {
+                d.secureZero()
+                p?.secureZero()
+                q?.secureZero()
+                dp?.secureZero()
+                dq?.secureZero()
+                qInv?.secureZero()
+            }
         }
 
         /**
@@ -322,7 +336,7 @@ class RsaPrivateKey(
          * @return the parsed [RsaPrivateKey].
          */
         fun fromPrivateKeyInfo(derEncoding: ByteArray, publicKey: RsaPublicKey? = null): RsaPrivateKey {
-            val seq = ASN1.decode(derEncoding) as ASN1Sequence
+            val seq = ASN1.decode(derEncoding.wrapAsByteStringUnsafe()) as ASN1Sequence
             val version = (seq.elements[0] as ASN1Integer).toLong()
             require(version == 0L) { "Unsupported PrivateKeyInfo version $version" }
             val algorithmIdentifier = seq.elements[1] as ASN1Sequence
@@ -331,7 +345,7 @@ class RsaPrivateKey(
                 "Expected algorithm OID ${OID.RSA_ENCRYPTION.oid} but found $algorithmOid"
             }
             val privateKeyOctetString = (seq.elements[2] as ASN1OctetString).value
-            return fromPkcs1(privateKeyOctetString, publicKey)
+            return privateKeyOctetString.withUnsafeByteArray { fromPkcs1(it, publicKey) }
         }
 
         /**
@@ -371,15 +385,24 @@ class RsaPrivateKey(
             require(coseKey.keyType == Cose.COSE_KEY_TYPE_RSA.toDataItem()) {
                 "Expected RSA key type in COSE Key"
             }
-            val n = ByteString(coseKey.labels[Cose.COSE_KEY_PARAM_N.toCoseLabel]!!.asBstr)
-            val e = ByteString(coseKey.labels[Cose.COSE_KEY_PARAM_E.toCoseLabel]!!.asBstr)
-            val d = coseKey.labels[Cose.COSE_KEY_PARAM_D_RSA.toCoseLabel]!!.asBstr
-            val p = coseKey.labels[Cose.COSE_KEY_PARAM_P.toCoseLabel]?.asBstr
-            val q = coseKey.labels[Cose.COSE_KEY_PARAM_Q.toCoseLabel]?.asBstr
-            val dp = coseKey.labels[Cose.COSE_KEY_PARAM_DP.toCoseLabel]?.asBstr
-            val dq = coseKey.labels[Cose.COSE_KEY_PARAM_DQ.toCoseLabel]?.asBstr
-            val qInv = coseKey.labels[Cose.COSE_KEY_PARAM_QINV.toCoseLabel]?.asBstr
-            return RsaPrivateKey(RsaPublicKey(n, e), d, p, q, dp, dq, qInv)
+            val n = coseKey.labels[Cose.COSE_KEY_PARAM_N.toCoseLabel]!!.asBstr
+            val e = coseKey.labels[Cose.COSE_KEY_PARAM_E.toCoseLabel]!!.asBstr
+            val d = coseKey.labels[Cose.COSE_KEY_PARAM_D_RSA.toCoseLabel]!!.asBstr.toByteArray()
+            val p = coseKey.labels[Cose.COSE_KEY_PARAM_P.toCoseLabel]?.asBstr?.toByteArray()
+            val q = coseKey.labels[Cose.COSE_KEY_PARAM_Q.toCoseLabel]?.asBstr?.toByteArray()
+            val dp = coseKey.labels[Cose.COSE_KEY_PARAM_DP.toCoseLabel]?.asBstr?.toByteArray()
+            val dq = coseKey.labels[Cose.COSE_KEY_PARAM_DQ.toCoseLabel]?.asBstr?.toByteArray()
+            val qInv = coseKey.labels[Cose.COSE_KEY_PARAM_QINV.toCoseLabel]?.asBstr?.toByteArray()
+            return try {
+                RsaPrivateKey(RsaPublicKey(n, e), d, p, q, dp, dq, qInv)
+            } finally {
+                d.secureZero()
+                p?.secureZero()
+                q?.secureZero()
+                dp?.secureZero()
+                dq?.secureZero()
+                qInv?.secureZero()
+            }
         }
 
         /**

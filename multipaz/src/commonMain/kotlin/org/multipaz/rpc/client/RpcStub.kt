@@ -1,5 +1,6 @@
 package org.multipaz.rpc.client
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.buildCborArray
@@ -19,7 +20,10 @@ abstract class RpcStub(
     val rpcNotifier: RpcNotifier,
     @Volatile var rpcState: DataItem  // Opaque back-end data.
 ) {
-    fun toCbor(): ByteArray = Cbor.encode(toDataItem())
+    /**
+     * Encodes this stub reference as CBOR bytes.
+     */
+    fun toCbor(): ByteString = Cbor.encode(toDataItem())
 
     fun toDataItem(): DataItem = buildCborMap {
         put("endpoint", rpcEndpoint)

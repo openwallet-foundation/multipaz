@@ -1,6 +1,8 @@
 package org.multipaz.cbor
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.AsymmetricKey
@@ -9,7 +11,6 @@ import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.buildX509Cert
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -68,12 +69,12 @@ class CdnTests {
 
     @Test
     fun testByteStrings() {
-        assertEquals(Bstr(byteArrayOf(0x01, 0x02, 0x03, 0x04)), Cdn.parse("h'01020304'"))
-        assertEquals(Bstr(byteArrayOf(0x01, 0x02, 0x03, 0x04)), Cdn.parse("b64'AQIDBA=='"))
-        assertEquals(Bstr("hello".encodeToByteArray()), Cdn.parse("'hello'"))
-        assertEquals(Bstr("raw bytes".encodeToByteArray()), Cdn.parse("'''raw bytes'''"))
+        assertEquals(Bstr(ByteString(0x01, 0x02, 0x03, 0x04)), Cdn.parse("h'01020304'"))
+        assertEquals(Bstr(ByteString(0x01, 0x02, 0x03, 0x04)), Cdn.parse("b64'AQIDBA=='"))
+        assertEquals(Bstr("hello".encodeToByteString()), Cdn.parse("'hello'"))
+        assertEquals(Bstr("raw bytes".encodeToByteString()), Cdn.parse("'''raw bytes'''"))
 
-        val bstr = Bstr(byteArrayOf(0x01, 0x02))
+        val bstr = Bstr(ByteString(0x01, 0x02))
         assertEquals("h'0102'", Cdn.encode(bstr, CdnGeneratorOptions(byteStringFormat = ByteStringFormat.HEX)))
         val encodedB64 = Cdn.encode(bstr, CdnGeneratorOptions(byteStringFormat = ByteStringFormat.BASE64))
         assertTrue(encodedB64.startsWith("b64'AQI"))
@@ -106,8 +107,8 @@ class CdnTests {
         val parsedBstr = Cdn.parse("(_ h'0102', h'0304')")
         assertTrue(parsedBstr is IndefLengthBstr)
         assertEquals(2, parsedBstr.chunks.size)
-        assertContentEquals(byteArrayOf(1, 2), parsedBstr.chunks[0])
-        assertContentEquals(byteArrayOf(3, 4), parsedBstr.chunks[1])
+        assertEquals(ByteString(1, 2), parsedBstr.chunks[0])
+        assertEquals(ByteString(3, 4), parsedBstr.chunks[1])
 
         val tstrIndef = IndefLengthTstr(listOf("hello ", "world"))
         assertEquals(tstrIndef, Cdn.parse("(_ \"hello \", \"world\")"))
@@ -139,7 +140,7 @@ class CdnTests {
                 add(protectedHeader)
                 add(buildCborMap {})
                 add(payload)
-                add(byteArrayOf(0x01, 0x02))
+                add(ByteString(0x01, 0x02))
             }
         )
 
@@ -150,7 +151,7 @@ class CdnTests {
         assertEquals("18([h'a10126', {}, h'a163666f6f63626172', h'0102'])", cdnWithoutEmbedded)
 
         val mapWithEmbeddedBstr = buildCborMap {
-            put("plain_bytes", byteArrayOf(0x01, 0x02))
+            put("plain_bytes", ByteString(0x01, 0x02))
             put("cbor_bytes", Cbor.encode(Tstr("hello")))
         }
         val cdnMapWithEmbedded = Cdn.encode(mapWithEmbeddedBstr, CdnGeneratorOptions(useEmbeddedCborOpportunistically = true))
@@ -178,7 +179,7 @@ class CdnTests {
             validUntil = Instant.fromEpochMilliseconds(2000000000000L)
         ) {}
 
-        val certBstr = Bstr(cert.encoded.toByteArray())
+        val certBstr = Bstr(cert.encoded)
         val cdnWithCert = Cdn.encode(certBstr, CdnGeneratorOptions(useEmbeddedCertsOpportunistically = true))
         assertTrue(cdnWithCert.startsWith("cert'''\n# Subject DN: CN=Test Cert\n# Issuer DN: CN=Test Cert\n-----BEGIN CERTIFICATE-----\n"))
         assertTrue(cdnWithCert.endsWith("\n-----END CERTIFICATE-----\n'''"))
@@ -224,7 +225,7 @@ class CdnTests {
         assertEquals(Tagged(Tagged.DATE_TIME_STRING, Tstr("2026-07-27T16:00:00Z")), dtParsed)
 
         val ipv4Parsed = Cdn.parse("ip'192.168.1.1'")
-        assertEquals(Tagged(52L, Bstr(byteArrayOf(192.toByte(), 168.toByte(), 1, 1))), ipv4Parsed)
+        assertEquals(Tagged(52L, Bstr(ByteString(192.toByte(), 168.toByte(), 1, 1))), ipv4Parsed)
 
         val ipv6Parsed = Cdn.parse("ip'2001:db8::1'")
         assertTrue(ipv6Parsed is Tagged && ipv6Parsed.tagNumber == 54L)
@@ -332,7 +333,7 @@ class CdnTests {
             Nint(99UL),
             CborDouble(12.34),
             Tstr("roundtrip test"),
-            Bstr(byteArrayOf(0x0a, 0x0b, 0x0c)),
+            Bstr(ByteString(0x0a, 0x0b, 0x0c)),
             buildCborArray { add("element"); add(true) },
             buildCborMap { put("x", 10); put("y", 20) },
             Tagged(0L, Tstr("2026-07-27T16:00:00Z"))
@@ -349,7 +350,7 @@ class CdnTests {
     fun testOpportunisticCoseSign1() {
         val protectedMap = buildCborMap {
             put(1, -7)
-            put(33, Bstr("certData".encodeToByteArray()))
+            put(33, Bstr("certData".encodeToByteString()))
         }
         val protectedBytes = Cbor.encode(protectedMap)
         val coseSign1 = Tagged(
@@ -357,8 +358,8 @@ class CdnTests {
             buildCborArray {
                 add(Bstr(protectedBytes))
                 add(buildCborMap {})
-                add(Bstr("payload".encodeToByteArray()))
-                add(Bstr("signature".encodeToByteArray()))
+                add(Bstr("payload".encodeToByteString()))
+                add(Bstr("signature".encodeToByteString()))
             }
         )
 
@@ -387,8 +388,8 @@ class CdnTests {
             buildCborArray {
                 add(Bstr(protectedBytes))
                 add(buildCborMap {})
-                add(Bstr("payload".encodeToByteArray()))
-                add(Bstr("macTag".encodeToByteArray()))
+                add(Bstr("payload".encodeToByteString()))
+                add(Bstr("macTag".encodeToByteString()))
             }
         )
 
@@ -414,8 +415,8 @@ class CdnTests {
         val untaggedCoseMac0 = buildCborArray {
             add(Bstr(protectedBytes))
             add(buildCborMap {})
-            add(Bstr("payload".encodeToByteArray()))
-            add(Bstr("macTag".encodeToByteArray()))
+            add(Bstr("payload".encodeToByteString()))
+            add(Bstr("macTag".encodeToByteString()))
         }
 
         val prettyAnnotated = Cdn.encode(untaggedCoseMac0, CdnGeneratorOptions.Pretty)
@@ -437,8 +438,8 @@ class CdnTests {
             put(1, 2)
             put(3, -7)
             put(-1, 1)
-            put(-2, Bstr(ByteArray(32)))
-            put(-3, Bstr(ByteArray(32)))
+            put(-2, Bstr(ByteString(ByteArray(32))))
+            put(-3, Bstr(ByteString(ByteArray(32))))
         }
 
         val prettyAnnotated = Cdn.encode(ecKey, CdnGeneratorOptions.Pretty)
@@ -536,7 +537,7 @@ class CdnTests {
         assertTrue(!text.contains("# EC2"))
     }
 
-    private fun buildNestedTag24Bytes(levels: Int, innerEncoded: ByteArray): ByteArray {
+    private fun buildNestedTag24Bytes(levels: Int, innerEncoded: ByteString): ByteString {
         val buf = ByteArray(innerEncoded.size + levels * 7)
         var start = buf.size - innerEncoded.size
         innerEncoded.copyInto(buf, start)
@@ -572,7 +573,7 @@ class CdnTests {
                 }
             }
         }
-        return buf.copyOfRange(start, buf.size)
+        return ByteString(buf, start, buf.size)
     }
 
     @Test
@@ -609,9 +610,9 @@ class CdnTests {
         assertTrue(opportunisticCdn.contains("h'"))
 
         // Deep RawCbor (direct and nested) via Cdn.encode()
-        val deepArrayBytes = ByteArray(201) { 0x81.toByte() }.apply { this[200] = 0x00 }
+        val deepArrayBytes = ByteString(ByteArray(201) { 0x81.toByte() }.apply { this[200] = 0x00 })
         assertEquals("...", Cdn.encode(RawCbor(deepArrayBytes)))
-        val sixtyArrayBytes = ByteArray(61) { 0x81.toByte() }.apply { this[60] = 0x00 }
+        val sixtyArrayBytes = ByteString(ByteArray(61) { 0x81.toByte() }.apply { this[60] = 0x00 })
         var nestedRawContainer: DataItem = RawCbor(sixtyArrayBytes)
         repeat(60) {
             nestedRawContainer = CborArray(mutableListOf(nestedRawContainer))
@@ -621,7 +622,7 @@ class CdnTests {
         // Malformed inner tag-24 inside a valid outer tag-24 falls back cleanly without double-decoding
         val malformedNested = Tagged(
             Tagged.ENCODED_CBOR,
-            Bstr(Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(byteArrayOf(0xff.toByte()))))),
+            Bstr(Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(ByteString(0xff.toByte()))))),
         )
         assertEquals("24(<< 24(h'ff') >>)", Cdn.encode(malformedNested))
     }

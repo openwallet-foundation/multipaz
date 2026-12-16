@@ -325,8 +325,9 @@ fun parseDeviceEngagementQrInput(rawInput: String): ParsedDeviceQrEngagement {
         }
     }
 
+    val encodedByteString = ByteString(encodedBytes)
     val deviceEngagementItem = try {
-        Cbor.decode(encodedBytes)
+        Cbor.decode(encodedByteString)
     } catch (e: Throwable) {
         throw IllegalArgumentException("Invalid CBOR in DeviceEngagement: ${e.message ?: e}", e)
     }
@@ -366,7 +367,7 @@ fun parseDeviceEngagementQrInput(rawInput: String): ParsedDeviceQrEngagement {
 
     return ParsedDeviceQrEngagement(
         qrUri = "${DeviceEngagement.QR_URI_PREFIX}${encodedBytes.toBase64Url()}",
-        encodedDeviceEngagement = ByteString(encodedBytes),
+        encodedDeviceEngagement = encodedByteString,
         deviceEngagementHex = encodedBytes.toHex(),
         deviceEngagementItem = deviceEngagementItem,
         deviceEngagement = deviceEngagement,

@@ -25,7 +25,10 @@ import org.multipaz.cbor.buildCborArray
 import org.multipaz.util.Logger
 import kotlin.time.Instant
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
 import org.multipaz.cbor.annotation.CborSerializationImplemented
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
@@ -94,7 +97,7 @@ data class X509Cert(
      * The DER-encoded X.500 `Name` of the subject of the certificate.
      */
     val encodedSubject: ByteString
-        get() = ByteString(ASN1.encode(tbsCert.elements[5]))
+        get() = ASN1.encode(tbsCert.elements[5])
 
     /**
      * The issuer of the certificate.
@@ -106,7 +109,7 @@ data class X509Cert(
      * The DER-encoded X.500 `Name` of the issuer of the certificate.
      */
     val encodedIssuer: ByteString
-        get() = ByteString(ASN1.encode(tbsCert.elements[3]))
+        get() = ASN1.encode(tbsCert.elements[3])
 
     /**
      * The point in time where the certificate is valid from.
@@ -136,35 +139,35 @@ data class X509Cert(
             }
             val keyMaterial = keyBitString.value
             if (algorithmOid == OID.RSA_ENCRYPTION.oid) {
-                return RsaPublicKey.fromPkcs1(keyMaterial)
+                return keyMaterial.withUnsafeByteArray { RsaPublicKey.fromPkcs1(it) }
             }
             when (algorithmOid) {
-                OID.ML_DSA_44.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_44, ByteString(keyMaterial))
-                OID.ML_DSA_65.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_65, ByteString(keyMaterial))
-                OID.ML_DSA_87.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_87, ByteString(keyMaterial))
+                OID.ML_DSA_44.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_44, keyMaterial)
+                OID.ML_DSA_65.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_65, keyMaterial)
+                OID.ML_DSA_87.oid -> return MlDsaPublicKey(Algorithm.ML_DSA_87, keyMaterial)
                 OID.ML_DSA_44_ED25519_SHA512.oid -> return HybridPublicKey(
                     Algorithm.ML_DSA_44_ED25519,
-                    ByteString(keyMaterial)
+                    keyMaterial
                 )
                 OID.ML_DSA_44_ECDSA_P256_SHA256.oid -> return HybridPublicKey(
                     Algorithm.ML_DSA_44_ES256,
-                    ByteString(keyMaterial)
+                    keyMaterial
                 )
                 OID.ML_DSA_65_ECDSA_P256_SHA512.oid -> return HybridPublicKey(
                     Algorithm.ML_DSA_65_ES256,
-                    ByteString(keyMaterial)
+                    keyMaterial
                 )
                 OID.ML_DSA_65_ECDSA_P384_SHA512.oid -> return HybridPublicKey(
                     Algorithm.ML_DSA_65_ES384,
-                    ByteString(keyMaterial)
+                    keyMaterial
                 )
                 OID.ML_DSA_87_ECDSA_P384_SHA512.oid -> return HybridPublicKey(
                     Algorithm.ML_DSA_87_ES384,
-                    ByteString(keyMaterial)
+                    keyMaterial
                 )
-                OID.ML_KEM_512.oid -> return MlKemPublicKey(Algorithm.ML_KEM_512, ByteString(keyMaterial))
-                OID.ML_KEM_768.oid -> return MlKemPublicKey(Algorithm.ML_KEM_768, ByteString(keyMaterial))
-                OID.ML_KEM_1024.oid -> return MlKemPublicKey(Algorithm.ML_KEM_1024, ByteString(keyMaterial))
+                OID.ML_KEM_512.oid -> return MlKemPublicKey(Algorithm.ML_KEM_512, keyMaterial)
+                OID.ML_KEM_768.oid -> return MlKemPublicKey(Algorithm.ML_KEM_768, keyMaterial)
+                OID.ML_KEM_1024.oid -> return MlKemPublicKey(Algorithm.ML_KEM_1024, keyMaterial)
             }
             return ecPublicKey
         }
@@ -216,7 +219,7 @@ data class X509Cert(
                 EcCurve.BRAINPOOLP320R1,
                 EcCurve.BRAINPOOLP384R1,
                 EcCurve.BRAINPOOLP512R1 -> {
-                    EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, ByteString(keyMaterial))
+                    EcPublicKeyDoubleCoordinate.fromUncompressedPointEncoding(curve, keyMaterial)
                 }
                 EcCurve.ED25519,
                 EcCurve.X25519,
@@ -226,7 +229,7 @@ data class X509Cert(
                     require(keyMaterial.size == expectedSize) {
                         "Expected $expectedSize-byte public key for $curve, got ${keyMaterial.size}"
                     }
-                    EcPublicKeyOkp(curve, ByteString(keyMaterial))
+                    EcPublicKeyOkp(curve, keyMaterial)
                 }
             }
         }
@@ -234,7 +237,7 @@ data class X509Cert(
     /**
      * The subject key identifier (OID 2.5.29.14), or `null` if not present in the certificate.
      */
-    val subjectKeyIdentifier: ByteArray?
+    val subjectKeyIdentifier: ByteString?
         get() {
             val extVal = getExtensionValue(OID.X509_EXTENSION_SUBJECT_KEY_IDENTIFIER.oid) ?: return null
             return (ASN1.decode(extVal) as ASN1OctetString).value
@@ -243,7 +246,7 @@ data class X509Cert(
     /**
      * The authority key identifier (OID 2.5.29.35), or `null` if not present in the certificate.
      */
-    val authorityKeyIdentifier: ByteArray?
+    val authorityKeyIdentifier: ByteString?
         get() {
             val extVal = getExtensionValue(OID.X509_EXTENSION_AUTHORITY_KEY_IDENTIFIER.oid) ?: return null
             val seq = ASN1.decode(extVal) as? ASN1Sequence ?: return null
@@ -352,7 +355,9 @@ data class X509Cert(
      */
     suspend fun toCoseX5t(): DataItem = buildCborArray {
         add(Algorithm.SHA256.coseAlgorithmIdentifier!!)
-        add(Crypto.digest(Algorithm.SHA256, encoded.toByteArray()))
+        encoded.withUnsafeByteArray {
+            add(Crypto.digest(Algorithm.SHA256, it).wrapAsByteStringUnsafe())
+        }
     }
 
     /**
@@ -381,8 +386,11 @@ data class X509Cert(
         }
         val hashValue = (items[1] as? Bstr)?.value
             ?: throw IllegalArgumentException("COSE x5t hashValue must be a byte string")
-        val expectedHash = Crypto.digest(Algorithm.SHA256, encoded.toByteArray())
-        if (!hashValue.contentEquals(expectedHash)) {
+        val matches = encoded.withUnsafeByteArray { encBytes ->
+            val expectedHash = Crypto.digest(Algorithm.SHA256, encBytes)
+            hashValue.withUnsafeByteArray { it.contentEquals(expectedHash) }
+        }
+        if (!matches) {
             throw IllegalArgumentException("COSE x5t hashValue does not match certificate")
         }
     }
@@ -408,7 +416,7 @@ data class X509Cert(
          * @return the certificate.
          */
         fun fromDataItem(dataItem: DataItem): X509Cert {
-            return X509Cert(ByteString(dataItem.asBstr))
+            return X509Cert(dataItem.asBstr)
         }
     }
 
@@ -541,7 +549,7 @@ data class X509Cert(
          * @return the built [X509Cert].
          */
         suspend fun build(): X509Cert =
-            X509Cert(ByteString(ASN1.encode(buildASN1())))
+            X509Cert(ASN1.encode(buildASN1()))
 
         override suspend fun buildTbs(tbsList: MutableList<ASN1Object>) {
             val signatureAlgorithmSeq =
@@ -549,10 +557,10 @@ data class X509Cert(
 
             val (algorithmSeq, subjectPublicKey) = when (publicKey) {
                 is EcPublicKeyDoubleCoordinate -> {
-                    Pair(publicKey.curve.getCurveAlgorithmSeq(), publicKey.asUncompressedPointEncoding.toByteArray())
+                    Pair(publicKey.curve.getCurveAlgorithmSeq(), publicKey.asUncompressedPointEncoding)
                 }
                 is EcPublicKeyOkp -> {
-                    Pair(publicKey.curve.getCurveAlgorithmSeq(), publicKey.x.toByteArray())
+                    Pair(publicKey.curve.getCurveAlgorithmSeq(), publicKey.x)
                 }
                 is RsaPublicKey -> {
                     Pair(
@@ -562,7 +570,7 @@ data class X509Cert(
                                 ASN1Null()
                             )
                         ),
-                        publicKey.toPkcs1()
+                        publicKey.toPkcs1().wrapAsByteStringUnsafe()
                     )
                 }
                 is MlDsaPublicKey -> {
@@ -574,13 +582,13 @@ data class X509Cert(
                     }
                     Pair(
                         ASN1Sequence(listOf(ASN1ObjectIdentifier(oid))),
-                        publicKey.encoded.toByteArray()
+                        publicKey.encoded
                     )
                 }
                 is HybridPublicKey -> {
                     Pair(
                         ASN1Sequence(listOf(ASN1ObjectIdentifier(HybridSigning.specFor(publicKey.algorithm).oid))),
-                        publicKey.encoded.toByteArray()
+                        publicKey.encoded
                     )
                 }
                 is MlKemPublicKey -> {
@@ -592,7 +600,7 @@ data class X509Cert(
                     }
                     Pair(
                         ASN1Sequence(listOf(ASN1ObjectIdentifier(oid))),
-                        publicKey.encoded.toByteArray()
+                        publicKey.encoded
                     )
                 }
                 is HybridKemPublicKey -> {
@@ -625,14 +633,20 @@ data class X509Cert(
 
             if (includeSubjectKeyIdentifierFlag) {
                 // https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.2
+                val ski = subjectPublicKey.withUnsafeByteArray {
+                    Crypto.digest(Algorithm.INSECURE_SHA1, it).wrapAsByteStringUnsafe()
+                }
                 addExtension(
                     OID.X509_EXTENSION_SUBJECT_KEY_IDENTIFIER.oid,
                     false,
-                    ASN1.encode(ASN1OctetString(Crypto.digest(Algorithm.INSECURE_SHA1, subjectPublicKey)))
+                    ASN1.encode(ASN1OctetString(ski))
                 )
             }
 
             if (includeAuthorityKeyIdentifierAsSubjectKeyIdentifierFlag) {
+                val aki = subjectPublicKey.withUnsafeByteArray {
+                    Crypto.digest(Algorithm.INSECURE_SHA1, it).wrapAsByteStringUnsafe()
+                }
                 addExtension(
                     OID.X509_EXTENSION_AUTHORITY_KEY_IDENTIFIER.oid,
                     false,
@@ -643,7 +657,7 @@ data class X509Cert(
                                 ASN1TagClass.CONTEXT_SPECIFIC,
                                 ASN1Encoding.PRIMITIVE,
                                 0,
-                                Crypto.digest(Algorithm.INSECURE_SHA1, subjectPublicKey)
+                                aki
                             )
                         ))
                     )

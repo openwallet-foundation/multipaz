@@ -2,6 +2,7 @@ package org.multipaz.openid
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -85,7 +86,7 @@ class OpenID4VPReaderIdentifiersTest {
                 X509CertChain(listOf(readerCert, rootCert)),
                 readerPrivateKey
             )
-            val aki = ByteString(rootCert.subjectKeyIdentifier!!)
+            val aki = rootCert.subjectKeyIdentifier!!
             return Pair(aki, readerKey)
         }
 
@@ -160,8 +161,8 @@ class OpenID4VPReaderIdentifiersTest {
                 X509CertChain(listOf(readerCert, intermediateCert, rootCert)),
                 readerPrivateKey
             )
-            val skiRoot = ByteString(rootCert.subjectKeyIdentifier!!)
-            val skiIntermediate = ByteString(intermediateCert.subjectKeyIdentifier!!)
+            val skiRoot = rootCert.subjectKeyIdentifier!!
+            val skiIntermediate = intermediateCert.subjectKeyIdentifier!!
             return Triple(skiRoot, skiIntermediate, readerKey)
         }
 
@@ -552,7 +553,7 @@ class OpenID4VPReaderIdentifiersTest {
                                 ASN1TagClass.CONTEXT_SPECIFIC,
                                 ASN1Encoding.PRIMITIVE,
                                 2,
-                                "verifier.example.com".encodeToByteArray()
+                                "verifier.example.com".encodeToByteString()
                             )
                         )
                     )
@@ -618,7 +619,7 @@ class OpenID4VPReaderIdentifiersTest {
                                 ASN1TagClass.CONTEXT_SPECIFIC,
                                 ASN1Encoding.PRIMITIVE,
                                 2,
-                                "verifier.example.com".encodeToByteArray()
+                                "verifier.example.com".encodeToByteString()
                             )
                         )
                     )

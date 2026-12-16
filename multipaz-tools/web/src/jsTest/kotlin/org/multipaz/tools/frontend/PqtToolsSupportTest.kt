@@ -21,6 +21,9 @@ import kotlinx.browser.document
 import kotlinx.browser.window
 import kotlinx.coroutines.await
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.buildByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.multipaz.asn1.ASN1
@@ -77,8 +80,11 @@ class PqtToolsSupportTest {
                 .replace("-----END PRIVATE KEY-----", "")
                 .trim()
         )
-        val v0Seq = ASN1.decode(v0Der) as ASN1Sequence
-        val pubBitStringPayload = byteArrayOf(0) + (privateKey.publicKey as HybridPublicKey).encoded.toByteArray()
+        val v0Seq = ASN1.decode(ByteString(v0Der)) as ASN1Sequence
+        val pubBitStringPayload = buildByteString {
+            append(0)
+            append((privateKey.publicKey as HybridPublicKey).encoded)
+        }
         val v1Seq = ASN1Sequence(
             listOf(
                 ASN1Integer(1L),
@@ -92,7 +98,7 @@ class PqtToolsSupportTest {
                 ),
             )
         )
-        val b64 = Base64.Mime.encode(ASN1.encode(v1Seq))
+        val b64 = Base64.Mime.encode(ASN1.encode(v1Seq).toByteArray())
         return "-----BEGIN PRIVATE KEY-----\n$b64\n-----END PRIVATE KEY-----"
     }
 
@@ -333,7 +339,7 @@ class PqtToolsSupportTest {
             )
         )
 
-        val parsed = MpzPass.fromDataItem(Cbor.decode(pqtPassBytes))
+        val parsed = MpzPass.fromDataItem(Cbor.decode(ByteString(pqtPassBytes)))
         assertNotNull(parsed.issuerCertificateChain)
         val passIssuerPub = parsed.issuerCertificateChain!!.certificates.first().publicKey as? HybridPublicKey
         assertNotNull(passIssuerPub)
@@ -406,7 +412,7 @@ class PqtToolsSupportTest {
                     cardArtBytes = null,
                 )
             )
-            val customParsed = MpzPass.fromDataItem(Cbor.decode(customPassBytes))
+            val customParsed = MpzPass.fromDataItem(Cbor.decode(ByteString(customPassBytes)))
             customParsed.isoMdoc.forEach { it.deviceKeyPrivate?.close() }
 
             // Negative: mismatched DS private key vs DS cert

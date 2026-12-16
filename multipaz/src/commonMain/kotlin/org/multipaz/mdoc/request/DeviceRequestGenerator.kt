@@ -38,6 +38,8 @@ import org.multipaz.mdoc.zkp.ZkSystemSpec
 import org.multipaz.securearea.KeyUnlockData
 import org.multipaz.prompt.Reason
 import org.multipaz.securearea.SecureArea
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for building `DeviceRequest` [CBOR](http://cbor.io/)
@@ -93,7 +95,7 @@ class DeviceRequestGenerator(
                 if (requestInfo != null) {
                     putCborMap("requestInfo") {
                         for ((key, value) in requestInfo) {
-                            put(key, RawCbor(value))
+                            put(key, RawCbor(value.wrapAsByteStringUnsafe()))
                         }
                     }
                 }
@@ -106,7 +108,7 @@ class DeviceRequestGenerator(
         val encodedReaderAuthentication = Cbor.encode(
             buildCborArray {
                 add("ReaderAuthentication")
-                add(RawCbor(encodedSessionTranscript))
+                add(RawCbor(encodedSessionTranscript.wrapAsByteStringUnsafe()))
                 add(itemsRequestBytesDataItem)
             }
         )
@@ -126,15 +128,17 @@ class DeviceRequestGenerator(
                 readerKeyCertificateChain.toDataItem()
             )
         )
-        val readerAuth = coseSign1Sign(
-            secureArea = readerKeySecureArea,
-            alias = readerKeyAlias,
-            message = readerAuthenticationBytes,
-            includeMessageInPayload = false,
-            protectedHeaders = protectedHeaders,
-            unprotectedHeaders = unprotectedHeaders,
-            unlockReason = unlockReason
-        ).toDataItem()
+        val readerAuth = readerAuthenticationBytes.withUnsafeByteArray { data ->
+            coseSign1Sign(
+                secureArea = readerKeySecureArea,
+                alias = readerKeyAlias,
+                message = data,
+                includeMessageInPayload = false,
+                protectedHeaders = protectedHeaders,
+                unprotectedHeaders = unprotectedHeaders,
+                unlockReason = unlockReason
+            )
+        }.toDataItem()
 
         docRequestsBuilder.add(
             buildCborMap {
@@ -187,7 +191,7 @@ class DeviceRequestGenerator(
                         }
                     }
                 }
-            )
+            ).toByteArray()
         }
 
         val encodedItemsRequest = Cbor.encode(
@@ -205,7 +209,7 @@ class DeviceRequestGenerator(
                 if (requestInfoMutableMap.isNotEmpty()) {
                     putCborMap("requestInfo") {
                         for ((key, value) in requestInfoMutableMap) {
-                            put(key, RawCbor(value))
+                            put(key, RawCbor(value.wrapAsByteStringUnsafe()))
                         }
                     }
                 }
@@ -219,7 +223,7 @@ class DeviceRequestGenerator(
             val encodedReaderAuthentication = Cbor.encode(
                 buildCborArray {
                     add("ReaderAuthentication")
-                    add(RawCbor(encodedSessionTranscript))
+                    add(RawCbor(encodedSessionTranscript.wrapAsByteStringUnsafe()))
                     add(itemsRequestBytesDataItem)
                 }
             )
@@ -237,14 +241,16 @@ class DeviceRequestGenerator(
                     readerKeyCertificateChain.toDataItem()
                 )
             )
-            readerAuth = coseSign1Sign(
-                key = readerKey,
-                dataToSign = readerAuthenticationBytes,
-                includeDataInPayload = false,
-                signatureAlgorithm = signatureAlgorithm,
-                protectedHeaders = protectedHeaders,
-                unprotectedHeaders = unprotectedHeaders
-            ).toDataItem()
+            readerAuth = readerAuthenticationBytes.withUnsafeByteArray { data ->
+                coseSign1Sign(
+                    key = readerKey,
+                    dataToSign = data,
+                    includeDataInPayload = false,
+                    signatureAlgorithm = signatureAlgorithm,
+                    protectedHeaders = protectedHeaders,
+                    unprotectedHeaders = unprotectedHeaders
+                )
+            }.toDataItem()
         }
 
         docRequestsBuilder.add(
@@ -267,5 +273,5 @@ class DeviceRequestGenerator(
             put("version", "1.0")
             put("docRequests", docRequestsBuilder.end().build())
         }
-    )
+    ).toByteArray()
 }

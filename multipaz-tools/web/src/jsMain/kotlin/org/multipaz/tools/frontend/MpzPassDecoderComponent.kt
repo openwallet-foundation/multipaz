@@ -9,6 +9,7 @@ import js.typedarrays.Int8Array
 import js.typedarrays.toByteArray
 import kotlinx.browser.window
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.multipaz.cbor.Bstr
@@ -297,7 +298,7 @@ val MpzPassDecoderComponent = FC {
         rawInputSize = bytes.size
         mainScope.launch {
             try {
-                val dataItem = Cbor.decode(bytes)
+                val dataItem = Cbor.decode(ByteString(bytes))
                 val pass = MpzPass.fromDataItem(dataItem)
                 val decompressed = try {
                     if (dataItem is CborArray && dataItem.items.size >= 2) {
@@ -306,11 +307,11 @@ val MpzPassDecoderComponent = FC {
                             secondElement is Bstr -> secondElement.asBstr
                             secondElement is Tagged && secondElement.tagNumber == Tagged.COSE_SIGN1 -> {
                                 val cose = CoseSign1.fromDataItem(secondElement.taggedItem)
-                                cose.payload?.toByteArray() ?: error("No payload in COSE_Sign1")
+                                cose.payload ?: error("No payload in COSE_Sign1")
                             }
                             else -> null
                         }
-                        compressedBytes?.inflate()?.let { Cbor.decode(it) }
+                        compressedBytes?.toByteArray()?.inflate()?.let { Cbor.decode(ByteString(it)) }
                     } else {
                         null
                     }
@@ -1554,7 +1555,7 @@ private fun ChildrenBuilder.renderIsoMdocSection(
         // Shared IssuerSigned Details (IssuerAuth cert chain + IssuerNamespaces table + MSO details)
         val mso = try {
             val payload = mDoc.issuerAuth.payload ?: error("No payload in issuerAuth")
-            val decodedPayload = Cbor.decode(payload.toByteArray())
+            val decodedPayload = Cbor.decode(payload)
             val msoBytes = if (decodedPayload.majorType == MajorType.TAG) {
                 decodedPayload.asTagged.asBstr
             } else {

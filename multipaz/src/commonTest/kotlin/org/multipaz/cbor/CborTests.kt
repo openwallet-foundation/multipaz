@@ -1,9 +1,12 @@
 package org.multipaz.cbor
 
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toHex
 import kotlin.time.Instant
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.buildByteString
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -18,7 +21,6 @@ import org.multipaz.documenttype.DocumentAttributeType
 import org.multipaz.documenttype.MdocDataElement
 import org.multipaz.util.Platform
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
@@ -53,7 +55,7 @@ class CborTests {
             cborToString(
                 buildCborArray {
                     add("tstr")
-                    add(byteArrayOf(1, 2, 3, 254.toByte()))
+                    add(ByteString(1, 2, 3, 254.toByte()))
                     add(false)
                     add(true)
                     add(42)
@@ -137,7 +139,7 @@ class CborTests {
             cborToString(
                 buildCborArray {
                     add("tstr")
-                    add(byteArrayOf(1, 2, 3, 254.toByte()))
+                    add(ByteString(1, 2, 3, 254.toByte()))
                     add(false)
                     add(true)
                     add(42)
@@ -165,7 +167,7 @@ class CborTests {
             cborToString(
                 buildCborArray {
                     add("tstr")
-                    add(byteArrayOf(1, 2, 3, 254.toByte()))
+                    add(ByteString(1, 2, 3, 254.toByte()))
                     add(false)
                     add(true)
                     add(42)
@@ -194,7 +196,7 @@ class CborTests {
             cborToString(
                 buildCborArray {
                     add("tstr")
-                    add(byteArrayOf(1, 2, 3, 254.toByte()))
+                    add(ByteString(1, 2, 3, 254.toByte()))
                     add(false)
                     add(true)
                     add(42)
@@ -221,7 +223,7 @@ class CborTests {
             cborToString(
                 buildCborMap {
                     put("a", "tstr")
-                    put("a", byteArrayOf(1, 2, 3, 254.toByte()))
+                    put("a", ByteString(1, 2, 3, 254.toByte()))
                     put("b", false)
                     put("c", true)
                     put("d", 42)
@@ -245,7 +247,7 @@ class CborTests {
             cborToString(
                 buildCborMap {
                     put("a", "tstr")
-                    put("a", byteArrayOf(1, 2, 3, 254.toByte()))
+                    put("a", ByteString(1, 2, 3, 254.toByte()))
                     put("b", false)
                     put("c", true)
                     put("d", 42)
@@ -276,7 +278,7 @@ class CborTests {
             cborToString(
                 buildCborMap {
                     put("a", "tstr")
-                    put("a", byteArrayOf(1, 2, 3, 254.toByte()))
+                    put("a", ByteString(1, 2, 3, 254.toByte()))
                     put("b", false)
                     put("c", true)
                     put("d", 42)
@@ -383,7 +385,7 @@ class CborTests {
     fun indefiniteLengthBstr() {
         assertEquals(
             "(_ h'010203', h'040506')",
-            cborToString(IndefLengthBstr(listOf(byteArrayOf(1, 2, 3), byteArrayOf(4, 5, 6))))
+            cborToString(IndefLengthBstr(listOf(ByteString(1, 2, 3), ByteString(4, 5, 6))))
         )
     }
 
@@ -436,7 +438,7 @@ class CborTests {
     @Test
     fun decodeBasic() {
         assertEncodeDecode("tstr".toDataItem())
-        assertEncodeDecode(byteArrayOf(1, 2, 3).toDataItem())
+        assertEncodeDecode(ByteString(1, 2, 3).toDataItem())
         assertEncodeDecode(42.toDataItem())
         assertEncodeDecode((-42).toDataItem())
         assertEncodeDecode(true.toDataItem())
@@ -541,8 +543,8 @@ class CborTests {
         assertEquals(expectedItem, decodedItem)
     }
 
-    private fun encHalfFloat(first: Int, second: Int): ByteArray {
-        return byteArrayOf(
+    private fun encHalfFloat(first: Int, second: Int): ByteString {
+        return ByteString(
             ((MajorType.SPECIAL.type shl 5) + 25).toByte(),
             first.toByte(),
             second.toByte()
@@ -580,7 +582,7 @@ class CborTests {
 
     @Test
     fun itemToString() {
-        assertEquals("Bstr(0102037f)", Bstr(byteArrayOf(1, 2, 3, 0x7f)).toString())
+        assertEquals("Bstr(0102037f)", Bstr(ByteString(1, 2, 3, 0x7f)).toString())
         assertEquals("Tstr(\"foo\")", Tstr("foo").toString())
         assertEquals("Uint(42)", Uint(42UL).toString())
         assertEquals("Nint(42)", Nint(42UL).toString())
@@ -747,7 +749,7 @@ class CborTests {
     @Test
     fun diagnosticsVectors() {
         for (testVector in diagnosticsTestVectors) {
-            val encodedCbor = testVector.hexEncoding.fromHex()
+            val encodedCbor = testVector.hexEncoding.fromHexByteString()
             assertEquals(testVector.expectedDiagnostics, Cbor.toDiagnostics(encodedCbor))
         }
     }
@@ -817,7 +819,7 @@ class CborTests {
             return
         }
         for (hexEncodedData in nonWellformedExamples) {
-            val data = hexEncodedData.replace(" ", "").fromHex()
+            val data = hexEncodedData.replace(" ", "").fromHexByteString()
             assertFailsWith(IllegalArgumentException::class) {
                 Cbor.decode(data)
             }
@@ -828,7 +830,7 @@ class CborTests {
 
     @Test
     fun parseHelperBasic() {
-        assertContentEquals(byteArrayOf(1, 42), byteArrayOf(1, 42).toDataItem().asBstr)
+        assertEquals(ByteString(1, 42), ByteString(1, 42).toDataItem().asBstr)
         assertEquals("Tstr", "Tstr".toDataItem().asTstr)
         assertEquals(42, 42.toDataItem().asNumber)
         assertEquals(-35, (-35).toDataItem().asNumber)
@@ -849,7 +851,7 @@ class CborTests {
     fun parseHelperMap() {
         val map = buildCborMap {
             put("foo0", "Tstr".toDataItem())
-            put("foo1", byteArrayOf(1, 2, 3))
+            put("foo1", ByteString(1, 2, 3))
             put("foo2", 42)
             put("foo3", -35)
             put("foo4", 42.0)
@@ -858,7 +860,7 @@ class CborTests {
             put("foo7", false)
         }
         assertEquals("Tstr", map["foo0"].asTstr)
-        assertContentEquals(byteArrayOf(1, 2, 3), map["foo1"].asBstr)
+        assertEquals(ByteString(1, 2, 3), map["foo1"].asBstr)
         assertEquals(42, map["foo2"].asNumber)
         assertEquals(-35, map["foo3"].asNumber)
         assertEquals(42.0, map["foo4"].asDouble, 0.01)
@@ -917,7 +919,7 @@ class CborTests {
     fun parseHelperArray() {
         val array = buildCborArray {
             add("Tstr".toDataItem())
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
             add(42)
             add(-35)
             add(42.0)
@@ -927,7 +929,7 @@ class CborTests {
         }
 
         assertEquals("Tstr", array[0].asTstr)
-        assertContentEquals(byteArrayOf(1, 2, 3), array[1].asBstr)
+        assertEquals(ByteString(1, 2, 3), array[1].asBstr)
         assertEquals(42, array[2].asNumber)
         assertEquals(-35, array[3].asNumber)
         assertEquals(42.0, array[4].asDouble, 0.01)
@@ -1164,7 +1166,7 @@ class CborTests {
 
     @Test
     fun testToJson() {
-        assertEquals(JsonPrimitive("AQIDBA"),Bstr(byteArrayOf(1, 2, 3, 4)).toJson())
+        assertEquals(JsonPrimitive("AQIDBA"), Bstr(ByteString(1, 2, 3, 4)).toJson())
 
         assertEquals("Hello \"World\"",Tstr("Hello \"World\"").toJson().jsonPrimitive.content)
         assertEquals(JsonPrimitive(42),Uint(42UL).toJson())
@@ -1211,7 +1213,7 @@ class CborTests {
                 put(-25, "bazNeg")
                 put(CborDouble(42.0), Tstr("bazDPos"))
                 put(CborFloat(-25.0f), Tstr("bazFNeg"))
-                put(Bstr(byteArrayOf(1, 2, 3, 4)), Tstr("bazBin"))
+                put(Bstr(ByteString(1, 2, 3, 4)), Tstr("bazBin"))
             }.toJson()
         )
 
@@ -1224,28 +1226,28 @@ class CborTests {
             JsonPrimitive("AQIDDw"),
             Tagged(
                 tagNumber = Tagged.ENCODING_HINT_BASE64URL,
-                taggedItem = Bstr(byteArrayOf(1, 2, 3, 15)),
+                taggedItem = Bstr(ByteString(1, 2, 3, 15)),
             ).toJson()
         )
         assertEquals(
             JsonPrimitive("AQIDDw=="),
             Tagged(
                 tagNumber = Tagged.ENCODING_HINT_BASE64_WITH_PADDING,
-                taggedItem = Bstr(byteArrayOf(1, 2, 3, 15)),
+                taggedItem = Bstr(ByteString(1, 2, 3, 15)),
             ).toJson()
         )
         assertEquals(
             JsonPrimitive("0102030F"),
             Tagged(
                 tagNumber = Tagged.ENCODING_HINT_HEX,
-                taggedItem = Bstr(byteArrayOf(1, 2, 3, 15)),
+                taggedItem = Bstr(ByteString(1, 2, 3, 15)),
             ).toJson()
         )
         assertEquals(
             JsonPrimitive("AQIDDw"),
             Tagged(
                 tagNumber = 42,
-                taggedItem = Bstr(byteArrayOf(1, 2, 3, 15)),
+                taggedItem = Bstr(ByteString(1, 2, 3, 15)),
             ).toJson()
         )
     }
@@ -1281,7 +1283,7 @@ class CborTests {
         val equalPairs = listOf<Pair<DataItem, DataItem>>(
             Uint(42UL) to Uint(42UL),
             Nint(42UL) to Nint(42UL),
-            Bstr(byteArrayOf(1, 2, 3)) to Bstr(byteArrayOf(1, 2, 3)),
+            Bstr(ByteString(1, 2, 3)) to Bstr(ByteString(1, 2, 3)),
             Tstr("hello") to Tstr("hello"),
             Simple.TRUE to Simple(21U),
             CborFloat(1.5f) to CborFloat(1.5f),
@@ -1290,7 +1292,7 @@ class CborTests {
             CborDouble(1.5) to CborDouble(1.5),
             CborDouble(Double.NaN) to CborDouble(Double.fromBits(0x7ff8000000000001L)),
             CborDouble(-0.0) to CborDouble(0.0),
-            Tagged(24L, Bstr(byteArrayOf(0x01))) to Tagged(24L, Bstr(byteArrayOf(0x01))),
+            Tagged(24L, Bstr(ByteString(0x01))) to Tagged(24L, Bstr(ByteString(0x01))),
             CborArray(mutableListOf(Uint(1UL), Tstr("a"))) to
                 CborArray(mutableListOf(Uint(1UL), Tstr("a"))),
             buildCborMap {
@@ -1300,10 +1302,10 @@ class CborTests {
                 put("b", 2)
                 put("a", 1)
             },
-            IndefLengthBstr(listOf(byteArrayOf(1, 2), byteArrayOf(3))) to
-                IndefLengthBstr(listOf(byteArrayOf(1, 2), byteArrayOf(3))),
+            IndefLengthBstr(listOf(ByteString(1, 2), ByteString(3))) to
+                IndefLengthBstr(listOf(ByteString(1, 2), ByteString(3))),
             IndefLengthTstr(listOf("ab", "c")) to IndefLengthTstr(listOf("ab", "c")),
-            RawCbor(byteArrayOf(0x01)) to RawCbor(byteArrayOf(0x01)),
+            RawCbor(ByteString(0x01)) to RawCbor(ByteString(0x01)),
         )
         for ((a, b) in equalPairs) {
             val isSignedZeroFloat = a is CborFloat && b is CborFloat && a.value == 0.0f && b.value == 0.0f
@@ -1321,8 +1323,8 @@ class CborTests {
 
         // Indefinite-length string chunk boundaries remain distinct
         assertNotEquals(
-            IndefLengthBstr(listOf(byteArrayOf(1, 2), byteArrayOf(3))),
-            IndefLengthBstr(listOf(byteArrayOf(1), byteArrayOf(2, 3)))
+            IndefLengthBstr(listOf(ByteString(1, 2), ByteString(3))),
+            IndefLengthBstr(listOf(ByteString(1), ByteString(2, 3)))
         )
         assertNotEquals(
             IndefLengthTstr(listOf("ab", "c")),
@@ -1350,7 +1352,7 @@ class CborTests {
         count: Int,
         headByte: Byte,
         indefinite: Boolean = false
-    ): ByteArray {
+    ): ByteString {
         val builder = ByteStringBuilder()
         if (indefinite) {
             builder.append(0xbf.toByte())
@@ -1366,7 +1368,7 @@ class CborTests {
         if (indefinite) {
             builder.append(0xff.toByte())
         }
-        return builder.toByteString().toByteArray()
+        return builder.toByteString()
     }
 
     private fun collidingEquivalentPairString(index: Int, pairs: Int): String {
@@ -1411,7 +1413,7 @@ class CborTests {
             tstrBuilder.append(s.encodeToByteArray())
             tstrBuilder.append(0xf6.toByte())
         }
-        val tstrMap = Cbor.decode(tstrBuilder.toByteString().toByteArray()) as CborMap
+        val tstrMap = Cbor.decode(tstrBuilder.toByteString()) as CborMap
         assertEquals(tstrCount, tstrMap.items.size)
         assertEquals(Simple.NULL, tstrMap[collidingEquivalentPairString(0, 15)])
         assertEquals(Simple.NULL, tstrMap[collidingEquivalentPairString(tstrCount - 1, 15)])
@@ -1429,7 +1431,7 @@ class CborTests {
             bstrBuilder.append(bytes)
             bstrBuilder.append(0xf6.toByte())
         }
-        val bstrMap = Cbor.decode(bstrBuilder.toByteString().toByteArray()) as CborMap
+        val bstrMap = Cbor.decode(bstrBuilder.toByteString()) as CborMap
         assertEquals(bstrCount, bstrMap.items.size)
         assertTrue(bstrMap.items.keys.map { it.hashCode() }.toSet().size > 16_000)
 
@@ -1445,7 +1447,7 @@ class CborTests {
             doubleBuilder.appendUint64Be((half shl 32) or half)
             doubleBuilder.append(0xf6.toByte())
         }
-        val doubleMap = Cbor.decode(doubleBuilder.toByteString().toByteArray()) as CborMap
+        val doubleMap = Cbor.decode(doubleBuilder.toByteString()) as CborMap
         assertEquals(doubleCount, doubleMap.items.size)
         assertTrue(doubleMap.items.keys.map { it.hashCode() }.toSet().size > 4_000)
 
@@ -1462,7 +1464,7 @@ class CborTests {
                 append(0xf6.toByte())
             }
         }
-        val taggedMap = Cbor.decode(taggedBuilder.toByteString().toByteArray()) as CborMap
+        val taggedMap = Cbor.decode(taggedBuilder.toByteString()) as CborMap
         assertEquals(compoundCount, taggedMap.items.size)
         assertTrue(taggedMap.items.keys.map { it.hashCode() }.toSet().size > 4_000)
 
@@ -1481,7 +1483,7 @@ class CborTests {
                 append(0xf6.toByte())
             }
         }
-        val indefTstrMap = Cbor.decode(indefTstrBuilder.toByteString().toByteArray()) as CborMap
+        val indefTstrMap = Cbor.decode(indefTstrBuilder.toByteString()) as CborMap
         assertEquals(compoundCount, indefTstrMap.items.size)
         assertTrue(indefTstrMap.items.keys.map { it.hashCode() }.toSet().size > 4_000)
 
@@ -1496,7 +1498,7 @@ class CborTests {
                 append(0xf6.toByte())
             }
         }
-        val arrayKeyMap = Cbor.decode(arrayKeyBuilder.toByteString().toByteArray()) as CborMap
+        val arrayKeyMap = Cbor.decode(arrayKeyBuilder.toByteString()) as CborMap
         assertEquals(compoundCount, arrayKeyMap.items.size)
         assertTrue(arrayKeyMap.items.keys.map { it.hashCode() }.toSet().size > 4_000)
 
@@ -1512,7 +1514,7 @@ class CborTests {
                 append(0xf6.toByte())
             }
         }
-        val mapKeyMap = Cbor.decode(mapKeyBuilder.toByteString().toByteArray()) as CborMap
+        val mapKeyMap = Cbor.decode(mapKeyBuilder.toByteString()) as CborMap
         assertEquals(compoundCount, mapKeyMap.items.size)
         assertTrue(mapKeyMap.items.keys.map { it.hashCode() }.toSet().size > 4_000)
     }
@@ -1522,17 +1524,17 @@ class CborTests {
         // Exact MAX_DECODE_DEPTH succeeds (outer at depth 0, innermost scalar at depth MAX_DECODE_DEPTH)
         val atArrayLimit = ByteArray(Cbor.MAX_DECODE_DEPTH + 1) { 0x81.toByte() }
         atArrayLimit[Cbor.MAX_DECODE_DEPTH] = 0x00
-        assertTrue(Cbor.decode(atArrayLimit) is CborArray)
+        assertTrue(Cbor.decode(ByteString(atArrayLimit)) is CborArray)
 
         // One level deeper exceeds MAX_DECODE_DEPTH
         for (depth in listOf(Cbor.MAX_DECODE_DEPTH + 1, 1000)) {
             val nestedArrays = ByteArray(depth + 1) { 0x81.toByte() }
             nestedArrays[depth] = 0x00
-            assertFailsWith<IllegalArgumentException> { Cbor.decode(nestedArrays) }
+            assertFailsWith<IllegalArgumentException> { Cbor.decode(ByteString(nestedArrays)) }
 
             val nestedTags = ByteArray(depth + 1) { 0xc0.toByte() }
             nestedTags[depth] = 0x00
-            assertFailsWith<IllegalArgumentException> { Cbor.decode(nestedTags) }
+            assertFailsWith<IllegalArgumentException> { Cbor.decode(ByteString(nestedTags)) }
 
             val nestedMaps = ByteStringBuilder().apply {
                 for (i in 0 until depth) {
@@ -1540,7 +1542,7 @@ class CborTests {
                     append(0x00.toByte())
                 }
                 append(0x00.toByte())
-            }.toByteString().toByteArray()
+            }.toByteString()
             assertFailsWith<IllegalArgumentException> { Cbor.decode(nestedMaps) }
 
             val nestedMapKeys = ByteStringBuilder().apply {
@@ -1551,7 +1553,7 @@ class CborTests {
                 for (i in 0 until depth) {
                     append(0x00.toByte())
                 }
-            }.toByteString().toByteArray()
+            }.toByteString()
             assertFailsWith<IllegalArgumentException> { Cbor.decode(nestedMapKeys) }
 
             val nestedIndefMaps = ByteStringBuilder().apply {
@@ -1563,7 +1565,7 @@ class CborTests {
                 for (i in 0 until depth) {
                     append(0xff.toByte())
                 }
-            }.toByteString().toByteArray()
+            }.toByteString()
             assertFailsWith<IllegalArgumentException> { Cbor.decode(nestedIndefMaps) }
         }
 
@@ -1575,7 +1577,7 @@ class CborTests {
             append(0x5f.toByte())
             append(0x40.toByte())
             append(0xff.toByte())
-        }.toByteString().toByteArray()
+        }.toByteString()
         assertFailsWith<IllegalArgumentException> { Cbor.decode(indefBstrOverLimit) }
 
         // 64-bit length truncation payloads (0x100000000 == 2^32, which truncates to 0 in 32-bit Int)
@@ -1587,7 +1589,7 @@ class CborTests {
         )
         for (hex in truncated64BitPayloads) {
             assertFailsWith<IllegalArgumentException> {
-                Cbor.decode(hex.replace(" ", "").fromHex())
+                Cbor.decode(hex.replace(" ", "").fromHexByteString())
             }
         }
 
@@ -1607,21 +1609,21 @@ class CborTests {
         )
         for (hex in oversizedLengths) {
             assertFailsWith<IllegalArgumentException> {
-                Cbor.decode(hex.replace(" ", "").fromHex())
+                Cbor.decode(hex.replace(" ", "").fromHexByteString())
             }
         }
 
         assertFailsWith<IllegalArgumentException> {
-            Cbor.decode(byteArrayOf(0x00), -1)
+            Cbor.decode(ByteString(0x00), -1)
         }
 
         val leftoverError = assertFailsWith<IllegalArgumentException> {
-            Cbor.decode(byteArrayOf(0x00, 0x01))
+            Cbor.decode(ByteString(0x00, 0x01))
         }
         assertTrue(leftoverError.message!!.startsWith("1 bytes leftover"))
     }
 
-    private fun buildNestedTag24Bytes(levels: Int, innerEncoded: ByteArray): ByteArray {
+    private fun buildNestedTag24Bytes(levels: Int, innerEncoded: ByteString): ByteString {
         // Reserve max 7 bytes per level (2 for tag 24 + up to 5 for bstr header)
         val buf = ByteArray(innerEncoded.size + levels * 7)
         var start = buf.size - innerEncoded.size
@@ -1658,7 +1660,7 @@ class CborTests {
                 }
             }
         }
-        return buf.copyOfRange(start, buf.size)
+        return ByteString(buf, start, buf.size)
     }
 
     private fun dummyAttribute(type: DocumentAttributeType) = DocumentAttribute(
@@ -1690,13 +1692,13 @@ class CborTests {
         assertEquals(expectedShallow, shallowElement.renderValue(shallowItem))
 
         // Regression check: malformed and leftover-bytes tag-24 payloads render Error Decoding CBOR
-        val malformedOuter = Tagged(Tagged.ENCODED_CBOR, Bstr(byteArrayOf(0xff.toByte())))
+        val malformedOuter = Tagged(Tagged.ENCODED_CBOR, Bstr(ByteString(0xff.toByte())))
         assertEquals("24(<< Error Decoding CBOR >>)", Cbor.toDiagnostics(malformedOuter))
 
-        val leftoverInner = Tagged(Tagged.ENCODED_CBOR, Bstr(byteArrayOf(0x00, 0x01)))
+        val leftoverInner = Tagged(Tagged.ENCODED_CBOR, Bstr(ByteString(0x00, 0x01)))
         assertEquals("24(<< Error Decoding CBOR >>)", Cbor.toDiagnostics(leftoverInner))
 
-        val nestedMalformed = Cbor.decode(buildNestedTag24Bytes(5, byteArrayOf(0xff.toByte())))
+        val nestedMalformed = Cbor.decode(buildNestedTag24Bytes(5, ByteString(0xff.toByte())))
         assertEquals(
             "24(<< ".repeat(5) + "Error Decoding CBOR" + " >>)".repeat(5),
             Cbor.toDiagnostics(nestedMalformed),
@@ -1742,16 +1744,19 @@ class CborTests {
         var altBytes = Cbor.encode(Uint(1UL))
         repeat(200) {
             val taggedBytes = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(altBytes)))
-            altBytes = byteArrayOf(0x81.toByte()) + taggedBytes
+            altBytes = buildByteString(1 + taggedBytes.size) {
+                append(0x81.toByte())
+                append(taggedBytes)
+            }
         }
         val altDiag = Cbor.toDiagnostics(Cbor.decode(altBytes))
         assertTrue(altDiag.contains("..."), altDiag)
 
         // Deep RawCbor chain (200 levels) via direct RawCbor and nested container + RawCbor
-        val deepArrayBytes = ByteArray(201) { 0x81.toByte() }.apply { this[200] = 0x00 }
+        val deepArrayBytes = ByteString(ByteArray(201) { 0x81.toByte() }.apply { this[200] = 0x00 })
         assertEquals("...", Cbor.toDiagnostics(RawCbor(deepArrayBytes)))
 
-        val sixtyArrayBytes = ByteArray(61) { 0x81.toByte() }.apply { this[60] = 0x00 }
+        val sixtyArrayBytes = ByteString(ByteArray(61) { 0x81.toByte() }.apply { this[60] = 0x00 })
         var nestedRawContainer: DataItem = RawCbor(sixtyArrayBytes)
         repeat(60) {
             nestedRawContainer = CborArray(mutableListOf(nestedRawContainer))

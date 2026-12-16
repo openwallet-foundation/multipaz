@@ -15,10 +15,12 @@
  */
 package org.multipaz.storage
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.buildCborMap
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * An storage engine implementing by storing data in memory.
@@ -47,17 +49,17 @@ class EphemeralStorageEngine : StorageEngine {
     fun toCbor(): ByteArray {
         return Cbor.encode(
             buildCborMap {
-                data.forEach { (key, value) -> put(key, Bstr(value)) }
+                data.forEach { (key, value) -> put(key, Bstr(ByteString(value))) }
             }
-        )
+        ).toByteArray()
     }
 
     companion object {
         fun fromCbor(encodedData: ByteArray): EphemeralStorageEngine {
             val engine = EphemeralStorageEngine()
-            val map = Cbor.decode(encodedData)
+            val map = Cbor.decode(encodedData.wrapAsByteStringUnsafe())
             map.asMap.forEach() { (keyDataItem, valueDataItem) ->
-                engine.data.put(keyDataItem.asTstr, valueDataItem.asBstr)
+                engine.data.put(keyDataItem.asTstr, valueDataItem.asBstr.toByteArray())
             }
             return engine
         }

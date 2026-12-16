@@ -1226,20 +1226,18 @@ class ProvisioningModelTest {
                 val encodedIssuerAuth = Cbor.encode(
                     Cose.coseSign1Sign(
                         dsKey,
-                        taggedEncodedMso,
+                        taggedEncodedMso.toByteArray(),
                         true,
                         Algorithm.ES256,
                         protectedHeaders,
                         unprotectedHeaders
                     ).toDataItem()
                 )
-                ByteString(
-                    Cbor.encode(
-                        buildCborMap {
-                            put("nameSpaces", issuerNamespaces.toDataItem())
-                            put("issuerAuth", RawCbor(encodedIssuerAuth))
-                        }
-                    )
+                Cbor.encode(
+                    buildCborMap {
+                        put("nameSpaces", issuerNamespaces.toDataItem())
+                        put("issuerAuth", RawCbor(encodedIssuerAuth))
+                    }
                 )
             }
             return Credentials(

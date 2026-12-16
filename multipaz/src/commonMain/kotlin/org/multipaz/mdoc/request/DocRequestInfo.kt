@@ -85,7 +85,7 @@ data class DocRequestInfo(
         if (issuerIdentifiers.isNotEmpty()) {
             putCborArray("issuerIdentifiers") {
                 issuerIdentifiers.forEach {
-                    add(it.toByteArray())
+                    add(it)
                 }
             }
         }
@@ -172,7 +172,7 @@ data class DocRequestInfo(
                 AlternativeDataElementSet.fromDataItem(it)
             } ?: emptyList()
             val issuerIdentifiers = dataItem.getOrNull("issuerIdentifiers")?.asArray?.map {
-                ByteString(it.asBstr)
+                it.asBstr
             } ?: emptyList()
             val uniqueDocSetRequired = dataItem.getOrNull("uniqueDocSetRequired")?.asBoolean
             val maximumResponseSize = dataItem.getOrNull("maximumResponseSize")?.let { item ->

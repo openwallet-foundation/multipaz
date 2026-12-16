@@ -14,6 +14,7 @@ import kotlinx.coroutines.await
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -807,7 +808,7 @@ internal suspend fun runAnnexARelaySession(
         }
         val reItem = readerEngagement.toDataItem()
         val encodedReaderEngagement = Cbor.encode(reItem)
-        val computedUri = "$cleanScheme://${encodedReaderEngagement.toBase64Url()}"
+        val computedUri = "$cleanScheme://${encodedReaderEngagement.toByteArray().toBase64Url()}"
         onReaderEngagementReady(reItem, encodedReaderEngagement.toHex(), computedUri)
         onPhaseChange(AnnexAPhase.WAITING_ENGAGEMENT)
 
@@ -864,7 +865,7 @@ internal suspend fun runAnnexARelaySession(
                 }
                 onPhaseChange(AnnexAPhase.SENDING_REQUEST)
                 val rawWalletStep1 = payloadB64.fromBase64Url()
-                val devEngagementBytes = SessionEncryption.getDeviceEngagementBytes(rawWalletStep1)
+                val devEngagementBytes = ByteString(SessionEncryption.getDeviceEngagementBytes(rawWalletStep1))
                 val decodedDevEng = DeviceEngagement.fromDataItem(Cbor.decode(devEngagementBytes))
                 check(decodedDevEng.eDeviceKey.curve == eReaderKey.curve) {
                     "Holder EDeviceKey curve ${decodedDevEng.eDeviceKey.curve} does not match " +
@@ -873,15 +874,15 @@ internal suspend fun runAnnexARelaySession(
 
                 val transcript = buildCborArray {
                     add(Tagged(Tagged.ENCODED_CBOR, Bstr(devEngagementBytes)))
-                    add(Cbor.decode(readerEngagement.eReaderKeyBytes!!.toByteArray()))
-                    add(ReaderEngagement.computeHandover(encodedReaderEngagement))
+                    add(Cbor.decode(readerEngagement.eReaderKeyBytes!!))
+                    add(ReaderEngagement.computeHandover(encodedReaderEngagement.toByteArray()))
                 }
                 val encodedTranscript = Cbor.encode(transcript)
                 val se = SessionEncryption(
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = decodedDevEng.eDeviceKey,
-                    encodedSessionTranscript = encodedTranscript,
+                    encodedSessionTranscript = encodedTranscript.toByteArray(),
                 ).apply {
                     setSendSessionEstablishment(false)
                 }
@@ -895,7 +896,7 @@ internal suspend fun runAnnexARelaySession(
                 )
                 docEncryptionKeys = built.docEncryptionPrivateKeys
                 val devReqBytes = Cbor.encode(built.deviceRequest.toDataItem())
-                val encryptedReq = se.encryptMessage(messagePlaintext = devReqBytes, statusCode = null)
+                val encryptedReq = se.encryptMessage(messagePlaintext = devReqBytes.toByteArray(), statusCode = null)
 
                 val replyBody = Json.encodeToString(
                     JsonObject.serializer(),
@@ -990,7 +991,7 @@ internal suspend fun runAnnexARelaySession(
                     break
                 }
 
-                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(decryptedRespBytes))
+                val decodedDevResp = DeviceResponse.fromDataItem(Cbor.decode(ByteString(decryptedRespBytes)))
                 val evaluated = evaluateDeviceResponseVerification(
                     devResp = decodedDevResp,
                     sessionTranscript = transcript,

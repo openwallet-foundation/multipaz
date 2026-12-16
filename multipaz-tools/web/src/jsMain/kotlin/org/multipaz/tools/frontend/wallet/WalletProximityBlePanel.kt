@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Simple
@@ -98,7 +99,7 @@ internal fun createBleDeviceEngagementSession(
         addCapability(Capability.EXTENDED_REQUEST_SUPPORT, Simple.TRUE)
     }
     val deItem = engagement.toDataItem()
-    val qrUri = "${DeviceEngagement.QR_URI_PREFIX}${Cbor.encode(deItem).toBase64Url()}"
+    val qrUri = "${DeviceEngagement.QR_URI_PREFIX}${Cbor.encode(deItem).toByteArray().toBase64Url()}"
     return BleDeviceEngagementSession(
         serviceUuid = serviceUuid,
         eDeviceKey = eDeviceKey,
@@ -309,7 +310,7 @@ val WalletProximityBlePanel = FC<WalletProximityBlePanelProps> { props ->
         try {
             val payload = normalized.substring(ReaderEngagement.QR_URI_PREFIX.length).fromBase64Url()
             ReaderEngagement.fromDataItem(
-                dataItem = Cbor.decode(payload),
+                dataItem = Cbor.decode(ByteString(payload)),
                 engagementType = MdocEngagementType.READER_QR,
             )
         } catch (e: Exception) {

@@ -7,6 +7,7 @@ import org.multipaz.documenttype.DocumentType
 import org.multipaz.documenttype.Icon
 import org.multipaz.util.fromBase64Url
 import kotlinx.datetime.LocalDate
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.utopia.localization.LocalizedStrings
 import org.multipaz.utopia.localization.GeneratedStringKeys
 import org.multipaz.documenttype.knowntypes.SampleData
@@ -65,7 +66,7 @@ object Loyalty {
                 mdocNamespace = LOYALTY_NAMESPACE,
                 sensitivity = DocumentAttributeSensitivity.PORTRAIT_IMAGE,
                 icon = Icon.ACCOUNT_BOX,
-                sampleValue = SampleData.PORTRAIT_BASE64URL.fromBase64Url().toDataItem()
+                sampleValue = ByteString(SampleData.PORTRAIT_BASE64URL.fromBase64Url()).toDataItem()
             )
             // Then the LoyaltyID specific data elements.
             //

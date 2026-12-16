@@ -103,7 +103,7 @@ abstract class WebTokenClaim<T: Any>(
                 Float::class -> dataItem.asFloat
                 Double::class -> dataItem.asDouble
                 Instant::class -> dataItem.toNumericDateInstant(claim.strKey)
-                ByteString::class -> ByteString(dataItem.asBstr)
+                ByteString::class -> dataItem.asBstr
                 else -> throw IllegalArgumentException("Unsupported claim type")
             }
             return claim.kType.cast(value)
@@ -124,7 +124,7 @@ abstract class WebTokenClaim<T: Any>(
                 Float::class -> (value as Float).toDataItem()
                 Double::class -> (value as Double).toDataItem()
                 Instant::class -> (value as Instant).epochSeconds.toDataItem()
-                ByteString::class -> (value as ByteString).toByteArray().toDataItem()
+                ByteString::class -> (value as ByteString).toDataItem()
                 else -> throw IllegalArgumentException("Unsupported claim type")
             }
             if (claim.numKey != null) {

@@ -190,7 +190,7 @@ open class CloudSecureArea protected constructor(
         val dispatcher = authorizedDispatcher
             ?: throw CloudException("Not registered with Cloud Secure Area")
         val stub = CloudSecureAreaProtocolStub.fromCbor(
-            context.toByteArray(),
+            context,
             dispatcher,
             RpcNotifier.SILENT
         )
@@ -275,7 +275,7 @@ open class CloudSecureArea protected constructor(
             deviceAttestationId = deviceAttestationResult.deviceAttestationId
             authorizedDispatcher = newAuthorizedDispatcher
             rpcSession = newSession
-            registrationContext = ByteString(stub.toCbor())
+            registrationContext = stub.toCbor()
 
             storageTable.insert(
                 key = CLIENT_ID,
@@ -295,7 +295,7 @@ open class CloudSecureArea protected constructor(
             storageTable.insert(
                 key = PASSPHRASE_CONSTRAINTS,
                 partitionId = identifier,
-                data = ByteString(passphraseConstraints.toCbor())
+                data = passphraseConstraints.toCbor()
             )
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -313,7 +313,7 @@ open class CloudSecureArea protected constructor(
     suspend fun getPassphraseConstraints(): PassphraseConstraints {
         val encoded = storageTable.get(key = PASSPHRASE_CONSTRAINTS, partitionId = identifier)
             ?: throw IllegalStateException("Not registered with CSA")
-        return PassphraseConstraints.fromCbor(encoded.toByteArray())
+        return PassphraseConstraints.fromCbor(encoded)
     }
 
     suspend fun unregister() {
@@ -585,12 +585,12 @@ open class CloudSecureArea protected constructor(
             val cloudNonce = stub.sign0(ByteString(dataToSign), keyContext)
             val dataToSignLocally = Cbor.encode(
                 buildCborArray {
-                    add(cloudNonce.toByteArray())
+                    add(cloudNonce)
                 }
             )
             val signatureLocal = platformSecureArea.sign(
                 alias = getLocalKeyAlias(alias),
-                dataToSign = dataToSignLocally,
+                dataToSign = dataToSignLocally.toByteArray(),
             ) as EcSignature
             val passphrase = (keyUnlockData as? CloudKeyUnlockData)?.passphrase
             var resultingSignature: Signature? = null
@@ -647,12 +647,12 @@ open class CloudSecureArea protected constructor(
             val cloudNonce = stub.keyAgreement0(otherKey, keyContext)
             val dataToSignLocally = Cbor.encode(
                 buildCborArray {
-                    add(cloudNonce.toByteArray())
+                    add(cloudNonce)
                 }
             )
             val signatureLocal = platformSecureArea.sign(
                 alias = getLocalKeyAlias(alias),
-                dataToSign = dataToSignLocally,
+                dataToSign = dataToSignLocally.toByteArray(),
             ) as EcSignature
             val passphrase = (keyUnlockData as? CloudKeyUnlockData)?.passphrase
             var zab: ByteString? = null
@@ -714,12 +714,12 @@ open class CloudSecureArea protected constructor(
             val cloudNonce = stub.kemDecapsulate0(ByteString(ciphertext), keyContext)
             val dataToSignLocally = Cbor.encode(
                 buildCborArray {
-                    add(cloudNonce.toByteArray())
+                    add(cloudNonce)
                 }
             )
             val signatureLocal = platformSecureArea.sign(
                 alias = getLocalKeyAlias(alias),
-                dataToSign = dataToSignLocally,
+                dataToSign = dataToSignLocally.toByteArray(),
             ) as EcSignature
             val passphrase = (keyUnlockData as? CloudKeyUnlockData)?.passphrase
             var sharedSecret: ByteString? = null
@@ -784,7 +784,7 @@ open class CloudSecureArea protected constructor(
         }
         val data = storageTable.get(key = METADATA_PREFIX + alias, partitionId = identifier)
             ?: throw IllegalArgumentException("No key with given alias")
-        val keyMetadata = KeyMetadata.fromCbor(data.toByteArray())
+        val keyMetadata = KeyMetadata.fromCbor(data)
         val keyInfo = buildCloudKeyInfo(alias, keyMetadata)
         keyInfoCacheLock.withLock {
             keyInfoCache[alias] = keyInfo
@@ -844,7 +844,7 @@ open class CloudSecureArea protected constructor(
         storageTable.insert(
             key = METADATA_PREFIX + alias,
             partitionId = identifier,
-            data = ByteString(keyMetadata.toCbor())
+            data = keyMetadata.toCbor()
         )
         val keyInfo = buildCloudKeyInfo(alias, keyMetadata)
         keyInfoCacheLock.withLock {

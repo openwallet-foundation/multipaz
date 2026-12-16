@@ -7,6 +7,7 @@ package org.multipaz.tools.frontend
 import emotion.react.css
 import kotlinx.browser.window
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -55,7 +56,7 @@ import kotlin.random.Random
 private suspend fun createSampleRequestJson(): String {
     return try {
         val key = Crypto.createEcPrivateKey(EcCurve.P256)
-        val nonce = Crypto.secureRandom.nextBytes(16)
+        val nonce = ByteString(Crypto.secureRandom.nextBytes(16))
         val encInfo = buildCborArray {
             add("dcapi")
             addCborMap {
@@ -76,8 +77,8 @@ private suspend fun createSampleRequestJson(): String {
                 )
             )
         }
-        val b64DevReq = Cbor.encode(devReq.toDataItem()).toBase64Url()
-        val b64EncInfo = Cbor.encode(encInfo).toBase64Url()
+        val b64DevReq = Cbor.encode(devReq.toDataItem()).toByteArray().toBase64Url()
+        val b64EncInfo = Cbor.encode(encInfo).toByteArray().toBase64Url()
         "{\n  \"deviceRequest\": \"$b64DevReq\",\n  \"encryptionInfo\": \"$b64EncInfo\"\n}"
     } catch (e: Throwable) {
         ""
@@ -86,14 +87,14 @@ private suspend fun createSampleRequestJson(): String {
 
 private fun createSampleResponseJson(): String {
     return try {
-        val encBytes = Crypto.secureRandom.nextBytes(64)
+        val encBytes = ByteString(Crypto.secureRandom.nextBytes(64))
         val encResponse = buildCborArray {
             add("dcapi")
             addCborMap {
                 put("enc", encBytes)
             }
         }
-        val b64Response = Cbor.encode(encResponse).toBase64Url()
+        val b64Response = Cbor.encode(encResponse).toByteArray().toBase64Url()
         "{\n  \"response\": \"$b64Response\"\n}"
     } catch (e: Throwable) {
         ""
@@ -145,11 +146,11 @@ val AnnexCParserComponent: FC<Props> = FC {
                     val encInfoB64 = jsonObj["encryptionInfo"]?.jsonPrimitive?.content
                         ?: error("Missing 'encryptionInfo' field in JSON")
 
-                    val devReqBytes = devReqB64.fromBase64Url()
+                    val devReqBytes = ByteString(devReqB64.fromBase64Url())
                     val devReqDataItem = Cbor.decode(devReqBytes)
                     val devReq = DeviceRequest.fromDataItem(devReqDataItem)
 
-                    val encInfoBytes = encInfoB64.fromBase64Url()
+                    val encInfoBytes = ByteString(encInfoB64.fromBase64Url())
                     val encInfoDataItem = Cbor.decode(encInfoBytes)
 
                     var nonceHex: String? = null
@@ -186,7 +187,7 @@ val AnnexCParserComponent: FC<Props> = FC {
                     val respB64 = jsonObj["response"]?.jsonPrimitive?.content
                         ?: error("Missing 'response' field in JSON")
 
-                    val respBytes = respB64.fromBase64Url()
+                    val respBytes = ByteString(respB64.fromBase64Url())
                     val respDataItem = Cbor.decode(respBytes)
 
                     var encryptedPayloadHex: String? = null

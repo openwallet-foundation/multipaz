@@ -113,9 +113,9 @@ private fun getCertificateExamplesList(): Map<String, String> {
     )
 
     val examples = mapOf(
-        "Expired Android Keystore Attestation chain" to Cbor.encode(chainGkey.toDataItem()).toBase64Url(),
-        "Maryland IACA certificate" to Cbor.encode(mdIaca.toDataItem()).toBase64Url(),
-        "Certificate valid in the future w/ unknown X500 component" to Cbor.encode(futureCert.toDataItem()).toBase64Url(),
+        "Expired Android Keystore Attestation chain" to Cbor.encode(chainGkey.toDataItem()).toByteArray().toBase64Url(),
+        "Maryland IACA certificate" to Cbor.encode(mdIaca.toDataItem()).toByteArray().toBase64Url(),
+        "Certificate valid in the future w/ unknown X500 component" to Cbor.encode(futureCert.toDataItem()).toByteArray().toBase64Url(),
     )
 
     return examples

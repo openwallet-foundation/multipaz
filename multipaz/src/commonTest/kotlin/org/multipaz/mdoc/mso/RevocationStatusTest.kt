@@ -4,7 +4,7 @@ import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Tagged
 import org.multipaz.cose.CoseSign1
 import org.multipaz.revocation.RevocationStatus
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -56,9 +56,9 @@ class RevocationStatusTest {
                348412d3235365840b7c2d4abe85aa5ba814ef95de0385c71c802be8ac33a4a971a
                85ed800ba7acb59cb21035f4a68fc0caa450cbefd3b255aec72f83595f0ae7b7d50
                fe8a1c4cafe
-        """.replace(Regex("\\s+"), "").fromHex())
+        """.replace(Regex("\\s+"), "").fromHexByteString())
         val signed = CoseSign1.fromDataItem(mdocCredential)
-        val body = (Cbor.decode(signed.payload!!.toByteArray()) as Tagged).taggedItem.asBstr
+        val body = (Cbor.decode(signed.payload!!) as Tagged).taggedItem.asBstr
         val mso = MobileSecurityObject.fromDataItem(Cbor.decode(body))
         val revocationStatus = mso.revocationStatus as RevocationStatus.StatusList
         assertEquals("https://example.com/statuslists/1", revocationStatus.uri)

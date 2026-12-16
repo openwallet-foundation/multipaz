@@ -199,6 +199,10 @@ subprojects {
         tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
             dependsOn(tasks.matching { it.name == "kspCommonMainKotlinMetadata" })
         }
+
+        dependencies {
+            add("detektPlugins", "org.multipaz:detekt-rules")
+        }
     }
 }
 

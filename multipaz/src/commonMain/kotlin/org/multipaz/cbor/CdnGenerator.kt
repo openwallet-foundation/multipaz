@@ -1,8 +1,12 @@
 package org.multipaz.cbor
 
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.EcCurve
 import org.multipaz.util.toHex
+import org.multipaz.util.withUnsafeByteArray
 
 internal class CdnGenerator(private val options: CdnGeneratorOptions) {
 
@@ -346,57 +350,58 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
 
                 // Embedded CBOR shorthand 24(<< item >>) for Tag 24
                 if (tagNum == Tagged.ENCODED_CBOR && options.useEmbeddedCborShorthand && tagged.taggedItem is Bstr) {
-                    val bytes = (tagged.taggedItem as Bstr).value
-                    var pos = 0
-                    val end = bytes.size
-                    var currentDepth = depth + 1
-                    var peeledTags = 0
-                    while (currentDepth + 2 <= Cbor.MAX_DECODE_DEPTH) {
-                        val payloadStart = Cbor.peelTag24BstrHeader(bytes, pos, end)
-                        if (payloadStart < 0) break
-                        pos = payloadStart
-                        currentDepth += 2
-                        peeledTags++
-                    }
-                    if (currentDepth >= Cbor.MAX_DECODE_DEPTH) {
-                        repeat(peeledTags + 1) { sb.append("24(<< ") }
-                        sb.append("...")
-                        repeat(peeledTags + 1) { sb.append(" >>)") }
-                        return
-                    }
-                    val slice = if (pos == 0 && end == bytes.size) bytes else bytes.copyOfRange(pos, end)
-                    var invalidInnerCbor = false
-                    val embedded = try {
-                        Cbor.decodeWhole(slice, currentDepth + 1)
-                    } catch (_: Cbor.MaxDecodeDepthExceededException) {
-                        repeat(peeledTags + 1) { sb.append("24(<< ") }
-                        sb.append("...")
-                        repeat(peeledTags + 1) { sb.append(" >>)") }
-                        return
-                    } catch (_: IllegalArgumentException) {
-                        invalidInnerCbor = true
-                        null
-                    }
-                    if (!invalidInnerCbor && embedded != null) {
-                        repeat(peeledTags + 1) { sb.append("24(<< ") }
-                        generateItem(sb, indent, embedded, isCoseHeaderMap, depth = currentDepth + 1)
-                        repeat(peeledTags + 1) { sb.append(" >>)") }
-                        return
-                    } else if (peeledTags > 0) {
-                        repeat(peeledTags) { sb.append("24(<< ") }
-                        sb.append("24(")
-                        generateItem(
-                            sb = sb,
-                            indent = indent,
-                            item = Bstr(slice),
-                            suppressEmbeddedCbor = true,
-                            depth = currentDepth + 1,
-                        )
-                        sb.append(")")
-                        repeat(peeledTags) { sb.append(" >>)") }
-                        return
-                    } else {
-                        suppressChildEmbeddedCbor = true
+                    (tagged.taggedItem as Bstr).value.withUnsafeByteArray { bytes ->
+                        var pos = 0
+                        val end = bytes.size
+                        var currentDepth = depth + 1
+                        var peeledTags = 0
+                        while (currentDepth + 2 <= Cbor.MAX_DECODE_DEPTH) {
+                            val payloadStart = Cbor.peelTag24BstrHeader(bytes, pos, end)
+                            if (payloadStart < 0) break
+                            pos = payloadStart
+                            currentDepth += 2
+                            peeledTags++
+                        }
+                        if (currentDepth >= Cbor.MAX_DECODE_DEPTH) {
+                            repeat(peeledTags + 1) { sb.append("24(<< ") }
+                            sb.append("...")
+                            repeat(peeledTags + 1) { sb.append(" >>)") }
+                            return
+                        }
+                        val slice = if (pos == 0 && end == bytes.size) bytes else bytes.copyOfRange(pos, end)
+                        var invalidInnerCbor = false
+                        val embedded = try {
+                            Cbor.decodeWhole(slice, currentDepth + 1)
+                        } catch (_: Cbor.MaxDecodeDepthExceededException) {
+                            repeat(peeledTags + 1) { sb.append("24(<< ") }
+                            sb.append("...")
+                            repeat(peeledTags + 1) { sb.append(" >>)") }
+                            return
+                        } catch (_: IllegalArgumentException) {
+                            invalidInnerCbor = true
+                            null
+                        }
+                        if (!invalidInnerCbor && embedded != null) {
+                            repeat(peeledTags + 1) { sb.append("24(<< ") }
+                            generateItem(sb, indent, embedded, isCoseHeaderMap, depth = currentDepth + 1)
+                            repeat(peeledTags + 1) { sb.append(" >>)") }
+                            return
+                        } else if (peeledTags > 0) {
+                            repeat(peeledTags) { sb.append("24(<< ") }
+                            sb.append("24(")
+                            generateItem(
+                                sb = sb,
+                                indent = indent,
+                                item = Bstr(ByteString(slice)),
+                                suppressEmbeddedCbor = true,
+                                depth = currentDepth + 1,
+                            )
+                            sb.append(")")
+                            repeat(peeledTags) { sb.append(" >>)") }
+                            return
+                        } else {
+                            suppressChildEmbeddedCbor = true
+                        }
                     }
                 }
 
@@ -515,7 +520,7 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
         }
     }
 
-    private fun generateByteStringLiteral(sb: StringBuilder, bytes: ByteArray) {
+    private fun generateByteStringLiteral(sb: StringBuilder, bytes: ByteString) {
         when (options.byteStringFormat) {
             ByteStringFormat.LENGTH_ONLY -> {
                 val label = if (bytes.size == 1) "1 byte" else "${bytes.size} bytes"
@@ -556,9 +561,9 @@ internal class CdnGenerator(private val options: CdnGeneratorOptions) {
         sb.append("\"").append(escaped).append("\"")
     }
 
-    private fun isPrintableAscii(bytes: ByteArray): Boolean {
-        for (b in bytes) {
-            val v = b.toInt() and 0xff
+    private fun isPrintableAscii(bytes: ByteString): Boolean {
+        for (i in 0..<bytes.size) {
+            val v = bytes[i].toInt() and 0xff
             if (v !in 32..126) return false
         }
         return true

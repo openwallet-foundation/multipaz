@@ -241,6 +241,7 @@ class RpcSymbolProcessor(
             importQualifiedName(RPC_NOTIFIER)
             importQualifiedName(RPC_RETURN_CODE)
             importQualifiedName(CborSymbolProcessor.BSTR_TYPE)
+            importQualifiedName(CborSymbolProcessor.BYTESTRING_TYPE)
             importQualifiedName(interfaceFullName)
 
             emptyLine()
@@ -249,7 +250,7 @@ class RpcSymbolProcessor(
                 line("endpoint: String,")
                 line("dispatcher: RpcDispatcher,")
                 line("notifier: RpcNotifier,")
-                line("state: DataItem = Bstr(byteArrayOf())")
+                line("state: DataItem = Bstr(ByteString())")
             }
             importQualifiedName(RPC_STUB_BASE)
             block("): RpcStub(endpoint, dispatcher, notifier, state), $interfaceName") {
@@ -287,7 +288,7 @@ class RpcSymbolProcessor(
                     block("override suspend fun dispose()") {
                         line("checkNotDisposed()")
                         line("stopNotifications()")
-                        line("rpcState = Bstr(byteArrayOf())")
+                        line("rpcState = Bstr(ByteString())")
                         line("disposed = true")
                     }
                     emptyLine()
@@ -314,7 +315,7 @@ class RpcSymbolProcessor(
                     emptyLine()
                     line("fun fromCbor(")
                     withIndent {
-                        line("data: ByteArray,")
+                        line("data: ByteString,")
                         line("dispatcher: RpcDispatcher,")
                         line("notifier: RpcNotifier,")
                     }
@@ -479,16 +480,17 @@ class RpcSymbolProcessor(
             importQualifiedName(rpcInfo.stateClass)
             importQualifiedName(RPC_DISPATCHER_LOCAL)
             importQualifiedName(CborSymbolProcessor.BSTR_TYPE)
+            importQualifiedName(CborSymbolProcessor.BYTESTRING_TYPE)
 
             block("private fun serialize(state: $baseName?): DataItem") {
-                line("return state?.toDataItem() ?: Bstr(byteArrayOf())")
+                line("return state?.toDataItem() ?: Bstr(ByteString())")
             }
 
             emptyLine()
             block("private fun deserialize(state: DataItem): $baseName") {
                 if (creatable) {
                     block(
-                        "return if (state is Bstr && state.value.isEmpty())", hasBlockAfter = true
+                        "return if (state is Bstr && state.value.size == 0)", hasBlockAfter = true
                     ) {
                         line("$baseName()")
                     }
@@ -579,7 +581,7 @@ class RpcSymbolProcessor(
                             }
                             line(")")
                             if (op.type == null) {
-                                line("Bstr(byteArrayOf())")
+                                line("Bstr(ByteString())")
                             } else if (op.typeInfo != null) {
                                 line("dispatcher.encodeStateResult(result)")
                             } else {

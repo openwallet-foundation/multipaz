@@ -47,6 +47,7 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.crypto.buildX509Cert
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.DataItem
 import org.multipaz.document.Document
 import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
@@ -79,7 +80,7 @@ import org.multipaz.openid.OpenID4VPClientMetadata
 import org.multipaz.openid.OpenID4VPVpFormatsSupported
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.verification.VerifierIdentity
 import kotlin.random.Random
@@ -224,7 +225,7 @@ class MatcherTest {
                     }
                 }
             }.toString().encodeToByteArray(),
-            credentialDatabase = Cbor.encode(credentialDatabase)
+            credentialDatabase = Cbor.encode(credentialDatabase).toByteArray()
         )
         // To get stable output, replace all document IDs with displayName
         for (docId in harness.documentStore.listDocumentIds()) {
@@ -247,27 +248,27 @@ class MatcherTest {
         val encryptionInfo = buildCborArray {
             add("dcapi")
             addCborMap {
-                put("nonce", nonce.toByteArray())
+                put("nonce", nonce.encodeToByteString())
                 put("recipientPublicKey", encryptionKey.toCoseKey().toDataItem())
             }
         }
-        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
+        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toByteArray().toBase64Url()
         val dcapiInfo = buildCborArray {
             add(base64EncryptionInfo)
             add(ORIGIN)
         }
-        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
+        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo).toByteArray())
         val sessionTranscript = buildCborArray {
             add(Simple.NULL) // DeviceEngagementBytes
             add(Simple.NULL) // EReaderKeyBytes
             addCborArray {
                 add("dcapi")
-                add(dcapiInfoDigest)
+                add(ByteString(dcapiInfoDigest))
             }
         }
 
         val deviceRequest = deviceRequestBuilder(harness, sessionTranscript)
-        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toBase64Url()
+        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toByteArray().toBase64Url()
         Logger.iCbor(TAG, "deviceRequest", deviceRequest.toDataItem())
 
         val credentialDatabase = calculateCredentialDatabase(
@@ -289,7 +290,7 @@ class MatcherTest {
                     }
                 }
             }.toString().encodeToByteArray(),
-            credentialDatabase = Cbor.encode(credentialDatabase)
+            credentialDatabase = Cbor.encode(credentialDatabase).toByteArray()
         )
         // To get stable output, replace all document IDs with displayName
         for (docId in harness.documentStore.listDocumentIds()) {
@@ -522,29 +523,29 @@ class MatcherTest {
         val encryptionInfo = buildCborArray {
             add("dcapi")
             addCborMap {
-                put("nonce", nonce.toByteArray())
+                put("nonce", nonce.encodeToByteString())
                 put("recipientPublicKey", encryptionKey.toCoseKey().toDataItem())
             }
         }
-        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
+        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toByteArray().toBase64Url()
         val dcapiInfo = buildCborArray {
             add(base64EncryptionInfo)
             add(ORIGIN)
         }
-        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
+        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo).toByteArray())
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
             addCborArray {
                 add("dcapi")
-                add(dcapiInfoDigest)
+                add(ByteString(dcapiInfoDigest))
             }
         }
         val deviceRequest = buildDeviceRequestFromDcql(
             sessionTranscript = sessionTranscript,
             dcqlString = dcql,
         ) {}
-        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toBase64Url()
+        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toByteArray().toBase64Url()
 
         val credentialDatabase = calculateCredentialDatabase(
             appName = "Test App",
@@ -571,7 +572,7 @@ class MatcherTest {
                     }
                 }
             }.toString().encodeToByteArray(),
-            credentialDatabase = Cbor.encode(credentialDatabase)
+            credentialDatabase = Cbor.encode(credentialDatabase).toByteArray()
         )
         for (docId in harness.documentStore.listDocumentIds()) {
             val doc = harness.documentStore.lookupDocument(docId)!!
@@ -2865,7 +2866,7 @@ class MatcherTest {
                             )
                         ),
                         docRequestInfo = DocRequestInfo(
-                            issuerIdentifiers = listOf(ByteString(iacaSki))
+                            issuerIdentifiers = listOf(iacaSki)
                         )
                     )
                     .build()
@@ -2899,7 +2900,7 @@ class MatcherTest {
                             )
                         ),
                         docRequestInfo = DocRequestInfo(
-                            issuerIdentifiers = listOf(ByteString(byteArrayOf(1, 2, 3, 4, 5)))
+                            issuerIdentifiers = listOf(ByteString(1, 2, 3, 4, 5))
                         )
                     )
                     .build()
@@ -3129,8 +3130,8 @@ class MatcherTest {
             )
         }
 
-        val ski1 = ByteString(iacaCert1.subjectKeyIdentifier!!)
-        val ski2 = ByteString(iacaCert2.subjectKeyIdentifier!!)
+        val ski1 = iacaCert1.subjectKeyIdentifier!!
+        val ski2 = iacaCert2.subjectKeyIdentifier!!
 
         // 1. Query for Issuer 1 only
         val result1 = testMatcherIso18013(
@@ -3247,9 +3248,9 @@ class MatcherTest {
             )
         }
 
-        val rootSki = ByteString(rootCert.subjectKeyIdentifier!!)
-        val intermediateSki = ByteString(intermediateCert.subjectKeyIdentifier!!)
-        val unrelatedSki = ByteString(byteArrayOf(9, 9, 9, 9))
+        val rootSki = rootCert.subjectKeyIdentifier!!
+        val intermediateSki = intermediateCert.subjectKeyIdentifier!!
+        val unrelatedSki = ByteString(9, 9, 9, 9)
 
         // Match against intermediate SKI (which is AKI on DS cert)
         val resultIntermediate = testMatcherIso18013(
@@ -3333,7 +3334,7 @@ class MatcherTest {
                                 "sdjwtkb_given_name" to Json.decodeFromString("""["given_name"]"""),
                                 "sdjwtkb_sex" to Json.decodeFromString("""["sex"]""")
                             ),
-                            issuerIdentifiers = listOf(ByteString(iacaSki))
+                            issuerIdentifiers = listOf(iacaSki)
                         )
                     )
                     .build()
@@ -3362,7 +3363,7 @@ class MatcherTest {
                                 "sdjwtkb_given_name" to Json.decodeFromString("""["given_name"]"""),
                                 "sdjwtkb_sex" to Json.decodeFromString("""["sex"]""")
                             ),
-                            issuerIdentifiers = listOf(ByteString(byteArrayOf(1, 2, 3, 4)))
+                            issuerIdentifiers = listOf(ByteString(1, 2, 3, 4))
                         )
                     )
                     .build()
@@ -3400,7 +3401,7 @@ class MatcherTest {
                                 mapOf(
                                     PingTransaction.identifier to buildCborMap {
                                         put("string", "string data")
-                                        put("blob", byteArrayOf(1, 2, 3).toDataItem())
+                                        put("blob", ByteString(1, 2, 3).toDataItem())
                                     }
                                 )
                             )
@@ -3422,7 +3423,7 @@ class MatcherTest {
                 harness.provisionStandardDocuments()
             },
             dcqlProvider = { harness ->
-                val iacaSkiBase64Url = harness.iacaCert.subjectKeyIdentifier!!.toBase64Url()
+                val iacaSkiBase64Url = harness.iacaCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
                 """
                     {
                       "credentials": [
@@ -3581,8 +3582,8 @@ class MatcherTest {
             )
         }
 
-        val ski1 = iacaCert1.subjectKeyIdentifier!!.toBase64Url()
-        val ski2 = iacaCert2.subjectKeyIdentifier!!.toBase64Url()
+        val ski1 = iacaCert1.subjectKeyIdentifier!!.toByteArray().toBase64Url()
+        val ski2 = iacaCert2.subjectKeyIdentifier!!.toByteArray().toBase64Url()
 
         // 1. Query for Issuer 1 only
         val result1 = testMatcherDcql(
@@ -3704,8 +3705,8 @@ class MatcherTest {
             )
         }
 
-        val rootSki = rootCert.subjectKeyIdentifier!!.toBase64Url()
-        val intermediateSki = intermediateCert.subjectKeyIdentifier!!.toBase64Url()
+        val rootSki = rootCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
+        val intermediateSki = intermediateCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
         val unrelatedSki = byteArrayOf(9, 9, 9, 9).toBase64Url()
 
         // Match intermediate SKI
@@ -3784,7 +3785,7 @@ class MatcherTest {
                 harness.provisionStandardDocuments()
             },
             dcqlProvider = { harness ->
-                val iacaSkiBase64Url = harness.iacaCert.subjectKeyIdentifier!!.toBase64Url()
+                val iacaSkiBase64Url = harness.iacaCert.subjectKeyIdentifier!!.toByteArray().toBase64Url()
                 """
                     {
                       "credentials": [
@@ -3936,8 +3937,8 @@ class MatcherTest {
             X509CertChain(listOf(readerCert, intermediateCert, rootCert)),
             readerPrivateKey
         )
-        val skiRoot = ByteString(rootCert.subjectKeyIdentifier!!)
-        val skiIntermediate = ByteString(intermediateCert.subjectKeyIdentifier!!)
+        val skiRoot = rootCert.subjectKeyIdentifier!!
+        val skiIntermediate = intermediateCert.subjectKeyIdentifier!!
         return Triple(skiRoot, skiIntermediate, readerKey)
     }
 
@@ -3973,7 +3974,7 @@ class MatcherTest {
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
-                val readerAki = ByteString(harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+                val readerAki = harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!
                 harness.provisionMdoc(
                     displayName = "Driving License",
                     docType = DrivingLicense.MDL_DOCTYPE,
@@ -4004,7 +4005,7 @@ class MatcherTest {
                             "given_name" to Tstr("Erika"),
                         )
                     ),
-                    readerIdentifiers = listOf(ByteString(byteArrayOf(9, 9, 9, 9))),
+                    readerIdentifiers = listOf(ByteString(9, 9, 9, 9)),
                 )
             },
             dcql = mdlDcqlString
@@ -4018,7 +4019,7 @@ class MatcherTest {
             signRequest = false,
             encryptionKey = null,
             harnessInitializer = { harness ->
-                val readerAki = ByteString(harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+                val readerAki = harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!
                 harness.provisionMdoc(
                     displayName = "Driving License",
                     docType = DrivingLicense.MDL_DOCTYPE,
@@ -4063,7 +4064,7 @@ class MatcherTest {
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { harness ->
-                val readerAki = ByteString(harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+                val readerAki = harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!
                 harness.provisionSdJwtVc(
                     displayName = "EU PID",
                     vct = EUPersonalID.EUPID_VCT,
@@ -4090,7 +4091,7 @@ class MatcherTest {
                     data = listOf(
                         "given_name" to JsonPrimitive("Erika"),
                     ),
-                    readerIdentifiers = listOf(ByteString(byteArrayOf(9, 9, 9, 9))),
+                    readerIdentifiers = listOf(ByteString(9, 9, 9, 9)),
                 )
             },
             dcql = pidDcqlString
@@ -4104,7 +4105,7 @@ class MatcherTest {
             signRequest = false,
             encryptionKey = null,
             harnessInitializer = { harness ->
-                val readerAki = ByteString(harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+                val readerAki = harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!
                 harness.provisionSdJwtVc(
                     displayName = "EU PID",
                     vct = EUPersonalID.EUPID_VCT,
@@ -4181,7 +4182,7 @@ class MatcherTest {
                             "given_name" to Tstr("Erika"),
                         )
                     ),
-                    readerIdentifiers = listOf(ByteString(byteArrayOf(9, 9, 9, 9))),
+                    readerIdentifiers = listOf(ByteString(9, 9, 9, 9)),
                 )
             },
             dcql = mdlDcqlString,
@@ -4195,7 +4196,7 @@ class MatcherTest {
         val matcherResult = testMatcherIso18013(
             signRequest = true,
             harnessInitializer = { harness ->
-                val readerAki = ByteString(harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+                val readerAki = harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!
                 harness.provisionMdoc(
                     displayName = "Driving License",
                     docType = DrivingLicense.MDL_DOCTYPE,
@@ -4225,7 +4226,7 @@ class MatcherTest {
                             "given_name" to Tstr("Erika"),
                         )
                     ),
-                    readerIdentifiers = listOf(ByteString(byteArrayOf(9, 9, 9, 9))),
+                    readerIdentifiers = listOf(ByteString(9, 9, 9, 9)),
                 )
             },
             dcql = mdlDcqlString
@@ -4238,7 +4239,7 @@ class MatcherTest {
         val matcherResult = testMatcherIso18013(
             signRequest = false,
             harnessInitializer = { harness ->
-                val readerAki = ByteString(harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+                val readerAki = harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!
                 harness.provisionMdoc(
                     displayName = "Driving License",
                     docType = DrivingLicense.MDL_DOCTYPE,
@@ -4281,7 +4282,7 @@ class MatcherTest {
         val matcherResult = testMatcherIso18013(
             signRequest = true,
             harnessInitializer = { harness ->
-                val readerAki = ByteString(harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+                val readerAki = harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!
                 harness.provisionSdJwtVc(
                     displayName = "EU PID",
                     vct = EUPersonalID.EUPID_VCT,
@@ -4307,7 +4308,7 @@ class MatcherTest {
                     data = listOf(
                         "given_name" to JsonPrimitive("Erika"),
                     ),
-                    readerIdentifiers = listOf(ByteString(byteArrayOf(9, 9, 9, 9))),
+                    readerIdentifiers = listOf(ByteString(9, 9, 9, 9)),
                 )
             },
             dcql = pidDcqlString
@@ -4374,7 +4375,7 @@ class MatcherTest {
                             "given_name" to Tstr("Erika"),
                         )
                     ),
-                    readerIdentifiers = listOf(ByteString(byteArrayOf(9, 9, 9, 9))),
+                    readerIdentifiers = listOf(ByteString(9, 9, 9, 9)),
                 )
             },
             dcql = mdlDcqlString,
@@ -4385,11 +4386,11 @@ class MatcherTest {
 
     @Test
     fun testMatcher_MultiDocument_readerIdentifiers_discrimination() = runTest {
-        val aki1 = ByteString(byteArrayOf(1, 1, 1, 1))
-        val aki2 = ByteString(byteArrayOf(2, 2, 2, 2))
+        val aki1 = ByteString(1, 1, 1, 1)
+        val aki2 = ByteString(2, 2, 2, 2)
 
         val initializer: suspend (DocumentStoreTestHarness) -> Unit = { harness ->
-            val readerAki = ByteString(harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+            val readerAki = harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!
             harness.provisionMdoc(
                 displayName = "mDL-Matching",
                 docType = DrivingLicense.MDL_DOCTYPE,
@@ -4751,27 +4752,27 @@ class MatcherTest {
                         put(1, -7)
                     })))
                     add(buildCborMap {
-                        put(33, cert.encoded.toByteArray())
+                        put(33, cert.encoded)
                     })
                     add(Simple.NULL)
-                    add("014943a50387c150da7de3b517d8800efcf52f62b0e81cdc333e4a2d971a9e4e04c82c6ac214189586d6689b8e6028ff7a6c5dff6d3fbcb7eaec727f62bf89f3".fromHex())
+                    add("014943a50387c150da7de3b517d8800efcf52f62b0e81cdc333e4a2d971a9e4e04c82c6ac214189586d6689b8e6028ff7a6c5dff6d3fbcb7eaec727f62bf89f3".fromHexByteString())
                 })
             })
         }
 
         val deviceRequest = DeviceRequest.fromDataItem(deviceRequestCbor)
-        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toBase64Url()
+        val base64DeviceRequest = Cbor.encode(deviceRequest.toDataItem()).toByteArray().toBase64Url()
 
         val encryptionKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val nonce = Random.nextBytes(16).toBase64Url()
         val encryptionInfo = buildCborArray {
             add("dcapi")
             addCborMap {
-                put("nonce", nonce.toByteArray())
+                put("nonce", nonce.encodeToByteString())
                 put("recipientPublicKey", encryptionKey.toCoseKey().toDataItem())
             }
         }
-        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
+        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toByteArray().toBase64Url()
 
         val credentialDatabase = calculateCredentialDatabase(
             appName = "Test App",
@@ -4792,7 +4793,7 @@ class MatcherTest {
                     }
                 }
             }.toString().encodeToByteArray(),
-            credentialDatabase = Cbor.encode(credentialDatabase)
+            credentialDatabase = Cbor.encode(credentialDatabase).toByteArray()
         )
         println("Matcher result: '$result'")
         Assert.assertTrue("Expected match but got: '$result'", result.isNotEmpty())
@@ -4810,7 +4811,7 @@ class MatcherTest {
             "age_over_18" to true.toDataItem(),
         )
         if (includePortrait) {
-            claims.add("portrait" to Bstr(byteArrayOf(1, 2, 3, 4)))
+            claims.add("portrait" to Bstr(ByteString(1, 2, 3, 4)))
         }
         return provisionMdoc(
             displayName = displayName,
@@ -6743,16 +6744,16 @@ class MatcherTest {
                 documentTypeRepository = harness.documentTypeRepository,
                 selectedProtocols = DigitalCredentialsCredman.create().supportedProtocols,
             )
-        )
+        ).toByteArray()
 
-        suspend fun runIsoDeviceRequest(deviceRequestBytes: ByteArray): String {
+        suspend fun runIsoDeviceRequest(deviceRequestBytes: ByteString): String {
             var result = runMatcher(
                 request = buildJsonObject {
                     putJsonArray("requests") {
                         addJsonObject {
                             put("protocol", "org-iso-mdoc")
                             putJsonObject("data") {
-                                put("deviceRequest", deviceRequestBytes.toBase64Url())
+                                put("deviceRequest", deviceRequestBytes.toByteArray().toBase64Url())
                             }
                         }
                     }
@@ -6766,7 +6767,7 @@ class MatcherTest {
             return result
         }
 
-        fun wrapItemsRequest(itemsRequestBytes: ByteArray): ByteArray = Cbor.encode(
+        fun wrapItemsRequest(itemsRequestBytes: ByteString): ByteString = Cbor.encode(
             buildCborMap {
                 put("version", "1.0")
                 putCborArray("docRequests") {
@@ -6779,30 +6780,30 @@ class MatcherTest {
 
         val malformedPayloads = listOf(
             // GHSA-99m9-f8p8-p944 PoC 1: {"version": tag(24, break), "docRequests": []}
-            "a26776657273696f6ed818ff6b646f63526571756573747380".fromHex(),
+            "a26776657273696f6ed818ff6b646f63526571756573747380".fromHexByteString(),
             // Top-level semantic tag followed by break
-            "d818ff".fromHex(),
+            "d818ff".fromHexByteString(),
             // ItemsRequest with tag+break as nameSpaces map key
             wrapItemsRequest(
-                "a267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1d818ffa16a676976656e5f6e616d65f4".fromHex()
+                "a267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1d818ffa16a676976656e5f6e616d65f4".fromHexByteString()
             ),
             // ItemsRequest with tag+break as intent_to_retain value
             wrapItemsRequest(
-                "a267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1716f72672e69736f2e31383031332e352e31a16a676976656e5f6e616d65d818ff".fromHex()
+                "a267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1716f72672e69736f2e31383031332e352e31a16a676976656e5f6e616d65d818ff".fromHexByteString()
             ),
             // ItemsRequest with tag+break as dataElementIdentifierMapping key
             wrapItemsRequest(
-                "a367646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1615fa162656cf46b72657175657374496e666fa1781c64617461456c656d656e744964656e7469666965724d617070696e67a1d818ff82716f72672e69736f2e31383031332e352e316a676976656e5f6e616d65".fromHex()
+                "a367646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1615fa162656cf46b72657175657374496e666fa1781c64617461456c656d656e744964656e7469666965724d617070696e67a1d818ff82716f72672e69736f2e31383031332e352e316a676976656e5f6e616d65".fromHexByteString()
             ),
             // Odd-length indefinite map
-            "bf6776657273696f6eff".fromHex(),
+            "bf6776657273696f6eff".fromHexByteString(),
             // Break stop code inside definite-length array and definite-length map
-            "8201ff".fromHex(),
-            "a16161ff".fromHex(),
+            "8201ff".fromHexByteString(),
+            "a16161ff".fromHexByteString(),
             // 32-bit map entry count wrap (0x80000000 * 2) and 64-bit array/bstr length truncations
-            "ba80000000".fromHex(),
-            "9b0000000100000000".fromHex(),
-            "5b0000000100000000".fromHex(),
+            "ba80000000".fromHexByteString(),
+            "9b0000000100000000".fromHexByteString(),
+            "5b0000000100000000".fromHexByteString(),
         )
         for (payload in malformedPayloads) {
             Assert.assertEquals("", runIsoDeviceRequest(payload))
@@ -6810,7 +6811,7 @@ class MatcherTest {
 
         // Positive control: valid indefinite-length CBOR DeviceRequest still matches the mDL.
         val validIndefiniteDeviceRequest =
-            "bf6776657273696f6e63312e306b646f6352657175657374739fbf6c6974656d7352657175657374d818584ca267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573bf716f72672e69736f2e31383031332e352e31bf6a676976656e5f6e616d65f4ffffffffff".fromHex()
+            "bf6776657273696f6e63312e306b646f6352657175657374739fbf6c6974656d7352657175657374d818584ca267646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573bf716f72672e69736f2e31383031332e352e31bf6a676976656e5f6e616d65f4ffffffffff".fromHexByteString()
         Assert.assertEquals(
             """
                 Set
@@ -6827,7 +6828,7 @@ class MatcherTest {
     fun testMatcher_malformedDerAki32BitWrap() = runTest {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
-        val readerAki = ByteString(harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+        val readerAki = harness.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!
         harness.provisionMdoc(
             displayName = "Driving License",
             docType = DrivingLicense.MDL_DOCTYPE,
@@ -6845,7 +6846,7 @@ class MatcherTest {
                 documentTypeRepository = harness.documentTypeRepository,
                 selectedProtocols = DigitalCredentialsCredman.create().supportedProtocols,
             )
-        )
+        ).toByteArray()
 
         suspend fun runRawRequest(protocol: String, dataObj: JsonObject): String {
             var result = runMatcher(
@@ -6867,7 +6868,7 @@ class MatcherTest {
         }
 
         // GHSA-99m9-f8p8-p944 PoC 2: 11-byte DER SEQUENCE claiming length 0xffffffff (wraps on 32-bit)
-        val malformedDerCert = "3084ffffffff300b000100".fromHex()
+        val malformedDerCert = "3084ffffffff300b000100".fromHexByteString()
         val itemsRequestBytes = Cbor.encode(
             buildCborMap {
                 put("docType", DrivingLicense.MDL_DOCTYPE)
@@ -6887,10 +6888,10 @@ class MatcherTest {
                     addCborMap {
                         putTaggedEncodedCbor("itemsRequest", itemsRequestBytes)
                         putCborArray("readerAuth") {
-                            add(byteArrayOf())
+                            add(ByteString())
                             addCborMap { put(33, malformedDerCert) }
                             add(Simple.NULL)
-                            add(byteArrayOf())
+                            add(ByteString())
                         }
                     }
                 }
@@ -6898,7 +6899,7 @@ class MatcherTest {
         )
         Assert.assertEquals(
             "",
-            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthBstr.toBase64Url()) })
+            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthBstr.toByteArray().toBase64Url()) })
         )
 
         // 2. ISO 18013-5 readerAuth unprotected x5chain as array of bstr
@@ -6909,12 +6910,12 @@ class MatcherTest {
                     addCborMap {
                         putTaggedEncodedCbor("itemsRequest", itemsRequestBytes)
                         putCborArray("readerAuth") {
-                            add(byteArrayOf())
+                            add(ByteString())
                             addCborMap {
                                 put(33, buildCborArray { add(malformedDerCert) })
                             }
                             add(Simple.NULL)
-                            add(byteArrayOf())
+                            add(ByteString())
                         }
                     }
                 }
@@ -6922,7 +6923,7 @@ class MatcherTest {
         )
         Assert.assertEquals(
             "",
-            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthArray.toBase64Url()) })
+            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthArray.toByteArray().toBase64Url()) })
         )
 
         // 3. ISO 18013-5 v1.1 readerAuthAll protected header x5chain
@@ -6940,20 +6941,20 @@ class MatcherTest {
                         add(protectedX5Chain)
                         addCborMap {}
                         add(Simple.NULL)
-                        add(byteArrayOf())
+                        add(ByteString())
                     }
                 }
             }
         )
         Assert.assertEquals(
             "",
-            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthAll.toBase64Url()) })
+            runRawRequest("org-iso-mdoc", buildJsonObject { put("deviceRequest", isoReaderAuthAll.toByteArray().toBase64Url()) })
         )
 
         // 4. OpenID4VP signed and multisigned x5c headers
         val malformedHeader = buildJsonObject {
             put("alg", "ES256")
-            putJsonArray("x5c") { add(JsonPrimitive(malformedDerCert.toBase64Url())) }
+            putJsonArray("x5c") { add(JsonPrimitive(malformedDerCert.toByteArray().toBase64Url())) }
         }.toString().encodeToByteArray().toBase64Url()
         val dcqlPayload = """
             {
@@ -6996,7 +6997,7 @@ class MatcherTest {
             signRequest = true,
             encryptionKey = null,
             harnessInitializer = { h ->
-                val aki = ByteString(h.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!)
+                val aki = h.readerRootKey.certChain.certificates.first().subjectKeyIdentifier!!
                 h.provisionMdoc(
                     displayName = "Driving License",
                     docType = DrivingLicense.MDL_DOCTYPE,
@@ -7041,7 +7042,7 @@ class MatcherTest {
         // Positive control: matching IACA AKI matches mDL
         val harness = DocumentStoreTestHarness()
         harness.initialize()
-        val matched = runWithIssuerIds(listOf(ByteString(harness.iacaCert.subjectKeyIdentifier!!)))
+        val matched = runWithIssuerIds(listOf(harness.iacaCert.subjectKeyIdentifier!!))
         Assert.assertTrue(matched.contains("__mDL__"))
     }
 

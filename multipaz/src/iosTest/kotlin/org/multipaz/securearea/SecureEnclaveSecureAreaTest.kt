@@ -239,7 +239,7 @@ class SecureEnclaveSecureAreaTest {
         )
 
         // Verify biometryDomainState is absent in CBOR and getKeyInvalidated returns false
-        val rawCbor = table.get("legacyKey", "default")!!.toByteArray()
+        val rawCbor = table.get("legacyKey", "default")!!
         val map = Cbor.decode(rawCbor) as CborMap
         assertFalse(map.hasKey("biometryDomainState"))
         assertFalse(secureArea.getKeyInvalidated("legacyKey"))

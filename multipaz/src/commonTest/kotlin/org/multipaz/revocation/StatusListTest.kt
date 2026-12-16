@@ -18,7 +18,7 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.X509Cert
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.testUtilSetupCryptoProvider
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.webtoken.WebTokenCheck
 import org.multipaz.webtoken.WebTokenClaim
@@ -78,7 +78,7 @@ class StatusListTest {
             000000000000005c6f4800000000000000fc2c240000000000000000000000be1b12
             000000000000000000ecaa4b000000000000000000000000000000009b0b09000000
             00000000000038de9400000000000000002a30cc010000000080642f0bd8011b
-        """.replace(Regex("\\s+"), "").fromHex()), Instant.DISTANT_FUTURE)
+        """.replace(Regex("\\s+"), "").fromHexByteString()), Instant.DISTANT_FUTURE)
 
         assertEquals(1, statusListCbor.bitsPerItem)
         assertStatusList(status, statusListCbor)
@@ -120,7 +120,7 @@ class StatusListTest {
                00000000000000000000000000000000000000000000000000000000000000c0912e
                01000000000000000000000000000000000000c07d4b020000000000000000000000
                00000000a8614a0000000000000000000000406a1fcd60010c
-        """.replace(Regex("\\s+"), "").fromHex()), Instant.DISTANT_FUTURE)
+        """.replace(Regex("\\s+"), "").fromHexByteString()), Instant.DISTANT_FUTURE)
 
         assertEquals(2, statusListCbor.bitsPerItem)
         assertStatusList(status, statusListCbor)
@@ -174,7 +174,7 @@ class StatusListTest {
                000000686a5640339702000000008865510000000000000000000000000000000000
                00000000000000000000000000000071dc0a0080ba55010000000000000000000000
                c0cf3daf03000000000000000008ec03dc4c04c0
-        """.replace(Regex("\\s+"), "").fromHex()), Instant.DISTANT_FUTURE)
+        """.replace(Regex("\\s+"), "").fromHexByteString()), Instant.DISTANT_FUTURE)
 
         assertEquals(4, statusListCbor.bitsPerItem)
         assertStatusList(status, statusListCbor)
@@ -510,7 +510,7 @@ class StatusListTest {
                00000000003df284040000000000000040b6ce9720598f4b40a2f693002018af4800
                000000f1da4502000000000000000000c8c72a120000000000000000000000d0168b
                4b0040b3fe04353d7f81
-        """.replace(Regex("\\s+"), "").fromHex()), Instant.DISTANT_FUTURE)
+        """.replace(Regex("\\s+"), "").fromHexByteString()), Instant.DISTANT_FUTURE)
 
         assertEquals(8, statusListCbor.bitsPerItem)
         assertStatusList(status, statusListCbor)
@@ -674,7 +674,7 @@ class StatusListTest {
             put(WebTokenClaim.Nbf, now - 5.minutes)
             putCborMap(65533L) {
                 put("bits", 1)
-                put("lst", compressed.compressedStatusList.toByteArray())
+                put("lst", compressed.compressedStatusList)
             }
         }
         assertEquals(1, CompressedStatusList.fromCwt(validCwt, iacaCert, atTime = now).decompress()[0])
@@ -709,7 +709,7 @@ class StatusListTest {
             put(WebTokenClaim.Nbf, now + 1.hours)
             putCborMap(65533L) {
                 put("bits", 1)
-                put("lst", compressed.compressedStatusList.toByteArray())
+                put("lst", compressed.compressedStatusList)
             }
         }
         val cwtNbfErr = assertFailsWith<InvalidRequestException> {
@@ -731,7 +731,7 @@ class StatusListTest {
             put(WebTokenClaim.Sub, "https://example.com/status/1")
             putCborMap(65533L) {
                 put("bits", 1)
-                put("lst", compressed.compressedStatusList.toByteArray())
+                put("lst", compressed.compressedStatusList)
             }
         }
         val cwtCritErr = assertFailsWith<InvalidRequestException> {
@@ -842,7 +842,7 @@ class StatusListTest {
             put(WebTokenClaim.Sub, "https://example.com/status/bad")
             putCborMap(65533L) {
                 put("bits", 2)
-                put("lst", compressedWithUri.compressedStatusList.toByteArray())
+                put("lst", compressedWithUri.compressedStatusList)
                 put("aggregation_uri", "  ")
             }
         }
@@ -855,7 +855,7 @@ class StatusListTest {
             put(WebTokenClaim.Sub, "https://example.com/status/bad")
             putCborMap(65533L) {
                 put("bits", 2)
-                put("lst", compressedWithUri.compressedStatusList.toByteArray())
+                put("lst", compressedWithUri.compressedStatusList)
                 put("aggregation_uri", 42L)
             }
         }

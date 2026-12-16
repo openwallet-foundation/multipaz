@@ -26,6 +26,8 @@ import org.multipaz.asn1.ASN1Set
 import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.crypto.X509Cert
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.decodeToString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.device.AndroidKeystoreSecurityLevel
 
 // This code is based on https://github.com/google/android-key-attestation
@@ -75,8 +77,8 @@ class AndroidAttestationExtensionParser(cert: X509Cert) {
             getIntegerFromAsn1(seq.elements[KEYMASTER_SECURITY_LEVEL_INDEX])
         )
         attestationChallenge =
-            (seq.elements[ATTESTATION_CHALLENGE_INDEX] as ASN1OctetString).value
-        uniqueId = (seq.elements[UNIQUE_ID_INDEX] as ASN1OctetString).value
+            (seq.elements[ATTESTATION_CHALLENGE_INDEX] as ASN1OctetString).value.toByteArray()
+        uniqueId = (seq.elements[UNIQUE_ID_INDEX] as ASN1OctetString).value.toByteArray()
 
         softwareEnforcedAuthorizations = getAuthorizationMap(
             (seq.elements[SW_ENFORCED_INDEX] as ASN1Sequence).elements
@@ -101,7 +103,7 @@ class AndroidAttestationExtensionParser(cert: X509Cert) {
 
         val encodedAttestationApplicationId = getSoftwareAuthorizationByteString(709)
             ?: throw IllegalArgumentException("No software authorization")
-        val attestationApplicationIdSeq = (ASN1.decode(encodedAttestationApplicationId)
+        val attestationApplicationIdSeq = (ASN1.decode(encodedAttestationApplicationId.wrapAsByteStringUnsafe())
             ?: throw IllegalArgumentException("ASN.1 parsing failed")) as ASN1Sequence
 
         val packageInfoSet = attestationApplicationIdSeq.elements[0] as ASN1Set
@@ -116,7 +118,7 @@ class AndroidAttestationExtensionParser(cert: X509Cert) {
         applicationSignatureDigests = buildList {
             for (element in signatureDigestSet.elements) {
                 val octetString = element as ASN1OctetString
-                add(ByteString(octetString.value))
+                add(octetString.value)
             }
         }
     }
@@ -170,12 +172,12 @@ class AndroidAttestationExtensionParser(cert: X509Cert) {
     fun getSoftwareAuthorizationByteString(tag: Int): ByteArray? {
         val entry =
             findAuthorizationListEntry(softwareEnforcedAuthorizations, tag) as ASN1OctetString?
-        return entry?.value
+        return entry?.value?.toByteArray()
     }
 
     fun getTeeAuthorizationByteString(tag: Int): ByteArray? {
         val entry = findAuthorizationListEntry(teeEnforcedAuthorizations, tag) as ASN1OctetString?
-        return entry?.value
+        return entry?.value?.toByteArray()
     }
 
     private fun renderByteArray(data: ByteArray): String {
@@ -298,7 +300,7 @@ class AndroidAttestationExtensionParser(cert: X509Cert) {
                     }
 
                     AuthorizationType.OCTET_STRING -> {
-                        renderByteArray((value as ASN1OctetString).value) + "\n"
+                        (value as ASN1OctetString).value.withUnsafeByteArray { renderByteArray(it) } + "\n"
                     }
 
                     AuthorizationType.ROOT_OF_TRUST -> {

@@ -41,14 +41,14 @@ data class CloudKeyAttestation(
     val userAuthentication: Set<CloudUserAuthType>
 ) {
     fun toDataItem() = buildCborMap {
-        put("challenge", challenge.toByteArray())
+        put("challenge", challenge)
         put("passphrase", passphrase)
         put("userAuthentication", CloudUserAuthType.Companion.encodeSet(userAuthentication))
     }
 
     companion object {
         fun fromDataItem(dataItem: DataItem) = CloudKeyAttestation(
-            challenge = ByteString(dataItem["challenge"].asBstr),
+            challenge = dataItem["challenge"].asBstr,
             passphrase = dataItem["passphrase"].asBoolean,
             userAuthentication = CloudUserAuthType.Companion.decodeSet(dataItem["userAuthentication"].asNumber)
         )

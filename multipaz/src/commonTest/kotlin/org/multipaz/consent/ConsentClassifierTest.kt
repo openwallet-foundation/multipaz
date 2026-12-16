@@ -1,6 +1,7 @@
 package org.multipaz.consent
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -47,7 +48,7 @@ import org.multipaz.sdjwt.SdJwt
 import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.trustmanagement.TrustMetadata
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64Url
 import org.multipaz.utopia.knowntypes.DigitalPaymentCredential
 import org.multipaz.utopia.knowntypes.DigitalPaymentCredentialSdJwt
@@ -573,7 +574,7 @@ class ConsentClassifierTest {
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "unknown_custom_element" to Tstr("CustomValue"),
                     "age_over_21" to true.toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3).toDataItem(),
                 )
             )
         )
@@ -1122,10 +1123,10 @@ class ConsentClassifierTest {
             7ad42648a62550efed16bb6c0e50071601ffa100189b
         """.trimIndent().replace("\n", "")
         val deviceRequest = DeviceRequest.fromDataItem(
-            Cbor.decode(requestHex.fromHex())
+            Cbor.decode(requestHex.fromHexByteString())
         )
         deviceRequest.verifyReaderAuthentication(
-            sessionTranscript = Cbor.decode(sessionTranscriptHex.fromHex()),
+            sessionTranscript = Cbor.decode(sessionTranscriptHex.fromHexByteString()),
             atTime = Instant.parse("2026-11-10T00:00:00Z"),
         )
         val presentmentData = deviceRequest.execute(presentmentSource = harness.presentmentSource)

@@ -17,6 +17,7 @@ package org.multipaz.mdoc.mso
 
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for parsing the bytes of `StaticAuthData`
@@ -63,7 +64,7 @@ class StaticAuthDataParser(private val encodedStaticAuthData: ByteArray) {
             for ((namespaceDataItemKey, namespaceDataItemValue) in digestIdMapping.asMap) {
                 val namespace = namespaceDataItemKey.asTstr
                 namespaceDataItemValue.asArray.let { namespaceList ->
-                    namespaceList.map { innerKey -> Cbor.encode(innerKey) }.also { innerList ->
+                    namespaceList.map { innerKey -> Cbor.encode(innerKey).toByteArray() }.also { innerList ->
                         _digestIdMapping[namespace] = innerList
                     }
                 }
@@ -71,8 +72,8 @@ class StaticAuthDataParser(private val encodedStaticAuthData: ByteArray) {
         }
 
         internal fun parse(encodedStaticAuthData: ByteArray) =
-            Cbor.decode(encodedStaticAuthData).run {
-                issuerAuth = Cbor.encode(this["issuerAuth"])
+            Cbor.decode(encodedStaticAuthData.wrapAsByteStringUnsafe()).run {
+                issuerAuth = Cbor.encode(this["issuerAuth"]).toByteArray()
                 if (this.hasKey("digestIdMapping")) {
                     parseDigestIdMapping(this["digestIdMapping"])
                 } else if (this.hasKey("nameSpaces")) {

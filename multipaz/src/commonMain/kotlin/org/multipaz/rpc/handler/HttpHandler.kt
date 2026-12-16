@@ -17,17 +17,17 @@ class HttpHandler(
 ): HttpTransport {
     override suspend fun post(url: String, data: ByteString): ByteString {
         val (target, method) = url.split("/")
-        val args = Cbor.decode(data.toByteArray())
+        val args = Cbor.decode(data)
         val result = if (target == "_") {
             handlePoll(args.asArray)
         } else {
             dispatcher.dispatch(target, method, args)
         }
-        return ByteString(Cbor.encode(
+        return Cbor.encode(
             buildCborArray {
                 result.forEach { add(it) }
             }
-        ))
+        )
     }
 
     private suspend fun handlePoll(args: List<DataItem>): List<DataItem> {

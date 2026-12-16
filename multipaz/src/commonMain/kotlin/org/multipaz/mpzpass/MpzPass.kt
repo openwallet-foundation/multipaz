@@ -24,6 +24,8 @@ import org.multipaz.util.Logger
 import org.multipaz.util.UUID
 import org.multipaz.util.deflate
 import org.multipaz.util.inflate
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Represents a Multipaz `.mpzpass` credential container.
@@ -132,7 +134,7 @@ data class MpzPass(
             }
             if (readerIdentifiers.isNotEmpty()) {
                 putCborArray("readerIdentifiers") {
-                    readerIdentifiers.forEach { add(it.toByteArray()) }
+                    readerIdentifiers.forEach { add(it) }
                 }
             }
             if (shareable) {
@@ -158,11 +160,13 @@ data class MpzPass(
             putCborMap("display") {
                 name?.let { put("name", it) }
                 typeName?.let { put("typeName", it) }
-                cardArt?.let { put("cardArt", it.toByteArray()) }
+                cardArt?.let { put("cardArt", it) }
             }
         }
         val credentialDataBytes = Cbor.encode(credentialData)
-        val compressedCredentialDataBytes = credentialDataBytes.deflate(compressionLevel)
+        val compressedCredentialDataBytes = credentialDataBytes.withUnsafeByteArray {
+            it.deflate(compressionLevel)
+        }
         if (signingKey != null && issuerCertificateChain != null) {
             val cose = Cose.coseSign1Sign(
                 signingKey = signingKey,
@@ -178,7 +182,7 @@ data class MpzPass(
             )
             add(Tagged(Tagged.COSE_SIGN1, cose.toDataItem()))
         } else {
-            add(compressedCredentialDataBytes)
+            add(compressedCredentialDataBytes.wrapAsByteStringUnsafe())
         }
     }
 
@@ -249,20 +253,22 @@ data class MpzPass(
                             signatureAlgorithm = alg
                         )
                     }
-                    Pair(payload.toByteArray(), certChain)
+                    Pair(payload, certChain)
                 }
                 else -> throw IllegalArgumentException("Expected bstr or Tagged.COSE_SIGN1 in dataItem[1]")
             }
 
-            val credentialDataBytes = compressedCredentialDataBytes.inflate(maxSize = maxDecompressedSize)
-            val credentialData = Cbor.decode(credentialDataBytes)
+            val credentialDataBytes = compressedCredentialDataBytes.withUnsafeByteArray {
+                it.inflate(maxSize = maxDecompressedSize)
+            }
+            val credentialData = Cbor.decode(credentialDataBytes.wrapAsByteStringUnsafe())
 
             val uniqueId = credentialData["uniqueId"].asTstr
             val version = credentialData["version"].asNumber
             val updateUrl = credentialData.getOrNull("updateUrl")?.asTstr
             val userAuthenticationRequired = credentialData.getOrNull("userAuthenticationRequired")?.asBoolean ?: false
             val readerIdentifiers = credentialData.getOrNull("readerIdentifiers")?.asArray?.map {
-                ByteString(it.asBstr)
+                it.asBstr
             } ?: emptyList()
             val shareable = credentialData.getOrNull("shareable")?.asBoolean ?: false
             val metadata = MpzPassMetadata.fromDataItem(credentialData).takeIf {
@@ -275,7 +281,7 @@ data class MpzPass(
             val display = credentialData["display"]
             val name = display.getOrNull("name")?.asTstr
             val typeName = display.getOrNull("typeName")?.asTstr
-            val cardArt = display.getOrNull("cardArt")?.asBstr?.let { ByteString(it) }
+            val cardArt = display.getOrNull("cardArt")?.asBstr
 
             val credential = credentialData["credential"]
             val isoMdoc = credential.getOrNull("isoMdoc")?.asArray?.map {

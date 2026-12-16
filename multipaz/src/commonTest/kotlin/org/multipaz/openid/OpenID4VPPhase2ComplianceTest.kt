@@ -1331,9 +1331,9 @@ class OpenID4VPPhase2ComplianceTest {
         )
 
         val encKey = Crypto.createEcPrivateKey(EcCurve.P256)
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val sessionTranscriptBytes = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(sessionTranscript)))
-        val mdocTranscriptHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
+        val mdocTranscriptHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes).toByteArray()).toBase64Url()
 
         suspend fun buildPresentedSdJwt(
             typ: String?,
@@ -1446,7 +1446,7 @@ class OpenID4VPPhase2ComplianceTest {
             encryptionParameters = encParams,
         )
         val encTranscriptBytes = Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(encTranscript)))
-        val encTranscriptHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(encTranscriptBytes)).toBase64Url()
+        val encTranscriptHash = Crypto.digest(Algorithm.SHA256, Cbor.encode(encTranscriptBytes).toByteArray()).toBase64Url()
         val encValidDr = buildDeviceResponse(sessionTranscript = sessionTranscript, status = DeviceResponse.STATUS_OK) {
             addEncryptedDocuments(encryptionParameters = encParams, docRequestIds = listOf(0)) {
                 addOtherDocument(

@@ -42,7 +42,9 @@ import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.mdoc.mso.StaticAuthDataParser.StaticAuthData
 import org.multipaz.mdoc.request.DeviceRequestParser
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.util.Logger
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.crypto.AsymmetricKey
@@ -133,13 +135,13 @@ object MdocUtil {
                 }
                 val issuerSignedItem = buildCborMap {
                     put("digestID", digestId)
-                    put("random", random)
+                    put("random", random.wrapAsByteStringUnsafe())
                     put("elementIdentifier", elemName)
-                    put("elementValue", RawCbor(encodedValue!!))
+                    put("elementValue", RawCbor(encodedValue!!.wrapAsByteStringUnsafe()))
                 }
                 val encodedIssuerSignedItem = Cbor.encode(issuerSignedItem)
                 val encodedIssuerSignedItemBytes = Cbor.encode(Tagged(24, Bstr(encodedIssuerSignedItem)))
-                list.add(encodedIssuerSignedItemBytes)
+                list.add(encodedIssuerSignedItemBytes.toByteArray())
             }
             ret[nsName] = list
         }
@@ -171,7 +173,7 @@ object MdocUtil {
                 exceptionsForNamespace = exceptions[nameSpaceName]
             }
             for (encodedIssuerSignedItemBytes in issuerNameSpaces[nameSpaceName]!!) {
-                val issuerSignedItem = Cbor.decode(encodedIssuerSignedItemBytes).asTaggedEncodedCbor
+                val issuerSignedItem = Cbor.decode(encodedIssuerSignedItemBytes.wrapAsByteStringUnsafe()).asTaggedEncodedCbor
                 if (exceptionsForNamespace != null) {
                     val elementIdentifier = issuerSignedItem["elementIdentifier"].asTstr
                     if (exceptionsForNamespace.contains(elementIdentifier)) {
@@ -185,7 +187,7 @@ object MdocUtil {
                 val modifiedEncodedIssuerSignedItemBytes = Cbor.encode(
                     Tagged(24, Bstr(modifiedEncodedIssuerSignedItem))
                 )
-                list.add(modifiedEncodedIssuerSignedItemBytes)
+                list.add(modifiedEncodedIssuerSignedItemBytes.toByteArray())
             }
             ret[nameSpaceName] = list
         }
@@ -210,7 +212,7 @@ object MdocUtil {
             ?: throw IllegalArgumentException("No namespace $nameSpaceName in IssuerNameSpaces")
         val ret: MutableMap<Long, ByteArray> = LinkedHashMap()
         for (encodedIssuerSignedItemBytes in list) {
-            val issuerSignedItem = Cbor.decode(encodedIssuerSignedItemBytes).asTaggedEncodedCbor
+            val issuerSignedItem = Cbor.decode(encodedIssuerSignedItemBytes.wrapAsByteStringUnsafe()).asTaggedEncodedCbor
             val digestId = issuerSignedItem["digestID"].asNumber
             ret[digestId] = Crypto.digest(digestAlgorithm, encodedIssuerSignedItemBytes)
         }
@@ -225,9 +227,9 @@ object MdocUtil {
         for (nameSpaceName in issuerNameSpaces.keys) {
             val innerMap: MutableMap<String, ByteArray> = LinkedHashMap()
             for (encodedIssuerSignedItemBytes in issuerNameSpaces[nameSpaceName]!!) {
-                val issuerSignedItem = Cbor.decode(encodedIssuerSignedItemBytes).asTaggedEncodedCbor
+                val issuerSignedItem = Cbor.decode(encodedIssuerSignedItemBytes.wrapAsByteStringUnsafe()).asTaggedEncodedCbor
                 val elementIdentifier = issuerSignedItem["elementIdentifier"].asTstr
-                innerMap[elementIdentifier] = Cbor.encode(issuerSignedItem)
+                innerMap[elementIdentifier] = Cbor.encode(issuerSignedItem).toByteArray()
             }
             ret[nameSpaceName] = innerMap
         }
@@ -287,18 +289,20 @@ object MdocUtil {
                 Logger.w(TAG, "No IssuerSignedItem for $nameSpaceName $dataElementName")
                 continue
             }
-            var encodedIssuerSignedItem: ByteArray?
-            encodedIssuerSignedItem =
+            val encodedIssuerSignedItem =
                 if (hasElementValue(encodedIssuerSignedItemMaybeWithoutValue)) {
-                    encodedIssuerSignedItemMaybeWithoutValue
+                    encodedIssuerSignedItemMaybeWithoutValue.wrapAsByteStringUnsafe()
                 } else {
-                    issuerSignedItemSetValue(encodedIssuerSignedItemMaybeWithoutValue, value)
+                    issuerSignedItemSetValue(
+                        encodedIssuerSignedItemMaybeWithoutValue.wrapAsByteStringUnsafe(),
+                        value.wrapAsByteStringUnsafe()
+                    )
                 }
             val list = issuerSignedData.getOrPut(nameSpaceName) { ArrayList() }
 
             // We need a tagged bstr here
             val taggedEncodedIssuerSignedItem = Cbor.encode(Tagged(24, Bstr(encodedIssuerSignedItem)))
-            list.add(taggedEncodedIssuerSignedItem)
+            list.add(taggedEncodedIssuerSignedItem.toByteArray())
         }
         return issuerSignedData
     }
@@ -344,26 +348,28 @@ object MdocUtil {
                     Logger.w(TAG, "No IssuerSignedItem for $nameSpaceName $dataElementName")
                     continue
                 }
-                var encodedIssuerSignedItem: ByteArray?
-                encodedIssuerSignedItem =
+                val encodedIssuerSignedItem =
                     if (hasElementValue(encodedIssuerSignedItemMaybeWithoutValue)) {
-                        encodedIssuerSignedItemMaybeWithoutValue
+                        encodedIssuerSignedItemMaybeWithoutValue.wrapAsByteStringUnsafe()
                     } else {
-                        issuerSignedItemSetValue(encodedIssuerSignedItemMaybeWithoutValue, value)
+                        issuerSignedItemSetValue(
+                            encodedIssuerSignedItemMaybeWithoutValue.wrapAsByteStringUnsafe(),
+                            value.wrapAsByteStringUnsafe()
+                        )
                     }
                 val list = issuerSignedData.getOrPut(nameSpaceName) { ArrayList() }
 
                 // We need a tagged bstr here
                 val taggedEncodedIssuerSignedItem =
                     Cbor.encode(Tagged(24, Bstr(encodedIssuerSignedItem)))
-                list.add(taggedEncodedIssuerSignedItem)
+                list.add(taggedEncodedIssuerSignedItem.toByteArray())
             }
         }
         return issuerSignedData
     }
 
     private fun hasElementValue(encodedIssuerSignedItem: ByteArray): Boolean =
-        Cbor.decode(encodedIssuerSignedItem)["elementValue"] != Simple.NULL
+        Cbor.decode(encodedIssuerSignedItem.wrapAsByteStringUnsafe())["elementValue"] != Simple.NULL
 
     /**
      * Helper function to generate a [DocumentRequest].
@@ -385,15 +391,15 @@ object MdocUtil {
         return DocumentRequest(elements)
     }
 
-    private fun issuerSignedItemClearValue(encodedIssuerSignedItem: ByteArray): ByteArray {
+    private fun issuerSignedItemClearValue(encodedIssuerSignedItem: kotlinx.io.bytestring.ByteString): kotlinx.io.bytestring.ByteString {
         val encodedNullValue = Cbor.encode(Simple.NULL)
         return issuerSignedItemSetValue(encodedIssuerSignedItem, encodedNullValue)
     }
 
     private fun issuerSignedItemSetValue(
-        encodedIssuerSignedItem: ByteArray,
-        encodedElementValue: ByteArray
-    ): ByteArray {
+        encodedIssuerSignedItem: kotlinx.io.bytestring.ByteString,
+        encodedElementValue: kotlinx.io.bytestring.ByteString
+    ): kotlinx.io.bytestring.ByteString {
         val map = Cbor.decode(encodedIssuerSignedItem)
         return Cbor.encode(
             buildCborMap {
@@ -408,14 +414,14 @@ object MdocUtil {
         )
     }
 
-    private fun encodeCrlDistributionPointUrl(crlUrl: String): ByteArray =
+    private fun encodeCrlDistributionPointUrl(crlUrl: String): kotlinx.io.bytestring.ByteString =
         ASN1.encode(
             ASN1Sequence(listOf(
                 ASN1Sequence(listOf(
                     ASN1TaggedObject(ASN1TagClass.CONTEXT_SPECIFIC, ASN1Encoding.CONSTRUCTED, 0, ASN1.encode(
                         ASN1TaggedObject(ASN1TagClass.CONTEXT_SPECIFIC, ASN1Encoding.CONSTRUCTED, 0, ASN1.encode(
                             ASN1TaggedObject(ASN1TagClass.CONTEXT_SPECIFIC, ASN1Encoding.PRIMITIVE, 6,
-                                crlUrl.encodeToByteArray()
+                                crlUrl.encodeToByteString()
                             )
                         ))
                     ))
@@ -423,7 +429,7 @@ object MdocUtil {
             ))
         )
 
-    private fun encodeRevocationAggregationUri(uri: String): ByteArray {
+    private fun encodeRevocationAggregationUri(uri: String): kotlinx.io.bytestring.ByteString {
         require(uri.isNotBlank()) { "revocationAggregationUri must not be blank" }
         return ASN1.encode(ASN1String(uri, ASN1StringTag.UTF8_STRING.tag))
     }
@@ -482,7 +488,7 @@ object MdocUtil {
                             ASN1TagClass.CONTEXT_SPECIFIC,
                             ASN1Encoding.PRIMITIVE,
                             6,
-                            issuerAltNameUrl.encodeToByteArray()
+                            issuerAltNameUrl.encodeToByteString()
                         )
                     ))
                 )
@@ -692,7 +698,7 @@ object MdocUtil {
                                 ASN1TagClass.CONTEXT_SPECIFIC,
                                 ASN1Encoding.PRIMITIVE,
                                 2, // dNSName
-                                dnsName.encodeToByteArray()
+                                dnsName.encodeToByteString()
                             )
                         )
                     )
@@ -703,7 +709,7 @@ object MdocUtil {
             builder.addExtension(
                 oid = extension.oid,
                 critical = extension.isCritical,
-                value = extension.data.toByteArray()
+                value = extension.data
             )
         }
         return builder.build()

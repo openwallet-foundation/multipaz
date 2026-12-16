@@ -402,7 +402,7 @@ class AndroidKeystoreStorageKeyWrapper @Throws(IllegalArgumentException::class) 
             add(keyId)
             add(suffix)
         }
-    )
+    ).toByteArray()
 
     companion object {
         private const val DEFAULT_KEY_ALIAS_PREFIX = "multipaz_encrypted_storage_kek_"

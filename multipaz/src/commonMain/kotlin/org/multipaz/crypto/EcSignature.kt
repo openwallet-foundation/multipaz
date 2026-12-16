@@ -32,8 +32,8 @@ data class EcSignature(
 
     override fun toDataItem(): DataItem {
         return buildCborMap {
-            put("r", r.toByteArray())
-            put("s", s.toByteArray())
+            put("r", r)
+            put("s", s)
         }
     }
 
@@ -43,19 +43,22 @@ data class EcSignature(
         }
         // r and s are both encoded without a sign but ASN1Integer uses a sign. So we need
         // to insert zeroes as needed...
-        val derEncoded = r.withUnsafeByteArray { rArr ->
-            s.withUnsafeByteArray { sArr ->
-                val rS = stripLeadingZeroes(rArr)
-                val sS = stripLeadingZeroes(sArr)
-                val rP = if (rS[0].toInt().and(0x80) != 0) { byteArrayOf(0x00) + rS } else { rS }
-                val sP = if (sS[0].toInt().and(0x80) != 0) { byteArrayOf(0x00) + sS } else { sS }
-                ASN1.encode(ASN1Sequence(listOf(
-                    ASN1Integer(rP),
-                    ASN1Integer(sP)
-                )))
-            }
+        val rS = stripLeadingZeroes(r)
+        val sS = stripLeadingZeroes(s)
+        val rP = if (rS[0].toInt().and(0x80) != 0) {
+            buildByteString(rS.size + 1) { append(0x00); append(rS) }
+        } else {
+            rS
         }
-        return derEncoded.wrapAsByteStringUnsafe()
+        val sP = if (sS[0].toInt().and(0x80) != 0) {
+            buildByteString(sS.size + 1) { append(0x00); append(sS) }
+        } else {
+            sS
+        }
+        return ASN1.encode(ASN1Sequence(listOf(
+            ASN1Integer(rP),
+            ASN1Integer(sP)
+        )))
     }
 
     companion object {
@@ -74,7 +77,7 @@ data class EcSignature(
 
         fun fromDataItem(dataItem: DataItem): EcSignature {
             require(dataItem is CborMap)
-            return EcSignature(ByteString(dataItem["r"].asBstr), ByteString(dataItem["s"].asBstr))
+            return EcSignature(dataItem["r"].asBstr, dataItem["s"].asBstr)
         }
 
         /**
@@ -88,7 +91,7 @@ data class EcSignature(
             keySizeBits: Int,
             derEncodedSignature: ByteString
         ): EcSignature {
-            val derSignature = derEncodedSignature.withUnsafeByteArray { ASN1.decode(it) } as? ASN1Sequence
+            val derSignature = ASN1.decode(derEncodedSignature) as? ASN1Sequence
                 ?: throw IllegalArgumentException("Expected ASN.1 SEQUENCE for DER ECDSA signature")
             require(derSignature.elements.size == 2) {
                 "Expected 2 elements in DER ECDSA signature, got ${derSignature.elements.size}"
@@ -114,8 +117,8 @@ data class EcSignature(
             }
             val rPadded = ByteArray(keySize)
             val sPadded = ByteArray(keySize)
-            rS.copyInto(rPadded, keySize - rS.size)
-            sS.copyInto(sPadded, keySize - sS.size)
+            rS.withUnsafeByteArray { it.copyInto(rPadded, keySize - rS.size) }
+            sS.withUnsafeByteArray { it.copyInto(sPadded, keySize - sS.size) }
             check(rPadded.size == keySize)
             check(sPadded.size == keySize)
             return EcSignature(rPadded.wrapAsByteStringUnsafe(), sPadded.wrapAsByteStringUnsafe())
@@ -123,9 +126,11 @@ data class EcSignature(
     }
 }
 
-private fun stripLeadingZeroes(array: ByteArray): ByteArray {
-    val idx = array.indexOfFirst { it != 0.toByte() }
-    if (idx == -1)
-        return array
-    return array.copyOfRange(idx, array.size)
+private fun stripLeadingZeroes(bs: ByteString): ByteString {
+    for (i in 0..<bs.size) {
+        if (bs[i] != 0.toByte()) {
+            return if (i == 0) bs else bs.substring(i, bs.size)
+        }
+    }
+    return bs
 }

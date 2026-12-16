@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.io.bytestring.ByteString
 import org.jetbrains.compose.resources.pluralStringResource
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
@@ -326,6 +327,33 @@ fun formatCborAnnotatedString(cdnText: String, isDarkTheme: Boolean): AnnotatedS
 @Composable
 fun CborViewer(
     cborBytes: ByteArray,
+    modifier: Modifier = Modifier,
+    showSize: Boolean = true,
+    cdnOptions: CdnGeneratorOptions = CdnGeneratorOptions.Pretty,
+) {
+    val cborByteString = remember(cborBytes) { ByteString(cborBytes) }
+    CborViewer(
+        cborBytes = cborByteString,
+        modifier = modifier,
+        showSize = showSize,
+        cdnOptions = cdnOptions,
+    )
+}
+
+/**
+ * Embedded viewer that formats [cborBytes] as Concise Diagnostic Notation (CDN) and displays it
+ * with syntax highlighting inside a horizontally scrollable, selectable segmented container.
+ *
+ * The caller owns vertical scrolling; this composable does not attach a vertical scroll modifier.
+ *
+ * @param cborBytes the encoded CBOR bytes to decode and display.
+ * @param modifier a [Modifier].
+ * @param showSize whether to show the encoded CBOR byte size header above the container.
+ * @param cdnOptions options passed to [Cdn.encode]; defaults to [CdnGeneratorOptions.Pretty].
+ */
+@Composable
+fun CborViewer(
+    cborBytes: ByteString,
     modifier: Modifier = Modifier,
     showSize: Boolean = true,
     cdnOptions: CdnGeneratorOptions = CdnGeneratorOptions.Pretty,

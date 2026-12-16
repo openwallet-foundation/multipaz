@@ -416,12 +416,12 @@ class AndroidKeystoreSecureAreaUnitTest {
         val derP384 = ASN1.encode(
             ASN1Sequence(
                 listOf(
-                    ASN1Integer(rDer49),
-                    ASN1Integer(sShort47),
+                    ASN1Integer(ByteString(rDer49)),
+                    ASN1Integer(ByteString(sShort47)),
                 )
             )
         )
-        val parsedP384 = AndroidKeystoreSecureArea.signatureFromDer(EcCurve.P384, derP384)
+        val parsedP384 = AndroidKeystoreSecureArea.signatureFromDer(EcCurve.P384, derP384.toByteArray())
         assertContentEquals(rUnsigned48, parsedP384.r.toByteArray())
         assertContentEquals(byteArrayOf(0x00) + sShort47, parsedP384.s.toByteArray())
 
@@ -433,12 +433,12 @@ class AndroidKeystoreSecureAreaUnitTest {
         val derP521 = ASN1.encode(
             ASN1Sequence(
                 listOf(
-                    ASN1Integer(rP521),
-                    ASN1Integer(sP521Short64),
+                    ASN1Integer(ByteString(rP521)),
+                    ASN1Integer(ByteString(sP521Short64)),
                 )
             )
         )
-        val parsedP521 = AndroidKeystoreSecureArea.signatureFromDer(EcCurve.P521, derP521)
+        val parsedP521 = AndroidKeystoreSecureArea.signatureFromDer(EcCurve.P521, derP521.toByteArray())
         assertContentEquals(rP521, parsedP521.r.toByteArray())
         assertContentEquals(byteArrayOf(0x00, 0x00) + sP521Short64, parsedP521.s.toByteArray())
 
@@ -448,13 +448,13 @@ class AndroidKeystoreSecureAreaUnitTest {
         val derP521WithSignZero = ASN1.encode(
             ASN1Sequence(
                 listOf(
-                    ASN1Integer(rP521),
-                    ASN1Integer(byteArrayOf(0x00) + sUnsigned65),
+                    ASN1Integer(ByteString(rP521)),
+                    ASN1Integer(ByteString(byteArrayOf(0x00) + sUnsigned65)),
                 )
             )
         )
         val parsedP521WithSignZero =
-            AndroidKeystoreSecureArea.signatureFromDer(EcCurve.P521, derP521WithSignZero)
+            AndroidKeystoreSecureArea.signatureFromDer(EcCurve.P521, derP521WithSignZero.toByteArray())
         assertContentEquals(rP521, parsedP521WithSignZero.r.toByteArray())
         assertContentEquals(byteArrayOf(0x00) + sUnsigned65, parsedP521WithSignZero.s.toByteArray())
     }

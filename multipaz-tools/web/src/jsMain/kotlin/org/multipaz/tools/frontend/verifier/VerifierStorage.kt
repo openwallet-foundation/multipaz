@@ -457,7 +457,7 @@ class VerifierRuntime private constructor(
             }
 
             val publicKeyBytesList = expectedPublicKeys.map {
-                Cbor.encode(it.toCoseKey().toDataItem()).toBase64Url()
+                Cbor.encode(it.toCoseKey().toDataItem()).toByteArray().toBase64Url()
             }
             val reqJson = Json.encodeToString(
                 JsonObject.serializer(),

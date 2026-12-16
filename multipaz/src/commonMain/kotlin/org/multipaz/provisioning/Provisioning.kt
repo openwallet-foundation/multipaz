@@ -72,7 +72,7 @@ object Provisioning {
     }
 
     private fun parseAuthorizationData(authorizationData: ByteString): CborMap {
-        val parsedAuthorizationData = Cbor.decode(authorizationData.toByteArray())
+        val parsedAuthorizationData = Cbor.decode(authorizationData)
         if (parsedAuthorizationData !is CborMap || !parsedAuthorizationData.hasKey("type")) {
             throw IllegalArgumentException("Not a valid authorization data")
         }

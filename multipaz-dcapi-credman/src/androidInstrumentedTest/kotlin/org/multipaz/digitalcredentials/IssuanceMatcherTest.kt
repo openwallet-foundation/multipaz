@@ -144,11 +144,11 @@ class IssuanceMatcherTest {
         assertEquals("", run(request, byteArrayOf()))
         assertEquals("", run(request, byteArrayOf(0x01)))
         // Not a map
-        assertEquals("", run(request, Cbor.encode(Tstr("Multipaz"))))
+        assertEquals("", run(request, Cbor.encode(Tstr("Multipaz")).toByteArray()))
         // No title
-        assertEquals("", run(request, Cbor.encode(buildCborMap { put("subtitle", "Save to Multipaz") })))
+        assertEquals("", run(request, Cbor.encode(buildCborMap { put("subtitle", "Save to Multipaz") }).toByteArray()))
         // No protocols
-        assertEquals("", run(request, Cbor.encode(buildCborMap { put("title", "Multipaz") })))
+        assertEquals("", run(request, Cbor.encode(buildCborMap { put("title", "Multipaz") }).toByteArray()))
         // Tag followed by break, odd indefinite map, break inside definite map, overflowing lengths
         assertEquals("", run(request, "d818ff".fromHex()))
         assertEquals("", run(request, "a1657469746c65d818ff".fromHex()))

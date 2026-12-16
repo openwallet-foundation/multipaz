@@ -55,7 +55,7 @@ internal data class CertificateViewData(
                 if (value.size <= 8) {
                     toLong().toString()
                 } else {
-                    value.unsignedBigIntToString()
+                    value.toByteArray().unsignedBigIntToString()
                 }
             }
 
@@ -105,7 +105,7 @@ internal data class CertificateViewData(
 
                         OID.X509_EXTENSION_BASIC_CONSTRAINTS.oid -> {
                             try {
-                                val seq = ASN1.decode(ext.data.toByteArray()) as ASN1Sequence
+                                val seq = ASN1.decode(ext.data) as ASN1Sequence
                                 val sb = StringBuilder("CA: ${(seq.elements[0] as ASN1Boolean).value}\n")
                                 if (seq.elements.size > 1) {
                                     sb.append("pathLenConstraint: ${(seq.elements[1] as ASN1Integer).toLong()}\n")
@@ -125,22 +125,22 @@ internal data class CertificateViewData(
 
                         OID.X509_EXTENSION_ANDROID_KEYSTORE_PROVISIONING_INFORMATION.oid ->
                             Cbor.toDiagnostics(
-                                ext.data.toByteArray(),
+                                ext.data,
                                 setOf(DiagnosticOption.PRETTY_PRINT),
                             )
 
                         OID.X509_EXTENSION_MULTIPAZ_EXTENSION.oid ->
-                            MultipazExtension.fromCbor(ext.data.toByteArray()).prettyPrint()
+                            MultipazExtension.fromCbor(ext.data).prettyPrint()
 
                         else -> {
                             try {
                                 // Most extensions are ASN.1 so we opportunistically try and decode
                                 // and if it works, pretty print that.
-                                ASN1.print(ASN1.decode(ext.data.toByteArray())!!)
+                                ASN1.print(ASN1.decode(ext.data)!!)
                             } catch (e: Exception) {
                                 if (e is CancellationException) throw e
                                 // If decoding fails, fall back to hex encoding.
-                                ext.data.toByteArray().toHex(byteDivider = " ", decodeAsString = true)
+                                ext.data.toHex(byteDivider = " ", decodeAsString = true)
                             }
                         }
                     }

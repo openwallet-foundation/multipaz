@@ -59,7 +59,7 @@ class IssuerNamespacesValidationTest {
         val item = IssuerSignedItem(
             buildCborMap {
                 put("digestID", -1L)
-                put("random", ByteArray(16))
+                put("random", ByteString(ByteArray(16)))
                 put("elementIdentifier", "family_name")
                 put("elementValue", "Doe".toDataItem())
             }
@@ -87,7 +87,7 @@ class IssuerNamespacesValidationTest {
         val item = IssuerSignedItem(
             buildCborMap {
                 put("digestID", 0L)
-                put("random", ByteArray(16))
+                put("random", ByteString(ByteArray(16)))
                 put("elementIdentifier", "family_name")
                 put("elementValue", "Doe".toDataItem())
                 put("extraKey", "unexpected")
@@ -179,7 +179,7 @@ class IssuerNamespacesValidationTest {
             put("ns1", buildCborArray {
                 add(buildCborMap {
                     put("digestID", 0L)
-                    put("random", ByteArray(16))
+                    put("random", ByteString(ByteArray(16)))
                     put("elementIdentifier", "elem1")
                     put("elementValue", "val1".toDataItem())
                 })
@@ -194,7 +194,7 @@ class IssuerNamespacesValidationTest {
             Tagged.ENCODED_CBOR,
             Bstr(Cbor.encode(buildCborMap {
                 put("digestID", 0L)
-                put("random", ByteArray(16))
+                put("random", ByteString(ByteArray(16)))
                 put("elementIdentifier", "duplicate_elem")
                 put("elementValue", "val1".toDataItem())
             }))
@@ -203,7 +203,7 @@ class IssuerNamespacesValidationTest {
             Tagged.ENCODED_CBOR,
             Bstr(Cbor.encode(buildCborMap {
                 put("digestID", 1L)
-                put("random", ByteArray(16))
+                put("random", ByteString(ByteArray(16)))
                 put("elementIdentifier", "duplicate_elem")
                 put("elementValue", "val2".toDataItem())
             }))

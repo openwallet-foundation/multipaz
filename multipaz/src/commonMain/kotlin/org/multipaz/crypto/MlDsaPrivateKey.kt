@@ -23,6 +23,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -95,8 +96,8 @@ class MlDsaPrivateKey(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_AKP.toDataItem()),
                 Pair(Cose.COSE_KEY_ALG.toCoseLabel, algorithm.coseAlgorithmIdentifier!!.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, publicKey.encoded.toByteArray().toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel, _encoded.toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, publicKey.encoded.toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel, ByteString(_encoded).toDataItem()),
             ) + additionalLabels
         )
     }
@@ -136,13 +137,13 @@ class MlDsaPrivateKey(
                     cls = ASN1TagClass.CONTEXT_SPECIFIC,
                     enc = ASN1Encoding.PRIMITIVE,
                     tag = 0,
-                    content = _encoded
+                    content = _encoded.wrapAsByteStringUnsafe()
                 )
             )
         } else {
-            ASN1.encode(ASN1OctetString(_encoded))
+            ASN1.encode(ASN1OctetString(_encoded.wrapAsByteStringUnsafe()))
         }
-        val result = ASN1.encode(
+        return ASN1.encode(
             ASN1Sequence(
                 listOf(
                     ASN1Integer(0),
@@ -150,9 +151,7 @@ class MlDsaPrivateKey(
                     ASN1OctetString(privateKeyBytes)
                 )
             )
-        )
-        privateKeyBytes.secureZero()
-        return result
+        ).toByteArray()
     }
 
     @OptIn(ExperimentalEncodingApi::class)
@@ -203,7 +202,7 @@ class MlDsaPrivateKey(
          * @param publicKey the public key if known, or null if to be reconstructed.
          */
         fun fromPkcs8(pkcs8Bytes: ByteArray, publicKey: MlDsaPublicKey? = null): MlDsaPrivateKey {
-            val seq = ASN1.decode(pkcs8Bytes) as ASN1Sequence
+            val seq = ASN1.decode(pkcs8Bytes.wrapAsByteStringUnsafe()) as ASN1Sequence
             val algId = seq.elements[1] as ASN1Sequence
             val oid = (algId.elements[0] as ASN1ObjectIdentifier).oid
             val algorithm = when (oid) {
@@ -216,10 +215,10 @@ class MlDsaPrivateKey(
             val keyBytes = extractMlDsaPrivateKeyBytes(privKeyOctets)
             val effectivePublicKey = publicKey
                 ?: throw IllegalArgumentException("publicKey is required to deserialize ML-DSA private key")
-            return MlDsaPrivateKey(algorithm, ByteString(keyBytes), effectivePublicKey)
+            return MlDsaPrivateKey(algorithm, keyBytes, effectivePublicKey)
         }
 
-        private fun extractMlDsaPrivateKeyBytes(privKeyField: ByteArray): ByteArray {
+        private fun extractMlDsaPrivateKeyBytes(privKeyField: ByteString): ByteString {
             if (privKeyField.size == 32) {
                 return privKeyField
             }
@@ -282,7 +281,7 @@ class MlDsaPrivateKey(
             val privBytes = coseKey.labels[Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel]?.asBstr
                 ?: throw IllegalArgumentException("Missing priv key in COSE Key")
             val pubKey = MlDsaPublicKey.fromCoseKey(coseKey)
-            return MlDsaPrivateKey(pubKey.algorithm, ByteString(privBytes), pubKey)
+            return MlDsaPrivateKey(pubKey.algorithm, privBytes, pubKey)
         }
 
         /**

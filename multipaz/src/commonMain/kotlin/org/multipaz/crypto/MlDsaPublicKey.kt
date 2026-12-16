@@ -19,6 +19,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -54,7 +55,7 @@ data class MlDsaPublicKey(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_AKP.toDataItem()),
                 Pair(Cose.COSE_KEY_ALG.toCoseLabel, algorithm.coseAlgorithmIdentifier!!.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, encoded.toByteArray().toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, encoded.toDataItem()),
             ) + additionalLabels
         )
 
@@ -108,10 +109,10 @@ data class MlDsaPublicKey(
             ASN1Sequence(
                 listOf(
                     ASN1Sequence(listOf(ASN1ObjectIdentifier(oid))),
-                    ASN1BitString(0, encoded.toByteArray())
+                    ASN1BitString(0, encoded)
                 )
             )
-        )
+        ).toByteArray()
     }
 
     @OptIn(ExperimentalEncodingApi::class)
@@ -128,7 +129,7 @@ data class MlDsaPublicKey(
          * Decodes a [MlDsaPublicKey] from SubjectPublicKeyInfo bytes.
          */
         fun fromSubjectPublicKeyInfo(spkiBytes: ByteArray): MlDsaPublicKey {
-            val seq = ASN1.decode(spkiBytes) as ASN1Sequence
+            val seq = ASN1.decode(spkiBytes.wrapAsByteStringUnsafe()) as ASN1Sequence
             val algId = seq.elements[0] as ASN1Sequence
             val oid = (algId.elements[0] as ASN1ObjectIdentifier).oid
             val algorithm = when (oid) {
@@ -138,7 +139,7 @@ data class MlDsaPublicKey(
                 else -> throw IllegalArgumentException("Unsupported ML-DSA OID: $oid")
             }
             val subjectPublicKey = (seq.elements[1] as ASN1BitString).value
-            return MlDsaPublicKey(algorithm, ByteString(subjectPublicKey))
+            return MlDsaPublicKey(algorithm, subjectPublicKey)
         }
 
         /**
@@ -175,7 +176,7 @@ data class MlDsaPublicKey(
                     else -> throw IllegalArgumentException("Cannot determine ML-DSA algorithm from key size ${pubBytes.size}")
                 }
             }
-            return MlDsaPublicKey(algorithm, ByteString(pubBytes))
+            return MlDsaPublicKey(algorithm, pubBytes)
         }
 
         /**

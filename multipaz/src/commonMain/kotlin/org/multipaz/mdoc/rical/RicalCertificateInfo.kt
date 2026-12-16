@@ -25,7 +25,7 @@ import kotlin.time.Instant
 data class RicalCertificateInfo(
     val certificate: X509Cert,
     val serialNumber: ByteString = certificate.serialNumber.toUnsignedByteString(),
-    val ski: ByteString = ByteString(certificate.subjectKeyIdentifier!!),
+    val ski: ByteString = certificate.subjectKeyIdentifier!!,
     val type: String? = null,
     val trustConstraints: List<RicalTrustConstraint> = emptyList(),
     val name: String? = null,

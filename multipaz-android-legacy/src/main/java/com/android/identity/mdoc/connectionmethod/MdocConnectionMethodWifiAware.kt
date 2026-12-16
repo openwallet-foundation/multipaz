@@ -61,11 +61,11 @@ data class MdocConnectionMethodWifiAware(
                         put(OPTION_KEY_CHANNEL_INFO_OPERATING_CLASS, channelInfoOperatingClass)
                     }
                     if (bandInfoSupportedBands != null) {
-                        put(OPTION_KEY_BAND_INFO_SUPPORTED_BANDS, bandInfoSupportedBands.toByteArray())
+                        put(OPTION_KEY_BAND_INFO_SUPPORTED_BANDS, bandInfoSupportedBands)
                     }
                 }
             }
-        )
+        ).toByteArray()
     }
 
     override fun toNdefRecord(
@@ -96,7 +96,7 @@ data class MdocConnectionMethodWifiAware(
         private const val OPTION_KEY_BAND_INFO_SUPPORTED_BANDS = 3L
 
         internal fun fromDeviceEngagement(encodedDeviceRetrievalMethod: ByteArray): MdocConnectionMethodWifiAware? {
-            val array = Cbor.decode(encodedDeviceRetrievalMethod)
+            val array = Cbor.decode(ByteString(encodedDeviceRetrievalMethod))
             val type = array[0].asNumber
             val version = array[1].asNumber
             require(type == METHOD_TYPE)
@@ -124,7 +124,7 @@ data class MdocConnectionMethodWifiAware(
                 passphraseInfoPassphrase,
                 channelInfoChannelNumber,
                 channelInfoOperatingClass,
-                bandInfoSupportedBands?.let { ByteString(it) }
+                bandInfoSupportedBands
             )
         }
     }

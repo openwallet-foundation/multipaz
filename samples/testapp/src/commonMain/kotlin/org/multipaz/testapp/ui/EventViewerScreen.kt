@@ -189,7 +189,7 @@ fun EventViewerScreen(
                                     )
                                     val eventDataItem = event.toDataItem()
                                     val type = eventDataItem["type"].asTstr
-                                    val eventBytes = Cbor.encode(eventDataItem)
+                                    val eventBytes = Cbor.encode(eventDataItem).toByteArray()
                                     val shareManager = ShareManager()
                                     shareManager.shareDocument(
                                         content = eventBytes,

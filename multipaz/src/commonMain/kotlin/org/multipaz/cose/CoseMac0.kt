@@ -1,6 +1,7 @@
 package org.multipaz.cose
 
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
@@ -37,11 +38,11 @@ data class CoseMac0(
                     }
                 )
             } else {
-                byteArrayOf()
+                ByteString()
             }
         val payloadOrNil =
             if (payload != null) {
-                Bstr(payload.toByteArray())
+                Bstr(payload)
             } else {
                 Simple.NULL
             }
@@ -51,7 +52,7 @@ data class CoseMac0(
                 unprotectedHeaders.forEach { (label, dataItem) -> put(label.toDataItem(), dataItem) }
             }
             add(payloadOrNil)
-            add(tag.toByteArray())
+            add(tag)
         }
     }
 
@@ -72,17 +73,17 @@ data class CoseMac0(
 
             val protectedHeaders = mutableMapOf<CoseLabel, DataItem>()
             val serializedProtectedHeaders = dataItem.items[0].asBstr
-            if (!serializedProtectedHeaders.isEmpty()) {
+            if (serializedProtectedHeaders.isNotEmpty()) {
                 val ph = Cbor.decode(serializedProtectedHeaders) as CborMap
                 ph.items.forEach { (key, value) -> protectedHeaders.put(key.asCoseLabel, value) }
             }
 
             var payloadOrNil: ByteString? = null
             if (dataItem.items[2] is Bstr) {
-                payloadOrNil = ByteString(dataItem.items[2].asBstr)
+                payloadOrNil = dataItem.items[2].asBstr
             }
 
-            val tag = ByteString(dataItem.items[3].asBstr)
+            val tag = dataItem.items[3].asBstr
             return CoseMac0(protectedHeaders, unprotectedHeaders, tag, payloadOrNil)
         }
     }

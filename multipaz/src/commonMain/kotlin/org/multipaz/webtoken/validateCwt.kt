@@ -1,6 +1,8 @@
 package org.multipaz.webtoken
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.decodeToString
 import org.multipaz.asn1.OID
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborMap
@@ -84,7 +86,7 @@ suspend fun validateCwt(
     atTime: Instant = Clock.System.now(),
     nonceValidator: suspend (nonce: String) -> Unit = Challenge::validateAndConsume
 ): CborMap {
-    val cbor = Cbor.decode(cwt)
+    val cbor = Cbor.decode(ByteString(cwt))
     val unwrapped = if (cbor is Tagged && cbor.tagNumber == Tagged.COSE_SIGN1) {
         cbor.taggedItem
     } else {
@@ -98,7 +100,7 @@ suspend fun validateCwt(
     }
 
     val body = Cbor.decode(
-        (sign1.payload ?: throw InvalidRequestException("$cwtName: missing payload")).toByteArray()
+        sign1.payload ?: throw InvalidRequestException("$cwtName: missing payload")
     ) as? CborMap
         ?: throw IllegalArgumentException("$cwtName: not a valid CWT")
 

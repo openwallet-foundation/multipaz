@@ -100,7 +100,7 @@ fun CredentialViewerScreen(
                 RevocationStatusSection(revocationChecker, issuerTrustManager, credentialInfo.credential)
                 when (credentialInfo.credential) {
                     is MdocCredential -> {
-                        val issuerSigned = Cbor.decode(credentialInfo.credential.issuerProvidedData.toByteArray())
+                        val issuerSigned = Cbor.decode(credentialInfo.credential.issuerProvidedData)
                         val issuerAuth = issuerSigned["issuerAuth"].asCoseSign1
                         val msoBytes = issuerAuth.payload!!
                         KeyValuePairText(
@@ -152,7 +152,7 @@ fun CredentialViewerScreen(
                                             CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)
                                         ]!!.asX509CertChain
                                     onViewCertificateChain(
-                                        Cbor.encode(certChain.toDataItem()).toBase64Url()
+                                        Cbor.encode(certChain.toDataItem()).toByteArray().toBase64Url()
                                     )
                                 }
                             }
@@ -254,7 +254,9 @@ fun CredentialViewerScreen(
                         coroutineScope.launch {
                             val attestation = (credentialInfo.credential as SecureAreaBoundCredential).getAttestation()
                             if (attestation.certChain != null) {
-                                onViewCertificateChain(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
+                                onViewCertificateChain(
+                                    Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url()
+                                )
                             } else {
                                 showToast("No attestation for Device Key")
                             }

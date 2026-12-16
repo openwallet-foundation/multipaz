@@ -1,5 +1,6 @@
 package com.android.identity.android.legacy
 
+import kotlinx.io.bytestring.ByteString
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.multipaz.cbor.Bstr
@@ -59,7 +60,7 @@ class LegacyCoseCritTest {
             mapOf<CoseLabel, DataItem>(algPair, critLabel to buildCborArray {}),
             mapOf<CoseLabel, DataItem>(algPair, critLabel to "alg".toDataItem()),
             mapOf<CoseLabel, DataItem>(algPair, critLabel to buildCborMap { put(1L, 1L) }),
-            mapOf<CoseLabel, DataItem>(algPair, critLabel to buildCborArray { add(Bstr(byteArrayOf(1))) }),
+            mapOf<CoseLabel, DataItem>(algPair, critLabel to buildCborArray { add(Bstr(ByteString(1))) }),
             mapOf<CoseLabel, DataItem>(algPair, critLabel to buildCborArray { add(Cose.COSE_LABEL_CRIT) }),
             mapOf<CoseLabel, DataItem>(algPair, critLabel to buildCborArray { add(-65537L) }),
         )

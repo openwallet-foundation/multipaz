@@ -164,7 +164,9 @@ fun CloudSecureAreaScreen(
                         if (attestation != null) {
                             Logger.d(TAG, "attestation: ${attestation.certChain}")
                             withContext(Dispatchers.Main) {
-                                onViewCertificate(Cbor.encode(attestation.certChain!!.toDataItem()).toBase64Url())
+                                onViewCertificate(
+                                    Cbor.encode(attestation.certChain!!.toDataItem()).toByteArray().toBase64Url()
+                                )
                             }
                         }
                     } catch (e: Exception) {

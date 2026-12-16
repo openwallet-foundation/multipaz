@@ -33,6 +33,7 @@ import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.mdoc.transport.MdocTransport
 import org.multipaz.mdoc.transport.MdocTransportException
 import org.multipaz.mdoc.transport.MdocTransportFactory
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.mdoc.transport.MdocTransportOptions
 import org.multipaz.mdoc.transport.NfcCceTransportMdoc
 import org.multipaz.mdoc.transport.TransportWarning
@@ -255,7 +256,7 @@ abstract class MdocNfcCceService : MdocNfcPresentmentService() {
                 val matchingEReaderKey = eReaderKey.takeIf { it.curve == eDeviceKey.curve }
                 val currentParams = EngagementParams(
                     eDeviceKey = eDeviceKey,
-                    deviceEngagement = Cbor.decode(encodedDeviceEngagement.toByteArray()),
+                    deviceEngagement = Cbor.decode(encodedDeviceEngagement),
                     handover = handover,
                     eReaderKey = matchingEReaderKey
                 )
@@ -348,12 +349,12 @@ abstract class MdocNfcCceService : MdocNfcPresentmentService() {
                                     role = MdocRole.MDOC,
                                     eSelfKey = updatedParams.eDeviceKey.duplicate(),
                                     remotePublicKey = readerPublicKey,
-                                    encodedSessionTranscript = Cbor.encode(sessionTranscript),
+                                    encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
                                     insertSequenceNumbers = true
                                 ).use { sessionEncryption ->
                                     val (encodedDeviceRequest, _) = sessionEncryption.decryptMessage(message.toByteArray())
                                     if (encodedDeviceRequest != null) {
-                                        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest))
+                                        val newDeviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest.wrapAsByteStringUnsafe()))
                                         newDeviceRequest.verifyReaderAuthentication(sessionTranscript)
                                         if (!newDeviceRequest.isSameAuthenticatedReader(currentActiveRequest, settings.source)) {
                                             Logger.dCbor(TAG, "Current active request", currentActiveRequest.toDataItem())
@@ -407,13 +408,11 @@ abstract class MdocNfcCceService : MdocNfcPresentmentService() {
                                 activeDeviceRequest = null
                                 cceTransport = null
                                 activeEngagement?.sendMessage(
-                                    ByteString(
-                                        Cbor.encode(
-                                            buildCborMap {
-                                                put("status", Constants.SESSION_DATA_STATUS_SESSION_TERMINATION)
-                                                put("seq", 1)
-                                            }
-                                        )
+                                    Cbor.encode(
+                                        buildCborMap {
+                                            put("status", Constants.SESSION_DATA_STATUS_SESSION_TERMINATION)
+                                            put("seq", 1)
+                                        }
                                     )
                                 )
                                 return@MdocNfcCceEngagementHelper
@@ -717,10 +716,10 @@ abstract class MdocNfcCceService : MdocNfcPresentmentService() {
 
     private val firstCommandResponse = ResponseApdu(
         status = Nfc.RESPONSE_STATUS_SUCCESS,
-        payload = ByteString(Cbor.encode(buildCborMap {
+        payload = Cbor.encode(buildCborMap {
             put(0, 65535L /* apduCommandMaxSize */)
             put(1, 65536L /* apduResponseMaxSize */)
-        }))
+        })
     )
 
     private var numApdusReceived = 0

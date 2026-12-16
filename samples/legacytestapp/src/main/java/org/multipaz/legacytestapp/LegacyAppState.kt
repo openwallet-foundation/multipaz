@@ -160,20 +160,20 @@ class LegacyAppState private constructor(
 
     private suspend fun initKeysAndTrust() {
         val iacaPrivateKey = keyStorage.get("iacaKey")?.let {
-            EcPrivateKey.fromDataItem(Cbor.decode(it.toByteArray()))
+            EcPrivateKey.fromDataItem(Cbor.decode(it))
         } ?: run {
             keyStorage.insert(
                 "iacaKey",
-                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaPrivateKey.toDataItem()))
+                Cbor.encode(LegacyTestAppBundledCerts.iacaPrivateKey.toDataItem())
             )
             LegacyTestAppBundledCerts.iacaPrivateKey
         }
         val iacaCert = keyStorage.get("iacaCert")?.let {
-            X509Cert.fromDataItem(Cbor.decode(it.toByteArray()))
+            X509Cert.fromDataItem(Cbor.decode(it))
         } ?: run {
             keyStorage.insert(
                 "iacaCert",
-                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaCert.toDataItem()))
+                Cbor.encode(LegacyTestAppBundledCerts.iacaCert.toDataItem())
             )
             LegacyTestAppBundledCerts.iacaCert
         }
@@ -183,20 +183,20 @@ class LegacyAppState private constructor(
         )
 
         val iacaPrivateKeyPq = keyStorage.get("iacaKeyPq")?.let {
-            MlDsaPrivateKey.fromDataItem(Cbor.decode(it.toByteArray()))
+            MlDsaPrivateKey.fromDataItem(Cbor.decode(it))
         } ?: run {
             keyStorage.insert(
                 "iacaKeyPq",
-                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaPrivateKeyPq.toDataItem()))
+                Cbor.encode(LegacyTestAppBundledCerts.iacaPrivateKeyPq.toDataItem())
             )
             LegacyTestAppBundledCerts.iacaPrivateKeyPq
         }
         val iacaCertPq = keyStorage.get("iacaCertPq")?.let {
-            X509Cert.fromDataItem(Cbor.decode(it.toByteArray()))
+            X509Cert.fromDataItem(Cbor.decode(it))
         } ?: run {
             keyStorage.insert(
                 "iacaCertPq",
-                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaCertPq.toDataItem()))
+                Cbor.encode(LegacyTestAppBundledCerts.iacaCertPq.toDataItem())
             )
             LegacyTestAppBundledCerts.iacaCertPq
         }
@@ -207,20 +207,20 @@ class LegacyAppState private constructor(
         )
 
         val iacaPrivateKeyPqt = keyStorage.get("iacaKeyPqt")?.let {
-            HybridPrivateKey.fromDataItem(Cbor.decode(it.toByteArray()))
+            HybridPrivateKey.fromDataItem(Cbor.decode(it))
         } ?: run {
             keyStorage.insert(
                 "iacaKeyPqt",
-                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaPrivateKeyPqt.toDataItem()))
+                Cbor.encode(LegacyTestAppBundledCerts.iacaPrivateKeyPqt.toDataItem())
             )
             LegacyTestAppBundledCerts.iacaPrivateKeyPqt
         }
         val iacaCertPqt = keyStorage.get("iacaCertPqt")?.let {
-            X509Cert.fromDataItem(Cbor.decode(it.toByteArray()))
+            X509Cert.fromDataItem(Cbor.decode(it))
         } ?: run {
             keyStorage.insert(
                 "iacaCertPqt",
-                ByteString(Cbor.encode(LegacyTestAppBundledCerts.iacaCertPqt.toDataItem()))
+                Cbor.encode(LegacyTestAppBundledCerts.iacaCertPqt.toDataItem())
             )
             LegacyTestAppBundledCerts.iacaCertPqt
         }
@@ -231,7 +231,7 @@ class LegacyAppState private constructor(
         )
 
         val readerRootCert = keyStorage.get("readerRootCert")?.let {
-            X509Cert.fromDataItem(Cbor.decode(it.toByteArray()))
+            X509Cert.fromDataItem(Cbor.decode(it))
         } ?: run {
             val cert = MdocUtil.generateReaderRootCertificate(
                 readerRootKey = AsymmetricKey.anonymous(bundledReaderRootKey),
@@ -241,7 +241,7 @@ class LegacyAppState private constructor(
                 validUntil = certsValidUntil,
                 crlUrl = "https://github.com/openwallet-foundation-labs/identity-credential/crl"
             )
-            keyStorage.insert("readerRootCert", ByteString(Cbor.encode(cert.toDataItem())))
+            keyStorage.insert("readerRootCert", Cbor.encode(cert.toDataItem()))
             cert
         }
         readerRootKey = AsymmetricKey.X509CertifiedExplicit(
@@ -510,7 +510,7 @@ class LegacyAppState private constructor(
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     dsKey,
-                    taggedEncodedMso,
+                    taggedEncodedMso.toByteArray(),
                     true,
                     protectedHeaders,
                     unprotectedHeaders
@@ -522,7 +522,7 @@ class LegacyAppState private constructor(
                     put("issuerAuth", RawCbor(encodedIssuerAuth))
                 }
             )
-            mdocCredential.certify(ByteString(issuerProvidedAuthenticationData))
+            mdocCredential.certify(issuerProvidedAuthenticationData)
             return
         }
 
@@ -635,7 +635,7 @@ class LegacyAppState private constructor(
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     signingKey,
-                    taggedEncodedMso,
+                    taggedEncodedMso.toByteArray(),
                     true,
                     protectedHeaders,
                     unprotectedHeaders
@@ -647,7 +647,7 @@ class LegacyAppState private constructor(
                     put("issuerAuth", RawCbor(encodedIssuerAuth))
                 }
             )
-            mdocCredential.certify(ByteString(issuerProvidedAuthenticationData))
+            mdocCredential.certify(issuerProvidedAuthenticationData)
         }
     }
 

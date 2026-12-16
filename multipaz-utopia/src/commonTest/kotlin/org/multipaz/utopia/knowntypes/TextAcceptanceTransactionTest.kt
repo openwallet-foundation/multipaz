@@ -7,6 +7,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -72,7 +73,7 @@ class TextAcceptanceTransactionTest {
             TextAcceptanceTransaction.parseIso18013Request(
                 buildCborMap {
                     put("summary", payload.summary)
-                    put("text", Bstr(payload.text.encodeToByteArray()))
+                    put("text", Bstr(payload.text.encodeToByteString()))
                 }
             )
         }
@@ -149,10 +150,10 @@ class TextAcceptanceTransactionTest {
             ),
             mapOf(
                 "summary" to payload.summary.toDataItem(),
-                "text" to Bstr(payload.text.encodeToByteArray()),
+                "text" to Bstr(payload.text.encodeToByteString()),
             ),
             mapOf(
-                "summary" to Bstr(payload.summary.encodeToByteArray()),
+                "summary" to Bstr(payload.summary.encodeToByteString()),
                 "text" to 1.toDataItem(),
             ),
         )) {
@@ -227,7 +228,7 @@ class TextAcceptanceTransactionTest {
         ) = mapOf(
             "summary" to summary.toDataItem(),
             "text" to text.toDataItem(),
-            "transactionDataHash" to hash.toByteArray().toDataItem(),
+            "transactionDataHash" to hash.toDataItem(),
         )
         TextAcceptanceTransaction.verifyMdocResponse(transactionData, response())
         assertFailsWith<IllegalStateException> {
@@ -262,7 +263,7 @@ class TextAcceptanceTransactionTest {
             type = TextAcceptanceTransaction,
             payload = payload,
             protocol = TransactionProtocol.ISO_18013_5,
-            rawBytes = ByteString(Cbor.encode(TextAcceptanceTransaction.serializeIso18013Request(payload)))
+            rawBytes = Cbor.encode(TextAcceptanceTransaction.serializeIso18013Request(payload))
         )
 
     private fun openId4VpTransactionData(): TransactionData<TextAcceptanceTransaction.Payload> {
@@ -476,7 +477,7 @@ class TextAcceptanceTransactionTest {
             type = TextAcceptanceTransaction,
             payload = malformed,
             protocol = TransactionProtocol.ISO_18013_5,
-            rawBytes = ByteString(Cbor.encode(TextAcceptanceTransaction.serializeIso18013Request(payload)))
+            rawBytes = Cbor.encode(TextAcceptanceTransaction.serializeIso18013Request(payload))
         )
         val credential = testCredential()
         val acceptedInput = TextAcceptanceTransaction.UserInput(accepted = true)

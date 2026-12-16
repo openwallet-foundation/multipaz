@@ -9,11 +9,11 @@ import org.multipaz.asn1.ASN1Sequence
 import org.multipaz.util.toHex
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import org.multipaz.testUtilSetupCryptoProvider
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -61,12 +61,12 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
         assertEquals(cert.subject.name, javaCert.subjectX500Principal.name)
         assertEquals(cert.issuer.name, javaCert.issuerX500Principal.name)
         assertEquals(cert.version, javaCert.version - 1)
-        assertEquals(cert.serialNumber, ASN1Integer(javaCert.serialNumber.toByteArray()))
+        assertEquals(cert.serialNumber, ASN1Integer(ByteString(javaCert.serialNumber.toByteArray())))
         assertEquals(cert.validityNotBefore, javaCert.notBefore.toInstant().toKotlinInstant())
         assertEquals(cert.validityNotAfter, javaCert.notAfter.toInstant().toKotlinInstant())
 
-        assertContentEquals(cert.tbsCertificate, javaCert.tbsCertificate)
-        assertContentEquals(cert.signature, javaCert.signature)
+        assertEquals(cert.tbsCertificate, ByteString(javaCert.tbsCertificate))
+        assertEquals(cert.signature, ByteString(javaCert.signature))
         assertEquals(cert.signatureAlgorithm, Algorithm.ES256)
 
         assertEquals(cert.criticalExtensionOIDs, javaCert.criticalExtensionOIDs)
@@ -76,8 +76,8 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
             // Note: Java API always return the value wrapped in an OCTET STRING. So we need to unwrap it.
             val ourValue = cert.getExtensionValue(oid)
             val javaValue = javaCert.getExtensionValue(oid)
-            val javaValueUnwrapped = (ASN1.decode(javaValue) as ASN1OctetString).value
-            assertContentEquals(ourValue, javaValueUnwrapped)
+            val javaValueUnwrapped = (ASN1.decode(ByteString(javaValue)) as ASN1OctetString).value
+            assertEquals(ourValue, javaValueUnwrapped)
         }
         // Check non-existent extensions (1.2.3.4.5 as an example) return null
         assertNull(cert.getExtensionValue("1.2.3.4.5"))
@@ -146,7 +146,7 @@ A01EUDAKBggqhkjOPQQDAgNIADBFAiEAnX3+E4E5dQ+5G1rmStJTW79ZAiDTabyL
                 validUntil = until
             )
                 .includeSubjectKeyIdentifier()
-                .addExtension("2.5.29.19", false, caExtBytes.toByteString().toByteArray())
+                .addExtension("2.5.29.19", false, caExtBytes.toByteString())
                 .setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
                 .setBasicConstraints(true, 0)
                 .build()

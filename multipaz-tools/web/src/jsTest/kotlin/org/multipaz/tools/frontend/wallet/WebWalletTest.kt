@@ -296,7 +296,7 @@ class WebWalletTest {
             )
 
             val sessionTranscript = buildCborArray {
-                add(Tagged(Tagged.ENCODED_CBOR, Bstr(byteArrayOf(0x01, 0x02))))
+                add(Tagged(Tagged.ENCODED_CBOR, Bstr(ByteString(0x01, 0x02))))
                 add(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(eReaderKey.publicKey.toCoseKey().toDataItem()))))
                 add(Simple.NULL)
             }
@@ -917,7 +917,7 @@ class WebWalletTest {
             assertEquals("1.1", session.deviceEngagement.version)
             assertTrue(session.qrUri.startsWith(DeviceEngagement.QR_URI_PREFIX))
 
-            val payload = session.qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url()
+            val payload = ByteString(session.qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url())
             val decoded = DeviceEngagement.fromDataItem(
                 dataItem = Cbor.decode(payload),
                 engagementType = MdocEngagementType.DEVICE_QR,
@@ -989,7 +989,7 @@ class WebWalletTest {
                 "Expected rendered DeviceEngagement QR URI in <pre>, got: $renderedText",
             )
             val renderedDe = DeviceEngagement.fromDataItem(
-                dataItem = Cbor.decode(qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url()),
+                dataItem = Cbor.decode(ByteString(qrUri.removePrefix(DeviceEngagement.QR_URI_PREFIX).fromBase64Url())),
                 engagementType = MdocEngagementType.DEVICE_QR,
             )
             assertEquals("1.1", renderedDe.version)
@@ -1091,7 +1091,7 @@ class WebWalletTest {
                 iacaTrust.verify(mdocCred.issuerCertChain.certificates, atTime = now).isTrusted,
                 "Expected PQ/T DS cert to chain to PQ/T local IACA",
             )
-            val issuerProvided = Cbor.decode(mdocCred.issuerProvidedData.toByteArray()).asMap
+            val issuerProvided = Cbor.decode(mdocCred.issuerProvidedData).asMap
             val issuerAuthCose = issuerProvided[Tstr("issuerAuth")]?.asCoseSign1
             assertNotNull(issuerAuthCose)
             assertEquals(

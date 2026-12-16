@@ -17,7 +17,6 @@ import org.multipaz.documenttype.knowntypes.DrivingLicense
 import org.multipaz.documenttype.knowntypes.PhotoID
 import org.multipaz.mdoc.TestVectors
 import org.multipaz.mdoc.issuersigned.buildIssuerNamespaces
-import org.multipaz.util.fromHex
 import org.multipaz.util.fromHexByteString
 import org.multipaz.utopia.knowntypes.UtopiaMovieTicket
 import kotlin.random.Random
@@ -32,11 +31,11 @@ class MobileSecurityObjectTest {
 
     @Test
     fun testVector2021() {
-        val deviceResponse = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE .fromHex())
+        val deviceResponse = Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString())
         val documentDataItem = deviceResponse["documents"][0]
         val issuerSigned = documentDataItem["issuerSigned"]
         val issuerAuthDataItem = issuerSigned["issuerAuth"]
-        val mobileSecurityObjectBytes = Cbor.decode(issuerAuthDataItem.asCoseSign1.payload!!.toByteArray())
+        val mobileSecurityObjectBytes = Cbor.decode(issuerAuthDataItem.asCoseSign1.payload!!)
         val mso = MobileSecurityObject.fromDataItem(mobileSecurityObjectBytes.asTaggedEncodedCbor)
         assertEquals("1.0", mso.version)
         assertEquals(DrivingLicense.MDL_DOCTYPE, mso.docType)
@@ -228,7 +227,7 @@ class MobileSecurityObjectTest {
             put("docType", DrivingLicense.MDL_DOCTYPE)
             putCborMap("valueDigests") {
                 putCborMap(DrivingLicense.MDL_NAMESPACE) {
-                    put(0L, "00".repeat(32).fromHex())
+                    put(0L, "00".repeat(32).fromHexByteString())
                 }
             }
             putCborMap("validityInfo") {

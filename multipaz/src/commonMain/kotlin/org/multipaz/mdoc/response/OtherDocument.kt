@@ -22,6 +22,7 @@ import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.sdjwt.VerifiedDelegatedSdJwt
 import org.multipaz.sdjwt.validateSdJwtVcHeaderAndCertChain
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.zlibInflate
 import org.multipaz.verification.DelegationPolicy
 import kotlin.coroutines.cancellation.CancellationException
@@ -176,7 +177,7 @@ data class OtherDocument(
 
     internal fun toDataItem() = buildCborMap {
         put("docFormat", docFormat)
-        put("data", data.toByteArray())
+        put("data", data)
         if (docRequestIds != null) {
             putCborArray("docRequestIds") {
                 docRequestIds.forEach { add(it) }
@@ -239,8 +240,9 @@ data class OtherDocument(
             )
             // Per ISO/IEC 18013-5 Second Edition Annex H.2, both `nonce` and `aud` in the
             // Key Binding JWT are `base64url(SHA-256(SessionTranscriptBytes))`.
-            val expectedSessionTranscriptHash =
-                Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
+            val expectedSessionTranscriptHash = Cbor.encode(sessionTranscriptBytes).withUnsafeByteArray {
+                Crypto.digest(Algorithm.SHA256, it).toBase64Url()
+            }
             expectedAudience = expectedSessionTranscriptHash
 
             val issuerKey = issuerLeafCert.publicKey
@@ -321,7 +323,7 @@ data class OtherDocument(
 
         internal fun fromDataItem(dataItem: DataItem): OtherDocument {
             val docFormat = dataItem["docFormat"].asTstr
-            val data = ByteString(dataItem["data"].asBstr)
+            val data = dataItem["data"].asBstr
             val docRequestIds = dataItem.getOrNull("docRequestIds")?.asDocRequestIds()
             return OtherDocument(
                 docFormat = docFormat,

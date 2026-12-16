@@ -38,6 +38,8 @@ import org.multipaz.mdoc.zkp.ZkDocument
 import org.multipaz.presentment.TransactionData
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.sdjwt.SdJwt
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.verification.DelegationPolicy
 import kotlin.time.Clock
@@ -69,8 +71,8 @@ data class EncryptedDocuments internal constructor(
     internal var requireInnerDocRequestIds: Boolean = false
 
     internal fun toDataItem() = buildCborMap {
-        put("enc", enc.toByteArray())
-        put("cipherText", ciphertext.toByteArray())
+        put("enc", enc)
+        put("cipherText", ciphertext)
         putCborArray("docRequestIds") {
             docRequestIds.forEach { add(it) }
         }
@@ -142,18 +144,24 @@ data class EncryptedDocuments internal constructor(
             )
         )
         val cipherSuite = hpkeCipherSuiteForCurve(encryptionParameters.recipientPublicKey.curve)
-        val plaintext = Hpke.getDecrypter(
-            cipherSuite = cipherSuite,
-            receiverPrivateKey = recipientPrivateKey,
-            encapsulatedKey = enc.toByteArray(),
-            info = encSessionTranscriptBytes
-        ).use { decrypter ->
-            decrypter.decrypt(
-                ciphertext = ciphertext.toByteArray(),
-                aad = byteArrayOf()
-            )
+        val plaintext = encSessionTranscriptBytes.withUnsafeByteArray { infoArr ->
+            enc.withUnsafeByteArray { encArr ->
+                Hpke.getDecrypter(
+                    cipherSuite = cipherSuite,
+                    receiverPrivateKey = recipientPrivateKey,
+                    encapsulatedKey = encArr,
+                    info = infoArr
+                )
+            }
+        }.use { decrypter ->
+            ciphertext.withUnsafeByteArray { ctArr ->
+                decrypter.decrypt(
+                    ciphertext = ctArr,
+                    aad = byteArrayOf()
+                )
+            }
         }
-        val encDocsPt = EncryptedDocumentsPlaintext.fromDataItem(Cbor.decode(plaintext))
+        val encDocsPt = EncryptedDocumentsPlaintext.fromDataItem(Cbor.decode(plaintext.wrapAsByteStringUnsafe()))
 
         if (requireDocRequestIds) {
             encDocsPt.documents.forEachIndexed { index, doc ->
@@ -622,15 +630,20 @@ data class EncryptedDocuments internal constructor(
             )
 
             val cipherSuite = hpkeCipherSuiteForCurve(encryptionParameters.recipientPublicKey.curve)
-            val (encapsulatedKey, ciphertext) = Hpke.getEncrypter(
-                cipherSuite = cipherSuite,
-                receiverPublicKey = encryptionParameters.recipientPublicKey,
-                info = encSessionTranscriptBytes,
-            ).use { encrypter ->
-                encrypter.encapsulatedKey to encrypter.encrypt(
-                    plaintext = Cbor.encode(encryptedDocumentsPlaintext.toDataItem()),
-                    aad = byteArrayOf()
+            val (encapsulatedKey, ciphertext) = encSessionTranscriptBytes.withUnsafeByteArray { infoArr ->
+                Hpke.getEncrypter(
+                    cipherSuite = cipherSuite,
+                    receiverPublicKey = encryptionParameters.recipientPublicKey,
+                    info = infoArr,
                 )
+            }.use { encrypter ->
+                val encodedPt = Cbor.encode(encryptedDocumentsPlaintext.toDataItem())
+                encrypter.encapsulatedKey to encodedPt.withUnsafeByteArray { ptArr ->
+                    encrypter.encrypt(
+                        plaintext = ptArr,
+                        aad = byteArrayOf()
+                    )
+                }
             }
             return EncryptedDocuments(
                 enc = encapsulatedKey,
@@ -685,10 +698,12 @@ data class EncryptedDocuments internal constructor(
                     taggedItem = Bstr(Cbor.encode(originalSessionTranscript))
                 )
             )
-            val originalSessionTranscriptHash = Crypto.digest(
-                algorithm = Algorithm.SHA256,
-                message = originalSessionTranscriptBytes
-            )
+            val originalSessionTranscriptHash = originalSessionTranscriptBytes.withUnsafeByteArray {
+                Crypto.digest(
+                    algorithm = Algorithm.SHA256,
+                    message = it
+                )
+            }
             val encryptionParametersBytes = Tagged(
                 tagNumber = Tagged.ENCODED_CBOR,
                 taggedItem = Bstr(Cbor.encode(encryptionParameters.dataItem))
@@ -699,7 +714,7 @@ data class EncryptedDocuments internal constructor(
                 add(
                     buildCborArray {
                         add("encryptedDocuments")
-                        add(originalSessionTranscriptHash)
+                        add(originalSessionTranscriptHash.wrapAsByteStringUnsafe())
                         add(encryptionParametersBytes)
                     }
                 )
@@ -714,8 +729,8 @@ data class EncryptedDocuments internal constructor(
             val docRequestIdsItem = dataItem.getOrNull("docRequestIds")
                 ?: throw IllegalArgumentException("Missing 'docRequestIds' in EncryptedDocuments")
             return EncryptedDocuments(
-                enc = ByteString(encItem.asBstr),
-                ciphertext = ByteString(cipherTextItem.asBstr),
+                enc = encItem.asBstr,
+                ciphertext = cipherTextItem.asBstr,
                 docRequestIds = docRequestIdsItem.asDocRequestIds()
             )
         }
@@ -733,7 +748,7 @@ internal fun matchesMdocIssuerIdentifiers(
     if (reqIssuerIds.isNullOrEmpty()) return true
     val requiredAkis = reqIssuerIds.toSet()
     return document.issuerCertChain.certificates.any { cert ->
-        cert.authorityKeyIdentifier?.let { requiredAkis.contains(ByteString(it)) } ?: false
+        cert.authorityKeyIdentifier?.let { requiredAkis.contains(it) } ?: false
     }
 }
 
@@ -771,7 +786,7 @@ internal fun matchesZkIssuerIdentifiers(
     if (reqIssuerIds.isNullOrEmpty()) return true
     val requiredAkis = reqIssuerIds.toSet()
     return zkDocument.documentData.msoX5chain?.certificates?.any { cert ->
-        cert.authorityKeyIdentifier?.let { requiredAkis.contains(ByteString(it)) } ?: false
+        cert.authorityKeyIdentifier?.let { requiredAkis.contains(it) } ?: false
     } == true
 }
 
@@ -820,7 +835,7 @@ internal fun matchesSdJwtIssuerIdentifiers(
     if (reqIssuerIds.isNullOrEmpty()) return true
     val requiredAkis = reqIssuerIds.toSet()
     return sdJwt.x5c?.certificates?.any { cert ->
-        cert.authorityKeyIdentifier?.let { requiredAkis.contains(ByteString(it)) } ?: false
+        cert.authorityKeyIdentifier?.let { requiredAkis.contains(it) } ?: false
     } == true
 }
 

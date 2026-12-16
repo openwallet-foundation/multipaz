@@ -1025,12 +1025,12 @@ class DocumentStoreTest {
             put("provisioned", true)
             put("displayName", "foo")
             put("typeDisplayName", "foobar")
-            put("cardArt", testCardArt.toByteArray())
-            put("issuerLogo", testIssuerLogo.toByteArray())
-            put("authorizationData", testAuthorizationData.toByteArray())
-            put("other", testOther.toByteArray())
+            put("cardArt", testCardArt)
+            put("issuerLogo", testIssuerLogo)
+            put("authorizationData", testAuthorizationData)
+            put("other", testOther)
         }
-        documentTable.insert("foo", ByteString(Cbor.encode(metadata)))
+        documentTable.insert("foo", Cbor.encode(metadata))
         val newStorage = EphemeralStorage.deserialize(storage.serialize())
         // Document schema will be upgraded here.
         val documentStore = buildDocumentStore(
@@ -1059,7 +1059,7 @@ class DocumentStoreTest {
             put("provisioningId", "foo")
             put("accountId", "bar")
         }
-        documentTable.insert("foo", ByteString(Cbor.encode(metadata)))
+        documentTable.insert("foo", Cbor.encode(metadata))
         val newStorage = EphemeralStorage.deserialize(storage.serialize())
         // Document schema will be upgraded here.
         val documentStore = buildDocumentStore(
@@ -1075,7 +1075,7 @@ class DocumentStoreTest {
         assertNull(document.cardArt)
         assertNull(document.issuerLogo)
         assertNull(document.authorizationData)
-        val migratedMetadata = Cbor.decode(document.metadata!!.serialize().toByteArray())
+        val migratedMetadata = Cbor.decode(document.metadata!!.serialize())
         assertEquals("foo", migratedMetadata["provisioningId"].asTstr)
         assertEquals("bar", migratedMetadata["accountId"].asTstr)
     }
@@ -1112,12 +1112,12 @@ class DocumentStoreTest {
         // (DocumentMetadata).
         val customData = "foobar".encodeToByteString()
         Document.customSchema0_97_0_MigrationFn = { _, data ->
-            ByteString(Cbor.encode(buildCborMap {
+            Cbor.encode(buildCborMap {
                 put("provisioned", true)
                 put("created", Clock.System.now().toDataItemDateTimeString())
                 put("displayName", "Custom")
-                put("metadata", data.toByteArray())
-            }))
+                put("metadata", data)
+            })
         }
         val documentTable = storage.getTable(documentTable)
         documentTable.insert("foo", customData)
@@ -1599,7 +1599,7 @@ class DocumentStoreTest {
         // Rewrite stored credentialType from "KeyBoundMdocCredential" to legacy "MdocCredential"
         val credTable = storage.getTable(Credential.credentialTableSpec)
         val storedBytes = credTable.get(partitionId = doc.identifier, key = keyBoundCred.identifier)!!
-        val decodedMap = Cbor.decode(storedBytes.toByteArray()).asMap
+        val decodedMap = Cbor.decode(storedBytes).asMap
         val legacyEncoded = Cbor.encode(
             buildCborMap {
                 for ((k, v) in decodedMap) {
@@ -1614,7 +1614,7 @@ class DocumentStoreTest {
         credTable.update(
             partitionId = doc.identifier,
             key = keyBoundCred.identifier,
-            data = ByteString(legacyEncoded)
+            data = legacyEncoded
         )
 
         val reopenedStore = buildDocumentStore(storage, secureAreaRepository) {}
@@ -1629,15 +1629,15 @@ class DocumentStoreTest {
         val validUntil: Instant,
         val identifier: Int = 0
     ) {
-        fun serialize(): ByteString = ByteString(Cbor.encode(buildCborMap {
+        fun serialize(): ByteString = Cbor.encode(buildCborMap {
             put("from", validFrom.toDataItemDateTimeString())
             put("until", validUntil.toDataItemDateTimeString())
             put("id", identifier)
-        }))
+        })
 
         companion object {
             fun parse(data: ByteString): TestIssuerData {
-                val map = Cbor.decode(data.toByteArray())
+                val map = Cbor.decode(data)
                 return TestIssuerData(
                     validFrom = map["from"].asDateTimeString,
                     validUntil = map["until"].asDateTimeString,

@@ -21,6 +21,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
@@ -54,6 +55,7 @@ import org.multipaz.mpzpass.MpzPassIsoMdoc
 import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64
 import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toBase64
 import org.multipaz.util.toHex
 import org.multipaz.util.truncateToWholeSeconds
@@ -140,11 +142,11 @@ private fun buildCborDataItemFromElement(elem: EditableDataElement): DataItem {
             ld.toDataItemFullDate()
         }
         "cbor_hex" -> {
-            val bytes = cleanVal.replace(" ", "").fromHex()
+            val bytes = cleanVal.replace(" ", "").fromHexByteString()
             Cbor.decode(bytes)
         }
         "raw_file" -> {
-            val bytes = elem.fileBytes?.toByteArray() ?: byteArrayOf()
+            val bytes = elem.fileBytes ?: ByteString()
             Bstr(bytes)
         }
         else -> Tstr(cleanVal)
@@ -294,7 +296,7 @@ internal suspend fun createMpzPassBytes(config: MpzPassCreationConfig): ByteArra
                 )
                 Cose.coseSign1Sign(
                     signingKey = dsCertifiedKey,
-                    message = taggedEncodedMso,
+                    message = taggedEncodedMso.toByteArray(),
                     includeMessageInPayload = true,
                     protectedHeaders = protectedHeaders,
                     unprotectedHeaders = unprotectedHeaders
@@ -399,7 +401,7 @@ internal suspend fun createMpzPassBytes(config: MpzPassCreationConfig): ByteArra
             signingKey = passSigningKey,
             issuerCertificateChain = passIssuerCertChain
         )
-        return Cbor.encode(passDataItem)
+        return Cbor.encode(passDataItem).toByteArray()
     } finally {
         dsCertifiedKey?.close()
         passSigningKey?.close()
@@ -491,7 +493,7 @@ val MpzPassCreatorComponent = FC {
             dataItem is Bstr -> {
                 val b = dataItem.value
                 val ext = if (elemId == "portrait") "jpg" else "bin"
-                Tuple4("raw_file", "", ByteString(b), "$elemId.$ext")
+                Tuple4("raw_file", "", b, "$elemId.$ext")
             }
             dataItem is Tagged && dataItem.tagNumber == Tagged.FULL_DATE_STRING -> {
                 Tuple4("full_date", dataItem.taggedItem.asTstr, null, "")
@@ -618,13 +620,13 @@ val MpzPassCreatorComponent = FC {
             }
             "cbor_hex" -> {
                 try {
-                    Cbor.decode(cleanVal.fromHex())
+                    Cbor.decode(cleanVal.fromHexByteString())
                 } catch (e: Throwable) {
                     Tstr(cleanVal)
                 }
             }
             "raw_file" -> {
-                val bytes = elem.fileBytes?.toByteArray() ?: try { cleanVal.fromHex() } catch (e: Throwable) { cleanVal.encodeToByteArray() }
+                val bytes = elem.fileBytes ?: try { cleanVal.fromHexByteString() } catch (e: Throwable) { cleanVal.encodeToByteString() }
                 Bstr(bytes)
             }
             else -> Tstr(cleanVal)

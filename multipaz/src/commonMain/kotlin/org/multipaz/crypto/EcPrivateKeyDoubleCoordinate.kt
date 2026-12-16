@@ -38,9 +38,9 @@ class EcPrivateKeyDoubleCoordinate(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_EC2.toDataItem()),
                 Pair(Cose.COSE_KEY_PARAM_CRV.toCoseLabel, curve.coseCurveIdentifier.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_D.toCoseLabel, d.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toByteArray().toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_Y.toCoseLabel, y.toByteArray().toDataItem())
+                Pair(Cose.COSE_KEY_PARAM_D.toCoseLabel, ByteString(d).toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_X.toCoseLabel, x.toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_Y.toCoseLabel, y.toDataItem())
             ) + additionalLabels
         )
     }

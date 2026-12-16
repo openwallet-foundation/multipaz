@@ -50,7 +50,7 @@ class MdocConnectionMethodTest {
     1: 32768
   }
 ]""",
-            Cbor.toDiagnostics(cm.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(ByteString(cm.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
         )
         val ndefRecord = cm.toNdefRecord(listOf(), MdocRole.MDOC, false)!!.first
         val decodedNfc = MdocConnectionMethodNfc.fromNdefRecord(ndefRecord, MdocRole.MDOC)!!
@@ -96,7 +96,7 @@ class MdocConnectionMethodTest {
                   }
                 ]
             """.trimIndent(),
-            Cbor.toDiagnostics(cm.toDeviceEngagement(), setOf(DiagnosticOption.PRETTY_PRINT))
+            Cbor.toDiagnostics(ByteString(cm.toDeviceEngagement()), setOf(DiagnosticOption.PRETTY_PRINT))
         )
     }
 

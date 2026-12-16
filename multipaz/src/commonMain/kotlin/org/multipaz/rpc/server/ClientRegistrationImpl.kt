@@ -52,7 +52,7 @@ class ClientRegistrationImpl(
         } catch (err: DeviceAttestationException) {
             throw RpcAuthException("device attestation: ${err.message}", RpcAuthError.FAILED)
         }
-        val clientData = ByteString(deviceAttestation.toCbor())
+        val clientData = deviceAttestation.toCbor()
         return clientTable.insert(key = null, data = clientData)
     }
 

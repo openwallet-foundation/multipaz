@@ -538,12 +538,12 @@ class Pkcs12Tests {
     }
 
     private fun buildUnencryptedPkcs12(
-        privateKeyInfoDer: ByteArray,
+        privateKeyInfoDer: ByteString,
         certs: List<X509Cert>,
-        keyLocalId: ByteArray? = null,
-        certLocalIds: List<ByteArray?> = List(certs.size) { null },
+        keyLocalId: ByteString? = null,
+        certLocalIds: List<ByteString?> = List(certs.size) { null },
     ): ByteString {
-        fun localIdAttr(id: ByteArray): ASN1Sequence = ASN1Sequence(listOf(
+        fun localIdAttr(id: ByteString): ASN1Sequence = ASN1Sequence(listOf(
             ASN1ObjectIdentifier(OID.PKCS12_LOCAL_KEY_ID.oid),
             ASN1Set(listOf(ASN1OctetString(id)))
         ))
@@ -573,7 +573,7 @@ class Pkcs12Tests {
                     ASN1TagClass.CONTEXT_SPECIFIC,
                     ASN1Encoding.CONSTRUCTED,
                     0,
-                    ASN1.encode(ASN1OctetString(cert.encoded.toByteArray()))
+                    ASN1.encode(ASN1OctetString(cert.encoded))
                 )
             ))
             val bagElements = mutableListOf(
@@ -606,7 +606,7 @@ class Pkcs12Tests {
                 ASN1.encode(ASN1OctetString(ASN1.encode(authSafe)))
             )
         ))
-        return ByteString(ASN1.encode(ASN1Sequence(listOf(ASN1Integer(3L), authSafeContentInfo))))
+        return ASN1.encode(ASN1Sequence(listOf(ASN1Integer(3L), authSafeContentInfo)))
     }
 
     @Test
@@ -663,10 +663,10 @@ class Pkcs12Tests {
             ASN1Sequence(listOf(
                 ASN1Integer(0L),
                 ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.X25519.oid))),
-                ASN1OctetString(ASN1.encode(ASN1OctetString(x2.d))),
+                ASN1OctetString(ASN1.encode(ASN1OctetString(ByteString(x2.d)))),
             ))
         )
-        val localId = byteArrayOf(1, 2, 3, 4)
+        val localId = ByteString(1, 2, 3, 4)
         assertFailsWith<IllegalArgumentException> {
             Pkcs12.fromDer(buildUnencryptedPkcs12(x2Pkcs8, listOf(leafCert), keyLocalId = localId, certLocalIds = listOf(localId)), null)
         }
@@ -726,8 +726,8 @@ class Pkcs12Tests {
             Pkcs12.fromDer(der, "wrong_mlkem_pass")
         }
 
-        val kem2Pkcs8 = kem2.toPkcs8()
-        val localId = byteArrayOf(5, 6, 7, 8)
+        val kem2Pkcs8 = ByteString(kem2.toPkcs8())
+        val localId = ByteString(5, 6, 7, 8)
         assertFailsWith<IllegalArgumentException> {
             Pkcs12.fromDer(buildUnencryptedPkcs12(kem2Pkcs8, listOf(leafCert), keyLocalId = localId, certLocalIds = listOf(localId)), null)
         }
@@ -751,9 +751,9 @@ class Pkcs12Tests {
             validUntil = now + 1.days
         ) {}
 
-        val pki1 = ASN1.decode(rsa1.toPrivateKeyInfo()) as ASN1Sequence
+        val pki1 = ASN1.decode(ByteString(rsa1.toPrivateKeyInfo())) as ASN1Sequence
         val rsaSeq1 = ASN1.decode((pki1.elements[2] as ASN1OctetString).value) as ASN1Sequence
-        val pki2 = ASN1.decode(rsa2.toPrivateKeyInfo()) as ASN1Sequence
+        val pki2 = ASN1.decode(ByteString(rsa2.toPrivateKeyInfo())) as ASN1Sequence
         val rsaSeq2 = ASN1.decode((pki2.elements[2] as ASN1OctetString).value) as ASN1Sequence
 
         // Forge an RSAPrivateKey keeping rsa1's (n, e) so publicKey matches cert1, but swapping rsa2's (d, p, q, ...).
@@ -765,7 +765,7 @@ class Pkcs12Tests {
             ASN1Sequence(listOf(pki1.elements[0], pki1.elements[1], ASN1OctetString(ASN1.encode(forgedRsaSeq))))
         )
 
-        val localId = byteArrayOf(9, 10, 11, 12)
+        val localId = ByteString(9, 10, 11, 12)
         assertFailsWith<IllegalArgumentException> {
             Pkcs12.fromDer(buildUnencryptedPkcs12(forgedPki, listOf(cert1), keyLocalId = localId, certLocalIds = listOf(localId)), null)
         }
@@ -801,14 +801,14 @@ class Pkcs12Tests {
                     ASN1.encode(
                         ASN1Sequence(listOf(
                             ASN1Integer(1L),
-                            ASN1OctetString(ec2.d),
+                            ASN1OctetString(ByteString(ec2.d)),
                         ))
                     )
                 ),
             ))
         )
 
-        val localId = byteArrayOf(13, 14, 15, 16)
+        val localId = ByteString(13, 14, 15, 16)
         assertFailsWith<IllegalArgumentException> {
             Pkcs12.fromDer(buildUnencryptedPkcs12(ec2WithoutPubPkcs8, listOf(cert1), keyLocalId = localId, certLocalIds = listOf(localId)), null)
         }
@@ -852,13 +852,13 @@ class Pkcs12Tests {
                     ASN1.encode(
                         ASN1Sequence(listOf(
                             ASN1Integer(1L),
-                            ASN1OctetString(key2.d),
+                            ASN1OctetString(ByteString(key2.d)),
                         ))
                     )
                 ),
             ))
         )
-        val localId = byteArrayOf(21, 22, 23, 24)
+        val localId = ByteString(21, 22, 23, 24)
         // localKeyId points to cert1 even though key2 belongs to cert2.
         assertFailsWith<IllegalArgumentException> {
             Pkcs12.fromDer(
@@ -866,7 +866,7 @@ class Pkcs12Tests {
                     key2Der,
                     listOf(cert1, cert2),
                     keyLocalId = localId,
-                    certLocalIds = listOf(localId, byteArrayOf(99)),
+                    certLocalIds = listOf(localId, ByteString(99)),
                 ),
                 null,
             )

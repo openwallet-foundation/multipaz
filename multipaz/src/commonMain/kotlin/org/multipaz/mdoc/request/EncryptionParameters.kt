@@ -48,7 +48,7 @@ data class EncryptionParameters(
             }
             chains.forEachIndexed { chainIdx, chainItem ->
                 val certs = chainItem.asArray.map {
-                    X509Cert(ByteString(it.asBstr))
+                    X509Cert(it.asBstr)
                 }
                 require(certs.isNotEmpty()) {
                     "EncryptionParameters recipientCertificates[$chainIdx] chain must not be empty"
@@ -102,7 +102,7 @@ data class EncryptionParameters(
         get() = dataItem.getOrNull("recipientCertificates")?.asArray?.map { chainItem ->
             X509CertChain(
                 chainItem.asArray.map { certItem ->
-                    X509Cert(ByteString(certItem.asBstr))
+                    X509Cert(certItem.asBstr)
                 }
             )
         } ?: emptyList()
@@ -111,7 +111,7 @@ data class EncryptionParameters(
      * Optional nonce to use.
      */
     val nonce: ByteString?
-        get() = dataItem.getOrNull("nonce")?.asBstr?.let { ByteString(it) }
+        get() = dataItem.getOrNull("nonce")?.asBstr
 
     /**
      * Optional index of another `DocRequest` in `DeviceRequest.docRequests` whose returned documents
@@ -175,7 +175,7 @@ data class EncryptionParameters(
         ) = EncryptionParameters(buildCborMap {
             put("recipientPublicKey", recipientPublicKey.toCoseKey().toDataItem())
             nonce?.let {
-                put("nonce", it.toByteArray())
+                put("nonce", it)
             }
             if (recipientCertificates.isNotEmpty()) {
                 putCborArray("recipientCertificates") {

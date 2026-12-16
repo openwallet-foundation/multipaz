@@ -143,7 +143,7 @@ class CloudSecureAreaProtocolTest {
         val passphrase: String
     ) {
         private lateinit var authDispatcher: RpcDispatcher
-        private lateinit var registeredStubCbor: ByteArray
+        private lateinit var registeredStubCbor: ByteString
         private val rpcSession = RpcAuthClientSession()
 
         suspend fun register() {
@@ -230,10 +230,10 @@ class CloudSecureAreaProtocolTest {
             )
             val dataToSignLocally = Cbor.encode(
                 buildCborArray {
-                    add(cloudNonce.toByteArray())
+                    add(cloudNonce)
                 }
             )
-            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally) as EcSignature
+            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally.toByteArray()) as EcSignature
             stub.sign1(sig, passphrase)
         }
 
@@ -248,10 +248,10 @@ class CloudSecureAreaProtocolTest {
             )
             val dataToSignLocally = Cbor.encode(
                 buildCborArray {
-                    add(cloudNonce.toByteArray())
+                    add(cloudNonce)
                 }
             )
-            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally) as EcSignature
+            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally.toByteArray()) as EcSignature
             stub.kemDecapsulate1(sig, passphrase)
         }
 
@@ -266,10 +266,10 @@ class CloudSecureAreaProtocolTest {
             )
             val dataToSignLocally = Cbor.encode(
                 buildCborArray {
-                    add(cloudNonce.toByteArray())
+                    add(cloudNonce)
                 }
             )
-            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally) as EcSignature
+            val sig = Crypto.sign(key.localKey, Algorithm.ES256, dataToSignLocally.toByteArray()) as EcSignature
             stub.keyAgreement1(sig, passphrase)
         }
 
@@ -500,11 +500,11 @@ class CloudSecureAreaProtocolTest {
         val clientTable = storage.getTable(RpcAuthInspectorAssertion.rpcClientTableSpec)
         clientTable.insert(
             key = "android-client",
-            data = ByteString(DeviceAttestationAndroid(X509CertChain(listOf(dummyCert))).toCbor())
+            data = DeviceAttestationAndroid(X509CertChain(listOf(dummyCert))).toCbor()
         )
         clientTable.insert(
             key = "software-client",
-            data = ByteString(DeviceAttestationSoftware(key.publicKey).toCbor())
+            data = DeviceAttestationSoftware(key.publicKey).toCbor()
         )
 
         val config = CloudKeyConfiguration(

@@ -1,6 +1,5 @@
 package org.multipaz.openid.claim
 
-import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -214,12 +213,12 @@ class OpenID4VCIClaimDescriptionTest {
     @Test
     fun cborWithoutMandatoryDecodesAsNotMandatory() {
         // Descriptions stored before `mandatory` existed have no such key.
-        val encoded = ByteString(Cbor.encode(buildCborArray {
+        val encoded = Cbor.encode(buildCborArray {
             add(buildCborMap {
                 put("path", buildCborArray { add("family_name") })
                 put("display", buildCborArray {})
             })
-        }))
+        })
         assertEquals(
             listOf(OpenID4VCIClaimDescription(buildJsonArray { add("family_name") }, emptyList(), mandatory = false)),
             decodeOpenID4VCIClaimDescriptions(encoded)

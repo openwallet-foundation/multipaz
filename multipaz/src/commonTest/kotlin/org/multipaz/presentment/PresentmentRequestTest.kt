@@ -13,6 +13,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -118,7 +119,7 @@ class PresentmentRequestTest {
             sessionTranscript = buildCborArray {
                 add(Simple.NULL)
                 add(Simple.NULL)
-                add(byteArrayOf(1, 2, 3))
+                add(ByteString(1, 2, 3))
             }
         ) {
             addDocRequest(

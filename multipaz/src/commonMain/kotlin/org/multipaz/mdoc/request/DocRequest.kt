@@ -207,7 +207,7 @@ internal fun CoseSign1.isReaderAuthStructurallyEquivalent(other: CoseSign1): Boo
             if (leaf1.subject == leaf1.issuer || leaf2.subject == leaf2.issuer) return false
             if (leaf1.issuer != leaf2.issuer) return false
             if (leaf1.subject != leaf2.subject) return false
-            if (!leaf1.authorityKeyIdentifier.contentEquals(leaf2.authorityKeyIdentifier)) return false
+            if (leaf1.authorityKeyIdentifier != leaf2.authorityKeyIdentifier) return false
             leafRotated = true
         }
     }

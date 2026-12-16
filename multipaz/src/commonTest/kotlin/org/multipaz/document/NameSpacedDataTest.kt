@@ -66,7 +66,7 @@ class NameSpacedDataTest {
             )
         )
         checkNameSpaced(nameSpacedData)
-        val decoded = NameSpacedData.fromEncodedCbor(asCbor)
+        val decoded = NameSpacedData.fromEncodedCbor(asCbor.toByteArray())
         checkNameSpaced(decoded)
     }
 

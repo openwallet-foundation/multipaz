@@ -19,6 +19,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -53,7 +54,7 @@ data class MlKemPublicKey(
         CoseKey(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_AKP.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, encoded.toByteArray().toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, encoded.toDataItem()),
             ) + additionalLabels
         )
 
@@ -108,10 +109,10 @@ data class MlKemPublicKey(
             ASN1Sequence(
                 listOf(
                     ASN1Sequence(listOf(ASN1ObjectIdentifier(oid))),
-                    ASN1BitString(0, encoded.toByteArray())
+                    ASN1BitString(0, encoded)
                 )
             )
-        )
+        ).toByteArray()
     }
 
     @OptIn(ExperimentalEncodingApi::class)
@@ -128,7 +129,7 @@ data class MlKemPublicKey(
          * Decodes a [MlKemPublicKey] from SubjectPublicKeyInfo bytes.
          */
         fun fromSubjectPublicKeyInfo(spkiBytes: ByteArray): MlKemPublicKey {
-            val seq = ASN1.decode(spkiBytes) as ASN1Sequence
+            val seq = ASN1.decode(spkiBytes.wrapAsByteStringUnsafe()) as ASN1Sequence
             val algId = seq.elements[0] as ASN1Sequence
             val oid = (algId.elements[0] as ASN1ObjectIdentifier).oid
             val algorithm = when (oid) {
@@ -138,7 +139,7 @@ data class MlKemPublicKey(
                 else -> throw IllegalArgumentException("Unsupported ML-KEM OID: $oid")
             }
             val subjectPublicKey = (seq.elements[1] as ASN1BitString).value
-            return MlKemPublicKey(algorithm, ByteString(subjectPublicKey))
+            return MlKemPublicKey(algorithm, subjectPublicKey)
         }
 
         /**
@@ -175,7 +176,7 @@ data class MlKemPublicKey(
                     else -> throw IllegalArgumentException("Cannot determine ML-KEM algorithm from key size ${pubBytes.size}")
                 }
             }
-            return MlKemPublicKey(algorithm, ByteString(pubBytes))
+            return MlKemPublicKey(algorithm, pubBytes)
         }
 
         /**

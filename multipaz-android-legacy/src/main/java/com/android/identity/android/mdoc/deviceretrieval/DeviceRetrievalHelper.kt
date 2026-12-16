@@ -36,6 +36,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.role.MdocRole
 import java.util.concurrent.Executor
 
@@ -75,7 +76,7 @@ class DeviceRetrievalHelper internal constructor(
     private var sessionClosed = false
     private var reverseEngagementReaderEngagement: ByteArray? = null
     private var reverseEngagementOriginInfos: List<OriginInfo>? = null
-    private var reverseEngagementEncodedEReaderKey: ByteArray? = null
+    private var reverseEngagementEncodedEReaderKey: ByteString? = null
     private val listenerCoroutineScope = CoroutineScope(listenerExecutor.asCoroutineDispatcher())
     /**
      * The bytes of the device engagement being used.
@@ -211,15 +212,17 @@ class DeviceRetrievalHelper internal constructor(
 
                         // 18013-7 says to use ReaderEngagementBytes for Handover when ReaderEngagement
                         // is available and neither QR or NFC is used.
-                        _handover = Cbor.encode(Tagged(24, Bstr(reverseEngagementReaderEngagement!!)))
+                        _handover = Cbor.encode(
+                            Tagged(24, Bstr(ByteString(reverseEngagementReaderEngagement!!)))
+                        ).toByteArray()
 
                         // 18013-7 says to transmit DeviceEngagementBytes in MessageData
                         val builder = CborMap.builder()
                         builder.put(
                             "deviceEngagementBytes",
-                            Cbor.encode(Tagged(24, Bstr(_deviceEngagement!!)))
+                            Cbor.encode(Tagged(24, Bstr(ByteString(_deviceEngagement!!))))
                         )
-                        val messageData = Cbor.encode(builder.end().build())
+                        val messageData = Cbor.encode(builder.end().build()).toByteArray()
                         Logger.dCbor(TAG, "MessageData for reverse engagement to send", messageData)
                         currentTransport.sendMessage(messageData)
                     } catch (e: Exception) {
@@ -289,7 +292,7 @@ class DeviceRetrievalHelper internal constructor(
                 // Get EReaderKey
                 val parser = EngagementParser(readerEngagementBytes)
                 val readerEngagement = parser.parse()
-                val eSenderKeyItem = Cbor.decode(readerEngagement.eSenderKeyBytes)
+                val eSenderKeyItem = Cbor.decode(ByteString(readerEngagement.eSenderKeyBytes))
                 require(eSenderKeyItem is Tagged && eSenderKeyItem.tagNumber == Tagged.ENCODED_CBOR) {
                     "Expected CBOR tag ${Tagged.ENCODED_CBOR} on eSenderKeyBytes"
                 }
@@ -302,7 +305,7 @@ class DeviceRetrievalHelper internal constructor(
                             Cbor.encode(eDeviceKey.toCoseKey().toDataItem())
                         )
                     )
-                )
+                ).toByteArray()
                 val currentTransport = transport ?: return
                 currentTransport.setEDeviceKeyBytes(encodedEDeviceKeyBytes)
                 currentTransport.connect()
@@ -336,10 +339,10 @@ class DeviceRetrievalHelper internal constructor(
         }
 
         // Step A: decode SessionEstablishment/SessionData CBOR and eReaderKey.
-        val encodedEReaderKey: ByteArray
+        val encodedEReaderKey: ByteString
         val readerKey: EcPublicKey
         try {
-            val map = Cbor.decode(data)
+            val map = Cbor.decode(ByteString(data))
             require(map is CborMap) { "SessionEstablishment message must be a CBOR map" }
             if (reverseEngagementEncodedEReaderKey != null) {
                 encodedEReaderKey = reverseEngagementEncodedEReaderKey!!
@@ -378,12 +381,12 @@ class DeviceRetrievalHelper internal constructor(
             }
             newEncodedSessionTranscript = Cbor.encode(
                 CborArray.builder()
-                    .add(Tagged(24, Bstr(deviceEngagementBytes)))
+                    .add(Tagged(24, Bstr(ByteString(deviceEngagementBytes))))
                     .add(Tagged(24, Bstr(encodedEReaderKey)))
-                    .add(RawCbor(handoverBytes))
+                    .add(RawCbor(ByteString(handoverBytes)))
                     .end()
                     .build()
-            )
+            ).toByteArray()
             newSessionEncryption = SessionEncryption(
                 MdocRole.MDOC,
                 eDeviceKey,

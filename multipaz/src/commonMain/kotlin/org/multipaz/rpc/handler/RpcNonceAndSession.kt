@@ -16,6 +16,8 @@ import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -152,7 +154,9 @@ class RpcNonceAndSession(
                 expiration: Instant
             ) -> RpcNonceAndSession
         ): RpcNonceAndSession {
-            val payloadHash = ByteString(Crypto.digest(Algorithm.SHA256, payload.value))
+            val payloadHash = payload.value.withUnsafeByteArray {
+                Crypto.digest(Algorithm.SHA256, it)
+            }.wrapAsByteStringUnsafe()
             if (payloadHash != assertion.payloadHash) {
                 throw RpcAuthException(
                     message = "Payload is tempered with",

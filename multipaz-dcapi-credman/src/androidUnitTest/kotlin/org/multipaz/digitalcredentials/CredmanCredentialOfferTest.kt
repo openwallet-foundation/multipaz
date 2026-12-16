@@ -1,5 +1,6 @@
 package org.multipaz.digitalcredentials
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -76,19 +77,23 @@ class CredmanCredentialOfferTest {
     @Test
     fun creationOptions() {
         val options = Cbor.decode(
-            buildCredmanCreationOptions(
-                title = "Wallet",
-                subtitle = "Save to Wallet",
-                icon = byteArrayOf(1, 2, 3),
-                protocols = setOf("openid4vci-v1"),
+            ByteString(
+                buildCredmanCreationOptions(
+                    title = "Wallet",
+                    subtitle = "Save to Wallet",
+                    icon = byteArrayOf(1, 2, 3),
+                    protocols = setOf("openid4vci-v1"),
+                )
             )
         )
         assertEquals(Tstr("Wallet"), options["title"])
         assertEquals(Tstr("Save to Wallet"), options["subtitle"])
-        assertEquals(Bstr(byteArrayOf(1, 2, 3)), options["icon"])
+        assertEquals(Bstr(ByteString(1, 2, 3)), options["icon"])
         assertEquals(buildCborArray { add("openid4vci-v1") }, options["protocols"])
 
-        val minimal = Cbor.decode(buildCredmanCreationOptions("Wallet", null, null, emptySet()))
+        val minimal = Cbor.decode(
+            ByteString(buildCredmanCreationOptions("Wallet", null, null, emptySet()))
+        )
         assertEquals(Tstr("Wallet"), minimal["title"])
         assertNull(minimal.getOrNull("subtitle"))
         assertNull(minimal.getOrNull("icon"))

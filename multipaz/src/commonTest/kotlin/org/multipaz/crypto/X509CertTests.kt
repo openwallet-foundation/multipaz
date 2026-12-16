@@ -16,13 +16,13 @@ import org.multipaz.cbor.Simple
 import org.multipaz.cbor.buildCborArray
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toHex
 import kotlin.time.Clock
 import kotlin.time.Instant
 import org.multipaz.testUtilSetupCryptoProvider
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -301,7 +301,7 @@ class X509CertTests {
             X509KeyUsage.encodeSet(setOf(
                 X509KeyUsage.DECIPHER_ONLY
             )),
-            ASN1.decode("0303070080".fromHex())
+            ASN1.decode("0303070080".fromHexByteString())
         )
 
         // Check that we handle trailing zero bits correctly
@@ -315,7 +315,7 @@ class X509CertTests {
             X509KeyUsage.encodeSet(setOf(
                 X509KeyUsage.KEY_CERT_SIGN, X509KeyUsage.CRL_SIGN
             )),
-            ASN1.decode("03020106".fromHex())
+            ASN1.decode("03020106".fromHexByteString())
         )
     }
 
@@ -324,7 +324,7 @@ class X509CertTests {
         val key = Crypto.createEcPrivateKey(EcCurve.P256)
         val now = Clock.System.now()
 
-        val extData = byteArrayOf(1, 2, 3)
+        val extData = ByteString(1, 2, 3)
 
         val cert = buildX509Cert(
             publicKey = key.publicKey,
@@ -336,19 +336,19 @@ class X509CertTests {
             validUntil = now + 1.days,
         ) {
             addExtension("1.2.3", false, extData)
-            addExtension(X509Extension("1.2.4", true, ByteString(extData)))
+            addExtension(X509Extension("1.2.4", true, extData))
         }
         assertEquals(2, cert.extensions.size)
 
         assertEquals("1.2.3", cert.extensions[0].oid)
         assertEquals(false, cert.extensions[0].isCritical)
-        assertEquals(ByteString(extData), cert.extensions[0].data)
-        assertContentEquals(extData, cert.getExtensionValue("1.2.3"))
+        assertEquals(extData, cert.extensions[0].data)
+        assertEquals(extData, cert.getExtensionValue("1.2.3"))
 
         assertEquals("1.2.4", cert.extensions[1].oid)
         assertEquals(true, cert.extensions[1].isCritical)
-        assertEquals(ByteString(extData), cert.extensions[1].data)
-        assertContentEquals(extData, cert.getExtensionValue("1.2.4"))
+        assertEquals(extData, cert.extensions[1].data)
+        assertEquals(extData, cert.getExtensionValue("1.2.4"))
     }
 
     @Test
@@ -384,22 +384,22 @@ class X509CertTests {
         leafCert.verifyCoseX5t(
             buildCborArray {
                 add("sha-256")
-                add(expectedLeafSha256Hex.fromHex())
+                add(expectedLeafSha256Hex.fromHexByteString())
             }
         )
 
         // Reject malformed or mismatched COSE_CertHash structures
         for (invalidX5t in listOf(
             // Non-array
-            buildCborMap { put(-16, expectedLeafSha256Hex.fromHex()) },
+            buildCborMap { put(-16, expectedLeafSha256Hex.fromHexByteString()) },
             // Wrong element count (1 and 3)
             buildCborArray { add(-16) },
-            buildCborArray { add(-16); add(expectedLeafSha256Hex.fromHex()); add(0) },
+            buildCborArray { add(-16); add(expectedLeafSha256Hex.fromHexByteString()); add(0) },
             // Non-SHA-256 hash algorithms (-15 = SHA-256/64, -43 = SHA-384, "sha-384", bool)
-            buildCborArray { add(-15); add(expectedLeafSha256Hex.fromHex().copyOf(8)) },
-            buildCborArray { add(-43); add(Crypto.digest(Algorithm.SHA384, leafCert.encoded.toByteArray())) },
-            buildCborArray { add("sha-384"); add(Crypto.digest(Algorithm.SHA384, leafCert.encoded.toByteArray())) },
-            buildCborArray { add(Simple.TRUE); add(expectedLeafSha256Hex.fromHex()) },
+            buildCborArray { add(-15); add(expectedLeafSha256Hex.fromHexByteString().substring(0, 8)) },
+            buildCborArray { add(-43); add(ByteString(Crypto.digest(Algorithm.SHA384, leafCert.encoded.toByteArray()))) },
+            buildCborArray { add("sha-384"); add(ByteString(Crypto.digest(Algorithm.SHA384, leafCert.encoded.toByteArray()))) },
+            buildCborArray { add(Simple.TRUE); add(expectedLeafSha256Hex.fromHexByteString()) },
             // Non-bstr hashValue
             buildCborArray { add(-16); add(expectedLeafSha256Hex) },
             // Mismatched certificate digest (intermediate cert's x5t checked against leaf cert)
@@ -426,18 +426,16 @@ class X509CertTests {
         ).build()
         validCert.verify(key.publicKey)
 
-        val validSeq = ASN1.decode(validCert.encoded.toByteArray()) as ASN1Sequence
+        val validSeq = ASN1.decode(validCert.encoded) as ASN1Sequence
 
         // Cert declaring Ed25519 signatureAlgorithm OID verified against a P-256 EC public key
         // (covers X509Signed.verify() vector with arbitrary signature lengths).
         val ed25519AlgSeq = ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.ED25519.oid)))
-        for (badSig in listOf(byteArrayOf(), ByteArray(10), ByteArray(63), ByteArray(64))) {
+        for (badSig in listOf(ByteString(), ByteString(ByteArray(10)), ByteString(ByteArray(63)), ByteString(ByteArray(64)))) {
             val forgedCert = X509Cert(
-                ByteString(
-                    ASN1.encode(
-                        ASN1Sequence(
-                            listOf(validSeq.elements[0], ed25519AlgSeq, ASN1BitString(0, badSig))
-                        )
+                ASN1.encode(
+                    ASN1Sequence(
+                        listOf(validSeq.elements[0], ed25519AlgSeq, ASN1BitString(0, badSig))
                     )
                 )
             )
@@ -447,20 +445,18 @@ class X509CertTests {
         }
 
         // Cert declaring ECDSA SHA-256 OID with malformed or oversized DER signature
-        val oversizedInt = ASN1Integer(ByteArray(40) { 0x01 })
+        val oversizedInt = ASN1Integer(ByteString(ByteArray(40) { 0x01 }))
         val malformedDerSigs = listOf(
-            byteArrayOf(),
+            ByteString(),
             ASN1.encode(ASN1Integer(1)),
             ASN1.encode(ASN1Sequence(listOf(ASN1Integer(1)))),
             ASN1.encode(ASN1Sequence(listOf(oversizedInt, ASN1Integer(1)))),
         )
         for (badDer in malformedDerSigs) {
             val badDerCert = X509Cert(
-                ByteString(
-                    ASN1.encode(
-                        ASN1Sequence(
-                            listOf(validSeq.elements[0], validSeq.elements[1], ASN1BitString(0, badDer))
-                        )
+                ASN1.encode(
+                    ASN1Sequence(
+                        listOf(validSeq.elements[0], validSeq.elements[1], ASN1BitString(0, badDer))
                     )
                 )
             )
@@ -497,16 +493,16 @@ class X509CertTests {
 
         // Preserve KeyMint-style 0x01 BOOLEAN TRUE when validly signed, while rejecting a
         // post-signing rewrite between 0x01 and 0xff without re-signing.
-        val validSeq = ASN1.decode(validCert.encoded.toByteArray()) as ASN1Sequence
-        val tbsBytes = validCert.tbsCertificate
+        val validSeq = ASN1.decode(validCert.encoded) as ASN1Sequence
+        val tbsBytes = validCert.tbsCertificate.toByteArray()
         val patternCanonical = "0101ff040403020780".fromHex()
         val patternKeyMint = "010101040403020780".fromHex()
         val idx = findSubarrayIndex(tbsBytes, patternCanonical)
         assertTrue(idx >= 0)
         val keyMintTbs = tbsBytes.copyOf().also { it[idx + 2] = 0x01 }
         val keyMintSig = Crypto.sign(caKey, Algorithm.ES256, keyMintTbs).toDerEncoded()
-        val algBytes = ASN1.encode(validSeq.elements[1])
-        val sigBytes = ASN1.encode(ASN1BitString(0, keyMintSig.toByteArray()))
+        val algBytes = ASN1.encode(validSeq.elements[1]).toByteArray()
+        val sigBytes = ASN1.encode(ASN1BitString(0, keyMintSig)).toByteArray()
         val keyMintOuter = wrapDerSequence(keyMintTbs + algBytes + sigBytes)
         val keyMintCert = X509Cert(ByteString(keyMintOuter))
         keyMintCert.verify(caKey.publicKey)
@@ -538,12 +534,12 @@ class X509CertTests {
             validFrom = now - 1.hours,
             validUntil = now + 1.hours,
         ).build()
-        val validSeq = ASN1.decode(validCert.encoded.toByteArray()) as ASN1Sequence
+        val validSeq = ASN1.decode(validCert.encoded) as ASN1Sequence
 
         // Outer signatureAlgorithm has extra NULL parameter not present in TBS signature field.
         val outerAlgWithNull = ASN1Sequence(listOf(ASN1ObjectIdentifier(OID.SIGNATURE_ECDSA_SHA256.oid), ASN1Null()))
         val mismatchedParamsCert = X509Cert(
-            ByteString(ASN1.encode(ASN1Sequence(listOf(validSeq.elements[0], outerAlgWithNull, validSeq.elements[2]))))
+            ASN1.encode(ASN1Sequence(listOf(validSeq.elements[0], outerAlgWithNull, validSeq.elements[2])))
         )
         assertFailsWith<IllegalArgumentException> {
             mismatchedParamsCert.verify(caKey.publicKey)
@@ -551,10 +547,8 @@ class X509CertTests {
 
         // Extra trailing element in outer Certificate SEQUENCE.
         val fourElemCert = X509Cert(
-            ByteString(
-                ASN1.encode(
-                    ASN1Sequence(listOf(validSeq.elements[0], validSeq.elements[1], validSeq.elements[2], ASN1Null()))
-                )
+            ASN1.encode(
+                ASN1Sequence(listOf(validSeq.elements[0], validSeq.elements[1], validSeq.elements[2], ASN1Null()))
             )
         )
         assertFailsWith<IllegalArgumentException> {
@@ -562,11 +556,9 @@ class X509CertTests {
         }
 
         // Signature BIT STRING with non-zero numUnusedBits (with matching zeroed padding bit).
-        val paddedSig = (validSeq.elements[2] as ASN1BitString).value + byteArrayOf(0x00)
+        val paddedSig = ByteString((validSeq.elements[2] as ASN1BitString).value.toByteArray() + byteArrayOf(0x00))
         val badSigUnusedBitsCert = X509Cert(
-            ByteString(
-                ASN1.encode(ASN1Sequence(listOf(validSeq.elements[0], validSeq.elements[1], ASN1BitString(1, paddedSig))))
-            )
+            ASN1.encode(ASN1Sequence(listOf(validSeq.elements[0], validSeq.elements[1], ASN1BitString(1, paddedSig))))
         )
         assertFailsWith<IllegalArgumentException> {
             badSigUnusedBitsCert.verify(caKey.publicKey)
@@ -583,7 +575,7 @@ class X509CertTests {
         val oid = OID.ISO_23220_4_REVOCATION_AGGREGATION_URI.oid
         val expectedUri = "https://agg.example.com/status-lists"
 
-        suspend fun buildWithExtension(extBytes: ByteArray?, critical: Boolean = false): X509Cert =
+        suspend fun buildWithExtension(extBytes: ByteString?, critical: Boolean = false): X509Cert =
             X509Cert.Builder(
                 publicKey = caKey.publicKey,
                 signingKey = AsymmetricKey.anonymous(caKey, Algorithm.ES256),
@@ -594,7 +586,7 @@ class X509CertTests {
                 validUntil = now + 1.hours,
             ).apply {
                 if (extBytes != null) {
-                    addExtension(oid, critical, ByteString(extBytes))
+                    addExtension(oid, critical, extBytes)
                 }
             }.build()
 
@@ -618,8 +610,10 @@ class X509CertTests {
         assertFailsWith<IllegalArgumentException> { blankCert.revocationAggregationUri }
 
         val trailingCert = buildWithExtension(
-            ASN1.encode(ASN1String(expectedUri, ASN1StringTag.UTF8_STRING.tag)) +
-                byteArrayOf(0x05, 0x00),
+            ByteString(
+                ASN1.encode(ASN1String(expectedUri, ASN1StringTag.UTF8_STRING.tag)).toByteArray() +
+                    byteArrayOf(0x05, 0x00)
+            ),
         )
         assertFailsWith<IllegalArgumentException> { trailingCert.revocationAggregationUri }
 

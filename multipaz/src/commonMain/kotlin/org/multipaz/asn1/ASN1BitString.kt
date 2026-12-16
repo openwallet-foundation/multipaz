@@ -1,12 +1,22 @@
 package org.multipaz.asn1
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
-import org.multipaz.util.appendByteArray
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.buildByteString
+import kotlinx.io.bytestring.isEmpty
+import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.util.appendUInt8
 
+/**
+ * ASN.1 BIT STRING primitive value.
+ *
+ * @param numUnusedBits number of unused bits in the final octet (0..7).
+ * @param value the bit string octets.
+ */
 class ASN1BitString(
     val numUnusedBits: Int,
-    val value: ByteArray
+    val value: ByteString
 ): ASN1PrimitiveValue(tag = TAG_NUMBER) {
 
     constructor(booleanValues: BooleanArray):
@@ -18,13 +28,13 @@ class ASN1BitString(
     override fun encode(builder: ByteStringBuilder) {
         ASN1.appendUniversalTagEncodingLength(builder, tag, enc, value.size + 1)
         builder.appendUInt8(numUnusedBits)
-        builder.appendByteArray(value)
+        builder.append(value)
     }
 
     override fun equals(other: Any?): Boolean =
-        other is ASN1BitString && other.numUnusedBits == numUnusedBits && other.value contentEquals value
+        other is ASN1BitString && other.numUnusedBits == numUnusedBits && other.value == value
 
-    override fun hashCode(): Int = 31 * numUnusedBits + value.contentHashCode()
+    override fun hashCode(): Int = 31 * numUnusedBits + value.hashCode()
 
     override fun toString(): String {
         return "ASN1BitString(${renderBitString()})"
@@ -47,7 +57,7 @@ class ASN1BitString(
 
     internal fun renderBitString(): String {
         val sb = StringBuilder()
-        for (n in value.indices) {
+        for (n in 0..<value.size) {
             val start = if (n == value.size - 1) {
                 numUnusedBits
             } else {
@@ -65,41 +75,45 @@ class ASN1BitString(
     companion object {
         const val TAG_NUMBER = 0x03
 
-        private fun encodeBooleans(booleanValues: BooleanArray): ByteArray {
+        private fun encodeBooleans(booleanValues: BooleanArray): ByteString {
             if (booleanValues.size == 0) {
-                return byteArrayOf()
+                return ByteString()
             }
-            val encodedBooleans = mutableListOf<Byte>()
-            val numBytes = (booleanValues.size + 7)/8
-            for (n in IntRange(0, numBytes - 1)) {
-                var b: Int = 0
-                for (m in IntRange(0, 7)) {
-                    val booleanNum = n*8 + m
-                    if (booleanNum < booleanValues.size) {
-                        if (booleanValues[booleanNum]) {
+            val numBytes = (booleanValues.size + 7) / 8
+            return buildByteString(numBytes) {
+                for (n in IntRange(0, numBytes - 1)) {
+                    var b = 0
+                    for (m in IntRange(0, 7)) {
+                        val booleanNum = n * 8 + m
+                        if (booleanNum < booleanValues.size && booleanValues[booleanNum]) {
                             b = b or (1.shl(7 - m))
                         }
                     }
+                    append(b.and(0xff).toByte())
                 }
-                encodedBooleans.add(b.and(0xff).toByte())
             }
-            return encodedBooleans.toByteArray()
         }
 
-        fun parse(content: ByteArray): ASN1BitString {
+        /**
+         * Parses an [ASN1BitString] from its DER content octets.
+         *
+         * @param content the DER content octets including the leading unused-bits octet.
+         * @return the decoded [ASN1BitString].
+         */
+        fun parse(content: ByteString): ASN1BitString {
             require(content.isNotEmpty()) { "BIT STRING content must not be empty" }
             val numUnusedBits = content[0].toInt() and 0xff
             require(numUnusedBits in 0..7) {
                 "BIT STRING unused bits must be in 0..7, got $numUnusedBits"
             }
-            val encodedBits = content.copyOfRange(1, content.size)
+            val encodedBits = content.substring(1, content.size)
             if (encodedBits.isEmpty()) {
                 require(numUnusedBits == 0) {
                     "Empty BIT STRING must have 0 unused bits, got $numUnusedBits"
                 }
             } else if (numUnusedBits > 0) {
                 val unusedMask = (1 shl numUnusedBits) - 1
-                require((encodedBits.last().toInt() and unusedMask) == 0) {
+                require((encodedBits[encodedBits.size - 1].toInt() and unusedMask) == 0) {
                     "BIT STRING has non-zero unused trailing bits"
                 }
             }

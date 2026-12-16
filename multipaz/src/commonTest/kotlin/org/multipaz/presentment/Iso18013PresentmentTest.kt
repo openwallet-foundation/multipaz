@@ -157,7 +157,7 @@ class Iso18013PresentmentTest {
             signatureAlgorithm = Algorithm.ESP256,
             readerKeyCertificateChain = null
         )
-        return DeviceRequest.fromDataItem(Cbor.decode(generator.generate()))
+        return DeviceRequest.fromDataItem(Cbor.decode(ByteString(generator.generate())))
     }
 
     @Test
@@ -175,7 +175,7 @@ class Iso18013PresentmentTest {
             onHandoverComplete = { _, encodedDeviceEngagement, handover, receivedEReaderKey ->
                 val params = EngagementParams(
                     eDeviceKey = eDeviceKey,
-                    deviceEngagement = Cbor.decode(encodedDeviceEngagement.toByteArray()),
+                    deviceEngagement = Cbor.decode(encodedDeviceEngagement),
                     handover = handover,
                     eReaderKey = receivedEReaderKey
                 )
@@ -235,7 +235,7 @@ class Iso18013PresentmentTest {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedCoseKey)))
             add(params.handover)
         }
-        val encodedSessionTranscript = Cbor.encode(sessionTranscript)
+        val encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray()
         val readerEncryption = SessionEncryption(
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
@@ -249,7 +249,7 @@ class Iso18013PresentmentTest {
         val deviceRequest = buildTestDeviceRequest(encodedSessionTranscript)
 
         val encryptedRequest = readerEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
             statusCode = null
         )
         mdocReaderTransport.sendMessage(encryptedRequest)
@@ -258,7 +258,7 @@ class Iso18013PresentmentTest {
         val (responseBytes, status) = readerEncryption.decryptMessage(encryptedResponse)
         assertNotNull(responseBytes)
 
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(responseBytes))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(responseBytes)))
         deviceResponse.verify(sessionTranscript = sessionTranscript)
         assertEquals(1, deviceResponse.documents.size)
         assertEquals(DrivingLicense.MDL_DOCTYPE, deviceResponse.documents.first().docType)
@@ -315,7 +315,7 @@ class Iso18013PresentmentTest {
             onHandoverComplete = { _, encodedDeviceEngagement, handover, receivedEReaderKey ->
                 val params = EngagementParams(
                     eDeviceKey = eDeviceKey,
-                    deviceEngagement = Cbor.decode(encodedDeviceEngagement.toByteArray()),
+                    deviceEngagement = Cbor.decode(encodedDeviceEngagement),
                     handover = handover,
                     eReaderKey = receivedEReaderKey
                 )
@@ -374,7 +374,7 @@ class Iso18013PresentmentTest {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedCoseKey)))
             add(params.handover)
         }
-        val encodedSessionTranscript = Cbor.encode(sessionTranscript)
+        val encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray()
         val readerEncryption = SessionEncryption(
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
@@ -389,13 +389,13 @@ class Iso18013PresentmentTest {
         val deviceRequest1 = buildTestDeviceRequest(encodedSessionTranscript)
         mdocReaderTransport.sendMessage(
             readerEncryption.encryptMessage(
-                messagePlaintext = Cbor.encode(deviceRequest1.toDataItem()),
+                messagePlaintext = Cbor.encode(deviceRequest1.toDataItem()).toByteArray(),
                 statusCode = null
             )
         )
         val (responseBytes1, _) = readerEncryption.decryptMessage(mdocReaderTransport.waitForMessage())
         assertNotNull(responseBytes1)
-        DeviceResponse.fromDataItem(Cbor.decode(responseBytes1)).verify(sessionTranscript = sessionTranscript)
+        DeviceResponse.fromDataItem(Cbor.decode(ByteString(responseBytes1))).verify(sessionTranscript = sessionTranscript)
         assertEquals(1, consentPromptCount)
 
         // Second (structurally equivalent) request on the same open session
@@ -403,13 +403,13 @@ class Iso18013PresentmentTest {
         assertTrue(deviceRequest2.isStructurallyEquivalent(deviceRequest1))
         mdocReaderTransport.sendMessage(
             readerEncryption.encryptMessage(
-                messagePlaintext = Cbor.encode(deviceRequest2.toDataItem()),
+                messagePlaintext = Cbor.encode(deviceRequest2.toDataItem()).toByteArray(),
                 statusCode = null
             )
         )
         val (responseBytes2, _) = readerEncryption.decryptMessage(mdocReaderTransport.waitForMessage())
         assertNotNull(responseBytes2)
-        DeviceResponse.fromDataItem(Cbor.decode(responseBytes2)).verify(sessionTranscript = sessionTranscript)
+        DeviceResponse.fromDataItem(Cbor.decode(ByteString(responseBytes2))).verify(sessionTranscript = sessionTranscript)
         assertEquals(2, consentPromptCount)
 
         // Reader terminates session
@@ -450,7 +450,7 @@ class Iso18013PresentmentTest {
                 assertEquals(EcCurve.P384, receivedEReaderKey.curve)
                 val params = EngagementParams(
                     eDeviceKey = eDeviceKey,
-                    deviceEngagement = Cbor.decode(encodedDeviceEngagement.toByteArray()),
+                    deviceEngagement = Cbor.decode(encodedDeviceEngagement),
                     handover = handover,
                     eReaderKey = receivedEReaderKey
                 )
@@ -507,7 +507,7 @@ class Iso18013PresentmentTest {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedCoseKey)))
             add(params.handover)
         }
-        val encodedSessionTranscript = Cbor.encode(sessionTranscript)
+        val encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray()
         val readerEncryption = SessionEncryption(
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKeySession,
@@ -518,7 +518,7 @@ class Iso18013PresentmentTest {
 
         val deviceRequest = buildTestDeviceRequest(encodedSessionTranscript)
         val encryptedRequest = readerEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
             statusCode = null
         )
         mdocReaderTransport.sendMessage(encryptedRequest)
@@ -527,7 +527,7 @@ class Iso18013PresentmentTest {
         val (responseBytes, _) = readerEncryption.decryptMessage(encryptedResponse)
         assertNotNull(responseBytes)
 
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(responseBytes))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(responseBytes)))
         deviceResponse.verify(sessionTranscript = sessionTranscript)
         assertEquals(1, deviceResponse.documents.size)
 
@@ -556,7 +556,7 @@ class Iso18013PresentmentTest {
             onHandoverComplete = { _, encodedDeviceEngagement, handover, receivedEReaderKey ->
                 val params = EngagementParams(
                     eDeviceKey = eDeviceKey,
-                    deviceEngagement = Cbor.decode(encodedDeviceEngagement.toByteArray()),
+                    deviceEngagement = Cbor.decode(encodedDeviceEngagement),
                     handover = handover,
                     eReaderKey = receivedEReaderKey
                 )
@@ -604,7 +604,7 @@ class Iso18013PresentmentTest {
             onHandoverComplete = { _, encodedDeviceEngagement, handover, receivedEReaderKey ->
                 activeEngagementParamsFlow.value = EngagementParams(
                     eDeviceKey = eDeviceKey,
-                    deviceEngagement = Cbor.decode(encodedDeviceEngagement.toByteArray()),
+                    deviceEngagement = Cbor.decode(encodedDeviceEngagement),
                     handover = handover,
                     eReaderKey = receivedEReaderKey
                 )
@@ -630,7 +630,7 @@ class Iso18013PresentmentTest {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedCoseKey2)))
             add(params2.handover)
         }
-        val encodedSessionTranscript2 = Cbor.encode(sessionTranscript2)
+        val encodedSessionTranscript2 = Cbor.encode(sessionTranscript2).toByteArray()
         val readerEncryption2 = SessionEncryption(
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey2,
@@ -642,7 +642,7 @@ class Iso18013PresentmentTest {
         val deviceRequest = buildTestDeviceRequest(encodedSessionTranscript2)
 
         val encryptedRequest = readerEncryption2.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
             statusCode = null
         )
         mdocReaderTransport2.sendMessage(encryptedRequest)
@@ -651,7 +651,7 @@ class Iso18013PresentmentTest {
         val (responseBytes, status) = readerEncryption2.decryptMessage(encryptedResponse)
         assertNotNull(responseBytes)
 
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(responseBytes))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(responseBytes)))
         deviceResponse.verify(sessionTranscript = sessionTranscript2)
         assertEquals(1, deviceResponse.documents.size)
 
@@ -683,7 +683,7 @@ class Iso18013PresentmentTest {
             onHandoverComplete = { _, encodedDeviceEngagement, handover, receivedEReaderKey ->
                 val params = EngagementParams(
                     eDeviceKey = eDeviceKey,
-                    deviceEngagement = Cbor.decode(encodedDeviceEngagement.toByteArray()),
+                    deviceEngagement = Cbor.decode(encodedDeviceEngagement),
                     handover = handover,
                     eReaderKey = receivedEReaderKey
                 )
@@ -736,7 +736,7 @@ class Iso18013PresentmentTest {
             onHandoverComplete = { _, encodedDeviceEngagement, handover, receivedEReaderKey ->
                 activeEngagementParamsFlow.value = EngagementParams(
                     eDeviceKey = eDeviceKey,
-                    deviceEngagement = Cbor.decode(encodedDeviceEngagement.toByteArray()),
+                    deviceEngagement = Cbor.decode(encodedDeviceEngagement),
                     handover = handover,
                     eReaderKey = receivedEReaderKey
                 )
@@ -762,7 +762,7 @@ class Iso18013PresentmentTest {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedCoseKey2)))
             add(params2.handover)
         }
-        val encodedSessionTranscript2 = Cbor.encode(sessionTranscript2)
+        val encodedSessionTranscript2 = Cbor.encode(sessionTranscript2).toByteArray()
         val readerEncryption2 = SessionEncryption(
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey2,
@@ -774,7 +774,7 @@ class Iso18013PresentmentTest {
         val deviceRequest = buildTestDeviceRequest(encodedSessionTranscript2)
 
         val encryptedRequest = readerEncryption2.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
             statusCode = null
         )
         mdocReaderTransport2.sendMessage(encryptedRequest)
@@ -892,7 +892,7 @@ class Iso18013PresentmentTest {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedCoseKey)))
             add(Simple.NULL)
         }
-        val encodedSessionTranscript = Cbor.encode(sessionTranscript)
+        val encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray()
         val readerEncryption = SessionEncryption(
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
@@ -901,7 +901,7 @@ class Iso18013PresentmentTest {
         )
         val deviceRequest = deviceRequestBuilder(encodedSessionTranscript)
         return readerEncryption.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
             statusCode = null,
         )
     }
@@ -956,7 +956,7 @@ class Iso18013PresentmentTest {
                 signatureAlgorithm = Algorithm.ESP256,
                 readerKeyCertificateChain = null,
             )
-            DeviceRequest.fromDataItem(Cbor.decode(generator.generate()))
+            DeviceRequest.fromDataItem(Cbor.decode(ByteString(generator.generate())))
         }
         val transport = buildSingleMessageTransport(incomingMessage = { encryptedRequest })
 
@@ -991,7 +991,7 @@ class Iso18013PresentmentTest {
             data = mapOf(
                 DrivingLicense.MDL_NAMESPACE to listOf(
                     "given_name" to "Erika".toDataItem(),
-                    "portrait" to byteArrayOf(1, 2, 3, 4).toDataItem(),
+                    "portrait" to ByteString(1, 2, 3, 4).toDataItem(),
                 )
             ),
             keyAuthorizedDataElements = mapOf(
@@ -1034,7 +1034,7 @@ class Iso18013PresentmentTest {
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val deviceEngagement = buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem()
         val encryptedRequest = buildEncryptedReaderSessionData(eDeviceKey, deviceEngagement) { encodedTranscript ->
-            buildDeviceRequest(sessionTranscript = Cbor.decode(encodedTranscript)) {
+            buildDeviceRequest(sessionTranscript = Cbor.decode(ByteString(encodedTranscript))) {
                 addDocRequest(
                     docType = DrivingLicense.MDL_DOCTYPE,
                     nameSpaces = mapOf(
@@ -1122,7 +1122,7 @@ class Iso18013PresentmentTest {
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val deviceEngagement = buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {}.toDataItem()
         val encryptedRequest = buildEncryptedReaderSessionData(eDeviceKey, deviceEngagement) { encodedTranscript ->
-            buildDeviceRequest(sessionTranscript = Cbor.decode(encodedTranscript)) {
+            buildDeviceRequest(sessionTranscript = Cbor.decode(ByteString(encodedTranscript))) {
                 addDocRequest(
                     docType = DrivingLicense.MDL_DOCTYPE,
                     nameSpaces = mapOf(
@@ -1182,7 +1182,7 @@ class Iso18013PresentmentTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
@@ -1261,7 +1261,7 @@ class Iso18013PresentmentTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
@@ -1696,7 +1696,7 @@ class Iso18013PresentmentTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
@@ -1829,7 +1829,7 @@ class Iso18013PresentmentTest {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedCoseKey)))
             add(Simple.NULL)
         }
-        val encodedTranscript = Cbor.encode(sessionTranscript)
+        val encodedTranscript = Cbor.encode(sessionTranscript).toByteArray()
         val readerSession = SessionEncryption(
             role = MdocRole.MDOC_READER,
             eSelfKey = eReaderKey,
@@ -1838,7 +1838,7 @@ class Iso18013PresentmentTest {
         )
         val deviceRequest = buildTestDeviceRequest(encodedTranscript)
         val encryptedRequest = readerSession.encryptMessage(
-            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+            messagePlaintext = Cbor.encode(deviceRequest.toDataItem()).toByteArray(),
             statusCode = null,
         )
         val sentMessages = mutableListOf<ByteArray>()
@@ -1873,7 +1873,7 @@ class Iso18013PresentmentTest {
         assertEquals(1, sentMessages.size)
         val (decryptedProximityBytes, _) = readerSession.decryptMessage(sentMessages.single())
         assertNotNull(decryptedProximityBytes)
-        val proximityResponse = DeviceResponse.fromDataItem(Cbor.decode(decryptedProximityBytes))
+        val proximityResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(decryptedProximityBytes)))
         proximityResponse.verify(
             sessionTranscript = sessionTranscript,
             eReaderKey = AsymmetricKey.anonymous(eReaderKey, Algorithm.ECDH_P384),

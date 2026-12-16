@@ -92,7 +92,7 @@ data class X509Crl(override val encoded: ByteString): X509Signed() {
         }
 
         suspend fun build(): X509Crl =
-            X509Crl(ByteString(ASN1.encode(buildASN1())))
+            X509Crl(ASN1.encode(buildASN1()))
 
         override suspend fun buildTbs(tbsList: MutableList<ASN1Object>) {
             val signatureAlgorithmSeq =
@@ -196,7 +196,7 @@ data class X509Crl(override val encoded: ByteString): X509Signed() {
          * @return the certificate revocation list.
          */
         fun fromDataItem(dataItem: DataItem): X509Crl {
-            return X509Crl(ByteString(dataItem.asBstr))
+            return X509Crl(dataItem.asBstr)
         }
     }
 }

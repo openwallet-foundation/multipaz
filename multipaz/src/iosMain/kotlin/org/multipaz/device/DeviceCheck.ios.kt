@@ -12,6 +12,7 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.securearea.SecureArea
 import org.multipaz.util.Logger
 import org.multipaz.util.toNSData
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
@@ -71,7 +72,7 @@ actual object DeviceCheck {
         assertion: Assertion,
     ): DeviceAssertion {
         val assertionData = assertion.toCbor()
-        val digest = Crypto.digest(Algorithm.SHA256, assertionData)
+        val digest = assertionData.withUnsafeByteArray { Crypto.digest(Algorithm.SHA256, it) }
         val deviceAssertion = suspendCoroutine { continuation ->
             SwiftBridge.generateDeviceAssertion(
                 deviceAttestationId,
@@ -88,7 +89,7 @@ actual object DeviceCheck {
                     } else {
                         continuation.resume(
                             DeviceAssertion(
-                                assertionData = ByteString(assertionData),
+                                assertionData = assertionData,
                                 platformAssertion = resolvedBlob.toByteString()
                             )
                         )

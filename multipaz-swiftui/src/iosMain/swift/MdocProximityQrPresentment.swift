@@ -55,7 +55,8 @@ final class MdocPresentmentViewModel: ObservableObject {
                 }
 
                 let encodedDeviceEngagement = try Cbor.shared.encode(item: deviceEngagement.toDataItem())
-                self.qrCodeToShow = DeviceEngagement.companion.QR_URI_PREFIX + encodedDeviceEngagement.toBase64Url()
+                self.qrCodeToShow = DeviceEngagement.companion.QR_URI_PREFIX +
+                    encodedDeviceEngagement.toByteArray(startIndex: 0, endIndex: encodedDeviceEngagement.size).toBase64Url()
 
                 self.state = .showQrCode
                 

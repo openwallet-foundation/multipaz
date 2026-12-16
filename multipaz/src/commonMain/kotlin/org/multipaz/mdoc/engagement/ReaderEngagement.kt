@@ -17,6 +17,7 @@ import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.util.mdocVersionCompareTo
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Reader Engagement according to ISO/IEC 18013-5.
@@ -105,7 +106,7 @@ data class ReaderEngagement private constructor(
                 putCborArray(1) {
                     add(1) // cipher suite
                     if (this@ReaderEngagement.eReaderKeyBytes != null) {
-                        add(Cbor.decode(this@ReaderEngagement.eReaderKeyBytes.toByteArray()))
+                        add(Cbor.decode(this@ReaderEngagement.eReaderKeyBytes))
                     } else {
                         addTaggedEncodedCbor(Cbor.encode(this@ReaderEngagement.eReaderKey.toCoseKey().toDataItem()))
                     }
@@ -130,12 +131,10 @@ data class ReaderEngagement private constructor(
         const val QR_URI_PREFIX = "mdocreader:"
 
         private fun encodeEReaderKeyBytes(eReaderKey: EcPublicKey): ByteString =
-            ByteString(
-                Cbor.encode(
-                    Tagged(
-                        Tagged.ENCODED_CBOR,
-                        Bstr(Cbor.encode(eReaderKey.toCoseKey().toDataItem()))
-                    )
+            Cbor.encode(
+                Tagged(
+                    Tagged.ENCODED_CBOR,
+                    Bstr(Cbor.encode(eReaderKey.toCoseKey().toDataItem()))
                 )
             )
         /**
@@ -150,8 +149,8 @@ data class ReaderEngagement private constructor(
             Bstr(
                 Crypto.digest(
                     Algorithm.SHA256,
-                    Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedReaderEngagement)))
-                )
+                    Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedReaderEngagement.wrapAsByteStringUnsafe()))).toByteArray()
+                ).wrapAsByteStringUnsafe()
             )
 
         /**
@@ -184,7 +183,7 @@ data class ReaderEngagement private constructor(
                 val cipherSuite = security[0].asNumber
                 require(cipherSuite == 1L) { "Expected cipher suite 1, got $cipherSuite" }
                 eReaderKey = security[1].asTaggedEncodedCbor.asCoseKey.ecPublicKey
-                eReaderKeyBytes = ByteString(Cbor.encode(security[1]))
+                eReaderKeyBytes = Cbor.encode(security[1])
             } else {
                 eReaderKey = null
                 eReaderKeyBytes = null

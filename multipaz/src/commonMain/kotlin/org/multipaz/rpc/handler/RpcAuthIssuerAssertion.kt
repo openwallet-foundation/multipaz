@@ -13,6 +13,8 @@ import org.multipaz.device.DeviceCheck
 import org.multipaz.device.DeviceAssertion
 import org.multipaz.device.toDataItem
 import org.multipaz.securearea.SecureArea
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * [RpcAuthIssuer] implementation that authorizes each call with using [AssertionRpcAuth] object
@@ -33,7 +35,9 @@ class RpcAuthIssuerAssertion(
             clientId = clientId,
             nonce = sessionContext.nonce,
             timestamp = Clock.System.now(),
-            payloadHash = ByteString(Crypto.digest(Algorithm.SHA256, payload.value))
+            payloadHash = payload.value.withUnsafeByteArray {
+                Crypto.digest(Algorithm.SHA256, it)
+            }.wrapAsByteStringUnsafe()
         )
         val deviceAssertion = DeviceCheck.generateAssertion(
             secureArea = secureArea,

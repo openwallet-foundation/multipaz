@@ -141,7 +141,7 @@ class DigitalCredentialsCredmanTest {
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     dsKey,
-                    taggedMso,
+                    taggedMso.toByteArray(),
                     true,
                     protectedHeaders = mapOf<CoseLabel, DataItem>(
                         CoseNumberLabel(Cose.COSE_LABEL_ALG) to issuerAlg.coseAlgorithmIdentifier!!.toDataItem(),
@@ -152,13 +152,11 @@ class DigitalCredentialsCredmanTest {
                 ).toDataItem()
             )
             cred.certify(
-                ByteString(
-                    Cbor.encode(
-                        buildCborMap {
-                            put("nameSpaces", issuerNamespaces.toDataItem())
-                            put("issuerAuth", RawCbor(encodedIssuerAuth))
-                        }
-                    )
+                Cbor.encode(
+                    buildCborMap {
+                        put("nameSpaces", issuerNamespaces.toDataItem())
+                        put("issuerAuth", RawCbor(encodedIssuerAuth))
+                    }
                 )
             )
         }

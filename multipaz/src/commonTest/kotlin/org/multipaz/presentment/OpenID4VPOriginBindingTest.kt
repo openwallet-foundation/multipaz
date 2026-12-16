@@ -308,7 +308,7 @@ class OpenID4VPOriginBindingTest {
         val mdlToken = vpToken["mdl"]!!.jsonArray.single().jsonPrimitive.content
         val pidToken = vpToken["pid"]!!.jsonArray.single().jsonPrimitive.content
 
-        val thumbprint = encKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)?.toByteArray()
+        val thumbprint = encKey?.publicKey?.toJwkThumbprint(Algorithm.SHA256)
         val handoverInfo = Cbor.encode(
             buildCborArray {
                 add(origin)
@@ -321,10 +321,10 @@ class OpenID4VPOriginBindingTest {
             add(Simple.NULL)
             addCborArray {
                 add("OpenID4VPDCAPIHandover")
-                add(Crypto.digest(Algorithm.SHA256, handoverInfo))
+                add(ByteString(Crypto.digest(Algorithm.SHA256, handoverInfo.toByteArray())))
             }
         }
-        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(mdlToken.fromBase64Url()))
+        val deviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(mdlToken.fromBase64Url())))
         deviceResponse.verify(sessionTranscript = sessionTranscript)
 
         val sdJwtKb = SdJwtKb.fromCompactSerialization(pidToken)
@@ -559,20 +559,20 @@ class OpenID4VPOriginBindingTest {
                 add("dcapi")
                 add(
                     buildCborMap {
-                        put("nonce", ByteArray(16))
+                        put("nonce", ByteString(ByteArray(16)))
                         put("recipientPublicKey", encKey.publicKey.toCoseKey().toDataItem())
                     }
                 )
             }
-        ).toBase64Url()
+        ).toByteArray().toBase64Url()
         val dcapiInfoDigest = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(buildCborArray { add(mdocEncryptionInfo); add(BANK_ORIGIN) })
+            Cbor.encode(buildCborArray { add(mdocEncryptionInfo); add(BANK_ORIGIN) }).toByteArray()
         )
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            addCborArray { add("dcapi"); add(dcapiInfoDigest) }
+            addCborArray { add("dcapi"); add(ByteString(dcapiInfoDigest)) }
         }
         val mdocReq = buildJsonObject {
             put(
@@ -584,7 +584,7 @@ class OpenID4VPOriginBindingTest {
                             nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("age_over_21" to false))
                         )
                     }.toDataItem()
-                ).toBase64Url()
+                ).toByteArray().toBase64Url()
             )
             put("encryptionInfo", mdocEncryptionInfo)
         }

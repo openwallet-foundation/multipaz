@@ -14,6 +14,7 @@ import org.multipaz.cose.Cose
 import org.multipaz.cose.CoseKey
 import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -107,7 +108,7 @@ sealed class PublicKey {
                     .replace("-----END PUBLIC KEY-----", "")
                     .trim()
             )
-            val subjectPublicKeyInfo = ASN1.decode(encoded) as ASN1Sequence
+            val subjectPublicKeyInfo = ASN1.decode(encoded.wrapAsByteStringUnsafe()) as ASN1Sequence
             val algorithmIdentifier = subjectPublicKeyInfo.elements[0] as ASN1Sequence
             val algorithmOid = (algorithmIdentifier.elements[0] as ASN1ObjectIdentifier).oid
             return when (algorithmOid) {

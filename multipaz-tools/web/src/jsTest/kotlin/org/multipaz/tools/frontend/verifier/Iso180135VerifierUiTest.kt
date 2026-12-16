@@ -784,7 +784,7 @@ class Iso180135VerifierUiTest {
         val issuerAuth = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
@@ -795,13 +795,11 @@ class Iso180135VerifierUiTest {
             ).toDataItem()
         )
         mdlCred.certify(
-            ByteString(
-                Cbor.encode(
-                    buildCborMap {
-                        put("nameSpaces", issuerNs.toDataItem())
-                        put("issuerAuth", RawCbor(issuerAuth))
-                    }
-                )
+            Cbor.encode(
+                buildCborMap {
+                    put("nameSpaces", issuerNs.toDataItem())
+                    put("issuerAuth", RawCbor(issuerAuth))
+                }
             )
         )
         val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(Simple.NULL) }
@@ -826,7 +824,7 @@ class Iso180135VerifierUiTest {
         val svgDataUri = "data:image/svg+xml;base64,$svgB64"
         val sdJwtHolderPriv = Crypto.createEcPrivateKey(EcCurve.P256)
         val transcriptBytes = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(st))))
-        val transcriptHashB64 = Crypto.digest(Algorithm.SHA256, transcriptBytes).toBase64Url()
+        val transcriptHashB64 = Crypto.digest(Algorithm.SHA256, transcriptBytes.toByteArray()).toBase64Url()
         val issuedSdJwt = SdJwt.create(
             issuerKey = dsKey,
             kbKey = sdJwtHolderPriv.publicKey,
@@ -1944,7 +1942,7 @@ class Iso180135VerifierUiTest {
             addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = serviceUuid))
         }.toDataItem(MdocEngagementType.READER_QR)
         val encodedRe = Cbor.encode(reItem)
-        val readerEngagementUri = "${ReaderEngagement.QR_URI_PREFIX}${encodedRe.toBase64Url()}"
+        val readerEngagementUri = "${ReaderEngagement.QR_URI_PREFIX}${encodedRe.toByteArray().toBase64Url()}"
         val emptyCfg = DeviceRequestConfig(
             title = "Blank",
             docRequests = emptyList(),
@@ -2135,7 +2133,7 @@ class Iso180135VerifierUiTest {
             docType = DrivingLicense.MDL_DOCTYPE,
             createKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256),
         )
-        val revokedId = ByteString(byteArrayOf(0x11, 0x22, 0x33, 0x44))
+        val revokedId = ByteString(0x11, 0x22, 0x33, 0x44)
         val idListUri = "https://issuer.example/idlist/artifact.cwt"
         val jwtStatusUri = "https://issuer.example/status/artifact.jwt"
         val oversizedStatusUri = "https://issuer.example/status/oversized.cwt"
@@ -2173,7 +2171,7 @@ class Iso180135VerifierUiTest {
         val issuerAuth1 = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso1,
+                message = taggedMso1.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
@@ -2184,13 +2182,11 @@ class Iso180135VerifierUiTest {
             ).toDataItem()
         )
         mdlCred.certify(
-            ByteString(
-                Cbor.encode(
-                    buildCborMap {
-                        put("nameSpaces", issuerNs.toDataItem())
-                        put("issuerAuth", RawCbor(issuerAuth1))
-                    }
-                )
+            Cbor.encode(
+                buildCborMap {
+                    put("nameSpaces", issuerNs.toDataItem())
+                    put("issuerAuth", RawCbor(issuerAuth1))
+                }
             )
         )
 
@@ -2223,7 +2219,7 @@ class Iso180135VerifierUiTest {
         val issuerAuth2 = Cbor.encode(
             Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso2,
+                message = taggedMso2.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = mapOf(
                     CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
@@ -2234,13 +2230,11 @@ class Iso180135VerifierUiTest {
             ).toDataItem()
         )
         mdlCred2.certify(
-            ByteString(
-                Cbor.encode(
-                    buildCborMap {
-                        put("nameSpaces", issuerNs.toDataItem())
-                        put("issuerAuth", RawCbor(issuerAuth2))
-                    }
-                )
+            Cbor.encode(
+                buildCborMap {
+                    put("nameSpaces", issuerNs.toDataItem())
+                    put("issuerAuth", RawCbor(issuerAuth2))
+                }
             )
         )
 
@@ -2274,7 +2268,7 @@ class Iso180135VerifierUiTest {
             docRequestIds = listOf(1),
         )
         val transcriptBytes = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(st))))
-        val transcriptHashB64 = Crypto.digest(Algorithm.SHA256, transcriptBytes).toBase64Url()
+        val transcriptHashB64 = Crypto.digest(Algorithm.SHA256, transcriptBytes.toByteArray()).toBase64Url()
         val sdJwtHolderPriv = Crypto.createEcPrivateKey(EcCurve.P256)
         val issuedSdJwt = SdJwt.create(
             issuerKey = dsKey,

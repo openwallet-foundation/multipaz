@@ -18,6 +18,7 @@ import org.multipaz.asn1.ASN1TaggedObject
 import org.multipaz.asn1.OID
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.DataItem
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -39,7 +40,7 @@ sealed class X509Signed() {
     protected abstract val name: String
     protected abstract val extensionTag: Int
 
-    fun toDataItem(): DataItem = Bstr(encoded.toByteArray())
+    fun toDataItem(): DataItem = Bstr(encoded)
 
     /**
      * Encode this certificate or CRL in PEM format
@@ -50,7 +51,7 @@ sealed class X509Signed() {
     fun toPem(): String {
         val sb = StringBuilder()
         sb.append("-----BEGIN $name-----\n")
-        sb.append(Base64.Mime.encode(encoded.toByteArray()))
+        sb.append(encoded.withUnsafeByteArray { Base64.Mime.encode(it) })
         sb.append("\n-----END $name-----\n")
         return sb.toString()
     }
@@ -73,43 +74,51 @@ sealed class X509Signed() {
                     Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256,
                     Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB384, Algorithm.ESB320,
                     Algorithm.ES512, Algorithm.ESP512, Algorithm.ESB512 -> {
-                        EcSignature.fromDerEncoded(publicKey.curve.bitSize, ByteString(signature))
+                        EcSignature.fromDerEncoded(publicKey.curve.bitSize, signature)
                     }
                     Algorithm.EDDSA, Algorithm.ED25519, Algorithm.ED448 -> {
-                        EcSignature.fromCoseEncoded(ByteString(signature))
+                        EcSignature.fromCoseEncoded(signature)
                     }
                     else -> throw IllegalArgumentException("Unsupported algorithm $signatureAlgorithm")
                 }
-                Crypto.checkSignature(
-                    publicKey,
-                    rawTbsCertificate,
-                    signatureAlgorithm,
-                    ecSignature
-                )
+                tbsCertificate.withUnsafeByteArray { tbs ->
+                    Crypto.checkSignature(
+                        publicKey,
+                        tbs,
+                        signatureAlgorithm,
+                        ecSignature
+                    )
+                }
             }
             is RsaPublicKey -> {
-                Crypto.checkSignature(
-                    publicKey,
-                    rawTbsCertificate,
-                    signatureAlgorithm,
-                    RsaSignature(ByteString(signature))
-                )
+                tbsCertificate.withUnsafeByteArray { tbs ->
+                    Crypto.checkSignature(
+                        publicKey,
+                        tbs,
+                        signatureAlgorithm,
+                        RsaSignature(signature)
+                    )
+                }
             }
             is MlDsaPublicKey -> {
-                Crypto.checkSignature(
-                    publicKey,
-                    rawTbsCertificate,
-                    signatureAlgorithm,
-                    MlDsaSignature(ByteString(signature))
-                )
+                tbsCertificate.withUnsafeByteArray { tbs ->
+                    Crypto.checkSignature(
+                        publicKey,
+                        tbs,
+                        signatureAlgorithm,
+                        MlDsaSignature(signature)
+                    )
+                }
             }
             is HybridPublicKey -> {
-                Crypto.checkSignature(
-                    publicKey,
-                    rawTbsCertificate,
-                    signatureAlgorithm,
-                    HybridSignature(ByteString(signature))
-                )
+                tbsCertificate.withUnsafeByteArray { tbs ->
+                    Crypto.checkSignature(
+                        publicKey,
+                        tbs,
+                        signatureAlgorithm,
+                        HybridSignature(signature)
+                    )
+                }
             }
             is MlKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with ML-KEM key")
             is HybridKemPublicKey -> throw IllegalArgumentException("Cannot verify signature with hybrid KEM key")
@@ -128,27 +137,24 @@ sealed class X509Signed() {
     }
 
     protected val parsed: ASN1Sequence by lazy {
-        ASN1.decode(encoded.toByteArray())!! as ASN1Sequence
+        ASN1.decode(encoded)!! as ASN1Sequence
     }
 
     protected val tbs: ASN1Sequence get() = parsed.elements[0] as ASN1Sequence
 
     protected abstract val tbsSignatureAlgorithmSeq: ASN1Sequence
 
-    private val rawTbsCertificate: ByteArray by lazy {
-        extractRawTbs(encoded.toByteArray())
-    }
-
     /**
      * The bytes of the TBS sequence from [encoded].
      */
-    val tbsCertificate: ByteArray
-        get() = rawTbsCertificate.copyOf()
+    val tbsCertificate: ByteString by lazy {
+        encoded.withUnsafeByteArray { extractRawTbs(it) }
+    }
 
     /**
      * The certificate or CRL signature.
      */
-    val signature: ByteArray
+    val signature: ByteString
         get() {
             val bitString = parsed.elements[2] as ASN1BitString
             require(bitString.numUnusedBits == 0) {
@@ -228,7 +234,7 @@ sealed class X509Signed() {
             "Expected 3 elements in X.509 signed structure, got ${seq.elements.size}"
         }
         // Force raw TBS slice extraction so header length encodings are validated strictly.
-        rawTbsCertificate
+        tbsCertificate
         val outerAlg = seq.elements[1] as? ASN1Sequence
             ?: throw IllegalArgumentException("Invalid outer signatureAlgorithm")
         require(outerAlg == tbsSignatureAlgorithmSeq) {
@@ -283,7 +289,7 @@ sealed class X509Signed() {
         return null
     }
 
-    private fun extractRawTbs(bytes: ByteArray): ByteArray {
+    private fun extractRawTbs(bytes: ByteArray): ByteString {
         val (outerLenOff, outerId) = ASN1.decodeIdentifierOctets(bytes, 0)
         require(
             outerId.cls == ASN1TagClass.UNIVERSAL &&
@@ -311,7 +317,7 @@ sealed class X509Signed() {
         require(tbsLen in 0..tbsRemaining) {
             "X.509 TBS SEQUENCE extends past encoded bytes"
         }
-        return bytes.copyOfRange(tbsStart, tbsContentOff + tbsLen)
+        return ByteString(bytes, tbsStart, tbsContentOff + tbsLen)
     }
 
     private fun getExtensionOIDs(getCritical: Boolean): Set<String> {
@@ -337,7 +343,7 @@ sealed class X509Signed() {
      * @param oid the OID to get the extension from
      * @return the bytes of the extension or `null` if no such extension exist.
      */
-    fun getExtensionValue(oid: String): ByteArray? {
+    fun getExtensionValue(oid: String): ByteString? {
         val extSeq = getExtensionsSeq() ?: return null
         for (ext in extSeq.elements) {
             ext as ASN1Sequence
@@ -364,7 +370,7 @@ sealed class X509Signed() {
                             oid = (ext.elements[0] as ASN1ObjectIdentifier).oid,
                             isCritical = (ext.elements.size == 3)
                                     && (ext.elements[1] as ASN1Boolean).value,
-                            data = ByteString(dataField)
+                            data = dataField
                         )
                     )
                 }
@@ -435,17 +441,6 @@ sealed class X509SignedBuilder<BuilderT: X509SignedBuilder<BuilderT>>(
      * @param value the bytes of the extension
      * @return the builder.
      */
-    fun addExtension(oid: String, critical: Boolean, value: ByteArray): BuilderT =
-        addExtension(oid, critical, ByteString(value))
-
-    /**
-     * Adds an X.509 extension to the certificate or CRL
-     *
-     * @param oid the OID for the extension.
-     * @param critical the criticality flag.
-     * @param value the bytes of the extension
-     * @return the builder.
-     */
     fun addExtension(oid: String, critical: Boolean, value: ByteString): BuilderT {
         extensions.put(oid, Extension(critical, value))
         return self
@@ -491,14 +486,14 @@ sealed class X509SignedBuilder<BuilderT: X509SignedBuilder<BuilderT>>(
                             listOf(
                                 ASN1ObjectIdentifier(oid),
                                 ASN1Boolean(true),
-                                ASN1OctetString(ext.value.toByteArray())
+                                ASN1OctetString(ext.value)
                             )
                         )
                     } else {
                         ASN1Sequence(
                             listOf(
                                 ASN1ObjectIdentifier(oid),
-                                ASN1OctetString(ext.value.toByteArray())
+                                ASN1OctetString(ext.value)
                             )
                         )
                     }
@@ -515,7 +510,7 @@ sealed class X509SignedBuilder<BuilderT: X509SignedBuilder<BuilderT>>(
         val tbsCert = ASN1Sequence(tbsList)
 
         val encodedTbsCert = ASN1.encode(tbsCert)
-        val signature = signingKey.sign(encodedTbsCert)
+        val signature = encodedTbsCert.withUnsafeByteArray { signingKey.sign(it) }
         val encodedSignature = when (signingKey.algorithm) {
             Algorithm.ES256, Algorithm.ESP256, Algorithm.ESB256,
             Algorithm.ES384, Algorithm.ESP384, Algorithm.ESB384, Algorithm.ESB320,
@@ -533,7 +528,7 @@ sealed class X509SignedBuilder<BuilderT: X509SignedBuilder<BuilderT>>(
         return ASN1Sequence(listOf(
             tbsCert,
             signatureAlgorithmSeq,
-            ASN1BitString(0, encodedSignature.toByteArray()),
+            ASN1BitString(0, encodedSignature),
         ))
     }
 

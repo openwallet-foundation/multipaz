@@ -1,5 +1,6 @@
 package org.multipaz.mpzpass
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -234,7 +235,7 @@ data class MpzPassMetadata(
      *
      * @return The CBOR-encoded bytes.
      */
-    fun toCbor(): ByteArray = Cbor.encode(toDataItem())
+    fun toCbor(): ByteString = Cbor.encode(toDataItem())
 
     companion object {
         /**
@@ -286,6 +287,6 @@ data class MpzPassMetadata(
          * @throws IllegalArgumentException if CBOR decoding fails or the structure is malformed.
          */
         @Throws(IllegalArgumentException::class)
-        fun fromCbor(data: ByteArray): MpzPassMetadata = fromDataItem(Cbor.decode(data))
+        fun fromCbor(data: ByteString): MpzPassMetadata = fromDataItem(Cbor.decode(data))
     }
 }

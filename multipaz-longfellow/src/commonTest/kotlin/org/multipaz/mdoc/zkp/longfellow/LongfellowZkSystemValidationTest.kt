@@ -112,8 +112,8 @@ class LongfellowZkSystemValidationTest {
 
         val testTime = MdocTestDataProvider.getProofGenerationDate().toInstant(TimeZone.UTC)
         val spec = createV6OneAttrSpec(system)
-        val sessionTranscript = Cbor.decode(MdocTestDataProvider.getTranscript().toByteArray())
-        val document = MdocDocument.fromDataItem(Cbor.decode(MdocTestDataProvider.getMdocBytes().toByteArray()))
+        val sessionTranscript = Cbor.decode(MdocTestDataProvider.getTranscript())
+        val document = MdocDocument.fromDataItem(Cbor.decode(MdocTestDataProvider.getMdocBytes()))
 
         val validDoc = system.generateProof(spec, document, sessionTranscript, testTime)
         system.verifyProof(validDoc, spec, sessionTranscript, atTime = testTime)
@@ -146,8 +146,8 @@ class LongfellowZkSystemValidationTest {
         val testTime = MdocTestDataProvider.getProofGenerationDate().toInstant(TimeZone.UTC)
         val spec1 = createV6OneAttrSpec(system)
         val spec2 = createV6TwoAttrSpec(system)
-        val sessionTranscript = Cbor.decode(MdocTestDataProvider.getTranscript().toByteArray())
-        val document = MdocDocument.fromDataItem(Cbor.decode(MdocTestDataProvider.getMdocBytes().toByteArray()))
+        val sessionTranscript = Cbor.decode(MdocTestDataProvider.getTranscript())
+        val document = MdocDocument.fromDataItem(Cbor.decode(MdocTestDataProvider.getMdocBytes()))
         val validDoc = system.generateProof(spec1, document, sessionTranscript, testTime)
 
         // 0 attributes
@@ -200,8 +200,8 @@ class LongfellowZkSystemValidationTest {
         val testTime = MdocTestDataProvider.getProofGenerationDate().toInstant(TimeZone.UTC)
         val specV6 = createV6OneAttrSpec(system)
         val specV7 = createV7OneAttrSpec(system)
-        val sessionTranscript = Cbor.decode(MdocTestDataProvider.getTranscript().toByteArray())
-        val document = MdocDocument.fromDataItem(Cbor.decode(MdocTestDataProvider.getMdocBytes().toByteArray()))
+        val sessionTranscript = Cbor.decode(MdocTestDataProvider.getTranscript())
+        val document = MdocDocument.fromDataItem(Cbor.decode(MdocTestDataProvider.getMdocBytes()))
         val validDoc = system.generateProof(specV6, document, sessionTranscript, testTime)
 
         // 16 chars ('ä' = 2 UTF-8 bytes) => 32 UTF-8 bytes => CBOR tstr is 34 bytes > v7 32-byte limit.
@@ -415,7 +415,7 @@ class LongfellowZkSystemValidationTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(buildCborArray { add("TestHandover"); add(ByteArray(32) { 0x42 }) })
+            add(buildCborArray { add("TestHandover"); add(ByteString(ByteArray(32) { 0x42 })) })
         }
 
         suspend fun mintDocument(
@@ -442,7 +442,7 @@ class LongfellowZkSystemValidationTest {
             val taggedMso = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(Cbor.encode(mso.toDataItem()))))
             val issuerAuth = Cose.coseSign1Sign(
                 signingKey = dsKey,
-                message = taggedMso,
+                message = taggedMso.toByteArray(),
                 includeMessageInPayload = true,
                 protectedHeaders = issuerProtectedHeaders,
                 unprotectedHeaders = mapOf(

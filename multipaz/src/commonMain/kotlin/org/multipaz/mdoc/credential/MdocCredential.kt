@@ -151,14 +151,14 @@ internal class MdocCredentialCache {
                 return existing
             }
         }
-        val issuerSigned = Cbor.decode(rawData.toByteArray())
+        val issuerSigned = Cbor.decode(rawData)
         val issuerAuth = issuerSigned["issuerAuth"].asCoseSign1
         val issuerNamespaces = if (issuerSigned.hasKey("nameSpaces")) {
             IssuerNamespaces.fromDataItem(issuerSigned["nameSpaces"])
         } else {
             null
         }
-        val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!.toByteArray()).asTagged.asBstr
+        val encodedMobileSecurityObject = Cbor.decode(issuerAuth.payload!!).asTagged.asBstr
         val mso = MobileSecurityObject.fromDataItem(Cbor.decode(encodedMobileSecurityObject))
         val issuerCertChain = (issuerAuth.protectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
             ?: issuerAuth.unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel])!!.asX509CertChain
@@ -231,7 +231,7 @@ internal suspend fun MdocCredential.validateMdocImpl(
 ): ValidationResult = buildValidationResult {
     val credential = this@validateMdocImpl as Credential
     val issuerSigned = try {
-        Cbor.decode(issuerProvidedAuthenticationData.toByteArray())
+        Cbor.decode(issuerProvidedAuthenticationData)
     } catch (e: Throwable) {
         addError("issuerProvidedAuthenticationData is not valid CBOR: ${e.message}")
         return@buildValidationResult
@@ -287,7 +287,7 @@ internal suspend fun MdocCredential.validateMdocImpl(
                 addError("issuerAuth payload is null (detached payload is not permitted in IssuerSigned)")
             } else {
                 val decodedPayload = try {
-                    Cbor.decode(payload.toByteArray())
+                    Cbor.decode(payload)
                 } catch (e: Throwable) {
                     addError("Failed to decode issuerAuth payload CBOR: ${e.message}")
                     null

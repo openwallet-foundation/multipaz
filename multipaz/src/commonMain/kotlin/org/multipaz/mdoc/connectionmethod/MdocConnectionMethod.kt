@@ -11,6 +11,7 @@ import org.multipaz.nfc.NdefRecord
 import org.multipaz.nfc.Nfc as NfcConst
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Engagement context in which a `DeviceRetrievalMethod` CBOR structure is encoded or decoded.
@@ -190,7 +191,7 @@ sealed class MdocConnectionMethod {
      */
     fun toDeviceEngagement(
         engagementType: MdocEngagementType = MdocEngagementType.DEVICE_QR,
-    ): ByteArray = Cbor.encode(encodeDeviceRetrievalMethods(listOf(this), engagementType).single())
+    ): ByteArray = Cbor.encode(encodeDeviceRetrievalMethods(listOf(this), engagementType).single()).toByteArray()
 
     /**
      * Bluetooth Low Energy (BLE) connection methods according to ISO/IEC 18013-5 Second Edition clauses 10.1.1–10.1.3.
@@ -563,7 +564,7 @@ sealed class MdocConnectionMethod {
             encodedDeviceRetrievalMethod: ByteArray,
             senderRole: MdocRole = MdocRole.MDOC,
         ): List<MdocConnectionMethod> =
-            decodeDeviceRetrievalMethods(listOf(Cbor.decode(encodedDeviceRetrievalMethod)), senderRole)
+            decodeDeviceRetrievalMethods(listOf(Cbor.decode(encodedDeviceRetrievalMethod.wrapAsByteStringUnsafe())), senderRole)
 
         /**
          * Encodes a list of single-mode [MdocConnectionMethod] entries into NFC Forum Connection Handover

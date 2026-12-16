@@ -2,6 +2,7 @@ package org.multipaz.cose
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
@@ -24,14 +25,13 @@ import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.testUtilSetupCryptoProvider
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toHex
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.test.BeforeTest
 
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -47,9 +47,9 @@ class CoseTests {
         //
         //   https://datatracker.ietf.org/doc/html/rfc9052#name-public-keys
         //
-        val x = "65eda5a12577c2bae829437fe338701a10aaa375e1bb5b5de108de439c08551d".fromHex()
-        val y = "1e52ed75701163f7f9e40ddf9f341b3dc9ba860af7e0ca7ca7e9eecd0084d19c".fromHex()
-        val id = "meriadoc.brandybuck@buckland.example".encodeToByteArray()
+        val x = "65eda5a12577c2bae829437fe338701a10aaa375e1bb5b5de108de439c08551d".fromHexByteString()
+        val y = "1e52ed75701163f7f9e40ddf9f341b3dc9ba860af7e0ca7ca7e9eecd0084d19c".fromHexByteString()
+        val id = "meriadoc.brandybuck@buckland.example".encodeToByteString()
         val item = buildCborMap {
             put(-1, 1)
             put(-2, x)
@@ -59,15 +59,15 @@ class CoseTests {
         }
         val coseKey = item.asCoseKey
         assertEquals(Cose.COSE_KEY_TYPE_EC2, coseKey.keyType.asNumber)
-        assertContentEquals(id, coseKey.labels[Cose.COSE_KEY_KID.toCoseLabel]!!.asBstr)
-        assertContentEquals(x, coseKey.labels[Cose.COSE_KEY_PARAM_X.toCoseLabel]!!.asBstr)
-        assertContentEquals(y, coseKey.labels[Cose.COSE_KEY_PARAM_Y.toCoseLabel]!!.asBstr)
+        assertEquals(id, coseKey.labels[Cose.COSE_KEY_KID.toCoseLabel]!!.asBstr)
+        assertEquals(x, coseKey.labels[Cose.COSE_KEY_PARAM_X.toCoseLabel]!!.asBstr)
+        assertEquals(y, coseKey.labels[Cose.COSE_KEY_PARAM_Y.toCoseLabel]!!.asBstr)
 
         // Also check we can get an EcPublicKey from this
         val key = coseKey.ecPublicKey as EcPublicKeyDoubleCoordinate
         assertEquals(EcCurve.P256, key.curve)
-        assertEquals(ByteString(x), key.x)
-        assertEquals(ByteString(y), key.y)
+        assertEquals(x, key.x)
+        assertEquals(y, key.y)
     }
 
     @Test
@@ -101,8 +101,8 @@ class CoseTests {
         //
         //  https://datatracker.ietf.org/doc/html/rfc9052#name-public-keys
         //
-        val x = "bac5b11cad8f99f9c72b05cf4b9e26d244dc189f745228255a219a86d6a09eff".fromHex()
-        val y = "20138bf82dc1b6d562be0fa54ab7804a3a64b6d72ccfed6b6fb6ed28bbfc117e".fromHex()
+        val x = "bac5b11cad8f99f9c72b05cf4b9e26d244dc189f745228255a219a86d6a09eff".fromHexByteString()
+        val y = "20138bf82dc1b6d562be0fa54ab7804a3a64b6d72ccfed6b6fb6ed28bbfc117e".fromHexByteString()
         val coseKey = buildCborMap {
             put(-1, 1)
             put(-2, x)
@@ -114,11 +114,11 @@ class CoseTests {
                 Pair(1L.toCoseLabel, (-7).toDataItem())
             ),
             mutableMapOf(
-                Pair(11L.toCoseLabel, byteArrayOf(1, 1).toDataItem())
+                Pair(11L.toCoseLabel, ByteString(1, 1).toDataItem())
             ),
-            ByteString(("8eb33e4ca31d1c465ab05aac34cc6b23d58fef5c083106c4" +
+            ("8eb33e4ca31d1c465ab05aac34cc6b23d58fef5c083106c4" +
                     "d25a91aef0b0117e2af9a291aa32e14ab834dc56ed2a223444547e01f11d3b0916e5" +
-                    "a4c345cacb36").fromHex()),
+                    "a4c345cacb36").fromHexByteString(),
             ByteString("This is the content.".encodeToByteArray())
         )
 
@@ -490,7 +490,7 @@ class CoseTests {
                     "23032312d31302d30315431333a33303a30325a584059e64205df1e2f708dd6db0847aed7" +
                     "9fc7c0201d80fa55badcaf2e1bcf5902e1e5a62e4832044b890ad85aa53f129134775d733" +
                     "754d7cb7a413766aeff13cb2e"
-        val coseSign1 = Cbor.decode(issuerAuth.fromHex()).asCoseSign1
+        val coseSign1 = Cbor.decode(issuerAuth.fromHexByteString()).asCoseSign1
 
         val signatureAlgorithm = coseSign1.protectedHeaders[Cose.COSE_LABEL_ALG.toCoseLabel]!!.asNumber
         assertEquals(signatureAlgorithm, Algorithm.ES256.coseAlgorithmIdentifier!!.toLong())
@@ -502,9 +502,9 @@ class CoseTests {
         assertEquals("C=US,CN=utopia iaca", cert.issuer.name)
         assertEquals("C=US,CN=utopia ds", cert.subject.name)
 
-        val x = "ace7ab7340e5d9648c5a72a9a6f56745c7aad436a03a43efea77b5fa7b88f019".fromHex()
-        val y = "7d57d8983e1b37d3a539f4d588365e38cbbf5b94d68c547b5bc8731dcd2f146b".fromHex()
-        val publicKey = EcPublicKeyDoubleCoordinate(EcCurve.P256, ByteString(x), ByteString(y))
+        val x = "ace7ab7340e5d9648c5a72a9a6f56745c7aad436a03a43efea77b5fa7b88f019".fromHexByteString()
+        val y = "7d57d8983e1b37d3a539f4d588365e38cbbf5b94d68c547b5bc8731dcd2f146b".fromHexByteString()
+        val publicKey = EcPublicKeyDoubleCoordinate(EcCurve.P256, x, y)
         assertEquals(publicKey, cert.ecPublicKey)
     }
 
@@ -728,7 +728,7 @@ class CoseTests {
             // Invalid element type inside crit array (bstr)
             mapOf(
                 CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem(),
-                critLabel to buildCborArray { add(Bstr(byteArrayOf(1))) },
+                critLabel to buildCborArray { add(Bstr(ByteString(1))) },
             ),
             // Out-of-range Uint label
             mapOf(

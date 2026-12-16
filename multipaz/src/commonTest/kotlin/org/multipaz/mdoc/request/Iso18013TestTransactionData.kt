@@ -8,6 +8,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.Simple
 import org.multipaz.cbor.Tstr
@@ -115,7 +116,7 @@ class Iso18013TestTransactionData {
             )
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val txAData = TxA.serializeIso18013Request("nonceA")
         val txBData = TxB.serializeIso18013Request("nonceB")
         val deviceRequest = buildDeviceRequest(
@@ -213,7 +214,7 @@ class Iso18013TestTransactionData {
             )
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val txAData = TxA.serializeIso18013Request("nonceA")
         val txBData = TxB.serializeIso18013Request("nonceB")
         val deviceRequest = buildDeviceRequest(
@@ -311,7 +312,7 @@ class Iso18013TestTransactionData {
             )
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val txAData = TxA.serializeIso18013Request("nonceA")
         val txBData = TxB.serializeIso18013Request("nonceB")
         val deviceRequest = buildDeviceRequest(
@@ -407,7 +408,7 @@ class Iso18013TestTransactionData {
             keyAuthorizedDataElements = emptyMap()
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val txAData = TxA.serializeIso18013Request("nonceA")
         val txBData = TxB.serializeIso18013Request("nonceB")
         val deviceRequest = buildDeviceRequest(
@@ -474,7 +475,7 @@ class Iso18013TestTransactionData {
             keyAuthorizedDataElements = emptyMap()
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val txAData = TxA.serializeIso18013Request("nonceA")
         // Request TxA with fallback to given_name
         val deviceRequest = buildDeviceRequest(
@@ -566,7 +567,7 @@ class Iso18013TestTransactionData {
             )
         )
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val txAData = TxA.serializeIso18013Request("nonceA")
         val txBData = TxB.serializeIso18013Request("nonceB")
 

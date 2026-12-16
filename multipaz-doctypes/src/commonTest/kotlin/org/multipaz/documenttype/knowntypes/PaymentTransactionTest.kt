@@ -1,7 +1,6 @@
 package org.multipaz.documenttype.knowntypes
 
 import kotlinx.coroutines.test.runTest
-import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborDouble
 import org.multipaz.cbor.Tstr
@@ -20,7 +19,7 @@ class PaymentTransactionTest {
             type = PaymentTransaction,
             payload = payload,
             protocol = TransactionProtocol.ISO_18013_5,
-            rawBytes = ByteString(Cbor.encode(dataItem)),
+            rawBytes = Cbor.encode(dataItem),
         )
 
         assertFailsWith(IllegalStateException::class) {
@@ -42,7 +41,7 @@ class PaymentTransactionTest {
             type = PaymentTransaction,
             payload = payload,
             protocol = TransactionProtocol.ISO_18013_5,
-            rawBytes = ByteString(Cbor.encode(dataItem)),
+            rawBytes = Cbor.encode(dataItem),
         )
 
         assertFailsWith(IllegalStateException::class) {
@@ -64,7 +63,7 @@ class PaymentTransactionTest {
             type = PaymentTransaction,
             payload = payload,
             protocol = TransactionProtocol.ISO_18013_5,
-            rawBytes = ByteString(Cbor.encode(dataItem)),
+            rawBytes = Cbor.encode(dataItem),
         )
 
         assertFailsWith(IllegalStateException::class) {

@@ -296,7 +296,7 @@ class NfcEngagementHelperTest {
                     else -> "ChBleOptions CBOR:"
                 }
                 val diag = Cbor.toDiagnostics(
-                    record.payload.toByteArray(),
+                    record.payload,
                     setOf(DiagnosticOption.PRETTY_PRINT, DiagnosticOption.EMBEDDED_CBOR)
                 ).replace("\n", "\n  ")
                 return "$label\n  $diag"
@@ -582,7 +582,7 @@ class NfcEngagementHelperTest {
         assertEquals(MdocHandoverType.STATIC_HANDOVER, handoverResult!!.type)
         assertEquals(getCoreConnectionMethods(), handoverResult.connectionMethods)
         assertArrayEquals(helper.deviceEngagement, handoverResult.encodedDeviceEngagement.toByteArray())
-        assertArrayEquals(helper.handover, Cbor.encode(handoverResult.handover))
+        assertArrayEquals(helper.handover, Cbor.encode(handoverResult.handover).toByteArray())
         assertEquals(1, handoverSelectSentCount)
 
         val expectedTranscript = """
@@ -711,7 +711,7 @@ class NfcEngagementHelperTest {
             handoverResult.connectionMethods
         )
         assertArrayEquals(helper.deviceEngagement, handoverResult.encodedDeviceEngagement.toByteArray())
-        assertArrayEquals(helper.handover, Cbor.encode(handoverResult.handover))
+        assertArrayEquals(helper.handover, Cbor.encode(handoverResult.handover).toByteArray())
         assertEquals(1, twoWayDetectedCount)
         assertEquals(1, handoverSelectSentCount)
 
@@ -929,7 +929,7 @@ class NfcEngagementHelperTest {
         assertEquals(MdocHandoverType.NEGOTIATED_HANDOVER, handoverResult!!.type)
         assertEquals(nfcOnly, handoverResult.connectionMethods)
         assertArrayEquals(helper.deviceEngagement, handoverResult.encodedDeviceEngagement.toByteArray())
-        assertArrayEquals(helper.handover, Cbor.encode(handoverResult.handover))
+        assertArrayEquals(helper.handover, Cbor.encode(handoverResult.handover).toByteArray())
 
         val expectedTranscript = """
             # The mdoc reader selects the NDEF Type 4 Tag application.
@@ -1123,7 +1123,7 @@ class NfcEngagementHelperTest {
             handoverResult.connectionMethods
         )
         assertArrayEquals(helper.deviceEngagement, handoverResult.encodedDeviceEngagement.toByteArray())
-        assertArrayEquals(helper.handover, Cbor.encode(handoverResult.handover))
+        assertArrayEquals(helper.handover, Cbor.encode(handoverResult.handover).toByteArray())
 
         val expectedTranscript = """
             # The mdoc reader selects the NDEF Type 4 Tag application.
@@ -1343,7 +1343,7 @@ class NfcEngagementHelperTest {
             handoverResult.connectionMethods
         )
         assertArrayEquals(helper.deviceEngagement, handoverResult.encodedDeviceEngagement.toByteArray())
-        assertArrayEquals(helper.handover, Cbor.encode(handoverResult.handover))
+        assertArrayEquals(helper.handover, Cbor.encode(handoverResult.handover).toByteArray())
 
         val expectedTranscript = """
             # The mdoc reader selects the NDEF Type 4 Tag application.
@@ -1568,7 +1568,7 @@ class NfcEngagementHelperTest {
     @Test
     fun testLegacyReaderStaticHandoverAgainstCoreMdocNfcEngagementHelper() = runTest {
         var coreEncodedDeviceEngagement: ByteString? = null
-        var coreHandoverBytes: ByteArray? = null
+        var coreHandoverBytes: ByteString? = null
         val coreHelper = MdocNfcEngagementHelper(
             eDeviceKey = getEDeviceKeyPub(),
             onHandoverComplete = { connectionMethods, encodedDeviceEngagement, handover ->
@@ -1620,13 +1620,13 @@ class NfcEngagementHelperTest {
 
         val legacyHandover = Cbor.encode(
             CborArray.builder()
-                .add(initialNdef)
+                .add(ByteString(initialNdef))
                 .add(Simple.NULL)
                 .end()
                 .build()
         )
         assertArrayEquals(coreEncodedDeviceEngagement!!.toByteArray(), parsedHs.encodedDeviceEngagement)
-        assertArrayEquals(coreHandoverBytes!!, legacyHandover)
+        assertEquals(coreHandoverBytes!!, legacyHandover)
 
         val expectedTranscript = """
             # The mdoc reader selects the NDEF Type 4 Tag application.
@@ -1726,7 +1726,7 @@ class NfcEngagementHelperTest {
     @Test
     fun testLegacyReaderNegotiatedHandoverAgainstCoreMdocNfcEngagementHelper() = runTest {
         var coreEncodedDeviceEngagement: ByteString? = null
-        var coreHandoverBytes: ByteArray? = null
+        var coreHandoverBytes: ByteString? = null
         var coreSelectedMethod: CoreMdocConnectionMethod? = null
         val coreHelper = MdocNfcEngagementHelper(
             eDeviceKey = getEDeviceKeyPub(),
@@ -1795,13 +1795,13 @@ class NfcEngagementHelperTest {
         )
         val legacyHandover = Cbor.encode(
             CborArray.builder()
-                .add(hsMessage)
-                .add(hrMessage)
+                .add(ByteString(hsMessage))
+                .add(ByteString(hrMessage))
                 .end()
                 .build()
         )
         assertArrayEquals(coreEncodedDeviceEngagement!!.toByteArray(), parsedHs.encodedDeviceEngagement)
-        assertArrayEquals(coreHandoverBytes!!, legacyHandover)
+        assertEquals(coreHandoverBytes!!, legacyHandover)
 
         val expectedTranscript = """
             # The mdoc reader selects the NDEF Type 4 Tag application.

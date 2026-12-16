@@ -1,5 +1,6 @@
 package com.android.identity.android.mdoc.transport
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.CborArray
 import org.multipaz.cbor.CborMap
@@ -21,7 +22,7 @@ class MdocConnectionMethodTcp(val host: String, val port: Int) : MdocConnectionM
                 .add(mapBuilder.end().build())
                 .end()
                 .build()
-        )
+        ).toByteArray()
     }
 
     override fun toNdefRecord(
@@ -53,7 +54,7 @@ class MdocConnectionMethodTcp(val host: String, val port: Int) : MdocConnectionM
         private const val OPTION_KEY_PORT = 1L
         @JvmStatic
         fun fromDeviceEngagementTcp(encodedDeviceRetrievalMethod: ByteArray): MdocConnectionMethodTcp? {
-            val array = Cbor.decode(encodedDeviceRetrievalMethod).asArray
+            val array = Cbor.decode(ByteString(encodedDeviceRetrievalMethod)).asArray
             val type = array[0].asNumber
             val version = array[1].asNumber
             require(type == METHOD_TYPE)

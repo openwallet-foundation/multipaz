@@ -1,6 +1,8 @@
 package org.multipaz.cbor
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Crypto
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Keyed SipHash-2-4 utilities for hash-flooding-resistant [DataItem.hashCode] implementations.
@@ -30,7 +32,7 @@ internal object CborHash {
     private val key1: Long
 
     init {
-        val keyBytes = Crypto.secureRandom.nextBytes(16)
+        val keyBytes = Crypto.secureRandom.nextBytes(16).wrapAsByteStringUnsafe()
         key0 = readLe64(keyBytes, 0)
         key1 = readLe64(keyBytes, 8)
     }
@@ -78,7 +80,7 @@ internal object CborHash {
         fun finishFolded(lastBlock: Long): Int = foldToInt(finish(lastBlock))
     }
 
-    private fun readLe64(bytes: ByteArray, offset: Int): Long =
+    private fun readLe64(bytes: ByteString, offset: Int): Long =
         (bytes[offset].toLong() and 0xffL) or
             ((bytes[offset + 1].toLong() and 0xffL) shl 8) or
             ((bytes[offset + 2].toLong() and 0xffL) shl 16) or
@@ -92,7 +94,7 @@ internal object CborHash {
 
     private fun absorbBytesAndFinish(
         state: SipHashState,
-        bytes: ByteArray,
+        bytes: ByteString,
         lengthOffset: Long
     ): Long {
         var i = 0
@@ -112,7 +114,7 @@ internal object CborHash {
     internal fun newState(): SipHashState = SipHashState(key0, key1)
 
     internal fun sipHash24(k0: Long, k1: Long, data: ByteArray): Long =
-        absorbBytesAndFinish(SipHashState(k0, k1), data, 0L)
+        absorbBytesAndFinish(SipHashState(k0, k1), data.wrapAsByteStringUnsafe(), 0L)
 
     internal fun hashLong(tag: Int, value: Long): Int {
         val state = SipHashState(key0, key1)
@@ -134,13 +136,13 @@ internal object CborHash {
         return state.finish((tag.toLong() and 0xffL) or (9L shl 56))
     }
 
-    internal fun hashBytes64(tag: Int, bytes: ByteArray): Long {
+    internal fun hashBytes64(tag: Int, bytes: ByteString): Long {
         val state = SipHashState(key0, key1)
         state.absorb(tag.toLong() and 0xffL)
         return absorbBytesAndFinish(state, bytes, 8L)
     }
 
-    internal fun hashBytes(tag: Int, bytes: ByteArray): Int = foldToInt(hashBytes64(tag, bytes))
+    internal fun hashBytes(tag: Int, bytes: ByteString): Int = foldToInt(hashBytes64(tag, bytes))
 
     internal fun hashString64(tag: Int, value: String): Long {
         val state = SipHashState(key0, key1)

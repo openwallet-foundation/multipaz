@@ -1,6 +1,7 @@
 package org.multipaz.mdoc.devicesigned
 
 import kotlinx.datetime.LocalDate
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DiagnosticOption
@@ -17,7 +18,7 @@ class DeviceNamespacesTest {
             addNamespace("org.iso.18013.5.1") {
                 addDataElement("given_name", Tstr("Erika"))
                 addDataElement("family_name", Tstr("Mustermann"))
-                addDataElement("portrait", Bstr(byteArrayOf(1, 2, 3)))
+                addDataElement("portrait", Bstr(ByteString(1, 2, 3)))
                 addDataElement("issue_date", LocalDate.parse("2025-02-20").toDataItemFullDate())
             }
             addNamespace("org.iso.18013.5.1.aamva") {

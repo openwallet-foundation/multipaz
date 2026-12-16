@@ -1,5 +1,6 @@
 package org.multipaz.mpzpass
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.annotation.CborSerializationImplemented
@@ -117,7 +118,7 @@ data class MpzPassClaimMetadata(
      *
      * @return The CBOR-encoded bytes.
      */
-    fun toCbor(): ByteArray = Cbor.encode(toDataItem())
+    fun toCbor(): ByteString = Cbor.encode(toDataItem())
 
     companion object {
         private const val TAG = "MpzPassClaimMetadata"
@@ -213,6 +214,6 @@ data class MpzPassClaimMetadata(
          * @throws IllegalArgumentException if CBOR decoding fails or required fields are missing or malformed.
          */
         @Throws(IllegalArgumentException::class)
-        fun fromCbor(data: ByteArray): MpzPassClaimMetadata = fromDataItem(Cbor.decode(data))
+        fun fromCbor(data: ByteString): MpzPassClaimMetadata = fromDataItem(Cbor.decode(data))
     }
 }

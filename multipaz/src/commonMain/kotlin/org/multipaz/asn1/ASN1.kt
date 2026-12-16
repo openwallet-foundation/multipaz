@@ -7,6 +7,7 @@ import kotlinx.io.bytestring.ByteStringBuilder
 import org.multipaz.util.appendUInt8
 import org.multipaz.util.getUInt8
 import org.multipaz.util.putUInt32
+import org.multipaz.util.withUnsafeByteArray
 import kotlin.math.max
 
 internal data class IdentifierOctets(
@@ -187,7 +188,7 @@ object ASN1 {
             )
         }
         val nextOffset = contentOffset + length
-        val content = derEncoded.copyOfRange(contentOffset, nextOffset)
+        val content = ByteString(derEncoded, contentOffset, nextOffset)
         val decodedObject = if (idOctets.cls == ASN1TagClass.UNIVERSAL) {
             when (idOctets.tag) {
                 // Note: we currently don't support the following tags and will simply
@@ -208,8 +209,8 @@ object ASN1 {
                 ASN1ObjectIdentifier.TAG_NUMBER -> ASN1ObjectIdentifier.parse(content)
                 ASN1OctetString.TAG_NUMBER -> ASN1OctetString.parse(content)
                 ASN1BitString.TAG_NUMBER -> ASN1BitString.parse(content)
-                ASN1Sequence.TAG_NUMBER -> ASN1Sequence(decodeMultiple(content, depth + 1))
-                ASN1Set.TAG_NUMBER -> ASN1Set(decodeMultiple(content, depth + 1))
+                ASN1Sequence.TAG_NUMBER -> ASN1Sequence(decodeMultiple(derEncoded.copyOfRange(contentOffset, nextOffset), depth + 1))
+                ASN1Set.TAG_NUMBER -> ASN1Set(decodeMultiple(derEncoded.copyOfRange(contentOffset, nextOffset), depth + 1))
                 else -> {
                     if (ASN1IntegerTag.entries.find { it.tag == idOctets.tag } != null ) {
                         ASN1Integer.parse(content, idOctets.tag)
@@ -236,31 +237,22 @@ object ASN1 {
      * @throws IllegalArgumentException if the given bytes are not valid.
      */
     @Throws(IllegalArgumentException::class)
-    fun decode(derEncoded: ByteArray): ASN1Object? {
-        val (newOffset, obj) = try {
-            decode(derEncoded, 0)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            if (e is IllegalArgumentException) throw e
-            throw IllegalArgumentException("Unexpected error decoding", e)
+    fun decode(derEncoded: ByteString): ASN1Object? =
+        derEncoded.withUnsafeByteArray { bytes ->
+            val (newOffset, obj) = try {
+                decode(bytes, 0)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (e is IllegalArgumentException) throw e
+                throw IllegalArgumentException("Unexpected error decoding", e)
+            }
+            if (newOffset != bytes.size) {
+                throw IllegalArgumentException(
+                    "${bytes.size - newOffset} bytes leftover after decoding"
+                )
+            }
+            obj
         }
-        if (newOffset != derEncoded.size) {
-            throw IllegalArgumentException(
-                "${derEncoded.size - newOffset} bytes leftover after decoding"
-            )
-        }
-        return obj
-    }
-
-    /**
-     * Decodes a single DER encoded value.
-     *
-     * @param derEncoded the encoded bytes.
-     * @return a [ASN1Object]-derived instance.
-     * @throws IllegalArgumentException if the given bytes are not valid.
-     */
-    @Throws(IllegalArgumentException::class)
-    fun decode(derEncoded: ByteString): ASN1Object? = decode(derEncoded.toByteArray())
 
     /**
      * Decodes multiple encoded DER values.
@@ -270,13 +262,15 @@ object ASN1 {
      * @throws IllegalArgumentException if the given bytes are not valid.
      */
     @Throws(IllegalArgumentException::class)
-    fun decodeMultiple(derEncoded: ByteArray): List<ASN1Object> =
-        try {
-            decodeMultiple(derEncoded, depth = 0)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            if (e is IllegalArgumentException) throw e
-            throw IllegalArgumentException("Unexpected error decoding", e)
+    fun decodeMultiple(derEncoded: ByteString): List<ASN1Object> =
+        derEncoded.withUnsafeByteArray { bytes ->
+            try {
+                decodeMultiple(bytes, depth = 0)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (e is IllegalArgumentException) throw e
+                throw IllegalArgumentException("Unexpected error decoding", e)
+            }
         }
 
     private fun decodeMultiple(derEncoded: ByteArray, depth: Int): List<ASN1Object> {
@@ -301,10 +295,10 @@ object ASN1 {
      * @param obj a [ASN1Object]-derived instance.
      * @return the encoded bytes.
      */
-    fun encode(obj: ASN1Object): ByteArray {
+    fun encode(obj: ASN1Object): ByteString {
         val builder = ByteStringBuilder()
         obj.encode(builder)
-        return builder.toByteString().toByteArray()
+        return builder.toByteString()
     }
 
     private fun print(

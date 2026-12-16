@@ -4,6 +4,7 @@ package org.multipaz.tools.frontend
 import emotion.react.css
 import kotlinx.browser.window
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
@@ -47,7 +48,7 @@ val MdocViewerComponent = FC {
     fun processResponse(response: DeviceResponse) {
         mainScope.launch {
             try {
-                response.verify(Cbor.decode(byteArrayOf(0x80.toByte())))
+                response.verify(Cbor.decode(ByteString(0x80.toByte())))
             } catch (e: Throwable) {
                 // Bypassing verification errors (due to lack of sessionTranscript)
                 // to unlock the documents property.
@@ -86,7 +87,7 @@ val MdocViewerComponent = FC {
                     parseError = "Input is empty"
                     parsedResponse = null
                 } else {
-                    val dataItem = Cbor.decode(bytes)
+                    val dataItem = Cbor.decode(ByteString(bytes))
                     val response = DeviceResponse.fromDataItem(dataItem)
                     processResponse(response)
                     if (updateHash) {
@@ -654,7 +655,7 @@ val MdocViewerComponent = FC {
 
                                                             if (isImage != null) {
                                                                 img {
-                                                                    src = "data:image/jpeg;base64,${isImage.toBase64()}"
+                                                                    src = "data:image/jpeg;base64,${isImage.toByteArray().toBase64()}"
                                                                     css {
                                                                         maxWidth = 150.px
                                                                         maxHeight = 200.px

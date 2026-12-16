@@ -18,6 +18,7 @@ package com.android.identity.mdoc.engagement
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod.Companion.fromDeviceEngagement
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
 import org.multipaz.crypto.EcPublicKey
@@ -78,19 +79,19 @@ class EngagementParser(private val encodedEngagement: ByteArray) {
         lateinit var originInfos: List<OriginInfo>
 
         fun parse(encodedEngagement: ByteArray) {
-            val map = Cbor.decode(encodedEngagement)
+            val map = Cbor.decode(ByteString(encodedEngagement))
             version = map[0].asTstr
             val security = map[1]
             val cipherSuite = security[0].asNumber
             require(cipherSuite == 1L) { "Expected cipher suite 1, got $cipherSuite" }
             eSenderKey = security[1].asTaggedEncodedCbor.asCoseKey.ecPublicKey
-            this.eSenderKeyBytes = Cbor.encode(security[1])
+            this.eSenderKeyBytes = Cbor.encode(security[1]).toByteArray()
             val connectionMethodsArray = map.getOrNull(2)
             val cms = mutableListOf<MdocConnectionMethod>()
             if (connectionMethodsArray != null) {
                 for (cmDataItem in connectionMethodsArray.asArray) {
                     val connectionMethod = fromDeviceEngagement(
-                        Cbor.encode(cmDataItem)
+                        Cbor.encode(cmDataItem).toByteArray()
                     )
                     if (connectionMethod != null) {
                         cms.add(connectionMethod)

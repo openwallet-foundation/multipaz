@@ -126,7 +126,7 @@ object Cose {
     const val COSE_LABEL_X5CHAIN = 33L
 
     private fun coseBuildToBeSigned(
-        encodedProtectedHeaders: ByteArray,
+        encodedProtectedHeaders: ByteString,
         dataToBeSigned: ByteArray,
     ): ByteArray {
         return Cbor.encode(
@@ -136,14 +136,13 @@ object Cose {
 
                 // We currently don't support Externally Supplied Data (RFC 8152 section 4.3)
                 // so external_aad is the empty bstr
-                val emptyExternalAad = ByteArray(0)
-                add(emptyExternalAad)
+                add(ByteString())
 
                 // Next field is the payload, independently of how it's transported (RFC
                 // 8152 section 4.4).
-                add(dataToBeSigned)
+                add(ByteString(dataToBeSigned))
             }
-        )
+        ).toByteArray()
     }
 
     /**
@@ -179,7 +178,7 @@ object Cose {
                     }
                 )
             } else {
-                byteArrayOf()
+                ByteString()
             }
         val toBeSigned = coseBuildToBeSigned(
             encodedProtectedHeaders = encodedProtectedHeaders,
@@ -354,7 +353,7 @@ object Cose {
                 }
             )
         } else {
-            byteArrayOf()
+            ByteString()
         }
         val toBeSigned = coseBuildToBeSigned(encodedProtectedHeaders, dataToSign)
         val signature = Crypto.sign(key, signatureAlgorithm, toBeSigned)
@@ -395,7 +394,7 @@ object Cose {
                 }
             )
         } else {
-            byteArrayOf()
+            ByteString()
         }
         val toBeMACed = coseBuildToBeMACed(encodedProtectedHeaders, message)
         val mac = Crypto.mac(algorithm, key, toBeMACed)
@@ -408,7 +407,7 @@ object Cose {
     }
 
     private fun coseBuildToBeMACed(
-        encodedProtectedHeaders: ByteArray,
+        encodedProtectedHeaders: ByteString,
         data: ByteArray,
     ): ByteArray {
         return Cbor.encode(
@@ -417,10 +416,9 @@ object Cose {
                 add(encodedProtectedHeaders)
                 // We currently don't support Externally Supplied Data (RFC 8152 section 4.3)
                 // so external_aad is the empty bstr
-                val emptyExternalAad = ByteArray(0)
-                add(emptyExternalAad)
-                add(data)
+                add(ByteString())
+                add(ByteString(data))
             }
-        )
+        ).toByteArray()
     }
 }

@@ -136,7 +136,7 @@ class RpcAuthorizedDeviceClient private constructor(
                     secret = secret
                 )
             } else {
-                HostData.fromCbor(connectionDataBytes.toByteArray())
+                HostData.fromCbor(connectionDataBytes)
             }
 
             val authorizedDispatcher = RpcDispatcherAuth(
@@ -206,7 +206,7 @@ class RpcAuthorizedDeviceClient private constructor(
                 deviceAttestationId = attestationId
             )
             hostsTable.insert(
-                data = ByteString(hostData.toCbor()),
+                data = hostData.toCbor(),
                 key = baseUrl
             )
             return hostData

@@ -1,6 +1,8 @@
 package org.multipaz.webtoken
 
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.Cbor
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.MapBuilder
@@ -83,7 +85,7 @@ suspend fun buildCwt(
     builderAction.invoke(messageBuilder)
     val cose = Cose.coseSign1Sign(
         signingKey = key,
-        message = Cbor.encode(messageBuilder.end().build()),
+        message = Cbor.encode(messageBuilder.end().build()).toByteArray(),
         includeMessageInPayload = true,
         protectedHeaders = adjustedProtectedHeaders,
         unprotectedHeaders = unprotectedHeaders
@@ -91,7 +93,7 @@ suspend fun buildCwt(
     return Cbor.encode(Tagged(
         tagNumber = Tagged.COSE_SIGN1,
         taggedItem = cose.toDataItem()
-    ))
+    )).toByteArray()
 }
 
 private fun AsymmetricKey.addProtectedHeaders(
@@ -105,7 +107,7 @@ private fun AsymmetricKey.addProtectedHeaders(
         is AsymmetricKey.NamedExplicit,
         is AsymmetricKey.NamedSecureAreaBased -> {
             // Must be a Bstr, not Tstr
-            protectedHeader[Cose.COSE_LABEL_KID.toCoseLabel] = keyId.encodeToByteArray().toDataItem()
+            protectedHeader[Cose.COSE_LABEL_KID.toCoseLabel] = keyId.encodeToByteString().toDataItem()
         }
         is AsymmetricKey.AnonymousExplicit,
         is AsymmetricKey.AnonymousSecureAreaBased -> {}

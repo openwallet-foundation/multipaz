@@ -2,6 +2,7 @@ package org.multipaz.cbor
 
 import kotlinx.coroutines.CancellationException
 import kotlin.math.pow
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import org.multipaz.util.appendUInt16
 import org.multipaz.util.appendUInt32
@@ -11,6 +12,7 @@ import org.multipaz.util.getUInt16
 import org.multipaz.util.getUInt32
 import org.multipaz.util.getUInt64
 import org.multipaz.util.getUInt8
+import org.multipaz.util.withUnsafeByteArray
 
 /**
  * CBOR support routines.
@@ -55,12 +57,12 @@ object Cbor {
      * Encodes a data item to CBOR.
      *
      * @param item the [DataItem] to encode.
-     * @returns the bytes of the item.
+     * @return the bytes of the item.
      */
-    fun encode(item: DataItem): ByteArray {
+    fun encode(item: DataItem): ByteString {
         val builder = ByteStringBuilder()
         item.encode(builder)
-        return builder.toByteString().toByteArray()
+        return builder.toByteString()
     }
 
     // returns the new offset, then the length/value encoded in the decoded content
@@ -127,18 +129,18 @@ object Cbor {
     /**
      * Low-level function to decode CBOR.
      *
-     * This decodes a single CBOR data item and also returns the offset of the given byte array
+     * This decodes a single CBOR data item and also returns the offset of the given byte string
      * of the data that was consumed.
      *
      * @param encodedCbor the bytes of the CBOR to decode.
-     * @param offset the offset into the byte array to start decoding.
+     * @param offset the offset into the byte string to start decoding.
      * @return a pair where the first value is the ending offset and the second value is the
      * decoded data item.
      * @throws IllegalArgumentException if the data isn't valid CBOR.
      */
     @Throws(IllegalArgumentException::class)
-    fun decode(encodedCbor: ByteArray, offset: Int): Pair<Int, DataItem> =
-        decode(encodedCbor, offset, 0)
+    fun decode(encodedCbor: ByteString, offset: Int): Pair<Int, DataItem> =
+        encodedCbor.withUnsafeByteArray { decode(it, offset, 0) }
 
     internal fun decode(encodedCbor: ByteArray, offset: Int, depth: Int): Pair<Int, DataItem> {
         if (depth > MAX_DECODE_DEPTH) {
@@ -237,14 +239,17 @@ object Cbor {
     /**
      * Decodes CBOR.
      *
-     * The given [ByteArray] should contain the bytes of a single CBOR data item.
+     * The given [ByteString] should contain the bytes of a single CBOR data item.
      *
      * @param encodedCbor the bytes of the CBOR to decode.
      * @return a [DataItem] with the decoded data.
      * @throws IllegalArgumentException if bytes are left over or the data isn't valid CBOR.
      */
     @Throws(IllegalArgumentException::class)
-    fun decode(encodedCbor: ByteArray): DataItem = decodeWhole(encodedCbor, 0)
+    fun decode(encodedCbor: ByteString): DataItem = decodeWhole(encodedCbor, 0)
+
+    internal fun decodeWhole(encodedCbor: ByteString, depth: Int): DataItem =
+        encodedCbor.withUnsafeByteArray { decodeWhole(it, depth) }
 
     internal fun decodeWhole(encodedCbor: ByteArray, depth: Int): DataItem {
         val (newOffset, item) = decode(encodedCbor, 0, depth)
@@ -322,40 +327,42 @@ object Cbor {
     private fun toDiagnosticsEmbeddedCbor(
         sb: StringBuilder,
         indent: Int,
-        bytes: ByteArray,
+        bytes: ByteString,
         options: Set<DiagnosticOption>,
         depth: Int,
     ) {
         sb.append("<< ")
-        var pos = 0
-        val end = bytes.size
-        var currentDepth = depth
-        var peeledTags = 0
-        while (currentDepth + 2 <= MAX_DECODE_DEPTH) {
-            val payloadStart = peelTag24BstrHeader(bytes, pos, end)
-            if (payloadStart < 0) break
-            sb.append("24(<< ")
-            pos = payloadStart
-            currentDepth += 2
-            peeledTags++
-        }
-        if (currentDepth >= MAX_DECODE_DEPTH) {
-            sb.append("...")
-        } else {
-            val slice = if (pos == 0 && end == bytes.size) bytes else bytes.copyOfRange(pos, end)
-            try {
-                val embeddedItem = decodeWhole(slice, currentDepth + 1)
-                toDiagnostics(sb, indent, embeddedItem, null, options, currentDepth + 1)
-            } catch (_: MaxDecodeDepthExceededException) {
-                sb.append("...")
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                // Never throw an exception
-                sb.append("Error Decoding CBOR")
+        bytes.withUnsafeByteArray { byteArray ->
+            var pos = 0
+            val end = byteArray.size
+            var currentDepth = depth
+            var peeledTags = 0
+            while (currentDepth + 2 <= MAX_DECODE_DEPTH) {
+                val payloadStart = peelTag24BstrHeader(byteArray, pos, end)
+                if (payloadStart < 0) break
+                sb.append("24(<< ")
+                pos = payloadStart
+                currentDepth += 2
+                peeledTags++
             }
-        }
-        repeat(peeledTags) {
-            sb.append(" >>)")
+            if (currentDepth >= MAX_DECODE_DEPTH) {
+                sb.append("...")
+            } else {
+                val slice = if (pos == 0 && end == byteArray.size) byteArray else byteArray.copyOfRange(pos, end)
+                try {
+                    val embeddedItem = decodeWhole(slice, currentDepth + 1)
+                    toDiagnostics(sb, indent, embeddedItem, null, options, currentDepth + 1)
+                } catch (_: MaxDecodeDepthExceededException) {
+                    sb.append("...")
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    // Never throw an exception
+                    sb.append("Error Decoding CBOR")
+                }
+            }
+            repeat(peeledTags) {
+                sb.append(" >>)")
+            }
         }
         sb.append(" >>")
     }
@@ -430,7 +437,8 @@ object Cbor {
                                 } else {
                                     sb.append(", h'")
                                 }
-                                for (b in chunk) {
+                                for (i in 0..<chunk.size) {
+                                    val b = chunk[i]
                                     sb.append(HEX_DIGITS[b.toInt().and(0xff) shr 4])
                                     sb.append(HEX_DIGITS[b.toInt().and(0x0f)])
                                 }
@@ -451,7 +459,8 @@ object Cbor {
                                 }
                             } else {
                                 sb.append("h'")
-                                for (b in item.value) {
+                                for (i in 0..<item.value.size) {
+                                    val b = item.value[i]
                                     sb.append(HEX_DIGITS[b.toInt().and(0xff) shr 4])
                                     sb.append(HEX_DIGITS[b.toInt().and(0x0f)])
                                 }
@@ -629,7 +638,7 @@ object Cbor {
      */
     @Throws(IllegalArgumentException::class)
     fun toDiagnostics(
-        encodedItem: ByteArray,
+        encodedItem: ByteString,
         options: Set<DiagnosticOption> = emptySet()
     ): String {
         val sb = StringBuilder()

@@ -806,7 +806,7 @@ class MdlAgeOverTest {
             expectedResponseMode = OpenID4VP.ResponseMode.DC_API,
         )
         val vpTokenB64 = oid4vpResponse.response["vp_token"]!!.jsonObject["mdl"]!!.jsonArray[0].jsonPrimitive.content
-        val oid4vpDeviceResponse = DeviceResponse.fromDataItem(Cbor.decode(vpTokenB64.fromBase64Url()))
+        val oid4vpDeviceResponse = DeviceResponse.fromDataItem(Cbor.decode(ByteString(vpTokenB64.fromBase64Url())))
         val handoverInfoDigest = Crypto.digest(
             Algorithm.SHA256,
             Cbor.encode(
@@ -815,14 +815,14 @@ class MdlAgeOverTest {
                     add(nonce)
                     add(Simple.NULL)
                 }
-            )
+            ).toByteArray()
         )
         val oid4vpSessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
             addCborArray {
                 add("OpenID4VPDCAPIHandover")
-                add(handoverInfoDigest)
+                add(ByteString(handoverInfoDigest))
             }
         }
         oid4vpDeviceResponse.verify(sessionTranscript = oid4vpSessionTranscript)

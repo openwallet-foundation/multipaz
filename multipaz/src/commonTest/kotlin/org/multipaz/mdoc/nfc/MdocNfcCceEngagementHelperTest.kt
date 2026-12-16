@@ -230,20 +230,20 @@ class MdocNfcCceEngagementHelperTest {
         mdocTransport.open(buildDeviceEngagement(eDeviceKey.publicKey) {}.eDeviceKeyBytes)
 
         val request = Cbor.encode(buildCborMap {
-            put("data", Bstr(byteArrayOf(1, 2, 3)))
-        })
+            put("data", Bstr(ByteString(1, 2, 3)))
+        }).toByteArray()
         mdocReaderTransport.sendMessage(request)
         assertContentEquals(request, mdocTransport.waitForMessage())
 
         val response = Cbor.encode(buildCborMap {
-            put("data", Bstr(byteArrayOf(1, 2, 3, 4)))
-        })
+            put("data", Bstr(ByteString(1, 2, 3, 4)))
+        }).toByteArray()
         mdocTransport.sendMessage(response)
         assertContentEquals(response, mdocReaderTransport.waitForMessage())
 
         val sessionTermination = Cbor.encode(buildCborMap {
             put("status", Constants.SESSION_DATA_STATUS_SESSION_TERMINATION)
-        })
+        }).toByteArray()
 
         mdocReaderTransport.sendMessage(sessionTermination)
         // Calling close() twice immediately after sending session termination (as reader flows do via try/finally)
@@ -402,20 +402,20 @@ class MdocNfcCceEngagementHelperTest {
         mdocTransport.setTransport(bleMdocTransport)
 
         val request = Cbor.encode(buildCborMap {
-            put("data", Bstr(byteArrayOf(1, 2, 3)))
-        })
+            put("data", Bstr(ByteString(1, 2, 3)))
+        }).toByteArray()
         mdocReaderTransport.sendMessage(request)
         assertContentEquals(request, mdocTransport.waitForMessage())
 
         val response = Cbor.encode(buildCborMap {
-            put("data", Bstr(byteArrayOf(1, 2, 3, 4)))
-        })
+            put("data", Bstr(ByteString(1, 2, 3, 4)))
+        }).toByteArray()
         mdocTransport.sendMessage(response)
         assertContentEquals(response, mdocReaderTransport.waitForMessage())
 
         val sessionTermination = Cbor.encode(buildCborMap {
             put("status", Constants.SESSION_DATA_STATUS_SESSION_TERMINATION)
-        })
+        }).toByteArray()
 
         mdocReaderTransport.sendMessage(sessionTermination)
         assertContentEquals(sessionTermination, mdocTransport.waitForMessage())
@@ -491,7 +491,7 @@ class MdocNfcCceEngagementHelperTest {
 
         // Verify that raw DeviceEngagement received from the mdoc had no UUID and no PSM
         val deFromMdoc = DeviceEngagement.fromDataItem(
-            Cbor.decode(handoverResult.encodedDeviceEngagement.toByteArray())
+            Cbor.decode(handoverResult.encodedDeviceEngagement)
         )
         assertEquals(1, deFromMdoc.connectionMethods.size)
         val deBleMethod = deFromMdoc.connectionMethods[0] as MdocConnectionMethod.Ble.DirectL2capCentral
@@ -533,14 +533,14 @@ class MdocNfcCceEngagementHelperTest {
         mdocTransport.setTransport(bleMdocTransport)
 
         val request = Cbor.encode(buildCborMap {
-            put("data", Bstr(byteArrayOf(10, 20, 30)))
-        })
+            put("data", Bstr(ByteString(10, 20, 30)))
+        }).toByteArray()
         mdocReaderTransport.sendMessage(request)
         assertContentEquals(request, mdocTransport.waitForMessage())
 
         val response = Cbor.encode(buildCborMap {
-            put("data", Bstr(byteArrayOf(10, 20, 30, 40)))
-        })
+            put("data", Bstr(ByteString(10, 20, 30, 40)))
+        }).toByteArray()
         mdocTransport.sendMessage(response)
         assertContentEquals(response, mdocReaderTransport.waitForMessage())
     }
@@ -601,7 +601,7 @@ class MdocNfcCceEngagementHelperTest {
         assertEquals(mdocObservedUuid, selected.uuid)
 
         val deFromMdoc = DeviceEngagement.fromDataItem(
-            Cbor.decode(handoverResult.encodedDeviceEngagement.toByteArray())
+            Cbor.decode(handoverResult.encodedDeviceEngagement)
         )
         val deBleMethod = deFromMdoc.connectionMethods[0] as MdocConnectionMethod.Ble.GattPeripheral
         assertEquals(mdocObservedUuid, deBleMethod.uuid)
@@ -805,8 +805,8 @@ class MdocNfcCceEngagementHelperTest {
         tag.failNextTransceive = true
 
         val request = Cbor.encode(buildCborMap {
-            put("data", Bstr(byteArrayOf(1, 2, 3)))
-        })
+            put("data", Bstr(ByteString(1, 2, 3)))
+        }).toByteArray()
         mdocReaderTransport.sendMessage(request)
 
         // The NFC tag must be closed immediately upon NFC transceive failure, before the BLE transaction completes.
@@ -821,8 +821,8 @@ class MdocNfcCceEngagementHelperTest {
         // Meanwhile, the transaction continues and succeeds over BLE.
         assertContentEquals(request, mdocTransport.waitForMessage())
         val response = Cbor.encode(buildCborMap {
-            put("data", Bstr(byteArrayOf(1, 2, 3, 4)))
-        })
+            put("data", Bstr(ByteString(1, 2, 3, 4)))
+        }).toByteArray()
         mdocTransport.sendMessage(response)
         assertContentEquals(response, mdocReaderTransport.waitForMessage())
 
@@ -887,8 +887,8 @@ class MdocNfcCceEngagementHelperTest {
         tag.failNextTransceive = true
 
         val request = Cbor.encode(buildCborMap {
-            put("data", Bstr(byteArrayOf(1, 2, 3)))
-        })
+            put("data", Bstr(ByteString(1, 2, 3)))
+        }).toByteArray()
         mdocReaderTransport.sendMessage(request)
 
         withContext(Dispatchers.Default) {
@@ -924,7 +924,7 @@ class MdocNfcCceEngagementHelperTest {
             MdocConnectionMethod.Ble.GattCentral(uuid = bleUuid),
         )
         val largeReaderEngagement = buildReaderEngagement(eReaderKey = eReaderKey.publicKey) {
-            addOtherInfo(-7L, Bstr(ByteArray(210) { (it and 0xff).toByte() }))
+            addOtherInfo(-7L, Bstr(ByteString(ByteArray(210) { (it and 0xff).toByte() })))
         }
 
         for (maxLen in listOf(100, 261, 300)) {
@@ -990,7 +990,7 @@ class MdocNfcCceEngagementHelperTest {
                         put(0, cmdMax)
                         put(1, respMax)
                     }
-                    return ResponseApdu(Nfc.RESPONSE_STATUS_SUCCESS, ByteString(Cbor.encode(map)))
+                    return ResponseApdu(Nfc.RESPONSE_STATUS_SUCCESS, Cbor.encode(map))
                 }
                 return engagementHelper.processApdu(command)
             }

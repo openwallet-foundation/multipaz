@@ -33,6 +33,8 @@ import org.multipaz.nfc.NfcCommandFailedException
 import org.multipaz.nfc.NfcIsoTag
 import org.multipaz.nfc.ServiceParameterRecord
 import org.multipaz.nfc.ServiceSelectRecord
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.nfc.TnepStatusRecord
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
@@ -193,7 +195,7 @@ suspend fun mdocReaderNfcHandover(
         if (selectApplicationResponse != null) {
             Logger.i(TAG, "Successfully selected NFC CCE AID")
             Logger.d(TAG, "payload: ${selectApplicationResponse.payload.toByteArray().toHex()}")
-            val payload = Cbor.decode(selectApplicationResponse.payload.toByteArray())
+            val payload = Cbor.decode(selectApplicationResponse.payload)
             val apduCommandMaxSizeLong = payload[0].asNumber
             require(apduCommandMaxSizeLong in 1L..CommandApdu.MAX_COMMAND_DATA_FIELD_LENGTH.toLong()) {
                 "apduCommandMaxSize out of range: $apduCommandMaxSizeLong"
@@ -265,7 +267,7 @@ suspend fun mdocReaderNfcHandover(
         val (encodedDeviceEngagement, connectionMethods) = parseHandoverSelectMessage(initialNdefMessage, null)
         check(!connectionMethods.isEmpty()) { "No connection methods in Handover Select" }
         val handover = buildCborArray {
-            add(initialNdefMessage.encode()) // Handover Select message
+            add(initialNdefMessage.encode().wrapAsByteStringUnsafe()) // Handover Select message
             add(Simple.NULL)                 // Handover Request message
         }
         return MdocReaderNfcHandoverResult(
@@ -321,8 +323,8 @@ suspend fun mdocReaderNfcHandover(
     )
 
     val handover = buildCborArray {
-        add(hsMessage.encode()) // Handover Select message
-        add(hrMessage.encode()) // Handover Request message
+        add(hsMessage.encode().wrapAsByteStringUnsafe()) // Handover Select message
+        add(hrMessage.encode().wrapAsByteStringUnsafe()) // Handover Request message
     }
 
     return MdocReaderNfcHandoverResult(
@@ -398,11 +400,13 @@ private suspend fun mdocReaderNfcCceHandover(
     Logger.dCbor(TAG, "CCE Handover Request", cceHandoverRequest)
 
     val encodedCceHandoverSelect = tag.nfcCceTransact(
-        message = ByteString(encodedCceHandoverRequest),
+        message = encodedCceHandoverRequest,
         commandDataFieldMaxLength = tag.effectiveCommandDataFieldMaxLength(apduCommandMaxSize.toLong()),
         responseDataFieldMaxLength = tag.effectiveResponseDataFieldMaxLength(apduResponseMaxSize.toLong()),
-    ).toByteArray()
-    Logger.dCbor(TAG, "CCE Handover Select", encodedCceHandoverSelect)
+    )
+    encodedCceHandoverSelect.withUnsafeByteArray {
+        Logger.dCbor(TAG, "CCE Handover Select", it)
+    }
 
     Logger.i(TAG, "Handover complete")
 
@@ -429,7 +433,7 @@ private suspend fun mdocReaderNfcCceHandover(
 
     return MdocReaderNfcHandoverResult(
         connectionMethods = supplementedConnectionMethods,
-        encodedDeviceEngagement = ByteString(encodedDeviceEngagement),
+        encodedDeviceEngagement = encodedDeviceEngagement,
         handover = handover,
         type = MdocHandoverType.CCE_HANDOVER,
         eReaderKey = eReaderKey,
@@ -472,7 +476,7 @@ private fun generateHandoverRequestMessage(
                     tnf = NdefRecord.Tnf.EXTERNAL_TYPE,
                     type = Nfc.EXTERNAL_TYPE_ISO_18013_5_READER_ENGAGEMENT.encodeToByteString(),
                     id = "mdocreader".encodeToByteString(),
-                    payload = ByteString(encodedReaderEngagement)
+                    payload = encodedReaderEngagement
                 )
             )
         }

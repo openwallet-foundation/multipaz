@@ -67,7 +67,7 @@ class QrEngagementHelper internal constructor(
 
     init {
         val encodedEDeviceKeyBytes =
-            Cbor.encode(Tagged(24, Bstr(Cbor.encode(eDeviceKey.toCoseKey().toDataItem()))))
+            Cbor.encode(Tagged(24, Bstr(Cbor.encode(eDeviceKey.toCoseKey().toDataItem())))).toByteArray()
 
         // Set EDeviceKey for transports we were given.
         if (transports != null) {
@@ -140,7 +140,7 @@ class QrEngagementHelper internal constructor(
             EngagementGenerator(eDeviceKey, EngagementGenerator.ENGAGEMENT_VERSION_1_0)
         engagementGenerator.addConnectionMethods(connectionMethodsSetup)
         deviceEngagement = engagementGenerator.generate()
-        handover = Cbor.encode(Simple.NULL)
+        handover = Cbor.encode(Simple.NULL).toByteArray()
         Logger.dCbor(TAG, "QR DE", deviceEngagement)
         Logger.dCbor(TAG, "QR handover", handover)
     }

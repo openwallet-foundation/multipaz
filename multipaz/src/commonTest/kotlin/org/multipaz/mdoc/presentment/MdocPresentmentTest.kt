@@ -62,7 +62,6 @@ import org.multipaz.util.toBase64Url
 import org.multipaz.util.truncateToWholeSeconds
 import org.multipaz.util.zlibInflate
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -79,7 +78,7 @@ class MdocPresentmentTest {
         harness.initialize()
         harness.provisionStandardDocuments()
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
 
         val encryptionKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val now = Clock.System.now()
@@ -171,8 +170,8 @@ class MdocPresentmentTest {
         assertEquals(1, decryptedDocuments.documents.size)
         assertEquals(1, decryptedDocuments.documents[0].issuerNamespaces.data.size)
         assertEquals(1, decryptedDocuments.documents[0].issuerNamespaces.data[DrivingLicense.MDL_NAMESPACE]!!.size)
-        assertContentEquals(
-            SampleData.PORTRAIT_BASE64URL.fromBase64Url(),
+        assertEquals(
+            ByteString(SampleData.PORTRAIT_BASE64URL.fromBase64Url()),
             decryptedDocuments.documents[0].issuerNamespaces.data[DrivingLicense.MDL_NAMESPACE]!!["portrait"]!!.dataElementValue.asBstr
         )
 
@@ -241,7 +240,7 @@ class MdocPresentmentTest {
         harness.initialize()
         harness.provisionStandardDocuments()
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
 
         val readerKeyPrivate = Crypto.createEcPrivateKey(EcCurve.P256)
         val readerCert = MdocUtil.generateReaderCertificate(
@@ -326,7 +325,7 @@ class MdocPresentmentTest {
                 sessionTranscript = buildCborArray {
                     add(Simple.NULL)
                     add(Simple.NULL)
-                    add(byteArrayOf(9, 9, 9))
+                    add(ByteString(9, 9, 9))
                 }
             )
         }
@@ -340,7 +339,7 @@ class MdocPresentmentTest {
             tagNumber = Tagged.ENCODED_CBOR,
             taggedItem = Bstr(Cbor.encode(sessionTranscript))
         )
-        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes)).toBase64Url()
+        val expectedNonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes).toByteArray()).toBase64Url()
 
         val processedPayload = sdJwtKb.verify(
             issuerKey = harness.dsKey.publicKey,
@@ -365,7 +364,7 @@ class MdocPresentmentTest {
         harness.initialize()
         harness.provisionStandardDocuments()
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val deviceRequest = buildDeviceRequest(
             sessionTranscript = sessionTranscript,
             deviceRequestInfo = null
@@ -477,7 +476,7 @@ class MdocPresentmentTest {
             domainsKeyBoundSdJwt = listOf("sdjwt"),
             domainsKeylessSdJwt = listOf("sdjwt_keyless"),
         )
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
 
         // ISO 18013-5: requester lists v6 before v7 -> mdocPresentment must select v7.
         val deviceRequest = buildDeviceRequest(
@@ -562,7 +561,7 @@ class MdocPresentmentTest {
         )
         val encodedDr = openIdResponse.vpToken["vp_token"]!!.jsonObject["mdl_zk"]!!
             .jsonArray[0].jsonPrimitive.content.fromBase64Url()
-        val openIdDr = DeviceResponse.fromDataItem(Cbor.decode(encodedDr))
+        val openIdDr = DeviceResponse.fromDataItem(Cbor.decode(ByteString(encodedDr)))
         assertEquals("mock_v7", openIdDr.zkDocuments.single().documentData.zkSystemSpecId)
     }
 
@@ -572,7 +571,7 @@ class MdocPresentmentTest {
         harness.initialize()
         harness.provisionStandardDocuments()
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
 
         // 1. v1.0 request without deviceRequestInfo -> DeviceResponse v1.0, docRequestIds omitted
         val req10 = buildDeviceRequest(sessionTranscript = sessionTranscript, version = "1.0") {
@@ -694,10 +693,10 @@ class MdocPresentmentTest {
             domain = "mdoc",
         )
 
-        val aki1 = ByteString(harness.iacaCert.subjectKeyIdentifier!!)
-        val aki2 = ByteString(iaca2Cert.subjectKeyIdentifier!!)
+        val aki1 = harness.iacaCert.subjectKeyIdentifier!!
+        val aki2 = iaca2Cert.subjectKeyIdentifier!!
 
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val encryptionKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val now = Clock.System.now()
         val certValidEnd = (if (now > harness.signedAt) now else harness.signedAt) + 2.hours

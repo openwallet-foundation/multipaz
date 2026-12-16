@@ -3,6 +3,7 @@ package org.multipaz.device
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1OctetString
@@ -26,6 +27,7 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509CertChainValidationException
 import org.multipaz.util.getInt16
 import org.multipaz.util.getInt32
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 
 /**
@@ -40,7 +42,7 @@ data class DeviceAttestationIos(
         validationData: DeviceAttestationValidationData,
         validateAt: Instant
     ) {
-        val attestationDict = Cbor.decode(blob.toByteArray())
+        val attestationDict = Cbor.decode(blob)
         val format = attestationDict["fmt"]
         val attStmt = attestationDict["attStmt"]
         val authDataItem = attestationDict["authData"]
@@ -102,7 +104,7 @@ data class DeviceAttestationIos(
         val octetString = ASN1.decode(tagged.content) as ASN1OctetString
 
         // Compare the actual hash and its expected value
-        if (!octetString.value.contentEquals(authDataHash)) {
+        if (octetString.value != authDataHash.wrapAsByteStringUnsafe()) {
             throw DeviceAttestationException("AuthData or attestationChallenge integrity error")
         }
 
@@ -151,7 +153,7 @@ data class DeviceAttestationIos(
     }
 
     override suspend fun validateAssertion(assertion: DeviceAssertion) {
-        val assertionDict = Cbor.decode(assertion.platformAssertion.toByteArray())
+        val assertionDict = Cbor.decode(assertion.platformAssertion)
         val signatureItem = assertionDict["signature"]
         val authenticatorDataItem = assertionDict["authenticatorData"]
         if (signatureItem !is Bstr || authenticatorDataItem !is Bstr) {
@@ -159,9 +161,9 @@ data class DeviceAttestationIos(
         }
         val authData = authenticatorDataItem.value
 
-        val signature = EcSignature.fromDerEncoded(EcCurve.P256.bitSize, ByteString(signatureItem.value))
+        val signature = EcSignature.fromDerEncoded(EcCurve.P256.bitSize, signatureItem.value)
 
-        val attestationDict = Cbor.decode(blob.toByteArray())
+        val attestationDict = Cbor.decode(blob)
         val attestationData = attestationDict["authData"].asBstr
         val credentialIdLength = attestationData.getInt16(CREDENTIAL_ID_LENGTH_OFFSET)
         val credentialPublicKeyOffset = CREDENTIAL_ID_OFFSET + credentialIdLength
@@ -169,7 +171,7 @@ data class DeviceAttestationIos(
         val publicKey = CoseKey.fromDataItem(publicKeyItem).ecPublicKey
 
         val auth = parseAuthData(attestationData)
-        if (auth.appIdHash != ByteString(authData.sliceArray(0..31))) {
+        if (auth.appIdHash != authData.substring(0, 32)) {
             throw DeviceAssertionException("Application id mismatch")
         }
 
@@ -235,8 +237,8 @@ data class DeviceAttestationIos(
         private const val ATTESTED_CREDENTIAL_DATA_FLAG = 0x40
         private const val EXTENSION_FLAG = 0x80
 
-        private fun parseAuthData(authData: ByteArray): ParsedAuthData {
-            val rpIdHash = ByteString(authData.sliceArray(0..<RP_ID_HASH_SIZE))
+        private fun parseAuthData(authData: ByteString): ParsedAuthData {
+            val rpIdHash = authData.substring(0, RP_ID_HASH_SIZE)
             val flags = authData[FLAGS_OFFSET].toInt() and 0xFF
             val signCount = authData.getInt32(SIGN_COUNT_OFFSET)
             if (signCount != 0) {
@@ -245,12 +247,10 @@ data class DeviceAttestationIos(
             if (flags and ATTESTED_CREDENTIAL_DATA_FLAG == 0) {
                 throw DeviceAttestationException("Required authData part is missing in attestation")
             }
-            val aaguid = ByteString(authData.sliceArray(
-                AAGUID_OFFSET ..< AAGUID_OFFSET + AAGUID_SIZE))
+            val aaguid = authData.substring(AAGUID_OFFSET, AAGUID_OFFSET + AAGUID_SIZE)
             val credentialIdLength = authData.getInt16(CREDENTIAL_ID_LENGTH_OFFSET)
             val credentialPublicKeyOffset = CREDENTIAL_ID_OFFSET + credentialIdLength
-            val credentialId = ByteString(authData.sliceArray(
-                CREDENTIAL_ID_OFFSET..<credentialPublicKeyOffset))
+            val credentialId = authData.substring(CREDENTIAL_ID_OFFSET, credentialPublicKeyOffset)
             val (nextOffset, publicKeyItem) = Cbor.decode(authData, credentialPublicKeyOffset)
             var offset = nextOffset
 

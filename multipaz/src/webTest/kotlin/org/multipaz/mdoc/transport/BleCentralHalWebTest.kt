@@ -384,9 +384,9 @@ class BleCentralHalWebTest {
             )
             addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = otherUuid))
         }.toDataItem(MdocEngagementType.DEVICE_QR)
-        val qrUri = "mdoc:${Cbor.encode(deItem).toBase64Url()}"
+        val qrUri = "mdoc:${Cbor.encode(deItem).toByteArray().toBase64Url()}"
 
-        val rawDeBytes = qrUri.removePrefix("mdoc:").fromBase64Url()
+        val rawDeBytes = ByteString(qrUri.removePrefix("mdoc:").fromBase64Url())
         val parsedDe = DeviceEngagement.fromDataItem(
             dataItem = Cbor.decode(rawDeBytes),
             engagementType = MdocEngagementType.DEVICE_QR,
@@ -440,7 +440,7 @@ class BleCentralHalWebTest {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedEReaderKey)))
             add(Simple.NULL)
         }
-        val encodedTranscript = Cbor.encode(sessionTranscript)
+        val encodedTranscript = Cbor.encode(sessionTranscript).toByteArray()
 
         val readerEncryption = SessionEncryption(
             role = MdocRole.MDOC_READER,

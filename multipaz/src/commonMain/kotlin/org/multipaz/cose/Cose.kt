@@ -266,7 +266,7 @@ object Cose {
     }
 
     private fun coseBuildToBeSigned(
-        encodedProtectedHeaders: ByteArray,
+        encodedProtectedHeaders: ByteString,
         dataToBeSigned: ByteArray,
     ): ByteArray {
         return Cbor.encode(
@@ -276,14 +276,13 @@ object Cose {
 
                 // We currently don't support Externally Supplied Data (RFC 8152 section 4.3)
                 // so external_aad is the empty bstr
-                val emptyExternalAad = ByteArray(0)
-                add(emptyExternalAad)
+                add(ByteString())
 
                 // Next field is the payload, independently of how it's transported (RFC
                 // 8152 section 4.4).
-                add(dataToBeSigned)
+                add(dataToBeSigned.wrapAsByteStringUnsafe())
             }
-        )
+        ).toByteArray()
     }
 
     /**
@@ -347,7 +346,7 @@ object Cose {
         }
     }
 
-    private fun encodeProtectedHeaders(protectedHeaders: Map<CoseLabel, DataItem>): ByteArray =
+    private fun encodeProtectedHeaders(protectedHeaders: Map<CoseLabel, DataItem>): ByteString =
         if (protectedHeaders.isNotEmpty()) {
             Cbor.encode(
                 buildCborMap {
@@ -355,7 +354,7 @@ object Cose {
                 }
             )
         } else {
-            byteArrayOf()
+            ByteString()
         }
 
     /**
@@ -594,15 +593,7 @@ object Cose {
         unprotectedHeaders: Map<CoseLabel, DataItem>
     ): CoseSign1 {
         val sortedProtectedHeaders = sortCoseHeadersDeterministically(protectedHeaders)
-        val encodedProtectedHeaders = if (sortedProtectedHeaders.isNotEmpty()) {
-            Cbor.encode(
-                buildCborMap {
-                    sortedProtectedHeaders.forEach { (label, di) -> put(label.toDataItem(), di) }
-                }
-            )
-        } else {
-            byteArrayOf()
-        }
+        val encodedProtectedHeaders = encodeProtectedHeaders(sortedProtectedHeaders)
         val toBeSigned = coseBuildToBeSigned(encodedProtectedHeaders, dataToSign)
         val signature = Crypto.sign(key, signatureAlgorithm, toBeSigned)
 
@@ -704,7 +695,7 @@ object Cose {
     }
 
     private fun coseBuildToBeMACed(
-        encodedProtectedHeaders: ByteArray,
+        encodedProtectedHeaders: ByteString,
         data: ByteArray,
     ): ByteArray {
         return Cbor.encode(
@@ -713,10 +704,9 @@ object Cose {
                 add(encodedProtectedHeaders)
                 // We currently don't support Externally Supplied Data (RFC 8152 section 4.3)
                 // so external_aad is the empty bstr
-                val emptyExternalAad = ByteArray(0)
-                add(emptyExternalAad)
-                add(data)
+                add(ByteString())
+                add(data.wrapAsByteStringUnsafe())
             }
-        )
+        ).toByteArray()
     }
 }

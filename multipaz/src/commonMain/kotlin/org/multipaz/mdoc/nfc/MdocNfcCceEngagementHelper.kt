@@ -116,12 +116,12 @@ class MdocNfcCceEngagementHelper(
         }
         return ResponseApdu(
             status = Nfc.RESPONSE_STATUS_SUCCESS,
-            payload = ByteString(Cbor.encode(cceSelectResponse))
+            payload = Cbor.encode(cceSelectResponse)
         )
     }
 
     private suspend fun nfcCceTransactHandleHandoverRequest(message: ByteString): ByteString {
-        val cceHandoverRequest = Cbor.decode(message.toByteArray())
+        val cceHandoverRequest = Cbor.decode(message)
         Logger.dCbor(TAG, "Received cceHandoverRequest", cceHandoverRequest)
 
         // ReaderEngagement is at key 0
@@ -160,19 +160,19 @@ class MdocNfcCceEngagementHelper(
 
         val handover = buildCborArray {
             add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedCceHandoverSelect))) // CCEHandoverSelectBytes
-            add(Tagged(Tagged.ENCODED_CBOR, Bstr(message.toByteArray())))    // CCEHandoverRequestBytes
+            add(Tagged(Tagged.ENCODED_CBOR, Bstr(message)))    // CCEHandoverRequestBytes
         }
 
         handoverState = HandoverState.EXPECT_PAYLOAD_MESSAGES
 
         onHandoverComplete(
             selectedMethod,
-            ByteString(encodedDeviceEngagement),
+            encodedDeviceEngagement,
             handover,
             eReaderKey
         )
 
-        return ByteString(encodedCceHandoverSelect)
+        return encodedCceHandoverSelect
     }
 
     private val queueForPayloadReply = Channel<ByteString>(MAX_NFC_INCOMING_MESSAGES)

@@ -716,7 +716,7 @@ class MobileResponsiveUiTest {
             val issuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     signingKey = dsKey,
-                    message = taggedMso,
+                    message = taggedMso.toByteArray(),
                     includeMessageInPayload = true,
                     protectedHeaders = mapOf(
                         CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -727,13 +727,11 @@ class MobileResponsiveUiTest {
                 ).toDataItem()
             )
             mdlCred.certify(
-                ByteString(
-                    Cbor.encode(
-                        buildCborMap {
-                            put("nameSpaces", issuerNs.toDataItem())
-                            put("issuerAuth", RawCbor(issuerAuth))
-                        }
-                    )
+                Cbor.encode(
+                    buildCborMap {
+                        put("nameSpaces", issuerNs.toDataItem())
+                        put("issuerAuth", RawCbor(issuerAuth))
+                    }
                 )
             )
 
@@ -770,13 +768,13 @@ class MobileResponsiveUiTest {
                                 mainScope.launch {
                                     try {
                                         val reBytes = annexLaunchUri.substringAfter("://").fromBase64Url()
-                                        val re = ReaderEngagement.fromDataItem(Cbor.decode(reBytes))
+                                        val re = ReaderEngagement.fromDataItem(Cbor.decode(ByteString(reBytes)))
                                         val eDevKey = Crypto.createEcPrivateKey(EcCurve.P256)
                                         walletDeviceKey = eDevKey
                                         val devEngBytes = Cbor.encode(buildDeviceEngagement(eDeviceKey = eDevKey.publicKey) {}.toDataItem())
                                         val transcript = buildCborArray {
                                             add(Tagged(Tagged.ENCODED_CBOR, Bstr(devEngBytes)))
-                                            add(Cbor.decode(re.eReaderKeyBytes!!.toByteArray()))
+                                            add(Cbor.decode(re.eReaderKeyBytes!!))
                                             add(ReaderEngagement.computeHandover(reBytes))
                                         }
                                         walletTranscript = transcript
@@ -784,14 +782,14 @@ class MobileResponsiveUiTest {
                                             role = MdocRole.MDOC,
                                             eSelfKey = eDevKey,
                                             remotePublicKey = requireNotNull(re.eReaderKey),
-                                            encodedSessionTranscript = Cbor.encode(transcript),
+                                            encodedSessionTranscript = Cbor.encode(transcript).toByteArray(),
                                         )
                                         val step1Msg = Cbor.encode(
                                             buildCborMap {
                                                 put("deviceEngagementBytes", Tagged(Tagged.ENCODED_CBOR, Bstr(devEngBytes)))
                                             }
                                         )
-                                        resolve(makeResponse("""{"step":1,"payloadBase64Url":"${step1Msg.toBase64Url()}"}""", 200))
+                                        resolve(makeResponse("""{"step":1,"payloadBase64Url":"${step1Msg.toByteArray().toBase64Url()}"}""", 200))
                                     } catch (e: Throwable) {
                                         reject(e)
                                     }
@@ -830,7 +828,7 @@ class MobileResponsiveUiTest {
                                         addDocument(presented)
                                     }
                                     walletEncryptedStep2B64 = walletSe!!.encryptMessage(
-                                        messagePlaintext = Cbor.encode(devResp.toDataItem()),
+                                        messagePlaintext = Cbor.encode(devResp.toDataItem()).toByteArray(),
                                         statusCode = null,
                                     ).toBase64Url()
                                 }
@@ -1535,7 +1533,7 @@ class MobileResponsiveUiTest {
                 val issuerAuth = Cbor.encode(
                     Cose.coseSign1Sign(
                         signingKey = rvDsKey,
-                        message = taggedMso,
+                        message = taggedMso.toByteArray(),
                         includeMessageInPayload = true,
                         protectedHeaders = mapOf(
                             CoseNumberLabel(Cose.COSE_LABEL_ALG) to Algorithm.ES256.coseAlgorithmIdentifier!!.toDataItem()
@@ -1546,13 +1544,11 @@ class MobileResponsiveUiTest {
                     ).toDataItem()
                 )
                 cred.certify(
-                    ByteString(
-                        Cbor.encode(
-                            buildCborMap {
-                                put("nameSpaces", ins.toDataItem())
-                                put("issuerAuth", RawCbor(issuerAuth))
-                            }
-                        )
+                    Cbor.encode(
+                        buildCborMap {
+                            put("nameSpaces", ins.toDataItem())
+                            put("issuerAuth", RawCbor(issuerAuth))
+                        }
                     )
                 )
                 val presentedMdoc = MdocDocument.fromPresentment(

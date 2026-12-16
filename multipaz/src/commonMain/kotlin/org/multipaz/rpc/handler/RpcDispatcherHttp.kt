@@ -12,7 +12,7 @@ class RpcDispatcherHttp(
     override val exceptionMap: RpcExceptionMap,
 ) : RpcDispatcher {
     override suspend fun dispatch(target: String, method: String, args: DataItem): List<DataItem> {
-        val response = transport.post("$target/$method", ByteString(Cbor.encode(args)))
-        return Cbor.decode(response.toByteArray()).asArray
+        val response = transport.post("$target/$method", Cbor.encode(args))
+        return Cbor.decode(response).asArray
     }
 }

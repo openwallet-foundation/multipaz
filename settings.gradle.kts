@@ -22,6 +22,8 @@ includeBuild("build-logic") {
     dependencySubstitution {
         substitute(module("org.multipaz:dokka-known-subclasses-plugin"))
             .using(project(":dokka-known-subclasses-plugin"))
+        substitute(module("org.multipaz:detekt-rules"))
+            .using(project(":detekt-rules"))
     }
 }
 

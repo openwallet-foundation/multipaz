@@ -46,6 +46,7 @@ import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.engagement.EngagementGenerator
 import com.android.identity.mdoc.engagement.EngagementParser
 import kotlinx.coroutines.CancellationException
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
 import kotlin.time.Clock
@@ -680,8 +681,8 @@ class VerificationHelper internal constructor(
                         }
                         Logger.d(TAG, "Reporting Device Engagement through NFC")
                         val readerHandover = CborArray.builder()
-                            .add(initialNdefMessage) // Handover Select message
-                            .add(Simple.NULL)        // Handover Request message
+                            .add(ByteString(initialNdefMessage)) // Handover Select message
+                            .add(Simple.NULL)                    // Handover Request message
                             .end()
                             .build()
                         setDeviceEngagement(
@@ -781,8 +782,8 @@ class VerificationHelper internal constructor(
                     //
                     parsedCms = hrConnectionMethods
                     val handover = CborArray.builder()
-                        .add(hsMessage) // Handover Select message
-                        .add(hrMessage) // Handover Request message
+                        .add(ByteString(hsMessage)) // Handover Select message
+                        .add(ByteString(hrMessage)) // Handover Request message
                         .end()
                         .build()
                     setDeviceEngagement(
@@ -849,17 +850,17 @@ class VerificationHelper internal constructor(
         // can take a long time (hundreds of milliseconds) so use the precalculated key
         // to avoid delaying the transaction...
         val newEphemeralKey = Crypto.createEcPrivateKey(engagement.eSenderKey.curve)
-        val encodedEReaderKeyPub: ByteArray = Cbor.encode(
+        val encodedEReaderKeyPub = Cbor.encode(
             newEphemeralKey.publicKey.toCoseKey().toDataItem()
         )
         val newEncodedSessionTranscript = Cbor.encode(
             CborArray.builder()
-                .add(Tagged(24, Bstr(deviceEngagement)))
+                .add(Tagged(24, Bstr(ByteString(deviceEngagement))))
                 .add(Tagged(24, Bstr(encodedEReaderKeyPub)))
                 .add(handover)
                 .end()
                 .build()
-        )
+        ).toByteArray()
         Logger.dCbor(TAG, "SessionTranscript", newEncodedSessionTranscript)
         val newSessionEncryption = SessionEncryption(
             MdocRole.MDOC_READER,
@@ -1000,9 +1001,9 @@ class VerificationHelper internal constructor(
             }
         } else {
             try {
-                val deviceEngagementDataItem = Cbor.decode(deviceEngagement!!)
+                val deviceEngagementDataItem = Cbor.decode(ByteString(deviceEngagement!!))
                 val security = deviceEngagementDataItem[1]
-                val encodedEDeviceKeyBytes = Cbor.encode(security[1])
+                val encodedEDeviceKeyBytes = Cbor.encode(security[1]).toByteArray()
                 dataTransport!!.setEDeviceKeyBytes(encodedEDeviceKeyBytes)
                 dataTransport!!.connect()
             } catch (e: Exception) {
@@ -1015,7 +1016,7 @@ class VerificationHelper internal constructor(
         val currentTransport = dataTransport
         try {
             Logger.dCbor(TAG, "MessageData", data)
-            val map = Cbor.decode(data)
+            val map = Cbor.decode(ByteString(data))
             require(map is CborMap) { "MessageData must be a CBOR map" }
             if (!map.hasKey("deviceEngagementBytes")) {
                 currentTransport?.close()
@@ -1029,12 +1030,12 @@ class VerificationHelper internal constructor(
             ) {
                 "Expected CBOR tag ${Tagged.ENCODED_CBOR} on deviceEngagementBytes"
             }
-            val encodedDeviceEngagement = deviceEngagementItem.taggedItem.asBstr
+            val encodedDeviceEngagement = deviceEngagementItem.taggedItem.asBstr.toByteArray()
             Logger.dCbor(TAG, "Extracted DeviceEngagement", encodedDeviceEngagement)
 
             // 18013-7 says to use ReaderEngagementBytes for Handover when ReaderEngagement
             // is available and neither QR or NFC is used.
-            val handover = Tagged(24, Bstr(readerEngagement!!))
+            val handover = Tagged(24, Bstr(ByteString(readerEngagement!!)))
             setDeviceEngagement(encodedDeviceEngagement, handover, EngagementMethod.REVERSE)
 
             // Tell the application it can start sending requests...

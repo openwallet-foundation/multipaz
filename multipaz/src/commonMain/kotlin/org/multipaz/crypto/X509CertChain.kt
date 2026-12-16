@@ -62,7 +62,7 @@ data class X509CertChain(
         return JsonArray(
             // NB: must keep '=' padding at the end!
             certs.map { certificate ->
-                JsonPrimitive( Base64.encode(certificate.encoded.toByteArray()))
+                JsonPrimitive(Base64.encode(certificate.encoded.toByteArray()))
             }
         ) as JsonElement
     }

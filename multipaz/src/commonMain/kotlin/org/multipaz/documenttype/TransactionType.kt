@@ -234,7 +234,7 @@ abstract class TransactionType<PayloadT: Any>(
             type = this,
             payload = parseIso18013Request(serialized),
             protocol = TransactionProtocol.ISO_18013_5,
-            rawBytes = ByteString(Cbor.encode(serialized)),
+            rawBytes = Cbor.encode(serialized),
         )
     }
 
@@ -372,7 +372,7 @@ abstract class TransactionType<PayloadT: Any>(
                 put("transactionDataHashAlg", it.coseAlgorithmIdentifier!!.toDataItem())
             }
             put("transactionDataHash",
-                transactionData.computeHash(alg ?: Algorithm.SHA256).toByteArray().toDataItem())
+                transactionData.computeHash(alg ?: Algorithm.SHA256).toDataItem())
         } else {
             docRequestId?.let { put("docRequestId", it.toDataItem()) }
         }
@@ -477,7 +477,7 @@ abstract class TransactionType<PayloadT: Any>(
             val hash = responseElements["transactionDataHash"] as? Bstr
                 ?: throw IllegalStateException("Invalid response for transaction '$identifier'")
             val expectedHash = transactionData.computeHash(hashAlg ?: Algorithm.SHA256)
-            if (ByteString(hash.asBstr) != expectedHash) {
+            if (hash.asBstr != expectedHash) {
                 throw IllegalStateException("Transaction hash failed to verify for '$identifier'")
             }
         }

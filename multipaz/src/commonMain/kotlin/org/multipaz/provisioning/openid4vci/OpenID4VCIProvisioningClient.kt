@@ -146,7 +146,7 @@ internal class OpenID4VCIProvisioningClient(
         if (authorizationData.refreshToken == null) {
             null
         } else {
-            ByteString(authorizationData.toCbor())
+            authorizationData.toCbor()
         }
 
     override suspend fun getKeyBindingChallenge(): String {

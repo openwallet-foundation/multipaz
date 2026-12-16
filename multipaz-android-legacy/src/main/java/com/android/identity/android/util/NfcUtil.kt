@@ -14,6 +14,7 @@ import com.android.identity.android.mdoc.transport.DataTransportOptions
 import com.android.identity.android.mdoc.transport.DataTransportTcp
 import com.android.identity.android.mdoc.transport.DataTransportUdp
 import com.android.identity.android.mdoc.transport.DataTransportWifiAware
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodBle
@@ -528,7 +529,7 @@ object NfcUtil {
     }
 
     private fun getConnectionMethodFromDeviceEngagement(encodedDeviceRetrievalMethod: ByteArray): MdocConnectionMethod? {
-        val items = Cbor.decode(encodedDeviceRetrievalMethod)
+        val items = Cbor.decode(ByteString(encodedDeviceRetrievalMethod))
         val type = items[0].asNumber
         when (type) {
             MdocConnectionMethodTcp.METHOD_TYPE -> return MdocConnectionMethodTcp.fromDeviceEngagementTcp(

@@ -15,7 +15,7 @@ class ASN1TestsJvm {
         for (n in listOf(0, 1, 2, 0xff, 0x100, 0x101, 0xffff, 0x10000, 0x10001) +
                 listOf(-1, -2, -0xff, -0x100, -0x101, -0xffff, -0x10000, -0x10001)) {
             val bi = BigInteger.valueOf(n.toLong())
-            val encoded = n.toLong().derEncodeToByteArray()
+            val encoded = n.toLong().derEncodeToByteString()
             assertEquals(bi.toByteArray().toHex(), encoded.toHex())
             val decodedN = encoded.derDecodeAsLong()
             assertEquals(n.toLong(), decodedN)

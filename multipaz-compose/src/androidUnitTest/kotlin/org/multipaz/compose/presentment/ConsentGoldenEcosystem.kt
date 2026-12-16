@@ -329,7 +329,7 @@ internal class ConsentGoldenEcosystem private constructor(
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val encKey = encTargetKeys.getValue(encryptionTargetRpId)
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
@@ -399,7 +399,7 @@ internal class ConsentGoldenEcosystem private constructor(
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
@@ -467,7 +467,7 @@ internal class ConsentGoldenEcosystem private constructor(
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
@@ -515,7 +515,7 @@ internal class ConsentGoldenEcosystem private constructor(
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
             addDocRequest(
@@ -596,7 +596,7 @@ internal class ConsentGoldenEcosystem private constructor(
         val rootCert = X509Cert(readResourceBytes("/requests/annex_c_reader_root.der"))
         val origin = "https://checkout.utopiamarketplace.example.com"
         val responseEncryptionKey = deterministicKey(2603L, EcCurve.P256).publicKey
-        val annexCNonce = ByteArray(16) { (it + 1).toByte() }
+        val annexCNonce = ByteString(ByteArray(16) { (it + 1).toByte() })
         val encryptionInfo = buildCborArray {
             add("dcapi")
             addCborMap {
@@ -604,12 +604,12 @@ internal class ConsentGoldenEcosystem private constructor(
                 put("recipientPublicKey", responseEncryptionKey.toCoseKey().toDataItem())
             }
         }
-        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
+        val base64EncryptionInfo = Cbor.encode(encryptionInfo).toByteArray().toBase64Url()
         val dcapiInfo = buildCborArray {
             add(base64EncryptionInfo)
             add(origin)
         }
-        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
+        val dcapiInfoDigest = ByteString(Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo).toByteArray()))
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
@@ -618,7 +618,7 @@ internal class ConsentGoldenEcosystem private constructor(
                 add(dcapiInfoDigest)
             }
         }
-        val encodedDeviceRequest = readResourceBytes("/requests/annex_c_device_request.cbor").toByteArray()
+        val encodedDeviceRequest = readResourceBytes("/requests/annex_c_device_request.cbor")
         val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest))
         deviceRequest.verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = NOW)
         val certChain = (
@@ -1445,7 +1445,9 @@ internal class ConsentGoldenEcosystem private constructor(
 
             // 10. Import mpzpass/utopia_mini_mart_loyalty_card_for_erika.mpzpass (org.example.loyalty.1,
             // intentionally NOT registered in documentTypeRepository so metadata comes from the MpzPass)
-            val mpzPassBytes = resolveMpzPassFile("mpzpass/utopia_mini_mart_loyalty_card_for_erika.mpzpass").readBytes()
+            val mpzPassBytes = ByteString(
+                resolveMpzPassFile("mpzpass/utopia_mini_mart_loyalty_card_for_erika.mpzpass").readBytes()
+            )
             val mpzPass = MpzPass.fromDataItem(Cbor.decode(mpzPassBytes))
             documentStore.importMpzPass(
                 mpzPass = mpzPass,
@@ -1644,7 +1646,7 @@ internal class ConsentGoldenEcosystem private constructor(
             val encodedIssuerAuth = Cbor.encode(
                 Cose.coseSign1Sign(
                     dsKey,
-                    taggedEncodedMso,
+                    taggedEncodedMso.toByteArray(),
                     true,
                     protectedHeaders,
                     unprotectedHeaders
@@ -1656,7 +1658,7 @@ internal class ConsentGoldenEcosystem private constructor(
                     put("issuerAuth", RawCbor(encodedIssuerAuth))
                 }
             )
-            mdocCredential.certify(ByteString(issuerProvidedAuthenticationData))
+            mdocCredential.certify(issuerProvidedAuthenticationData)
             return mdocCredential
         }
     }

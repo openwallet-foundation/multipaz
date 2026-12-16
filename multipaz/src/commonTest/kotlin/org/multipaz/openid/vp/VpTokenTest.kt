@@ -238,7 +238,7 @@ class VpTokenTest {
         val keylessTicketCred = docs.flatMap { it.getCertifiedCredentials() }
             .filterIsInstance<KeylessMdocCredential>()
             .first()
-        val validAki = ByteString(harness.dsKey.certChain.certificates.first().authorityKeyIdentifier!!)
+        val validAki = harness.dsKey.certChain.certificates.first().authorityKeyIdentifier!!
 
         fun makeMdlDcql(
             multiple: Boolean = false,

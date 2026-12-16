@@ -1,6 +1,9 @@
 package org.multipaz.asn1
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
+import kotlinx.io.bytestring.isNotEmpty
 import kotlin.math.max
 
 class ASN1ObjectIdentifier(val oid: String): ASN1PrimitiveValue(tag = TAG_NUMBER) {
@@ -20,7 +23,7 @@ class ASN1ObjectIdentifier(val oid: String): ASN1PrimitiveValue(tag = TAG_NUMBER
         for (i in 2 until parts.size) {
             encodeDecimalComponent(bsb, parts[i], add80 = false)
         }
-        val componentsEncoded = bsb.toByteString().toByteArray()
+        val componentsEncoded = bsb.toByteString()
         ASN1.appendUniversalTagEncodingLength(builder, TAG_NUMBER, enc, componentsEncoded.size)
         builder.append(componentsEncoded)
     }
@@ -131,7 +134,7 @@ class ASN1ObjectIdentifier(val oid: String): ASN1PrimitiveValue(tag = TAG_NUMBER
         }
 
         private fun decodeBigBase128(
-            content: ByteArray,
+            content: ByteString,
             start: Int,
             end: Int,
             subtract80: Boolean
@@ -181,7 +184,7 @@ class ASN1ObjectIdentifier(val oid: String): ASN1PrimitiveValue(tag = TAG_NUMBER
          * @throws IllegalArgumentException if [content] is empty, truncated, non-minimal, or exceeds bounds.
          */
         @Throws(IllegalArgumentException::class)
-        fun parse(content: ByteArray): ASN1ObjectIdentifier {
+        fun parse(content: ByteString): ASN1ObjectIdentifier {
             require(content.isNotEmpty()) { "OID content must not be empty" }
             val sb = StringBuilder()
             var offset = 0

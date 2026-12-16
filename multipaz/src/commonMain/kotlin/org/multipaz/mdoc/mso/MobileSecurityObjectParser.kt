@@ -21,6 +21,7 @@ import org.multipaz.cbor.DataItem
 import org.multipaz.crypto.PublicKey
 import kotlin.time.Instant
 import org.multipaz.crypto.Algorithm
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for parsing the bytes of `MobileSecurityObject`
@@ -149,7 +150,7 @@ class MobileSecurityObjectParser(
                 val digestIDs: MutableMap<Long, ByteArray> = HashMap()
                 for (digestIDDataItem in digestIDsDataItem!!.asMap.keys) {
                     val digestID = digestIDDataItem.asNumber
-                    digestIDs[digestID] = digestIDsDataItem[digestID].asBstr
+                    digestIDs[digestID] = digestIDsDataItem[digestID].asBstr.toByteArray()
                 }
                 this.valueDigests[namespace] = digestIDs
             }
@@ -187,7 +188,7 @@ class MobileSecurityObjectParser(
                 val keyInfo = deviceKeyInfo["keyInfo"]
                 for (keyInfoKeyDataItem in keyInfo.asMap.keys) {
                     val keyInfoKey = keyInfoKeyDataItem.asNumber
-                    _deviceKeyInfo!![keyInfoKey] = keyInfo[keyInfoKeyDataItem].asBstr
+                    _deviceKeyInfo!![keyInfoKey] = keyInfo[keyInfoKeyDataItem].asBstr.toByteArray()
                 }
             }
         }
@@ -219,7 +220,7 @@ class MobileSecurityObjectParser(
         }
 
         fun parse(encodedMobileSecurityObject: ByteArray) {
-            val mso = Cbor.decode(encodedMobileSecurityObject)
+            val mso = Cbor.decode(encodedMobileSecurityObject.wrapAsByteStringUnsafe())
             version = mso["version"].asTstr
             require(version.compareTo("1.0") >= 0) {
                 "Given version '$version' not >= '1.0'"

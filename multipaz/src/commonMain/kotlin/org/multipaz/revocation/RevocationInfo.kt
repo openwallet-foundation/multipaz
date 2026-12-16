@@ -37,7 +37,7 @@ data class RevocationInfo(
 suspend fun Credential.getRevocationInfo(trustManager: TrustManagerInterface): RevocationInfo? {
     return when (this) {
         is MdocCredential -> {
-            val issuerSigned = Cbor.decode(issuerProvidedData.toByteArray())
+            val issuerSigned = Cbor.decode(issuerProvidedData)
             val issuerAuth = issuerSigned["issuerAuth"].asCoseSign1
             val x5chainHeader = issuerAuth.protectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)]
                 ?: issuerAuth.unprotectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)]

@@ -1,5 +1,6 @@
 package com.android.identity.mdoc.connectionmethod
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.addCborMap
 import org.multipaz.cbor.buildCborArray
@@ -26,7 +27,7 @@ data class MdocConnectionMethodHttp(
                     put(OPTION_KEY_URI, uri)
                 }
             }
-        )
+        ).toByteArray()
     }
 
     override fun toNdefRecord(
@@ -54,7 +55,7 @@ data class MdocConnectionMethodHttp(
         private const val OPTION_KEY_URI = 0L
 
         internal fun fromDeviceEngagement(encodedDeviceRetrievalMethod: ByteArray): MdocConnectionMethodHttp? {
-            val array = Cbor.decode(encodedDeviceRetrievalMethod)
+            val array = Cbor.decode(ByteString(encodedDeviceRetrievalMethod))
             val type = array[0].asNumber
             val version = array[1].asNumber
             require(type == METHOD_TYPE)

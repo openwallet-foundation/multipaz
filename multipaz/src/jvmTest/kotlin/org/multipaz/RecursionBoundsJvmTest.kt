@@ -73,7 +73,7 @@ class RecursionBoundsJvmTest {
         thrown?.let { throw it }
     }
 
-    private fun buildNestedTag24Bytes(levels: Int, innerEncoded: ByteArray): ByteArray {
+    private fun buildNestedTag24Bytes(levels: Int, innerEncoded: ByteString): ByteString {
         val buf = ByteArray(innerEncoded.size + levels * 7)
         var start = buf.size - innerEncoded.size
         innerEncoded.copyInto(buf, start)
@@ -109,10 +109,10 @@ class RecursionBoundsJvmTest {
                 }
             }
         }
-        return buf.copyOfRange(start, buf.size)
+        return ByteString(buf, start, buf.size)
     }
 
-    private fun buildOpportunisticBstrArrayBytes(levels: Int, innerEncoded: ByteArray): ByteArray {
+    private fun buildOpportunisticBstrArrayBytes(levels: Int, innerEncoded: ByteString): ByteString {
         val buf = ByteArray(innerEncoded.size + levels * 6)
         var start = buf.size - innerEncoded.size
         innerEncoded.copyInto(buf, start)
@@ -147,7 +147,7 @@ class RecursionBoundsJvmTest {
                 }
             }
         }
-        return buf.copyOfRange(start, buf.size)
+        return ByteString(buf, start, buf.size)
     }
 
     private suspend fun signRawEs256Jws(
@@ -350,7 +350,7 @@ class RecursionBoundsJvmTest {
         val sessionTranscript = buildCborArray {
             add(Simple.NULL)
             add(Simple.NULL)
-            add(byteArrayOf(1, 2, 3))
+            add(ByteString(1, 2, 3))
         }
         val taggedTranscript = Tagged(
             tagNumber = Tagged.ENCODED_CBOR,
@@ -358,7 +358,7 @@ class RecursionBoundsJvmTest {
         )
         val sessionTranscriptHash = Crypto.digest(
             Algorithm.SHA256,
-            Cbor.encode(taggedTranscript),
+            Cbor.encode(taggedTranscript).toByteArray(),
         ).toBase64Url()
 
         for (deepExpr in listOf(nestedObjectJsonString(4_000), nestedArrayJsonString(4_000))) {

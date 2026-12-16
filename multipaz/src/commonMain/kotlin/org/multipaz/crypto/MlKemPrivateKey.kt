@@ -20,6 +20,7 @@ import org.multipaz.cose.CoseLabel
 import org.multipaz.cose.toCoseLabel
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -91,8 +92,8 @@ class MlKemPrivateKey(
         return CoseKey(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_AKP.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, publicKey.encoded.toByteArray().toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel, _encoded.toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_PUB_KEY.toCoseLabel, publicKey.encoded.toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel, ByteString(_encoded).toDataItem()),
             ) + additionalLabels
         )
     }
@@ -128,10 +129,10 @@ class MlKemPrivateKey(
                 listOf(
                     ASN1Integer(0),
                     ASN1Sequence(listOf(ASN1ObjectIdentifier(oid))),
-                    ASN1OctetString(_encoded)
+                    ASN1OctetString(_encoded.wrapAsByteStringUnsafe())
                 )
             )
-        )
+        ).toByteArray()
     }
 
     @OptIn(ExperimentalEncodingApi::class)
@@ -182,7 +183,7 @@ class MlKemPrivateKey(
          * @param publicKey the public key if known, or null if to be reconstructed.
          */
         fun fromPkcs8(pkcs8Bytes: ByteArray, publicKey: MlKemPublicKey? = null): MlKemPrivateKey {
-            val seq = ASN1.decode(pkcs8Bytes) as ASN1Sequence
+            val seq = ASN1.decode(pkcs8Bytes.wrapAsByteStringUnsafe()) as ASN1Sequence
             val algId = seq.elements[1] as ASN1Sequence
             val oid = (algId.elements[0] as ASN1ObjectIdentifier).oid
             val algorithm = when (oid) {
@@ -194,7 +195,7 @@ class MlKemPrivateKey(
             val privKeyOctets = (seq.elements[2] as ASN1OctetString).value
             val effectivePublicKey = publicKey
                 ?: throw IllegalArgumentException("publicKey is required to deserialize ML-KEM private key")
-            return MlKemPrivateKey(algorithm, ByteString(privKeyOctets), effectivePublicKey)
+            return MlKemPrivateKey(algorithm, privKeyOctets, effectivePublicKey)
         }
 
         /**
@@ -227,7 +228,7 @@ class MlKemPrivateKey(
             val privBytes = coseKey.labels[Cose.COSE_KEY_PARAM_PRIV_KEY.toCoseLabel]?.asBstr
                 ?: throw IllegalArgumentException("Missing priv key in COSE Key")
             val pubKey = MlKemPublicKey.fromCoseKey(coseKey)
-            return MlKemPrivateKey(pubKey.algorithm, ByteString(privBytes), pubKey)
+            return MlKemPrivateKey(pubKey.algorithm, privBytes, pubKey)
         }
 
         /**

@@ -83,6 +83,8 @@ import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.sdjwt.VerifiedDelegatedSdJwt
 import org.multipaz.sdjwt.validateSdJwtVcHeaderAndCertChain
 import org.multipaz.util.Logger
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
@@ -351,16 +353,18 @@ object VerificationUtil {
                 val encryptionInfo = buildCborArray {
                     add("dcapi")
                     addCborMap {
-                        put("nonce", nonce.toByteArray())
+                        put("nonce", nonce)
                         put("recipientPublicKey", responseEncryptionKey.toCoseKey().toDataItem())
                     }
                 }
-                val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
+                val base64EncryptionInfo = Cbor.encode(encryptionInfo).withUnsafeByteArray { it.toBase64Url() }
                 val dcapiInfo = buildCborArray {
                     add(base64EncryptionInfo)
                     add(origin)
                 }
-                val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
+                val dcapiInfoDigest = Cbor.encode(dcapiInfo).withUnsafeByteArray {
+                    Crypto.digest(Algorithm.SHA256, it)
+                }.wrapAsByteStringUnsafe()
                 val sessionTranscript = buildCborArray {
                     add(Simple.NULL) // DeviceEngagementBytes
                     add(Simple.NULL) // EReaderKeyBytes
@@ -388,10 +392,10 @@ object VerificationUtil {
                         }
                     }.toDataItem()
                 )
-                Logger.dCbor(TAG, "deviceRequest", encodedDeviceRequest)
+                encodedDeviceRequest.withUnsafeByteArray { Logger.dCbor(TAG, "deviceRequest", it) }
                 val dr = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest))
                 dr.verifyReaderAuthentication(sessionTranscript)
-                val base64DeviceRequest = encodedDeviceRequest.toBase64Url()
+                val base64DeviceRequest = encodedDeviceRequest.withUnsafeByteArray { it.toBase64Url() }
                 putJsonObject("data") {
                     put("deviceRequest", base64DeviceRequest)
                     put("encryptionInfo", base64EncryptionInfo)
@@ -465,16 +469,18 @@ object VerificationUtil {
                 val encryptionInfo = buildCborArray {
                     add("dcapi")
                     addCborMap {
-                        put("nonce", nonce.toByteArray())
+                        put("nonce", nonce)
                         put("recipientPublicKey", responseEncryptionKey.toCoseKey().toDataItem())
                     }
                 }
-                val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
+                val base64EncryptionInfo = Cbor.encode(encryptionInfo).withUnsafeByteArray { it.toBase64Url() }
                 val dcapiInfo = buildCborArray {
                     add(base64EncryptionInfo)
                     add(origin)
                 }
-                val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
+                val dcapiInfoDigest = Cbor.encode(dcapiInfo).withUnsafeByteArray {
+                    Crypto.digest(Algorithm.SHA256, it)
+                }.wrapAsByteStringUnsafe()
                 val sessionTranscript = buildCborArray {
                     add(Simple.NULL) // DeviceEngagementBytes
                     add(Simple.NULL) // EReaderKeyBytes
@@ -548,7 +554,7 @@ object VerificationUtil {
                         }
                     }
                 }.toDataItem())
-                val base64DeviceRequest = encodedDeviceRequest.toBase64Url()
+                val base64DeviceRequest = encodedDeviceRequest.withUnsafeByteArray { it.toBase64Url() }
                 putJsonObject("data") {
                     put("deviceRequest", base64DeviceRequest)
                     put("encryptionInfo", base64EncryptionInfo)
@@ -978,7 +984,7 @@ object VerificationUtil {
                     responseUri = null,
                     responseEncryptionAlg = effectiveEncAlg,
                 )
-                Logger.dCbor(TAG, "sessionTranscript", Cbor.encode(sessionTranscript))
+                Logger.dCbor(TAG, "sessionTranscript", sessionTranscript)
                 return OpenID4VPDcResponse(
                     vpToken = success.vpToken.toJson(),
                     sessionTranscript = sessionTranscript,
@@ -993,16 +999,18 @@ object VerificationUtil {
                 val encryptionInfo = buildCborArray {
                     add("dcapi")
                     addCborMap {
-                        put("nonce", nonce.toByteArray())
+                        put("nonce", nonce)
                         put("recipientPublicKey", responseEncryptionKey.publicKey.toCoseKey().toDataItem())
                     }
                 }
-                val base64EncryptionInfo = Cbor.encode(encryptionInfo).toBase64Url()
+                val base64EncryptionInfo = Cbor.encode(encryptionInfo).withUnsafeByteArray { it.toBase64Url() }
                 val dcapiInfo = buildCborArray {
                     add(base64EncryptionInfo)
                     add(origin)
                 }
-                val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
+                val dcapiInfoDigest = Cbor.encode(dcapiInfo).withUnsafeByteArray {
+                    Crypto.digest(Algorithm.SHA256, it)
+                }.wrapAsByteStringUnsafe()
                 val sessionTranscript = buildCborArray {
                     add(Simple.NULL) // DeviceEngagementBytes
                     add(Simple.NULL) // EReaderKeyBytes
@@ -1012,25 +1020,31 @@ object VerificationUtil {
                     }
                 }
                 val encryptedResponseBase64 = response["data"]!!.jsonObject["response"]!!.jsonPrimitive.content
-                val array = Cbor.decode(encryptedResponseBase64.fromBase64Url()).asArray
+                val array = Cbor.decode(encryptedResponseBase64.fromBase64Url().wrapAsByteStringUnsafe()).asArray
                 if (array[0].asTstr != "dcapi") {
                     throw IllegalArgumentException("Excepted dcapi as first array element")
                 }
                 val encryptionParameters = array[1].asMap
                 val enc = encryptionParameters[Tstr("enc")]!!.asBstr
                 val ciphertext = encryptionParameters[Tstr("cipherText")]!!.asBstr
-                val decrypter = Hpke.getDecrypter(
-                    cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
-                    receiverPrivateKey = responseEncryptionKey,
-                    encapsulatedKey = enc,
-                    info = Cbor.encode(sessionTranscript),
-                )
-                val encodedDeviceResponse = decrypter.decrypt(
-                    ciphertext = ciphertext,
-                    aad = ByteArray(0),
-                )
+                val decrypter = enc.withUnsafeByteArray { encBytes ->
+                    Cbor.encode(sessionTranscript).withUnsafeByteArray { infoBytes ->
+                        Hpke.getDecrypter(
+                            cipherSuite = Hpke.CipherSuite.DHKEM_P256_HKDF_SHA256_HKDF_SHA256_AES_128_GCM,
+                            receiverPrivateKey = responseEncryptionKey,
+                            encapsulatedKey = encBytes,
+                            info = infoBytes,
+                        )
+                    }
+                }
+                val encodedDeviceResponse = ciphertext.withUnsafeByteArray { ctBytes ->
+                    decrypter.decrypt(
+                        ciphertext = ctBytes,
+                        aad = ByteArray(0),
+                    )
+                }
                 return MdocApiDcResponse(
-                    deviceResponse = Cbor.decode(encodedDeviceResponse),
+                    deviceResponse = Cbor.decode(encodedDeviceResponse.wrapAsByteStringUnsafe()),
                     sessionTranscript = sessionTranscript
                 )
             }
@@ -2033,7 +2047,9 @@ object VerificationUtil {
                 tagNumber = Tagged.ENCODED_CBOR,
                 taggedItem = Bstr(Cbor.encode(sessionTranscript))
             )
-            val nonce = Crypto.digest(Algorithm.SHA256, Cbor.encode(sessionTranscriptBytes))
+            val nonce = Cbor.encode(sessionTranscriptBytes).withUnsafeByteArray {
+                Crypto.digest(Algorithm.SHA256, it)
+            }
 
             // TODO: the ordinary (non-delegated) path still verifies here; we want this
             //  routine (createVerifiedPresentationList) to just extract the data, rather
@@ -2289,7 +2305,7 @@ object VerificationUtil {
                     val encryptionInfo = buildCborArray {
                         add("dcapi")
                         addCborMap {
-                            put("nonce", nonce.toByteArray())
+                            put("nonce", nonce)
                             put("recipientPublicKey", iso18013EncryptionPrivateKey.publicKey.toCoseKey().toDataItem())
                         }
                     }
@@ -2335,7 +2351,7 @@ object VerificationUtil {
     ): DataItem {
         val encodedEReaderKey = Cbor.encode(eReaderKey.toCoseKey().toDataItem())
         return buildCborArray {
-            add(Tagged(Tagged.ENCODED_CBOR, deviceEngagement.toByteArray().toDataItem()))
+            add(Tagged(Tagged.ENCODED_CBOR, deviceEngagement.toDataItem()))
             add(Tagged(Tagged.ENCODED_CBOR, encodedEReaderKey.toDataItem()))
             add(handover)
         }
@@ -2347,10 +2363,12 @@ object VerificationUtil {
     ): DataItem {
         val encodedEncryptionInfo = Cbor.encode(encryptionInfo)
         val dcapiInfo = buildCborArray {
-            add(encodedEncryptionInfo.toBase64Url())
+            add(encodedEncryptionInfo.withUnsafeByteArray { it.toBase64Url() })
             add(origin)
         }
-        val dcapiInfoDigest = Crypto.digest(Algorithm.SHA256, Cbor.encode(dcapiInfo))
+        val dcapiInfoDigest = Cbor.encode(dcapiInfo).withUnsafeByteArray {
+            Crypto.digest(Algorithm.SHA256, it)
+        }.wrapAsByteStringUnsafe()
         return buildCborArray {
             add(Simple.NULL) // DeviceEngagementBytes
             add(Simple.NULL) // EReaderKeyBytes

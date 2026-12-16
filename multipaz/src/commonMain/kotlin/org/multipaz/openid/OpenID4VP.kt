@@ -43,6 +43,7 @@ import org.multipaz.openid.vp.buildAuthorizationRequest
 import org.multipaz.openid.vp.buildVpToken
 import org.multipaz.openid.vp.computeOpenID4VPDcApiHpkeSessionInfo
 import org.multipaz.openid.vp.computeOpenID4VPHpkeSessionInfo
+import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.openid.vp.computeOpenID4VPSessionTranscript
 import org.multipaz.presentment.AuthenticationFailedException
 import org.multipaz.presentment.FaceNotMatchedException
@@ -741,7 +742,9 @@ object OpenID4VP {
                 responseEncryptionAlg = reAlg,
             )
         )
-        Logger.dCbor(TAG, "encodedSessionTranscript", encodedSessionTranscript)
+        encodedSessionTranscript.withUnsafeByteArray {
+            Logger.dCbor(TAG, "encodedSessionTranscript", it)
+        }
 
         val mdocCredential = match.credential as MdocCredential
         val deviceSignatureAlgorithm = if (mdocCredential is KeyBoundMdocCredential &&
@@ -783,7 +786,7 @@ object OpenID4VP {
                 addDocument(document)
             }
         }
-        return Cbor.encode(deviceResponse.toDataItem()).toBase64Url()
+        return Cbor.encode(deviceResponse.toDataItem()).withUnsafeByteArray { it.toBase64Url() }
     }
 
     private fun requireSingleHashAlgorithmForSdJwtQueries(

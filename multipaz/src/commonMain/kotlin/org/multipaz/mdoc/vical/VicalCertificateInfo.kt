@@ -31,7 +31,7 @@ data class VicalCertificateInfo(
     val certificate: X509Cert,
     val docTypes: List<String>,
     val serialNumber: ByteString = certificate.serialNumber.toUnsignedByteString(),
-    val ski: ByteString = ByteString(certificate.subjectKeyIdentifier!!),
+    val ski: ByteString = certificate.subjectKeyIdentifier!!,
     val certificateProfiles: List<String>? = null,
     val issuingAuthority: String? = null,
     val issuingCountry: String? = certificate.subject.countryName,

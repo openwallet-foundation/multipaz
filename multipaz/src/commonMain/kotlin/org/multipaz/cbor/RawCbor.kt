@@ -1,6 +1,8 @@
 package org.multipaz.cbor
 
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.append
 
 /**
  * Data item for raw CBOR.
@@ -14,7 +16,7 @@ import kotlinx.io.bytestring.ByteStringBuilder
  *
  * @param encodedCbor the bytes of valid CBOR.
  */
-class RawCbor(val encodedCbor: ByteArray)
+class RawCbor(val encodedCbor: ByteString)
     : DataItem(MajorType.fromInt(encodedCbor[0].toInt().and(0xff) ushr 5)) {
 
     override fun encode(builder: ByteStringBuilder) {
@@ -22,14 +24,14 @@ class RawCbor(val encodedCbor: ByteArray)
     }
 
     override fun equals(other: Any?): Boolean = other is RawCbor &&
-            encodedCbor.contentEquals(other.encodedCbor)
+            encodedCbor == other.encodedCbor
 
     override fun hashCode(): Int = CborHash.hashBytes(CborHash.TAG_RAW_CBOR, encodedCbor)
 
     override fun toString(): String {
         val sb = StringBuilder("RawCbor(")
-        for (b in encodedCbor) {
-            sb.append(b.toString(16))
+        for (i in 0..<encodedCbor.size) {
+            sb.append(encodedCbor[i].toString(16))
         }
         sb.append(")")
         return sb.toString()

@@ -8,6 +8,7 @@ import com.google.android.gms.identitycredentials.RegisterCreationOptionsRequest
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -91,14 +92,14 @@ internal fun buildCredmanCreationOptions(
     buildCborMap {
         put("title", title)
         subtitle?.let { put("subtitle", it) }
-        icon?.let { put("icon", Bstr(it)) }
+        icon?.let { put("icon", Bstr(ByteString(it))) }
         putCborArray("protocols") {
             for (protocol in protocols) {
                 add(protocol)
             }
         }
     }
-)
+).toByteArray()
 
 /**
  * Registers the application with Android Credential Manager for receiving OpenID4VCI credential offers

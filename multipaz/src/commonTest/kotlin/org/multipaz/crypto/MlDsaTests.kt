@@ -127,13 +127,13 @@ class MlDsaTests {
                     Algorithm.ML_DSA_87 -> OID.ML_DSA_87.oid
                     else -> throw IllegalArgumentException()
                 }
-                val seedBytes = privKey.encoded.toByteArray()
+                val seedBytes = privKey.encoded
                 // RFC 9881 'both SEQUENCE' format
                 val bothInner = ASN1.encode(
                     ASN1Sequence(
                         listOf(
                             ASN1OctetString(seedBytes),
-                            ASN1OctetString(ByteArray(64))
+                            ASN1OctetString(ByteString(ByteArray(64)))
                         )
                     )
                 )
@@ -146,7 +146,7 @@ class MlDsaTests {
                         )
                     )
                 )
-                assertEquals(privKey, MlDsaPrivateKey.fromPrivateKeyInfo(bothPkcs8, pubKey))
+                assertEquals(privKey, MlDsaPrivateKey.fromPrivateKeyInfo(bothPkcs8.toByteArray(), pubKey))
 
                 // Unwrapped raw seed format inside PrivateKeyInfo.privateKey
                 val rawPkcs8 = ASN1.encode(
@@ -158,17 +158,17 @@ class MlDsaTests {
                         )
                     )
                 )
-                assertEquals(privKey, MlDsaPrivateKey.fromPrivateKeyInfo(rawPkcs8, pubKey))
+                assertEquals(privKey, MlDsaPrivateKey.fromPrivateKeyInfo(rawPkcs8.toByteArray(), pubKey))
 
                 // Verify RFC 9881 [0] IMPLICIT OCTET STRING is emitted by toPkcs8()
-                val decodedPkcs8 = ASN1.decode(pkcs8Bytes) as ASN1Sequence
+                val decodedPkcs8 = ASN1.decode(ByteString(pkcs8Bytes)) as ASN1Sequence
                 val innerTag = ASN1.decode((decodedPkcs8.elements[2] as ASN1OctetString).value) as ASN1TaggedObject
                 assertEquals(ASN1TagClass.CONTEXT_SPECIFIC, innerTag.cls)
                 assertEquals(0, innerTag.tag)
                 assertEquals(ASN1Encoding.PRIMITIVE, innerTag.enc)
 
                 // OCTET STRING-wrapped expanded bytes fallback
-                val fakeExpanded = ByteArray(128) { 0x5A }
+                val fakeExpanded = ByteString(ByteArray(128) { 0x5A })
                 val wrappedExpandedPkcs8 = ASN1.encode(
                     ASN1Sequence(
                         listOf(
@@ -179,8 +179,8 @@ class MlDsaTests {
                     )
                 )
                 assertEquals(
-                    ByteString(fakeExpanded),
-                    MlDsaPrivateKey.fromPrivateKeyInfo(wrappedExpandedPkcs8, pubKey).encoded
+                    fakeExpanded,
+                    MlDsaPrivateKey.fromPrivateKeyInfo(wrappedExpandedPkcs8.toByteArray(), pubKey).encoded
                 )
             }
 

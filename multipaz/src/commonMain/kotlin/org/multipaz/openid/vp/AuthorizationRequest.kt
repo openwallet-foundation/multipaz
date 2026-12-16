@@ -43,6 +43,8 @@ import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.util.toNumericDateInstant
 import org.multipaz.verification.VerifierIdentity
 import org.multipaz.webtoken.buildJwt
@@ -1864,9 +1866,9 @@ internal suspend fun computeOpenID4VPSessionTranscript(
 ): DataItem {
     val jwkThumbPrint = if (responseEncryptionKey != null) {
         if (responseEncryptionAlg != null) {
-            responseEncryptionKey.toJwkThumbprint(Algorithm.SHA256, responseEncryptionAlg).toByteArray()
+            responseEncryptionKey.toJwkThumbprint(Algorithm.SHA256, responseEncryptionAlg)
         } else if (responseEncryptionKey is EcPublicKey) {
-            responseEncryptionKey.toJwkThumbprint(Algorithm.SHA256).toByteArray()
+            responseEncryptionKey.toJwkThumbprint(Algorithm.SHA256)
         } else {
             throw IllegalArgumentException(
                 "responseEncryptionAlg is required to compute AKP JWK thumbprint for " +
@@ -1884,7 +1886,7 @@ internal suspend fun computeOpenID4VPSessionTranscript(
             responseUri?.let { add(it) }
         }
     )
-    val handoverInfoDigest = Crypto.digest(Algorithm.SHA256, handoverInfo)
+    val handoverInfoDigest = handoverInfo.withUnsafeByteArray { Crypto.digest(Algorithm.SHA256, it) }
     val handoverId = if (responseUri == null) {
         "OpenID4VPDCAPIHandover"
     } else {
@@ -1895,7 +1897,7 @@ internal suspend fun computeOpenID4VPSessionTranscript(
         add(Simple.NULL) // EReaderKeyBytes
         addCborArray {
             add(handoverId)
-            add(handoverInfoDigest)
+            add(handoverInfoDigest.wrapAsByteStringUnsafe())
         }
     }
 }

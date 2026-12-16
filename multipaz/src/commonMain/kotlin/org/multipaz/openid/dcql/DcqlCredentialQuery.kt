@@ -149,7 +149,7 @@ data class DcqlCredentialQuery(
             val requiredAkis = issuerIdentifiers.toSet()
             val matchesTrustedAuthority = certChain.certificates.any { cert ->
                 cert.authorityKeyIdentifier?.let { aki ->
-                    requiredAkis.contains(ByteString(aki))
+                    requiredAkis.contains(aki)
                 } ?: false
             }
             if (!matchesTrustedAuthority) {

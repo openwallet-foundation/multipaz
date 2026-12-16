@@ -83,7 +83,7 @@ class RpcAuthAssertionJvmTest {
         val clientTable = environment.storage.getTable(RpcAuthInspectorAssertion.rpcClientTableSpec)
         clientTable.insert(
             key = clientId,
-            data = ByteString(deviceAttestation.deviceAttestation.toCbor())
+            data = deviceAttestation.deviceAttestation.toCbor()
         )
         return Pair(secureArea, deviceAttestationId)
     }
@@ -352,8 +352,8 @@ class RpcAuthAssertionJvmTest {
 
     @Test
     fun testFutureTimestampRejected() = runTest {
-        val payload = Bstr(byteArrayOf(1, 2, 3, 4))
-        val payloadHash = ByteString(Crypto.digest(Algorithm.SHA256, payload.value))
+        val payload = Bstr(ByteString(1, 2, 3, 4))
+        val payloadHash = ByteString(Crypto.digest(Algorithm.SHA256, payload.value.toByteArray()))
         val assertion = AssertionRpcAuth(
             target = "testTarget",
             method = "testMethod",

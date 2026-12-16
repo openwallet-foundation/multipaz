@@ -41,3 +41,9 @@ style:
         reason: 'Use Kotlin standard library or kotlinx.coroutines/kotlinx.io equivalents instead of Ktor utilities.'
       - value: 'io.ktor.client.utils.*'
         reason: 'Use Kotlin standard library or internal Multipaz utilities instead of Ktor client utilities.'
+
+multipaz:
+  active: true
+  NoByteArrayInDataClass:
+    active: true
+    excludes: ['**/build/generated/**', '**/commonMain/generated/**']

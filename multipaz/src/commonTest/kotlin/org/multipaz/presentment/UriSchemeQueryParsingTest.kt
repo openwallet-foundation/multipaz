@@ -15,6 +15,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -837,7 +839,7 @@ class UriSchemeQueryParsingTest {
                     ASN1TagClass.CONTEXT_SPECIFIC,
                     ASN1Encoding.PRIMITIVE,
                     2,
-                    dns.encodeToByteArray(),
+                    dns.encodeToByteString(),
                 )
             }
         )
@@ -1282,7 +1284,7 @@ class UriSchemeQueryParsingTest {
             addConnectionMethod(MdocConnectionMethod.Http(uri = readerUrl))
         }
         val readerEngagementEncoded = Cbor.encode(readerEngagement.toDataItem())
-        val mdocUri = "mdoc://${readerEngagementEncoded.toBase64Url()}"
+        val mdocUri = "mdoc://${readerEngagementEncoded.toByteArray().toBase64Url()}"
 
         // 3. mdoc:// failure closes HttpClient
         val mdocFailureEngines = mutableListOf<HttpClientEngine>()
@@ -1316,32 +1318,34 @@ class UriSchemeQueryParsingTest {
             origin = null,
             httpClientEngineFactory = trackingEngineFactory(mdocSuccessEngines) { request ->
                 assertEquals(readerUrl, request.url.toString())
-                val requestMap = Cbor.decode(request.body.toByteArray())
+                val requestMap = Cbor.decode(ByteString(request.body.toByteArray()))
                 val deviceEngagementBytesDataItem = requestMap["deviceEngagementBytes"]
                 val deviceEngagement = DeviceEngagement.fromDataItem(
                     deviceEngagementBytesDataItem.asTaggedEncodedCbor
                 )
                 val engagementToApp = Bstr(
-                    Crypto.digest(
-                        Algorithm.SHA256,
-                        Cbor.encode(
-                            Tagged(
-                                tagNumber = Tagged.ENCODED_CBOR,
-                                taggedItem = Bstr(readerEngagementEncoded),
-                            )
+                    ByteString(
+                        Crypto.digest(
+                            Algorithm.SHA256,
+                            Cbor.encode(
+                                Tagged(
+                                    tagNumber = Tagged.ENCODED_CBOR,
+                                    taggedItem = Bstr(readerEngagementEncoded),
+                                )
+                            ).toByteArray()
                         )
                     )
                 )
                 val sessionTranscript = buildCborArray {
                     add(deviceEngagementBytesDataItem)
-                    add(Cbor.decode(readerEngagement.eDeviceKeyBytes.toByteArray()))
+                    add(Cbor.decode(readerEngagement.eDeviceKeyBytes))
                     add(engagementToApp)
                 }
                 val readerSessionEncryption = SessionEncryption(
                     role = MdocRole.MDOC_READER,
                     eSelfKey = eReaderKey,
                     remotePublicKey = deviceEngagement.eDeviceKey,
-                    encodedSessionTranscript = Cbor.encode(sessionTranscript),
+                    encodedSessionTranscript = Cbor.encode(sessionTranscript).toByteArray(),
                 ).apply {
                     setSendSessionEstablishment(false)
                 }

@@ -1330,7 +1330,8 @@ public class UtilTest {
         CoseSign1 nonCritSign1 = com.android.identity.android.legacy.Cose.INSTANCE.coseSign1Sign(
                 ecPriv, payload, true, Algorithm.ES256, nonCritProt, Collections.emptyMap()
         );
-        DataItem legacyNonCrit = Util.cborDecode(Cbor.INSTANCE.encode(nonCritSign1.toDataItem()));
+        var nonCritEncoded = Cbor.INSTANCE.encode(nonCritSign1.toDataItem());
+        DataItem legacyNonCrit = Util.cborDecode(nonCritEncoded.toByteArray(0, nonCritEncoded.getSize()));
         assertTrue(Util.coseSign1CheckSignature(legacyNonCrit, null, keyPair.getPublic()));
 
         // Negative 1: valid signature with crit in protected headers
@@ -1343,7 +1344,8 @@ public class UtilTest {
         CoseSign1 protCritSign1 = com.android.identity.android.legacy.Cose.INSTANCE.coseSign1Sign(
                 ecPriv, payload, true, Algorithm.ES256, critProt, Collections.emptyMap()
         );
-        DataItem legacyProtCrit = Util.cborDecode(Cbor.INSTANCE.encode(protCritSign1.toDataItem()));
+        var protCritEncoded = Cbor.INSTANCE.encode(protCritSign1.toDataItem());
+        DataItem legacyProtCrit = Util.cborDecode(protCritEncoded.toByteArray(0, protCritEncoded.getSize()));
         assertThrows(IllegalArgumentException.class, () ->
                 Util.coseSign1CheckSignature(legacyProtCrit, null, keyPair.getPublic())
         );
@@ -1360,7 +1362,8 @@ public class UtilTest {
                 ecPriv, payload, true, Algorithm.ES256,
                 Collections.singletonMap(algLabel, algItem), unprotCrit
         );
-        DataItem legacyUnprotCrit = Util.cborDecode(Cbor.INSTANCE.encode(unprotCritSign1.toDataItem()));
+        var unprotCritEncoded = Cbor.INSTANCE.encode(unprotCritSign1.toDataItem());
+        DataItem legacyUnprotCrit = Util.cborDecode(unprotCritEncoded.toByteArray(0, unprotCritEncoded.getSize()));
         assertThrows(IllegalArgumentException.class, () ->
                 Util.coseSign1CheckSignature(legacyUnprotCrit, null, keyPair.getPublic())
         );

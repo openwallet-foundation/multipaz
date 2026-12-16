@@ -424,7 +424,7 @@ class IosKeychainStorageKeyWrapper internal constructor(
             add(AAD_DOMAIN)
             add(keyId)
         }
-    )
+    ).toByteArray()
 
     companion object {
         private const val DEFAULT_SERVICE = "org.multipaz.storage.encrypted"

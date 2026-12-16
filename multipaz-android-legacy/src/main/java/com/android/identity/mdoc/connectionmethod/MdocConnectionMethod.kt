@@ -58,7 +58,7 @@ abstract class MdocConnectionMethod {
          * @throws IllegalArgumentException if the given CBOR is malformed.
          */
         fun fromDeviceEngagement(encodedDeviceRetrievalMethod: ByteArray): MdocConnectionMethod? {
-            val array = decode(encodedDeviceRetrievalMethod)
+            val array = decode(ByteString(encodedDeviceRetrievalMethod))
             val type = array[0].asNumber
             when (type) {
                 MdocConnectionMethodNfc.METHOD_TYPE -> return MdocConnectionMethodNfc.fromDeviceEngagement(

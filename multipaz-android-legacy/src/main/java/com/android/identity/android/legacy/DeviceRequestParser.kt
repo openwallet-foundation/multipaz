@@ -16,6 +16,8 @@ package com.android.identity.android.legacy
  * limitations under the License.
  */
 
+import kotlinx.io.bytestring.ByteString
+import kotlinx.io.bytestring.isEmpty
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
@@ -84,7 +86,7 @@ class DeviceRequestParser(
     fun parse(): DeviceRequest = DeviceRequest().apply {
         parse(
             encodedDeviceRequest,
-            Cbor.decode(encodedSessionTranscript),
+            Cbor.decode(ByteString(encodedSessionTranscript)),
             skipReaderAuthParseAndCheck
         )
     }
@@ -113,7 +115,7 @@ class DeviceRequestParser(
             sessionTranscript: DataItem,
             skipReaderAuthParseAndCheck: Boolean
         ) {
-            val request = Cbor.decode(encodedDeviceRequest)
+            val request = Cbor.decode(ByteString(encodedDeviceRequest))
             version = request["version"].asTstr
             require(version.compareTo("1.0") >= 0) { "Given version '$version' not >= '1.0'" }
             var readerCertChain: X509CertChain? = null
@@ -128,7 +130,7 @@ class DeviceRequestParser(
                     if (!skipReaderAuthParseAndCheck && readerAuth != null) {
                         coseSign1CheckNoDuplicateHeaderParams(readerAuth)
 
-                        encodedReaderAuth = Cbor.encode(readerAuth)
+                        encodedReaderAuth = Cbor.encode(readerAuth).toByteArray()
                         val readerAuthCoseSign1 = readerAuth.asCoseSign1
                         val readerCertChainDataItem =
                             readerAuthCoseSign1.unprotectedHeaders[CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN)]
@@ -156,7 +158,7 @@ class DeviceRequestParser(
                                     }
                                 )
                                 val readerAuthenticationBytes =
-                                    Cbor.encode(Tagged(24, Bstr(encodedReaderAuthentication)))
+                                    Cbor.encode(Tagged(24, Bstr(encodedReaderAuthentication))).toByteArray()
                                 Cose.coseSign1Check(
                                     readerKey,
                                     readerAuthenticationBytes,
@@ -174,7 +176,7 @@ class DeviceRequestParser(
                     itemsRequest.getOrNull("requestInfo")?.let { requestInfoDataItem ->
                         for (keyDataItem in requestInfoDataItem.asMap.keys) {
                             val key = keyDataItem.asTstr
-                            val encodedValue = Cbor.encode(requestInfoDataItem[keyDataItem])
+                            val encodedValue = Cbor.encode(requestInfoDataItem[keyDataItem]).toByteArray()
                             requestInfo[key] = encodedValue
                         }
 
@@ -198,7 +200,7 @@ class DeviceRequestParser(
                     val docType = itemsRequest["docType"].asTstr
                     val builder = DocRequest.Builder(
                         docType,
-                        Cbor.encode(itemsRequest),
+                        Cbor.encode(itemsRequest).toByteArray(),
                         requestInfo,
                         encodedReaderAuth,
                         readerCertChain,

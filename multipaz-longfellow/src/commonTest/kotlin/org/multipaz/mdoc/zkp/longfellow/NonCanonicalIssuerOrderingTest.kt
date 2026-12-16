@@ -13,10 +13,10 @@ import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.Crypto
 import org.multipaz.mdoc.response.MdocDocument
 import org.multipaz.mdoc.zkp.ZkSystemSpec
-import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toHex
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -109,9 +109,9 @@ class NonCanonicalIssuerOrderingTest {
             addParam("block_enc_sig", 4096)
         }
 
-        val sessionTranscript = Cbor.decode(SAMPLE_NON_CANONICAL_TRANSCRIPT_HEX.fromHex())
+        val sessionTranscript = Cbor.decode(SAMPLE_NON_CANONICAL_TRANSCRIPT_HEX.fromHexByteString())
         val document = MdocDocument.fromDataItem(
-            Cbor.decode(SAMPLE_NON_CANONICAL_MDOC_HEX.fromHex()),
+            Cbor.decode(SAMPLE_NON_CANONICAL_MDOC_HEX.fromHexByteString()),
         )
 
         // Expected to succeed. With the current re-encoding behaviour this raises
@@ -148,7 +148,7 @@ class NonCanonicalIssuerOrderingTest {
      */
     @Test
     fun reEncodedIssuerSignedItemDigestMatchesMso() = runTest {
-        val mdocBytes = SAMPLE_NON_CANONICAL_MDOC_HEX.fromHex()
+        val mdocBytes = SAMPLE_NON_CANONICAL_MDOC_HEX.fromHexByteString()
         val mdocDataItem = Cbor.decode(mdocBytes)
         val document = MdocDocument.fromDataItem(mdocDataItem)
 
@@ -161,18 +161,18 @@ class NonCanonicalIssuerOrderingTest {
         for ((nsKey, nsValue) in rawNameSpaces.asMap) {
             val namespace = nsKey.asTstr
             for (taggedItem in nsValue.asArray) {
-                val innerX: ByteArray = taggedItem.asTagged.asBstr
+                val innerX: ByteString = taggedItem.asTagged.asBstr
                 val digestId = Cbor.decode(innerX)["digestID"].asNumber
 
-                val expected: ByteArray = valueDigests[namespace]!![digestId]?.toByteArray()
+                val expected: ByteString = valueDigests[namespace]!![digestId]
                     ?: fail("MSO has no digest for $namespace/digestID=$digestId")
 
                 // Internal-consistency check: the original issuer bytes must hash to the
                 // MSO digest. If this fails, the sample credential itself is inconsistent
                 // and the rest of the test would be meaningless.
-                val originalEncoded: ByteArray = Cbor.encode(taggedItem)
-                val originalDigest = Crypto.digest(Algorithm.SHA256, originalEncoded)
-                assertContentEquals(
+                val originalEncoded: ByteString = Cbor.encode(taggedItem)
+                val originalDigest = ByteString(Crypto.digest(Algorithm.SHA256, originalEncoded.toByteArray()))
+                assertEquals(
                     expected,
                     originalDigest,
                     "SHA-256 of the original IssuerSignedItemBytes for " +
@@ -189,7 +189,7 @@ class NonCanonicalIssuerOrderingTest {
                         .first { it.digestId == digestId }
                 val reEncodedX = Cbor.encode(parsedItem.dataItem)
                 val reEncodedTagged = Cbor.encode(Tagged(Tagged.ENCODED_CBOR, Bstr(reEncodedX)))
-                val reEncodedDigest = Crypto.digest(Algorithm.SHA256, reEncodedTagged)
+                val reEncodedDigest = ByteString(Crypto.digest(Algorithm.SHA256, reEncodedTagged.toByteArray()))
 
                 println(
                     "namespace=$namespace digestID=$digestId\n" +
@@ -202,7 +202,7 @@ class NonCanonicalIssuerOrderingTest {
                             "  reEncodedBytes   = ${reEncodedTagged.toHex()}",
                 )
 
-                assertContentEquals(
+                assertEquals(
                     expected,
                     reEncodedDigest,
                     "SHA-256 of the re-encoded IssuerSignedItemBytes for " +

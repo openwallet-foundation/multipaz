@@ -51,8 +51,8 @@ data class RsaPublicKey(
         CoseKey(
             mapOf(
                 Pair(Cose.COSE_KEY_KTY.toCoseLabel, Cose.COSE_KEY_TYPE_RSA.toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_N.toCoseLabel, modulus.toByteArray().toDataItem()),
-                Pair(Cose.COSE_KEY_PARAM_E.toCoseLabel, publicExponent.toByteArray().toDataItem())
+                Pair(Cose.COSE_KEY_PARAM_N.toCoseLabel, modulus.toDataItem()),
+                Pair(Cose.COSE_KEY_PARAM_E.toCoseLabel, publicExponent.toDataItem())
             ) + additionalLabels
         )
 
@@ -93,7 +93,7 @@ data class RsaPublicKey(
                 toPositiveAsn1Integer(publicExponent)
             )
         )
-    )
+    ).toByteArray()
 
     /**
      * Encode this public key as a DER-encoded SubjectPublicKeyInfo sequence.
@@ -107,10 +107,10 @@ data class RsaPublicKey(
                         ASN1Null()
                     )
                 ),
-                ASN1BitString(0, toPkcs1())
+                ASN1BitString(0, toPkcs1().wrapAsByteStringUnsafe())
             )
         )
-    )
+    ).toByteArray()
 
     @OptIn(ExperimentalEncodingApi::class)
     override fun toPem(): String {
@@ -129,12 +129,12 @@ data class RsaPublicKey(
          * @return the parsed [RsaPublicKey].
          */
         fun fromPkcs1(derEncoding: ByteArray): RsaPublicKey {
-            val seq = ASN1.decode(derEncoding) as ASN1Sequence
+            val seq = ASN1.decode(derEncoding.wrapAsByteStringUnsafe()) as ASN1Sequence
             val nInt = seq.elements[0] as org.multipaz.asn1.ASN1Integer
             val eInt = seq.elements[1] as org.multipaz.asn1.ASN1Integer
             return RsaPublicKey(
-                ByteString(stripLeadingZero(nInt.value)),
-                ByteString(stripLeadingZero(eInt.value))
+                stripLeadingZero(nInt.value),
+                stripLeadingZero(eInt.value)
             )
         }
 
@@ -145,14 +145,14 @@ data class RsaPublicKey(
          * @return the parsed [RsaPublicKey].
          */
         fun fromSubjectPublicKeyInfo(derEncoding: ByteArray): RsaPublicKey {
-            val seq = ASN1.decode(derEncoding) as ASN1Sequence
+            val seq = ASN1.decode(derEncoding.wrapAsByteStringUnsafe()) as ASN1Sequence
             val algorithmIdentifier = seq.elements[0] as ASN1Sequence
             val algorithmOid = (algorithmIdentifier.elements[0] as ASN1ObjectIdentifier).oid
             require(algorithmOid == OID.RSA_ENCRYPTION.oid) {
                 "Expected OID ${OID.RSA_ENCRYPTION.oid} but found $algorithmOid"
             }
             val subjectPublicKey = (seq.elements[1] as ASN1BitString).value
-            return fromPkcs1(subjectPublicKey)
+            return subjectPublicKey.withUnsafeByteArray { fromPkcs1(it) }
         }
 
         /**
@@ -182,8 +182,8 @@ data class RsaPublicKey(
             require(coseKey.keyType == Cose.COSE_KEY_TYPE_RSA.toDataItem()) {
                 "Expected RSA key type in COSE Key"
             }
-            val n = ByteString(coseKey.labels[Cose.COSE_KEY_PARAM_N.toCoseLabel]!!.asBstr)
-            val e = ByteString(coseKey.labels[Cose.COSE_KEY_PARAM_E.toCoseLabel]!!.asBstr)
+            val n = coseKey.labels[Cose.COSE_KEY_PARAM_N.toCoseLabel]!!.asBstr
+            val e = coseKey.labels[Cose.COSE_KEY_PARAM_E.toCoseLabel]!!.asBstr
             return RsaPublicKey(n, e)
         }
 

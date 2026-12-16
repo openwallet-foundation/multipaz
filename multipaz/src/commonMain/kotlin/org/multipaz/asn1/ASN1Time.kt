@@ -10,7 +10,9 @@ import kotlinx.datetime.format
 import kotlinx.datetime.format.char
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
+import kotlinx.io.bytestring.decodeToString
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -91,7 +93,14 @@ class ASN1Time(
     }
 
     companion object {
-        fun parse(content: ByteArray, tag: Int): ASN1Time {
+        /**
+         * Parses an [ASN1Time] from its DER content octets.
+         *
+         * @param content the DER content octets.
+         * @param tag the ASN.1 time tag number.
+         * @return the decoded [ASN1Time].
+         */
+        fun parse(content: ByteString, tag: Int): ASN1Time {
             val str = content.decodeToString()
             val parsedTime = when (tag) {
                 ASN1TimeTag.UTC_TIME.tag -> {

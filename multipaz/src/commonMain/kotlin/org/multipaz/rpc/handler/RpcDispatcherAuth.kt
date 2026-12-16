@@ -33,7 +33,7 @@ class RpcDispatcherAuth(
             if (nonce != Simple.NULL) {
                 val sessionContext = currentCoroutineContext()[RpcAuthClientSession.Key]
                     ?: throw IllegalStateException("RpcAuthClientSession must be provided")
-                sessionContext.nonce = ByteString(nonce.asBstr)
+                sessionContext.nonce = nonce.asBstr
                 if (result[2].asNumber == RpcReturnCode.NONCE_RETRY.ordinal.toLong()) {
                     if (retried) {
                         throw RpcAuthException("Nonce error", RpcAuthError.FAILED)

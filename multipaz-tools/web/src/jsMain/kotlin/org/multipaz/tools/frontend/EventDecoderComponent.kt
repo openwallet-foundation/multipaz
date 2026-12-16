@@ -9,6 +9,7 @@ import js.typedarrays.Int8Array
 import js.typedarrays.toByteArray
 import kotlinx.browser.window
 import kotlinx.coroutines.launch
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Cdn
 import org.multipaz.cbor.CdnGeneratorOptions
@@ -75,11 +76,11 @@ private fun parseEventFromBytes(bytes: ByteArray): Pair<Event?, String> {
     if (bytes.isEmpty()) return Pair(null, "Input is empty")
     return try {
         val dataItem = try {
-            Cbor.decode(bytes)
+            Cbor.decode(ByteString(bytes))
         } catch (e: Throwable) {
             val text = bytes.decodeToString()
             val decodedBytes = decodeInputToBytes(text)
-            Cbor.decode(decodedBytes)
+            Cbor.decode(ByteString(decodedBytes))
         }
         Pair(Event.fromDataItem(dataItem), "")
     } catch (e: Throwable) {
@@ -1133,7 +1134,7 @@ external interface CredentialCardProps : Props {
 private val CredentialCard: FC<CredentialCardProps> = FC { props ->
     var copyHexStatus by useState("")
 
-    val bytes = props.credentialData.issuerProvidedData.toByteArray()
+    val bytes = props.credentialData.issuerProvidedData
     val hexString = bytes.toHex()
 
     div {
@@ -1694,7 +1695,7 @@ private val EventVerificationBlock: FC<EventVerificationBlockProps> = FC { props
                     val encInfo = record.encryptionInfo
                     if (encInfo != null) {
                         try {
-                            val encInfoItem = Cbor.decode(encInfo.toByteArray())
+                            val encInfoItem = Cbor.decode(encInfo)
                             CborDataBlock {
                                 title = "EncryptionInfo (DC API)"
                                 dataItem = encInfoItem
@@ -1702,7 +1703,7 @@ private val EventVerificationBlock: FC<EventVerificationBlockProps> = FC { props
                         } catch (e: Throwable) {
                             TextDataBlock {
                                 title = "EncryptionInfo"
-                                content = encInfo.toByteArray().toHex()
+                                content = encInfo.toHex()
                                 copyLabel = "📋 Copy Hex"
                             }
                         }
@@ -1774,9 +1775,9 @@ private fun react.ChildrenBuilder.renderEventSimpleSection(ev: EventSimple) {
         }
 
         val diagText = try {
-            Cdn.encode(Cbor.decode(ev.data.toByteArray()), CdnGeneratorOptions.Pretty)
+            Cdn.encode(Cbor.decode(ev.data), CdnGeneratorOptions.Pretty)
         } catch (e: Exception) {
-            ev.data.toByteArray().toHex()
+            ev.data.toHex()
         }
 
         CborDiagnosticViewer {

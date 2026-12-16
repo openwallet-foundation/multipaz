@@ -62,6 +62,7 @@ import org.multipaz.device.AndroidKeystoreSecurityLevel
 import org.multipaz.prompt.Reason
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.util.validateAndroidKeyAttestation
+import org.multipaz.util.withUnsafeByteArray
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.InvalidAlgorithmParameterException
@@ -718,7 +719,7 @@ class AndroidKeystoreSecureArea private constructor(
     }
 
     // @throws IllegalArgumentException if the key doesn't exist.
-    private suspend fun loadKeyIgnoreKeyInvalidated(alias: String): Pair<PrivateKey?, ByteArray> {
+    private suspend fun loadKeyIgnoreKeyInvalidated(alias: String): Pair<PrivateKey?, ByteString> {
         val data = storageTable.get(alias, partitionId)
             ?: throw IllegalArgumentException("No key with given alias")
 
@@ -737,7 +738,7 @@ class AndroidKeystoreSecureArea private constructor(
         } catch (_: UnrecoverableKeyException) {
             null
         }
-        return Pair(privateKey, data.toByteArray())
+        return Pair(privateKey, data)
     }
 
     override suspend fun getKeyInvalidated(alias: String): Boolean {
@@ -901,7 +902,7 @@ class AndroidKeystoreSecureArea private constructor(
             attestation = attestation,
             invalidatedByBiometricEnrollment = settings.invalidatedByBiometricEnrollment,
         )
-        storageTable.update(alias, ByteString(keyMetadata.toCbor()), partitionId)
+        storageTable.update(alias, keyMetadata.toCbor(), partitionId)
     }
 
     /**
@@ -1419,9 +1420,9 @@ class AndroidKeystoreSecureArea private constructor(
                 )
             }
 
-            val seq = ASN1.decode(derEncodedSignature) as ASN1Sequence
-            val r = stripLeadingZeroes((seq.elements[0] as ASN1Integer).value)
-            val s = stripLeadingZeroes((seq.elements[1] as ASN1Integer).value)
+            val seq = ASN1.decode(derEncodedSignature.wrapAsByteStringUnsafe()) as ASN1Sequence
+            val r = stripLeadingZeroes((seq.elements[0] as ASN1Integer).value.toByteArray())
+            val s = stripLeadingZeroes((seq.elements[1] as ASN1Integer).value.toByteArray())
 
             check(r.size <= keySize)
             check(s.size <= keySize)

@@ -1,5 +1,6 @@
 package org.multipaz.documenttype.knowntypes
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.toDataItem
 import org.multipaz.cbor.toDataItemFullDate
 import org.multipaz.documenttype.DocumentAttributeType
@@ -95,7 +96,7 @@ object Aadhaar {
                 mdocNamespace = AADHAAR_NAMESPACE,
                 sensitivity = DocumentAttributeSensitivity.PORTRAIT_IMAGE,
                 icon = Icon.ACCOUNT_BOX,
-                sampleValue = SampleData.PORTRAIT_BASE64URL.fromBase64Url().toDataItem()
+                sampleValue = ByteString(SampleData.PORTRAIT_BASE64URL.fromBase64Url()).toDataItem()
             )
             .addMdocAttribute(
                 type = DocumentAttributeType.String,

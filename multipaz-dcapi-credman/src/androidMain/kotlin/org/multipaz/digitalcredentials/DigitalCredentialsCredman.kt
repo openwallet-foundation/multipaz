@@ -124,7 +124,7 @@ private suspend fun updateCredmanUnlocked(
         selectedProtocols = selectedProtocols
     )
 
-    val credentialDatabaseCbor = Cbor.encode(credentialDatabase)
+    val credentialDatabaseCbor = Cbor.encode(credentialDatabase).toByteArray()
 
     val endTime = Clock.System.now()
     Logger.i(TAG, "Credman database of ${credentialDatabaseCbor.size} bytes " +
@@ -253,7 +253,7 @@ private suspend fun exportMdocCredential(
     return buildCborMap {
         put("title", displayName)
         put("subtitle", displayNameSub)
-        put("bitmap", cardArtResized ?: byteArrayOf())
+        put("bitmap", cardArtResized?.let(::ByteString) ?: ByteString())
         document.androidCredmanNoClaimsRequestedText?.let { put("noClaimsRequestedText", it) }
         if (exchangeProtocols != null) {
             putCborArray("protocols") {
@@ -271,7 +271,7 @@ private suspend fun exportMdocCredential(
             }
             if (document.readerIdentifiers.isNotEmpty()) {
                 putCborArray("readerIdentifiers") {
-                    document.readerIdentifiers.forEach { add(it.toByteArray()) }
+                    document.readerIdentifiers.forEach { add(it) }
                 }
             }
             putCborArray("credentialProfiles") {
@@ -425,7 +425,7 @@ private suspend fun exportSdJwtVcCredential(
     return buildCborMap {
         put("title", displayName)
         put("subtitle", displayNameSub)
-        put("bitmap", cardArtResized ?: byteArrayOf())
+        put("bitmap", cardArtResized?.let(::ByteString) ?: ByteString())
         document.androidCredmanNoClaimsRequestedText?.let { put("noClaimsRequestedText", it) }
         if (exchangeProtocols != null) {
             putCborArray("protocols") {
@@ -448,7 +448,7 @@ private suspend fun exportSdJwtVcCredential(
             }
             if (document.readerIdentifiers.isNotEmpty()) {
                 putCborArray("readerIdentifiers") {
-                    document.readerIdentifiers.forEach { add(it.toByteArray()) }
+                    document.readerIdentifiers.forEach { add(it) }
                 }
             }
             putCborArray("credentialProfiles") {

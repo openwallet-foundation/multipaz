@@ -16,6 +16,7 @@
 package org.multipaz.mdoc.util
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.asn1.ASN1String
@@ -37,6 +38,7 @@ import org.multipaz.mdoc.util.MdocUtil.generateDocumentRequest
 import org.multipaz.mdoc.util.MdocUtil.generateIssuerNameSpaces
 import org.multipaz.mdoc.util.MdocUtil.stripIssuerNameSpaces
 import org.multipaz.util.fromHex
+import org.multipaz.util.fromHexByteString
 import org.multipaz.util.toHex
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -65,7 +67,7 @@ class MdocUtilTest {
             .build()
         val overrides: MutableMap<String, Map<String, ByteArray>> = HashMap()
         val overridesForNs1: MutableMap<String, ByteArray> = HashMap()
-        overridesForNs1["foo3"] = Cbor.encode(Tstr("bar3_override"))
+        overridesForNs1["foo3"] = Cbor.encode(Tstr("bar3_override")).toByteArray()
         overrides["ns1"] = overridesForNs1
         val exceptions: MutableMap<String, List<String>> = HashMap()
         exceptions["ns1"] = mutableListOf("foo3")
@@ -89,7 +91,7 @@ class MdocUtilTest {
   "elementValue": "bar1"
 } >>)""",
             Cbor.toDiagnostics(
-                ns1Values[0],
+                ByteString(ns1Values[0]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -101,7 +103,7 @@ class MdocUtilTest {
   "elementValue": "bar2"
 } >>)""",
             Cbor.toDiagnostics(
-                ns1Values[1],
+                ByteString(ns1Values[1]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -113,7 +115,7 @@ class MdocUtilTest {
   "elementValue": "bar3_override"
 } >>)""",
             Cbor.toDiagnostics(
-                ns1Values[2],
+                ByteString(ns1Values[2]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -125,7 +127,7 @@ class MdocUtilTest {
   "elementValue": "foo1"
 } >>)""",
             Cbor.toDiagnostics(
-                ns2Values[0],
+                ByteString(ns2Values[0]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -137,7 +139,7 @@ class MdocUtilTest {
   "elementValue": "foo2"
 } >>)""",
             Cbor.toDiagnostics(
-                ns2Values[1],
+                ByteString(ns2Values[1]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -183,7 +185,7 @@ class MdocUtilTest {
   "elementValue": null
 } >>)""",
             Cbor.toDiagnostics(
-                ns1Values[0],
+                ByteString(ns1Values[0]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -195,7 +197,7 @@ class MdocUtilTest {
   "elementValue": null
 } >>)""",
             Cbor.toDiagnostics(
-                ns1Values[1],
+                ByteString(ns1Values[1]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -207,7 +209,7 @@ class MdocUtilTest {
   "elementValue": "bar3_override"
 } >>)""",
             Cbor.toDiagnostics(
-                ns1Values[2],
+                ByteString(ns1Values[2]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -219,7 +221,7 @@ class MdocUtilTest {
   "elementValue": null
 } >>)""",
             Cbor.toDiagnostics(
-                ns2Values[0],
+                ByteString(ns2Values[0]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -231,7 +233,7 @@ class MdocUtilTest {
   "elementValue": "foo2"
 } >>)""",
             Cbor.toDiagnostics(
-                ns2Values[1],
+                ByteString(ns2Values[1]),
                 setOf(DiagnosticOption.EMBEDDED_CBOR, DiagnosticOption.PRETTY_PRINT)
             )
         )
@@ -240,19 +242,19 @@ class MdocUtilTest {
     @Test
     fun testGetDigestsForNameSpaceInTestVectors() = runTest {
         val deviceResponse = Cbor.decode(
-            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHex()
+            TestVectors.ISO_18013_5_ANNEX_D_DEVICE_RESPONSE.fromHexByteString()
         )
         val documentDataItem = deviceResponse["documents"][0]
         val issuerSigned = documentDataItem["issuerSigned"]
         val issuerAuthDataItem = issuerSigned["issuerAuth"]
         val (_, _, _, payload) = issuerAuthDataItem.asCoseSign1
-        val mobileSecurityObject = Cbor.decode(payload!!.toByteArray()).asTaggedEncodedCbor
+        val mobileSecurityObject = Cbor.decode(payload!!).asTaggedEncodedCbor
         val mso = MobileSecurityObject.fromDataItem(mobileSecurityObject)
         val nameSpaces = issuerSigned["nameSpaces"]
         val arrayOfIssuerSignedItemBytes = nameSpaces["org.iso.18013.5.1"].asArray
         val issuerNamespacesForMdlNamespace: MutableList<ByteArray> = ArrayList()
         for (di in arrayOfIssuerSignedItemBytes) {
-            issuerNamespacesForMdlNamespace.add(Cbor.encode(di))
+            issuerNamespacesForMdlNamespace.add(Cbor.encode(di).toByteArray())
         }
         val issuerNameSpacesFromTestVector: MutableMap<String, List<ByteArray>> = LinkedHashMap()
         issuerNameSpacesFromTestVector["org.iso.18013.5.1"] = issuerNamespacesForMdlNamespace
@@ -277,13 +279,13 @@ class MdocUtilTest {
     @Test
     fun testGenerateDocumentRequest() = runTest {
         val encodedSessionTranscriptBytes =
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
         val encodedSessionTranscript = Cbor.encode(
             Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
         )
         val parser = DeviceRequestParser(
             TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex(),
-            encodedSessionTranscript
+            encodedSessionTranscript.toByteArray()
         )
         val request = parser.parse()
         val elementsInRequest = arrayOf(
@@ -393,11 +395,11 @@ class MdocUtilTest {
             ASN1.print(ASN1.decode(iacaCert.getExtensionValue(
                 OID.X509_EXTENSION_BASIC_CONSTRAINTS.oid)!!)!!).trim()
         )
-        assertContentEquals(
+        assertEquals(
             dsCert.getExtensionValue(OID.X509_EXTENSION_ISSUER_ALT_NAME.oid)!!,
             iacaCert.getExtensionValue(OID.X509_EXTENSION_ISSUER_ALT_NAME.oid)!!
         )
-        assertContentEquals(
+        assertEquals(
             dsCert.getExtensionValue(OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid)!!,
             iacaCert.getExtensionValue(OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid)!!
         )
@@ -441,7 +443,7 @@ class MdocUtilTest {
             ASN1.print(ASN1.decode(rootCert.getExtensionValue(
                 OID.X509_EXTENSION_BASIC_CONSTRAINTS.oid)!!)!!).trim()
         )
-        assertContentEquals(
+        assertEquals(
             readerCert.getExtensionValue(OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid)!!,
             rootCert.getExtensionValue(OID.X509_EXTENSION_CRL_DISTRIBUTION_POINTS.oid)!!
         )

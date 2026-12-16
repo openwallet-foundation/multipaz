@@ -349,7 +349,7 @@ class LongfellowZkSystem(): ZkSystem {
                 attributes.add(NativeAttribute(
                     key = dataElementName,
                     namespace = namespaceName,
-                    value = ByteString(Cbor.encode(issuerSignedItem.dataElementValue))
+                    value = Cbor.encode(issuerSignedItem.dataElementValue)
                 ))
             }
             issuerSigned.put(namespaceName, values)
@@ -360,7 +360,7 @@ class LongfellowZkSystem(): ZkSystem {
         }
         val adjustedTimestamp = timestamp.truncateToWholeSeconds()
         val nowStr = formatDate(adjustedTimestamp)
-        val encodedSessionTranscript = ByteString(Cbor.encode(sessionTranscript))
+        val encodedSessionTranscript = Cbor.encode(sessionTranscript)
         validateNativeInputs(
             zkSpec = longfellowZkSystemSpec,
             circuitBytes = circuitBytes,
@@ -375,7 +375,7 @@ class LongfellowZkSystem(): ZkSystem {
             LongfellowNatives.runMdocProver(
                 circuit = circuitBytes,
                 circuitSize = circuitBytes.size,
-                mdoc = ByteString(longfellowDocBytes),
+                mdoc = longfellowDocBytes,
                 mdocSize = longfellowDocBytes.size,
                 pkx = x,
                 pky = y,
@@ -455,13 +455,13 @@ class LongfellowZkSystem(): ZkSystem {
                 attributes.add(NativeAttribute(
                     key = dataElementName,
                     namespace = nameSpaceName,
-                    value = ByteString(Cbor.encode(dataElementValue))
+                    value = Cbor.encode(dataElementValue)
                 ))
             }
         }
 
         val nowStr = formatDate(zkDocument.documentData.timestamp)
-        val encodedSessionTranscript = ByteString(Cbor.encode(sessionTranscript))
+        val encodedSessionTranscript = Cbor.encode(sessionTranscript)
         validateNativeInputs(
             zkSpec = longfellowZkSystemSpec,
             circuitBytes = circuitBytes,

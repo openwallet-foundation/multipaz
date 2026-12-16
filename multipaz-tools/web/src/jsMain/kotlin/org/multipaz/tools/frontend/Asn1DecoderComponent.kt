@@ -21,6 +21,7 @@ import web.file.FileReader
 import web.html.InputType
 import web.cssom.*
 import kotlinx.browser.window
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.asn1.ASN1
 
 val Asn1DecoderComponent = FC {
@@ -40,7 +41,7 @@ val Asn1DecoderComponent = FC {
             if (bytes.isEmpty()) {
                 outputText = "Input is empty"
             } else {
-                val objects = ASN1.decodeMultiple(bytes)
+                val objects = ASN1.decodeMultiple(ByteString(bytes))
                 if (objects.isEmpty()) {
                     outputText = "No ASN.1 objects decoded."
                 } else {

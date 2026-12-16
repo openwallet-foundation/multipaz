@@ -14,6 +14,7 @@ import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.X509Cert
 import org.multipaz.rpc.handler.InvalidRequestException
 import org.multipaz.util.toNumericDateInstant
+import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.webtoken.WebTokenCheck
 import org.multipaz.webtoken.WebTokenClaim
 import org.multipaz.webtoken.WebTokenClaim.Companion.put
@@ -72,7 +73,7 @@ class IdentifierList(
         putCborMap(IDENTIFIER_LIST_CLAIM) {
             putCborMap("identifiers") {
                 identifiers.forEach { identifier ->
-                    putCborMap(identifier.toByteArray().toDataItem()) {}
+                    putCborMap(identifier.toDataItem()) {}
                 }
             }
             aggregationUri?.let { put("aggregation_uri", it) }
@@ -94,7 +95,7 @@ class IdentifierList(
      * @param identifier identifier to check
      * @return if this list contains the given identifier
      */
-    fun contains(identifier: Bstr) = identifiers.contains(ByteString(identifier.value))
+    fun contains(identifier: Bstr) = identifiers.contains(identifier.value)
 
     /**
      * Builder class for [IdentifierList].
@@ -188,7 +189,7 @@ class IdentifierList(
             cwt: ByteArray,
             fetchedAt: Instant = Clock.System.now(),
         ): IdentifierList {
-            val cbor = Cbor.decode(cwt)
+            val cbor = Cbor.decode(cwt.wrapAsByteStringUnsafe())
             val unwrapped = if (cbor is Tagged && cbor.tagNumber == Tagged.COSE_SIGN1) {
                 cbor.taggedItem
             } else {
@@ -199,7 +200,7 @@ class IdentifierList(
 
             val payload = sign1.payload
                 ?: throw IllegalArgumentException("Identifier List: missing payload")
-            val body = Cbor.decode(payload.toByteArray()) as? CborMap
+            val body = Cbor.decode(payload) as? CborMap
                 ?: throw IllegalArgumentException("Identifier List: not a valid CWT")
 
             return fromCwtBody(body, fetchedAt)
@@ -244,7 +245,7 @@ class IdentifierList(
             val parsedIdentifiers = buildSet {
                 for (identifier in identifiers.items.keys) {
                     if (identifier is Bstr) {
-                        add(ByteString(identifier.value))
+                        add(identifier.value)
                     }
                 }
             }

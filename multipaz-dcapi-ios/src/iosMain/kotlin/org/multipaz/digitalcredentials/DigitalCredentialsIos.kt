@@ -185,7 +185,7 @@ private suspend fun updateOsCredentialManagerUnlocked(
                 if (iosMdocDoctypes == null || iosMdocDoctypes.contains(mdocCredential.docType)) {
                     val regId = "mdoc:${document.identifier}"
                     val issuerAkis = mdocCredential.issuerCertChain.certificates
-                        .mapNotNull { it.authorityKeyIdentifier?.let { aki -> ByteString(aki) } }
+                        .mapNotNull { it.authorityKeyIdentifier }
                     wantedByRegId[regId] = WantedRegistration(
                         registrationId = regId,
                         documentId = document.identifier,
@@ -210,7 +210,7 @@ private suspend fun updateOsCredentialManagerUnlocked(
                     if (vctsToRegister.isNotEmpty()) {
                         val regId = "sdjwt:${document.identifier}"
                         val issuerAkis = sdJwtCredential.getIssuerCertChain()?.certificates
-                            ?.mapNotNull { it.authorityKeyIdentifier?.let { aki -> ByteString(aki) } }
+                            ?.mapNotNull { it.authorityKeyIdentifier }
                             ?: emptyList()
                         wantedByRegId[regId] = WantedRegistration(
                             registrationId = regId,

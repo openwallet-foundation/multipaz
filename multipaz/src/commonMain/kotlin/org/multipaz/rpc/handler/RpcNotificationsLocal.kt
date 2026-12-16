@@ -1,5 +1,6 @@
 package org.multipaz.rpc.handler
 
+import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DataItem
 import org.multipaz.util.Logger
@@ -38,14 +39,20 @@ class RpcNotificationsLocal(
         notifications: MutableSharedFlow<NotificationT>,
         deserializer: (DataItem) -> NotificationT
     ) {
-        val ref = RpcNotificationKey(target, Cbor.decode(cipher.decrypt(opaqueState.asBstr)))
+        val ref = RpcNotificationKey(
+            target,
+            Cbor.decode(ByteString(cipher.decrypt(opaqueState.asBstr.toByteArray())))
+        )
         lock.withLock {
             targetMap[ref] = Target(notifications, deserializer)
         }
     }
 
     override suspend fun unregister(target: String, opaqueState: DataItem) {
-        val ref = RpcNotificationKey(target, Cbor.decode(cipher.decrypt(opaqueState.asBstr)))
+        val ref = RpcNotificationKey(
+            target,
+            Cbor.decode(ByteString(cipher.decrypt(opaqueState.asBstr.toByteArray())))
+        )
         lock.withLock {
             targetMap.remove(ref)
         }

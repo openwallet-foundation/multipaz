@@ -40,7 +40,6 @@ import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.util.toHex
 import org.multipaz.util.truncateToWholeSeconds
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -1312,7 +1311,7 @@ class TrustManagerTest {
             setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
         }
 
-        assertContentEquals(trustedCert.subjectKeyIdentifier, attackerCert.subjectKeyIdentifier)
+        assertEquals(trustedCert.subjectKeyIdentifier, attackerCert.subjectKeyIdentifier)
         assertNotEquals(trustedCert.ecPublicKey, attackerCert.ecPublicKey)
 
         val result = trustManager.verify(listOf(attackerCert))
@@ -1356,7 +1355,7 @@ class TrustManagerTest {
 
         assertNotEquals(certInStore, presentedCert)
         assertEquals(certInStore.ecPublicKey, presentedCert.ecPublicKey)
-        assertContentEquals(certInStore.subjectKeyIdentifier, presentedCert.subjectKeyIdentifier)
+        assertEquals(certInStore.subjectKeyIdentifier, presentedCert.subjectKeyIdentifier)
 
         val result = trustManager.verify(listOf(presentedCert))
         assertTrue(result.isTrusted)
@@ -2413,7 +2412,7 @@ class TrustManagerTest {
             includeSubjectKeyIdentifier()
             setKeyUsage(setOf(X509KeyUsage.KEY_CERT_SIGN))
             setBasicConstraints(true, null)
-            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+            addExtension(unknownCriticalOid, true, ByteString(0x05, 0x00))
         }
 
         val leafKey = Crypto.createEcPrivateKey(EcCurve.P256)
@@ -2443,7 +2442,7 @@ class TrustManagerTest {
             includeSubjectKeyIdentifier()
             setAuthorityKeyIdentifierToCertificate(rootCert)
             setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
-            addExtension(unknownCriticalOid, false, byteArrayOf(0x05, 0x00))
+            addExtension(unknownCriticalOid, false, ByteString(0x05, 0x00))
         }
 
         val critLeafCert = buildX509Cert(
@@ -2458,11 +2457,11 @@ class TrustManagerTest {
             includeSubjectKeyIdentifier()
             setAuthorityKeyIdentifierToCertificate(rootCert)
             setKeyUsage(setOf(X509KeyUsage.DIGITAL_SIGNATURE))
-            addExtension(unknownCriticalOid, true, byteArrayOf(0x05, 0x00))
+            addExtension(unknownCriticalOid, true, ByteString(0x05, 0x00))
         }
 
         val nonMinimalLeafCert = X509Cert(
-            ByteString(wrapTbsWithNonMinimalLength(validLeafCert.encoded.toByteArray()))
+            wrapTbsWithNonMinimalLength(validLeafCert.encoded)
         )
 
         val wrappedSubKey = Crypto.createEcPrivateKey(EcCurve.P256)
@@ -2793,7 +2792,7 @@ class TrustManagerTest {
     }
 }
 
-private fun wrapTbsWithNonMinimalLength(signedDer: ByteArray): ByteArray {
+private fun wrapTbsWithNonMinimalLength(signedDer: ByteString): ByteString {
     val outerSeq = ASN1.decode(signedDer) as ASN1Sequence
     val tbsContent = ASN1.encode(outerSeq.elements[0] as ASN1Sequence)
     val sigAlgEncoded = ASN1.encode(outerSeq.elements[1])
@@ -2802,7 +2801,7 @@ private fun wrapTbsWithNonMinimalLength(signedDer: ByteArray): ByteArray {
         (tbsContent[1].toInt() and 0x80) == 0 -> 2
         else -> 2 + (tbsContent[1].toInt() and 0x7f)
     }
-    val tbsValue = tbsContent.copyOfRange(tbsHeaderLen, tbsContent.size)
+    val tbsValue = tbsContent.toByteArray().copyOfRange(tbsHeaderLen, tbsContent.size)
     val patchedTbs = byteArrayOf(
         0x30.toByte(),
         0x83.toByte(),
@@ -2810,12 +2809,12 @@ private fun wrapTbsWithNonMinimalLength(signedDer: ByteArray): ByteArray {
         ((tbsValue.size ushr 8) and 0xff).toByte(),
         (tbsValue.size and 0xff).toByte(),
     ) + tbsValue
-    val outerValue = patchedTbs + sigAlgEncoded + sigBitStringEncoded
+    val outerValue = patchedTbs + sigAlgEncoded.toByteArray() + sigBitStringEncoded.toByteArray()
     val outerLen = outerValue.size
     val outerHeader = when {
         outerLen < 0x80 -> byteArrayOf(0x30, outerLen.toByte())
         outerLen <= 0xff -> byteArrayOf(0x30, 0x81.toByte(), outerLen.toByte())
         else -> byteArrayOf(0x30, 0x82.toByte(), (outerLen ushr 8).toByte(), outerLen.toByte())
     }
-    return outerHeader + outerValue
+    return ByteString(outerHeader + outerValue)
 }

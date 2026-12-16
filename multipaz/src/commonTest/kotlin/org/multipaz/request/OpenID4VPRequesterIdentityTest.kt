@@ -1,6 +1,7 @@
 package org.multipaz.request
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.encodeToByteString
 import org.multipaz.asn1.ASN1
 import org.multipaz.asn1.ASN1Encoding
 import org.multipaz.asn1.ASN1Integer
@@ -33,7 +34,7 @@ class OpenID4VPRequesterIdentityTest {
         ASN1TagClass.CONTEXT_SPECIFIC,
         ASN1Encoding.PRIMITIVE,
         tag,
-        value.encodeToByteArray()
+        value.encodeToByteString()
     )
 
     private suspend fun certChain(subjectAltNames: List<ASN1TaggedObject>?): X509CertChain {
@@ -195,7 +196,7 @@ class OpenID4VPRequesterIdentityTest {
             ASN1TagClass.CONTEXT_SPECIFIC,
             ASN1Encoding.CONSTRUCTED,
             2,
-            "verifier.example".encodeToByteArray()
+            "verifier.example".encodeToByteString()
         )
         val chain = certChain(listOf(constructedDns))
         assertEquals(emptyList(), chain.certificates.first().subjectAlternativeNameDnsNames)

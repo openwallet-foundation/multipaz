@@ -25,6 +25,7 @@ import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborArray
 import org.multipaz.cbor.putCborMap
 import org.multipaz.mdoc.zkp.ZkDocument
+import org.multipaz.util.wrapAsByteStringUnsafe
 
 /**
  * Helper class for building `DeviceResponse` [CBOR](http://cbor.io/)
@@ -99,12 +100,12 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
                 for ((ns, encodedIssuerSignedItemBytesList) in issuerNameSpaces) {
                     putCborArray(ns!!) {
                         for (encodedIssuerSignedItemBytes in encodedIssuerSignedItemBytesList) {
-                            add(RawCbor(encodedIssuerSignedItemBytes!!))
+                            add(RawCbor(encodedIssuerSignedItemBytes!!.wrapAsByteStringUnsafe()))
                         }
                     }
                 }
             }
-            put("issuerAuth", RawCbor(encodedIssuerAuth))
+            put("issuerAuth", RawCbor(encodedIssuerAuth.wrapAsByteStringUnsafe()))
         }
 
         val deviceAuthType: String
@@ -122,9 +123,9 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
             throw IllegalArgumentException("No authentication mechanism used")
         }
         val deviceSigned = buildCborMap {
-            put("nameSpaces", Tagged(Tagged.ENCODED_CBOR, Bstr(encodedDeviceNamespaces)))
+            put("nameSpaces", Tagged(Tagged.ENCODED_CBOR, Bstr(encodedDeviceNamespaces.wrapAsByteStringUnsafe())))
             putCborMap("deviceAuth") {
-                put(deviceAuthType, RawCbor(deviceAuth))
+                put(deviceAuthType, RawCbor(deviceAuth.wrapAsByteStringUnsafe()))
             }
         }
 
@@ -160,7 +161,7 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
      * @throws IllegalStateException if ZK documents have already been added.
      */
     fun addDocument(encodedDocument: ByteArray) = apply {
-        mDocumentsBuilder.add(Cbor.decode(encodedDocument))
+        mDocumentsBuilder.add(Cbor.decode(encodedDocument.wrapAsByteStringUnsafe()))
         mDocumentsAdded = true
     }
 
@@ -202,5 +203,5 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
 
             put("status", mStatusCode)
         }
-    )
+    ).toByteArray()
 }

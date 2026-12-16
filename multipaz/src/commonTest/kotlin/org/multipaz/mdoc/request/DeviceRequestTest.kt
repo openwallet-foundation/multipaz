@@ -92,7 +92,6 @@ import org.multipaz.util.toHex
 import org.multipaz.verification.VerificationUtil
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
@@ -119,11 +118,11 @@ class DeviceRequestTest {
     @Test
     fun testAgainstVector2021() = runTest {
         val encodedSessionTranscriptBytes =
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
         val sessionTranscript = Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
 
         val deviceRequest = DeviceRequest.fromDataItem(
-            Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHex())
+            Cbor.decode(TestVectors.ISO_18013_5_ANNEX_D_DEVICE_REQUEST.fromHexByteString())
         )
 
         assertEquals("1.0", deviceRequest.version)
@@ -175,7 +174,7 @@ class DeviceRequestTest {
     @Test
     fun testAgainstMalformedReaderSignature() = runTest {
         val encodedSessionTranscriptBytes =
-            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHex()
+            TestVectors.ISO_18013_5_ANNEX_D_SESSION_TRANSCRIPT_BYTES.fromHexByteString()
         val sessionTranscript = Cbor.decode(encodedSessionTranscriptBytes).asTaggedEncodedCbor
 
         // We know the COSE_Sign1 signature for reader authentication is at index 655 and
@@ -186,7 +185,7 @@ class DeviceRequestTest {
         encodedDeviceRequest[655] = 0x1e
 
         val deviceRequest = DeviceRequest.fromDataItem(
-            Cbor.decode(encodedDeviceRequest)
+            Cbor.decode(ByteString(encodedDeviceRequest))
         )
 
         assertEquals(
@@ -1445,7 +1444,7 @@ class DeviceRequestTest {
         // This request was received from an iPhone 15 Pro running iOS 26.0 using the VerifierAPISample
         // available from https://developer.apple.com/documentation/proximityreader/checking-ids-with-the-verifier-api
         val deviceRequestBytes = "a46776657273696f6e63312e306b646f63526571756573747381a26a726561646572417574688443a10126a11821835907ad308207a93082072fa00302010202101777c779ee218c8cfe278f7322a36e44300a06082a8648ce3d040303307c3130302e06035504030c274170706c65204170706c69636174696f6e20496e746567726174696f6e2043412037202d20473131263024060355040b0c1d4170706c652043657274696669636174696f6e20417574686f7269747931133011060355040a0c0a4170706c6520496e632e310b3009060355040613025553301e170d3235313030323136333134395a170d3235313030343136333134385a3081ca31653063060a0992268993f22c6401010c55564b453247334b3536562e636f6d2e6578616d706c652e6170706c652d73616d706c65636f64652e76657269666965722d6170692d73616d706c652d646973706c61792d72657175657374564b453247334b3536563149304706035504030c403133396533396332333762343061663530663161663634366333663630393363346436356338303637323764616365326539633032313664323065343264623831163014060355040a0c0d4461766964205a65757468656e3059301306072a8648ce3d020106082a8648ce3d030107034200045aa47259f13b2ba2d4af525da4fc8cfaac9d730022b692f992b49635a12ae61669450606c9f57c6364e1ea7f2eef1a985e68dd6e15813145a93270b330fb4f96a38205423082053e300c0603551d130101ff04023000301f0603551d230418301680141a38fe7f80e56dc83716591e1b10f2fa302dafd83082011d0603551d2004820114308201103082010c06092a864886f7636405013081fe3081c306082b060105050702023081b60c81b352656c69616e6365206f6e207468697320636572746966696361746520627920616e7920706172747920617373756d657320616363657074616e6365206f6620746865207468656e206170706c696361626c65207374616e64617264207465726d7320616e6420636f6e646974696f6e73206f66207573652c20636572746966696361746520706f6c69637920616e642063657274696669636174696f6e2070726163746963652073746174656d656e74732e303606082b06010505070201162a68747470733a2f2f7777772e6170706c652e636f6d2f6365727469666963617465617574686f7269747930200603551d250101ff04163014060728818c5d05010606092a864886f763640415301d0603551d0e04160414e83c3b0d7e9d5aced7187dd14e89ebf1453a2267300e0603551d0f0101ff040403020780300f06092a864886f763640650040205003082037706092a864886f76364064e0482036830820364a04a304816156f72672e69736f2e31383031332e352e312e6d444c16166f72672e69736f2e32333232302e312e6a702e6d6e6316176f72672e69736f2e32333232302e70686f746f69642e31a18203143082031016276f72672e69736f2e31383031332e352e312e61616d76613a616b615f66616d696c795f6e616d65162a6f72672e69736f2e31383031332e352e312e61616d76613a616b615f66616d696c795f6e616d652e763216266f72672e69736f2e31383031332e352e312e61616d76613a616b615f676976656e5f6e616d6516296f72672e69736f2e31383031332e352e312e61616d76613a616b615f676976656e5f6e616d652e763216226f72672e69736f2e31383031332e352e312e61616d76613a616b615f737566666978162e6f72672e69736f2e31383031332e352e312e61616d76613a66616d696c795f6e616d655f7472756e636174696f6e162d6f72672e69736f2e31383031332e352e312e61616d76613a676976656e5f6e616d655f7472756e636174696f6e16236f72672e69736f2e31383031332e352e312e61616d76613a6e616d655f737566666978161e6f72672e69736f2e31383031332e352e313a6167655f696e5f7965617273161d6f72672e69736f2e31383031332e352e313a6167655f6f7665725f4e4e161d6f72672e69736f2e31383031332e352e313a66616d696c795f6e616d65161c6f72672e69736f2e31383031332e352e313a676976656e5f6e616d65161a6f72672e69736f2e31383031332e352e313a706f72747261697416246f72672e69736f2e32333232302e312e6a703a66756c6c5f6e616d655f756e69636f6465161b6f72672e69736f2e32333232302e312e6a703a706f727472616974161c6f72672e69736f2e32333232302e313a6167655f696e5f7965617273161b6f72672e69736f2e32333232302e313a6167655f6f7665725f4e4e16226f72672e69736f2e32333232302e313a66616d696c795f6e616d655f6c6174696e3116236f72672e69736f2e32333232302e313a66616d696c795f6e616d655f756e69636f646516216f72672e69736f2e32333232302e313a676976656e5f6e616d655f6c6174696e3116226f72672e69736f2e32333232302e313a676976656e5f6e616d655f756e69636f646516186f72672e69736f2e32333232302e313a706f727472616974300f06092a864886f76364065104020500300a06082a8648ce3d040303036800306502300e75111780bffc77384b40cf78fa0be22af04da134c16700be00ca7c3d7865108ab0d520ad16fb01c99140119c60c92b023100c679268553ea215173610d8df7640579fbf60cd83684feec3ed59fce864ab7581a53bce493045042c637ce4ed1137a785903203082031c308202a3a00302010202140945077ff346e881707ac440b4ae048788d59718300a06082a8648ce3d0403033067311b301906035504030c124170706c6520526f6f74204341202d20473331263024060355040b0c1d4170706c652043657274696669636174696f6e20417574686f7269747931133011060355040a0c0a4170706c6520496e632e310b3009060355040613025553301e170d3233303330313232313230375a170d3338303330333030303030305a307c3130302e06035504030c274170706c65204170706c69636174696f6e20496e746567726174696f6e2043412037202d20473131263024060355040b0c1d4170706c652043657274696669636174696f6e20417574686f7269747931133011060355040a0c0a4170706c6520496e632e310b30090603550406130255533076301006072a8648ce3d020106052b8104002203620004740692c5db79bd33ea8b26080ca783ce4fbe9afe993d4deb4286270b8776b30bf0535e43e00675c78f9f9ea1db0504e1242ff2fdbe548b0609b57a039c2e8958f4048ccdaf5902815090a4c2709bf120f9234ff37a835842a5633267b5d54c21a381fa3081f730120603551d130101ff040830060101ff020100301f0603551d23041830168014bbb0dea15833889aa48a99debebdebafdacb24ab304606082b06010505070101043a3038303606082b06010505073001862a687474703a2f2f6f6373702e6170706c652e636f6d2f6f63737030332d6170706c65726f6f746361673330370603551d1f0430302e302ca02aa0288626687474703a2f2f63726c2e6170706c652e636f6d2f6170706c65726f6f74636167332e63726c301d0603551d0e041604141a38fe7f80e56dc83716591e1b10f2fa302dafd8300e0603551d0f0101ff0404030201063010060a2a864886f7636406021f04020500300a06082a8648ce3d040303036700306402301267f36547ba5133c3e3037f65944b766b9ea80f08a7d5498b366c7523ab4b3dee2dea52eb4015892214c62a32b6a80d023029eea2a737ae204b51027ab8eca6b972d174a32d4a04d31b3440bc4dfcc9bde5172667090068c368f45e2f95df23ae8059024730820243308201c9a00302010202082dc5fc88d2c54b95300a06082a8648ce3d0403033067311b301906035504030c124170706c6520526f6f74204341202d20473331263024060355040b0c1d4170706c652043657274696669636174696f6e20417574686f7269747931133011060355040a0c0a4170706c6520496e632e310b3009060355040613025553301e170d3134303433303138313930365a170d3339303433303138313930365a3067311b301906035504030c124170706c6520526f6f74204341202d20473331263024060355040b0c1d4170706c652043657274696669636174696f6e20417574686f7269747931133011060355040a0c0a4170706c6520496e632e310b30090603550406130255533076301006072a8648ce3d020106052b810400220362000498e92f3d4072a4ed93227281131cdd1095f1c5a34e71dc1416d90ee5a6052a77647b5f4e38d3bb1c44b57ff51fb632625dc9e9845b4f304f115a00fd58580ca5f50f2c4d07471375da9797976f315ced2b9d7b203bd8b954d95e99a43a510a31a3423040301d0603551d0e04160414bbb0dea15833889aa48a99debebdebafdacb24ab300f0603551d130101ff040530030101ff300e0603551d0f0101ff040403020106300a06082a8648ce3d040303036800306502310083e9c1c4165e1a5d3418d9edeff46c0e00464bb8dfb24611c50ffde67a8ca1a66bcec203d49cf593c674b86adfaa231502306d668a10cad40dd44fcd8d433eb48a63a5336ee36dda17b7641fc85326f9886274390b175bcb51a80ce81803e7a2b228f6584024285443042fc5ea7ce21401ba442fefa5a90faf1d41eeed7d1b309f15b21c7d1717ad12562107703d371bdbc5a76ff7f8382498843612762441b0911b1b89d96c6974656d7352657175657374d818589fa367646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1716f72672e69736f2e31383031332e352e31a268706f727472616974f46b6167655f6f7665725f3231f46b72657175657374496e666fa1783a636f6d2e6170706c652e696e746572707265742d77696c6c2d6e6f742d72657461696e2d696e74656e742d61732d646973706c61792d6f6e6c79f56d72656164657241757468416c6cf67164657669636552657175657374496e666ff6".fromHex()
-        val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(deviceRequestBytes))
+        val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(ByteString(deviceRequestBytes)))
     }
 
     /**
@@ -1493,7 +1492,7 @@ class DeviceRequestTest {
                 }
             }
         }
-        assertContentEquals(
+        assertEquals(
             Cbor.encode(dri1),
             Cbor.encode(DeviceRequest.fromDataItem(buildDrForDri(dri1)).deviceRequestInfo!!.dataItem)
         )
@@ -1510,7 +1509,7 @@ class DeviceRequestTest {
                 }
             }
         }
-        assertContentEquals(
+        assertEquals(
             Cbor.encode(dri2),
             Cbor.encode(DeviceRequest.fromDataItem(buildDrForDri(dri2)).deviceRequestInfo!!.dataItem)
         )
@@ -1542,7 +1541,7 @@ class DeviceRequestTest {
                 }
             }
         }
-        assertContentEquals(
+        assertEquals(
             Cbor.encode(drRequest1),
             Cbor.encode(DeviceRequest.fromDataItem(drRequest1).toDataItem())
         )
@@ -1566,7 +1565,7 @@ class DeviceRequestTest {
                 }
             }
         }
-        assertContentEquals(
+        assertEquals(
             Cbor.encode(drRequest2),
             Cbor.encode(DeviceRequest.fromDataItem(drRequest2).toDataItem())
         )
@@ -1577,7 +1576,7 @@ class DeviceRequestTest {
         // This vector is ISO 18013-5 Second Edition clause D.4.1.3 Extended request examples
         val encodedDeviceRequest =
             "a36776657273696f6e63312e316b646f63526571756573747383a16c6974656d7352657175657374d8185902b2a367646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a2716f72672e69736f2e31383031332e352e31a768706f727472616974f56a62697274685f64617465f56a69737375655f64617465f56b6578706972795f64617465f56f646f63756d656e745f6e756d626572f5781d676976656e5f6e616d655f6e6174696f6e616c5f636861726163746572f5781e66616d696c795f6e616d655f6e6174696f6e616c5f636861726163746572f5776f72672e69736f2e31383031332e352e312e61616d7661a1781b646f6d65737469635f64726976696e675f70726976696c65676573f56b72657175657374496e666fa274756e69717565446f635365745265717569726564f577616c7465726e617469766544617461456c656d656e747383a270726571756573746564456c656d656e7482716f72672e69736f2e31383031332e352e31781d676976656e5f6e616d655f6e6174696f6e616c5f63686172616374657276616c7465726e6174697665456c656d656e7453657473818182716f72672e69736f2e31383031332e352e316a676976656e5f6e616d65a270726571756573746564456c656d656e7482716f72672e69736f2e31383031332e352e31781e66616d696c795f6e616d655f6e6174696f6e616c5f63686172616374657276616c7465726e6174697665456c656d656e7453657473818182716f72672e69736f2e31383031332e352e316c66616d696c792e5f6e616d65a270726571756573746564456c656d656e7482776f72672e69736f2e31383031332e352e312e61616d7661781b646f6d65737469635f64726976696e675f70726976696c6567657376616c7465726e6174697665456c656d656e7453657473818182716f72672e69736f2e31383031332e352e317264726976696e675f70726976696c65676573a16c6974656d7352657175657374d818590204a367646f6354797065756f72672e69736f2e31383031332e352e312e6d444c6a6e616d65537061636573a1716f72672e69736f2e31383031332e352e31a568706f727472616974f56a676976656e5f6e616d65f56b6167655f6f7665725f3138f56b66616d696c795f6e616d65f5747265736964656e745f706f7374616c5f636f6465f56b72657175657374496e666fa274756e69717565446f635365745265717569726564f577616c7465726e617469766544617461456c656d656e747382a270726571756573746564456c656d656e7482716f72672e69736f2e31383031332e352e316b6167655f6f7665725f313876616c7465726e6174697665456c656d656e7453657473828182716f72672e69736f2e31383031332e352e316c6167655f696e5f79656172738182716f72672e69736f2e31383031332e352e316a62697274685f64617465a270726571756573746564456c656d656e7482716f72672e69736f2e31383031332e352e31747265736964656e745f706f7374616c5f636f646576616c7465726e6174697665456c656d656e7453657473828282716f72672e69736f2e31383031332e352e316d7265736964656e745f6369747982716f72672e69736f2e31383031332e352e316e7265736964656e745f73746174658182716f72672e69736f2e31383031332e352e31707265736964656e745f61646472657373a16c6974656d7352657175657374d81859040da367646f6354797065756f72672e69736f2e32333232302e70686f746f49446a6e616d65537061636573a16f6f72672e69736f2e32333232302e31a668706f727472616974f5696c6173745f6e616d65f56a66697273745f6e616d65f56b6167655f6f7665725f3138f56d7265736964656e745f63697479f56e7265736964656e745f7374617465f56b72657175657374496e666fa274756e69717565446f635365745265717569726564f577616c7465726e617469766544617461456c656d656e747386a270726571756573746564456c656d656e74826f6f72672e69736f2e32333232302e316a66697273745f6e616d6576616c7465726e6174697665456c656d656e74536574738281826f6f72672e69736f2e32333232302e317166697273745f6e616d655f6c6174696e318182781a6f72672e69736f2e32333232302e6461746167726f7570732e3163646731a270726571756573746564456c656d656e74826f6f72672e69736f2e32333232302e31696c6173745f6e616d6576616c7465726e6174697665456c656d656e74536574738281826f6f72672e69736f2e32333232302e31706c6173745f6e616d655f6c6174696e318182781a6f72672e69736f2e32333232302e6461746167726f7570732e3163646731a270726571756573746564456c656d656e74826f6f72672e69736f2e32333232302e3168706f72747261697476616c7465726e6174697665456c656d656e7453657473818182781a6f72672e69736f2e32333232302e6461746167726f7570732e3163646732a270726571756573746564456c656d656e74826f6f72672e69736f2e32333232302e316d7265736964656e745f6369747976616c7465726e6174697665456c656d656e74536574738281826f6f72672e69736f2e32333232302e31747265736964656e745f706f7374616c5f636f646581826f6f72672e69736f2e32333232302e31707265736964656e745f61646472657373a270726571756573746564456c656d656e74826f6f72672e69736f2e32333232302e316e7265736964656e745f737461746576616c7465726e6174697665456c656d656e74536574738281826f6f72672e69736f2e32333232302e31747265736964656e745f706f7374616c5f636f646581826f6f72672e69736f2e32333232302e31707265736964656e745f61646472657373a270726571756573746564456c656d656e74826f6f72672e69736f2e32333232302e316b6167655f6f7665725f313876616c7465726e6174697665456c656d656e74536574738381826f6f72672e69736f2e32333232302e316c6167655f696e5f796561727381826f6f72672e69736f2e32333232302e316a62697274685f646174658182781a6f72672e69736f2e32333232302e6461746167726f7570732e31636467317164657669636552657175657374496e666fd8185887a168757365436173657382a3696d616e6461746f7279f46c646f63756d656e74536574738181006c707572706f736548696e7473a1716f72672e69736f2e6a7463312e7363313702a3696d616e6461746f7279f46c646f63756d656e745365747382810181026c707572706f736548696e7473a1716f72672e69736f2e6a7463312e7363313701".fromHex()
-        val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(encodedDeviceRequest))
+        val deviceRequest = DeviceRequest.fromDataItem(Cbor.decode(ByteString(encodedDeviceRequest)))
         assertEquals(deviceRequest.version, "1.1")
         assertEquals(deviceRequest.docRequests.size, 3)
         val dr = deviceRequest.docRequests
@@ -1909,7 +1908,7 @@ class DeviceRequestTest {
         assertNotNull(docRequestX5chain)
         // Since only 1 cert remains after root exclusion, RFC 9360 requires a single Bstr
         assertTrue(docRequestX5chain is Bstr)
-        assertEquals(readerCert.encoded, ByteString(docRequestX5chain.asBstr))
+        assertEquals(readerCert.encoded, docRequestX5chain.asBstr)
         assertEquals(1, docRequestX5chain.asX509CertChain.certificates.size)
         assertEquals(readerCert, docRequestX5chain.asX509CertChain.certificates[0])
 
@@ -1919,7 +1918,7 @@ class DeviceRequestTest {
         val readerAuthAllX5chain = readerAuthAllSign1.unprotectedHeaders[Cose.COSE_LABEL_X5CHAIN.toCoseLabel]
         assertNotNull(readerAuthAllX5chain)
         assertTrue(readerAuthAllX5chain is Bstr)
-        assertEquals(readerCert.encoded, ByteString(readerAuthAllX5chain.asBstr))
+        assertEquals(readerCert.encoded, readerAuthAllX5chain.asBstr)
         assertEquals(1, readerAuthAllX5chain.asX509CertChain.certificates.size)
         assertEquals(readerCert, readerAuthAllX5chain.asX509CertChain.certificates[0])
 
@@ -2692,7 +2691,7 @@ class DeviceRequestTest {
         )
         val expectedX5t = buildCborArray {
             add(Algorithm.SHA256.coseAlgorithmIdentifier!!)
-            add(Crypto.digest(Algorithm.SHA256, leafCert.encoded.toByteArray()))
+            add(ByteString(Crypto.digest(Algorithm.SHA256, leafCert.encoded.toByteArray())))
         }
 
         // 1a. Version 1.0 ReaderAuth omits x5t (ISO/IEC 18013-5:2021 Clause 9.1.2.4)
@@ -2728,7 +2727,7 @@ class DeviceRequestTest {
 
         // 1c. Legacy DeviceRequestGenerator (version 1.0) omits x5t from protected header
         @Suppress("DEPRECATION")
-        val legacyEncoded = DeviceRequestGenerator(Cbor.encode(transcript))
+        val legacyEncoded = DeviceRequestGenerator(Cbor.encode(transcript).toByteArray())
             .addDocumentRequest(
                 docType = DrivingLicense.MDL_DOCTYPE,
                 itemsToRequest = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
@@ -2738,7 +2737,7 @@ class DeviceRequestTest {
                 readerKeyCertificateChain = X509CertChain(listOf(leafCert)),
             )
             .generate()
-        val legacyParsed = DeviceRequest.fromDataItem(Cbor.decode(legacyEncoded))
+        val legacyParsed = DeviceRequest.fromDataItem(Cbor.decode(ByteString(legacyEncoded)))
         legacyParsed.verifyReaderAuthentication(transcript)
         assertNull(legacyParsed.docRequests.single().readerAuth!!.protectedHeaders[Cose.COSE_LABEL_X5T.toCoseLabel])
 
@@ -2780,13 +2779,13 @@ class DeviceRequestTest {
             )
         )
         for ((badProtectedX5t, badUnprotectedX5t) in listOf(
-            buildCborArray { add(-16); add(ByteArray(32) { 0x42 }) } to null,
-            buildCborArray { add(-43); add(Crypto.digest(Algorithm.SHA384, leafCert.encoded.toByteArray())) } to null,
+            buildCborArray { add(-16); add(ByteString(ByteArray(32) { 0x42 })) } to null,
+            buildCborArray { add(-43); add(ByteString(Crypto.digest(Algorithm.SHA384, leafCert.encoded.toByteArray()))) } to null,
             expectedX5t to expectedX5t,
         )) {
             val badSig = Cose.coseSign1Sign(
                 signingKey = readerKey,
-                message = readerAuthenticationBytes,
+                message = readerAuthenticationBytes.toByteArray(),
                 includeMessageInPayload = false,
                 protectedHeaders = mapOf(
                     Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES256.coseAlgorithmIdentifier!!.let { Nint((-1 - it).toULong()) },
@@ -2952,7 +2951,7 @@ class DeviceRequestTest {
                 docRequestInfo = DocRequestInfo(
                     nonKeyBoundSupported = true,
                     transactionData = TransactionsInfo(
-                        mapOf("org.multipaz.transaction.ping" to Bstr(byteArrayOf(1, 2, 3)))
+                        mapOf("org.multipaz.transaction.ping" to Bstr(ByteString(1, 2, 3)))
                     )
                 )
             )
@@ -3115,7 +3114,7 @@ class DeviceRequestTest {
         val harness = DocumentStoreTestHarness()
         harness.initialize()
         harness.provisionStandardDocuments()
-        val transcript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val transcript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val expiredEncReq = buildDeviceRequest(
             sessionTranscript = transcript,
             deviceRequestInfo = singleDocUseCaseInfo()
@@ -3170,7 +3169,7 @@ class DeviceRequestTest {
     @Test
     fun readerAuthCertValidationMultiIdentitiesAndUseCaseConstraints() = runTest {
         val now = Clock.System.now()
-        val transcript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(4, 5, 6)) }
+        val transcript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(4, 5, 6)) }
 
         suspend fun makeReaderCertifiedKey(label: String, validFrom: Instant, validUntil: Instant): AsymmetricKey.X509Certified {
             val rootKey = Crypto.createEcPrivateKey(EcCurve.P256)
@@ -3356,9 +3355,9 @@ class DeviceRequestTest {
             "6e616d65f46a726561646572417574688443a10126a118214830060484fffffffaf658400000" +
             "0000000000000000000000000000000000000000000000000000000000000000000000000000" +
             "000000000000000000000000000000000000000000000000"
-        val request = DeviceRequest.fromDataItem(Cbor.decode(malformedDeviceRequestHex.fromHex()))
+        val request = DeviceRequest.fromDataItem(Cbor.decode(malformedDeviceRequestHex.fromHexByteString()))
         assertFailsWith<SignatureVerificationException> {
-            request.verifyReaderAuthentication(Cbor.decode("83f6f6f6".fromHex()))
+            request.verifyReaderAuthentication(Cbor.decode("83f6f6f6".fromHexByteString()))
         }
     }
 
@@ -3367,7 +3366,7 @@ class DeviceRequestTest {
         val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
         val validFrom = now - 1.days
         val validUntil = now + 30.days
-        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val sessionTranscript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val encodedSessionTranscript = Cbor.encode(sessionTranscript)
 
         var testedCount = 0
@@ -3541,7 +3540,7 @@ class DeviceRequestTest {
 
             // 4. Legacy DeviceRequestGenerator + DeviceRequestParser interop
             @Suppress("DEPRECATION")
-            val legacyEncoded = DeviceRequestGenerator(encodedSessionTranscript)
+            val legacyEncoded = DeviceRequestGenerator(encodedSessionTranscript.toByteArray())
                 .addDocumentRequest(
                     docType = DrivingLicense.MDL_DOCTYPE,
                     itemsToRequest = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
@@ -3552,14 +3551,14 @@ class DeviceRequestTest {
                 )
                 .generate()
             @Suppress("DEPRECATION")
-            val legacyParsed = DeviceRequestParser(legacyEncoded, encodedSessionTranscript).parse()
+            val legacyParsed = DeviceRequestParser(legacyEncoded, encodedSessionTranscript.toByteArray()).parse()
             assertEquals("1.0", legacyParsed.version)
             assertTrue(legacyParsed.docRequests.single().readerAuthenticated)
             assertEquals(
                 X509CertChain(listOf(leafCertSsa)),
                 legacyParsed.docRequests.single().readerCertificateChain
             )
-            DeviceRequest.fromDataItem(Cbor.decode(legacyEncoded))
+            DeviceRequest.fromDataItem(Cbor.decode(ByteString(legacyEncoded)))
                 .verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = now)
 
             // 5. Negative checks: tamper both ML-DSA half (byte 0) and traditional half (last byte)
@@ -3596,7 +3595,7 @@ class DeviceRequestTest {
                         .verifyReaderAuthentication(sessionTranscript = sessionTranscript, atTime = now)
                 }
                 @Suppress("DEPRECATION")
-                val parsedBad = DeviceRequestParser(tamperedEncoded, encodedSessionTranscript).parse()
+                val parsedBad = DeviceRequestParser(tamperedEncoded.toByteArray(), encodedSessionTranscript.toByteArray()).parse()
                 assertFalse(parsedBad.docRequests.single().readerAuthenticated)
             }
 
@@ -3653,8 +3652,8 @@ class DeviceRequestTest {
         val now = harness.validFrom + 1.seconds
         val validFrom = harness.validFrom
         val validUntil = harness.validUntil
-        val sessionTranscript1 = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(10, 20, 30)) }
-        val sessionTranscript2 = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(40, 50, 60)) }
+        val sessionTranscript1 = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(10, 20, 30)) }
+        val sessionTranscript2 = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(40, 50, 60)) }
 
         // Hybrid Reader Root CA + rotated leaf certs + spoofed attacker CA
         val readerRootEph = AsymmetricKey.ephemeral(rootAlg) as AsymmetricKey.AnonymousExplicit
@@ -3835,9 +3834,9 @@ class DeviceRequestTest {
             validUntil = validUntil
         )
 
-        val expectedIssuerAki = ByteString(iaca1Cert.subjectKeyIdentifier!!)
-        val wrongIssuerAki = ByteString(otherIacaCert.subjectKeyIdentifier!!)
-        val expectedReaderAki = ByteString(readerRootCert.subjectKeyIdentifier!!)
+        val expectedIssuerAki = iaca1Cert.subjectKeyIdentifier!!
+        val wrongIssuerAki = otherIacaCert.subjectKeyIdentifier!!
+        val expectedReaderAki = readerRootCert.subjectKeyIdentifier!!
 
         val mdlDoc = harness.documentStore.createDocument(
             displayName = "Hybrid mDL",
@@ -4027,7 +4026,7 @@ class DeviceRequestTest {
         )
         val perDocCritSig = Cose.coseSign1Sign(
             signingKey = ra.readerKey,
-            message = readerAuthenticationBytes,
+            message = readerAuthenticationBytes.toByteArray(),
             includeMessageInPayload = false,
             protectedHeaders = mapOf(
                 Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES384.coseAlgorithmIdentifier!!.toDataItem(),
@@ -4093,7 +4092,7 @@ class DeviceRequestTest {
         )
         val allCritSig = Cose.coseSign1Sign(
             signingKey = ra.readerKey,
-            message = readerAuthAllBytes,
+            message = readerAuthAllBytes.toByteArray(),
             includeMessageInPayload = false,
             protectedHeaders = mapOf(
                 Cose.COSE_LABEL_ALG.toCoseLabel to Algorithm.ES384.coseAlgorithmIdentifier!!.toDataItem(),
@@ -4319,7 +4318,7 @@ class DeviceRequestTest {
 
     @Test
     fun testMatchSameDocumentsAndClause92411RequestValidation() = runTest {
-        val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val st = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
 
         // 1. Out-of-range and self-referencing matchSameDocuments rejected in DeviceRequest
@@ -4487,7 +4486,7 @@ class DeviceRequestTest {
             domainsMdocSignature = listOf("keyless_domain"),
             domainsKeylessMdoc = listOf("keyless_domain"),
         )
-        val transcript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(byteArrayOf(1, 2, 3)) }
+        val transcript = buildCborArray { add(Simple.NULL); add(Simple.NULL); add(ByteString(1, 2, 3)) }
         val recipientKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val encParams = EncryptionParameters.fromValues(recipientKey.publicKey)
 

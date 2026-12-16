@@ -152,7 +152,7 @@ fun DocumentStoreScreen(
         allowMultiple = false,
         onResult = { files ->
             if (files.isNotEmpty()) {
-                val fileBytes = files.first().toByteArray()
+                val fileBytes = files.first()
                 coroutineScope.launch {
                     try {
                         val mpzPass = MpzPass.fromDataItem(Cbor.decode(fileBytes))

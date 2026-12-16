@@ -1092,7 +1092,7 @@ val X509ParserComponent = FC {
                                             }
                                         }
                                         
-                                        val displayValue = formatExtensionValue(cert, ext.oid, ext.data.toByteArray())
+                                        val displayValue = formatExtensionValue(cert, ext.oid, ext.data)
                                         div {
                                             css {
                                                 fontFamily = FontFamily.monospace
@@ -1382,7 +1382,7 @@ val X509ParserComponent = FC {
     }
 }
 
-private fun formatExtensionValue(cert: X509Cert, extOid: String, extData: ByteArray): String {
+private fun formatExtensionValue(cert: X509Cert, extOid: String, extData: ByteString): String {
     return when (extOid) {
         OID.X509_EXTENSION_SUBJECT_KEY_IDENTIFIER.oid ->
             cert.subjectKeyIdentifier?.toHex(byteDivider = " ") ?: ""

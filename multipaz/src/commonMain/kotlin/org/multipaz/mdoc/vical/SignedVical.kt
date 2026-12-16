@@ -24,6 +24,8 @@ import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
+import org.multipaz.util.withUnsafeByteArray
+import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.time.Instant
 
 /**
@@ -67,12 +69,12 @@ data class SignedVical(
                             "VICAL CertificateInfo certificateProfile array must not be empty when present"
                         }
                         addCborMap {
-                            put("certificate", certInfo.certificate.encoded.toByteArray())
+                            put("certificate", certInfo.certificate.encoded)
                             put("serialNumber", Tagged(
                                 Tagged.UNSIGNED_BIGNUM,
-                                Bstr(certInfo.serialNumber.toByteArray())
+                                Bstr(certInfo.serialNumber)
                             ))
-                            put("ski", certInfo.ski.toByteArray())
+                            put("ski", certInfo.ski)
                             putCborArray("docType") {
                                 certInfo.docTypes.forEach { add(it) }
                             }
@@ -84,8 +86,8 @@ data class SignedVical(
                             certInfo.issuingAuthority?.let { put("issuingAuthority", it) }
                             certInfo.issuingCountry?.let { put("issuingCountry", it) }
                             certInfo.stateOrProvinceName?.let { put("stateOrProvinceName", it) }
-                            certInfo.issuer?.let { put("issuer", it.toByteArray()) }
-                            certInfo.subject?.let { put("subject", it.toByteArray()) }
+                            certInfo.issuer?.let { put("issuer", it) }
+                            certInfo.subject?.let { put("subject", it) }
                             certInfo.notBefore?.let {
                                 put("notBefore", Instant.fromEpochSeconds(it.epochSeconds).toDataItemDateTimeString())
                             }
@@ -108,20 +110,22 @@ data class SignedVical(
                 }
             }
         )
-        val signature = Cose.coseSign1Sign(
-            signingKey = signingKey,
-            message = encodedVical,
-            includeMessageInPayload = true,
-            protectedHeaders = mapOf(
-                CoseNumberLabel(Cose.COSE_LABEL_ALG) to
-                    signingKey.algorithm.coseAlgorithmIdentifier!!.toDataItem()
-            ),
-            unprotectedHeaders = mapOf(
-                CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to
-                    vicalProviderCertificateChain.toDataItem()
+        val signature = encodedVical.withUnsafeByteArray { msg ->
+            Cose.coseSign1Sign(
+                signingKey = signingKey,
+                message = msg,
+                includeMessageInPayload = true,
+                protectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_ALG) to
+                        signingKey.algorithm.coseAlgorithmIdentifier!!.toDataItem()
+                ),
+                unprotectedHeaders = mapOf(
+                    CoseNumberLabel(Cose.COSE_LABEL_X5CHAIN) to
+                        vicalProviderCertificateChain.toDataItem()
+                )
             )
-        )
-        return Cbor.encode(signature.toDataItem())
+        }
+        return Cbor.encode(signature.toDataItem()).toByteArray()
     }
 
     companion object {
@@ -129,10 +133,10 @@ data class SignedVical(
 
         internal fun parseSerialNumber(item: DataItem, logTag: String): ByteString = when (item) {
             is Tagged -> when (item.tagNumber) {
-                Tagged.UNSIGNED_BIGNUM -> ByteString(item.taggedItem.asBstr)
+                Tagged.UNSIGNED_BIGNUM -> item.taggedItem.asBstr
                 Tagged.NEGATIVE_BIGNUM -> {
                     Logger.w(logTag, "Non-conformant negative bignum (tag 3) for serialNumber")
-                    ByteString(item.taggedItem.asBstr)
+                    item.taggedItem.asBstr
                 }
                 else -> throw IllegalArgumentException("Unexpected CBOR tag ${item.tagNumber} for serialNumber")
             }
@@ -177,7 +181,7 @@ data class SignedVical(
             encodedSignedVical: ByteArray,
             disableSignatureVerification: Boolean = false
         ): SignedVical {
-            val signature = CoseSign1.fromDataItem(Cbor.decode(encodedSignedVical))
+            val signature = CoseSign1.fromDataItem(Cbor.decode(encodedSignedVical.wrapAsByteStringUnsafe()))
             Cose.validateCriticalHeaders(signature.protectedHeaders, signature.unprotectedHeaders)
 
             val vicalPayload = signature?.payload
@@ -200,7 +204,7 @@ data class SignedVical(
                 )
             }
 
-            val vicalMap = Cbor.decode(vicalPayload.toByteArray())
+            val vicalMap = Cbor.decode(vicalPayload)
             val version = vicalMap["version"].asTstr
             val vicalProvider = vicalMap["vicalProvider"].asTstr
             val date = vicalMap["date"].asDateTimeString
@@ -216,11 +220,11 @@ data class SignedVical(
 
             for (certInfo in (vicalMap["certificateInfos"] as CborArray).items) {
                 val certBytes = certInfo["certificate"].asBstr
-                val certificate = X509Cert(ByteString(certBytes))
+                val certificate = X509Cert(certBytes)
                 val serialNumber = parseSerialNumber(certInfo["serialNumber"], TAG)
-                val ski = certificate.subjectKeyIdentifier?.let { ByteString(it) }
+                val ski = certificate.subjectKeyIdentifier
                     ?: throw IllegalArgumentException("No SKI in certificate")
-                val skiInCertInfo = ByteString(certInfo["ski"].asBstr)
+                val skiInCertInfo = certInfo["ski"].asBstr
                 if (ski != skiInCertInfo) {
                     Logger.w(TAG, "For certificate with subject ${certificate.subject.name} the SKI in "
                         + "CertificateInfo (${skiInCertInfo.toHex()}) differs from SKI in X.509 certificate " +
@@ -249,8 +253,8 @@ data class SignedVical(
                     issuingAuthority = certInfo.getOrNull("issuingAuthority")?.asTstr,
                     issuingCountry = certInfo.getOrNull("issuingCountry")?.asTstr,
                     stateOrProvinceName = certInfo.getOrNull("stateOrProvinceName")?.asTstr,
-                    issuer = certInfo.getOrNull("issuer")?.let { ByteString(it.asBstr) },
-                    subject = certInfo.getOrNull("subject")?.let { ByteString(it.asBstr) },
+                    issuer = certInfo.getOrNull("issuer")?.asBstr,
+                    subject = certInfo.getOrNull("subject")?.asBstr,
                     notBefore = certInfo.getOrNull("notBefore")?.asDateTimeString,
                     notAfter = certInfo.getOrNull("notAfter")?.asDateTimeString,
                     extensions = extensionsInCertInfo

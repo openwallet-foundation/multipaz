@@ -683,14 +683,14 @@ class ScanMdocReaderTest {
 
                 val request = Cbor.encode(
                     buildCborMap {
-                        put("request", Bstr(byteArrayOf(0x01, 0x02)))
+                        put("request", Bstr(ByteString(0x01, 0x02)))
                     }
-                )
+                ).toByteArray()
                 val response = Cbor.encode(
                     buildCborMap {
-                        put("response", Bstr(byteArrayOf(0x03, 0x04)))
+                        put("response", Bstr(ByteString(0x03, 0x04)))
                     }
-                )
+                ).toByteArray()
 
                 scanResult.transport.open(buildDeviceEngagement(eReaderKey.publicKey) {}.eDeviceKeyBytes)
                 if (onHandoverAttempts == 2) {
@@ -1137,12 +1137,12 @@ class ScanMdocReaderTest {
         )
         assertNotNull(ndefFallbackResult)
         assertEquals(MdocHandoverType.NEGOTIATED_HANDOVER, ndefFallbackResult.type)
-        val hrMessage = NdefMessage.fromEncoded(ndefFallbackResult.handover.asArray[1].asBstr)
+        val hrMessage = NdefMessage.fromEncoded(ndefFallbackResult.handover.asArray[1].asBstr.toByteArray())
         val mdocReaderRecord = hrMessage.records.single {
             it.type.decodeToString() == Nfc.EXTERNAL_TYPE_ISO_18013_5_READER_ENGAGEMENT &&
                 it.id.decodeToString() == "mdocreader"
         }
-        val ndefReDataItem = Cbor.decode(mdocReaderRecord.payload.toByteArray())
+        val ndefReDataItem = Cbor.decode(mdocReaderRecord.payload)
         assertFalse(ndefReDataItem.hasKey(2))
         val parsedNdefRe = ReaderEngagement.fromDataItem(ndefReDataItem)
         assertEquals(p384ReaderKey.publicKey, parsedNdefRe.eReaderKey)
@@ -1191,14 +1191,14 @@ class ScanMdocReaderTest {
             onHandover = { scanResult ->
                 val request = Cbor.encode(
                     buildCborMap {
-                        put("request", Bstr(ByteArray(250) { (it and 0xff).toByte() }))
+                        put("request", Bstr(ByteString(ByteArray(250) { (it and 0xff).toByte() })))
                     }
-                )
+                ).toByteArray()
                 val response = Cbor.encode(
                     buildCborMap {
-                        put("response", Bstr(ByteArray(320) { ((it * 3) and 0xff).toByte() }))
+                        put("response", Bstr(ByteString(ByteArray(320) { ((it * 3) and 0xff).toByte() })))
                     }
-                )
+                ).toByteArray()
                 scanResult.transport.open(buildDeviceEngagement(eReaderKey.publicKey) {}.eDeviceKeyBytes)
                 mdocTransport.sendMessage(response)
                 scanResult.transport.sendMessage(request)
