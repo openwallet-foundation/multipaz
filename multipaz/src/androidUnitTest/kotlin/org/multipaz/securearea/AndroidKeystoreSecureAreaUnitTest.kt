@@ -15,10 +15,6 @@ import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.checkSignature
 import org.multipaz.crypto.javaPrivateKey
-import org.multipaz.securearea.config.SecureAreaConfiguration
-import org.multipaz.securearea.config.SecureAreaConfigurationAndroidKeystore
-import org.multipaz.securearea.config.fromCbor
-import org.multipaz.securearea.config.toCbor
 import org.multipaz.testUtilSetupCryptoProvider
 import java.security.Signature
 import kotlin.test.BeforeTest
@@ -27,7 +23,6 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -460,7 +455,7 @@ class AndroidKeystoreSecureAreaUnitTest {
     }
 
     @Test
-    fun testMetadataAndConfigurationCborRoundTripForP384AndP521() = runTest {
+    fun testMetadataCborRoundTripAndSettingsForP384AndP521() = runTest {
         val now = Clock.System.now()
         for ((curve, algorithm) in listOf(
             EcCurve.P384 to Algorithm.ESP384,
@@ -493,22 +488,10 @@ class AndroidKeystoreSecureAreaUnitTest {
                 assertEquals(algorithm, roundTrippedMetadata.algorithm)
                 assertFalse(roundTrippedMetadata.useStrongBox)
 
-                val config = SecureAreaConfigurationAndroidKeystore(
-                    algorithm = algorithm.name,
-                    useStrongBox = false,
-                    userAuthenticationRequired = false,
-                    userAuthenticationTimeoutMillis = 0L,
-                    userAuthenticationTypes = 0L,
-                )
-                val decodedConfig = assertIs<SecureAreaConfigurationAndroidKeystore>(
-                    SecureAreaConfiguration.fromCbor(config.toCbor())
-                )
-                assertEquals(algorithm.name, decodedConfig.algorithm)
-
-                val appliedSettings = AndroidKeystoreCreateKeySettings.Builder(ByteString(1, 2, 3))
-                    .applyConfiguration(decodedConfig)
+                val settings = AndroidKeystoreCreateKeySettings.Builder(ByteString(1, 2, 3))
+                    .setAlgorithm(algorithm)
                     .build()
-                assertEquals(algorithm, appliedSettings.algorithm)
+                assertEquals(algorithm, settings.algorithm)
             } finally {
                 key.close()
             }

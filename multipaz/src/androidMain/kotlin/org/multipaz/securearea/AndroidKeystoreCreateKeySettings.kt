@@ -2,11 +2,9 @@ package org.multipaz.securearea
 
 import android.os.Build
 import org.multipaz.crypto.Algorithm
-import org.multipaz.securearea.config.SecureAreaConfigurationAndroidKeystore
 import kotlin.time.Instant
 import kotlinx.io.bytestring.ByteString
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -68,23 +66,6 @@ class AndroidKeystoreCreateKeySettings private constructor(
         private var invalidatedByBiometricEnrollment = false
         private var validFrom: Instant? = null
         private var validUntil: Instant? = null
-
-        /**
-         * Apply settings from configuration object.
-         *
-         * @param configuration configuration from a CBOR map.
-         * @return the builder.
-         */
-        fun applyConfiguration(configuration: SecureAreaConfigurationAndroidKeystore) = apply {
-            setAlgorithm(Algorithm.fromName(configuration.algorithm))
-            setUseStrongBox(configuration.useStrongBox)
-            setUserAuthenticationRequired(
-                configuration.userAuthenticationRequired,
-                 configuration.userAuthenticationTimeoutMillis.milliseconds,
-                UserAuthenticationType.decodeSet(configuration.userAuthenticationTypes)
-            )
-            setInvalidatedByBiometricEnrollment(configuration.invalidatedByBiometricEnrollment)
-        }
 
         /**
          * Sets the algorithm for the key.
