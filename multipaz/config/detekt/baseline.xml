@@ -96,7 +96,6 @@
     <ID>UndocumentedPublicClass:RpcPoll.kt$RpcPoll$PollKey</ID>
     <ID>UndocumentedPublicClass:RpcPoll.kt$RpcPoll$PollResult</ID>
     <ID>UndocumentedPublicClass:RpcPoll.kt$RpcPoll$TimeoutException : Exception</ID>
-    <ID>UndocumentedPublicClass:SecureAreaConfigurationCloud.kt$SecureAreaConfigurationCloud : SecureAreaConfiguration</ID>
     <ID>UndocumentedPublicClass:ServiceSelectRecord.kt$ServiceSelectRecord</ID>
     <ID>UndocumentedPublicClass:SignedRical.kt$SignedRical</ID>
     <ID>UndocumentedPublicClass:SimpleCipher.kt$SimpleCipher$DataTamperedException : IllegalArgumentException</ID>
@@ -515,9 +514,6 @@
     <ID>UndocumentedPublicProperty:RpcStub.kt$RpcStub$val rpcEndpoint: String</ID>
     <ID>UndocumentedPublicProperty:RpcStub.kt$RpcStub$val rpcNotifier: RpcNotifier</ID>
     <ID>UndocumentedPublicProperty:SdJwt.kt$SdJwt$val revocationStatus: RevocationStatus? by lazy { jwtBody["status"]?.let { RevocationStatus.fromJson(it) } }</ID>
-    <ID>UndocumentedPublicProperty:SecureAreaConfigurationCloud.kt$SecureAreaConfigurationCloud$val useStrongBox: Boolean</ID>
-    <ID>UndocumentedPublicProperty:SecureAreaConfigurationSoftware.kt$SecureAreaConfigurationSoftware$val passphrase: String? = null</ID>
-    <ID>UndocumentedPublicProperty:SecureAreaConfigurationSoftware.kt$SecureAreaConfigurationSoftware$val passphraseConstraints: PassphraseConstraints = PassphraseConstraints.NONE</ID>
     <ID>UndocumentedPublicProperty:SecureAreaRepository.kt$SecureAreaRepository.Builder$val byIdentifier = mutableMapOf&lt;String, SecureArea>()</ID>
     <ID>UndocumentedPublicProperty:SecureAreaRepository.kt$SecureAreaRepository.Builder$val factories = mutableMapOf&lt;String, suspend (String) -> SecureArea?>()</ID>
     <ID>UndocumentedPublicProperty:SecureAreaRepository.kt$SecureAreaRepository.Builder$val providers = mutableListOf&lt;SecureAreaProvider&lt;*>>()</ID>

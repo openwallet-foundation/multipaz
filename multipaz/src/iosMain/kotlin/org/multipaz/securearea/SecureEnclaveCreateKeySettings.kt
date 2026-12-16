@@ -1,7 +1,6 @@
 package org.multipaz.securearea
 
 import kotlinx.io.bytestring.ByteString
-import org.multipaz.cbor.DataItem
 import org.multipaz.crypto.Algorithm
 
 
@@ -27,26 +26,6 @@ class SecureEnclaveCreateKeySettings private constructor(
         private var algorithm: Algorithm = Algorithm.ESP256
         private var userAuthenticationRequired = false
         private var userAuthenticationTypes = setOf<SecureEnclaveUserAuthType>()
-
-        /**
-         * Apply settings from configuration object.
-         *
-         * @param configuration configuration from a CBOR map.
-         * @return the builder.
-         */
-        fun applyConfiguration(configuration: DataItem) = apply {
-            var userAutenticationRequired = false
-            var userAuthenticationTypes = setOf<SecureEnclaveUserAuthType>()
-            for ((key, value) in configuration.asMap) {
-                when (key.asTstr) {
-                    "algorithm" -> setAlgorithm(Algorithm.fromName(value.asTstr))
-                    "userAuthenticationRequired" -> userAutenticationRequired = value.asBoolean
-                    "userAuthenticationTypes" -> userAuthenticationTypes =
-                        SecureEnclaveUserAuthType.decodeSet(value.asNumber)
-                }
-            }
-            setUserAuthenticationRequired(userAutenticationRequired, userAuthenticationTypes)
-        }
 
         /**
          * Sets the algorithm for the key.

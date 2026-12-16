@@ -1,7 +1,6 @@
 package org.multipaz.securearea.cloud
 
 import org.multipaz.securearea.CreateKeySettings
-import org.multipaz.securearea.config.SecureAreaConfigurationCloud
 import kotlin.time.Instant
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Algorithm
@@ -47,22 +46,6 @@ class CloudCreateKeySettings private constructor(
         private var validFrom: Instant? = null
         private var validUntil: Instant? = null
         private var passphraseRequired = false
-
-        /**
-         * Apply settings from configuration object.
-         *
-         * @param configuration configuration from a CBOR map.
-         * @return the builder.
-         */
-        fun applyConfiguration(configuration: SecureAreaConfigurationCloud) = apply {
-            setAlgorithm(Algorithm.fromName(configuration.algorithm))
-            setPassphraseRequired(configuration.passphraseRequired)
-            setUserAuthenticationRequired(
-                configuration.userAuthenticationRequired,
-                CloudUserAuthType.decodeSet(configuration.userAuthenticationTypes)
-            )
-        }
-
 
         /**
          * Sets the algorithm for the key.

@@ -10,7 +10,6 @@ import org.multipaz.crypto.PrivateKey
 import org.multipaz.crypto.RsaPrivateKey
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.PassphraseConstraints
-import org.multipaz.securearea.config.SecureAreaConfigurationSoftware
 import kotlin.time.Instant
 import kotlinx.io.bytestring.buildByteString
 
@@ -52,25 +51,6 @@ class SoftwareCreateKeySettings internal constructor(
         private var privateKey: PrivateKey? = null
         private var userAuthenticationRequired = false
         private var userAuthenticationTypes = setOf<SoftwareUserAuthType>()
-
-        /**
-         * Apply settings from configuration object.
-         *
-         * @param configuration configuration from a CBOR map.
-         * @return the builder.
-         */
-        fun applyConfiguration(configuration: SecureAreaConfigurationSoftware) = apply {
-            setAlgorithm(Algorithm.fromName(configuration.algorithm))
-            setPassphraseRequired(
-                required = configuration.passphrase != null,
-                passphrase = configuration.passphrase,
-                constraints = configuration.passphraseConstraints
-            )
-            setUserAuthenticationRequired(
-                required = configuration.userAuthenticationRequired,
-                types = SoftwareUserAuthType.decodeSet(configuration.userAuthenticationTypes)
-            )
-        }
 
         /**
          * Sets the algorithm for the key.
