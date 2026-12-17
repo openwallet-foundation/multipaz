@@ -19,6 +19,8 @@ import org.multipaz.verification.VerifiedPresentation
  *
  * @property id the assigned identifier for the Credential Query.
  * @property format the requested format of the credential e.g. `mso_mdoc` or `dc+sd-jwt`.
+ * @property meta the raw `meta` JSON object from the Credential Query containing format-specific
+ *   parameters such as `doctype_value`, `vct_values`, or `zk_system_type`.
  * @property mdocDocType the ISO mdoc doctype or `null` if format isn't `mso_mdoc`.
  * @property vctValues the array of Verifiable Credential Types or `null` if format isn't `dc+sd-jwt`.
  * @property issuerIdentifiers the list of Authority Key Identifiers from `trusted_authorities` or empty.

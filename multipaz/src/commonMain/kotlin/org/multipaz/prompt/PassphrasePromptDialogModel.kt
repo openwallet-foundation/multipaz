@@ -13,6 +13,7 @@ class PassphrasePromptDialogModel():
     override val dialogType: PromptDialogModel.DialogType<PassphrasePromptDialogModel>
         get() = DialogType
 
+    /** Dialog type identifier for [PassphrasePromptDialogModel]. */
     object DialogType : PromptDialogModel.DialogType<PassphrasePromptDialogModel>
 
     /**

@@ -22,6 +22,7 @@ import kotlinx.io.bytestring.ByteString
  * the platforms that we support and list them here.
  */
 data class AssertionBindingKeys(
+    /** The public keys corresponding to the freshly-minted private keys on the device. */
     val publicKeys: List<EcPublicKey>,
     val nonce: ByteString,
     val clientId: String,

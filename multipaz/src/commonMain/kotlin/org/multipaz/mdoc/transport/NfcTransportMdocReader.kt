@@ -35,6 +35,15 @@ import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
+/**
+ * Transport for ISO/IEC 18013-5:2021 NFC data transfer on the mdoc reader side.
+ *
+ * Call [setTag] to provide the [NfcIsoTag] before calling [open].
+ *
+ * @property role the [MdocRole] for this transport.
+ * @param options options configuring the transport behavior.
+ * @property connectionMethod the [MdocConnectionMethod.Nfc] associated with this transport.
+ */
 class NfcTransportMdocReader(
     override val role: MdocRole,
     private val options: MdocTransportOptions,

@@ -9,11 +9,38 @@ import org.multipaz.certext.fromCbor
 
 private const val TAG = "validateCloudSecureAreaAttestation"
 
+/**
+ * Checks whether the leaf certificate in [chain] carries the Multipaz X.509 extension
+ * ([OID.X509_EXTENSION_MULTIPAZ_EXTENSION]).
+ *
+ * This only checks for the presence of the extension on the first certificate and does not
+ * parse its payload or validate the certificate chain.
+ *
+ * @param chain the certificate chain to inspect.
+ * @return `true` if the leaf certificate contains the Multipaz extension, `false` otherwise.
+ */
 fun isCloudKeyAttestation(chain: X509CertChain): Boolean {
     return chain.certificates.first()
         .getExtensionValue(OID.X509_EXTENSION_MULTIPAZ_EXTENSION.oid) != null
 }
 
+/**
+ * Validates a Cloud Secure Area key attestation certificate chain against an expected [nonce]
+ * and set of [trustedRootKeys].
+ *
+ * Validates [chain], verifies that the leaf certificate's [MultipazExtension] contains a
+ * `cloudKeyAttestation` entry whose challenge equals [nonce], and checks that the root
+ * certificate's EC public key matches one of [trustedRootKeys].
+ *
+ * @param chain the attestation certificate chain to validate.
+ * @param nonce the expected attestation challenge bytes.
+ * @param trustedRootKeys set of CBOR-encoded trusted root EC public keys.
+ * @throws org.multipaz.crypto.X509CertChainValidationException if [chain] fails certificate validation.
+ * @throws IllegalStateException if the leaf certificate lacks the Multipaz extension, lacks
+ *   cloud key attestation data, or its challenge does not match [nonce].
+ * @throws IllegalArgumentException if the extension CBOR is malformed or the root certificate's
+ *   public key is not in [trustedRootKeys].
+ */
 suspend fun validateCloudKeyAttestation(
     chain: X509CertChain,
     nonce: ByteString,

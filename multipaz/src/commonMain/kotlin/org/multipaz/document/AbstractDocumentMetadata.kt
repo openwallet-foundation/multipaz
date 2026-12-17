@@ -45,6 +45,11 @@ import org.multipaz.storage.Storage
  *  In all cases, make sure to test your migration well.
  */
 interface AbstractDocumentMetadata {
+    /**
+     * Serializes this metadata into a [ByteString] for persistent storage in [DocumentStore].
+     *
+     * @return the serialized metadata bytes.
+     */
     fun serialize(): ByteString
 
     /**

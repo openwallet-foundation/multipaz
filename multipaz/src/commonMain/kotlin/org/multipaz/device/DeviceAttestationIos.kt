@@ -188,6 +188,15 @@ data class DeviceAttestationIos(
         }
     }
 
+    /**
+     * Parsed fields from WebAuthn authenticator data (`authData`) in an Apple App Attest blob.
+     *
+     * @property appIdHash the 32-byte SHA-256 hash of the App ID (`rpIdHash`).
+     * @property signCount the signature counter from the authenticator data.
+     * @property aaguid the 16-byte Authenticator Attestation GUID (AAGUID).
+     * @property keyIdentifier the attested key identifier (credential ID).
+     * @property publicKey the attested [EcPublicKey] decoded from the authenticator data.
+     */
     class ParsedAuthData(
         val appIdHash: ByteString,
         val signCount: Int,
@@ -197,6 +206,9 @@ data class DeviceAttestationIos(
     )
 
     companion object {
+        /**
+         * The Apple App Attestation Root CA certificate used to verify the attestation chain.
+         */
         val APPLE_ROOT_CERTIFICATE = X509Cert.fromPem("""
             -----BEGIN CERTIFICATE-----
             MIICITCCAaegAwIBAgIQC/O+DvHN0uD7jG5yH2IXmDAKBggqhkjOPQQDAzBSMSYw
@@ -214,6 +226,9 @@ data class DeviceAttestationIos(
             -----END CERTIFICATE-----
             """.trimIndent())
 
+        /**
+         * The 16-byte AAGUID (`"appattest"` padded with zero bytes) used by iOS release builds.
+         */
         val releaseAaguid = ByteStringBuilder().apply {
             append("appattest".encodeToByteArray())
             repeat(7) {
@@ -221,6 +236,9 @@ data class DeviceAttestationIos(
             }
         }.toByteString()
 
+        /**
+         * The 16-byte AAGUID (`"appattestdevelop"`) used by iOS debug builds.
+         */
         val debugAaguid = "appattestdevelop".encodeToByteString()
 
         // Byte offsets, sizes and flags are from

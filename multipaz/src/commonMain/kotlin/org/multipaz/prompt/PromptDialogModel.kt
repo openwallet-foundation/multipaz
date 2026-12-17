@@ -31,6 +31,10 @@ import kotlin.time.Duration.Companion.seconds
  * flow (e.g. `collectAsState` in Compose UI).
  */
 abstract class PromptDialogModel<ParametersT, ResultT> {
+    /**
+     * Marker interface for dialog type identifiers used to register and look up a
+     * [PromptDialogModel] of type [PromptDialogModelT] in [PromptModel].
+     */
     interface DialogType<out PromptDialogModelT: PromptDialogModel<*,*>>
     private val mutableDialogState =
         MutableStateFlow<DialogState<ParametersT, ResultT>>(NoDialogState())

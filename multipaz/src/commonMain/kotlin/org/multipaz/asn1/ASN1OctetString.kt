@@ -28,6 +28,7 @@ class ASN1OctetString(
     }
 
     companion object {
+        /** The universal ASN.1 tag number for OCTET STRING (`0x04`). */
         const val TAG_NUMBER = 0x04
 
         /**

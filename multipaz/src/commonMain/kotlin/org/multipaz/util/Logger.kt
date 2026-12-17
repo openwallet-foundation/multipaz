@@ -120,6 +120,13 @@ object Logger {
     private var fileWriter: Sink? = null
     private var fileWriterPath: Path? = null
 
+    /**
+     * Starts writing subsequent log entries to the file at [logPath].
+     *
+     * If logging to a file is already active, the previous file is closed first.
+     *
+     * @param logPath the path of the log file to write to.
+     */
     fun startLoggingToFile(logPath: Path) {
         if (fileWriter != null) {
             w(TAG, "startLoggingToFile: Already logging to file $fileWriterPath")
@@ -132,6 +139,9 @@ object Logger {
         fileWriterPath = logPath
     }
 
+    /**
+     * Stops writing log entries to the active log file and closes it, if file logging is active.
+     */
     fun stopLoggingToFile() {
         if (fileWriter == null) {
             w(TAG, "startLoggingToFile: Not logging to file")
@@ -196,38 +206,90 @@ object Logger {
         }
     }
 
+    /**
+     * Logs [msg] at DEBUG level if [isDebugEnabled] is `true`.
+     *
+     * @param tag the tag identifying the log source.
+     * @param msg the log message.
+     */
     fun d(tag: String, msg: String) {
         if (isDebugEnabled) {
             printLine(Level.DEBUG, tag, msg, null)
         }
     }
 
+    /**
+     * Logs [msg] and [throwable] at DEBUG level if [isDebugEnabled] is `true`.
+     *
+     * @param tag the tag identifying the log source.
+     * @param msg the log message.
+     * @param throwable the [Throwable] associated with the log message.
+     */
     fun d(tag: String, msg: String, throwable: Throwable) {
         if (isDebugEnabled) {
             printLine(Level.DEBUG, tag, msg, throwable)
         }
     }
 
+    /**
+     * Logs [msg] at INFO level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param msg the log message.
+     */
     fun i(tag: String, msg: String) {
         printLine(Level.INFO, tag, msg, null)
     }
 
+    /**
+     * Logs [msg] and [throwable] at INFO level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param msg the log message.
+     * @param throwable the [Throwable] associated with the log message.
+     */
     fun i(tag: String, msg: String, throwable: Throwable) {
         printLine(Level.INFO, tag, msg, throwable)
     }
 
+    /**
+     * Logs [msg] at WARNING level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param msg the log message.
+     */
     fun w(tag: String, msg: String) {
         printLine(Level.WARNING, tag, msg, null)
     }
 
+    /**
+     * Logs [msg] and [throwable] at WARNING level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param msg the log message.
+     * @param throwable the [Throwable] associated with the log message.
+     */
     fun w(tag: String, msg: String, throwable: Throwable) {
         printLine(Level.WARNING, tag, msg, throwable)
     }
 
+    /**
+     * Logs [msg] at ERROR level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param msg the log message.
+     */
     fun e(tag: String, msg: String) {
         printLine(Level.ERROR, tag, msg, null)
     }
 
+    /**
+     * Logs [msg] and [throwable] at ERROR level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param msg the log message.
+     * @param throwable the [Throwable] associated with the log message.
+     */
     fun e(tag: String, msg: String, throwable: Throwable) {
         printLine(Level.ERROR, tag, msg, throwable)
     }
@@ -368,20 +430,48 @@ object Logger {
         cbor(Level.ERROR, tag, message, encodedCbor = encodedCbor)
     }
 
+    /**
+     * Logs [dataItem] as hex and diagnostic notation at DEBUG level if [isDebugEnabled] is `true`.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the CBOR output.
+     * @param dataItem the CBOR [DataItem] to encode and log.
+     */
     fun dCbor(tag: String, message: String, dataItem: DataItem) {
         if (isDebugEnabled) {
             cbor(Level.DEBUG, tag, message, dataItem = dataItem)
         }
     }
 
+    /**
+     * Logs [dataItem] as hex and diagnostic notation at INFO level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the CBOR output.
+     * @param dataItem the CBOR [DataItem] to encode and log.
+     */
     fun iCbor(tag: String, message: String, dataItem: DataItem) {
         cbor(Level.INFO, tag, message, dataItem = dataItem)
     }
 
+    /**
+     * Logs [dataItem] as hex and diagnostic notation at WARNING level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the CBOR output.
+     * @param dataItem the CBOR [DataItem] to encode and log.
+     */
     fun wCbor(tag: String, message: String, dataItem: DataItem) {
         cbor(Level.WARNING, tag, message, dataItem = dataItem)
     }
 
+    /**
+     * Logs [dataItem] as hex and diagnostic notation at ERROR level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the CBOR output.
+     * @param dataItem the CBOR [DataItem] to encode and log.
+     */
     fun eCbor(tag: String, message: String, dataItem: DataItem) {
         cbor(Level.ERROR, tag, message, dataItem = dataItem)
     }
@@ -395,20 +485,48 @@ object Logger {
         printLine(level, tag, "${message}: " + prettyJson.encodeToString(json), null)
     }
 
+    /**
+     * Pretty-prints and logs [json] at DEBUG level if [isDebugEnabled] is `true`.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the JSON output.
+     * @param json the [JsonElement] to pretty-print and log.
+     */
     fun dJson(tag: String, message: String, json: JsonElement) {
         if (isDebugEnabled) {
             json(Level.DEBUG, tag, message, json)
         }
     }
 
+    /**
+     * Pretty-prints and logs [json] at INFO level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the JSON output.
+     * @param json the [JsonElement] to pretty-print and log.
+     */
     fun iJson(tag: String, message: String, json: JsonElement) {
         json(Level.INFO, tag, message, json)
     }
 
+    /**
+     * Pretty-prints and logs [json] at WARNING level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the JSON output.
+     * @param json the [JsonElement] to pretty-print and log.
+     */
     fun wJson(tag: String, message: String, json: JsonElement) {
         json(Level.WARNING, tag, message, json)
     }
 
+    /**
+     * Pretty-prints and logs [json] at ERROR level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the JSON output.
+     * @param json the [JsonElement] to pretty-print and log.
+     */
     fun eJson(tag: String, message: String, json: JsonElement) {
         json(Level.ERROR, tag, message, json)
     }

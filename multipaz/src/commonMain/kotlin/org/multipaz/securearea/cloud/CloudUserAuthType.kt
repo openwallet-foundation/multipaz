@@ -2,6 +2,8 @@ package org.multipaz.securearea.cloud
 
 /**
  * An enumeration for different user authentication types when using [CloudSecureArea].
+ *
+ * @property flagValue bitmask flag value representing this authentication type.
  */
 enum class CloudUserAuthType(val flagValue: Long) {
     /**

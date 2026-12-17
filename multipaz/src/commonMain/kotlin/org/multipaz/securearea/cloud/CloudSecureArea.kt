@@ -91,6 +91,8 @@ internal fun buildCloudSecureAreaExceptionMap(): RpcExceptionMap {
 
 /**
  * An implementation of [SecureArea] using a Secure Area managed by an external server.
+ *
+ * @property serverUrl base URL of the Cloud Secure Area server.
  */
 open class CloudSecureArea protected constructor(
     private val storageTable: StorageTable,
@@ -206,9 +208,14 @@ open class CloudSecureArea protected constructor(
         }
     }
 
+    /** Whether this [CloudSecureArea] instance is currently registered with the server. */
     val isRegistered: Boolean
         get() = registrationContext != null
 
+    /**
+     * Platform-specific [SecureArea] used for local device attestation and per-key local
+     * authentication keys.
+     */
     lateinit var platformSecureArea: SecureArea
 
     /**
@@ -316,6 +323,10 @@ open class CloudSecureArea protected constructor(
         return PassphraseConstraints.fromCbor(encoded)
     }
 
+    /**
+     * Unregisters from the Cloud Secure Area by clearing cached key info and local registration
+     * state.
+     */
     suspend fun unregister() {
         keyInfoCacheLock.withLock {
             keyInfoCache.clear()
@@ -902,6 +913,7 @@ open class CloudSecureArea protected constructor(
     }
 
     companion object {
+        /** Prefix required for all [CloudSecureArea] identifiers. */
         const val IDENTIFIER_PREFIX = "CloudSecureArea"
 
         private const val TAG = "CloudSecureArea"

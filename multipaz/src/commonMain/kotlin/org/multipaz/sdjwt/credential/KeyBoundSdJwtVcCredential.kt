@@ -29,6 +29,7 @@ import kotlin.time.Instant
  */
 class KeyBoundSdJwtVcCredential : SecureAreaBoundCredential, SdJwtVcCredential {
     companion object {
+        /** The credential type identifier for [KeyBoundSdJwtVcCredential]. */
         const val CREDENTIAL_TYPE: String = "KeyBoundSdJwtVcCredential"
 
         /**

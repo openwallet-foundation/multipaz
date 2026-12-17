@@ -59,5 +59,10 @@ data class JsonCannedRequest(
         }
     }
 
+    /**
+     * Generates DCQL for the request as a JSON string.
+     *
+     * @return a JSON-encoded string representing the DCQL for the request.
+     */
     fun toDcqlString() = Json.encodeToString(toDcql())
 }

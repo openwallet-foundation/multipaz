@@ -27,12 +27,17 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
 
+/**
+ * Server-side [ClientRegistration] implementation that issues registration challenges, validates
+ * client [DeviceAttestation]s against configured requirements, and persists registered clients.
+ */
 @RpcState(
     endpoint = "client_registration",
     creatable = true
 )
 @CborSerializable
 class ClientRegistrationImpl(
+    /** Pending challenge issued by [challenge] and consumed by [register], or `null` if none. */
     var registrationChallenge: ByteString? = null,
 ): ClientRegistration {
     override suspend fun challenge(): ByteString {
@@ -60,6 +65,20 @@ class ClientRegistrationImpl(
         private val lock = Mutex()
         private val clientValidationData: DeviceAttestationValidationData? = null
 
+        /**
+         * Loads client [DeviceAttestationValidationData] requirements from the `"client_requirements"`
+         * JSON entry in the [BackendEnvironment]'s [Configuration].
+         *
+         * Hardware attestation, green Verified Boot, TEE KeyMint security level, iOS release builds,
+         * and `softwareAccepted = false` default securely when omitted; however, app-identity
+         * allowlists (`ios.app_identifiers`, `android.app_signature_certificate_digests`, and
+         * `android.app_packages`) default to empty (accepting any app on an attested device) and
+         * must be configured explicitly to restrict caller apps.
+         *
+         * @return the [DeviceAttestationValidationData] describing accepted client attestations.
+         * @throws IllegalStateException if `"client_requirements"` contains invalid field types or an
+         *   unrecognized keystore security level value.
+         */
         suspend fun getClientRequirements() =
             lock.withLock {
                 clientValidationData ?: run {

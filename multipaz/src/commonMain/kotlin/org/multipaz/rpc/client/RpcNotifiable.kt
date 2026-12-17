@@ -2,6 +2,11 @@ package org.multipaz.rpc.client
 
 import kotlinx.coroutines.flow.FlowCollector
 
+/**
+ * Interface implemented by RPC interfaces and stubs that support receiving server-initiated notifications.
+ *
+ * @param NotificationT type of notifications emitted for this object.
+ */
 interface RpcNotifiable<out NotificationT> {
     /**
      * Collect notifications for this object.

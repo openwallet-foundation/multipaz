@@ -13,11 +13,17 @@ import org.multipaz.presentment.RequesterHistory
 import org.multipaz.request.Requester
 import org.multipaz.request.TrustedRequesterIdentity
 
+/**
+ * [PromptDialogModel] to display a consent prompt dialog for credential presentment.
+ *
+ * See [PromptModel.requestConsent] which wraps this dialog model.
+ */
 class ConsentPromptDialogModel():
     PromptDialogModel<ConsentPromptDialogModel.ConsentPromptRequest, PresentmentSelection>() {
     override val dialogType: PromptDialogModel.DialogType<ConsentPromptDialogModel>
         get() = DialogType
 
+    /** Dialog type identifier for [ConsentPromptDialogModel]. */
     object DialogType : PromptDialogModel.DialogType<ConsentPromptDialogModel>
 
     /**

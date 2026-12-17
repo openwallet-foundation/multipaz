@@ -28,6 +28,7 @@ import org.multipaz.documenttype.DocumentAttributeSensitivity
  */
 
 object VehicleRegistration {
+    /** The ISO mdoc namespace used for Mobile Vehicle Registration (MVR). */
     const val MVR_NAMESPACE = "nl.rdw.mekb.1"
 
     /**

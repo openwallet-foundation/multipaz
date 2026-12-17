@@ -27,6 +27,16 @@ import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
+/**
+ * Transport for ISO/IEC 18013-5:2021 NFC data transfer on the mdoc side.
+ *
+ * Incoming command APDUs for [Nfc.ISO_MDOC_NFC_DATA_TRANSFER_APPLICATION_ID] are routed to active
+ * instances via [processCommandApdu], and NFC deactivation events via [onDeactivated].
+ *
+ * @property role the [MdocRole] for this transport.
+ * @param options options configuring the transport behavior.
+ * @property connectionMethod the [MdocConnectionMethod] associated with this transport.
+ */
 class NfcTransportMdoc(
     override val role: MdocRole,
     private val options: MdocTransportOptions,
@@ -269,6 +279,12 @@ class NfcTransportMdoc(
         _state.value = State.FAILED
     }
 
+    /**
+     * Exception indicating an NFC APDU processing error with an associated status word.
+     *
+     * @property status the two-byte ISO/IEC 7816-4 response status word to return to the NFC reader.
+     * @param message a description of the error.
+     */
     class NfcError(
         val status: Int,
         message: String

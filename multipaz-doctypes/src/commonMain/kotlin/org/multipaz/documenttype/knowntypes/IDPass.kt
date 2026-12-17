@@ -14,6 +14,7 @@ import org.multipaz.doctypes.localization.GeneratedStringKeys
  * more information.
  */
 object IDPass {
+    /** The ISO mdoc docType used for Google Wallet ID Pass. */
     const val IDPASS_DOCTYPE = "com.google.wallet.idcard.1"
 
     /**

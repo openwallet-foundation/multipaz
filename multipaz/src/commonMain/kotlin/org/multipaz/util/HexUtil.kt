@@ -5,6 +5,9 @@ import kotlinx.io.bytestring.ByteString
 private val HEX_DIGITS_LOWER = "0123456789abcdef".toCharArray()
 private val HEX_DIGITS_UPPER = "0123456789ABCDEF".toCharArray()
 
+/**
+ * Utilities for encoding [ByteString] values to hexadecimal strings and decoding them back.
+ */
 object HexUtil {
     /**
      * Encodes a byte string into hexadecimal numbers.

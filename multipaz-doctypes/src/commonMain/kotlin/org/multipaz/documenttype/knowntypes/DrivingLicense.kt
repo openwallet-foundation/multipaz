@@ -43,8 +43,13 @@ import kotlin.time.Instant
  * Document Type.
  */
 object DrivingLicense {
+    /** The ISO mdoc docType used for Mobile Driving License (mDL). */
     const val MDL_DOCTYPE = "org.iso.18013.5.1.mDL"
+
+    /** The ISO/IEC 18013-5 mdoc namespace used for Mobile Driving License (mDL). */
     const val MDL_NAMESPACE = "org.iso.18013.5.1"
+
+    /** The AAMVA ISO mdoc namespace used for North American mDL extensions. */
     const val AAMVA_NAMESPACE = "org.iso.18013.5.1.aamva"
 
     internal val MDL_FULL_SAMPLE_REQUEST_ELEMENTS: Map<String, Boolean> = listOf(

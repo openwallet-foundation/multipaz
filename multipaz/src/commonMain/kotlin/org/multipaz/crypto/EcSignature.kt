@@ -75,6 +75,14 @@ data class EcSignature(
             return EcSignature(r, s)
         }
 
+        /**
+         * Creates an [EcSignature] from a CBOR [DataItem].
+         *
+         * @param dataItem the [DataItem] encoding the signature, must have been created with [toDataItem].
+         * @return the decoded [EcSignature].
+         * @throws IllegalArgumentException if [dataItem] is not a [CborMap] or `r`/`s` is not a byte string.
+         * @throws IllegalStateException if `r` or `s` is missing from [dataItem].
+         */
         fun fromDataItem(dataItem: DataItem): EcSignature {
             require(dataItem is CborMap)
             return EcSignature(dataItem["r"].asBstr, dataItem["s"].asBstr)

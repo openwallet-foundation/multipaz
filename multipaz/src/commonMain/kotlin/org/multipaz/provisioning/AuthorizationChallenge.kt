@@ -31,6 +31,7 @@ sealed class AuthorizationChallenge {
         override val id: String,
         /** True if previous attempt was rejected by the server, need to retry */
         val retry: Boolean,
+        /** Details describing the requested secret code. */
         val request: SecretCodeRequest
     ): AuthorizationChallenge()
 }

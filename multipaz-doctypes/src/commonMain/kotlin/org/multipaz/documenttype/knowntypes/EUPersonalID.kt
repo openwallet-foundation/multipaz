@@ -40,8 +40,13 @@ import org.multipaz.documenttype.PortraitEquivalenceRequest
  * Source: https://github.com/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog/blob/main/rulebooks/pid/pid-rulebook.md
  */
 object EUPersonalID {
+    /** The ISO mdoc docType used for EU Personal ID. */
     const val EUPID_DOCTYPE = "eu.europa.ec.eudi.pid.1"
+
+    /** The ISO mdoc namespace used for EU Personal ID. */
     const val EUPID_NAMESPACE = "eu.europa.ec.eudi.pid.1"
+
+    /** The SD-JWT VC Verifiable Credential Type (`vct`) used for EU Personal ID. */
     const val EUPID_VCT = "urn:eudi:pid:1"
 
     /**

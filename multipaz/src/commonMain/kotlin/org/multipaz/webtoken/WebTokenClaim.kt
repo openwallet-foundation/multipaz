@@ -82,6 +82,7 @@ abstract class WebTokenClaim<T: Any>(
     /** Authorization token (`ath`) claim. */
     object Ath: WebTokenClaim<String>(String::class, "ath")
 
+    /** Helper extensions for reading and writing [WebTokenClaim] values in CBOR maps and JSON objects. */
     companion object Companion {
         /**
          * Extract claim value from CBOR map

@@ -8,6 +8,7 @@ import org.multipaz.rpc.annotation.RpcException
 @CborSerializable
 class RpcAuthException(
     override val message: String?,
+    /** Specific [RpcAuthError] reason code for this authorization failure. */
     val rpcAuthError: RpcAuthError
 ) : RuntimeException(message) {
     companion object

@@ -18,16 +18,25 @@ data class PassphraseConstraints(
     val requireNumerical: Boolean,
 ) {
     companion object {
+        /** No passphrase constraints (any length and characters are allowed). */
         val NONE = PassphraseConstraints(0, Int.MAX_VALUE, false)
 
+        /** Constraint requiring an exact 4-digit numeric PIN. */
         val PIN_FOUR_DIGITS = PassphraseConstraints(4, 4, true)
+        /** Constraint requiring a numeric PIN of 4 or more digits. */
         val PIN_FOUR_DIGITS_OR_LONGER = PassphraseConstraints(4, Int.MAX_VALUE, true)
+        /** Constraint requiring an exact 4-character passphrase. */
         val PASSPHRASE_FOUR_CHARS = PassphraseConstraints(4, 4, false)
+        /** Constraint requiring a passphrase of 4 or more characters. */
         val PASSPHRASE_FOUR_CHARS_OR_LONGER = PassphraseConstraints(4, Int.MAX_VALUE, false)
 
+        /** Constraint requiring an exact 6-digit numeric PIN. */
         val PIN_SIX_DIGITS = PassphraseConstraints(6, 6, true)
+        /** Constraint requiring a numeric PIN of 6 or more digits. */
         val PIN_SIX_DIGITS_OR_LONGER = PassphraseConstraints(6, Int.MAX_VALUE, true)
+        /** Constraint requiring an exact 6-character passphrase. */
         val PASSPHRASE_SIX_CHARS = PassphraseConstraints(6, 6, false)
+        /** Constraint requiring a passphrase of 6 or more characters. */
         val PASSPHRASE_SIX_CHARS_OR_LONGER = PassphraseConstraints(6, Int.MAX_VALUE, false)
     }
 

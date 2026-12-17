@@ -11,6 +11,7 @@ import org.multipaz.device.DeviceAttestation
 import org.multipaz.device.fromCbor
 import org.multipaz.device.fromDataItem
 import org.multipaz.rpc.backend.BackendEnvironment
+import org.multipaz.rpc.backend.BackendNotAvailable
 import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTableSpec
 import kotlin.time.Duration
@@ -75,12 +76,25 @@ class RpcAuthInspectorAssertion(
          */
         val Default = RpcAuthInspectorAssertion()
 
+        /**
+         * [StorageTableSpec] for storing client [DeviceAttestation] records keyed by client ID.
+         */
         val rpcClientTableSpec = StorageTableSpec(
             name = "RpcClientAttestations",
             supportPartitions = false,
             supportExpiration = false
         )
 
+        /**
+         * Retrieves the [DeviceAttestation] registered for [clientId] from [Storage] in the
+         * current [BackendEnvironment].
+         *
+         * Requires a [BackendEnvironment] providing [Storage] in the current coroutine context.
+         *
+         * @param clientId identifier of the registered client.
+         * @return the client's [DeviceAttestation], or `null` if no record exists for [clientId].
+         * @throws BackendNotAvailable if [BackendEnvironment] is missing from the current coroutine context.
+         */
         suspend fun getClientDeviceAttestation(
             clientId: String
         ): DeviceAttestation? {

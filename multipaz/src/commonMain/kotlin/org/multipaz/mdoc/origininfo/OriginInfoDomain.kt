@@ -19,6 +19,12 @@ import org.multipaz.cbor.DataItem
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.cbor.putCborMap
 
+/**
+ * An [OriginInfo] implementation identifying a relying party by its domain name.
+ *
+ * @property domain the domain name of the origin (for example, a host name or empty string if
+ *   unavailable).
+ */
 data class OriginInfoDomain(val domain: String) : OriginInfo() {
     override fun toDataItem() = buildCborMap {
         put("cat", CAT)
@@ -29,9 +35,20 @@ data class OriginInfoDomain(val domain: String) : OriginInfo() {
     }
 
     companion object {
+        /** The CBOR `cat` (category) value for [OriginInfoDomain]. */
         const val CAT = 1L
+
+        /** The CBOR `type` value for [OriginInfoDomain]. */
         const val TYPE = 1L
 
+        /**
+         * Decodes an [OriginInfoDomain] from its CBOR [DataItem] representation.
+         *
+         * @param dataItem the CBOR [DataItem] containing the encoded origin info.
+         * @return the decoded [OriginInfoDomain].
+         * @throws IllegalArgumentException if `cat` or `type` in [dataItem] does not match [CAT]
+         *   and [TYPE].
+         */
         fun fromDataItem(dataItem: DataItem): OriginInfoDomain? {
             val cat = dataItem["cat"].asNumber
             val type = dataItem["type"].asNumber

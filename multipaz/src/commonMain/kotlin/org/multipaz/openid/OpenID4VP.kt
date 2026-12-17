@@ -82,6 +82,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
+/**
+ * Helpers for generating and processing OpenID4VP 1.0 authorization requests and responses.
+ */
 object OpenID4VP {
     private const val TAG = "OpenID4VP"
 
@@ -93,8 +96,14 @@ object OpenID4VP {
 
     private val MAX_REQUEST_CLOCK_SKEW: Duration = 5.minutes
 
+    /**
+     * Transport/delivery mechanism used for an OpenID4VP authorization response.
+     */
     enum class ResponseMode {
+        /** HTTP POST to the verifier's `response_uri` (`direct_post` or `direct_post.jwt`). */
         DIRECT_POST,
+
+        /** W3C Digital Credentials API (`dc_api` or `dc_api.jwt`). */
         DC_API,
     }
 

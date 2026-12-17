@@ -87,6 +87,14 @@ class DocumentGenerator
         issuerNamespaces = issuerNameSpaces
     }
 
+    /**
+     * Sets issuer-signed data elements to return using an [IssuerNamespaces] instance.
+     *
+     * Since a document response may not contain issuer signed data elements, calling this is
+     * optional.
+     *
+     * @param issuerNamespaces the [IssuerNamespaces] containing the issuer-signed data elements.
+     */
     fun setIssuerNamespaces(issuerNamespaces: IssuerNamespaces) {
         this.issuerNamespacesNew = issuerNamespaces
     }

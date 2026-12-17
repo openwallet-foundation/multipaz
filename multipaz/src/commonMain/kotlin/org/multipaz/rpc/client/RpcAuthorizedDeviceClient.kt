@@ -45,6 +45,9 @@ class RpcAuthorizedDeviceClient private constructor(
     val rpcClientId: String,
     private val notificationJob: Job,
 ) {
+    /**
+     * Stops the background notification polling coroutine associated with this client.
+     */
     fun shutdown() {
         notificationJob.cancel()
     }

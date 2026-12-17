@@ -5,6 +5,11 @@ import org.multipaz.storage.StorageTableSpec
 import kotlin.time.Instant
 import kotlinx.io.bytestring.ByteString
 
+/**
+ * Base class for [StorageTable] implementations.
+ *
+ * @property spec the [StorageTableSpec] describing this table's name and capabilities.
+ */
 abstract class BaseStorageTable(val spec: StorageTableSpec): StorageTable {
     /** Reclaim storage that is taken up by the expired entries. */
     abstract suspend fun purgeExpired()

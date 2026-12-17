@@ -26,14 +26,41 @@ package org.multipaz.documenttype
  * for inputting or displaying documents attributes.
  */
 sealed class DocumentAttributeType {
+    /** Arbitrary binary data. */
     data object Blob : DocumentAttributeType()
+
+    /** A text string. */
     data object String : DocumentAttributeType()
+
+    /** A numeric value. */
     data object Number : DocumentAttributeType()
+
+    /** A calendar date without time of day. */
     data object Date : DocumentAttributeType()
+
+    /** A date and time value. */
     data object DateTime : DocumentAttributeType()
+
+    /** Binary image data (for example, a portrait or signature). */
     data object Picture : DocumentAttributeType()
+
+    /** A boolean (`true`/`false`) value. */
     data object Boolean : DocumentAttributeType()
+
+    /** A structured or composite attribute value (for example, a nested map or array). */
     data object ComplexType : DocumentAttributeType()
+
+    /**
+     * A string value selected from a predefined list of options.
+     *
+     * @property options the allowed [StringOption] choices.
+     */
     data class StringOptions(val options: List<StringOption>) : DocumentAttributeType()
+
+    /**
+     * An integer value selected from a predefined list of options.
+     *
+     * @property options the allowed [IntegerOption] choices.
+     */
     data class IntegerOptions(val options: List<IntegerOption>) : DocumentAttributeType()
 }

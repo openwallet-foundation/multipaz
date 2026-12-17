@@ -806,6 +806,17 @@ data class DeviceRequest private constructor(
             return this
         }
 
+        /**
+         * Builds the [DeviceRequest].
+         *
+         * Automatically selects version `"1.1"` when Second Edition features (`readerAuthAll`,
+         * [DeviceRequestInfo], or Second Edition [DocRequestInfo] fields) are used and no explicit
+         * version was specified, or `"1.0"` otherwise.
+         *
+         * @return the built [DeviceRequest].
+         * @throws IllegalArgumentException if an explicit version earlier than `"1.1"` is
+         *   specified while Second Edition features are used.
+         */
         fun build(): DeviceRequest {
             val totalMdlAgeOverRequested = docRequests.sumOf { docRequest ->
                 val docFormat = docRequest.docRequestInfo?.docFormat ?: "mso_mdoc"

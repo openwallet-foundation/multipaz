@@ -6,6 +6,11 @@ import kotlinx.io.bytestring.append
 import kotlinx.io.bytestring.isNotEmpty
 import kotlin.math.max
 
+/**
+ * ASN.1 OBJECT IDENTIFIER primitive value.
+ *
+ * @property oid the dotted-decimal object identifier string (for example `"1.2.840.113549.1.1.11"`).
+ */
 class ASN1ObjectIdentifier(val oid: String): ASN1PrimitiveValue(tag = TAG_NUMBER) {
 
     override fun encode(builder: ByteStringBuilder) {
@@ -37,6 +42,7 @@ class ASN1ObjectIdentifier(val oid: String): ASN1PrimitiveValue(tag = TAG_NUMBER
     }
 
     companion object {
+        /** The universal ASN.1 tag number for OBJECT IDENTIFIER (`0x06`). */
         const val TAG_NUMBER = 0x06
         private const val DECIMAL_BASE = 1_000_000_000
         private const val MAX_SUBIDENTIFIER_OCTETS = 64

@@ -86,6 +86,7 @@ class ProvisioningModel(
     @Volatile
     private var userCancelled = false
 
+    /** Whether a provisioning job is currently active. */
     val isActive: Boolean get() = job?.isActive ?: false
 
     private var targetDocument: Document? = null
@@ -406,7 +407,11 @@ class ProvisioningModel(
         val numCredentialsFetched: Int
     ): State()
 
-    /** Error occurred when provisioning, provisioning has stopped */
+    /**
+     * Error occurred when provisioning, provisioning has stopped.
+     *
+     * @property err the [Throwable] describing the provisioning failure.
+     */
     data class Error(
         val err: Throwable
     ): State()

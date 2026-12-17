@@ -591,6 +591,7 @@ sealed class AsymmetricKey : AutoCloseable {
             kemDecapsulate(this, ciphertext)
     }
 
+    /** Factory and helper methods for creating and parsing [AsymmetricKey] instances. */
     companion object Companion {
         private suspend fun sign(explicit: Explicit, message: ByteString): Signature =
             Crypto.sign(explicit.privateKey, explicit.algorithm, message)

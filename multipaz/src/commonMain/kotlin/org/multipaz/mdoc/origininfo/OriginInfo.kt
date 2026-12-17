@@ -22,11 +22,22 @@ import org.multipaz.util.Logger
  * A class representing the OriginInfo structure exchanged by the mdoc and the mdoc reader.
  */
 abstract class OriginInfo {
+    /**
+     * Encodes this [OriginInfo] as a CBOR [DataItem].
+     *
+     * @return the CBOR [DataItem] representation of this origin info.
+     */
     abstract fun toDataItem(): DataItem
 
     companion object {
         private const val TAG = "OriginInfo"
 
+        /**
+         * Decodes an [OriginInfo] from its CBOR [DataItem] representation.
+         *
+         * @param dataItem the CBOR [DataItem] containing the encoded origin info.
+         * @return the decoded [OriginInfo], or `null` if the origin info `type` is not supported.
+         */
         fun fromDataItem(dataItem: DataItem): OriginInfo? =
             dataItem["type"].asNumber.let { type ->
                 if (type == OriginInfoDomain.TYPE) {

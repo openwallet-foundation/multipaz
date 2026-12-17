@@ -75,6 +75,14 @@ data class DeviceAttestationValidationData(
      */
     val androidAppPackageNames: Set<String> = emptySet(),
 ) {
+    /**
+     * Returns a copy of this [DeviceAttestationValidationData] with a different
+     * [attestationChallenge].
+     *
+     * @param challenge the new attestation challenge value.
+     * @return a new [DeviceAttestationValidationData] with [attestationChallenge] set to
+     *   [challenge] and all other properties preserved.
+     */
     fun withChallenge(challenge: ByteString): DeviceAttestationValidationData {
         return DeviceAttestationValidationData(
             attestationChallenge = challenge,

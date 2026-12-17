@@ -7,6 +7,14 @@ import org.multipaz.cbor.putCborArray
 import org.multipaz.cbor.putCborMap
 import org.multipaz.mdoc.zkp.ZkSystemSpec
 
+/**
+ * Request parameters for Zero-Knowledge Proof (ZKP) presentation in a [DocRequestInfo].
+ *
+ * @property systemSpecs non-empty list of supported [ZkSystemSpec]s accepted by the reader.
+ * @property zkRequired `true` if a Zero-Knowledge Proof is mandatory for the response, `false`
+ *   if falling back to a standard mdoc presentation is allowed.
+ * @throws IllegalArgumentException if [systemSpecs] is empty.
+ */
 data class ZkRequest(
     val systemSpecs: List<ZkSystemSpec>,
     val zkRequired: Boolean
@@ -15,6 +23,11 @@ data class ZkRequest(
         require(systemSpecs.isNotEmpty()) { "ZkRequest systemSpecs must not be empty" }
     }
 
+    /**
+     * Encodes this [ZkRequest] as a CBOR [DataItem].
+     *
+     * @return a CBOR map [DataItem] containing `systemSpecs` and `zkRequired`.
+     */
     fun toDataItem() = buildCborMap {
         putCborArray("systemSpecs") {
             systemSpecs.forEach { systemSpec ->

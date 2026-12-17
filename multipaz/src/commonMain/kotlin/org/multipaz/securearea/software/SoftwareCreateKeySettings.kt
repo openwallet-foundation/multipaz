@@ -16,6 +16,10 @@ import kotlinx.io.bytestring.buildByteString
 /**
  * Class used to indicate key creation settings for software-backed keys.
  *
+ * @property passphraseRequired whether a passphrase is required to use the key.
+ * @property passphrase passphrase used to protect the key, or `null` if not passphrase-protected.
+ * @property passphraseConstraints constraints on the passphrase, or `null` if unconstrained.
+ * @property subject optional subject string configured via [Builder.setSubject], or `null`.
  * @property privateKey private key material to use for the key or `null`.
  */
 class SoftwareCreateKeySettings internal constructor(

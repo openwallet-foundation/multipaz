@@ -30,5 +30,8 @@ expect class ImagePicker(
     allowMultiple: Boolean,
     onLaunch: () -> Unit
 ) {
+    /**
+     * Launches the platform image picker UI.
+     */
     fun launch()
 }

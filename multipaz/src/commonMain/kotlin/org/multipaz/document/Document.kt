@@ -136,6 +136,7 @@ class Document internal constructor(
     /** Whether the document is provisioned, i.e. issuer is ready to provide credentials. */
     val provisioned: Boolean get() = data.provisioned
 
+    /** The time the document was created. */
     val created: Instant get() = data.created
 
     /** User-facing name of this specific [Document] instance, e.g. "John's Passport". */
@@ -605,6 +606,13 @@ class Document internal constructor(
         return false
     }
 
+    /**
+     * Result returned by [countUsableCredentials].
+     *
+     * @property numCredentials total number of certified credentials associated with the document.
+     * @property numCredentialsAvailable number of certified credentials valid at the checked time
+     *   with zero usages (`usageCount == 0`).
+     */
     data class UsableCredentialResult(
         val numCredentials: Int,
         val numCredentialsAvailable: Int
@@ -637,6 +645,12 @@ class Document internal constructor(
         return UsableCredentialResult(numCredentials, numCredentialsAvailable)
     }
 
+    /**
+     * Edits this document's properties and metadata using an [Editor], persisting changes to
+     * storage and emitting a change event if modified.
+     *
+     * @param editAction a suspending block invoked on an [Editor] to update document fields.
+     */
     suspend fun edit(editAction: suspend Editor.() -> Unit) {
         var emitChanged = false
         editLock.withLock {

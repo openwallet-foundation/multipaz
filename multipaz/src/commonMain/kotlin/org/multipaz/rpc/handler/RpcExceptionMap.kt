@@ -17,6 +17,9 @@ class RpcExceptionMap private constructor(
     private val byClass: Map<KClass<out Throwable>, Item<*>>,
     private val byId: Map<String, Item<*>>
 ) {
+    /**
+     * Builder for constructing an [RpcExceptionMap] with registered RPC exception types.
+     */
     class Builder {
         private val byClass = mutableMapOf<KClass<out Throwable>, Item<*>>()
         private val byId = mutableMapOf<String, Item<*>>()
@@ -28,6 +31,15 @@ class RpcExceptionMap private constructor(
             RpcAuthException.register(this)
         }
 
+        /**
+         * Registers an exception type and its CBOR serializer/deserializer under [exceptionId].
+         *
+         * @param exceptionId unique identifier string for this exception entry.
+         * @param serializer function that serializes an [ExceptionT] instance to a CBOR [DataItem].
+         * @param deserializer function that deserializes a CBOR [DataItem] into an [ExceptionT] instance.
+         * @param exceptionClasses exception [KClass]es mapped to this entry (primary class first).
+         * @throws IllegalStateException if [exceptionId] or any class in [exceptionClasses] is already registered.
+         */
         fun <ExceptionT : Throwable> addException(
             exceptionId: String,
             serializer: (ExceptionT) -> DataItem,
@@ -48,6 +60,11 @@ class RpcExceptionMap private constructor(
             }
         }
 
+        /**
+         * Builds an immutable [RpcExceptionMap] containing all registered exception entries.
+         *
+         * @return the constructed [RpcExceptionMap].
+         */
         fun build(): RpcExceptionMap {
             return RpcExceptionMap(
                 byClass = byClass.toMap(),
@@ -67,6 +84,15 @@ class RpcExceptionMap private constructor(
         }
     }
 
+    /**
+     * Serializes a registered [exception] into an RPC exception response list.
+     *
+     * @param state CBOR [DataItem] representing the updated RPC state blob.
+     * @param exception the [Throwable] thrown by the RPC handler.
+     * @param nonce optional next session nonce to include in the response, or `null`.
+     * @return a list of CBOR [DataItem]s encoding the exception response.
+     * @throws Throwable if [exception]'s class is not registered in this map (rethrows [exception]).
+     */
     fun exceptionReturn(
         state: DataItem,
         exception: Throwable,
@@ -82,6 +108,15 @@ class RpcExceptionMap private constructor(
         )
     }
 
+    /**
+     * Deserializes and throws the exception encoded in an RPC error response [returnList].
+     *
+     * @param returnList CBOR [DataItem] list returned by an RPC call whose result code is not [RpcReturnCode.RESULT].
+     * @throws RpcAuthException if the result code is [RpcReturnCode.NONCE_RETRY] without authorization handling.
+     * @throws IllegalStateException if the result code is neither [RpcReturnCode.EXCEPTION] nor
+     *   [RpcReturnCode.NONCE_RETRY].
+     * @throws Throwable the deserialized RPC exception when the result code is [RpcReturnCode.EXCEPTION].
+     */
     fun handleExceptionReturn(returnList: List<DataItem>) {
         val code = returnList[2].asNumber
         if (code != RpcReturnCode.EXCEPTION.ordinal.toLong()) {

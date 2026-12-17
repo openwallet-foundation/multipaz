@@ -17,6 +17,13 @@ import org.multipaz.securearea.SecureArea
 import org.multipaz.validation.ValidationResult
 import kotlin.time.Instant
 
+/**
+ * A non-key-bound (keyless) SD-JWT VC credential, according to [draft-ietf-oauth-sd-jwt-vc-03]
+ * (https://datatracker.ietf.org/doc/draft-ietf-oauth-sd-jwt-vc/).
+ *
+ * Unlike [KeyBoundSdJwtVcCredential], this credential has no associated private key (omits the
+ * `cnf` claim) and does not produce a key-binding JWT (`kb+jwt`) upon presentation.
+ */
 class KeylessSdJwtVcCredential : Credential, SdJwtVcCredential {
     override lateinit var vct: String
         private set
@@ -108,6 +115,7 @@ class KeylessSdJwtVcCredential : Credential, SdJwtVcCredential {
     }
 
     companion object {
+        /** The credential type identifier for [KeylessSdJwtVcCredential]. */
         const val CREDENTIAL_TYPE: String = "KeylessSdJwtVcCredential"
 
         /**

@@ -10,6 +10,8 @@ import kotlin.time.Instant
 
 /**
  * Base class implementing common functionality for various [Storage] implementations.
+ *
+ * @property clock [Clock] used to determine current time when checking record expiration.
  */
 abstract class BaseStorage(val clock: Clock): Storage {
     private val lock = Mutex()
@@ -144,6 +146,9 @@ abstract class BaseStorage(val clock: Clock): Storage {
      */
     protected abstract suspend fun createTable(tableSpec: StorageTableSpec): BaseStorageTable
 
+    /**
+     * Specification for the internal `_SCHEMA` table that tracks registered table schemas.
+     */
     object SchemaTableSpec: StorageTableSpec(
         name = "_SCHEMA",
         supportPartitions = false,
@@ -168,10 +173,12 @@ abstract class BaseStorage(val clock: Clock): Storage {
     companion object {
         private val safeNameRegex = Regex("^[a-zA-Z][a-zA-Z0-9_]*\$")
 
+        /** Maximum allowed length (in characters) for record keys and partition identifiers. */
         const val MAX_KEY_SIZE = 1024
         // NB: MySQL does not allow table names longer than 64 characters and we need 2
         // characters for the prefix. Without prefix we'd have to exclude SQL keywords from
         // valid table names.
+        /** Maximum allowed length (in characters) for table names. */
         const val MAX_TABLE_NAME_LENGTH = 60
     }
 }
