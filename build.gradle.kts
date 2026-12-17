@@ -1,6 +1,7 @@
 import org.apache.commons.io.output.ByteArrayOutputStream
 import org.jetbrains.dokka.gradle.DokkaExtension
 import org.jetbrains.dokka.gradle.engine.parameters.VisibilityModifier
+import org.jetbrains.dokka.gradle.engine.plugins.DokkaHtmlPluginParameters
 import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsRootExtension
 import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsRootPlugin
 import org.jetbrains.kotlin.gradle.targets.js.yarn.YarnPlugin
@@ -248,6 +249,20 @@ subprojects {
         }
         dependencies {
             "dokkaPlugin"("org.multipaz:dokka-known-subclasses-plugin:1.0.0")
+        }
+    }
+}
+
+allprojects {
+    plugins.withId("org.jetbrains.dokka") {
+        extensions.configure<DokkaExtension> {
+            pluginsConfiguration.withType<DokkaHtmlPluginParameters>().configureEach {
+                footerMessage.set(
+                    "Copyright Linux Foundation Europe &middot; " +
+                            """<a class="footer--link" href="https://linuxfoundation.eu/en/policies" """ +
+                            """target="_blank" rel="noopener noreferrer">Terms of use, trademark policy &amp; other policies</a>"""
+                )
+            }
         }
     }
 }
